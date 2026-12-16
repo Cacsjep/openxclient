@@ -19,7 +19,7 @@ cameras that you may move.
 
 ## Presets
 
-A PTZ camera in **Live** has a bookmark icon among the tools of its cell when you may send it to presets. It opens a
+A PTZ camera in **Live** has a pin icon among the tools of its cell when you may send it to presets. It opens a
 menu with the presets by name; a choice sends the camera there, whether **PTZ control** is on or not. With more
 than 15 presets the menu begins with **Search…**.
 
