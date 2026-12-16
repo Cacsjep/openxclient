@@ -808,7 +808,7 @@ fn clean(name: &str) -> String {
     let clean = clean.trim_end_matches([' ', '.']);
     // Nor a file or folder with the name of a device, whatever its ending: "AUX.mp4" may not unpack.
     let first = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let numbered = first.strip_prefix("COM").or(first.strip_prefix("LPT")).is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']));
+    let numbered = first.strip_prefix("COM").or(first.strip_prefix("LPT")).is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n));
     if numbered || matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
         return format!("_{clean}");
     }
@@ -3084,7 +3084,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_camera_with_the_name_of_a_windows_device_gets_a_file_that_can_be_unpacked() {
-        assert_eq!(["AUX", "nul", "Con.1", "COM1", "lpt9 "].map(clean), ["_AUX", "_nul", "_Con.1", "_COM1", "_lpt9"]);
+        assert_eq!(["AUX", "nul", "Con.1", "COM1", "lpt9 ", "COM¹", "LPT³"].map(clean), ["_AUX", "_nul", "_Con.1", "_COM1", "_lpt9", "_COM¹", "_LPT³"]);
         assert_eq!(["Auxiliary", "COM10", "Gate COM1", "COM"].map(clean), ["Auxiliary", "COM10", "Gate COM1", "COM"]);
     }
 }
