@@ -257,18 +257,14 @@ pub(crate) fn why_no_event(things: Option<&Value>, sources: &Value) -> String {
     }
 }
 
-/// What an id that Milestone writes back as `mipItems` really is. Measured on 2026 R2: an alarm
-/// definition made with `{"type":"userDefinedEvents",…}` reads its lists back as `mipItems`, and
-/// refuses every PATCH ("… is out of range") until they are sent again with the real kind.
-pub(crate) async fn kinds_of_items(me: &Me) -> HashMap<String, &'static str> {
-    items_known(me).await.0
-}
-
 /// The kinds whose items an alarm definition may name as `mipItems`, and where they are listed.
 pub(crate) const ITEM_KINDS: &[(&str, &str)] = &[("userDefinedEvents", "userDefinedEvents"), ("inputEvents", "inputEvents?disabled"), ("outputs", "outputs?disabled"), ("genericEvents", "genericEvents?disabled"), ("analyticsEvents", "analyticsEvents")];
 
-/// `kinds_of_items` with the names of the same items, by id (and `shadowId`, by which alarm
-/// definitions name a generic event) in small letters: one reading of each kind for both.
+/// What an id that Milestone writes back as `mipItems` really is, and its name: both by id (and
+/// `shadowId`, by which alarm definitions name a generic event) in small letters, from one reading
+/// of each kind. Measured on 2026 R2: an alarm definition made with
+/// `{"type":"userDefinedEvents",…}` reads its lists back as `mipItems`, and refuses every PATCH ("…
+/// is out of range") until they are sent again with the real kind.
 pub(crate) async fn items_known(me: &Me) -> (HashMap<String, &'static str>, Map<String, Value>) {
     let reads = ITEM_KINDS.iter().map(|(kind, path)| async move { (*kind, me.client.call(Method::GET, path, None).await.ok()) });
     let (mut kinds, mut names) = (HashMap::new(), Map::new());
@@ -312,7 +308,7 @@ const STOP: &[&str] = &["stopRuleType", "stopEventGroup", "stopEventType", "stop
 /// in a shape it cannot read back.
 const UNREADABLE: &str = "Parameter name: source";
 const STORED: &str = "rules.unreadable";
-const ZERO: &str = "00000000-0000-0000-0000-000000000000";
+pub(crate) const ZERO: &str = "00000000-0000-0000-0000-000000000000";
 
 fn word_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':' || b == b'-' || b == b'_')
@@ -342,7 +338,8 @@ fn stops() -> &'static Value {
     TABLE.get_or_init(|| serde_json::from_str(include_str!("rule_stops.json")).unwrap_or(Value::Null))
 }
 
-fn data(v: &Value) -> Value {
+/// The item of an answer, without its `relations`.
+pub(crate) fn data(v: &Value) -> Value {
     let mut d = v.get("data").cloned().unwrap_or(Value::Null);
     if let Some(o) = d.as_object_mut() {
         o.remove("relations");
@@ -494,6 +491,20 @@ pub async fn stop_table() -> R {
     Ok(Json(stops().clone()))
 }
 
+/// The actions of a rule ("StartRecording;SetBookmark"), each named once. A rule has one set of keys
+/// per action, so a second one would say nothing; and each stop action of a plug-in is a look-ahead
+/// at Milestone, which a list that repeats one could cause by the thousand.
+fn each_once(actions: &str) -> Result<Vec<&str>, ApiError> {
+    let mut out: Vec<&str> = vec![];
+    for a in actions.split(';') {
+        if out.contains(&a) {
+            return Err(bad("An action can be named only once."));
+        }
+        out.push(a);
+    }
+    Ok(out)
+}
+
 /// An action of a plug-in ("MIPAction:<id>", "MIPAction2:<id>"): its id is that of one system, so it is not in the table.
 fn of_a_plugin(action: &str) -> bool {
     action.starts_with("MIPAction") && word_ok(action)
@@ -591,6 +602,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
         return Err(bad(format!("The name is too long: at most {NAME_AT_MOST} characters are taken.")));
     }
     start.insert("name".into(), json!(name));
+    each_once(start.get("startActions").and_then(Value::as_str).unwrap_or(""))?;
     // The start part: every key as Milestone asks it, every value by its definition.
     let answer = look_ahead(app, me, &start).await?;
     let (params, defs) = (&answer["params"], &answer["definitions"]);
@@ -667,7 +679,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
         }
         let table = stops();
         let mut wanted = Map::new();
-        for a in acts.split(';') {
+        for a in each_once(&acts)? {
             let entry = match table.get(a) {
                 Some(entry) => entry.clone(),
                 None => plugin_stop(app, me, &start, a).await?,
@@ -731,7 +743,8 @@ async fn held_back(me: &Me, body: &Map<String, Value>) -> Result<Map<String, Val
     Ok(guard)
 }
 
-fn audit(app: &App, me: &Me, action: &str, detail: &str, result: &Result<Value, MsError>) {
+/// One Activity entry for a write; a refusal ends with why.
+pub(crate) fn audit(app: &App, me: &Me, action: &str, detail: &str, result: &Result<Value, MsError>) {
     app.store.audit(&me.user, action, &match result {
         Ok(_) => detail.to_string(),
         Err(e) => format!("{detail} ({})", said(e)),
@@ -892,8 +905,9 @@ pub(crate) fn shared(app: &App, me: &Me) -> std::sync::Arc<crate::milestone::Mil
 
 /// What is read once for many lists (the names of event types, the event groups of alarm
 /// definitions), by the login that read it (`login_key`: management server and user) and what it
-/// is, kept `EVENT_NAME_FOR`. A reading that failed is not kept here (see `failed_lately`).
+/// is, kept `KEPT_FOR`. A reading that failed is not kept here (see `failed_lately`).
 static KEPT: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (std::time::Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 /// Readings that failed, by login and what, with their moment: not asked again for `FAILED_FOR`.
 static FAILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
 const FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
@@ -901,7 +915,7 @@ const FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 /// One look into the kept value, inside the lock: `pick` takes what is wanted of it.
 fn kept_with<T>(client: &crate::milestone::Milestone, what: &str, pick: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
     let kept = KEPT.lock().unwrap();
-    kept.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < EVENT_NAME_FOR).and_then(|(_, v)| pick(v))
+    kept.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < KEPT_FOR).and_then(|(_, v)| pick(v))
 }
 
 pub(crate) fn kept_now(client: &crate::milestone::Milestone, what: &str) -> Option<Value> {
@@ -910,7 +924,7 @@ pub(crate) fn kept_now(client: &crate::milestone::Milestone, what: &str) -> Opti
 
 pub(crate) fn keep(client: &crate::milestone::Milestone, what: &str, v: &Value) {
     let mut kept = KEPT.lock().unwrap();
-    kept.retain(|_, (at, _)| at.elapsed() < EVENT_NAME_FOR);
+    kept.retain(|_, (at, _)| at.elapsed() < KEPT_FOR);
     kept.insert((client.login_key(), what.to_string()), (std::time::Instant::now(), v.clone()));
 }
 
@@ -928,8 +942,7 @@ pub(crate) fn note_failed(client: &crate::milestone::Milestone, what: &str) {
 /// Whether a login of the management server at `base` keeps something here that is still fresh.
 pub(crate) fn keeps_anything(base: &str) -> bool {
     let of = format!("{}|", base.to_lowercase());
-    KEPT.lock().unwrap().iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < EVENT_NAME_FOR)
-        || EVENT_NAMES.lock().unwrap().iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < EVENT_NAME_FOR)
+    KEPT.lock().unwrap().iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < KEPT_FOR)
 }
 
 /// Forgets everything kept of the management server at `base`, for every login: Milestone said
@@ -938,7 +951,6 @@ pub(crate) fn forget_kept_of(base: &str) {
     let of = format!("{}|", base.to_lowercase());
     KEPT.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
     FAILED.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
-    EVENT_NAMES.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
 }
 
 /// The kept value, or a new reading of it.
@@ -968,12 +980,6 @@ pub(crate) async fn event_types(app: &App, me: &Me) -> Option<Map<String, Value>
     read.as_object().cloned()
 }
 
-/// How long the name of an event type (or that it is not known) is kept.
-const EVENT_NAME_FOR: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// Names of event types by login (`login_key`) and id, as `eventTypes/{id}` answered (None: 404).
-static EVENT_NAMES: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (std::time::Instant, Option<String>)>>> = std::sync::LazyLock::new(Default::default);
-
 /// The name of an event type that the definitions of a rule do not offer, read with the service
 /// account (`shared`) and kept five minutes, so a rule opened again does not ask again. A 404 is
 /// kept too (it means "not known", and its line is detail); any other failure is not kept, and
@@ -984,20 +990,17 @@ pub(crate) async fn event_name(app: &App, me: &Me, event: &str) -> Option<String
     if let Some(name) = kept_with(&client, "eventTypes", |all| all[event].as_str().map(String::from)) {
         return Some(name);
     }
-    let key = (client.login_key(), event.to_string());
-    if let Some((at, name)) = EVENT_NAMES.lock().unwrap().get(&key) {
-        if at.elapsed() < EVENT_NAME_FOR {
-            return name.clone();
-        }
+    // `Null` when Milestone has no event type of this id.
+    let what = format!("eventTypes.{event}");
+    if let Some(name) = kept_now(&client, &what) {
+        return name.as_str().map(String::from);
     }
     let name = match client.look_up(&format!("eventTypes/{event}")).await {
         Ok(v) => v["data"]["displayName"].as_str().or(v["data"]["name"].as_str()).filter(|n| !n.trim().is_empty()).map(String::from),
         Err(e) if e.status == Some(404) => None,
         Err(_) => return None,
     };
-    let mut kept = EVENT_NAMES.lock().unwrap();
-    kept.retain(|_, (at, _)| at.elapsed() < EVENT_NAME_FOR);
-    kept.insert(key, (std::time::Instant::now(), name.clone()));
+    keep(&client, &what, &json!(name));
     name
 }
 
@@ -1127,7 +1130,11 @@ pub async fn replace(State(app): State<App>, Extension(me): Extension<Me>, Path(
         }
         ApiError(status, said)
     })?;
-    let gone = me.client.call(Method::DELETE, &format!("rules/{id}"), None).await;
+    let gone = match me.client.call(Method::DELETE, &format!("rules/{id}"), None).await {
+        // Deleted by somebody else meanwhile: it is gone, which is what is wanted.
+        Err(e) if e.status == Some(404) => Ok(Value::Null),
+        other => other,
+    };
     match &gone {
         Ok(_) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: replaced by the rule made anew"), true),
         Err(e) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: to be replaced by the rule made anew ({}); both are there, the new one “{new_name}” switched off", said(e)), false),
@@ -1229,6 +1236,13 @@ pub async fn remove_unreadable(State(app): State<App>, Extension(me): Extension<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_named_twice_is_refused_so_a_list_cannot_cause_a_look_ahead_each() {
+        assert_eq!(each_once("StopRecording;SetBookmark").ok(), Some(vec!["StopRecording", "SetBookmark"]));
+        let plugin = "MIPAction:cccccccc-0000-4000-8000-000000000001";
+        assert!(each_once(&[plugin; 500].join(";")).is_err());
+    }
 
     #[test]
     fn a_key_belongs_to_the_start_or_the_stop_of_a_rule_or_to_neither() {

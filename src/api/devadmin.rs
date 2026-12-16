@@ -104,7 +104,8 @@ pub async fn create_group(State(app): State<App>, Extension(me): Extension<Me>, 
     };
     let result = me.client.call(Method::POST, &path, Some(json!({ "name": name, "description": req.description.unwrap_or_default() }))).await;
     app.store.audit(&who, "Device group created", &format!("{name} ({word} group)"), result.is_ok());
-    let made = result.map_err(|e| if e.status == Some(404) { not_found("The group above") } else { refused(e) })?;
+    let made = result.map_err(lost("The group above"))?;
+    app.conn.invalidate();
     let id = made["result"]["id"].as_str().or(made["result"]["path"]["id"].as_str()).unwrap_or("").to_string();
     Ok(Json(json!({ "ok": true, "id": id })))
 }
@@ -125,9 +126,10 @@ pub async fn update_group(State(app): State<App>, Extension(me): Extension<Me>, 
     let client = me.client.clone();
     let before = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
     let result = client.call(Method::PATCH, &format!("{groups}/{id}"), Some(Value::Object(changes.clone()))).await;
-    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {v}", before["data"][key])).collect();
+    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {}", super::shown(&before["data"][key]), super::shown(v))).collect();
     app.store.audit(&who, "Device group changed", &format!("{} ({word} group): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), result.is_ok());
     result.map_err(lost("This group"))?;
+    app.conn.invalidate();
     done()
 }
 
@@ -455,11 +457,14 @@ fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>) {
 /// case the connection goes back to that server, and are given up then like any other: from
 /// here nothing can clean them up, and the list must not grow for ever.
 pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chrono::DateTime<chrono::Utc>) {
-    for task in store.open_tasks() {
-        let id = task.id.as_str();
+    for id in store.open_tasks().into_iter().map(|t| t.id) {
+        let id = id.as_str();
         if FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|all| all.contains(id)) {
             continue;
         }
+        // As it is now: a round takes a while, and whoever followed this task when it began may
+        // have told its end and cleaned it up meanwhile.
+        let Some(task) = store.open_tasks().into_iter().find(|t| t.id == id) else { continue };
         if task.server.is_empty() {
             store.task_server(id, client.base()); // written down by an earlier version
         } else if !task.server.eq_ignore_ascii_case(client.base()) {
@@ -954,7 +959,7 @@ pub async fn update_device(State(app): State<App>, Extension(me): Extension<Me>,
     }
     let client = me.client.clone();
     let before = client.call(Method::GET, &format!("{devices}/{id}"), None).await.map_err(gone("This device"))?;
-    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {v}", before["data"][key])).collect();
+    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {}", super::shown(&before["data"][key]), super::shown(v))).collect();
     let result = client.call(Method::PATCH, &format!("{devices}/{id}"), Some(Value::Object(changes))).await;
     app.store.audit(&who, "Device changed", &format!("{} ({word}): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), result.is_ok());
     result.map_err(|e| if e.status == Some(404) { not_found("This device") } else { refused(e) })?;
@@ -1383,6 +1388,30 @@ mod tests {
         assert!(crate::log::seen().iter().any(|l| l.contains("the record of task t-elsewhere") && l.contains("That server still holds the record")), "given up with a word on what stays behind");
         assert_eq!(polls.load(Ordering::SeqCst), 0, "the other server's task is never asked about here");
         assert!(!first_time("server t-elsewhere".into()) && !first_time("asked t-refused".into()), "warned about once, not every round");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_was_settled_while_the_timer_was_at_another_one_is_left_alone() {
+        let store = temp_store("settled");
+        let theirs = store.clone();
+        let base = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("");
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            if line.contains("tasks/t-first ") {
+                // Whoever followed the second one has told its end and cleaned it up meanwhile.
+                theirs.task_told("t-second");
+                theirs.task_closed("t-second");
+                return (200, "{\"data\":{\"state\":\"InProgress\"}}".into());
+            }
+            (404, String::new())
+        });
+        let client = client(&base);
+        store.task_opened("t-first", "The scan", &base, "admin", "Door");
+        store.task_opened("t-second", "Adding the hardware", &base, "admin", "Gate");
+        clean_left_tasks(&store, &client, chrono::Utc::now()).await;
+        assert_eq!(store.audit_page("Task ended", 0, 50).1, 0);
     }
 
     #[tokio::test]

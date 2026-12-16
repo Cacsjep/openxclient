@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 
 use super::*;
+use crate::report::csv_cell;
 
 /// The report is kept this long for its download, then deleted.
 const KEPT_FOR: Duration = Duration::from_secs(600);
@@ -794,15 +795,6 @@ fn ipv4(text: &[char], from: usize) -> Option<usize> {
 
 // ---------- what goes in
 
-/// One cell of a CSV file. A spreadsheet takes a cell that starts with "=", "+", "-", "@", a tab
-/// or a line break for a formula, and a name or a detail is typed by anyone: such a cell gets
-/// an apostrophe in front, which makes it text.
-pub(crate) fn csv_cell(text: &str) -> String {
-    let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']);
-    let text = format!("{}{}", if formula { "'" } else { "" }, text.replace(['\r', '\n'], " "));
-    if text.contains([',', '"', ';']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
-}
-
 fn csv(rows: &[Vec<String>]) -> String {
     rows.iter().map(|row| row.iter().map(|cell| csv_cell(cell)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
 }
@@ -957,7 +949,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     // ---- Milestone, with the login of the service
     let mut timings = vec![];
     let mut milestone = json!({ "server": settings.as_ref().map(|s| s.server_url.clone()), "account": settings.as_ref().map(|s| s.username.clone()), "connected": app.conn.connected(), "lastError": app.conn.state().last_error });
-    let (mut users, mut roles) = (vec![], vec![]);
+    let mut users = vec![];
     if let Some(client) = &client {
         if let Some(sites) = timed("sites", &mut timings, client.call(reqwest::Method::GET, "sites", None)).await {
             let sites: Vec<Value> = sites["array"].as_array().cloned().unwrap_or_default();
@@ -1004,7 +996,6 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
                 }
             }
             milestone["roles"] = json!({ "all": list.len(), "members": list.iter().map(|(_, m)| m.len()).sum::<usize>() });
-            roles = list;
         }
         if let Some(list) = timed("basicUsers", &mut timings, client.basic_users()).await {
             milestone["basicUsers"] = json!(list.len());
@@ -1187,7 +1178,6 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         cleaner.name("user", &v.owner);
         views.push(vec![v.name.clone(), v.layout.clone(), v.cells.len().to_string(), v.cells.iter().flatten().count().to_string(), v.shared.to_string(), v.owner.clone(), v.modified.to_rfc3339()]);
     }
-    let _ = roles;
     // The columns that hold names and nothing else, and the lists of who is on which day.
     cleaner.columns(&mut activity, &[1]);
     cleaner.columns(&mut tasks, &[4]);

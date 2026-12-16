@@ -159,7 +159,7 @@ fn reasons(v: &Value) -> Option<Vec<String>> {
     data["enabled"].as_bool().filter(|on| *on).map(|_| data["reasons"].as_array().map(|r| r.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default())
 }
 
-/// The book of one management server: the last one read (when, whether all of it could be read),
+/// The book one login read: the last one read (when, whether all of it could be read),
 /// and the one reading that may run at a time.
 #[derive(Default)]
 struct Shelf {
@@ -167,26 +167,28 @@ struct Shelf {
     reading: Arc<tokio::sync::Mutex<()>>,
 }
 
+/// By the login that read it (`login_key`: management server and user), as the kept lists of `rules.rs`.
 static BOOKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Arc<Shelf>>>> = std::sync::LazyLock::new(Default::default);
 
 /// The book of the management server, read with the service's login (with the user's own when
 /// the service is not connected) and kept for five minutes. What cannot be read is empty.
 async fn book(app: &App, me: &Me) -> Arc<Book> {
     let client: Arc<Milestone> = app.conn.client().unwrap_or_else(|| me.client.clone());
-    let shelf = BOOKS.lock().unwrap().entry(client.base().to_string()).or_default().clone();
+    let shelf = BOOKS.lock().unwrap().entry(client.login_key()).or_default().clone();
     kept_or_read(&shelf, move || read_book(client)).await
 }
 
-/// Forgets the book of the management server at `base`: the next request reads it anew.
+/// Forgets the books of the management server at `base`, of every login: the next request reads
+/// anew, and a reading that is on its way ends on a shelf nobody looks at any more.
 pub(crate) fn forget_book(base: &str) {
-    if let Some(shelf) = BOOKS.lock().unwrap().get(base) {
-        *shelf.kept.lock().unwrap() = None;
-    }
+    let of = format!("{}|", base.to_lowercase());
+    BOOKS.lock().unwrap().retain(|login, _| !login.starts_with(&of));
 }
 
-/// Whether the book of the management server at `base` is kept and fresh.
+/// Whether a book of the management server at `base` is kept and fresh.
 pub(crate) fn keeps_book(base: &str) -> bool {
-    BOOKS.lock().unwrap().get(base).is_some_and(|shelf| shelf.kept.lock().unwrap().as_ref().is_some_and(|(at, _, _)| at.elapsed() < BOOK_FOR))
+    let of = format!("{}|", base.to_lowercase());
+    BOOKS.lock().unwrap().iter().any(|(login, shelf)| login.starts_with(&of) && shelf.kept.lock().unwrap().as_ref().is_some_and(|(at, _, _)| at.elapsed() < BOOK_FOR))
 }
 
 /// The names of the alarm priorities by id in small letters, from the kept book.
@@ -630,11 +632,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
         }
     };
     let result = me.client.change_once(Method::PATCH, &format!("alarms/{id}"), patch).await;
-    let ok = result.is_ok();
-    app.store.audit(&me.user, asked.act.audit(), &match &result {
-        Ok(_) => detail,
-        Err(e) => format!("{detail} ({})", said(e)),
-    }, ok);
+    super::rules::audit(app, me, asked.act.audit(), &detail, &result);
     result.map(|_| ()).map_err(|e| (json!(name), if e.status == Some(404) { super::not_found("This alarm") } else { super::refused(e) }))
 }
 
@@ -724,6 +722,21 @@ mod tests {
         assert_eq!(said(not_this_one(e(403))), (StatusCode::FORBIDDEN, NOT_THIS_ONE.into()));
         assert_eq!(said(not_this_one(e(404))), (StatusCode::NOT_FOUND, "This alarm no longer exists".into()));
         assert_eq!(unreadable(e(500)).0, StatusCode::BAD_GATEWAY);
+    }
+
+    #[test]
+    fn a_book_is_kept_per_login_and_forgotten_for_every_login_of_its_server() {
+        let client = |user: &str, at: &str| Milestone::new(&crate::models::ConnectionSettings { server_url: format!("https://{at}.vms.example"), username: user.into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let (anna, ben, other) = (client("anna", "book-one"), client("ben", "book-one"), client("anna", "book-two"));
+        for c in [&anna, &other] {
+            let shelf = Shelf::default();
+            *shelf.kept.lock().unwrap() = Some((Instant::now(), true, Arc::default()));
+            BOOKS.lock().unwrap().insert(c.login_key(), Arc::new(shelf));
+        }
+        assert!(!BOOKS.lock().unwrap().contains_key(&ben.login_key()), "what one login read is not another's");
+        assert!(keeps_book(anna.base()) && keeps_book(other.base()));
+        forget_book(anna.base());
+        assert!(!keeps_book(anna.base()) && keeps_book(other.base()));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

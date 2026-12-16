@@ -14,7 +14,7 @@ use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
 use super::events::{guid, value_ok, NAME_AT_MOST};
-use super::rules::{event_types, failed_lately, items_known, keep, kept, kept_now, kinds_of_items, note_failed, shared, links_of, names_and_why, real_kinds, why_no_event, plugin_things, ITEM_KINDS, LIST_READS_A_MINUTE};
+use super::rules::{audit, data, event_types, failed_lately, items_known, keep, kept, kept_now, links_of, names_and_why, note_failed, plugin_things, real_kinds, shared, why_no_event, ITEM_KINDS, LIST_READS_A_MINUTE, ZERO};
 use super::{bad, conflict, fail, not_found, refused, said, shown, ApiError, App, Me, R};
 use crate::milestone::{Milestone, MsError};
 
@@ -26,19 +26,21 @@ const LISTS: &[&str] = &["sourceList", "enableEventList", "disableEventList", "m
 /// `hh:mm:ss`; these are the choices of the page). A stored value that is none of them is kept.
 pub(crate) const TIME_LIMITS: &[&str] = &["00:00:30", "00:01:00", "00:02:00", "00:05:00", "00:10:00", "00:15:00", "00:30:00", "01:00:00", "02:00:00", "04:00:00", "08:00:00", "24:00:00"];
 /// Not in Milestone's template of a new one (measured on 2026 R2): set by a PATCH right after it was made.
-const LATER: &[&str] = &["enabled", "requireReasonOnClose", "requireCommentOnClose"];
-const ZERO: &str = "00000000-0000-0000-0000-000000000000";
-
-fn data(v: &Value) -> Value {
-    let mut d = v.get("data").cloned().unwrap_or(Value::Null);
-    if let Some(o) = d.as_object_mut() {
-        o.remove("relations");
-    }
-    d
-}
+const LATER: [&str; 3] = ["enabled", "requireReasonOnClose", "requireCommentOnClose"];
 
 fn gone_as(e: MsError) -> ApiError {
     if e.status == Some(404) { not_found("This alarm definition") } else { e.into() }
+}
+
+/// The names of what the lists of alarm definitions name, and why one has none: `known` are the
+/// names `items_known` gave with the real kinds, so those kinds are not read again. Only there is a
+/// generic event found by its `shadowId`, the id alarm definitions name it by.
+async fn names_for(me: &Me, known: Map<String, Value>, links: &[Value]) -> (Map<String, Value>, Map<String, Value>) {
+    let rest: Vec<Value> = links.iter().filter(|l| !ITEM_KINDS.iter().any(|(k, _)| l["type"] == *k)).cloned().collect();
+    let (more, why) = names_and_why(me, &rest).await;
+    let mut names = known;
+    names.extend(more);
+    (names, why)
 }
 
 /// Milestone's answer to a template that is not complete: the definitions of the next step.
@@ -59,10 +61,7 @@ async fn look_ahead(app: &App, me: &Me, client: &Milestone, body: Value) -> Resu
             Some(name) => format!("{name} ({id}): Milestone made it of a look-ahead"),
             None => format!("{id}: Milestone made it of a look-ahead"),
         };
-        app.store.audit(&me.user, "Alarm definition deleted", &match &gone {
-            Ok(_) => detail,
-            Err(e) => format!("{detail} ({})", said(e)),
-        }, gone.is_ok());
+        audit(app, me, "Alarm definition deleted", &detail, &gone);
         return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, match gone {
             Ok(_) => "Milestone made an alarm definition of a look-ahead; it was deleted again.".to_string(),
             Err(e) => format!("Milestone made an alarm definition of a look-ahead, and it could not be deleted: {}. Delete it in the list of alarm definitions.", said(&e)),
@@ -242,7 +241,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     if all.is_empty() {
         return Ok(Json(json!({ "items": [], "names": {}, "why": {} })));
     }
-    let ((kinds, mut names), types, offered, priorities) = tokio::join!(items_known(&me), event_types(&app, &me), groups_and_priorities(&app, &me), super::alarms::priority_names(&app, &me));
+    let ((kinds, known), types, offered, priorities) = tokio::join!(items_known(&me), event_types(&app, &me), groups_and_priorities(&app, &me), super::alarms::priority_names(&app, &me));
     let mut items = vec![];
     let mut links = vec![];
     for a in all {
@@ -264,10 +263,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
         links.extend(links_of(&item));
         items.push(item);
     }
-    // What the readings of the kinds an alarm definition names as `mipItems` named already is not read again.
-    let rest: Vec<Value> = links.iter().filter(|l| !ITEM_KINDS.iter().any(|(k, _)| l["type"] == *k)).cloned().collect();
-    let (more, mut why) = names_and_why(&me, &rest).await;
-    names.extend(more);
+    let (mut names, mut why) = names_for(&me, known, &links).await;
     if let Some(offered) = &offered {
         for key in ["groups", "priorities"] {
             for (id, name) in offered[key].as_object().into_iter().flatten() {
@@ -320,7 +316,7 @@ pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id):
     super::not_too_often(&me.user, "alarm definitions opened", READS_A_MINUTE)?;
     let read = me.client.call(Method::GET, &format!("alarmDefinitions/{id}?definitions"), None).await.map_err(gone_as)?;
     let mut item = data(&read);
-    let kinds = kinds_of_items(&me).await;
+    let (kinds, known) = items_known(&me).await;
     let mut links = vec![];
     for key in LISTS {
         item[*key] = real_kinds(&item[*key], &kinds);
@@ -331,7 +327,7 @@ pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id):
     } else {
         item["timeProfile"] = json!("");
     }
-    let ((mut names, mut why), can) = tokio::join!(names_and_why(&me, &links), choices(&app, &me, &me.client, item["eventTypeGroup"].as_str().unwrap_or(""), item["eventType"].as_str().unwrap_or("")));
+    let ((mut names, mut why), can) = tokio::join!(names_for(&me, known, &links), choices(&app, &me, &me.client, item["eventTypeGroup"].as_str().unwrap_or(""), item["eventType"].as_str().unwrap_or("")));
     let can = can.unwrap_or(Value::Null);
     // An event its group does not offer (measured on 2026 R2: the events of some plug-ins) is named by
     // the kept event types, else said to be unknown, and why.
@@ -362,6 +358,12 @@ async fn names_taken(me: &Me) -> Result<Vec<String>, ApiError> {
     Ok(read["array"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str().map(|n| n.trim().to_lowercase())).collect())
 }
 
+/// How a switch of `LATER` stands on a definition just made: as Milestone's answer has it, else as
+/// measured on 2026 R2 (on, and a reason asked on closing, but no comment).
+fn as_made(made: &Value, key: &str) -> Value {
+    made.get(key).cloned().unwrap_or_else(|| json!(key != "requireCommentOnClose"))
+}
+
 /// Makes one from a whole body: what the template has goes with the POST, the switches it has
 /// not (`LATER`) with a PATCH right after, where they differ from what Milestone made. Answers the
 /// new id. One Activity entry (`action`) with the outcome of both. Milestone makes a new one
@@ -382,12 +384,12 @@ async fn make(app: &App, me: &Me, body: Map<String, Value>, template: &Value, ac
         app.store.audit(&me.user, action, &format!("{detail}: Milestone made it and did not say which one"), false);
         return Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone made the alarm definition “{name}” and did not say which. Look at the list of alarm definitions before you make it again.")));
     };
-    let then: Map<String, Value> = later.into_iter().filter(|(k, v)| made.get(k).map_or(*v != json!(true), |m| m != v)).collect();
+    let then: Map<String, Value> = later.into_iter().filter(|(k, v)| as_made(made, k) != *v).collect();
     if then.is_empty() {
         app.store.audit(&me.user, action, detail, true);
         return Ok(id);
     }
-    let what: Vec<String> = then.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(made.get(k).unwrap_or(&json!(true))), shown(v))).collect();
+    let what: Vec<String> = then.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(&as_made(made, k)), shown(v))).collect();
     let mut patch = then.clone();
     for key in LISTS {
         patch.insert((*key).into(), body.get(*key).cloned().unwrap_or(json!([])));
@@ -439,7 +441,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Json(a
 async fn for_change(me: &Me, id: &str) -> Result<(Value, Value), ApiError> {
     let read = me.client.call(Method::GET, &format!("alarmDefinitions/{id}?definitions"), None).await.map_err(gone_as)?;
     let mut item = data(&read);
-    let kinds = kinds_of_items(me).await;
+    let (kinds, _) = items_known(me).await;
     for key in LISTS {
         item[*key] = real_kinds(&item[*key], &kinds);
         if item[*key].as_array().into_iter().flatten().any(|l| l["type"] == "mipItems") {
@@ -477,10 +479,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let word = |k: &str, v: &Value| super::events::chosen(&defs[k], v);
     let what: Vec<String> = changes.iter().map(|(k, v)| format!("{k}: {} -> {}", word(k, &before[k.as_str()]), word(k, v))).collect();
     let result = me.client.call(Method::PATCH, &format!("alarmDefinitions/{id}"), Some(Value::Object(body))).await;
-    app.store.audit(&me.user, "Alarm definition changed", &match &result {
-        Ok(_) => format!("{name}: {}", what.join(", ")),
-        Err(e) => format!("{name}: {} ({})", what.join(", "), said(e)),
-    }, result.is_ok());
+    audit(&app, &me, "Alarm definition changed", &format!("{name}: {}", what.join(", ")), &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This alarm definition") } else { refused(e) })?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -514,10 +513,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let before = data(&me.client.call(Method::GET, &format!("alarmDefinitions/{id}"), None).await.map_err(gone_as)?);
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let result = me.client.call(Method::DELETE, &format!("alarmDefinitions/{id}"), None).await;
-    app.store.audit(&me.user, "Alarm definition deleted", &match &result {
-        Ok(_) => name.clone(),
-        Err(e) => format!("{name} ({})", said(e)),
-    }, result.is_ok());
+    audit(&app, &me, "Alarm definition deleted", &name, &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This alarm definition") } else { refused(e) })?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }
@@ -525,6 +521,31 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path(i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_on_closing_is_written_also_when_milestone_does_not_say_how_the_switch_stands() {
+        let made = json!({ "id": "x", "enabled": false });
+        assert_eq!(LATER.map(|k| as_made(&made, k)), [json!(false), json!(true), json!(false)]);
+    }
+
+    #[tokio::test]
+    async fn a_generic_event_an_alarm_definition_names_by_its_shadow_id_is_named_and_not_called_deleted() {
+        const SHADOW: &str = "eeeeeeee-0000-4000-8000-000000000002";
+        let base = crate::recorders::tests::stand_in(|head, _| {
+            if head.contains("/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            let generic = head.starts_with("GET /api/rest/v1/genericEvents?");
+            (200, json!({ "array": if generic { vec![json!({ "id": "eeeeeeee-0000-4000-8000-000000000001", "shadowId": SHADOW, "name": "Gate line" })] } else { vec![] } }).to_string())
+        });
+        let client = Milestone::for_user(&crate::models::ConnectionSettings { server_url: base, username: "anna".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let me = Me::new("anna".into(), "S-1".into(), true, std::sync::Arc::new(client));
+        let (kinds, known) = items_known(&me).await;
+        let sources = real_kinds(&json!([{ "type": "mipItems", "id": SHADOW }]), &kinds);
+        assert_eq!(sources[0]["type"], "genericEvents");
+        let (names, why) = names_for(&me, known, sources.as_array().unwrap()).await;
+        assert_eq!((&names[SHADOW], why.len()), (&json!("Gate line"), 0));
+    }
 
     #[test]
     fn the_owner_is_written_in_milestones_own_form() {
