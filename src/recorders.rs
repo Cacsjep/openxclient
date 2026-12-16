@@ -59,8 +59,7 @@ static SLOTS: Semaphore = Semaphore::const_new(MAX_PARALLEL);
 const ANSWER_FOR: Duration = Duration::from_secs(3);
 
 fn cut(text: &str) -> String {
-    let text = text.trim();
-    if text.chars().count() > 300 { format!("{}…", text.chars().take(300).collect::<String>()) } else { text.to_string() }
+    crate::models::cut(text.trim(), 300)
 }
 
 // ---------- XML: the requests are written by hand, the replies read by local name
@@ -262,6 +261,7 @@ impl VmsToken {
         let receiver = self.news.subscribe();
         if !self.keeping.swap(true, Ordering::SeqCst) {
             let me = self.clone();
+            // For every connection that is open, whoever opened the first: no request's id.
             tokio::spawn(async move { me.keep().await });
         }
         receiver
@@ -814,6 +814,8 @@ impl Checked {
     }
 }
 
+/// The client for one recording server, with the setting and the addresses it was made for.
+type Pinned = (Trust, Vec<SocketAddr>, reqwest::Client);
 type Gate = Arc<tokio::sync::Mutex<Option<(Instant, Checked)>>>;
 
 /// The token, the HTTP clients and what is known about reaching each recording server. The
@@ -826,7 +828,7 @@ pub struct Recorders {
     http: Mutex<Option<(Trust, reqwest::Client)>>,
     /// The clients for recording servers reached at other addresses than their names give, per
     /// name: made anew only when the addresses or the setting change.
-    pinned: Mutex<HashMap<String, (Trust, Vec<SocketAddr>, reqwest::Client)>>,
+    pinned: Mutex<HashMap<String, Pinned>>,
 }
 
 impl Recorders {

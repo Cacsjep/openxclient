@@ -693,8 +693,10 @@ enum End {
 
 /// Why a socket ended when the service stops, for its line in the log.
 pub(crate) const STOPPING: &str = "the service is stopping";
+/// What the browser is told then: "going away", so that the page can tell it from a camera that ended.
+pub(crate) const GOING_AWAY: (u16, &str) = (axum::extract::ws::close_code::AWAY, "The service is stopping");
 
-/// The open sockets of one kind (live, recordings, PTZ), and the word that the service is
+/// The open sockets of one kind (live, recordings, PTZ, XVideo-Wall), and the word that the service is
 /// stopping. A dropped task writes neither its entry in Activity nor its line in the log, and
 /// stops no camera: so every socket hears the word and ends the way it always ends.
 #[derive(Clone)]
@@ -718,15 +720,21 @@ impl Sockets {
         Door { sockets: self.clone(), stopping: self.0 .0.subscribe() }
     }
 
-    /// Tells every socket to end and waits until all are gone, `limit` at most. Answers how
-    /// many were open, and how many still are. A socket that opens later ends at once.
-    pub(crate) async fn close_all(&self, limit: Duration) -> (usize, usize) {
+    /// Tells every socket to end, waits until all are gone, `limit` at most, and writes the line
+    /// about it. Answers how many are left. A socket that opens later ends at once. `harm`: what
+    /// a socket that did not end can mean beyond itself, which makes its line an ERROR.
+    pub(crate) async fn close_all(&self, kind: &str, limit: Duration, harm: Option<&str>) -> usize {
         self.0 .0.send_replace(true);
         let mut open = self.0 .1.subscribe();
         let before = *open.borrow();
         let _ = tokio::time::timeout(limit, open.wait_for(|n| *n == 0)).await;
         let left = *self.0 .1.borrow();
-        (before, left)
+        match harm {
+            _ if left == 0 => crate::info!("{kind} sockets ended for the stop open={before}"),
+            Some(harm) => crate::error!("{kind} sockets did not all end in time, {harm} open={before} left={left} limit_s={}", limit.as_secs()),
+            None => crate::warn!("{kind} sockets did not all end in time open={before} left={left} limit_s={}", limit.as_secs()),
+        }
+        left
     }
 }
 
@@ -745,7 +753,7 @@ impl Drop for Door {
     }
 }
 
-/// The browser's end of a socket (live, recordings, PTZ): how long it may take a message, and
+/// The browser's end of a socket (live, recordings, PTZ, XVideo-Wall): how long it may take a message, and
 /// what went to it, for the line at its end.
 pub(crate) struct Browser {
     sink: futures::stream::SplitSink<WebSocket, Message>,
@@ -791,12 +799,11 @@ impl Browser {
         self.put(Message::Ping(Bytes::new())).await
     }
 
-    /// Closes the socket. When the service stops, with the code for "going away" (1001), so that
-    /// the page can tell it from a camera that ended.
-    pub(crate) async fn close(&mut self, stopping: bool) {
+    /// Closes the socket, `with` a code and a reason where the page goes by them (`GOING_AWAY`).
+    pub(crate) async fn close(&mut self, with: Option<(u16, &'static str)>) {
         let closing = async {
-            if stopping {
-                let _ = self.sink.send(Message::Close(Some(axum::extract::ws::CloseFrame { code: axum::extract::ws::close_code::AWAY, reason: "The service is stopping".into() }))).await;
+            if let Some((code, reason)) = with {
+                let _ = self.sink.send(Message::Close(Some(axum::extract::ws::CloseFrame { code, reason: reason.into() }))).await;
             }
             let _ = self.sink.close().await;
         };
@@ -804,19 +811,23 @@ impl Browser {
     }
 }
 
+/// An answer that is on its way, and a question that can be asked again and again.
+pub(crate) type Asking<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>;
+pub(crate) type Ask<T> = Arc<dyn Fn() -> Asking<T> + Send + Sync>;
+
 /// A question to Milestone that a socket asks now and then (whether its user still may). It is
 /// asked beside the socket and never awaited in its loop: Milestone can take a minute to answer,
 /// and pictures, pings and the stop of a moving camera do not wait for that. Until the answer
 /// is there, the last one holds.
 pub(crate) struct Recheck<T> {
-    ask: Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>> + Send + Sync>,
-    asked: Option<(std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>, Instant)>,
+    ask: Ask<T>,
+    asked: Option<(Asking<T>, Instant)>,
     /// A question without an answer for this long is given up and asked anew.
     patience: Duration,
 }
 
 impl<T> Recheck<T> {
-    pub(crate) fn new(ask: Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>> + Send + Sync>, patience: Duration) -> Recheck<T> {
+    pub(crate) fn new(ask: Ask<T>, patience: Duration) -> Recheck<T> {
         Recheck { ask, asked: None, patience }
     }
 
@@ -922,13 +933,7 @@ impl Live {
     /// For the stop of the service: every live socket ends as it does when its browser leaves
     /// (its line in the log, its entry in Activity), within `limit`. Answers how many are left.
     pub async fn close_all(&self, limit: Duration) -> usize {
-        let (open, left) = self.sockets.close_all(limit).await;
-        if left > 0 {
-            crate::warn!("live sockets did not all end in time open={open} left={left} limit_s={}", limit.as_secs());
-        } else {
-            crate::info!("live sockets ended for the stop open={open}");
-        }
-        left
+        self.sockets.close_all("live", limit, None).await
     }
 
     /// Starts watching a stream, opening it when nobody does yet. The error is the sentence for
@@ -946,6 +951,7 @@ impl Live {
             None => {
                 let stream = Arc::new(Stream::new(key.clone(), &self.limits));
                 streams.insert(key.clone(), stream.clone());
+                // For everybody who watches this camera, not for the request of the first: no id.
                 tokio::spawn(self.clone().run(stream.clone()));
                 stream
             }
@@ -1291,6 +1297,7 @@ impl Live {
 /// along, so a page of another site is told apart here as for a request that changes something
 /// (`same_origin` in api.rs). `secure`: the service serves HTTPS.
 /// `allowed`: asked now and then while the socket is open, whether who watches still may (see `Allowed`).
+#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
 pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: &str| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
@@ -1311,7 +1318,7 @@ pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, h
 /// Whether who watches is still signed in and may still watch this camera: the video comes with
 /// the login of the service, so the session and the user's own permission are asked again with
 /// every ping to the browser.
-pub type Allowed = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync>;
+pub type Allowed = Ask<bool>;
 
 const NO_LONGER: &str = "The live view has ended: you are signed out, or Milestone no longer allows you to watch this camera.";
 
@@ -1528,7 +1535,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
         }
     }
     drop(viewer);
-    page.close(reason == STOPPING).await;
+    page.close((reason == STOPPING).then_some(GOING_AWAY)).await;
     let name = naming.await.unwrap_or_else(|_| camera.clone());
     crate::info!("live socket closed camera={camera} {} s={} sent={} bytes={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), page.sent, page.bytes, crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
     if began.elapsed() >= WATCH_NOTED {
@@ -2246,7 +2253,8 @@ pub(crate) mod tests {
                         }
                         let time = REAL_TIME + n * 33;
                         let mut out = vec![];
-                        if n % 10 == 0 {
+                        let begins = n.is_multiple_of(10);
+                        if begins {
                             out.extend(status(true, false, true, lost));
                         }
                         if !lost {
@@ -2256,9 +2264,9 @@ pub(crate) mod tests {
                             let body = if as_jpeg {
                                 jpeg(640, 360, 300)
                             } else if mpeg4 {
-                                video(0x0004, n % 10 == 0, time, &[0, 0, 1, 0xB0, 1, 2, 3])
+                                video(0x0004, begins, time, &[0, 0, 1, 0xB0, 1, 2, 3])
                             } else {
-                                video(0x000A, n % 10 == 0, time, &if n % 10 == 0 { h264_key(1280, 720, 400) } else { h264_delta(100) })
+                                video(0x000A, begins, time, &if begins { h264_key(1280, 720, 400) } else { h264_delta(100) })
                             };
                             out.extend(response(time, extra, &body));
                         }

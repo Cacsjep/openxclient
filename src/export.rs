@@ -38,7 +38,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::h26x::{self, Codec, Params, Sets};
-use crate::imageserver::{self, Client, Event, Picture, Step};
+use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Live};
 
 // ---------- limits
@@ -1795,7 +1795,7 @@ impl Exports {
                 break;
             }
             open.renew().await.map_err(Fault::Camera)?;
-            request = open.client.step(Step::Next).await.map_err(Fault::Camera)?;
+            request = open.client.following().await.map_err(Fault::Camera)?;
         }
         // The files of this camera are named as they are closed: one is the camera's, more are its parts.
         if let Some((n, file)) = writing.take() {
@@ -2515,7 +2515,7 @@ pub(crate) mod tests {
         let status = finished(&first).await;
         assert_eq!(status.state, "done");
         assert!(status.text.contains(": the exports of everyone together hold at most 6 KB. It has the recordings up to "), "{}", status.text);
-        assert!(status.bytes > 2000 && status.bytes <= 6000 && read_back(&file_of(&exports, &first, 0)).blocks.len() % 5 == 0, "{} bytes", status.bytes);
+        assert!(status.bytes > 2000 && status.bytes <= 6000 && read_back(&file_of(&exports, &first, 0)).blocks.len().is_multiple_of(5), "{} bytes", status.bytes);
         // The next one gets what is left, if a group fits into it at all.
         let next = exports.start("bob", one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&next).await;

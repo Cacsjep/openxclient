@@ -197,7 +197,7 @@ pub async fn show_now(State(app): State<App>, Extension(Who(who)): Extension<Who
 pub async fn socket(State(app): State<App>, Extension(me): Extension<Me>, headers: HeaderMap, ws: axum::extract::ws::WebSocketUpgrade) -> Response {
     let token = cookie(&headers);
     let (app_of, me_of) = (app.clone(), me.clone());
-    let allowed: crate::wall::Allowed = Arc::new(move || {
+    let allowed: crate::live::Allowed = Arc::new(move || {
         let (app, me, token) = (app_of.clone(), me_of.clone(), token.clone());
         Box::pin(async move { me.still_signed_in(&app, token.as_deref()) })
     });

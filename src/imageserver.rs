@@ -357,21 +357,10 @@ pub fn goto_xml(id: u32, time_ms: u64) -> String {
     method_call(id, "goto", &format!("<time>{time_ms}</time>"))
 }
 
-/// A step from where the connection is: an export reads a span with `goto` and then `next`
-/// (export.rs). Nothing else is ever sent as a method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Next,
-    #[cfg_attr(not(test), allow(dead_code))]
-    Previous,
-    #[cfg_attr(not(test), allow(dead_code))]
-    Begin,
-    #[cfg_attr(not(test), allow(dead_code))]
-    End,
-}
-
-pub fn step_xml(id: u32, step: Step) -> String {
-    method_call(id, match step { Step::Next => "next", Step::Previous => "previous", Step::Begin => "begin", Step::End => "end" }, "")
+/// `next`: the group after the one where the connection is. An export reads a span with `goto`
+/// and then this (export.rs).
+pub fn next_xml(id: u32) -> String {
+    method_call(id, "next", "")
 }
 
 /// `connectupdate`: a renewed token for a connection that is open.
@@ -452,9 +441,10 @@ impl Client {
         self.write(goto_xml(self.request, time_ms)).await.map(|_| self.request)
     }
 
-    pub async fn step(&mut self, step: Step) -> Result<u32, String> {
+    /// Asks for the group after the one it is at. Answers the number of the request.
+    pub async fn following(&mut self) -> Result<u32, String> {
         self.request += 1;
-        self.write(step_xml(self.request, step)).await.map(|_| self.request)
+        self.write(next_xml(self.request)).await.map(|_| self.request)
     }
 
     /// The answer to request `id`: answers to earlier requests that were not waited for are
@@ -958,8 +948,8 @@ mod tests {
         let pictures = connect_playback_xml(camera, "T", Picture::Jpeg { width: 640, height: 640 });
         assert!(pictures.contains("<alwaysstdjpeg>yes</alwaysstdjpeg>") && !pictures.contains("multipartdata"));
         assert_eq!(goto_xml(3, 1796911697192), "<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><requestid>3</requestid><methodname>goto</methodname><time>1796911697192</time></methodcall>\r\n\r\n");
-        assert_eq!([Step::Next, Step::Previous, Step::Begin, Step::End].map(|s| step_xml(4, s)).map(|x| x.split("<methodname>").nth(1).unwrap().split('<').next().unwrap().to_string()), ["next", "previous", "begin", "end"]);
-        for xml in [raw, pictures, goto_xml(1, 1), step_xml(1, Step::Next)] {
+        assert!(next_xml(4).contains("<requestid>4</requestid><methodname>next</methodname></methodcall>"));
+        for xml in [raw, pictures, goto_xml(1, 1), next_xml(1)] {
             assert!(!xml.contains("<methodname>live<") && !xml.to_lowercase().contains("privacymask"));
         }
     }
@@ -986,7 +976,7 @@ mod tests {
         let mut client = Client::playback(Box::new(near), "638bc8f1-cf28-4329-b8e6-5bba37bdb48f", Picture::Raw);
         assert_eq!(client.connect("t").await, Ok(Ok(())));
         assert_eq!(client.goto(500).await, Ok(1));
-        let second = client.step(Step::Next).await.unwrap();
+        let second = client.following().await.unwrap();
         let got = client.group(second).await.unwrap();
         assert_eq!((got.request, got.prev, got.current, got.next, got.mask.as_deref()), (2, 1000, 2000, 2000, Some("none")));
         assert_eq!(got.pictures, vec![Event::Frame { codec: Codec::H264, key: true, timestamp_ms: 2000, data: key.into() }]);

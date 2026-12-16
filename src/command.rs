@@ -276,6 +276,7 @@ impl Recorders {
         self.command(r, token, "PTZMoveHome", &device(camera)).await.map(|_| ())
     }
 
+    #[allow(clippy::too_many_arguments)] // the parameters of `PTZCenter`, in its order
     pub async fn ptz_center(&self, r: &Recorder, token: &str, camera: &str, width: f64, height: f64, x: f64, y: f64) -> Result<(), Failed> {
         self.command(r, token, "PTZCenter", &format!("{}{}", device(camera), center_xml(width, height, x, y))).await.map(|_| ())
     }

@@ -34,7 +34,7 @@ use serde_json::{json, Value};
 use tokio::time::Instant;
 
 use crate::command::{Failed, Move};
-use crate::live::{Browser, Live, Recheck, Sockets, STOPPING};
+use crate::live::{Browser, Live, Recheck, Sockets, GOING_AWAY, STOPPING};
 use crate::recorders::Recorder;
 
 /// How long things wait, and how much gets through. One place, so the tests can hurry.
@@ -258,9 +258,9 @@ impl Steering {
 }
 
 /// The token of the signed-in user for recording servers; `true` asks for a new one.
-pub type UserToken = Arc<dyn Fn(bool) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> + Send + Sync>;
+pub type UserToken = Arc<dyn Fn(bool) -> crate::live::Asking<Result<String, String>> + Send + Sync>;
 /// Whether the user is (still) signed in and may move the camera, and may send it to presets.
-pub type Rights = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = (bool, bool)> + Send>> + Send + Sync>;
+pub type Rights = crate::live::Ask<(bool, bool)>;
 
 pub struct Ptz {
     live: Arc<Live>,
@@ -284,13 +284,7 @@ impl Ptz {
     /// Waits for that, `limit` at most, and answers how many sockets are left: each of them
     /// can be a camera that was not told to stop.
     pub async fn close_all(&self, limit: Duration) -> usize {
-        let (open, left) = self.sockets.close_all(limit).await;
-        if left > 0 {
-            crate::error!("ptz sockets did not all end in time, a camera may still be moving open={open} left={left} limit_s={}", limit.as_secs());
-        } else {
-            crate::info!("ptz sockets ended for the stop open={open}");
-        }
-        left
+        self.sockets.close_all("ptz", limit, Some("a camera may still be moving")).await
     }
 
     fn take(&self, who: &str, now: Instant) -> Result<(), Instant> {
@@ -315,6 +309,7 @@ impl Ptz {
 }
 
 /// `GET /api/ptz/{camera}` for a signed-in user who may move the camera: the WebSocket.
+#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
 pub fn upgrade(ptz: Arc<Ptz>, who: String, camera: &str, headers: &HeaderMap, secure: bool, token: UserToken, rights: Rights, ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: &str| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
@@ -421,7 +416,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
         Err((_, text)) => {
             crate::warn!("ptz socket refused camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", &text));
             page.say(json!({ "type": "error", "text": text, "fatal": true }).to_string()).await;
-            page.close(false).await;
+            page.close(None).await;
             return;
         }
     };
@@ -484,7 +479,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                                 steering.unknown(m, Instant::now() + pace.answer);
                             }
                             refusals += 1;
-                            crate::warn!("ptz move not done camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", &failed.sentence()));
+                            crate::warn!("ptz move not done camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", failed.sentence()));
                             open = page.say(hand.refusal(&failed)).await;
                         }
                     }
@@ -634,7 +629,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
         }
     }
     crate::info!("ptz socket closed camera={camera} {} s={} asks={asks} moves={moves} refused={refusals} stopped={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), steering.moving.is_none(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
-    page.close(reason == STOPPING).await;
+    page.close((reason == STOPPING).then_some(GOING_AWAY)).await;
     drop(door);
 }
 

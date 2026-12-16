@@ -393,7 +393,7 @@ pub fn parse_facets(body: &str) -> Vec<Facet> {
         .iter()
         .map(|f| {
             let mut values: Vec<FacetValue> = f["values"].as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().map(|v| FacetValue { value: text(&v["field_value"]), hits: v["hits"].as_u64().unwrap_or(0) }).collect();
-            values.sort_by(|a, b| b.hits.cmp(&a.hits));
+            values.sort_by_key(|v| std::cmp::Reverse(v.hits));
             values.truncate(FACET_VALUES);
             let field = names::english(&text(&f["field_name"])).to_string();
             if field == names::ACCESS_FIELD {
