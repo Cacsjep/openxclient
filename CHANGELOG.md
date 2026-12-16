@@ -7,6 +7,10 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+### Added
+
+- Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
+
 ### Changed
 
 - An export of one video file comes as a ZIP with `export.txt` too, so whoever receives it can see who exported it and check its SHA-256.

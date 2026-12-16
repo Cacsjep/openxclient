@@ -46,6 +46,8 @@ A grid picked from the tree holds at most 16 cameras ("A grid shows at most 16 c
 What you pick is shown in a tab. The tabs are in a row at the top, beside the round button; the row is there
 as soon as something is shown.
 
+![The Viewing mode with five tabs, the first one pinned and shown](../../../assets/screens/view-tabs.png)
+
 - Every pick opens a tab of its own: from the tree, the [smart bar](../../start/smart-bar/) or a link.
   Something that is open in a tab already is shown in that tab.
 - **Ctrl** or **Shift** on a camera in the tree grows the selection in the open tab instead, unless that tab is
@@ -120,6 +122,8 @@ Without the permission to read them, the tree says "Milestone does not let you r
 - **Drag across squares to join them** into one large cell; press a joined cell to split it again. With the
   keyboard: arrow keys move, Shift + arrow keys select, Enter joins, Delete splits.
 - **Reset** goes back to plain squares.
+
+![The layout editor: four columns and three rows, some squares joined into larger cells](../../../assets/screens/layout-editor.png)
 
 A layout has at most 64 cells. Cameras keep their place by the order of the cells. When a new layout has fewer
 cells than the view has cameras, the dialog says how many cameras do not fit and are taken out, before you save.

@@ -15,6 +15,8 @@ It opens in both modes:
 
 The same key closes it again, and so do **Esc** and a press beside it.
 
+![The smart bar over the Viewing mode with “gate” typed: cameras, a camera group, a view, alarms and a command](../../../assets/screens/smart-bar.png)
+
 ## Only one kind
 
 The chips under the field (**Cameras**, **Groups**, **Views**, **Alarms**, **Configuration**,

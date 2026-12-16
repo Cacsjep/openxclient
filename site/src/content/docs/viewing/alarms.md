@@ -18,6 +18,8 @@ The newest alarm comes first. Each row is one line: an icon for the state (a bel
 Medium orange, Low grey), the name of the alarm (bold while it is new) and its time. Point at a row to read its
 priority, state and source.
 
+![The list of alarms beside a view, with the number of new alarms on the switch](../../../assets/screens/alarms.png)
+
 - **Search alarms…** finds alarms by name, message and source (**Ctrl+F** while the list is shown).
 - The state beside it: **Open** (New, In progress and On hold together; the start), **New**, **In progress**,
   **On hold** or **Closed**. Closed alarms are shown only under **Closed**.
@@ -47,6 +49,8 @@ dialog opens:
   its history (when, who, what changed, the comment), and the buttons **Acknowledge**, **Put on hold**,
   **Close…**, **Assign to me** and **Comment**. What is typed into **Comment** goes along with any of them. The
   dialog waits until Milestone has the change and then shows it.
+
+![An alarm at the moment it was raised: two cameras, a short timeline, its facts, its history and the actions](../../../assets/screens/alarm-dialog.png)
 
 **Close…** asks for a comment and, when Milestone keeps reasons for closing, the **Reason for closing**. An alarm
 definition can make the reason or the comment necessary; the dialog says so before anything is sent.

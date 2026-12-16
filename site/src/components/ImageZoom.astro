@@ -1,0 +1,91 @@
+---
+// A press on a picture of a page opens it large, in one dialog for the whole page. On a screen too small for the
+// whole picture it keeps a size that can be read and is panned. Styles: "A picture opened large" in
+// src/styles/openxclient.css. The script has no address in it, so the offline build can put it into a file.
+---
+
+<dialog class="oxc-zoom">
+	<button type="button" aria-label="Close">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+	</button>
+	<div class="oxc-zoom-pane"></div>
+</dialog>
+
+<script>
+	// Shrunk below FITS of its own size a screenshot cannot be read: it is then shown at READABLE and panned.
+	const FITS = 0.65;
+	const READABLE = 0.8;
+
+	const dialog = document.querySelector<HTMLDialogElement>('dialog.oxc-zoom')!;
+	const close = dialog.querySelector('button')!;
+	const pane = dialog.querySelector<HTMLElement>('.oxc-zoom-pane')!;
+	const large = new Image();
+	pane.append(large);
+	// The size of the file (large.width is the size it is shown at).
+	let width = 0;
+	let height = 0;
+
+	const size = () => {
+		// Measured without the picture: scrollbars it caused would count as room that is taken.
+		const { scrollLeft, scrollTop } = pane;
+		large.style.width = '0';
+		const room = getComputedStyle(pane);
+		const fit = Math.min(
+			1,
+			(pane.clientWidth - parseFloat(room.paddingLeft) - parseFloat(room.paddingRight)) / width,
+			(pane.clientHeight - parseFloat(room.paddingTop) - parseFloat(room.paddingBottom)) / height,
+		);
+		large.style.width = `${Math.floor(width * (fit < FITS ? READABLE : fit))}px`;
+		pane.scrollTo(scrollLeft, scrollTop);
+	};
+
+	// Fingers may zoom the whole page further: the button stays in the corner of what is in sight, at its size.
+	const keepButton = () => {
+		const v = window.visualViewport;
+		if (v) close.style.transform = v.scale === 1 ? '' : `translate(${v.offsetLeft + v.width - pane.offsetWidth}px, ${v.offsetTop}px) scale(${1 / v.scale})`;
+	};
+
+	/** Opens `img`; `x` and `y` (0 to 1) are the place in it that was pressed and is shown first. */
+	const open = (img: HTMLImageElement, x: number, y: number) => {
+		// The attributes are the size of the file; src is the full picture, the smaller ones are in srcset only.
+		width = Number(img.getAttribute('width')) || img.naturalWidth;
+		height = Number(img.getAttribute('height')) || img.naturalHeight;
+		large.style.aspectRatio = `${width} / ${height}`;
+		large.alt = img.alt;
+		large.src = img.src;
+		dialog.setAttribute('aria-label', img.alt);
+		// The dialog gives the focus back to what had it.
+		img.focus({ preventScroll: true });
+		dialog.showModal();
+		size();
+		keepButton();
+		pane.scrollTo(
+			large.offsetLeft + x * large.offsetWidth - pane.clientWidth / 2,
+			large.offsetTop + y * large.offsetHeight - pane.clientHeight / 2,
+		);
+	};
+
+	for (const img of document.querySelectorAll<HTMLImageElement>('main img')) {
+		if (img.closest('a, button')) continue;
+		img.classList.add('oxc-zoomable');
+		img.tabIndex = 0;
+		img.setAttribute('role', 'button');
+		img.setAttribute('aria-haspopup', 'dialog');
+		img.addEventListener('click', (e) => open(img, e.offsetX / img.offsetWidth, e.offsetY / img.offsetHeight));
+		img.addEventListener('keydown', (e) => {
+			if (e.key !== 'Enter' && e.key !== ' ') return;
+			e.preventDefault();
+			open(img, 0, 0);
+		});
+	}
+
+	// Anything but the picture closes; Escape does by itself.
+	dialog.addEventListener('click', (e) => {
+		if (e.target !== large) dialog.close();
+	});
+	window.addEventListener('resize', () => {
+		if (dialog.open) size();
+	});
+	window.visualViewport?.addEventListener('resize', keepButton);
+	window.visualViewport?.addEventListener('scroll', keepButton);
+</script>
