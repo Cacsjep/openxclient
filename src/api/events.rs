@@ -12,7 +12,8 @@ use axum::http::{Method, StatusCode};
 use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
-use super::{bad, fail, not_found, not_too_often, refused, said, shown, ApiError, App, Me, R};
+use super::rules::audit;
+use super::{bad, fail, not_found, not_too_often, refused, shown, ApiError, App, Me, R};
 use crate::milestone::MsError;
 
 /// One kind: its part of the address of this service, Milestone's resource, and its words.
@@ -217,19 +218,27 @@ pub(crate) fn checked(asked: &Map<String, Value>, definitions: &Value) -> Result
 /// The rules and alarm definitions that name an id anywhere in them, as `{kind, id, name}`. None
 /// when they could not be read. Ids are compared in small letters.
 pub(crate) async fn used_by(me: &Me, ids: &[String]) -> Option<Vec<Value>> {
-    let ids: Vec<String> = ids.iter().filter(|i| !i.is_empty()).map(|i| i.to_lowercase()).collect();
+    Some(users_among(&may_use(me).await?, ids))
+}
+
+/// Every rule and alarm definition with its kind and itself as text in small letters: one
+/// reading of both, for any number of things. None when one could not be read.
+async fn may_use(me: &Me) -> Option<Vec<(&'static str, Value, String)>> {
     let (rules, defs) = tokio::join!(me.client.call(Method::GET, "rules?disabled", None), me.client.call(Method::GET, "alarmDefinitions?disabled", None));
     let mut out = vec![];
     for (kind, list) in [("rule", rules.ok()?), ("alarmDefinition", defs.ok()?)] {
-        for item in list["array"].as_array().into_iter().flatten() {
-            let own = item["id"].as_str().unwrap_or("").to_lowercase();
-            let text = item.to_string().to_lowercase();
-            if ids.iter().any(|id| *id != own && text.contains(id.as_str())) {
-                out.push(json!({ "kind": kind, "id": item["id"], "name": item["name"] }));
-            }
-        }
+        out.extend(list["array"].as_array().into_iter().flatten().map(|item| (kind, item.clone(), item.to_string().to_lowercase())));
     }
     Some(out)
+}
+
+/// Those of `all` that name one of `ids` anywhere in them, as `{kind, id, name}`.
+fn users_among(all: &[(&'static str, Value, String)], ids: &[String]) -> Vec<Value> {
+    let ids: Vec<String> = ids.iter().filter(|i| !i.is_empty()).map(|i| i.to_lowercase()).collect();
+    all.iter()
+        .filter(|(_, item, text)| ids.iter().any(|id| !item["id"].as_str().unwrap_or("").eq_ignore_ascii_case(id) && text.contains(id.as_str())))
+        .map(|(kind, item, _)| json!({ "kind": kind, "id": item["id"], "name": item["name"] }))
+        .collect()
 }
 
 /// The ids by which rules and alarm definitions name a thing: its own, and for a generic event
@@ -284,13 +293,9 @@ pub async fn list(Extension(me): Extension<Me>, Path(kind): Path<String>) -> R {
     let mut items = listed(&me.client.call(Method::GET, &path, None).await?);
     if t.key == "userevents" {
         // Who uses which event: one reading of the rules and definitions, matched per event.
-        let (rules, defs) = tokio::join!(me.client.call(Method::GET, "rules?disabled", None), me.client.call(Method::GET, "alarmDefinitions?disabled", None));
-        if let (Ok(rules), Ok(defs)) = (rules, defs) {
-            let all: Vec<(&str, &Value, String)> = [("rule", &rules), ("alarmDefinition", &defs)].iter().flat_map(|(k, l)| l["array"].as_array().into_iter().flatten().map(move |i| (*k, i, i.to_string().to_lowercase()))).collect();
+        if let Some(all) = may_use(&me).await {
             for item in &mut items {
-                let mine: Vec<String> = names_of(item).iter().map(|i| i.to_lowercase()).collect();
-                let by: Vec<Value> = all.iter().filter(|(_, i, text)| mine.iter().any(|id| i["id"].as_str().is_none_or(|own| !own.eq_ignore_ascii_case(id)) && text.contains(id.as_str()))).map(|(k, i, _)| json!({ "kind": k, "id": i["id"], "name": i["name"] })).collect();
-                item["usedBy"] = json!(by);
+                item["usedBy"] = json!(users_among(&all, &names_of(item)));
             }
         }
     }
@@ -337,6 +342,12 @@ fn built_in(item: &Value) -> bool {
     item["subtype"].as_str().is_some_and(|s| s != "UserDefined")
 }
 
+/// Sends a write. Milestone may say a value it was sent back in its refusal, so a body that holds
+/// a secret goes out with `call_once`, which takes every secret of the body out of the error.
+async fn send(me: &Me, method: Method, path: &str, body: Map<String, Value>) -> Result<Value, MsError> {
+    if body.keys().any(|k| hidden(k)) { me.client.call_once(method, path, Value::Object(body)).await } else { me.client.call(method, path, Some(Value::Object(body))).await }
+}
+
 /// `POST /api/events/{kind}` `{values}`: a new one, with the defaults of Milestone's template
 /// under what was given. Audited with the outcome.
 pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Path(kind): Path<String>, Json(asked): Json<Value>) -> R {
@@ -360,16 +371,8 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Path(k
     if let Some(Value::Array(list)) = body.get_mut("recipients") {
         list.retain(|r| r.as_str().is_some_and(|r| !r.trim().is_empty()));
     }
-    let secrets: Vec<String> = body.iter().filter(|(k, _)| hidden(k)).filter_map(|(_, v)| v.as_str().filter(|v| !v.is_empty()).map(String::from)).collect();
-    let sent = if secrets.is_empty() { me.client.change_once(Method::POST, t.resource, Value::Object(body)).await } else { me.client.call_once(Method::POST, t.resource, Value::Object(body)).await };
-    let result = sent.map_err(|mut e| {
-        secrets.iter().for_each(|secret| e.message = e.message.replace(secret.as_str(), "***"));
-        e
-    });
-    app.store.audit(&me.user, &format!("{} created", t.audit), &match &result {
-        Ok(_) => name.clone(),
-        Err(e) => format!("{name} ({})", said(e)),
-    }, result.is_ok());
+    let result = send(&me, Method::POST, t.resource, body).await;
+    audit(&app, &me, &format!("{} created", t.audit), &name, &result);
     let made = result.map_err(refused)?;
     let id = made["result"]["id"].as_str().or(made["result"]["path"]["id"].as_str()).unwrap_or("").to_string();
     Ok(Json(json!({ "ok": true, "id": id, "name": name })))
@@ -393,19 +396,9 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path((
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let defs = &read["definitions"];
     let what: Vec<String> = changes.iter().map(|(k, v)| change_said(k, &defs[k.as_str()], &before[k.as_str()], v)).collect();
-    // Milestone may say a value it was sent back in its refusal: a secret is taken out of it.
-    let secrets: Vec<String> = changes.iter().filter(|(k, _)| hidden(k)).filter_map(|(_, v)| v.as_str().filter(|v| !v.is_empty()).map(String::from)).collect();
-    let path = format!("{}/{id}", t.resource);
-    let sent = if secrets.is_empty() { me.client.call(Method::PATCH, &path, Some(Value::Object(changes.clone()))).await } else { me.client.call_once(Method::PATCH, &path, Value::Object(changes.clone())).await };
-    let result = sent.map_err(|mut e| {
-        secrets.iter().for_each(|secret| e.message = e.message.replace(secret.as_str(), "***"));
-        e
-    });
     let renamed = changes.contains_key("name") && changes.len() == 1;
-    app.store.audit(&me.user, &format!("{} {}", t.audit, if renamed { "renamed" } else { "changed" }), &match &result {
-        Ok(_) => format!("{name}: {}", what.join(", ")),
-        Err(e) => format!("{name}: {} ({})", what.join(", "), said(e)),
-    }, result.is_ok());
+    let result = send(&me, Method::PATCH, &format!("{}/{id}", t.resource), changes).await;
+    audit(&app, &me, &format!("{} {}", t.audit, if renamed { "renamed" } else { "changed" }), &format!("{name}: {}", what.join(", ")), &result);
     result.map_err(|e| if e.status == Some(404) { not_found(&format!("This {}", t.word)) } else { refused(e) })?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -423,10 +416,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path((
     let users = used_by(&me, &names_of(&before)).await.unwrap_or_default();
     let left = if users.is_empty() { String::new() } else { format!("; named by {}", users.iter().filter_map(|u| u["name"].as_str().map(|n| format!("“{n}”"))).collect::<Vec<_>>().join(", ")) };
     let result = me.client.call(Method::DELETE, &format!("{}/{id}", t.resource), None).await;
-    app.store.audit(&me.user, &format!("{} deleted", t.audit), &match &result {
-        Ok(_) => format!("{name}{left}"),
-        Err(e) => format!("{name}{left} ({})", said(e)),
-    }, result.is_ok());
+    audit(&app, &me, &format!("{} deleted", t.audit), &format!("{name}{left}"), &result);
     result.map_err(|e| if e.status == Some(404) { not_found(&format!("This {}", t.word)) } else { refused(e) })?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }
@@ -441,10 +431,7 @@ pub async fn trigger(State(app): State<App>, Extension(me): Extension<Me>, Path(
     let before = data(me.client.call(Method::GET, &format!("userDefinedEvents/{id}"), None).await.map_err(gone_as(t))?);
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let result = me.client.change_once(Method::POST, "events", json!({ "type": id })).await;
-    app.store.audit(&me.user, "User-defined event triggered", &match &result {
-        Ok(_) => name.clone(),
-        Err(e) => format!("{name} ({})", said(e)),
-    }, result.is_ok());
+    audit(&app, &me, "User-defined event triggered", &name, &result);
     result.map_err(|e| match e.status {
         Some(400) if e.message.to_lowercase().contains("unknown source") => bad("Milestone does not know this event yet: a new user-defined event is known to its event service only some time after it was made."),
         _ => refused(e),
