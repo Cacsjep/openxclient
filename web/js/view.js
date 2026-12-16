@@ -1384,7 +1384,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
     mode = wanted = wants === 'archive' ? 'archive' : 'live';
     if (wanted === 'live') forgetReason();
-    startAt = Number(at) > 0 ? Number(at) : 0;
+    // Only a time recordings can be of (the bounds of the service): the timeline of a time no date can be never comes to its end.
+    startAt = Number(at) >= 946684800000 && Number(at) <= Date.now() + 86400000 ? Number(at) : 0;
     picked = [];
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);
