@@ -11,6 +11,7 @@ short line in plain words (what the user gets, not how).
 
 - A sound for a new alarm, off unless you switch it on in the Client Settings.
 - Activity, Log and Milestone's audit and system log can be downloaded as CSV, with the search, filters, level and range that are set.
+- A basic user can be asked to set a new password at the next sign-in, and the sign-in page says so instead of "Wrong user name or password".
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
 ### Changed

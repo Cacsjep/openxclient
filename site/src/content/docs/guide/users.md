@@ -33,7 +33,7 @@ search icon among the buttons of the page opens **Search users…**. Press a car
 
 ## New basic user
 
-**New basic user…**: **User name**, **Description**, **Password** twice, and the user groups to put the user
+**New basic user…**: **User name**, **Description**, **Password** twice, whether the user has to set a **New password at the next sign-in**, and the user groups to put the user
 into. **Create user** makes the user in Milestone.
 
 What Milestone refuses is said in a sentence: a name that is taken, a password that is too simple.
@@ -47,17 +47,19 @@ To give the user permissions, put them into a role: drag the user onto a [role](
 
 - **Description**
 - **New password** and **Repeat password**. Leave empty to keep the password.
+- **New password at the next sign-in**. Milestone then takes the password only for setting a new one. The user does that in
+  XProtect Smart Client or XProtect Web Client; until then the sign-in page of OpenXClient says "Milestone asks
+  you to set a new password first. …". A password that you type here does not switch it off.
 - **Activated (can sign in to Milestone)**. Switched off, the user is locked in Milestone and cannot sign in
   with any client.
 - **Delete user** deletes the basic user in Milestone, after a question.
 
 What OpenXClient refuses:
 
-- deactivating **yourself** or the **service account**,
+- deactivating **yourself** or the **service account**, or asking either for a new password at the next sign-in,
 - switching a user who is on a work schedule: the shifts decide when this user can sign in.
 
-A user cannot be renamed here, and there is no option to make the user change the password at the next sign-in.
-Use Management Client for both.
+A user cannot be renamed: Milestone does not take another name for a basic user.
 
 ## Several users at once
 

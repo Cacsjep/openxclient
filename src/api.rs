@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog;
-use crate::milestone::{Milestone, MsError, Visible, LOGIN_OVER};
+use crate::milestone::{Milestone, MsError, Visible, LOGIN_OVER, NEW_PASSWORD_FIRST};
 use crate::models::*;
 use crate::store::Store;
 use crate::sync::{Conn, Directory, Worker};
@@ -1438,6 +1438,11 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Res
     let client = Milestone::for_user(&settings).map_err(|e| bad(e.message))?;
     let (name, sid) = match client.who_am_i().await {
         Ok(who) => who,
+        // The password was right: no guess, and the user is told what to do.
+        Err(e) if e.message == NEW_PASSWORD_FIRST => {
+            app.store.audit(&settings.username, "Sign-in refused", "Has to set a new password first", false);
+            return refused_login(StatusCode::FORBIDDEN, e.message).await;
+        }
         Err(e) if e.bad_login => {
             // The name as it was typed is not written: a password typed into the wrong field would be.
             tried.wrong = true;
@@ -1679,11 +1684,13 @@ const REFRESHES_A_MINUTE: u32 = 30;
 // ---------- basic users
 
 #[derive(Deserialize, Default)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 struct BasicUser {
     name: String,
     description: String,
     password: Option<String>,
+    /// Whether Milestone asks for a new password before the next sign-in; left as it is when nothing is said.
+    must_change: Option<bool>,
 }
 
 /// The name somebody gave to `what`, trimmed: something, on one line, and no longer than `most`.
@@ -1703,7 +1710,7 @@ async fn basic_user_name(me: &Me, sid: &str) -> String {
 async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
     let name = name_of(Some(&req.name), "A basic user", NAME_AT_MOST)?;
     let password = req.password.filter(|p| !p.is_empty()).ok_or_else(|| bad("Password is required"))?;
-    let user = match me.client.create_basic_user(&name, &req.description, &password).await {
+    let user = match me.client.create_basic_user(&name, &req.description, &password, req.must_change == Some(true)).await {
         Ok(user) => user,
         Err(e) => {
             // Milestone's own words for it are a line of a protocol; the dialog gets a sentence like for groups and roles.
@@ -1713,22 +1720,44 @@ async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
             return Err(e);
         }
     };
-    app.store.audit(&who, "Basic user created", &user.display_name, true);
+    let must = if req.must_change == Some(true) { "; new password at the next sign-in: on" } else { "" };
+    app.store.audit(&who, "Basic user created", &format!("{}{must}", user.display_name), true);
     app.conn.invalidate();
     Ok(Json(json!(user)))
 }
 
 async fn get_basic_user(Extension(me): Extension<Me>, Path(sid): Path<String>) -> R {
     let sid = user_id(&sid)?;
-    Ok(Json(json!({ "description": me.client.basic_user_description(&sid).await.map_err(gone("This user"))? })))
+    let (_, description, must_change) = me.client.basic_user(&sid).await.map_err(gone("This user"))?;
+    Ok(Json(json!({ "description": description, "mustChange": must_change })))
 }
 
 async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>, Json(req): Json<BasicUser>) -> R {
     let sid = user_id(&sid)?;
     let client = me.client.clone();
-    let name = basic_user_name(&me, &sid).await;
+    let (name, must_before) = match client.basic_user(&sid).await {
+        Ok((name, _, must)) if !name.is_empty() => (name, must),
+        _ => (sid.clone(), false),
+    };
+    let mut changes = json!({ "description": req.description });
+    let mut flag = String::new();
+    if let Some(must) = req.must_change {
+        // With the flag on Milestone gives no token: the service would stand still, and whoever asks would be out.
+        let own = app.conn.settings().map(|s| s.username).unwrap_or_default();
+        if must && name.eq_ignore_ascii_case(&own) {
+            return Err(bad("This is the login of the service itself. If it had to set a new password, OpenXClient could no longer work."));
+        }
+        if must && name.eq_ignore_ascii_case(&who) {
+            return Err(bad("You cannot ask this of the user you are signed in with. Type a new password instead."));
+        }
+        changes["forcePasswordChange"] = json!(must);
+        if must != must_before {
+            let word = |on| if on { "on" } else { "off" };
+            flag = format!("; new password at the next sign-in: {} -> {}", word(must_before), word(must));
+        }
+    }
     // Two requests: Activity says how far it got, also when the second one failed.
-    let described = client.update_basic_user(&sid, &req.description).await;
+    let described = client.update_basic_user(&sid, &changes).await;
     let password = req.password.filter(|p| !p.is_empty());
     let changed = match (&described, &password) {
         (Ok(()), Some(p)) => Some(client.set_basic_user_password(&sid, p).await),
@@ -1741,7 +1770,7 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         (Ok(()), None) => "",
     };
     let result = described.and_then(|()| changed.unwrap_or(Ok(()))).map_err(gone("This user"));
-    note(&app, &who, "Basic user updated", &format!("{name}{said}"), &result);
+    note(&app, &who, "Basic user updated", &format!("{name}{flag}{said}"), &result);
     app.conn.invalidate();
     result?;
     done()
@@ -3864,6 +3893,8 @@ mod tests {
         tokens: Arc<Mutex<HashMap<String, usize>>>,
         /// The users whose password was changed since their first token: no further token, and the one they have is refused.
         changed: Arc<Mutex<Vec<String>>>,
+        /// What was sent to change a basic user.
+        written: Arc<Mutex<Vec<Value>>>,
     }
 
     impl Fake {
@@ -3874,7 +3905,8 @@ mod tests {
 
     fn fake_milestone() -> Fake {
         let (asked, tokens, changed) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(HashMap::new())), Arc::new(Mutex::new(Vec::<String>::new())));
-        let (a, t, c) = (asked.clone(), tokens.clone(), changed.clone());
+        let written = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let (a, t, c, w) = (asked.clone(), tokens.clone(), changed.clone(), written.clone());
         let forbidden = || (403, json!({ "error": { "httpCode": 403, "details": [{ "errorText": "You do not have sufficient permissions to complete the operation.", "errorTextId": "VMO61008" }] } }).to_string());
         let member = |name: &str| json!({ "sid": format!("S-{name}"), "displayName": name, "name": name, "identityType": "BasicUser", "relations": { "self": { "id": format!("id-{name}") } } });
         let base = stand_in(move |head, body| {
@@ -3883,6 +3915,10 @@ mod tests {
                 let field = |name: &str| body.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).unwrap_or("").to_string();
                 let user = field("username");
                 let count = { let mut all = t.lock().unwrap(); let n = all.entry(user.clone()).or_insert(0usize); *n += 1; *n };
+                // As 2026 R2 answers a right password that has to be changed first.
+                if field("password") == "expired" {
+                    return (400, "{\"error\":\"invalid_grant\",\"error_description\":\"invalid_username_or_password\",\"error_code\":\"ChangePassword\"}".into());
+                }
                 if field("password") == "wrong" || !["service", "boss", "sub", "op"].contains(&user.as_str()) || (count > 1 && c.lock().unwrap().contains(&user)) {
                     return (400, "{\"error\":\"invalid_grant\"}".into());
                 }
@@ -3903,6 +3939,9 @@ mod tests {
                 "roles" | "basicUsers" if user == "op" => forbidden(),
                 "roles" => (200, json!({ "array": [{ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }, { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" }] }).to_string()),
                 "basicUsers" => (200, json!({ "array": (["service", "boss", "sub", "op"].map(|n| json!({ "sid": format!("S-{n}"), "displayName": n, "name": n, "status": "Enabled" }))) }).to_string()),
+                // The flag of "boss" is on already.
+                p if get && p.starts_with("basicUsers/s-1-5-21-1-2-3-") => { let n = ["service", "boss", "sub", "op"][p.as_bytes()[p.len() - 1] as usize % 4]; (200, json!({ "data": { "name": n, "description": "x", "forcePasswordChange": n == "boss" } }).to_string()) }
+                p if p.starts_with("basicUsers/s-1-5-21-1-2-3-") => { w.lock().unwrap().push(serde_json::from_str(body).unwrap_or_default()); (200, "{\"data\":{}}".into()) }
                 p if p == format!("roles/{ADMINS}/users") => (200, json!({ "array": [member("service"), member("boss")] }).to_string()),
                 p if p == format!("roles/{GUARDS}/users") => (200, json!({ "array": [member("sub")] }).to_string()),
                 p if p == format!("roles/{GUARDS}") => (200, json!({ "data": { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" } }).to_string()),
@@ -3936,7 +3975,7 @@ mod tests {
                 _ => (404, String::new()),
             }
         });
-        Fake { base, asked, tokens, changed }
+        Fake { base, asked, tokens, changed, written }
     }
 
     /// As `ask`, with what the answer says about the cookie: its `Set-Cookie` line, when it has one.
@@ -4127,6 +4166,40 @@ mod tests {
         let (_, said, _) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &boss)], "").await;
         assert_eq!((&said["user"], &said["why"]), (&Value::Null, &json!("ended")));
         assert_eq!(ask_cookie(at, "GET", "/api/session", &[], "").await.1["why"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_password_that_has_to_be_changed_first_is_said_so_and_is_no_wrong_attempt() {
+        let fake = fake_milestone();
+        let (app, at) = served("expired", Some(&fake.base), true).await;
+        // More often than a name may be guessed at a minute.
+        for _ in 0..6 {
+            assert_eq!(ask(at, "POST", "/api/login", &[("Content-Type", "application/json")], "{\"username\":\"sub\",\"password\":\"expired\"}").await, (403, NEW_PASSWORD_FIRST.into()));
+        }
+        let entry = app.store.audit_page("", 0, 1).0.remove(0);
+        assert_eq!((entry.user.as_str(), entry.action.as_str(), entry.detail.as_str(), entry.success), ("sub", "Sign-in refused", "Has to set a new password first", false));
+        assert_eq!(ask(at, "POST", "/api/login", &[("Content-Type", "application/json")], "{\"username\":\"sub\",\"password\":\"wrong\"}").await, (401, "Wrong user name or password".into()));
+    }
+
+    #[tokio::test]
+    async fn a_basic_user_is_asked_for_a_new_password_but_never_the_service_or_who_asks() {
+        let fake = fake_milestone();
+        let (app, at) = served("mustchange", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let me = [("Cookie", cookie.as_str()), ("Content-Type", "application/json")];
+        // The last digit chooses the user of the stand-in: 0 the service, 1 who asks, 2 another one.
+        let user = |n: u8| format!("/api/basicusers/S-1-5-21-1-2-3-{n}");
+        assert_eq!(ask_json(at, "GET", &user(1), &me, "").await, (200, json!({ "description": "x", "mustChange": true })));
+        for (n, why) in [(0, "This is the login of the service itself."), (1, "You cannot ask this of the user you are signed in with.")] {
+            let (status, said) = ask(at, "PUT", &user(n), &me, "{\"description\":\"x\",\"mustChange\":true}").await;
+            assert!(status == 400 && said.starts_with(why), "{status} {said}");
+        }
+        assert!(fake.written.lock().unwrap().is_empty());
+        assert_eq!(ask(at, "PUT", &user(2), &me, "{\"description\":\"x\",\"mustChange\":true}").await.0, 200);
+        assert_eq!(app.store.audit_page("", 0, 1).0[0].detail, "sub; new password at the next sign-in: off -> on");
+        // Nothing said about it: nothing is sent about it.
+        assert_eq!(ask(at, "PUT", &user(2), &me, "{\"description\":\"y\"}").await.0, 200);
+        assert_eq!(*fake.written.lock().unwrap(), [json!({ "description": "x", "forcePasswordChange": true }), json!({ "description": "y" })]);
     }
 
     #[tokio::test]

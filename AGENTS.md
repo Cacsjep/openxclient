@@ -932,7 +932,7 @@ some failed; the page must show them.
 | Area | Entry names and details |
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
-| Users and roles | "Basic user updated" and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset", "PTZ home". |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
@@ -1622,6 +1622,12 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   `http://videoos.net/2/XProtectCSServerCommand`, with `instanceId` and `currentToken`, Bearer header.
   Answer in about 13 ms: a token starting `TOKEN#`, time to live 240 minutes. Renewal gives a new token.
   The service renews 60 s before the end.
+- [M] **A new password at the next sign-in** (`forcePasswordChange` of a basic user, 2026 R2): the token is refused with
+  400 `invalid_grant` and the same `error_description` as a wrong password, but with `error_code` `ChangePassword`, and
+  only when the password is right (a wrong one: `InvalidCredentials`). The sign-in says so (403,
+  `NEW_PASSWORD_FIRST`), counts no wrong attempt and writes "Sign-in refused". The user sets the password in a client of
+  Milestone, or on the page of its identity server (`https://vms.example/IDP` leads to "Set password" after the
+  login, [M] seen, not carried out; [D] the link of the Smart Client). No route for it was found in the REST interface, so it is not built.
 - [M] An OAuth access token is **not** accepted by the recorder's image protocol ("Security token
   invalid"); the SOAP token is needed.
 
@@ -1705,6 +1711,11 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   `hardwareDriverSettings`; [C] PATCH of a MIP item (mobile server; measured with one harmless write).
 - [M] Side effect: patching hardware `userName` changes `passwordLastModified`; this cannot be put
   back.
+- [M] **Basic users** (2026 R2): settable are `description`, `status`, `forcePasswordChange` (in the `POST` too) and
+  `canChangePassword` ([D] not used). **A rename is refused** (400 "property cannot be changed: Name"), so it is not
+  offered. `forcePasswordChange` stays on when an administrator sets a password (`ChangePasswordBasicUser`) and goes with a
+  `PATCH`; `without_secrets` takes the key out by its name, so it is read with `Milestone::basic_user`. Never set for
+  the login of the service or of whoever asks.
 - [M] Moving a device group by patching `relations.parent` answers 400 "Another item with the same name
   already exits": misleading, it simply is not possible.
 
@@ -2733,9 +2744,8 @@ To build:
 2. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
 3. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
 4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
-5. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
-6. Sign-in with Windows (AD) accounts. Licence activation.
-7. Export: audio (no microphone of the test system records).
+5. Sign-in with Windows (AD) accounts. Licence activation.
+6. Export: audio (no microphone of the test system records).
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 
