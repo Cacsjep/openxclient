@@ -48,6 +48,8 @@ export function resetAll() {
 }
 
 let asked = 0; // grows when the user changes: a reading that was on its way for the one before is dropped
+let readings = 0; // numbers the full readings as they start
+let newest = 0; // the number of the one shown: one that started earlier and comes later is not taken any more
 let later = null;
 const bus = new EventTarget();
 /** Runs `fn` whenever the data or the status changed. Returns a function that stops it. */
@@ -83,23 +85,21 @@ export const group = (id) => ix.group.get(id);
 export const role = (id) => ix.role.get(String(id).toLowerCase());
 export const now = () => wall(S.data.now) || new Date();
 export const sameId = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-/** Deactivated by a work schedule, because the user is off shift. */
-let offList = null;
+let offList = null; // the list `offSet` was made of
 let offSet = new Set();
 /** Whether Milestone says this basic user cannot log in now: deactivated by a work schedule or by hand. */
 export const isDisabled = (sid) => {
   if (offList !== S.data.disabled) { offList = S.data.disabled; offSet = new Set(offList || []); }
   return offSet.has(String(sid).toUpperCase());
 };
-/** A basic user that can log in. Not known for Windows accounts, nor while Milestone is away. */
-export const isActive = (u) => u.kind !== 'Windows' && Array.isArray(S.data.disabled) && !isDisabled(u.sid);
 /** On an active work schedule: its shifts decide when the user can log in. */
 export const isControlled = (sid) => (S.data.work?.controlled || []).includes(String(sid).toUpperCase());
+/** Deactivated by a work schedule, because the user is off shift. */
 export const isOffShift = (sid) => (S.data.work?.locked || []).includes(String(sid).toUpperCase());
 export const onShift = (sid) => S.data.work?.onDuty?.[String(sid).toUpperCase()];
 export const isAdminRole = (r) => r.roleType !== 'UserDefined';
 /** In an administrator role: such users are never deactivated, and stay out of user groups and work schedules. */
-export const isAdminUser = (sid) => S.data.memberships.some((m) => sameId(m.sid, sid) && ix.role.get(String(m.roleId).toLowerCase())?.roleType !== 'UserDefined' && role(m.roleId));
+export const isAdminUser = (sid) => membershipsOf(sid).some((m) => { const r = role(m.roleId); return !!r && isAdminRole(r); });
 export const ADMIN_WHY = 'administrator: never deactivated';
 /** Splits users into those that may go into a group or onto a shift, and the administrators among them. */
 export const withoutAdmins = (users) => ({ ok: users.filter((u) => !isAdminUser(u.sid)), admins: users.filter((u) => isAdminUser(u.sid)) });
@@ -111,9 +111,11 @@ export const warningsOf = (sid) => S.data.access[String(sid).toUpperCase()]?.war
 export const rolesOf = (sid) => S.data.access[String(sid).toUpperCase()]?.roles || [];
 export const groupName = (id) => group(id)?.name || '(deleted group)';
 
-/** "On Guards December": the work schedules that name a group on any day. */
+/** The work schedules that name a group on any day. */
+export const schedulesOf = (g) => S.data.work.schedules.filter((w) => Object.values(w.days || {}).some((d) => d.groupIds.includes(g.id)));
+/** "On Guards December": those schedules in words. */
 export function groupUseText(g) {
-  const on = (S.data.work?.schedules || []).filter((w) => Object.values(w.days || {}).some((d) => d.groupIds.includes(g.id))).map((w) => w.name);
+  const on = schedulesOf(g).map((w) => w.name);
   return on.length ? `On ${on.join(', ')}` : 'On no work schedule';
 }
 
@@ -134,10 +136,12 @@ export async function refreshStatus() {
   tell('status');
 }
 
-/** Reads everything. `fresh` makes the service ask Milestone again instead of using what it read a moment ago. */
 let edits = 0; // counts the local reads, so a slow full read that started before one does not undo it
+/** Reads everything. `fresh` makes the service ask Milestone again instead of using what it read a moment ago. */
 export async function reloadAll(fresh = false) {
   const mine = asked;
+  const number = ++readings;
+  const late = () => mine !== asked || number < newest; // somebody else is signed in, or a later reading is shown already
   try {
     const before = edits;
     // "Too many requests" is the service holding this page back, not Milestone being away:
@@ -151,14 +155,15 @@ export async function reloadAll(fresh = false) {
       throw held; // the very first reading: nothing is there to show, and the banner says why
     }
     if (before !== edits) data = { ...data, ...(await get('data/local')) };
-    if (mine !== asked) return;
+    if (late()) return;
+    newest = number;
     S.data = data;
     S.error = '';
   } catch (e) {
-    if (mine !== asked || e.status === 401) return;
+    if (late() || e.status === 401) return;
     // Milestone is away: what the service keeps itself is still shown.
     S.error = e.message;
-    try { const local = await get('data/local'); if (mine !== asked) return; S.data = { ...S.data, ...local }; } catch { /* the service is away too */ }
+    try { const local = await get('data/local'); if (late()) return; S.data = { ...S.data, ...local }; } catch { /* the service is away too */ }
   }
   S.loaded = true;
   index();
@@ -178,7 +183,7 @@ export async function reloadLocal() {
     S.data = { ...S.data, ...local };
     index();
     tell('data');
-  } catch { /* the full read below says what is wrong */ }
+  } catch { if (mine !== asked) return; /* else the full read below says what is wrong */ }
   clearTimeout(later);
   later = setTimeout(async () => {
     await refreshStatus();

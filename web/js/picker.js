@@ -2,7 +2,7 @@
 // group or role, cameras and devices of a group, events of a device, what a link of a rule names, the event of a rule or an alarm
 // definition (a folder per event group), drivers, groups and owners are all chosen in it, so they look and behave the same.
 import { h, fill, icon, matches, NATURAL } from './util.js';
-import { formDialog } from './ui.js';
+import { formDialog, chip } from './ui.js';
 import { sortedUsers } from './state.js';
 
 let ids = 0;
@@ -47,8 +47,9 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   const list = h('div', { class: 'pk-list', role: 'listbox', tabindex: '0', 'aria-multiselectable': many ? 'true' : null, 'aria-label': label || placeholder.replace(/…$/, '') });
   const search = h('ak-field', { type: 'search', placeholder, class: 'grow pk-search' });
   const seg = kinds && kinds.length > 1 ? h('ak-seg', { value: kind, label: 'Kind' }, kinds.map((k) => h('option', { value: k.value }, k.label))) : null;
-  const offChip = h('button', { class: 'pill tiny chip', type: 'button', 'aria-pressed': 'false', hidden: true }, 'Show disabled');
-  const onlyChip = onlyPicked ? h('button', { class: 'pill tiny chip', type: 'button', 'aria-pressed': String(only) }, 'Only ticked') : null;
+  const offChip = chip('Show disabled', false, (on) => { showOff = on; paint(); });
+  offChip.hidden = true;
+  const onlyChip = onlyPicked ? chip('Only ticked', only, (on) => { only = on; paint(); }) : null;
   const isFolder = (it) => !!it.kids;
   /** Scrolls the list (only the list, never the dialog around it) so the row is in sight. */
   const reveal = (el, middle = false) => {
@@ -255,8 +256,6 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   });
   const clear = () => { search.value = ''; term = ''; paint(); };
   seg?.addEventListener('change', (e) => { if (e.target === seg) { kind = String(e.detail ?? seg.value); cur = -1; anchor = -1; paint(); } });
-  onlyChip?.addEventListener('click', () => { only = !only; onlyChip.setAttribute('aria-pressed', String(only)); paint(); });
-  offChip.addEventListener('click', () => { showOff = !showOff; offChip.setAttribute('aria-pressed', String(showOff)); paint(); });
 
   /** Ticks or unticks every row shown (not the fixed ones above, not the locked, not folders). */
   function tick(on) {
@@ -305,11 +304,6 @@ export async function pickDialog({ title, primary = 'Choose', danger = false, ne
   return how === 'saved' ? p.chosen() : null;
 }
 
-/**
- * The event of a rule or an alarm definition, in one tree: a folder per event group (`groups`: [{ value, label }]), its events
- * read by `eventsOf(group)` ([{ value, label }]) when the folder is opened or a search needs it, each group once while `cache`
- * lives. `now` is { group, type }. Resolves to { group, type, label } or null.
- */
 /** "VideoSource" → "Video source": the first part of an ONVIF topic as words. */
 const topicWords = (t) => t.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/ (\w)/g, (x, c) => (/[A-Z]{2}/.test(x) ? x : ` ${c.toLowerCase()}`));
 /**
@@ -324,6 +318,11 @@ export function topicOf(label) {
   const parts = path.split('/');
   return { name: [words || leaf, after].filter(Boolean).join(' '), group: [topicWords(parts[0]), ...parts.slice(1)].join(' / '), search: label, tip: label };
 }
+/**
+ * The event of a rule or an alarm definition, in one tree: a folder per event group (`groups`: [{ value, label }]), its events
+ * read by `eventsOf(group)` ([{ value, label }]) when the folder is opened or a search needs it, each group once while `cache`
+ * lives. `now` is { group, type }. Resolves to { group, type, label } or null.
+ */
 export async function pickEvent({ title = 'Event', groups, eventsOf, cache = new Map(), now = {} }) {
   const kids = (g) => async () => {
     if (!cache.has(g)) { const p = Promise.resolve(eventsOf(g)); cache.set(g, p); p.catch(() => cache.delete(g)); }
