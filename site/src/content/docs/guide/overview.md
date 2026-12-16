@@ -59,7 +59,7 @@ The left side of the Configuration is a narrow rail of the areas and, beside it,
 | --- | --- |
 | **Overview** | This page |
 | **Servers** | **Recording servers** (each with its hardware, and below a hardware its cameras), **Failover servers**, **Mobile servers**. See [Servers](../servers/). |
-| **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events) and Alarm definitions. See [Rules and events](../rules-events/). |
+| **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events), Alarm definitions and, for administrators, XVideo-Wall. See [Rules and events](../rules-events/) and [XVideo-Wall](../video-wall/). |
 | **Devices** | Milestone's device groups: Cameras, Microphones, Speakers, Metadata, Inputs, Outputs. See [Devices](../devices/). |
 | **Security** | **Warnings** (users with a warning, only while there are any), **Users** (Basic users, Windows users and, for administrators, Not in any group and User groups; see [Users](../users/)), **Roles** (every role with its members; see [Roles](../roles/)) and, for administrators, **Work schedules** (see [Work schedules](../work-schedules/)). |
 | **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, License information. |

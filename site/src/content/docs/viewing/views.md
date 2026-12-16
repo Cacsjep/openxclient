@@ -116,7 +116,6 @@ Without the permission to read them, the tree says "Milestone does not let you r
 
 **Layout** in the dialogs of a view:
 
-- **Start from**: One camera, 2 × 2, 3 × 3, 4 × 4, 1 large + 5, 1 large + 7.
 - **Columns** and **Rows**, 1 to 8 each.
 - **Drag across squares to join them** into one large cell; press a joined cell to split it again. With the
   keyboard: arrow keys move, Shift + arrow keys select, Enter joins, Delete splits.

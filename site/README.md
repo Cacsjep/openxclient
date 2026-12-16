@@ -81,7 +81,7 @@ So:
    every `index.html`, loads only its own files and has no inline script, which is exactly what that handler and
    that policy allow. The pages are static and public, like the sign-in page; the service asks for a session
    only under `/api/`.
-3. The UI links to `docs/index.html` (its Help button), and the installer adds a Start menu entry for it.
+3. The UI links to `docs/index.html` (**Documentation** in the menu of the round button), and the installer adds a Start menu entry for it.
 
 Search is left out offline because Pagefind needs WebAssembly, which that policy refuses. A debug build
 (`cargo run`) reads `web/` from disk, so the docs show there after `npm run install:offline`.

@@ -4,7 +4,7 @@
 
 /* ==== tokens ==== */
 /* Colours and sizes of the community look, dark first. The primary colour (main action, links, focus,
-   selection) is not here: each site takes one file of primary/ (yellow, purple or blue). */
+   selection) is in the next section. */
 :root {
   --bg: #000;
   --surface: #1c1c1e;
@@ -15,15 +15,9 @@
   --group-hover: #1c1c1f;
   --sep: #26262a;
   --field: #141416;
-  /* Strip behind a field's label, and row strips in lists. */
-  --label: #0c0c0c;
-  --strip: #0c0c0c;
-  --strip-hover: #141416;
   --text: #fff;
   --sec: #a1a1a8;
   --faint: #6e6e75;
-  --on-bg: #fff;
-  --on-fg: #000;
   --orange: #ff9f0a;
   --red: #ff6961;
   --green: #30d158;
@@ -36,7 +30,7 @@
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
   color-scheme: dark;
 }
-/* The light side, on a site that offers it. The values are nave's. */
+/* The light side. */
 :root[data-theme='light'] {
   --bg: #e9e9ee;
   --surface: #fff;
@@ -46,14 +40,9 @@
   --group-hover: #f0f0f4;
   --sep: #dedee3;
   --field: #fff;
-  --label: #fff;
-  --strip: #fff;
-  --strip-hover: #f0f0f4;
   --text: #000;
   --sec: #636368;
   --faint: #7c7c82;
-  --on-bg: #1c1c1e;
-  --on-fg: #fff;
   --orange: #a84e00;
   --red: #c4001a;
   --green: #1f8f3f;
@@ -77,7 +66,7 @@
 }
 
 /* ==== pills ==== */
-/* Pill buttons: .pill, .pill.primary (the primary colour), .pill.small, and a .count badge. */
+/* Pill buttons: .pill, .pill.primary (the primary colour) and .pill.small. */
 /* ---- Pills ---- */
 .pill {
   height: 44px; min-width: 44px; box-sizing: border-box; padding: 0 20px; border-radius: 22px;
@@ -90,13 +79,10 @@
 .pill.primary:hover { background: var(--fill-hover); }
 .pill.small { height: 36px; min-width: 36px; padding: 0 16px; border-radius: 18px; font-size: 13px; background: var(--group); }
 .pill.small:hover { background: var(--group-hover); }
-.pill.small.primary { background: var(--fill); color: var(--on-fill); }
-.pill.small.primary:hover { background: var(--fill-hover); }
-.count { margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--surface-hover); color: var(--sec); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* ==== starlight ==== */
-/* Starlight (oadm.app, MSCP): the community catalogue look, built on acapkit's rules. A black
-   page with one rounded panel, three notches cut into its top edge (astro/Header.astro), flat low-contrast faces,
+/* Starlight's frame: the community catalogue look, built on acapkit's rules. A black
+   page with one rounded panel, three notches cut into its top edge (Header.astro), flat low-contrast faces,
    strips whose pocket keeps the height of one line, light and dark with one stored choice. No bottom tab bar. */
 :root {
   /* Inter (the site loads @fontsource-variable/inter); the system font until it is there. */
@@ -110,7 +96,6 @@
   /* Text greys and hairlines. */
   --bh-text: #c9c6d4; --bh-text-2: #8e8b9c; --bh-line: rgba(255, 255, 255, 0.08); --bh-line-strong: rgba(255, 255, 255, 0.16);
   --foot: #060607;
-  --logo-filter: brightness(0) invert(1);
 
   --sl-font: var(--font);
   --sl-font-mono: var(--mono);
@@ -144,7 +129,6 @@
   --face: #fff; --face-hover: #fafafc; --chip: #ececf0; --chip-hover: #e2e2e7;
   --bh-text: #3a3a40; --bh-text-2: #636368; --bh-line: rgba(0, 0, 0, 0.08); --bh-line-strong: rgba(0, 0, 0, 0.18);
   --foot: #ececf0;
-  --logo-filter: brightness(0);
   --sl-color-gray-1: #1c1c1e;
   --sl-color-gray-2: #3a3a3e;
   --sl-color-gray-3: var(--sec);
@@ -164,7 +148,7 @@
 ::selection { background: var(--selection); }
 html { background: var(--panel); }
 body { letter-spacing: -0.01em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-/* While the theme changes, colours fade with acapkit's motion tokens (astro/Header.astro sets the class). */
+/* While the theme changes, colours fade with acapkit's motion tokens (Header.astro sets the class). */
 :root.cl-theming *, :root.cl-theming *::before, :root.cl-theming *::after {
   transition: background-color var(--t2) var(--ease), color var(--t2) var(--ease), border-color var(--t2) var(--ease) !important;
 }
@@ -209,7 +193,6 @@ body { letter-spacing: -0.01em; -webkit-font-smoothing: antialiased; -moz-osx-fo
   font-size: 15.5px; font-weight: 650; letter-spacing: -0.02em; transition: background var(--t1) var(--ease); text-decoration: none;
 }
 .cl-brand .site-title:hover { background: var(--surface); }
-.cl-brand .site-title img { height: 22px; width: auto; }
 /* The theme switch: a sun on the dark side, a moon on the light side, turning in with acapkit's spring. */
 .cl-theme { position: relative; }
 .cl-theme svg { transition: transform var(--t3) var(--ease-spring), opacity var(--t2) var(--ease); }
@@ -276,11 +259,10 @@ h1#_top { font-weight: 650; letter-spacing: -0.035em; }
 .sl-markdown-content a:not(.not-content *, [class]) { color: var(--accent); text-underline-offset: 3px; }
 .sl-markdown-content a:not(.not-content *, [class]):hover { color: var(--text); }
 .starlight-aside { border: 0; border-radius: var(--r); background: var(--face); box-shadow: inset 3px 0 0 var(--sl-color-asides-border); }
-.sl-link-card, .card.sl-flex {
+.card.sl-flex {
   border: 0 !important; border-radius: var(--pr) !important; background: var(--face) !important; box-shadow: none !important;
   transition: background var(--t1) var(--ease);
 }
-.sl-link-card:hover { background: var(--face-hover) !important; }
 .card .icon { color: var(--accent); }
 .pagination-links a { border: 0; border-radius: var(--r); background: var(--face); box-shadow: none; }
 .pagination-links a:hover { background: var(--face-hover); }
@@ -292,14 +274,10 @@ h1#_top { font-weight: 650; letter-spacing: -0.035em; }
 mobile-starlight-toc nav { border-bottom: 0; background: var(--panel); }
 .sl-markdown-content table { border-radius: var(--r); }
 .sl-markdown-content :is(th, td) { border-color: var(--sep); }
-.sl-badge { border: 0; border-radius: 13px; background: var(--chip); color: var(--text); text-transform: none; }
-.hero .action.primary, a.sl-link-button.primary { border: 0; border-radius: 22px; background: var(--fill); color: var(--on-fill); }
-.hero .action.secondary, a.sl-link-button.secondary { border: 0; border-radius: 22px; background: var(--surface); color: var(--text); }
 dialog[aria-label] { border-radius: calc(var(--r) + 6px); }
 
 /* ==== landing ==== */
-/* The start page of oadm.app and MSCP (astro/Hero.astro, astro/Catalog.astro, astro/Footer.astro) and the strips any
-   page may use: the catalogue variant of the community look. Flat faces, no gradients, no dots beside words. */
+/* The start page (Hero.astro, Landing.astro, Footer.astro) and the strips any page may use: the catalogue variant of the community look. Flat faces, no gradients, no dots beside words. */
 
 /* The start page fills the panel; its parts bring their own container. */
 :root[data-has-hero] .content-panel { padding: 0; }
@@ -325,14 +303,9 @@ dialog[aria-label] { border-radius: calc(var(--r) + 6px); }
 .cl-actions .pill { gap: 8px; color: var(--text); text-decoration: none; border: 0; font: inherit; font-weight: 600; cursor: pointer; transition: background var(--t1) var(--ease), transform var(--t1) var(--ease-spring); }
 .cl-actions .pill.primary { color: var(--on-fill); }
 .cl-actions .pill svg { width: 20px; height: 20px; flex: none; }
-.cl-actions .pill svg.mark { width: 13px; height: 18px; }
 .cl-landing .cl-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 28px; font-size: 0.92rem; color: var(--bh-text-2); }
 .cl-stats b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .cl-stats .sep { width: 1px; height: 13px; background: var(--bh-line-strong); }
-/* The security scan and the dependency check: separator and link sit in the row like the other numbers; a quiet link, underlined on hover. */
-.cl-stats .cl-scan:not([hidden]) { display: contents; }
-.cl-stats .cl-scan a { color: inherit; text-decoration: none; }
-.cl-stats .cl-scan a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---- Sections: a disc with the section's icon, its name, one sentence, then its entries as strips. ---- */
 .cl-section { padding-block: 28px; }
@@ -388,7 +361,6 @@ a.cl-row:hover .cl-cut:not(.start) .cl-go svg { transform: translateX(3px); }
 .cl-footer.compact .cl-bottom { padding-top: 0; border-top: 0; background: none; }
 .cl-brand-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 24px; padding-bottom: 32px; }
 .cl-brand-name { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; font-size: 1.08rem; letter-spacing: -0.03em; color: var(--text); }
-.cl-brand-name img { width: 26px; height: 26px; }
 .cl-about { max-width: 380px; margin: 16px 0 0 !important; line-height: 1.6; font-size: 0.95rem; color: var(--bh-text-2); }
 .cl-links { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; }
 .cl-links .cl-flink { display: inline-flex; align-items: center; gap: 8px; }
@@ -397,7 +369,6 @@ a.cl-row:hover .cl-cut:not(.start) .cl-go svg { transform: translateX(3px); }
 .cl-footer.compact .cl-legal { border-top: 0; padding-top: 0; }
 .cl-legal .small { font-size: 0.8rem; }
 .cl-powered { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--bh-text-2); }
-.cl-powered svg { width: 11px; height: 16px; color: var(--text); }
 .cl-tm { max-width: 900px; margin: 0 !important; padding-bottom: 36px; font-size: 0.72rem; line-height: 1.6; color: var(--bh-text-2); }
 /* Under a docs page: the compact footer only, in the content column. */
 .cl-footer.compact { margin-top: 3rem; padding-top: 1.5rem; }
@@ -405,6 +376,6 @@ a.cl-row:hover .cl-cut:not(.start) .cl-go svg { transform: translateX(3px); }
 .cl-footer.compact .cl-tm { padding-bottom: 0; }
 
 /* The current page in the sidebar, light theme: the rule for top-level links above is more specific than the one for
-   the current page; keep the current page in the primary colour, as in the dark theme (as on the MSCP site). */
+   the current page; keep the current page in the primary colour, as in the dark theme. */
 :root[data-theme='light'] .sidebar-content ul.top-level > li > a[aria-current='page'],
 :root[data-theme='light'] .sidebar-content ul.top-level > li > a[aria-current='page']:hover { background: var(--fill); color: var(--on-fill) !important; }

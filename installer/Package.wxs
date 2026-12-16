@@ -10,9 +10,9 @@
     FIREWALLPUBLIC=1   open the port on networks Windows holds for public too (a server that
                        stands alone, without a domain); without it: Domain and Private only
     DESKTOPSHORTCUT=0  no "OpenXClient" on the desktop (of all users); without it there is one
-  PORT, FIREWALLPUBLIC and DESKTOPSHORTCUT are remembered in the registry, so an upgrade keeps them; a value on
-  the command line of an installation or an upgrade wins over the remembered one. Running the
-  installer that is installed already once more is a repair, which changes none of them: to change
+  All four are remembered in the registry, so an upgrade keeps them; a value on the command line of an
+  installation or an upgrade wins over the remembered one. Running the
+  installer that is installed already once more is a repair, which changes none of them, whatever its command line says: to change
   the port of an installed version, remove it and install it again with PORT=... (the data
   folder stays).
 
@@ -41,13 +41,14 @@
 
     <!-- The port is remembered, so an upgrade keeps it. What the command line gives wins over
          what is remembered: it is put aside before the registry is read (which would overwrite
-         it) and put back after. Then the default. -->
+         it) and put back after. Then the default. Not for an installed product: a repair keeps what
+         is remembered, else the firewall rule would name another port than the service. -->
     <Property Id="PORT" Secure="yes">
       <RegistrySearch Id="FindPort" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Port" Type="raw" />
     </Property>
     <Property Id="CMDPORT" Secure="yes" />
-    <SetProperty Action="KeepPort" Id="CMDPORT" Value="[PORT]" Before="AppSearch" Sequence="both" Condition="PORT" />
-    <SetProperty Action="GivenPort" Id="PORT" Value="[CMDPORT]" After="AppSearch" Sequence="both" Condition="CMDPORT" />
+    <SetProperty Action="KeepPort" Id="CMDPORT" Value="[PORT]" Before="AppSearch" Sequence="both" Condition="PORT AND NOT Installed" />
+    <SetProperty Action="GivenPort" Id="PORT" Value="[CMDPORT]" After="AppSearch" Sequence="both" Condition="CMDPORT AND NOT Installed" />
     <SetProperty Action="DefaultPort" Id="PORT" Value="5290" After="GivenPort" Sequence="both" Condition="NOT PORT" />
     <!-- A text that is no number compares false with a number. -->
     <Launch Condition="Installed OR (PORT &gt;= 1 AND PORT &lt;= 65535)" Message="PORT must be a number from 1 to 65535." />
@@ -59,8 +60,8 @@
       <RegistrySearch Id="FindFirewallPublic" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="raw" />
     </Property>
     <Property Id="CMDFIREWALLPUBLIC" Secure="yes" />
-    <SetProperty Action="KeepFirewallPublic" Id="CMDFIREWALLPUBLIC" Value="[FIREWALLPUBLIC]" Before="AppSearch" Sequence="both" Condition="FIREWALLPUBLIC" />
-    <SetProperty Action="GivenFirewallPublic" Id="FIREWALLPUBLIC" Value="[CMDFIREWALLPUBLIC]" After="AppSearch" Sequence="both" Condition="CMDFIREWALLPUBLIC" />
+    <SetProperty Action="KeepFirewallPublic" Id="CMDFIREWALLPUBLIC" Value="[FIREWALLPUBLIC]" Before="AppSearch" Sequence="both" Condition="FIREWALLPUBLIC AND NOT Installed" />
+    <SetProperty Action="GivenFirewallPublic" Id="FIREWALLPUBLIC" Value="[CMDFIREWALLPUBLIC]" After="AppSearch" Sequence="both" Condition="CMDFIREWALLPUBLIC AND NOT Installed" />
     <SetProperty Action="DefaultFirewallPublic" Id="FIREWALLPUBLIC" Value="0" After="GivenFirewallPublic" Sequence="both" Condition="NOT FIREWALLPUBLIC" />
     <Property Id="FWPROFILES" Value="domain,private" />
     <SetProperty Action="PublicProfile" Id="FWPROFILES" Value="domain,private,public" After="DefaultFirewallPublic" Sequence="both" Condition="FIREWALLPUBLIC=&quot;1&quot;" />
@@ -71,9 +72,18 @@
       <RegistrySearch Id="FindDesktopShortcut" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="DesktopShortcut" Type="raw" />
     </Property>
     <Property Id="CMDDESKTOPSHORTCUT" Secure="yes" />
-    <SetProperty Action="KeepDesktopShortcut" Id="CMDDESKTOPSHORTCUT" Value="[DESKTOPSHORTCUT]" Before="AppSearch" Sequence="both" Condition="DESKTOPSHORTCUT" />
-    <SetProperty Action="GivenDesktopShortcut" Id="DESKTOPSHORTCUT" Value="[CMDDESKTOPSHORTCUT]" After="AppSearch" Sequence="both" Condition="CMDDESKTOPSHORTCUT" />
+    <SetProperty Action="KeepDesktopShortcut" Id="CMDDESKTOPSHORTCUT" Value="[DESKTOPSHORTCUT]" Before="AppSearch" Sequence="both" Condition="DESKTOPSHORTCUT AND NOT Installed" />
+    <SetProperty Action="GivenDesktopShortcut" Id="DESKTOPSHORTCUT" Value="[CMDDESKTOPSHORTCUT]" After="AppSearch" Sequence="both" Condition="CMDDESKTOPSHORTCUT AND NOT Installed" />
     <SetProperty Action="DefaultDesktopShortcut" Id="DESKTOPSHORTCUT" Value="1" After="GivenDesktopShortcut" Sequence="both" Condition="NOT DESKTOPSHORTCUT" />
+
+    <!-- Where the program goes: remembered like the port, so an upgrade does not move it back to
+         the standard folder. -->
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="FindInstallFolder" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="InstallFolder" Type="raw" />
+    </Property>
+    <Property Id="CMDINSTALLFOLDER" Secure="yes" />
+    <SetProperty Action="KeepInstallFolder" Id="CMDINSTALLFOLDER" Value="[INSTALLFOLDER]" Before="AppSearch" Sequence="both" Condition="INSTALLFOLDER AND NOT Installed" />
+    <SetProperty Action="GivenInstallFolder" Id="INSTALLFOLDER" Value="[CMDINSTALLFOLDER]" After="AppSearch" Sequence="both" Condition="CMDINSTALLFOLDER AND NOT Installed" />
 
     <!-- The icon of the product in the list of installed programs. The same file is installed
          beside the program for the entries in the Start menu and on the desktop, and it is
@@ -98,6 +108,7 @@
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Port" Type="string" Value="[PORT]" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="string" Value="[FIREWALLPUBLIC]" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="DesktopShortcut" Type="string" Value="[DESKTOPSHORTCUT]" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" />
         </Component>
       </Directory>
     </StandardDirectory>
@@ -156,14 +167,19 @@
          with what the folder gives: after the reset they get SYSTEM, the Administrators and the
          account of the service and nothing inherited (DataAclKeys), as the service sets it itself
          on a key it writes. It could not set that on a file of an earlier installation, which it
-         does not own. Without a key yet (a first installation) the action finds nothing: ignored. -->
+         does not own. Without a key yet (a first installation) the action finds nothing: ignored.
+         First of all everything in the folder belongs to the Administrators (DataOwner): every user
+         may make a folder in ProgramData, and whoever owns a folder or file can always give
+         themselves the rights back that are taken away here. -->
+    <CustomAction Id="DataOwner" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder].&quot; /setowner *S-1-5-32-544 /T /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="DataAclFolder" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder].&quot; /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F &quot;NT SERVICE\OpenXClient:(OI)(CI)M&quot; /C /Q" Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="DataAclChildren" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder]*&quot; /reset /T /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="DataAclKeys" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder]tls\key.pem*&quot; /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F &quot;NT SERVICE\OpenXClient:F&quot; /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="FirewallRemove" After="InstallFiles" />
       <Custom Action="FirewallAdd" After="FirewallRemove" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
-      <Custom Action="DataAclFolder" After="InstallServices" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="DataOwner" After="InstallServices" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="DataAclFolder" After="DataOwner" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
       <Custom Action="DataAclChildren" After="DataAclFolder" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
       <Custom Action="DataAclKeys" After="DataAclChildren" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
     </InstallExecuteSequence>

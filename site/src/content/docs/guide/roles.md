@@ -71,7 +71,8 @@ access.
   during**, the time profile for signing in; **Dual authorization**.
 - **Client**: the **Smart Client profile**, the **Default time profile** and **Anonymous during PTZ sessions**.
 
-Time profiles and Smart Client profiles are chosen here; they are made in Management Client.
+Time profiles and Smart Client profiles are chosen here. A [time profile](../rules-events/#time-profiles) is made under
+**Rules and events**, a Smart Client profile in Management Client.
 
 ### Overall security
 

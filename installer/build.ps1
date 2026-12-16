@@ -5,7 +5,7 @@
 # The documentation ships inside the program: before this script, put the offline copy of the website into
 # web\docs (cd site; npm ci --ignore-scripts; npm run build:offline; npm run install:offline). Without it the
 # script stops, unless -NoDocs is given: a test build without the documentation (the page shows no link to it
-# and the Start menu has no entry for it).
+# and the Start menu has no entry for it). -NoDocs only lets them be missing: docs that are in web\docs are shipped.
 #
 # -Version builds the installer under another version number than the one of Cargo.toml: only for trying an
 # upgrade (the program inside still says the version of Cargo.toml).
@@ -25,8 +25,10 @@ try {
     $msiVersion = ($Version -split '-')[0]
     New-Item -ItemType Directory -Force installer\out | Out-Null
     $msi = "installer\out\OpenXClient-$Version-win-x64.msi"
+    # Where cargo has put the program: CARGO_TARGET_DIR when it is set, else an old one would be packed.
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$root\target" }
     wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext `
-        -d "Version=$msiVersion" -d "Exe=$root\target\release\openxclient.exe" -d "Docs=$([int]$docs)" `
+        -d "Version=$msiVersion" -d "Exe=$target\release\openxclient.exe" -d "Docs=$([int]$docs)" `
         -o $msi
     if ($LASTEXITCODE -ne 0) { throw 'The installer did not build.' }
     Write-Host "Built $msi"

@@ -20,7 +20,7 @@ still missing is listed item by item on the
 One small Windows service, often on the management server, talks to Milestone and serves the page. Everyone signs
 in with their own Milestone login, from any system with a current browser: Windows, Linux or macOS (tried with
 Chrome and Edge). Administrators find users, roles and permissions, devices and hardware, camera settings,
-servers, licences, system status, work schedules and reports; operators live view, recordings, PTZ, exports and
+servers, rules and events, licences, system status, work schedules and reports; operators live view, recordings, PTZ, exports and
 alarms.
 
 The website and the user guide are at `https://cacsjep.github.io/openxclient/`, built from [`site/`](site/)
@@ -69,7 +69,8 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | Reports, Activity, own log, server report, Milestone audit and system log | Built |
 | Viewing mode: live, views, archive with timeline, PTZ, snapshot, export to MP4, Matroska or still images | Built; export without audio, at most 16 cameras and 24 hours |
 | Own certificate, installable as an app | Built |
-| Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Partly; only a log entry and a bookmark were tried as actions on a real system, the times of a time profile are set in the Management Client |
+| Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built; of the actions of a rule only a log entry and a bookmark were tried on a real system |
+| XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |
 | Alarms in the Viewing mode: list, acknowledge, hold, close, assign, comment | Built |
 | Sign-in with Windows (AD) accounts | Planned |
 | Smart Wall, client profiles | Not planned today |

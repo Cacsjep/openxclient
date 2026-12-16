@@ -157,6 +157,8 @@ A build under the earlier name was never released; whoever ran one from the sour
 - Work schedules: a user locked by OpenXClient is not forgotten because one reading of Milestone left the user out, nor because two readings within a minute did.
 - Server report: the password of the service account is taken out whatever its length, also where it stands directly before a letter, inside JSON or in an address.
 - A certificate of the management server that Windows does not trust is said as such in every language of Windows.
+- The installer remembers the folder of the program for an update, as it does the port; run once more as a repair it keeps port, firewall profiles and folder whatever its command line says.
+- The data folder belongs to the Administrators after an installation, also when somebody else had made it before.
 - The installer takes its firewall rule away at a removal; an installer of the same version that was built anew replaces the installed one instead of standing beside it.
 - A certificate key renewed by a run by hand (`--reset-connection`) stays readable for the installed service.
 - Deleting a role keeps its view group when a view was saved into it meanwhile.

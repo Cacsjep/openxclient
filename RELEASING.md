@@ -15,7 +15,7 @@ GitHub release. The website's download button then offers the new installer by i
   the version `0.2.0` (an MSI version is numbers only). A later `0.2.0`, or the next `-rc`, installs over it:
   the installer takes an installed product of the **same** version as one to replace
   (`AllowSameVersionUpgrades` in `installer/Package.wxs`), as long as it is another build (another product
-  code). The very same MSI run once more is a repair and changes nothing.
+  code). The very same MSI run once more is a repair and changes no setting.
 
 ## The changelog
 
@@ -31,7 +31,8 @@ the same file. The workflow refuses a tag without its section.
 1. `main` is green (workflow **ci**) and has everything the release should have.
 2. In one commit:
    - `Cargo.toml`: the new `version`; run `cargo check` so `Cargo.lock` follows;
-   - `CHANGELOG.md`: the section of the version with today's date;
+   - `CHANGELOG.md`: the section of the version with today's date, without the paragraph under `## [Unreleased]`
+     that says nothing is released yet (the section becomes the text of the GitHub release);
    - `site/src/data/features.json`: `basedOn` and `updated`, and every item that changed;
    - `site/src/assets/screens/*.png`: taken again from a running instance of this build, made anonymous as section 9 of `AGENTS.md` says, and `site/src/data/screens.json` with them.
 3. Commit (`chore: release X.Y.Z`), push to `main`, wait for **ci**.
@@ -65,8 +66,9 @@ the same file. The workflow refuses a tag without its section.
 3. **installer**: puts the offline docs into `web/docs/`, builds the release program (which carries `web/`
    inside), builds the MSI with WiX 5 from `installer/Package.wxs`, installs it on the runner, asks the page and
    `/docs/index.html` once and looks at the firewall rule; builds the MSI a second time (same version, another
-   product code) and installs it over the first with `PORT=5391 FIREWALLPUBLIC=1`: one product, the new port,
-   one rule with the Public profile; `PORT=http` is refused; then removes it and checks that service, product
+   product code) and installs it over the first with another port, folder and the Public profile and without the
+   desktop entry: one product, the new port, one rule; a third one without any property keeps all of that; the
+   installed one run again with another port is a repair and changes nothing; `PORT=http` is refused; then removes it and checks that service, product
    and firewall rule are gone.
 4. **release**: `SHA256SUMS.txt`, then the GitHub release with the section of `CHANGELOG.md` as its text.
 
@@ -91,21 +93,22 @@ A build without step 1 and 2 works (`installer\build.ps1 -NoDocs`): no button, n
 answers 404. `release.yml` always builds with the documentation. Do not loosen the content security policy
 for the documentation: search is left out of the offline copy because it would need `'wasm-unsafe-eval'`.
 
-## Going public
+## The settings of the repository
 
-- **Pages.** Switch Pages on (*Settings > Pages*, source **GitHub Actions**) before the first push to the
-  public `main`: `pages.yml` then publishes the website with every push that changes `site/` or
-  `CHANGELOG.md`. Look at `https://cacsjep.github.io/openxclient/` once afterwards (start page, Download,
-  Changelog, a docs page, an address that does not exist for the 404 page).
-- **A fresh history for the public repository.** The private history holds details of a test system and private
-  author addresses. The public repository starts with one commit of the finished tree, authored with the
-  identity that may be public.
-- On GitHub, once public: private vulnerability reporting on, Dependabot alerts and security updates on,
-  code scanning with CodeQL's default set-up on (JavaScript, Rust, Actions; it needs a paid plan while the
-  repository is private), `main` protected with the check **ci / ci-success** required and the review of the code
-  owner (`.github/CODEOWNERS`), the tags `v*` protected, workflow permissions read-only. Build provenance
-  attestations of the MSI (`actions/attest-build-provenance`) can then be added to the job **release**, as in the
-  owner's other project; they too need a public repository or a paid plan.
+The repository is public. What these files rely on, in its settings on GitHub; look at them before a release:
+
+- **Pages**: source **GitHub Actions** (*Settings > Pages*).
+- **Private vulnerability reporting** on (*Settings > Advanced Security*): `SECURITY.md` sends people there, and
+  without it the button **Report a vulnerability** does not exist.
+- **Dependabot** alerts and security updates on, **secret scanning** with push protection on.
+- **Code scanning** with CodeQL's default set-up on (JavaScript, Rust, Actions).
+- **`main`** protected: the check **ci-success** required, and the review of the code owner
+  (`.github/CODEOWNERS`); no force push.
+- **The tags `v*`** protected by a ruleset (*Settings > Rules*): pushing one publishes a release.
+- **Actions**: workflow permissions read-only; runs of pull requests from outside wait for an approval.
+
+Build provenance attestations of the MSI (`actions/attest-build-provenance`) can be added to the job **release**, as
+in the owner's other project.
 
 ## If something goes wrong
 
@@ -146,7 +149,8 @@ it has not been installed by its authors yet: do this once before the first tag)
 - `msiexec /i OpenXClient-<version>-win-x64.msi PORT=5391 /l*v install.log`; the service `OpenXClient` runs as
   `NT SERVICE\OpenXClient` (`sc.exe qc OpenXClient`) and listens on the port.
 - `icacls %ProgramData%\OpenXClient` names SYSTEM, the Administrators and the service only; so does
-  `tls\key.pem`. The firewall rule "OpenXClient" has the profiles Domain and Private.
+  `tls\key.pem`. The folder belongs to the Administrators (`(Get-Acl C:\ProgramData\OpenXClient).Owner`), also when
+  an ordinary user had made it before the installation. The firewall rule "OpenXClient" has the profiles Domain and Private.
 - The Start menu folder "OpenXClient" has "OpenXClient" and "OpenXClient documentation", the desktop has
   "OpenXClient"; all three show the icon of the product and open the page (the documentation) on the port.
   So do `openxclient.exe` in Explorer and Task Manager, and "OpenXClient" under *Settings > Apps*. Installed
@@ -161,7 +165,7 @@ it has not been installed by its authors yet: do this once before the first tag)
   and the stored connection; `FIREWALLPUBLIC=1` adds the Public profile and the next upgrade keeps it;
   `PORT=...` on the command line of an upgrade moves the page to that port (service, firewall rule, Start
   menu entries and the entry on the desktop), and the upgrade after it keeps that. **The same MSI run again is a repair**: it changes
-  neither port nor profiles. To change them for the installed version: uninstall, then install with
+  neither port nor profiles, also with `PORT=...` on its command line. To change them for the installed version: uninstall, then install with
   `PORT=...`; the data folder stays.
 - `PORT=0`, `PORT=70000` and `PORT=http` are refused with a sentence; so is a Windows before 10 / Server 2016.
 - An upgrade while the service is busy: the service stops within 25 s of being asked (10 s for live, archive

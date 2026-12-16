@@ -39,6 +39,7 @@ and not Milestone's:
 
 - [user groups](../../guide/user-groups/) and [work schedules](../../guide/work-schedules/),
 - [reports](../../guide/reports/),
+- [XVideo-Wall](../../guide/video-wall/) entries,
 - **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and Connection (service account,
   certificate, logging, server report),
 - sharing a [view](../../viewing/views/) with everybody.
@@ -51,9 +52,9 @@ copy) are theirs too.
 Somebody who is not an administrator sees what their role lets them read, and no more:
 
 - The **Viewing** mode with the cameras they may see.
-- In **Configuration**: the Overview, servers, devices, users, roles and **System > Milestone** (audit log,
-  system log, licence information), each cut down to their permissions. A role opens read-only.
-- **Not shown at all**: user groups, work schedules and the whole section **System > OpenXClient**. The service
+- In **Configuration**: the Overview, servers, devices, users, roles, rules and events and **System > Milestone**
+  (audit log, system log, licence information), each cut down to their permissions. A role opens read-only.
+- **Not shown at all**: user groups, work schedules, XVideo-Wall and the whole section **System > OpenXClient**. The service
   refuses these to non-administrators, reading included, whatever a page asks for.
 - A button for something Milestone would refuse anyway is hidden where OpenXClient knows it. Where it does not
   know, the button is there and Milestone's refusal is said in a sentence.

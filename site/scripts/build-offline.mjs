@@ -3,7 +3,7 @@
 //
 // Checked, because the product serves the copy under /docs/ with "default-src 'self'" and a computer without
 // internet must be able to read it:
-//   - index.html exists and the landing page was not built
+//   - index.html exists, the landing page and the download page were not built
 //   - no page loads anything from another host (scripts, styles, pictures, fonts, frames)
 //   - no address starts at the root ("/..."): the copy works under any path
 //   - no inline script and no inline event handler (script-src 'self')
@@ -56,7 +56,7 @@ for (const f of files.filter((f) => f.endsWith('.html'))) {
 	pages++;
 	const html = readFileSync(join(out, f), 'utf-8');
 	const dir = posix.dirname(f) === '.' ? '' : `${posix.dirname(f)}/`;
-	if (/class="oxc-download"/.test(html)) errors.push(`the landing page was built: ${f}`);
+	if (/class="(cl-landing|oxc-download)[ "]/.test(html)) errors.push(`the landing page or the download page was built: ${f}`);
 
 	for (const m of html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
 		const [, attrs = '', body] = m;

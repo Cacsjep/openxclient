@@ -87,6 +87,11 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | New, changed, made anew and copied rules, together | 30 |
 | New, changed and copied alarm definitions, together | 30 |
 | Alarm definitions opened | 60 |
+| The list of rules, and the list of alarm definitions | 60 each |
+| The overall security of all roles (the page asks every 3 seconds while it fills) | 240 |
+| Appointments and series of a time profile: added, changed, removed | 30 |
+| XProtect views: new, saved, deleted | 30 |
+| XVideo-Wall entries: new, changed, deleted, shown now | 30 |
 
 Reading everything again from Milestone (F5 on the tree) is taken 30 times a minute per person. Beyond that the
 service answers with what it read last, without an error.
@@ -106,6 +111,7 @@ More than this is refused, not cut:
 | Alarms changed at once | 100 |
 | Alarms in the list | The newest 1000 of a state |
 | Comment on an alarm | 1000 characters |
+| XVideo-Wall | 200 entries; in one entry 64 sources, 500 users and user groups, 16 cameras; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
 
 ## Rules and events
