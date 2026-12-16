@@ -369,7 +369,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   remembered in `shiftLocked`, written **before** the lock is set; an entry whose user can sign in is
   forgotten, one whose user is missing from the list only after **two readings at least 60 s apart**
   did not name it (`shiftMissed`; a list without times from an earlier build counts from the reading
-  that finds it). After a failed lock call the states are read once more. Pass and next edge are
+  that finds it). After a failed lock call the states are read once more; a lock or
+  unlock Milestone keeps refusing is tried every pass and written down once (`shifts::Refused`). Pass and next edge are
   reckoned from one `now`; no daylight-saving special case. **It does not turn user groups into role
   memberships**: a user group is a named list of users that a day of a work schedule names.
 - **Daily report (`Reports::run`)**: 06:00 by default, kept at most 365 days. A failure is one Activity
@@ -634,7 +635,7 @@ tree unless you were told to.
 | `bad(…)` | 400 | the request is wrong (validation) |
 | 401 | | no session |
 | 403 | | not allowed here; also Milestone's own 403, passed on with `said` |
-| `not_found`, `gone(what)` | 404 | the thing does not exist (any more) |
+| `not_found`, `gone(what)` | 404 | the thing does not exist (any more); also a user group or work schedule saved with an id that was deleted meanwhile (`Saved`) |
 | `conflict(…)` | 409 | state does not fit: needs a confirm (`needsConfirm`), a preview (`preview`), setup already done, login before setup |
 | 429 | | too many wrong passwords (5.1); `not_too_often` (2.5); a login whose permission tasks fill the paced line (`TOO_MANY_PACED`, 6.5) |
 | `kept(…)` | 500 | the own database did not take a write (`Store::try_…`); also a certificate or a report that could not be written |
@@ -663,7 +664,7 @@ some failed; the page must show them.
 | Area | Entry names and details |
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
-| Users and roles | "Basic user deleted" names the user, not its id; "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Users and roles | "Basic user updated" and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset", "PTZ home". |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
@@ -1169,7 +1170,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   with `--http`; `HttpOnly`, `SameSite=Strict`. 12 hours sliding, 24 hours at most; with "Remember me"
   30 days sliding (`Max-Age`), 90 days at most; 10 sessions per user. A session that is over is dropped
   by the timer, not only when its cookie comes again. **Every `Cookie` header of a request is read**
-  (`cookie` in `api.rs`): over HTTP/2 a browser sends one per cookie.
+  (`cookie` in `api.rs`): over HTTP/2 a browser sends one per cookie. Another management server under
+  Connection ends every session, and a sign-in still under way at the one before gets none (409).
 - Guessing: an attempt is **counted before Milestone is asked**, by name and address (5 a minute), by
   address (20) and for all (100), then 429. What one count refuses is taken off the narrower ones and
   never reaches the wider ones (one address cannot fill the count of all). Only Milestone's answer that
@@ -1220,7 +1222,7 @@ open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view 
 empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
-and work schedules; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
+and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
 signed-in user: the own session, `clientlog`, the mark of the first-start tour (`tour/shown`, a flag
 that hands out nothing; the first user may be an operator), own and shared views, own exports, live, archive, PTZ,
 alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there).

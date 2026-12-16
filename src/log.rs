@@ -66,7 +66,7 @@ impl Level {
     }
 }
 
-/// How large the files may get. Settings `logFileMb`, `logKeepDays`, `logMaxTotalMb`.
+/// How large the files may get. Setting `logLimits`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub file_bytes: u64,
@@ -323,7 +323,7 @@ fn json_secret(rest: &str, low: &str) -> Option<(usize, usize)> {
     while end < bytes.len() && !(bytes[end] == open && (escaped || bytes[end - 1] != b'\\')) {
         end += 1;
     }
-    let end = if escaped && end < bytes.len() && bytes[end - 1] == b'\\' && end - 1 >= at { end - 1 } else { end };
+    let end = if escaped && end < bytes.len() && bytes[end - 1] == b'\\' && end > at { end - 1 } else { end };
     Some((at, end - at))
 }
 

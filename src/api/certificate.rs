@@ -93,10 +93,12 @@ pub async fn post(State(app): State<App>, Extension(Who(who)): Extension<Who>, h
     answer["ok"] = json!(true);
     answer["applied"] = json!(taken.is_ok());
     if taken.is_err() {
-        answer["note"] = json!("The certificate was written, but the listener did not take it. Restart the OpenXClient service to use it.");
+        answer["note"] = json!(NOT_TAKEN);
     }
     Ok(Json(answer))
 }
+
+const NOT_TAKEN: &str = "The certificate was written, but the listener did not take it. Restart the OpenXClient service to use it.";
 
 /// `POST /api/settings/certificate/self-signed`: back to a certificate the service makes itself.
 pub async fn self_signed(State(app): State<App>, Extension(Who(who)): Extension<Who>, headers: HeaderMap, uri: Uri) -> R {
@@ -119,6 +121,9 @@ pub async fn self_signed(State(app): State<App>, Extension(Who(who)): Extension<
     let mut answer = view(&app, &host_of(&headers, &uri));
     answer["ok"] = json!(true);
     answer["applied"] = json!(taken.is_ok());
+    if taken.is_err() {
+        answer["note"] = json!(NOT_TAKEN);
+    }
     Ok(Json(answer))
 }
 
@@ -134,7 +139,7 @@ pub(crate) async fn renew_self_signed(app: &AppState) {
             app.store.audit("", "Certificate renewed", &format!("{said}{}", if taken.is_ok() { "" } else { " (written; the service must be restarted to use it)" }), true);
             crate::log::recovered("tls", "renew", "renewing the certificate of the page");
         }
-        // Tried again with every round of the timer: said once, not every day.
+        // Tried again with every round of the timer: said once, not every hour.
         Some(Err(e)) => crate::log::trouble("tls", "renew", &format!("the self-signed certificate of the page was not renewed {}", crate::log::kv("said", &e))),
     }
 }
