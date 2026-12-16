@@ -480,7 +480,7 @@ impl Cell {
             Err(e) => return Ended::Problem("error", e.message, recheck),
         };
         news.borrow_and_update();
-        let (addresses, _) = match live.addresses(r).await {
+        let (addresses, _) = match live.recorders.addresses(r).await {
             Ok(found) => found,
             Err(text) => {
                 live.forget(&self.camera);

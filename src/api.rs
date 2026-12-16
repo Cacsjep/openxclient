@@ -5107,6 +5107,9 @@ mod tests {
         app.store.audit("anna.keller", "Marker", "Gate North Camera at REC-ALPHA (rec-alpha.corp.example), licence M02-C02-262-02-ZZ99ZZ", true);
         app.store.audit("anna.keller", "Notification profile changed", "Night mail: recipients: [\"night.lead@mail.corp.example\"] -> [\"ward.boss@mail.corp.example\"]", true);
         app.store.audit("anna.keller", "Archive opened", &format!("Gate North Camera{}", reasons::because("Burglary \"case 7\" | told by Peter Pan")), true);
+        // A name that Activity alone does not teach: the detail of an entry with many users is too long for it.
+        app.store.try_save_wall(&mut crate::wall::Entry { name: "Westwing Lobby".into(), ..Default::default() }).unwrap();
+        app.store.audit("anna.keller", "XVideo-Wall entry created", &format!("Westwing Lobby: when Motion from Gate; to {}; shows nothing", "somebody, ".repeat(50)), true);
         let json = ("Content-Type", "application/json");
         let admin = [("Cookie", "oxc_session=tok"), json];
         // Not for who is no administrator, not from another page, and only the days there are.
@@ -5155,7 +5158,7 @@ mod tests {
         // Anonymised: nobody and nothing is named, and everyone has the same stand-in in every file.
         let files = fetch(true).await;
         for (name, text) in &files {
-            for named in ["anna.keller", "Anna Keller", "REC-ALPHA", "rec-alpha", "corp.example", "198.51.100.40", "198.51.100.205", "Gate North Camera", "Yard East Camera", "Axis Gate", "HQ-Site", "Night Guards", "tester", "root-cam", "Service-Pw-9931", "session-token-of-anna-5512", "M02-C02-262-02-ZZ99ZZ", "night.lead@", "ward.boss@", "Burglary", "Peter Pan"] {
+            for named in ["anna.keller", "Anna Keller", "REC-ALPHA", "rec-alpha", "corp.example", "198.51.100.40", "198.51.100.205", "Gate North Camera", "Yard East Camera", "Axis Gate", "HQ-Site", "Night Guards", "tester", "root-cam", "Service-Pw-9931", "session-token-of-anna-5512", "M02-C02-262-02-ZZ99ZZ", "night.lead@", "ward.boss@", "Burglary", "Peter Pan", "Westwing Lobby"] {
                 assert!(!text.to_lowercase().contains(&named.to_lowercase()), "{named} is in {name}: {}", text.lines().find(|l| l.to_lowercase().contains(&named.to_lowercase())).unwrap_or(""));
             }
         }

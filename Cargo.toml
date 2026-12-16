@@ -32,7 +32,7 @@ tokio-native-tls = "0.3"
 x509-parser = "0.18" # reads the certificate of the page: subject, names, validity
 ring = "0.17" # its SHA-256 fingerprint; rustls uses ring already
 p12-keystore = "0.4" # an own certificate that comes as a PFX/P12 file
-tokio-tungstenite = "0.29" # the events socket of the management server (wall.rs); also the client of the socket tests
+tokio-tungstenite = "0.29" # the events socket of the management server (events.rs); also the client of the socket tests
 zeroize = "1" # passwords and tokens held in memory are overwritten when their session ends; rustls brings it anyway
 
 [dev-dependencies]

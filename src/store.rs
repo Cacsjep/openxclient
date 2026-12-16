@@ -44,6 +44,13 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// sealed by an earlier version for the whole computer, and is sealed anew when it is read.
 const FOR_ACCOUNT: &str = "u1:";
 
+/// What an entry of the activity is read from, in this order.
+const AUDIT_COLUMNS: &str = "id, time, action, detail, success, user, rid";
+
+fn audit_entry(r: &rusqlite::Row) -> rusqlite::Result<AuditEntry> {
+    Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? })
+}
+
 /// A write the database did not take: an ERROR line, and a sentence for whoever asked for it.
 fn wrote(what: &str, result: rusqlite::Result<usize>) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| {
@@ -210,8 +217,8 @@ impl Store {
     /// The activity since `since` (RFC 3339), oldest first, for the server report.
     pub fn audit_since(&self, since: &str) -> Vec<AuditEntry> {
         let db = self.db();
-        let Ok(mut q) = db.prepare("SELECT id, time, action, detail, success, user, rid FROM audit WHERE time >= ?1 ORDER BY id") else { return vec![] };
-        q.query_map(params![since], |r| Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? })).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit WHERE time >= ?1 ORDER BY id")) else { return vec![] };
+        q.query_map(params![since], audit_entry).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
     /// The database as it is, for the server report: its tables with their columns and how many
@@ -236,9 +243,9 @@ impl Store {
         let filter = if words.is_empty() { String::new() } else { format!("WHERE {}", words.iter().enumerate().map(|(i, _)| format!("(action || ' ' || detail || ' ' || user || ' ' || rid) LIKE ?{} ESCAPE '\\'", i + 1)).collect::<Vec<_>>().join(" AND ")) };
         let db = self.db();
         let total: u64 = db.query_row(&format!("SELECT count(*) FROM audit {filter}"), rusqlite::params_from_iter(words.iter()), |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
-        let Ok(mut q) = db.prepare(&format!("SELECT id, time, action, detail, success, user, rid FROM audit {filter} ORDER BY id DESC LIMIT {take} OFFSET {offset}")) else { return (vec![], total) };
+        let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit {filter} ORDER BY id DESC LIMIT {take} OFFSET {offset}")) else { return (vec![], total) };
         let rows = q
-            .query_map(rusqlite::params_from_iter(words.iter()), |r| Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? }))
+            .query_map(rusqlite::params_from_iter(words.iter()), audit_entry)
             .map(|rows| rows.flatten().collect())
             .unwrap_or_default();
         (rows, total)

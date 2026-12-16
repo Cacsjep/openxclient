@@ -208,7 +208,7 @@ Installing or building a package runs its code with your rights.
 ### 0.11 What the machine checks
 
 `tools\check-agents.ps1` (run it before you say done): the rules marked "checked" here, the list of modules
-(section 11), hidden characters (a text that reads differently than it runs), files that never belong in the
+(section 11), hidden characters (a text that reads differently than it runs), file names beyond ASCII, files that never belong in the
 tree, `site\.npmrc`. A finding is fixed, not added to the script's exceptions; an exception needs its reason beside it.
 
 ---
@@ -304,7 +304,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
 | `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
-| `recorders.rs` | Recorder side: SOAP login for the recorder token, recorder address rule, `RecorderStatusService2` calls, back-off. |
+| `recorders.rs` | Recorder side: SOAP login for the recorder token, recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, presets, position; fault numbers to sentences. |
@@ -321,6 +321,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`), the page socket (`upgrade`, `serve`). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
+tokio-tungstenite for the events socket of the management server,
 rustls with ring through axum-server for the listener, rusqlite (bundled), rust-embed,
 windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, flate2, zeroize.
 **No outbound client follows a redirect** (`redirect(Policy::none())` in `milestone.rs`,
@@ -340,7 +341,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `ui.js` | Shared widgets: `menuAt` (entries `{label, icon, danger, disabled, key, run}` or `{sep: true}`; no title line; a line before what deletes; an entry with `items` opens a submenu beside it, by hover, press or →; ← goes back; the submenu stays once the pointer is on it), `confirmDialog`, `formDialog` (not closed by a press beside it once something was typed), `progressDialog`, `working`, `unsavedDialog`, `closeDialogs`, tables, `tableComfort` and `filterMenu` (4.5), `momentField` (4.5), `faces(names, most)` (people as overlapping initials, "+N" for the rest, all names as label and tip; `initials`), `rowKeys(box, selector, …)` (menu, arrows, Enter and Delete of the cards and rows of a list), `isMenuKey`, `said(icon, word, tone, cls)` (a state), `tag` / `tags` (chips that name things), `shareBar(parts)` (fill bar), `divider(handle, …)` (an edge to drag, by pointer and keys: both sides, the device page, table columns). |
 | `util.js` | `h()` DOM builder; natural sort (`byName`, `byNameOf`), formatting, **`when(v, how)`: the one way a date or time is written**, `dated(text)` (ISO moments in a service sentence shown with `when`), `debounce` with `flush`, `findToggle(field, label)` (4.5); `toast(text, {kind})` (4.5: top right, icon of its kind `ok` tick, `alarm` bell, `warn` triangle, `bad` error circle, none info).; `morph(old, next)` (new content in the elements that are there), `kept` / `keep` (a small choice of this browser, the one guarded way to its storage), `icon`, `svg`, `clock` / `minutes` (a time of day "HH:MM" in words and as a number); `choiceChips` (one of several chips, the first is All) |
 | `device.js` | Generic property sheet from `?definitions` (`sheet`, `control`, `pane`), camera and hardware pages, save bar; `LEFT`, `HIDDEN`. `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). |
-| `devadmin.js` | Add-hardware wizard, device groups, replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` and `stateWord` are shared with `servers.js` |
+| `devadmin.js` | Add-hardware wizard, device groups, replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` is shared with `servers.js` |
 | `dialogs.js` | Dialogs of users and roles: user group, new basic user, Windows accounts, new role, role members, delete role (with its view group), work schedule and its days. |
 | `picker.js` | The one picker of the page (`picker`): search, ticks or one choice, fixed entries on top (`top`: "All cameras", "Nobody"), locked rows, folders whose items are read when opened or when a search needs them (one folder at a time), the keys of the trees (arrows, Space, Shift ranges, Ctrl+A, Enter confirms, Escape empties the search). `pickDialog` (a dialog of one picker), `pickEvent` (the event of a rule or an alarm definition: a folder per event group), `userPicker` (users to tick inside another dialog). |
 | `regions.js` | Painted grids: motion `excludeRegions` and the privacy mask. |
@@ -348,7 +349,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `servers.js` | Recording servers (tabs), storages, failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `licenses.js` | Licence pages; `deviceLicences()` for the Overview figure. |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). |
-| `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stats`, `sharpen(z)` (more canvas pixels while zoomed). |
+| `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
@@ -550,7 +551,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
    may count on `data?refresh`: every route that changes users, roles, members, permissions (overall,
    of devices, of groups, Clear), device groups and their members, hardware, devices or servers calls
-   `app.conn.invalidate()` itself**, also when only a part was saved. Everything kept is listed in 2.9.
+   `app.conn.invalidate()` itself** (but the failover setting of a device, which no shared reading has), also
+   when only a part was saved. Everything kept is listed in 2.9.
 
 ### 2.6 Background work
 
@@ -580,7 +582,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   (`SETTLE`): a write already on its way on a blocking thread can make `<id>.part` anew, so what is
   left then goes into `left`; for ten minutes every tidy deletes such leftovers (`stopped`; not counted
   against `exportsMaxTotalGb` meanwhile).
-- **Stop of the service**: `close_all` of `Ptz`, `Archive` and `Live` ends every socket through its own
+- **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left
   of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service, Windows
@@ -691,8 +693,8 @@ downloaded" with the options and the size.
   `%21`, `+`); **never a user's password**, which is not registered at all; private keys and anything
   shaped like a licence code. CSV cells a spreadsheet would take for a formula (`= + - @`, tab, CR
   first) get a leading apostrophe; the CSV reports of `report.rs` do the same.
-- Anonymised: users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views
-  and work schedules become stable stand-ins (`user-1`, `host-2`, `ip-3`), the same in every file,
+- Anonymised: users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views,
+  work schedules and XVideo-Wall entries become stable stand-ins (`user-1`, `host-2`, `ip-3`), the same in every file,
   replaced as whole words only and never where the name equals a word of the line format (`user`,
   `status`, `admin`); the mapping is never written. Names of things that no longer exist are learned
   from Activity (`named_in`; never from a reason or comment). E-mail addresses become `mail-1`; the
@@ -754,11 +756,14 @@ calendars (6.17) go by the last save.
 
 ## 3. Build, run, test
 
-Prerequisites: Rust (stable, MSVC toolchain), Node.js (only for syntax checks and the site), Windows.
+Prerequisites: Windows, Rust (stable, MSVC toolchain, with the Windows SDK for `rc.exe`), Node.js 22.23.4 or newer (only
+for syntax checks and the site), the .NET SDK (only for the installer). Where Windows refuses to run a `.ps1`, start it as
+`powershell -ExecutionPolicy Bypass -File <script>`.
 
 ```powershell
 # service
 cargo check --locked --all-targets
+cargo clippy --locked --all-targets         # no warning
 cargo test --locked
 cargo run -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"   # dev instance (recommended form)
 cargo build --release                       # web\ is embedded
@@ -767,7 +772,7 @@ cargo build --release                       # web\ is embedded
 Get-ChildItem web\js\*.js | ForEach-Object { node --check $_.FullName }
 
 # site (documentation); scripts of dependencies never run
-cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline
+cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
 
 # installer
 dotnet tool install --global wix --version 5.0.2
@@ -777,7 +782,7 @@ installer\build.ps1 -NoDocs                 # the same without the documentation
 installer\build.ps1 -NoDocs -Version 0.1.1  # the same program as another version, to try an upgrade
 
 # this file against the tree, and the dependencies
-powershell -File tools\check-agents.ps1
+powershell -ExecutionPolicy Bypass -File tools\check-agents.ps1
 cargo install cargo-audit --locked; cargo audit
 ```
 

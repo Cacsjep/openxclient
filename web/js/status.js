@@ -8,7 +8,7 @@ import { S, onReset, can } from './state.js';
 import { pager, menuAt, shareBar } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
-import { liveView, openLive, stateBadge, asShown, setStarting } from './live.js';
+import { liveTiles, openLive, stateBadge, asShown, setStarting } from './live.js';
 
 export const EVERY = 5000;
 
@@ -599,24 +599,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
 
   /** The tiles follow the rows: one that stays keeps its picture and is only told its new state. */
   function showTiles(rows) {
-    const ids = new Set(rows.map((r) => r.id));
-    for (const [key, v] of tiles) if (!ids.has(key)) { v.destroy(); tiles.delete(key); }
-    const fresh = [];
-    let same = grid.children.length === rows.length;
-    rows.forEach((r, i) => {
-      let v = tiles.get(r.id);
-      if (v) v.setState(r);
-      else {
-        v = liveView({ cameraId: r.id, name: r.name, size: 'tile', state: r });
-        tiles.set(r.id, v);
-        fresh.push(v);
-      }
-      if (grid.children[i] !== v.el) same = false;
-    });
-    grid.style.setProperty('--n', String(Math.sqrt(take)));
-    if (!same) grid.replaceChildren(...rows.map((r) => tiles.get(r.id).el));
-    if (!grid.isConnected) fill(body, grid);
-    for (const v of fresh) v.start();
+    liveTiles({ tiles, grid, rows, columns: Math.sqrt(take), into: body });
   }
 
   function showRows(r) {
