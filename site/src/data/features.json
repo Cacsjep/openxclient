@@ -99,7 +99,7 @@
         { "name": "PTZ presets: rename, default, lock, delete", "client": "mc", "status": "built", "text": "From the live cell and on the tab Presets of the camera page. A rule keeps a preset that is changed; the question before a delete names the rules that use it.", "where": "presets.rs, presets.js; /api/presets/{camera}", "docs": "viewing/ptz/" },
         { "name": "PTZ presets: save where the camera stands, or set a preset to it", "client": "mc", "status": "built", "text": "From the live picture and the camera page.", "where": "presets.rs, presets.js; /api/presets/{camera}/position", "docs": "viewing/ptz/" },
         { "name": "PTZ presets: take over those stored in the camera", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Config REST has the task GetDevicePresets; what it does to the presets there is not documented and was not tried.", "source": "openapi" },
-        { "name": "Patrolling profiles", "client": "mc", "status": "missing", "plan": "planned", "effort": "medium", "text": "Config REST has patrollingProfiles with create, change and delete.", "source": "openapi" },
+        { "name": "Patrolling profiles", "client": "mc", "status": "built", "text": "Made of the camera's presets: order, seconds at each, speed and time of the movements, the preset at the end. The question before a delete names the rules that use it.", "where": "patrols.rs, patrols.js; /api/patrols/{camera}", "docs": "viewing/ptz/" },
         { "name": "Fisheye lens", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Config REST describes fisheyeLens as read-only (the name fisheyeLenses answered 404). Whether the SOAP Configuration API can change it was not tried.", "source": "openapi; AGENTS.md 6.2" }
       ]
     },
@@ -141,8 +141,8 @@
       "title": "Rules and events",
       "items": [
         { "name": "Rules: list, wizard, copy, delete, on and off", "client": "mc", "status": "built", "text": "On an event, in a time interval or on a recurring time; conditions; the actions Milestone offers with their settings; how it stops. A rule is shown as a card When, If, Then, Until whose blocks open the wizard. A rule that is to be off is never live while it is made. Tried with a log entry and a bookmark as actions. Events of a plug-in that Milestone does not list are shown as Unknown event, with the reason in the tip.", "where": "rules.rs, rulewiz.js; /api/rules", "docs": "guide/rules-events/#rules" },
-        { "name": "Rule actions: recording, feeds, frame rates, outputs, PTZ default position, PTZ preset, patrolling paused, recordings fetched from the camera, video wall presets, SNMP, plug-ins", "client": "mc", "status": "built", "text": "Each with its stop action where it has one; rules with them were made switched off on a real system, read back and deleted. They were not run.", "source": "AGENTS.md 6.17" },
-        { "name": "Rule actions: patrolling, new device settings, recordings fetched between two times, event on another site", "client": "mc", "status": "built", "text": "Offered as Milestone names them; it does not say how the settings and times are to be written.", "source": "AGENTS.md 6.17" },
+        { "name": "Rule actions: recording, feeds, frame rates, outputs, PTZ default position, PTZ preset, patrolling started and paused, recordings fetched from the camera, video wall presets, SNMP, plug-ins", "client": "mc", "status": "built", "text": "Each with its stop action where it has one; rules with them were made switched off on a real system, read back and deleted. They were not run.", "source": "AGENTS.md 6.17" },
+        { "name": "Rule actions: new device settings, recordings fetched between two times, event on another site", "client": "mc", "status": "built", "text": "Offered as Milestone names them; it does not say how the settings and times are to be written.", "source": "AGENTS.md 6.17" },
         { "name": "Rule actions that name a video wall layout, an archive or a Matrix", "client": "mc", "status": "missing", "plan": "planned", "effort": "unknown", "text": "Milestone offers the actions; OpenXClient does not read the lists of layouts, archives and Matrix recipients yet, so they cannot be chosen.", "source": "AGENTS.md 6.17" },
         { "name": "Stop actions of plug-ins", "client": "mc", "status": "built", "text": "The same actions a plug-in offers at the start.", "source": "AGENTS.md 6.17" },
         { "name": "Add an action with devices to a rule that has none of it", "client": "mc", "status": "differ", "text": "Milestone refuses this change in place, so the rule is made anew after a question (it gets a new id).", "source": "AGENTS.md 6.17" },
@@ -229,7 +229,8 @@
       "title": "PTZ",
       "items": [
         { "name": "Move, zoom, click to centre, presets, home", "client": "sc", "status": "built", "text": "With your own PTZ permission and priority; a camera stops when the page goes away or after 2 seconds without a sign of the page.", "where": "ptz.rs, ptz.js; /api/ptz/{camera}", "docs": "viewing/ptz/" },
-        { "name": "Reserve a PTZ session, start and stop patrolling", "client": "sc", "status": "missing", "plan": "planned", "effort": "medium", "text": "Config REST has ReservePTZ, ReleasePTZ, PTZStartPatrolling and PTZStopPatrolling; Milestone's recorder service has PTZ reservation too.", "source": "openapi; AGENTS.md 6.13" }
+        { "name": "Start and stop patrolling", "client": "sc", "status": "built", "text": "From the menu of the live cell, with your own PTZ priority.", "where": "patrols.rs, patrols.js; /api/patrols/{camera}/{id}/start", "docs": "viewing/ptz/" },
+        { "name": "Reserve a PTZ session", "client": "sc", "status": "missing", "plan": "planned", "effort": "medium", "text": "Config REST has ReservePTZ and ReleasePTZ; Milestone's recorder service has PTZ reservation too.", "source": "openapi; AGENTS.md 6.13" }
       ]
     },
     {

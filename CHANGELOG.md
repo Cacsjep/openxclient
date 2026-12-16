@@ -10,6 +10,7 @@ short line in plain words (what the user gets, not how).
 ### Added
 
 - PTZ presets: a pin icon on a PTZ camera in Live sends it to a preset; presets are saved, renamed, set to another position, made the default, locked and deleted there and on the tab Presets of the camera page.
+- Patrolling profiles of a PTZ camera are made of its presets, changed and deleted on the tab Presets of the camera page, and started and stopped from the menu of the live picture.
 - Archives of a recording storage are added, changed and deleted on the Storage tab of the recording server: size, retention time, daily schedule, reduced frame rate; whatever costs recordings is asked about first.
 - The Storage tab shows each storage as what happens to a recording: recorded, moved to its archives, deleted, with the time and the schedule at each step.
 - A sound for a new alarm, off unless you switch it on in the Client Settings.
