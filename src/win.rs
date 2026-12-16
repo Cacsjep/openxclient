@@ -167,16 +167,7 @@ pub fn resolve_account(account: &str) -> Result<(String, String, String), String
         if LookupAccountNameW(null(), name.as_ptr(), sid.as_mut_ptr() as *mut c_void, &mut sid_len, domain.as_mut_ptr(), &mut domain_len, &mut kind) == 0 {
             return Err(format!("{}: {}", account.trim(), std::io::Error::last_os_error()));
         }
-        let mut sid_text: *mut u16 = null_mut();
-        if ConvertSidToStringSidW(sid.as_mut_ptr() as *mut c_void, &mut sid_text) == 0 || sid_text.is_null() {
-            return Err(format!("{}: {}", account.trim(), std::io::Error::last_os_error()));
-        }
-        let mut len = 0;
-        while *sid_text.add(len) != 0 {
-            len += 1;
-        }
-        let sid_string = String::from_utf16_lossy(std::slice::from_raw_parts(sid_text, len));
-        LocalFree(sid_text as *mut c_void);
+        let sid_string = sid_text(sid.as_mut_ptr() as *mut c_void).ok_or_else(|| format!("{}: {}", account.trim(), std::io::Error::last_os_error()))?;
 
         // The account as the system writes it, which may differ from what was typed.
         let mut real = vec![0u16; 512];

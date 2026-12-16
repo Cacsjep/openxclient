@@ -84,7 +84,7 @@ impl Store {
         let Ok(mut q) = db.prepare(&format!("SELECT json FROM {table}")) else { return vec![] };
         let rows = q.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.flatten().collect::<Vec<_>>()).unwrap_or_default();
         // A row that cannot be read is left out, not a reason to lose the others.
-        rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect()
+        rows.iter().filter_map(|json| serde_json::from_str(json).map_err(|e| crate::log::trouble("store", &format!("row of {table}"), &format!("a row of the table {table} cannot be read and is left out {}", crate::log::kv("said", &e.to_string())))).ok()).collect()
     }
 
     fn upsert<T: Serialize>(&self, table: &str, what: &str, id: Uuid, value: &T) -> Result<(), String> {
@@ -203,7 +203,7 @@ impl Store {
         out
     }
 
-/// One page of the activity, newest first, and how many entries match in all. Every word of
+    /// One page of the activity, newest first, and how many entries match in all. Every word of
     /// `search` must be in the action, the detail or the user.
     pub fn audit_page(&self, search: &str, offset: u32, take: u32) -> (Vec<AuditEntry>, u64) {
         let words: Vec<String> = search.split_whitespace().map(|w| format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))).collect();

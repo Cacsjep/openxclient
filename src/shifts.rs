@@ -132,6 +132,10 @@ pub fn duty(schedules: &[WorkSchedule], groups: &[UserGroup], now: NaiveDateTime
     duty
 }
 
+/// A lock or an unlock Milestone did not take: which it was, why it was due, and the status of the
+/// answer. It is tried again with every pass and written down once, until one of these changes.
+pub(crate) type Refused = (bool, String, Option<u16>);
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct LockChange {
     pub sid: String,
@@ -261,6 +265,7 @@ async fn apply_at(store: &Store, conn: &Conn, now: NaiveDateTime, clock: chrono:
     if missed.len() != missed_before.len() || missed.iter().any(|(sid, first)| missed_before.get(sid) != Some(first)) || store.setting("shiftMissed").is_some_and(|json| json.starts_with('[')) {
         store.set_setting("shiftMissed", &serde_json::to_string(&missed).unwrap_or_default());
     }
+    conn.refused_shifts.lock().await.retain(|sid, _| changes.iter().any(|c| c.sid == *sid));
     let (mut done, mut failed) = (0, 0);
     let mut not_locked: Vec<String> = vec![];
     for change in changes {
@@ -279,6 +284,7 @@ async fn apply_at(store: &Store, conn: &Conn, now: NaiveDateTime, clock: chrono:
                     remember(store, &ours);
                 }
                 done += 1;
+                conn.refused_shifts.lock().await.remove(&change.sid);
                 store.audit("", action, &what, true);
             }
             Err(e) => {
@@ -286,8 +292,14 @@ async fn apply_at(store: &Store, conn: &Conn, now: NaiveDateTime, clock: chrono:
                 if change.lock {
                     not_locked.push(change.sid.clone());
                 }
-                store.audit("", action, &format!("{what}: {}", e.message), false);
-                crate::error!("work schedule change failed {} {} {}", crate::log::kv("action", action), crate::log::kv("user", &what), crate::log::kv("said", &e.message));
+                let refused: Refused = (change.lock, change.why, e.status);
+                let line = format!("work schedule change failed {} {} {}", crate::log::kv("action", action), crate::log::kv("user", &what), crate::log::kv("said", &e.message));
+                if conn.refused_shifts.lock().await.insert(change.sid, refused.clone()) != Some(refused) {
+                    store.audit("", action, &format!("{what}: {}", e.message), false);
+                    crate::error!("{line} (said once while it stays so)");
+                } else {
+                    crate::debug!("{line}");
+                }
             }
         }
     }
@@ -407,7 +419,12 @@ mod tests {
         let settings = crate::models::ConnectionSettings { server_url: milestone_that_refuses_locks(locked), username: "svc".into(), password: Some("pw".into()), ..Default::default() };
         conn.connect(settings).await.unwrap();
         assert_eq!(apply(&store, &conn, at(7, 12)).await.unwrap(), (0, 1));
-        locked_by_us(&store)
+        let ours = locked_by_us(&store);
+        // Tried again with every pass, written down once.
+        apply(&store, &conn, at(7, 12)).await.unwrap();
+        apply(&store, &conn, at(7, 12)).await.unwrap();
+        assert_eq!(store.audit_page("User deactivated", 0, 10).0.len(), 1);
+        ours
     }
 
     #[tokio::test]

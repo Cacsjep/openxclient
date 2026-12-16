@@ -80,10 +80,10 @@ impl Directory {
         Ok(self.fresh(client, changes).await?.roles.clone())
     }
 
-    /// Basic users, plus every Windows account known from a role or from a group.
-    pub async fn users(&self, client: &Milestone, changes: u64, store: &Store) -> Result<Vec<UserRef>, MsError> {
+    /// Basic users, plus every Windows account known from a role and, with the own database, from a user group.
+    pub async fn users(&self, client: &Milestone, changes: u64, groups_of: Option<&Store>) -> Result<Vec<UserRef>, MsError> {
         let mut known: HashMap<String, UserRef> = self.fresh(client, changes).await?.users.iter().map(|u| (u.sid.to_uppercase(), u.clone())).collect();
-        for m in store.groups().into_iter().flat_map(|g| g.members) {
+        for m in groups_of.map(Store::groups).unwrap_or_default().into_iter().flat_map(|g| g.members) {
             known.entry(m.sid.to_uppercase()).or_insert(m);
         }
         let mut all: Vec<UserRef> = known.into_values().collect();
@@ -124,11 +124,13 @@ pub struct Conn {
     recorders_stale: AtomicBool,
     /// Counts every `invalidate`, for what keeps a copy of its own (the system status).
     changes: std::sync::atomic::AtomicU64,
+    /// The locks and unlocks of work schedules Milestone refused and Activity was told of (`shifts::apply`).
+    pub(crate) refused_shifts: Mutex<HashMap<String, crate::shifts::Refused>>,
 }
 
 impl Conn {
     pub fn new(store: Arc<Store>) -> Conn {
-        Conn { store, client: RwLock::new(None), settings: RwLock::new(None), state: RwLock::new(ConnState::default()), directory: Directory::default(), recorders: Mutex::new(None), recorders_stale: AtomicBool::new(true), changes: std::sync::atomic::AtomicU64::new(0) }
+        Conn { store, client: RwLock::new(None), settings: RwLock::new(None), state: RwLock::new(ConnState::default()), directory: Directory::default(), recorders: Mutex::new(None), recorders_stale: AtomicBool::new(true), changes: std::sync::atomic::AtomicU64::new(0), refused_shifts: Default::default() }
     }
 
     pub fn client(&self) -> Option<Arc<Milestone>> {

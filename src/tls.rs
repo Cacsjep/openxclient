@@ -272,10 +272,13 @@ pub fn ensure(data: &Path) -> Result<Files, String> {
     Ok(Files { cert, key, made: (!said.is_empty()).then(|| said.join(" ")) })
 }
 
-/// For the daily timer: a self-signed certificate that is about to run out is replaced while the
+/// The new certificate and key as PEM, and what to say about them.
+pub type Renewed = (Vec<u8>, Vec<u8>, String);
+
+/// For the hourly timer: a self-signed certificate that is about to run out is replaced while the
 /// service runs (None: nothing to do). Gives the new pair as PEM, for the listener, and what to
 /// say. The .bak pair that is too old goes on the same occasion.
-pub fn renew_if_due(data: &Path) -> Option<Result<(Vec<u8>, Vec<u8>, String), String>> {
+pub fn renew_if_due(data: &Path) -> Option<Result<Renewed, String>> {
     let (_, _, mark, dir) = paths(data);
     forget_old_bak(&dir, std::time::SystemTime::now());
     let today = Local::now().date_naive();

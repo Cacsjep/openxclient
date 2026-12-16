@@ -28,6 +28,7 @@ use crate::milestone::{Milestone, MsError, Visible, LOGIN_OVER};
 use crate::models::*;
 use crate::store::Store;
 use crate::sync::{Conn, Directory, Worker};
+use crate::win;
 
 mod alarms;
 mod certificate;
@@ -35,6 +36,7 @@ mod devadmin;
 mod alarmdefs;
 mod events;
 mod timeprofiles;
+mod roles;
 mod rules;
 mod licenses;
 mod overall;
@@ -43,6 +45,7 @@ mod servers;
 pub(crate) mod support;
 mod viewing;
 mod walls;
+use roles::forget_group_values;
 
 /// Forgets what is kept of the configuration of the management server at `base` (`changes.rs`).
 pub(crate) fn forget_kept(base: &str) {
@@ -54,7 +57,6 @@ pub(crate) fn forget_kept(base: &str) {
 pub(crate) fn keeps_anything(base: &str) -> bool {
     rules::keeps_anything(base) || alarms::keeps_book(base)
 }
-use crate::win;
 
 const COOKIE: &str = "oxc_session";
 /// Served over HTTPS the cookie has the prefix `__Host-`: a browser then takes it only from this
@@ -323,8 +325,10 @@ impl Me {
         self.own.directory.roles(&self.client, app.conn.changes()).await
     }
 
+    /// The users Milestone shows this user; for an administrator also who is only in a user group:
+    /// the groups are OpenXClient's own and no one else's to see.
     async fn users(&self, app: &AppState) -> Result<Vec<UserRef>, MsError> {
-        self.own.directory.users(&self.client, app.conn.changes(), &app.store).await
+        self.own.directory.users(&self.client, app.conn.changes(), self.admin.then_some(&*app.store)).await
     }
 
     async fn memberships(&self, app: &AppState) -> Result<Vec<RoleMembership>, MsError> {
@@ -354,7 +358,6 @@ pub struct AppState {
     pub sessions: Mutex<HashMap<String, Session>>,
     /// The sign-ins that were tried lately, and how many may ask Milestone at once.
     pub signins: SignIns,
-    /// The database of the earlier C# service, when this computer has one.
     /// Served over HTTPS: the session cookie is then only sent encrypted.
     pub secure: bool,
     /// The certificate of the page, when it is served over HTTPS.
@@ -928,13 +931,13 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     work.await.unwrap_or_else(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The service is stopping. Look in Activity for what came of this request.").into_response())
 }
 
-/// Before the service ends: waits, `limit` at most, for the requests that are still changing
-/// something, and says in the log which ones those are.
 /// The requests that are changing something right now.
 pub fn jobs_running() -> Vec<String> {
     JOBS.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect()
 }
 
+/// Before the service ends: waits, `limit` at most, for the requests that are still changing
+/// something, and says in the log which ones those are.
 pub async fn finish_jobs(limit: Duration) {
     finish(limit, jobs_running).await
 }
@@ -980,8 +983,9 @@ fn user_id(sid: &str) -> Result<String, ApiError> {
 }
 
 /// The timer for what must not be left lying. Every half minute the factory logins that were
-/// kept long enough go, and the sessions that are over (with the passwords they held); when the service has its connection and then every five minutes the
-/// records of the tasks that were left at Milestone are cleaned up.
+/// kept long enough go, and the sessions that are over (with the passwords they held); when the
+/// service has its connection and then every five minutes the records of the tasks that were left
+/// at Milestone are cleaned up.
 pub async fn keep_tidy(app: Arc<AppState>) {
     let (mut round, mut half_minutes) = (0u32, 0u32);
     loop {
@@ -1002,10 +1006,10 @@ pub async fn keep_tidy(app: Arc<AppState>) {
 
 /// The part of `keep_tidy` that needs the connection: every tenth round, and while the service
 /// has no connection the round stays what it is, so that it is tried again in half a minute.
-/// Gives the next round. The hourly work on the certificate counts its own rounds (`TIDIED`):
+/// Gives the next round. The hourly work on the certificate counts its own rounds (`hourly`):
 /// a service without a connection renews its certificate all the same.
 async fn tidy_tasks(app: &App, round: u32) -> u32 {
-    if round % 10 == 0 {
+    if round.is_multiple_of(10) {
         let Some(client) = app.conn.client() else { return round };
         devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now()).await;
         devadmin::clean_left_user_records(&app.store, &client, devadmin::USER_RECORD_PAUSE).await;
@@ -1135,6 +1139,8 @@ impl SignIns {
                 keys.iter().for_each(|(counted, _): &(String, Instant)| {
                     tried.entry(counted.clone()).and_modify(|e| e.0 = e.0.saturating_sub(1));
                 });
+                // Nothing stays of a refused name: a flood of made-up ones must not fill the memory.
+                tried.retain(|_, (count, _)| *count > 0);
                 return Err(fail(StatusCode::TOO_MANY_REQUESTS, "Too many wrong attempts. Wait a minute"));
             }
             entry.0 += 1;
@@ -1361,12 +1367,18 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Res
         Err(e) => return Err(no_milestone(&settings.server_url)(e)),
     }
     let admin = client.is_administrator(&sid).await.map_err(no_milestone(&settings.server_url))?;
+    let server = settings.server_url.clone();
     zeroize::Zeroize::zeroize(&mut { settings }.password);
 
     let token = format!("{}{}{}", RUN.as_str(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let me = Me::new(name.clone(), sid, admin, Arc::new(client));
     {
         let mut sessions = app.sessions.lock().unwrap();
+        // Another server was set meanwhile (`put_connection`, which ends every session after it):
+        // what the server before said about this user counts for nothing there.
+        if !known_server(&app).is_some_and(|k| k.server_url.eq_ignore_ascii_case(&server)) {
+            return Err(conflict("The service was connected to another management server meanwhile. Sign in again."));
+        }
         // Remembered sessions live long: one user has only so many, the one used longest ago goes.
         let mut own: Vec<(String, Instant)> = sessions.iter().filter(|(_, s)| s.me.user.eq_ignore_ascii_case(&name)).map(|(t, s)| (t.clone(), s.until - if s.remember { REMEMBERED_FOR } else { SESSION_FOR })).collect();
         own.sort_by_key(|(_, used)| *used);
@@ -1439,7 +1451,7 @@ fn status_of(app: &AppState) -> Value {
         "lastError": state.last_error,
         // Milestone does not answer and is left alone for this many seconds (the breaker).
         "milestoneWait": app.conn.client().and_then(|c| c.breaker().wait()),
-        "stored": stored(&app),
+        "stored": stored(app),
         "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed),
         "lastReconcile": app.worker.last_run.read().unwrap().map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
         "nextScheduledChange": app.worker.next_change.read().unwrap().map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
@@ -1483,7 +1495,10 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     };
     match checked.await {
         Ok(true) => {}
-        Ok(false) => return Err(bad(NOT_AN_ADMINISTRATOR)),
+        Ok(false) => {
+            app.store.audit(&who, "Settings", &format!("Connection to {} as {} refused: not a member of the Administrators role", cs.server_url, cs.username), false);
+            return Err(bad(NOT_AN_ADMINISTRATOR));
+        }
         Err(e) => {
             app.store.audit(&who, "Settings", &format!("Connection to {} as {} failed: {}", cs.server_url, cs.username, e.message), false);
             return Err(why_not(&cs.server_url)(e));
@@ -1567,7 +1582,7 @@ async fn data(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Qu
 /// How often in a minute one user's `data?refresh` throws away what was read.
 const REFRESHES_A_MINUTE: u32 = 30;
 
-// ---------- basic users and role members
+// ---------- basic users
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -1577,16 +1592,32 @@ struct BasicUser {
     password: Option<String>,
 }
 
-async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
-    if req.name.trim().is_empty() {
-        return Err(bad("Name is required"));
+/// The name of a role or a basic user: something, and no longer than Milestone keeps it (it cuts
+/// a longer one off without a word).
+fn name_of(asked: &str) -> Result<&str, ApiError> {
+    match asked.trim() {
+        "" => Err(bad("Name is required")),
+        name if name.chars().count() > NAME_AT_MOST => Err(bad(format!("A name has at most {NAME_AT_MOST} characters"))),
+        name => Ok(name),
     }
+}
+
+/// The name of a basic user for Activity, where the id says nothing to who reads it later.
+async fn basic_user_name(me: &Me, sid: &str) -> String {
+    me.client.item("basicUsers", sid).await.ok().and_then(|u| u["name"].as_str().map(str::to_string)).unwrap_or_else(|| sid.to_string())
+}
+
+async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
+    let name = name_of(&req.name)?;
     let password = req.password.filter(|p| !p.is_empty()).ok_or_else(|| bad("Password is required"))?;
-    let user = match me.client.create_basic_user(req.name.trim(), &req.description, &password).await {
+    let user = match me.client.create_basic_user(name, &req.description, &password).await {
         Ok(user) => user,
-        // Milestone's own words for it are a line of a protocol; the dialog gets a sentence like for groups and roles.
-        Err(e) if e.status == Some(400) && e.message.to_lowercase().contains("already exists") => return Err(conflict(format!("A basic user named '{}' already exists", req.name.trim()))),
-        Err(e) => return Err(e.into()),
+        Err(e) => {
+            app.store.audit(&who, "Basic user created", name, false);
+            // Milestone's own words for it are a line of a protocol; the dialog gets a sentence like for groups and roles.
+            let taken = e.status == Some(400) && e.message.to_lowercase().contains("already exists");
+            return Err(if taken { conflict(format!("A basic user named '{name}' already exists")) } else { e.into() });
+        }
     };
     app.store.audit(&who, "Basic user created", &user.display_name, true);
     app.conn.invalidate();
@@ -1601,6 +1632,7 @@ async fn get_basic_user(Extension(me): Extension<Me>, Path(sid): Path<String>) -
 async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>, Json(req): Json<BasicUser>) -> R {
     let sid = user_id(&sid)?;
     let client = me.client.clone();
+    let name = basic_user_name(&me, &sid).await;
     // Two requests: Activity says how far it got, also when the second one failed.
     let described = client.update_basic_user(&sid, &req.description).await;
     let password = req.password.filter(|p| !p.is_empty());
@@ -1615,7 +1647,7 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         (Ok(()), None) => "",
     };
     let result = described.and_then(|()| changed.unwrap_or(Ok(())));
-    app.store.audit(&who, "Basic user updated", &format!("{sid}{said}"), result.is_ok());
+    app.store.audit(&who, "Basic user updated", &format!("{name}{said}"), result.is_ok());
     app.conn.invalidate();
     result.map_err(gone("This user"))?;
     done()
@@ -1646,8 +1678,9 @@ async fn set_basic_user_enabled(State(app): State<App>, Extension(Who(who)): Ext
             return Err(bad("You cannot deactivate the user you are signed in with."));
         }
     }
-    client.set_basic_user_enabled(&sid, req.enabled).await.map_err(gone("This user"))?;
-    app.store.audit(&who, if req.enabled { "User activated" } else { "User deactivated" }, &format!("{name}: by hand"), true);
+    let result = client.set_basic_user_enabled(&sid, req.enabled).await;
+    app.store.audit(&who, if req.enabled { "User activated" } else { "User deactivated" }, &format!("{name}: by hand"), result.is_ok());
+    result.map_err(gone("This user"))?;
     done()
 }
 
@@ -1869,7 +1902,7 @@ fn shown(value: &Value) -> String {
 /// device was taken away); an empty object is a place in a list that is not changed.
 /// With `old` (the part as it was, in the same shape) a plain value is said as "path: old -> new".
 fn changed_values(v: &Value, path: &str, old: Option<&Value>, out: &mut Vec<String>) -> Result<(), String> {
-    let named_secret = path.rsplit('.').next().is_some_and(|key| crate::milestone::secret_name(key));
+    let named_secret = path.rsplit('.').next().is_some_and(crate::milestone::secret_name);
     let plain = |x: &Value| !x.is_object() && !x.is_array() && x.as_str().is_none_or(|t| t.len() <= 160);
     match v {
         _ if named_secret => out.push(format!("{path}: (changed)")),
@@ -2121,9 +2154,14 @@ async fn hardware_password(State(app): State<App>, Extension(Who(who)): Extensio
 
 async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>) -> R {
     let sid = user_id(&sid)?;
-    // Activity names the user; the id says nothing to who reads it later.
-    let name = me.client.item("basicUsers", &sid).await.ok().and_then(|u| u["name"].as_str().map(str::to_string)).unwrap_or_else(|| sid.clone());
-    let started = me.client.delete_basic_user(&sid).await.map_err(gone("This user"))?;
+    let name = basic_user_name(&me, &sid).await;
+    let started = match me.client.delete_basic_user(&sid).await {
+        Ok(started) => started,
+        Err(e) => {
+            app.store.audit(&who, "Basic user deleted", &name, false);
+            return Err(gone("This user")(e));
+        }
+    };
     // Should Milestone name a task for it, the task is followed and its record cleaned up, as
     // with every other one. (The record "DeleteIdpUser" it leaves besides is the timer's.)
     let ended = devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, Duration::from_secs(60), "Deleting the user", (&who, &name)).await;
@@ -2137,6 +2175,19 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         g.members.retain(|m| !m.sid.eq_ignore_ascii_case(&sid));
         if g.members.len() != before {
             app.store.save_group(&mut g);
+        }
+    }
+    // And off the days of the work schedules, as a deleted user group is.
+    for mut w in app.store.work_schedules() {
+        let mut changed = false;
+        for day in w.days.values_mut() {
+            let before = day.users.len();
+            day.users.retain(|u| !u.sid.eq_ignore_ascii_case(&sid));
+            changed |= day.users.len() != before;
+        }
+        if changed {
+            w.tidy();
+            let _ = app.store.try_save_work_schedule(&mut w); // a write that fails is an ERROR line of the store; the user is gone all the same
         }
     }
     app.store.audit(&who, "Basic user deleted", &name, true);
@@ -2165,60 +2216,22 @@ struct Members {
     members: Vec<UserRef>,
 }
 
-async fn find_role(app: &AppState, me: &Me, role_id: &str) -> Result<MilestoneRole, ApiError> {
-    me.roles(app).await?.into_iter().find(|r| r.id.eq_ignore_ascii_case(role_id)).ok_or_else(|| not_found("The role"))
-}
-
-/// Adds users to a role in Milestone. They stay until someone takes them out.
-async fn add_role_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(req): Json<Sids>) -> R {
-    let role_id = role_id(&id)?;
-    short_enough(&req.sids, "users")?;
-    let client = me.client.clone();
-    let role = find_role(&app, &me, &role_id).await?;
-    let present: Vec<String> = client.role_members(&role_id).await.map_err(gone("The role"))?.into_iter().map(|m| m.sid.to_uppercase()).collect();
-    let names: HashMap<String, String> = me.users(&app).await?.into_iter().map(|u| (u.sid.to_uppercase(), u.display_name)).collect();
-    let mut added = 0;
-    let mut seen = vec![];
-    for sid in req.sids.iter().map(|s| s.to_uppercase()) {
-        if present.contains(&sid) || seen.contains(&sid) {
-            continue;
-        }
-        if let Err(e) = client.add_role_member(&role_id, &sid).await {
-            app.conn.invalidate(); // the ones added before this one are in the role
-            app.store.audit(&who, "Added to role", &format!("{} → '{}': {}", names.get(&sid).unwrap_or(&sid), role.name, said(&e)), false);
-            return Err(gone("The role or the user")(e));
-        }
-        app.store.audit(&who, "Added to role", &format!("{} → '{}'", names.get(&sid).unwrap_or(&sid), role.name), true);
-        seen.push(sid);
-        added += 1;
-    }
-    app.conn.invalidate();
-    Ok(Json(json!({ "added": added })))
-}
-
-async fn remove_role_member(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, sid)): Path<(String, String)>) -> R {
-    let role_id = role_id(&id)?;
-    let client = me.client.clone();
-    let role = find_role(&app, &me, &role_id).await?;
-    if let Some(member) = client.role_members(&role_id).await.map_err(gone("The role"))?.into_iter().find(|m| m.sid.eq_ignore_ascii_case(&sid)) {
-        let result = client.remove_role_member(&role_id, &member.id).await;
-        app.store.audit(&who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), result.is_ok());
-        result.map_err(gone("The role or the user"))?;
-        app.conn.invalidate();
-    }
-    done()
-}
-
 /// Finds Windows accounts on the computer of the service, so they can join groups.
+/// Windows asks a domain controller for a name it does not know, which may take seconds: away
+/// from the threads that answer everybody.
 async fn resolve_windows(Json(names): Json<Vec<String>>) -> R {
     short_enough(&names, "names")?;
-    let (mut found, mut errors) = (vec![], vec![]);
-    for name in names.iter().filter(|n| !n.trim().is_empty()) {
-        match win::resolve_account(name) {
-            Ok((sid, account, display_name)) => found.push(UserRef { sid, display_name, account, kind: MemberKind::Windows }),
-            Err(e) => errors.push(e),
+    let looked_up = tokio::task::spawn_blocking(move || {
+        let (mut found, mut errors) = (vec![], vec![]);
+        for name in names.iter().filter(|n| !n.trim().is_empty()) {
+            match win::resolve_account(name) {
+                Ok((sid, account, display_name)) => found.push(UserRef { sid, display_name, account, kind: MemberKind::Windows }),
+                Err(e) => errors.push(e),
+            }
         }
-    }
+        (found, errors)
+    });
+    let (found, errors) = looked_up.await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The accounts could not be looked up"))?;
     Ok(Json(json!({ "found": found, "errors": errors })))
 }
 
@@ -2244,7 +2257,17 @@ fn no_administrators<'a>(admins: &std::collections::HashSet<String>, added: impl
     Err(bad(format!("{} {} in an administrator role and cannot be {place}. Administrators are never deactivated.", names.join(", "), if names.len() == 1 { "is" } else { "are" })))
 }
 
-async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(mut g): Json<UserGroup>) -> R {
+/// What a page saves: with an id the thing it has open, without one something new. One that was
+/// deleted meanwhile is not made again by a page that still shows it.
+#[derive(Deserialize)]
+struct Saved<T> {
+    id: Option<Uuid>,
+    #[serde(flatten)]
+    it: T,
+}
+
+async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Saved<UserGroup>>) -> R {
+    let mut g = UserGroup { id: asked.id.unwrap_or(asked.it.id), ..asked.it };
     g.name = g.name.trim().to_string();
     if g.name.is_empty() {
         return Err(bad("Name is required"));
@@ -2252,15 +2275,21 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if g.name.chars().count() > devadmin::NAME_AT_MOST || g.members.len() > 5000 {
         return Err(bad(format!("A group has a name of at most {} characters and at most 5000 members", devadmin::NAME_AT_MOST)));
     }
+    // Milestone is asked first: from the reading of the groups to the write nothing waits, so no
+    // other change comes in between and is lost.
+    let admins = administrators(&app).await;
     let all = app.store.groups();
     if all.iter().any(|x| x.id != g.id && x.name.eq_ignore_ascii_case(&g.name)) {
         return Err(conflict(format!("A group named '{}' already exists", g.name)));
     }
     let before = all.iter().find(|x| x.id == g.id);
     let existed = before.is_some();
+    if asked.id.is_some() && !existed {
+        return Err(not_found("The group"));
+    }
     // Who is in already stays; only new members are checked, so an older group can still be edited.
     let is_new = |m: &&UserRef| !before.is_some_and(|b| b.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid)));
-    no_administrators(&administrators(&app).await, g.members.iter().filter(is_new), "in a user group")?;
+    no_administrators(&admins, g.members.iter().filter(is_new), "in a user group")?;
     kept(app.store.try_save_group(&mut g))?;
     let asks = |on: bool| if on { "on" } else { "off" };
     let reason = match before.map(|b| b.ask_reason) {
@@ -2295,9 +2324,10 @@ async fn delete_group(State(app): State<App>, Extension(Who(who)): Extension<Who
 }
 
 async fn add_group_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>, Json(req): Json<Members>) -> R {
-    let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     short_enough(&req.members, "members")?;
-    no_administrators(&administrators(&app).await, req.members.iter().filter(|m| !g.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid))), "in a user group")?;
+    let admins = administrators(&app).await; // asked before the group is read, see `save_group`
+    let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
+    no_administrators(&admins, req.members.iter().filter(|m| !g.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid))), "in a user group")?;
     let mut added = vec![];
     for m in req.members {
         if !g.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid)) {
@@ -2314,6 +2344,7 @@ async fn add_group_members(State(app): State<App>, Extension(Who(who)): Extensio
 }
 
 async fn remove_group_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>, Json(req): Json<Sids>) -> R {
+    short_enough(&req.sids, "members")?;
     let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     let gone = |m: &UserRef| req.sids.iter().any(|s| s.eq_ignore_ascii_case(&m.sid));
     let removed: Vec<String> = g.members.iter().filter(|m| gone(m)).map(|m| m.display_name.clone()).collect();
@@ -2324,404 +2355,6 @@ async fn remove_group_members(State(app): State<App>, Extension(Who(who)): Exten
     }
     app.worker.trigger();
     Ok(Json(json!({ "removed": removed.len() })))
-}
-
-// ---------- role editor
-
-async fn lookups(Extension(me): Extension<Me>) -> R {
-    let client = me.client.clone();
-    let (profiles, times) = tokio::join!(client.named("clientProfiles"), client.named("timeProfiles"));
-    let mut all = catalog::lookups();
-    all["clientProfiles"] = json!(profiles?);
-    all["timeProfiles"] = json!(times?);
-    Ok(Json(all))
-}
-
-async fn get_role(Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
-    let id = role_id(&id)?;
-    Ok(Json(json!(me.client.role(&id).await.map_err(gone("The role"))?)))
-}
-
-async fn update_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(mut r): Json<RoleDetails>) -> R {
-    let id = role_id(&id)?;
-    r.name = r.name.trim().to_string();
-    if r.name.is_empty() {
-        return Err(bad("Name is required"));
-    }
-    let client = me.client.clone();
-    let before = client.role(&id).await.map_err(gone("The role"))?;
-    if before.is_administrators {
-        return Err(bad("The Administrators role cannot be edited."));
-    }
-    r.id = id.clone();
-    // Several requests (the role, its profiles): one that fails leaves the ones before it done.
-    let result = client.update_role(&r, Some(&before)).await;
-    app.store.audit(&who, "Role updated", &format!("{}{}", if before.name == r.name { r.name.clone() } else { format!("{} → {}", before.name, r.name) }, if result.is_ok() { "" } else { ": not all of it was saved" }), result.is_ok());
-    app.conn.invalidate();
-    result.map_err(gone("The role"))?;
-    Ok(Json(json!(client.role(&id).await.map_err(gone("The role"))?)))
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct NewRole {
-    name: String,
-    description: String,
-    copy_from_role_id: Option<String>,
-    template_id: Option<String>,
-}
-
-async fn create_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<NewRole>) -> R {
-    let name = req.name.trim();
-    if name.is_empty() {
-        return Err(bad("Name is required"));
-    }
-    let client = me.client.clone();
-    if client.roles().await?.iter().any(|r| r.name.eq_ignore_ascii_case(name)) {
-        return Err(conflict(format!("A role named '{name}' already exists")));
-    }
-    let copy = req.copy_from_role_id.as_deref().filter(|s| !s.is_empty()).map(role_id).transpose()?;
-    let id = match copy.as_deref() {
-        Some(source) => client.copy_role(source, name, &req.description).await.map_err(gone("The role to copy"))?,
-        None => client.create_role(name, &req.description).await?,
-    };
-    let templates = catalog::templates();
-    let template = templates.iter().find(|t| Some(t.id) == req.template_id.as_deref());
-    // The role exists from here on: whatever fails after it, Activity says that it was made.
-    let filled = async {
-        let Some(t) = template else { return Ok(()) };
-        // Allow the template's permissions on top of what the new role has, only where the key exists.
-        for (ns, keys) in &t.allow {
-            let Some(mut current) = client.overall(&id, ns).await else { continue };
-            for key in keys {
-                if let Some(value) = current.get_mut(*key) {
-                    *value = "Allow".into();
-                }
-            }
-            client.set_overall(&id, ns, &current).await?;
-        }
-        let mut details = client.role(&id).await?;
-        details.allow_smart_client_log_on = true;
-        client.update_role(&details, Some(&details)).await
-    }
-    .await;
-    let with = template.map(|t| format!(" (template: {}{})", t.name, if filled.is_ok() { "" } else { ", not applied completely: look at the role" })).unwrap_or_default();
-    app.store.audit(&who, if copy.is_some() { "Role copied" } else { "Role created" }, &format!("{name}{with}"), filled.is_ok());
-    app.conn.invalidate();
-    overall::READINGS.forget_role(&client, &id);
-    filled?;
-    Ok(Json(json!(client.role(&id).await?)))
-}
-
-async fn delete_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
-    let id = role_id(&id)?;
-    let client = me.client.clone();
-    let role = client.role(&id).await.map_err(gone("The role"))?;
-    if role.is_administrators {
-        return Err(bad("The Administrators role cannot be deleted."));
-    }
-    let result = client.delete_role(&id).await;
-    app.store.audit(&who, "Role deleted", &role.name, result.is_ok());
-    overall::READINGS.forget_role(&client, &id);
-    result.map_err(gone("The role"))?;
-    app.conn.invalidate();
-    // Milestone made a view group with the role and leaves it behind (measured on 2026 R2).
-    let (view_group, note) = viewing::delete_view_group_of(&app, &me, &who, &role.name).await;
-    Ok(Json(json!({ "ok": true, "viewGroup": view_group, "viewGroupNote": note })))
-}
-
-/// The overall security of every role, for the Areas of the Roles page: what is known now, and
-/// how far the reading in the background is (api/overall.rs). Milestone's own data read with the
-/// user's own login, so Milestone decides (5.2): a role it does not let this login read is said
-/// as such, the route does not fail for it. The page asks every few seconds while it fills; the
-/// answer comes from the shared reading and costs Milestone nothing, so several tabs may ask.
-async fn get_overall_of_all(Extension(me): Extension<Me>) -> R {
-    not_too_often(&me.user, "overall security of the roles", 240)?;
-    Ok(Json(overall::READINGS.answer(me.client.clone(), &me.user)))
-}
-
-/// One security area of a role: read one by one, so the page can show how far it is.
-async fn get_overall(Extension(me): Extension<Me>, Path((id, ns)): Path<(String, String)>) -> R {
-    let id = role_id(&id)?;
-    let Some(name) = catalog::namespace_name(&ns) else { return Ok(Json(Value::Null)) };
-    Ok(Json(match me.client.overall(&id, &ns).await {
-        Some(values) => json!(OverallPermissions { namespace_id: ns, namespace_name: name.into(), values }),
-        None => Value::Null,
-    }))
-}
-
-/// Sets the overall security of a role, area by area. Only areas this service knows (named by
-/// it, never by the request), only the permissions the task or the namespace of this Milestone
-/// names for the area (in their spelling), only Allow, Deny and None: all checked before the
-/// first area is written.
-async fn put_overall(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(changes): Json<Vec<OverallPermissions>>) -> R {
-    let id = role_id(&id)?;
-    short_enough(&changes, "security areas")?;
-    let client = me.client.clone();
-    let mut checked: Vec<(&'static str, &str, BTreeMap<String, String>)> = vec![];
-    for o in &changes {
-        let name = catalog::namespace_name(&o.namespace_id).ok_or_else(|| bad("This security area is not known."))?;
-        let keys = client.overall_keys(&id, &o.namespace_id).await;
-        if keys.is_empty() {
-            return Err(fail(StatusCode::BAD_GATEWAY, NO_KEYS));
-        }
-        let mut values = BTreeMap::new();
-        for (key, value) in &o.values {
-            let key = keys.iter().find(|k| k.eq_ignore_ascii_case(key)).ok_or_else(|| bad(format!("Milestone has no permission \"{}\" under {name}.", key.chars().take(64).collect::<String>())))?;
-            if !matches!(value.as_str(), "Allow" | "Deny" | "None") {
-                return Err(bad("A permission is Allow, Deny or None."));
-            }
-            values.insert(key.clone(), value.clone());
-        }
-        checked.push((name, &o.namespace_id, values));
-    }
-    let mut errors = vec![];
-    for (name, namespace, values) in &checked {
-        if let Err(e) = client.set_overall(&id, namespace, values).await {
-            errors.push(format!("{name}: {}", said(&e)));
-        }
-    }
-    overall::READINGS.forget_role(&client, &id);
-    let role = client.role(&id).await.map(|r| r.name).unwrap_or(id);
-    let areas: Vec<&str> = checked.iter().map(|c| c.0).collect();
-    // What everybody may see was read with the permissions of before (also when only a part was saved).
-    app.conn.invalidate();
-    app.store.audit(&who, "Overall security changed", &format!("{role}: {}{}", areas.join(", "), if errors.is_empty() { String::new() } else { format!(" ({} not saved)", errors.len()) }), errors.is_empty());
-    Ok(Json(json!({ "saved": checked.len() - errors.len(), "errors": errors })))
-}
-
-/// A kind of device as the configuration API calls it: one of the list, in the words of the list.
-/// One device of a kind in a sentence: "camera", "input", "metadata channel".
-fn device_word(resource: &str) -> &'static str {
-    match resource {
-        "cameras" => "camera",
-        "microphones" => "microphone",
-        "speakers" => "speaker",
-        "metadata" => "metadata channel",
-        "inputEvents" => "input",
-        "outputs" => "output",
-        _ => "device",
-    }
-}
-
-fn device_resource(resource: &str) -> Result<&'static str, ApiError> {
-    catalog::DEVICE_KINDS.iter().find(|k| k.0 == resource).map(|k| k.0).ok_or_else(|| bad("This kind of device is not known."))
-}
-
-async fn devices(Extension(me): Extension<Me>, Path(resource): Path<String>) -> R {
-    let resource = device_resource(&resource)?;
-    let group_resource = catalog::group_resource(resource).ok_or_else(|| bad("This kind of device is not known."))?;
-    let client = me.client.clone();
-    let (list, groups) = tokio::join!(client.named(resource), client.device_groups(group_resource, resource));
-    let rows: Vec<DevicePermissions> = list?.into_iter().map(|d| DevicePermissions { groups: groups.get(&d.id.to_lowercase()).cloned().unwrap_or_default(), device_id: d.id, device_name: d.name, values: BTreeMap::new(), before: BTreeMap::new() }).collect();
-    Ok(Json(json!(rows)))
-}
-
-/// What a role can do on every device of one kind: its effective permissions (what is set on the
-/// device and what its overall security grants), by device id in small letters. One request to
-/// Milestone for the masks and one for the devices, whatever their number. A Milestone that
-/// cannot say (before 2025 R3, its 404) is told as that: nothing is read device by device instead.
-/// Asked with the login of who looks, as all of the role editor. Milestone answers this for a
-/// role only to administrators (measured on 2026 R2: 400 "Only administrators can query effective
-/// permissions for other users or roles"): everyone else is told so, and reads and sets what a
-/// role has on one device with the task, as far as Milestone lets them.
-async fn get_effective_device_permissions(Extension(me): Extension<Me>, Path((id, resource)): Path<(String, String)>) -> R {
-    let resource = device_resource(&resource)?;
-    let id = role_id(&id)?;
-    let client = me.client.clone();
-    let (read, list) = tokio::join!(client.effective_device_permissions(resource, &id), client.named(resource));
-    let (namespace, masks) = match read {
-        Ok(read) => read,
-        // A 404 is a Milestone without this route (before 2025 R3), or a role that is gone: the role is asked.
-        Err(e) if e.status == Some(404) => return Err(match client.role(&id).await {
-            Err(gone) if gone.status == Some(404) => not_found("The role"),
-            _ => fail(StatusCode::NOT_IMPLEMENTED, NO_EFFECTIVE),
-        }),
-        Err(e) if e.status == Some(400) && e.message.contains("Only administrators") => return Err(fail(StatusCode::FORBIDDEN, ADMINS_ONLY_EFFECTIVE)),
-        Err(e) => return Err(e.into()),
-    };
-    let list = list?;
-    let found = crate::milestone::masks_for(list.iter().map(|d| d.id.as_str()), &masks);
-    // The columns are what the task takes for this kind of device. Nobody read it yet: it is read
-    // for one device, once for as long as the connection lasts (one paced request).
-    let some: Vec<&str> = list.iter().map(|d| d.id.as_str()).collect();
-    let settable = settable(&client, resource, &some, &id).await;
-    let devices: serde_json::Map<String, Value> = list.iter().zip(found).map(|(d, mask)| (d.id.to_lowercase(), json!(namespace.granted_of(mask, settable.as_deref())))).collect();
-    // What the role's overall security allows for this kind of device: one of the places a tick
-    // can come from. One quick request that is not held back.
-    let overall: Vec<String> = client.overall(&id, &namespace.id).await.unwrap_or_default().into_iter().filter(|(_, v)| v == "Allow").map(|(k, _)| k).collect();
-    Ok(Json(json!({ "devices": devices, "overall": overall })))
-}
-
-/// What is written of the permissions of one device or one group: only the permissions whose
-/// wanted value differs from what was set on the thing itself (`before`, as the page read it
-/// with the task), in the spelling of the task. Milestone merges what it is sent, so everything
-/// else stays as it is. Never built from what is effective: a tick that comes from a group or
-/// from the overall security is not in `before` and is not written onto the device. A permission
-/// the task does not take for this kind (`settable`, once it was read) is refused: Milestone
-/// would ignore it without a word. Measured on 2026 R2 with "Edit" (GENERIC_WRITE) of a camera:
-/// the namespace has it, the task does not, so a request that named it answered 200 and nothing
-/// was set. Edit on cameras is given in the overall security only.
-fn permission_changes(before: &BTreeMap<String, bool>, wanted: &BTreeMap<String, bool>, settable: Option<&[String]>) -> Result<BTreeMap<String, bool>, String> {
-    let was = |key: &str| before.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| *v);
-    let mut out = BTreeMap::new();
-    for (key, on) in wanted {
-        if key.is_empty() || key.len() > 64 || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') || key.eq_ignore_ascii_case("userPath") {
-            return Err("This is not a permission.".into());
-        }
-        let key = match settable {
-            Some(keys) => keys.iter().find(|k| k.eq_ignore_ascii_case(key)).ok_or_else(|| format!("Milestone takes no permission \"{key}\" on a single device or group of this kind. What it does not take here can only be allowed in the role's overall security."))?.clone(),
-            None => key.clone(),
-        };
-        if was(&key) != Some(*on) {
-            out.insert(key, *on);
-        }
-    }
-    Ok(out)
-}
-
-/// "Playback off → on, Export off → on" for Activity: each permission by the name the role
-/// editor shows for it (`catalog::label`), not by the key of the task. What was not read before is "?".
-fn changes_said(before: &BTreeMap<String, bool>, changes: &BTreeMap<String, bool>) -> String {
-    let word = |on: Option<bool>| match on { Some(true) => "on", Some(false) => "off", None => "?" };
-    changes.iter().map(|(k, on)| format!("{} {} → {}", catalog::label(k), word(before.iter().find(|(b, _)| b.eq_ignore_ascii_case(k)).map(|(_, v)| *v)), word(Some(*on)))).collect::<Vec<_>>().join(", ")
-}
-
-/// The permissions the task takes for this kind of device or group. Nobody read it yet: it is
-/// read for one of `some`, once for as long as the connection lasts (one paced request). One
-/// that cannot be read (it is gone, or not this user's to read) is not the end: the next two
-/// are asked before it is given up.
-async fn settable<S: AsRef<str>>(client: &Milestone, resource: &str, some: &[S], role: &str) -> Option<Vec<String>> {
-    for one in some.iter().take(3) {
-        if client.settable(resource).is_some() {
-            break;
-        }
-        let _ = client.device_permissions(resource, one.as_ref(), role).await;
-    }
-    client.settable(resource)
-}
-
-/// What roles have set on device groups, as it was read: (user, role, group) to the values. Each
-/// reading is one paced request, and the role editor needs every group of a kind to say where a
-/// tick comes from, so a reading is kept for five minutes, for the login that read it only. A
-/// change through this service throws out what it touched.
-static GROUP_VALUES: std::sync::LazyLock<Mutex<HashMap<(String, String, String), (BTreeMap<String, bool>, Instant)>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-const GROUP_VALUES_FOR: Duration = Duration::from_secs(300);
-
-/// Forgets what was read of one group for a role, or (without a group) of all groups for it.
-pub(crate) fn forget_group_values(role: &str, group: Option<&str>) {
-    GROUP_VALUES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, r, g), (_, at)| at.elapsed() < GROUP_VALUES_FOR && !(r == role && group.is_none_or(|group| g == group)));
-}
-
-fn kept_group_values(user: &str, role: &str, group: &str) -> Option<BTreeMap<String, bool>> {
-    GROUP_VALUES.lock().unwrap_or_else(|e| e.into_inner()).get(&(user.to_string(), role.to_string(), group.to_string())).filter(|(_, at)| at.elapsed() < GROUP_VALUES_FOR).map(|(values, _)| values.clone())
-}
-
-/// The device groups of one kind for the Devices tab of a role: every group with its members
-/// (one request to Milestone) and with what the role has set on it, where that was read lately.
-async fn get_groups(Extension(me): Extension<Me>, Path((id, resource)): Path<(String, String)>) -> R {
-    let resource = device_resource(&resource)?;
-    let group_resource = catalog::group_resource(resource).ok_or_else(|| bad("This kind of device is not known."))?;
-    let id = role_id(&id)?;
-    let groups = me.client.group_tree(group_resource, resource).await?;
-    let rows: Vec<Value> = groups.iter().map(|g| {
-        let mut row = json!(g);
-        row["values"] = json!(kept_group_values(&me.user, &id, &g.id));
-        row
-    }).collect();
-    Ok(Json(json!({ "groups": rows })))
-}
-
-/// What a role has set on one device group itself: the paced task, kept for a while.
-async fn get_group_permissions(Extension(me): Extension<Me>, Path((id, resource, group)): Path<(String, String, String)>) -> R {
-    let group_resource = catalog::group_resource(device_resource(&resource)?).ok_or_else(|| bad("This kind of device is not known."))?;
-    let (id, group) = (role_id(&id)?, devadmin::guid(&group, "This group")?);
-    if let Some(values) = kept_group_values(&me.user, &id, &group) {
-        return Ok(Json(json!(values)));
-    }
-    let values = me.client.device_permissions(group_resource, &group, &id).await.map_err(gone("This group"))?;
-    GROUP_VALUES.lock().unwrap_or_else(|e| e.into_inner()).insert((me.user.clone(), id, group), (values.clone(), Instant::now()));
-    Ok(Json(json!(values)))
-}
-
-/// Sets what a role has on device groups themselves: one paced request per group, only what
-/// was changed. It counts for every device in the group and under it.
-async fn put_group_permissions(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, resource)): Path<(String, String)>, Json(changes): Json<Vec<GroupPermissions>>) -> R {
-    let resource = device_resource(&resource)?;
-    let group_resource = catalog::group_resource(resource).ok_or_else(|| bad("This kind of device is not known."))?;
-    let id = role_id(&id)?;
-    short_enough(&changes, "groups")?;
-    let ids: Vec<String> = changes.iter().map(|g| devadmin::guid(&g.group_id, "This group")).collect::<Result<_, _>>()?;
-    let client = me.client.clone();
-    if ids.is_empty() {
-        return Ok(Json(json!({ "saved": 0, "errors": [] })));
-    }
-    let keys = settable(&client, group_resource, &ids, &id).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, NO_KEYS))?;
-    // All of it is checked before the first group is written: a request is taken whole or not at all.
-    let send: Vec<BTreeMap<String, bool>> = changes.iter().map(|g| permission_changes(&g.before, &g.values, Some(&keys))).collect::<Result<_, _>>().map_err(bad)?;
-    let role = client.role(&id).await.map(|r| r.name).unwrap_or(id.clone());
-    let word = catalog::DEVICE_KINDS.iter().find(|k| k.0 == resource).map(|k| k.1.to_lowercase()).unwrap_or_default();
-    // Activity names a group as Milestone does, not as the request does.
-    let paths: HashMap<String, String> = client.group_tree(group_resource, resource).await.unwrap_or_default().into_iter().map(|g| (g.id, g.path)).collect();
-    let mut errors = vec![];
-    for ((g, group), send) in changes.iter().zip(&ids).zip(&send) {
-        if send.is_empty() {
-            continue;
-        }
-        let name = paths.get(group).cloned().unwrap_or_else(|| group.clone());
-        let result = client.set_device_permissions(group_resource, group, &id, send).await;
-        forget_group_values(&id, Some(group));
-        // The devices in the group get or lose what the role may: what everybody sees is read anew.
-        app.conn.invalidate();
-        app.store.audit(&who, "Group permissions changed", &format!("{role}: group “{name}” ({word}): {}", changes_said(&g.before, send)), result.is_ok());
-        if let Err(e) = result {
-            errors.push(format!("{name}: {}", said(&e)));
-        }
-    }
-    Ok(Json(json!({ "saved": changes.len() - errors.len(), "errors": errors })))
-}
-
-/// Without the names the task takes nothing is written: Milestone ignores a permission that is spelled otherwise.
-const NO_KEYS: &str = "Milestone did not say which permissions can be set here, so nothing was changed.";
-const NO_EFFECTIVE: &str = "Device permissions need Milestone XProtect 2025 R3 or newer.";
-const ADMINS_ONLY_EFFECTIVE: &str = "Milestone does not allow you to do this: only administrators may read what a role is allowed on all devices";
-
-/// What is set for a role on one device itself: the paced task, for the device about to be changed.
-async fn get_device_permissions(Extension(me): Extension<Me>, Path((id, resource, device_id)): Path<(String, String, String)>) -> R {
-    let resource = device_resource(&resource)?;
-    let (id, device_id) = (role_id(&id)?, devadmin::guid(&device_id, "This device")?);
-    Ok(Json(json!(me.client.device_permissions(resource, &device_id, &id).await.map_err(gone("This device"))?)))
-}
-
-async fn put_device_permissions(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, resource)): Path<(String, String)>, Json(changes): Json<Vec<DevicePermissions>>) -> R {
-    let resource = device_resource(&resource)?;
-    let id = role_id(&id)?;
-    // Each device is one paced request, a second apart, and the request runs to its end.
-    short_enough(&changes, "devices")?;
-    // The ids of the devices come in the body and go into addresses at Milestone: one that is no id stops all of it.
-    let ids: Vec<String> = changes.iter().map(|d| devadmin::guid(&d.device_id, "This device")).collect::<Result<_, _>>()?;
-    let client = me.client.clone();
-    if ids.is_empty() {
-        return Ok(Json(json!({ "saved": 0, "errors": [] })));
-    }
-    // Only what was changed goes out, in the spelling of the task: see `permission_changes`.
-    let keys = settable(&client, resource, &ids, &id).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, NO_KEYS))?;
-    let send: Vec<BTreeMap<String, bool>> = changes.iter().map(|d| permission_changes(&d.before, &d.values, Some(&keys))).collect::<Result<_, _>>().map_err(bad)?;
-    let results = join_all(send.iter().zip(&ids).map(|(values, device)| { let (client, id) = (&client, &id); async move { if values.is_empty() { Ok(()) } else { client.set_device_permissions(resource, device, id, values).await } } })).await;
-    // Activity and the errors name a device as Milestone does, not as the request does.
-    let named: HashMap<String, String> = client.named(resource).await.unwrap_or_default().into_iter().map(|d| (d.id.to_lowercase(), d.name)).collect();
-    let name = |device: &String| named.get(&device.to_lowercase()).cloned().unwrap_or_else(|| device.clone());
-    let errors: Vec<String> = ids.iter().zip(results).filter_map(|(d, r)| r.err().map(|e| format!("{}: {}", name(d), said(&e)))).collect();
-    let role = client.role(&id).await.map(|r| r.name).unwrap_or(id);
-    let names: Vec<String> = changes.iter().zip(&ids).zip(&send).filter(|(_, values)| !values.is_empty()).take(5).map(|((d, device), values)| format!("{}: {}", name(device), changes_said(&d.before, values))).collect();
-    // Counted is what was sent: a device whose values are what they were is no change.
-    let sent = send.iter().filter(|values| !values.is_empty()).count();
-    if sent > 0 {
-        // What the members of the role see (status, live view, recordings) is read anew, also when a part failed.
-        app.conn.invalidate();
-        app.store.audit(&who, "Device permissions changed", &format!("{role}: {} ({}{})", crate::models::counted(sent, device_word(resource)), names.join("; "), if sent > 5 { " …" } else { "" }), errors.is_empty());
-    }
-    Ok(Json(json!({ "saved": sent - errors.len(), "errors": errors })))
 }
 
 // ---------- reports
@@ -2945,8 +2578,10 @@ pub fn apply_log_settings(store: &Store) -> crate::log::Limits {
 
 // ---------- holding back what is asked too often
 
+type Asked = HashMap<(String, &'static str), (Instant, u32)>;
+
 /// How often each user asked for each kind of thing in the running minute.
-static ASKED: std::sync::LazyLock<Mutex<HashMap<(String, &'static str), (Instant, u32)>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static ASKED: std::sync::LazyLock<Mutex<Asked>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Whether `user` may ask for `what` once more now: at most `per_minute` times in a minute. For
 /// what costs Milestone or a recording server a request every time (a fresh reading, a timeline,
@@ -3169,21 +2804,27 @@ fn work_view(app: &AppState) -> Value {
     json!({ "schedules": list, "onDuty": all.on_duty, "controlled": all.controlled.keys().collect::<Vec<_>>(), "locked": crate::shifts::locked_by_us(&app.store), "nextChange": all.next_change.map(stamp) })
 }
 
-async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(mut w): Json<crate::shifts::WorkSchedule>) -> R {
+async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Saved<crate::shifts::WorkSchedule>>) -> R {
+    let mut w = crate::shifts::WorkSchedule { id: asked.id.unwrap_or(asked.it.id), ..asked.it };
     w.name = w.name.trim().to_string();
     if let Some(e) = w.error() {
         return Err(bad(e));
     }
+    let admins = administrators(&app).await; // asked before the schedules are read, see `save_group`
     let all = app.store.work_schedules();
     if all.iter().any(|x| x.id != w.id && x.name.eq_ignore_ascii_case(&w.name)) {
         return Err(conflict(format!("A work schedule named '{}' already exists", w.name)));
     }
     w.tidy();
     let before = all.iter().find(|x| x.id == w.id);
+    if asked.id.is_some() && before.is_none() {
+        return Err(not_found("This work schedule"));
+    }
     // Only users that were not on this work schedule before are checked, so an older one can still be edited.
     let known: Vec<&UserRef> = before.iter().flat_map(|b| b.days.values()).flat_map(|d| d.users.iter()).collect();
     let added = w.days.values().flat_map(|d| d.users.iter()).filter(|u| !known.iter().any(|k| k.sid.eq_ignore_ascii_case(&u.sid)));
-    no_administrators(&administrators(&app).await, added, "on a work schedule")?;
+    no_administrators(&admins, added, "on a work schedule")?;
+    kept(app.store.try_save_work_schedule(&mut w))?;
     // Dragging people around saves often: only what matters for an audit is written down.
     match before {
         None => app.store.audit(&who, "Work schedule created", &w.name, true),
@@ -3195,7 +2836,6 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
             }
         }
     }
-    kept(app.store.try_save_work_schedule(&mut w))?;
     app.worker.trigger();
     Ok(Json(json!({ "id": w.id })))
 }
@@ -3251,24 +2891,24 @@ pub fn routes() -> Router<App> {
         .route("/api/basicusers", post(create_basic_user))
         .route("/api/basicusers/{sid}", get(get_basic_user).put(update_basic_user).delete(delete_basic_user))
         .route("/api/basicusers/{sid}/enabled", put(set_basic_user_enabled))
-        .route("/api/roles/{id}/members", post(add_role_members))
-        .route("/api/roles/{id}/members/{sid}", delete(remove_role_member))
+        .route("/api/roles/{id}/members", post(roles::add_role_members))
+        .route("/api/roles/{id}/members/{sid}", delete(roles::remove_role_member))
         .route("/api/windows/resolve", post(resolve_windows))
         .route("/api/groups", post(save_group))
         .route("/api/groups/{id}", delete(delete_group))
         .route("/api/groups/{id}/members", post(add_group_members))
         .route("/api/groups/{id}/members/remove", post(remove_group_members))
-        .route("/api/roleeditor/lookups", get(lookups))
-        .route("/api/roleeditor/roles", post(create_role))
-        .route("/api/roleeditor/roles/{id}", get(get_role).put(update_role).delete(delete_role))
-        .route("/api/roleeditor/roles/{id}/overall", put(put_overall))
-        .route("/api/roleeditor/roles/{id}/overall/{ns}", get(get_overall))
-        .route("/api/roleeditor/overall", get(get_overall_of_all))
-        .route("/api/roleeditor/devices/{resource}", get(devices))
-        .route("/api/roleeditor/roles/{id}/devices/{resource}", get(get_effective_device_permissions).put(put_device_permissions))
-        .route("/api/roleeditor/roles/{id}/devices/{resource}/{device}", get(get_device_permissions))
-        .route("/api/roleeditor/roles/{id}/groups/{resource}", get(get_groups).put(put_group_permissions))
-        .route("/api/roleeditor/roles/{id}/groups/{resource}/{group}", get(get_group_permissions))
+        .route("/api/roleeditor/lookups", get(roles::lookups))
+        .route("/api/roleeditor/roles", post(roles::create_role))
+        .route("/api/roleeditor/roles/{id}", get(roles::get_role).put(roles::update_role).delete(roles::delete_role))
+        .route("/api/roleeditor/roles/{id}/overall", put(roles::put_overall))
+        .route("/api/roleeditor/roles/{id}/overall/{ns}", get(roles::get_overall))
+        .route("/api/roleeditor/overall", get(roles::get_overall_of_all))
+        .route("/api/roleeditor/devices/{resource}", get(roles::devices))
+        .route("/api/roleeditor/roles/{id}/devices/{resource}", get(roles::get_effective_device_permissions).put(roles::put_device_permissions))
+        .route("/api/roleeditor/roles/{id}/devices/{resource}/{device}", get(roles::get_device_permissions))
+        .route("/api/roleeditor/roles/{id}/groups/{resource}", get(roles::get_groups).put(roles::put_group_permissions))
+        .route("/api/roleeditor/roles/{id}/groups/{resource}/{group}", get(roles::get_group_permissions))
         .route("/api/audit", get(audit))
         .route("/api/milestone/logs/{kind}", get(milestone_log))
         .route("/api/milestone/logs/{kind}/facets", get(milestone_log_facets))
@@ -3441,9 +3081,9 @@ mod tests {
             assert!(role_id(wrong).is_err(), "{wrong:?}");
         }
         assert!(role_id("S-1-5-21-1004336348").is_err());
-        assert_eq!(device_resource("cameras").ok(), Some("cameras"));
+        assert_eq!(roles::device_resource("cameras").ok(), Some("cameras"));
         for wrong in ["roles", "cameras/1", "cameras?x", "../cameras", "Cameras", ""] {
-            assert!(device_resource(wrong).is_err(), "{wrong:?}");
+            assert!(roles::device_resource(wrong).is_err(), "{wrong:?}");
         }
     }
 
@@ -3600,6 +3240,9 @@ mod tests {
     use crate::recorders::tests::{stand_in, temp_store};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    /// What a stand-in was asked: who or what, and the line or the body.
+    type Calls = Arc<Mutex<Vec<(String, String)>>>;
+
     const TOKEN: &str = "{\"access_token\":\"t\",\"expires_in\":3600}";
 
     /// Signs `user` in without asking anyone: the session `token` with a client of that user's own at `base`.
@@ -3639,7 +3282,7 @@ mod tests {
         });
         if let Some(base) = milestone {
             let service = ConnectionSettings { server_url: base.into(), username: "service".into(), password: Some("x".into()), ..Default::default() };
-            conn.connect(service.clone()).await.ok().expect("the stand-in answers");
+            conn.connect(service.clone()).await.expect("the stand-in answers");
             store.save_connection(&service).unwrap();
         }
         sign_in(&app, "tok", "tester", true, milestone.unwrap_or("http://127.0.0.1:9"));
@@ -3817,6 +3460,7 @@ mod tests {
         assert_eq!((0..300).filter(|n| flood.begin(&format!("user{n}"), "203.0.113.5", false, now).is_ok()).count(), 20);
         assert_eq!((0..300).filter(|_| flood.begin("anna", "203.0.113.5", false, now).is_ok()).count(), 0);
         assert!(flood.begin("anna", "203.0.113.6", false, now).is_ok() && flood.tried.lock().unwrap()["all"].0 == 21);
+        assert_eq!(flood.tried.lock().unwrap().keys().filter(|k| k.starts_with("name ")).count(), 21, "nothing is kept of a refused name");
         // The computer of the service itself is held back by name only, and is not in the count of all.
         let local = SignIns::default();
         assert_eq!((0..150).filter(|n| local.begin(&format!("user{n}"), if n % 2 == 0 { "127.0.0.1" } else { "::1" }, false, now).is_ok()).count(), 150);
@@ -4054,7 +3698,7 @@ mod tests {
     struct Fake {
         base: String,
         /// Every request to the API: (user, request line).
-        asked: Arc<Mutex<Vec<(String, String)>>>,
+        asked: Calls,
         /// How often each user asked for a token.
         tokens: Arc<Mutex<HashMap<String, usize>>>,
         /// The users whose password was changed since their first token: no further token, and the one they have is refused.
@@ -4253,12 +3897,16 @@ mod tests {
         }
         assert!(app.store.groups().is_empty());
         // Of what the service keeps itself, who is no administrator gets the shape and nothing in it.
-        app.store.save_group(&mut UserGroup { name: "Kept from the others".into(), ..Default::default() });
+        let gate = UserRef { sid: "S-1-5-21-9".into(), display_name: "Gate Keeper".into(), account: "VMS\\gate".into(), kind: MemberKind::Windows };
+        app.store.save_group(&mut UserGroup { name: "Kept from the others".into(), members: vec![gate], ..Default::default() });
         for path in ["/api/data/local", "/api/data"] {
             let (status, own, _) = ask_cookie(at, "GET", path, &[("Cookie", &sub)], "").await;
             assert_eq!((status, &own["groups"], &own["work"]["schedules"], &own["work"]["locked"]), (200, &json!([]), &json!([]), &json!([])), "{path}");
             let (_, all, _) = ask_cookie(at, "GET", path, &[("Cookie", &boss)], "").await;
             assert_eq!(all["groups"][0]["name"], "Kept from the others", "{path}");
+            // Who is only in a user group is named to administrators alone: the groups are nobody else's to see.
+            let named = |data: &Value| data["users"].as_array().is_some_and(|all| all.iter().any(|u| u["displayName"] == "Gate Keeper"));
+            assert_eq!((named(&own), named(&all)), (false, path == "/api/data"), "{path}");
         }
         let (status, said, _) = ask_cookie(at, "GET", "/api/status", &[("Cookie", &sub)], "").await;
         assert_eq!((status, &said["connected"], &said["lastError"], &said["lastReconcile"], &said["stored"]), (200, &json!(true), &Value::Null, &Value::Null, &Value::Null));
@@ -4513,6 +4161,72 @@ mod tests {
         assert!(app.conn.need().ok().unwrap().site().await.is_ok() && fake.tokens.lock().unwrap().get("service") == Some(&1));
     }
 
+    #[tokio::test]
+    async fn a_sign_in_that_was_under_way_when_the_server_was_changed_gives_no_session() {
+        let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = asked.clone();
+        let old = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("");
+            if line.contains("connect/token") {
+                let claims = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({ "sub": "S-anna", "name": "anna" }).to_string());
+                (200, json!({ "access_token": format!("h.{claims}.x"), "expires_in": 3600 }).to_string())
+            } else if line.contains("/effectivePermissions/") {
+                seen.store(true, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(600));
+                (200, "{\"data\":{\"isAdministrator\":true,\"objectPermissions\":[]}}".into())
+            } else {
+                (200, "{\"array\":[{\"name\":\"old\",\"version\":\"26.2\"}]}".into())
+            }
+        });
+        let new = fake_milestone();
+        let (app, at) = served("moved-meanwhile", Some(&old), true).await;
+        let signing_in = tokio::spawn(async move { log_in(at, "anna", "pw", false).await });
+        while !asked.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // As `put_connection` does it: the new server is in force, then every session ends.
+        app.conn.connect(ConnectionSettings { server_url: new.base.clone(), username: "service".into(), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        app.sessions.lock().unwrap().clear();
+        let (status, answer, _, set) = signing_in.await.unwrap();
+        assert_eq!((status, set.as_str()), (409, ""), "{answer}");
+        assert!(app.sessions.lock().unwrap().is_empty(), "an administrator of the server before is nobody at the new one");
+    }
+
+    #[tokio::test]
+    async fn two_who_change_a_user_group_at_once_lose_nothing_and_what_was_deleted_is_not_saved_again() {
+        let base = stand_in(|head, _| {
+            let line = head.lines().next().unwrap_or("");
+            if line.contains("connect/token") {
+                return (200, TOKEN.into());
+            }
+            if line.contains("/roles") {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            (200, "{\"array\":[]}".into())
+        });
+        let (app, at) = served("groups-at-once", Some(&base), true).await;
+        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let mut group = UserGroup { name: "Night".into(), ..Default::default() };
+        app.store.save_group(&mut group);
+        let path = format!("/api/groups/{}/members", group.id);
+        let one = |sid: &str| json!({ "members": [{ "sid": sid, "displayName": sid, "account": sid, "kind": "Basic" }] }).to_string();
+        let (first, second) = (one("S-a"), one("S-b"));
+        let (first, second) = tokio::join!(ask(at, "POST", &path, &tester, &first), ask(at, "POST", &path, &tester, &second));
+        assert_eq!((first.0, second.0), (200, 200), "{first:?} {second:?}");
+        assert_eq!(app.store.group(group.id).unwrap().members.len(), 2);
+        // A page that still shows what somebody else deleted does not bring it back by saving it.
+        app.store.delete_group(group.id);
+        assert_eq!(ask(at, "POST", "/api/groups", &tester, &json!({ "id": group.id, "name": "Night" }).to_string()).await, (404, "The group no longer exists".into()));
+        let schedule = json!({ "id": Uuid::new_v4(), "name": "Guards", "start": "07:00", "end": "19:00", "enabled": true, "days": {} }).to_string();
+        assert_eq!(ask(at, "POST", "/api/workschedules", &tester, &schedule).await, (404, "This work schedule no longer exists".into()));
+        assert!(app.store.groups().is_empty() && app.store.work_schedules().is_empty() && app.store.audit_page("Work schedule", 0, 10).0.is_empty());
+        // Without an id something new is made, and with the id it got it is changed.
+        assert_eq!(ask(at, "POST", "/api/workschedules", &tester, "{\"name\":\"Guards\"}").await.0, 200);
+        let made = app.store.work_schedules().remove(0);
+        assert_eq!(ask(at, "POST", "/api/workschedules", &tester, &json!({ "id": made.id, "name": "Guards 2" }).to_string()).await.0, 200);
+        assert_eq!(app.store.work_schedules().iter().map(|w| (w.id, w.name.as_str())).collect::<Vec<_>>(), [(made.id, "Guards 2")]);
+    }
+
     /// A stand-in for Milestone with one camera group that takes a device in `slow` milliseconds, and how many it took.
     fn slow_groups(group: &'static str, slow: u64) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         let taken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -4653,39 +4367,13 @@ mod tests {
         assert_eq!(refused(MsError { message: "PATCH cameras/1 failed (500): boom".into(), status: Some(500), bad_login: false }).0, StatusCode::BAD_GATEWAY);
     }
 
-    #[test]
-    fn only_what_was_changed_on_the_thing_itself_is_written() {
-        let map = |list: &[(&str, bool)]| list.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<String, bool>>();
-        let task = ["GENERIC_READ", "VIEW_LIVE", "PLAYBACK", "ptz_CONTROL", "GENERIC_WRITE"].map(String::from);
-        // Set on the camera itself: nothing. Its group gives Read and Live, so the page shows them
-        // ticked; the user ticks Playback. Only Playback is written, never what is effective.
-        let direct = map(&[("GENERIC_READ", false), ("VIEW_LIVE", false), ("PLAYBACK", false), ("ptz_CONTROL", false), ("GENERIC_WRITE", false)]);
-        let mut wanted = direct.clone();
-        wanted.insert("PLAYBACK".into(), true);
-        assert_eq!(permission_changes(&direct, &wanted, Some(&task)).unwrap(), map(&[("PLAYBACK", true)]));
-        // Nothing changed: nothing to write. Taking a direct value away is a change.
-        assert!(permission_changes(&direct, &direct, Some(&task)).unwrap().is_empty());
-        let had = map(&[("GENERIC_READ", true), ("VIEW_LIVE", true)]);
-        assert_eq!(permission_changes(&had, &map(&[("GENERIC_READ", true), ("VIEW_LIVE", false)]), Some(&task)).unwrap(), map(&[("VIEW_LIVE", false)]));
-        // The spelling of the task is what goes out, however the page spelled it; Edit is one of them.
-        assert_eq!(permission_changes(&direct, &map(&[("PTZ_CONTROL", true), ("generic_write", true)]), Some(&task)).unwrap(), map(&[("ptz_CONTROL", true), ("GENERIC_WRITE", true)]));
-        // Without what was there before, what is asked for is written as it is (Milestone merges).
-        assert_eq!(permission_changes(&BTreeMap::new(), &map(&[("VIEW_LIVE", true)]), Some(&task)).unwrap(), map(&[("VIEW_LIVE", true)]));
-        // What the task does not take, and what is no permission at all, is refused.
-        assert!(permission_changes(&direct, &map(&[("DELETE_RECORDINGS", true)]), Some(&task)).unwrap_err().contains("DELETE_RECORDINGS"));
-        for wrong in ["userPath", "", "a b", "x\"y", "confirm=1"] {
-            assert!(permission_changes(&direct, &map(&[(wrong, true)]), None).is_err(), "{wrong:?}");
-        }
-        assert_eq!(changes_said(&had, &map(&[("VIEW_LIVE", false), ("PLAYBACK", true)])), "Playback ? → on, Live on → off");
-    }
-
     /// The Areas of the Roles page: behind the guard, read with the user's own login, and a saved
     /// overall security makes that role be read again (and only that role).
     #[tokio::test]
     async fn the_overall_security_of_all_roles_is_read_with_the_users_login_and_again_after_a_save() {
         const ROLE: &str = "aaaaaaaa-0000-4000-8000-0000000000b1";
         const OTHER: &str = "aaaaaaaa-0000-4000-8000-0000000000b2";
-        let readings: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(vec![]));
+        let readings: Calls = Arc::new(Mutex::new(vec![]));
         let seen = readings.clone();
         let base = stand_in(move |head, body| {
             let line = head.lines().next().unwrap_or("").to_string();
@@ -5005,16 +4693,18 @@ mod tests {
         report.lines().filter(|l| l.contains(",boss,") || l.contains(",service,")).collect::<Vec<_>>().join("\n")
     }
 
+    const NOTIFY: &str = "4e7c3a52-4b1e-4c57-9a35-2f6f3c1f7a13";
+    const UNREADABLE_RULE: &str = "3e7c3a52-4b1e-4c57-9a35-2f6f3c1f7a14";
+
+    /// The tasks a stand-in started (name, cleaned up).
+    type Echoed = Arc<Mutex<Vec<(String, bool)>>>;
+
     /// A Milestone that says back whatever it was sent, as the real one does with a password
     /// (measured on 2026 R2): a task that starts answers 200 with the body it got and the record
     /// it made; the record says the body again until it is cleaned up, and a task that fails
     /// names it in its error; a request it refuses says it back in the words of the refusal.
     /// Gives its address, every task it started (name, cleaned up) and the bodies it was sent.
-    #[allow(clippy::type_complexity)]
-    const NOTIFY: &str = "4e7c3a52-4b1e-4c57-9a35-2f6f3c1f7a13";
-    const UNREADABLE_RULE: &str = "3e7c3a52-4b1e-4c57-9a35-2f6f3c1f7a14";
-
-    fn echoing_milestone() -> (String, Arc<Mutex<Vec<(String, bool)>>>) {
+    fn echoing_milestone() -> (String, Echoed) {
         const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
         let tasks: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(vec![]));
         let bodies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(vec![]));
@@ -5224,7 +4914,7 @@ mod tests {
         let (app, at) = served("server-report", None, true).await;
         let _ = std::fs::remove_dir_all(app.place.data.join("support"));
         let service = ConnectionSettings { server_url: milestone.clone(), username: "service".into(), password: Some("Service-Pw-9931".into()), ..Default::default() };
-        app.conn.connect(service.clone()).await.ok().expect("the stand-in answers");
+        app.conn.connect(service.clone()).await.expect("the stand-in answers");
         app.store.save_connection(&service).unwrap();
         sign_in(&app, "session-token-of-anna-5512", "anna.keller", false, &milestone);
         app.store.audit("tester", "Marker", "typed Service-Pw-9931 by mistake, cookie session-token-of-anna-5512, from 198.51.100.205", true);
@@ -5662,10 +5352,15 @@ mod tests {
         let (base, milestone) = tidy_milestone();
         let (app, at) = served("user-records", Some(&base), true).await;
         let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let ward = |sid: &str| UserRef { sid: sid.into(), display_name: "ward".into(), account: "ward".into(), kind: MemberKind::Basic };
+        let day = crate::shifts::ShiftDay { users: vec![ward("FFFFFFFF-0000-4000-8000-000000000001"), ward("FFFFFFFF-0000-4000-8000-000000000002")], ..Default::default() };
+        app.store.try_save_work_schedule(&mut crate::shifts::WorkSchedule { name: "Nights".into(), days: [("2026-12-07".to_string(), day)].into(), ..Default::default() }).unwrap();
         // The task Milestone names for the deletion is followed and its record cleaned up, as every other.
         assert_eq!(ask(at, "DELETE", "/api/basicusers/ffffffff-0000-4000-8000-000000000001", &tester, "").await.0, 200);
         assert_eq!(milestone.lock().unwrap().sent, ["DELETE basicUsers/ffffffff-0000-4000-8000-000000000001", "POST tasks/7?task=TaskCleanup"]);
         assert!(app.store.open_tasks().is_empty() && app.store.audit_page("Basic user deleted", 0, 10).0[0].success);
+        // Off the work schedules too: nobody is on shift who no longer exists.
+        assert_eq!(app.store.work_schedules()[0].days["2026-12-07"].users.iter().map(|u| u.sid.as_str()).collect::<Vec<_>>(), ["FFFFFFFF-0000-4000-8000-000000000002"]);
         // Activity names the user, not its id.
         assert_eq!(app.store.audit_page("Basic user deleted", 0, 10).0[0].detail, "ward-night");
         // The timer: the records Milestone leaves of users deleted elsewhere, and only those. Not
@@ -5693,6 +5388,13 @@ mod tests {
         let lines = lines_of("rid0refused01");
         assert!(lines.iter().any(|l| l.0 == "WARN" && l.1 == "api" && l.2.contains("status=400")) && !lines.iter().any(|l| l.0 == "ERROR"), "{lines:?}");
         assert!(!crate::log::seen().iter().any(|l| l.contains("Simple-0-Unique-7731")));
+        // What was refused is in Activity too, with the name and nothing of the password.
+        assert_eq!(app.store.audit_page("Basic user created", 0, 10).0.iter().map(|a| (a.detail.as_str(), a.success)).collect::<Vec<_>>(), [("new", false)]);
+        // Milestone cuts a longer name off without a word: refused before it is asked.
+        let long = "n".repeat(257);
+        for (path, body) in [("/api/basicusers", json!({ "name": long, "password": "x" })), ("/api/roleeditor/roles", json!({ "name": long }))] {
+            assert_eq!(ask(at, "POST", path, &tester, &body.to_string()).await, (400, "A name has at most 256 characters".into()), "{path}");
+        }
         let ms = |message: &str, status| MsError { message: message.into(), status, bad_login: false };
         let said = |e: ApiError| (e.0.as_u16(), e.1["error"].as_str().unwrap_or("").to_string());
         assert_eq!(said(ms("PATCH roles/1 failed (400): The Name property is not set. VMO60004", Some(400)).into()), (400, "Milestone did not accept this: the Name property is not set".into()));
@@ -5880,7 +5582,7 @@ mod tests {
 
     /// A Milestone with three alarms: the first may be changed, the second is refused, the third's
     /// definition asks for a comment when it is closed. Every PATCH and its body are kept.
-    fn alarm_milestone(listing: u16) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+    fn alarm_milestone(listing: u16) -> (String, Calls) {
         let patched = Arc::new(Mutex::new(vec![]));
         let kept = patched.clone();
         let base = stand_in(move |head, body| {
@@ -6033,7 +5735,7 @@ mod tests {
 
     /// A Milestone with two user-defined events (the first named by a rule, the second too new for
     /// the event service) and a built-in one. Every write and its body are kept.
-    fn event_milestone() -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+    fn event_milestone() -> (String, Calls) {
         let writes = Arc::new(Mutex::new(vec![]));
         let kept = writes.clone();
         let base = stand_in(move |head, body| {
@@ -6127,7 +5829,7 @@ mod tests {
     /// 2026 R2: the tasks answer at once, the remove tasks offer their selection only in their
     /// template, an appointment is "<ticks>-<place>" and a series gets a new id at every save.
     /// The template of the appointments offers them last first: nothing may count on its order.
-    fn time_profile_milestone() -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+    fn time_profile_milestone() -> (String, Calls) {
         let writes = Arc::new(Mutex::new(vec![]));
         let kept = writes.clone();
         let state = Arc::new(Mutex::new((vec![json!({ "displayName": "Gate", "allDayEvent": false, "originalStartDateTime": "2026-12-18T10:00:00", "startDateTime": "2026-12-18T10:00:00", "endDateTime": "2026-12-18T11:00:00", "subject": "Gate" })], Vec::<Value>::new(), 0u32)));
@@ -6298,7 +6000,7 @@ mod tests {
     /// A Milestone with one alarm definition whose lists read back as `mipItems` (as 2026 R2 does)
     /// and that refuses a PATCH unless every list is sent with its real kind. Every write is kept,
     /// and every look-ahead body.
-    fn alarmdef_milestone() -> (String, Arc<Mutex<Vec<(String, String)>>>, Arc<Mutex<Vec<String>>>) {
+    fn alarmdef_milestone() -> (String, Calls, Arc<Mutex<Vec<String>>>) {
         let (writes, drafts) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
         let (kept, looked) = (writes.clone(), drafts.clone());
         let base = stand_in(move |head, body| {
@@ -6444,7 +6146,7 @@ mod tests {
     /// Milestone's rules as a stand-in: the look-ahead asks one more thing for each that is given, as measured on 2026 R2 (event group,
     /// event, sources, the conditions together, actions, their parameters, then the stop). An empty text counts as missing. Every
     /// look-ahead body is kept, and every write. A rule named "breaks" is stored so that no reading of the rules works any more.
-    fn rule_milestone() -> (String, Arc<Mutex<Vec<(String, String)>>>, Arc<Mutex<Vec<String>>>) {
+    fn rule_milestone() -> (String, Calls, Arc<Mutex<Vec<String>>>) {
         let writes = Arc::new(Mutex::new(vec![]));
         let drafts = Arc::new(Mutex::new(vec![]));
         let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -7078,7 +6780,7 @@ mod tests {
     #[tokio::test]
     async fn the_event_types_of_the_rules_are_read_by_the_service_account_once_for_all_users() {
         const KNOWN: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b5800c1";
-        let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let seen: Calls = Arc::default();
         let noted = seen.clone();
         let milestone = stand_in(move |head, body| {
             let line = head.lines().next().unwrap_or("").to_string();
