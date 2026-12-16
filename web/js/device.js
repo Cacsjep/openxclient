@@ -4,6 +4,7 @@
 // built from Milestone's own "?definitions": whether a value can be set, its kind, its choices.
 import { h, fill, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, icon, arrow, kept, keep, byName, byNameOf } from './util.js';
 import { get, post, put } from './api.js';
+import { presetList } from './presets.js';
 import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -282,7 +283,7 @@ function eventsTab(part, data, defs, x) {
 // ---------- the right column: tabs, search, the chosen tab, the save bar
 
 /**
- * `o.tabs` [[value, title]], `o.store` (where the chosen tab is kept), `o.base` ("cameras/<id>"),
+ * `o.tabs` [[value, title, shown(cfg)]] (a tab with the third is there only while it answers yes), `o.store` (where the chosen tab is kept), `o.base` ("cameras/<id>"),
  * `o.own` (the name of the part that is the item itself, saved with PUT base), `o.parts` (the parts
  * that are saved with PUT base/part), `o.read()` (the configuration), `o.draw(tab, cfg, x)` (the
  * rows of a tab), `o.entries(cfg, x)` (every value, for the search), `o.changed()` (after the item
@@ -297,13 +298,13 @@ export function pane(o) {
   let error = '';
   let term = '';
   let tab = kept(o.store, o.tabs[0][0]);
-  if (!o.tabs.some(([v]) => v === tab)) tab = o.tabs[0][0];
+  const tabsNow = () => o.tabs.filter(([, , there]) => !there || (cfg && there(cfg)));
   const dirty = new Map(); // "part|path as JSON" -> { part, path, value, original }
   const flight = new Set(); // the keys a running save has sent: until it answered, nobody knows what "unchanged" is for them
   const invalid = new Map(); // the same keys, of number fields that show no number or one out of its range: nothing is saved while there is one
   let saving = null; // the save that is running
   const conf = h('div', { class: 'cam-conf' });
-  const seg = h('ak-seg', { value: tab, label: 'Properties', class: 'cam-tabs' }, o.tabs.map(([v, t]) => h('option', { value: v }, t)));
+  const seg = h('ak-seg', { value: tab, label: 'Properties', class: 'cam-tabs' }, tabsNow().map(([v, t]) => h('option', { value: v }, t)));
   // Tabs that do not fit are scrolled: the side that has more is marked (it fades out), and the open tab is brought into view.
   const more = () => { seg.classList.toggle('more-left', seg.scrollLeft > 2); seg.classList.toggle('more-right', seg.scrollLeft + seg.clientWidth < seg.scrollWidth - 2); };
   seg.addEventListener('scroll', more, { passive: true });
@@ -350,7 +351,11 @@ export function pane(o) {
     if (top !== undefined) conf.closest('.scroll').scrollTop = top;
   }
   const reload = async () => {
+    const before = tabsNow().length;
     try { cfg = await o.read(); error = ''; } catch (e) { error = e.message; }
+    const now = tabsNow();
+    if (cfg && !now.some(([v]) => v === tab)) tab = seg.value = now[0][0];
+    if (now.length !== before) { seg.options = now.map(([value, label]) => ({ value, label })); seg.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
     // A field that is no longer there cannot be put right: what was typed into it wrongly is forgotten with it.
     if (!error && invalid.size) {
       let there = null;
@@ -475,7 +480,7 @@ export const forgetChanges = (hardwareId) => openOn(hardwareId)?.discard();
 
 /** The longest name of a hardware or a device: Milestone cuts a longer one off without a word. The service refuses more. */
 export const NAME_AT_MOST = 256;
-const CAMERA_TABS = [['info', 'Info'], ['settings', 'Settings'], ['streams', 'Streams'], ['record', 'Record'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy']];
+const CAMERA_TABS = [['info', 'Info'], ['settings', 'Settings'], ['streams', 'Streams'], ['record', 'Record'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy'], ['presets', 'Presets', (cfg) => cfg.camera?.ptzEnabled === true]];
 // [tab, group, key, text, what to add to Milestone's definition]: the camera's own properties, as fields.
 const CAMERA_FIELDS = [
   ['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'shortName', 'Short name', { maxLength: 400 }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
@@ -730,6 +735,7 @@ export function cameraPage(main, { chrome, param }) {
       if (!cs) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the client settings to the service.' });
       return [section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), relatedDevices(cs, cfg, x, d.clientSettings?.[0]?.related)];
     }
+    if (tab === 'presets') { const list = (mem.presets ||= presetList({ id, name: c.name || '' })); return [list.el, h('div', { class: 'bar end' }, list.add)]; }
     if (tab === 'settings') return sheet(cfg.settings, d.settings, x.edit('settings'), undefined, LEFT.camera);
     if (tab === 'motion') {
       const m = cfg.motionDetections?.[0];

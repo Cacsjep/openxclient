@@ -10,7 +10,8 @@ import { liveView } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, clockText, dayText } from './archive.js';
 import { reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
-import { ptzLayer } from './ptz.js';
+import { ptzLayer, PRESET } from './ptz.js';
+import { presetMenu } from './presets.js';
 import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
@@ -960,6 +961,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       c.box.append(h('div', { class: 'vw-tools' },
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
+        mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name))) : null,
         cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
         shown.kind === 'view' && shown.view.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; autosave(); render(); }) : null,
         shown.kind === 'xview' && shown.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));

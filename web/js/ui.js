@@ -330,10 +330,13 @@ export function menuAt(x, y, items, title = '') {
   anchor.style.top = `${y}px`;
   const from = document.activeElement;
   let panel = null;
-  const clean = () => { panel?.closeSub(); anchor.remove(); panel?.remove(); shut = null; if (panel?.contains(document.activeElement) || document.activeElement === document.body) from?.focus?.(); };
+  const escape = (e) => { if (e.key === 'Escape') e.preventDefault(); }; // closes the menu, not the dialog below it
+  const clean = () => { window.removeEventListener('keydown', escape, true); panel?.closeSub(); anchor.remove(); panel?.remove(); shut = null; if (panel?.contains(document.activeElement) || document.activeElement === document.body) from?.focus?.(); };
   panel = menuPanel(items, title, () => shut?.());
   if (!panel) return;
-  document.body.append(anchor, panel);
+  // Over an open dialog the menu lies in it: what is outside takes no press then.
+  ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(anchor, panel);
+  window.addEventListener('keydown', escape, true);
   const close = openPopup(panel, anchor, { gap: 2, onClose: clean });
   shut = () => { close(); clean(); };
   setTimeout(() => { if (panel.isConnected) panel.mark(0); }, 0);

@@ -40,6 +40,7 @@ mod roles;
 mod rules;
 mod licenses;
 mod overall;
+mod presets;
 pub(crate) mod reasons;
 mod servers;
 pub(crate) mod support;
@@ -3108,6 +3109,12 @@ pub fn routes() -> Router<App> {
         .route("/api/alarms/{id}", get(alarms::one))
         .route("/api/ptz/{camera}", get(viewing::ptz))
         .route("/api/ptz/{camera}/capabilities", get(viewing::ptz_capabilities))
+        .route("/api/presets/{camera}", get(presets::list).post(presets::create))
+        .route("/api/presets/{camera}/go", post(presets::go))
+        .route("/api/presets/{camera}/position", get(presets::position))
+        .route("/api/presets/{camera}/{id}", put(presets::change).delete(presets::remove))
+        .route("/api/presets/{camera}/{id}/default", post(presets::make_default))
+        .route("/api/presets/{camera}/{id}/usedby", get(presets::used))
         .route("/api/status/system", get(crate::sysstatus::get_system))
         .route("/api/status/hardware", get(crate::sysstatus::get_hardware))
         .route("/api/status/devices", get(crate::sysstatus::get_devices))
@@ -4232,7 +4239,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (3, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
@@ -7253,4 +7260,147 @@ mod tests {
         assert_eq!(app.wall.fire(&e, true), 0);
     }
 
+    // ---------- PTZ presets
+
+    /// A Milestone with a PTZ camera (CAM1) and its presets, kept as Milestone keeps them, and every write it got.
+    /// "boss" is an administrator, "keeper" may change presets and not lock them, "guard" may only send the camera to one.
+    #[allow(clippy::type_complexity)]
+    fn milestone_with_presets(presets: Value) -> (String, Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<(String, String, Value)>>>) {
+        let kept = Arc::new(Mutex::new(presets.as_array().unwrap().clone()));
+        let writes = Arc::new(Mutex::new(vec![]));
+        let (all, sent) = (kept.clone(), writes.clone());
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                let user = body.split('&').find_map(|pair| pair.strip_prefix("username=")).unwrap_or("").to_string();
+                return (200, json!({ "access_token": user, "expires_in": 3600 }).to_string());
+            }
+            let user = head.lines().find_map(|l| l.to_lowercase().starts_with("authorization:").then(|| l.rsplit(' ').next().unwrap_or("").trim().to_string())).unwrap_or_default();
+            let (method, path) = (line.split(' ').next().unwrap_or("").to_string(), line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string());
+            if method != "GET" {
+                let sent_body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                sent.lock().unwrap().push((user, format!("{method} {path}"), sent_body.clone()));
+                let mut all = all.lock().unwrap();
+                let of = path.rsplit('/').next().unwrap_or("").to_string();
+                return match method.as_str() {
+                    "DELETE" => { all.retain(|p| p["id"] != json!(of)); (200, json!({ "state": "Success" }).to_string()) }
+                    "POST" if path.contains("?task=") => (200, json!({ "result": { "state": "Success" } }).to_string()),
+                    "POST" => { all.push(sent_body); (200, json!({ "result": { "id": "aaaaaaaa-0000-4000-8000-000000000009", "state": "Success" } }).to_string()) }
+                    _ => (200, json!({ "data": sent_body }).to_string()),
+                };
+            }
+            let admin = user == "service" || user == "boss";
+            let mask = match user.as_str() { "keeper" => 1 + 4 + 32, "guard" => 1 + 4 + 16, _ => 0 };
+            let answer = match path.as_str() {
+                "sites" => json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }),
+                "securitynamespaces" => json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "VIEW_LIVE", "securityMask": 4 }, { "name": "ACTIVATE_PTZ_PRESET", "securityMask": 16 }, { "name": "MANAGE_PTZ_PRESET", "securityMask": 32 }, { "name": "MANAGE_LOCK_PTZ_PRESET", "securityMask": 64, "visible": false }] }, { "id": "ns-hardware", "resourceType": "hardware", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] }, { "id": "ns-recorders", "resourceType": "recordingServers", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] }] }),
+                p if p == format!("effectivePermissions/{CAMERA_NS}") => json!({ "data": { "isAdministrator": admin, "objectPermissions": if admin { vec![] } else { vec![json!({ "id": CAM1, "mask": mask })] } } }),
+                p if p.starts_with("effectivePermissions/") => json!({ "data": { "isAdministrator": admin, "objectPermissions": [] } }),
+                p if p == format!("cameras/{CAM1}") => json!({ "data": { "id": CAM1, "name": "Yard" } }),
+                p if p == format!("cameras/{CAM1}/ptzPresets") => json!({ "array": *all.lock().unwrap() }),
+                "rules?disabled" => json!({ "array": [{ "id": "r-1", "name": "Night round", "start.PtzMoveToPreset.PresetId": [{ "type": "ptzPresets", "id": "AAAAAAAA-0000-4000-8000-000000000002" }] }] }),
+                _ => json!({ "array": [] }),
+            };
+            (200, answer.to_string())
+        });
+        (base, kept, writes)
+    }
+
+    const GATE: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const RAMP: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+    const DOOR: &str = "aaaaaaaa-0000-4000-8000-000000000003";
+
+    fn three_presets() -> Value {
+        let preset = |id: &str, name: &str, locked: bool, default: bool| json!({ "id": id, "name": name, "description": "", "pan": 0.5, "tilt": 0.25, "zoom": 0.0, "locked": locked, "defaultPreset": default });
+        json!([preset(GATE, "Gate 10", false, true), preset(RAMP, "Gate 2", false, false), preset(DOOR, "Door", true, false)])
+    }
+
+    #[tokio::test]
+    async fn presets_are_listed_by_name_with_what_the_user_may_do_and_changed_only_by_who_may() {
+        let (base, _, writes) = milestone_with_presets(three_presets());
+        let (app, at) = served("presets-rights", Some(&base), true).await;
+        for (user, admin) in [("boss", true), ("keeper", false), ("guard", false), ("nobody", false)] {
+            sign_in(&app, user, user, admin, &base);
+        }
+        let list = |user: &'static str| async move { ask_cookie(at, "GET", &format!("/api/presets/{CAM1}"), &[("Cookie", &format!("oxc_session={user}"))], "").await };
+        let (status, all, _) = list("boss").await;
+        assert_eq!((status, all["items"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect::<Vec<_>>()), (200, vec!["Door", "Gate 2", "Gate 10"]));
+        assert_eq!((&all["items"][0]["locked"], &all["items"][2]["default"], &all["may"]), (&json!(true), &json!(true), &json!({ "go": true, "edit": true, "lock": true })));
+        assert_eq!(list("keeper").await.1["may"], json!({ "go": false, "edit": true, "lock": false }));
+        assert_eq!(list("guard").await.1["may"], json!({ "go": true, "edit": false, "lock": false }));
+        assert_eq!(list("nobody").await.0, 404);
+
+        // Who may only send the camera there changes nothing, and who may only change them does not send it.
+        let whole = json!({ "name": "New", "position": { "pan": 0, "tilt": 0, "zoom": 0 } }).to_string();
+        let of = |path: &str| format!("/api/presets/{CAM1}{path}");
+        for (method, path, body) in [("POST", of(""), whole.as_str()), ("PUT", of(&format!("/{GATE}")), "{\"name\":\"X\"}"), ("DELETE", of(&format!("/{GATE}")), ""), ("POST", of(&format!("/{GATE}/default")), ""), ("GET", of("/position"), "")] {
+            assert_eq!(ask(at, method, &path, &[("Cookie", "oxc_session=guard"), ("Content-Type", "application/json")], body).await, (403, "Milestone does not allow you to change the presets of this camera".into()), "{method} {path}");
+        }
+        assert_eq!(ask(at, "POST", &of("/go"), &[("Cookie", "oxc_session=keeper"), ("Content-Type", "application/json")], "{\"name\":\"Gate 2\"}").await, (403, crate::ptz::NO_PRESET.into()));
+        // A locked one, and the lock itself, are for who may lock; the refusal is in Activity with its reason.
+        for (method, path, body) in [("PUT", of(&format!("/{DOOR}")), "{\"name\":\"X\"}"), ("DELETE", of(&format!("/{DOOR}")), ""), ("POST", of(&format!("/{DOOR}/default")), ""), ("PUT", of(&format!("/{GATE}")), "{\"locked\":true}")] {
+            assert_eq!(ask(at, method, &path, &[("Cookie", "oxc_session=keeper"), ("Content-Type", "application/json")], body).await.0, 403, "{method} {path}");
+        }
+        assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
+        let deleted = app.store.audit_page("PTZ preset deleted", 0, 10).0;
+        assert_eq!((deleted.len(), deleted[0].success, deleted[0].detail.as_str()), (1, false, &*format!("Yard: {DOOR} (This preset is locked, and Milestone does not allow you to change locked presets)")));
+    }
+
+    #[tokio::test]
+    async fn a_preset_is_made_changed_made_the_default_and_deleted_with_one_entry_each() {
+        let (base, kept, writes) = milestone_with_presets(three_presets());
+        let (app, at) = served("presets-writes", Some(&base), true).await;
+        sign_in(&app, "keeper", "keeper", false, &base);
+        let send = |method: &'static str, path: String, body: Value| async move {
+            ask(at, method, &format!("/api/presets/{CAM1}{path}"), &[("Cookie", "oxc_session=keeper"), ("Content-Type", "application/json")], &if body.is_null() { String::new() } else { body.to_string() }).await
+        };
+        let entry = |what: &str| { let e = app.store.audit_page(what, 0, 10).0; (e.len(), e[0].success, e[0].detail.clone()) };
+        let last = || writes.lock().unwrap().last().cloned().unwrap();
+        let at_gate = json!({ "pan": -0.5, "tilt": 0.1, "zoom": 1 });
+
+        // Nothing but what is listed, in its bounds, and no name twice on a camera.
+        for (body, said) in [
+            (json!({ "name": "A" }), "A preset needs a position"),
+            (json!({ "name": " ", "position": at_gate }), "A preset needs a name of up to 256 characters."),
+            (json!({ "name": "A", "position": { "pan": 1.5, "tilt": 0, "zoom": 0 } }), "This is not a position of a camera"),
+            (json!({ "name": "A", "position": { "pan": 0, "tilt": 0, "zoom": -0.1 } }), "This is not a position of a camera"),
+            (json!({ "name": "A", "description": "x".repeat(1025), "position": at_gate }), "A description has at most 1024 characters."),
+        ] {
+            assert_eq!(send("POST", String::new(), body).await, (400, said.into()));
+        }
+        assert_eq!(send("PUT", format!("/{GATE}"), json!({ "defaultPreset": true })).await.0, 422);
+        assert!(app.store.audit_page("PTZ preset", 0, 10).0.is_empty());
+        assert_eq!(send("POST", String::new(), json!({ "name": "gate 2", "position": at_gate })).await, (409, "This camera has a preset named “gate 2” already.".into()));
+        assert_eq!(entry("PTZ preset created"), (1, false, "Yard: gate 2 (This camera has a preset named “gate 2” already)".into()));
+        assert!(writes.lock().unwrap().is_empty());
+
+        // Every key goes along, with the user's own login.
+        assert_eq!(send("POST", String::new(), json!({ "name": " Car park ", "position": at_gate })).await.0, 200);
+        assert_eq!(last(), ("keeper".into(), format!("POST cameras/{CAM1}/ptzPresets"), json!({ "name": "Car park", "description": "", "locked": false, "pan": -0.5, "tilt": 0.1, "zoom": 1.0 })));
+        assert_eq!(entry("PTZ preset created"), (2, true, "Yard: Car park".into()));
+
+        // A change sends what is another than before, and says both.
+        assert_eq!(send("PUT", format!("/{GATE}"), json!({ "name": "Main gate", "description": "" })).await.0, 200);
+        assert_eq!(last().1 + &last().2.to_string(), format!("PATCH cameras/{CAM1}/ptzPresets/{GATE}{{\"name\":\"Main gate\"}}"));
+        assert_eq!(entry("PTZ preset changed"), (1, true, "Yard: Gate 10; name: \"Gate 10\" -> \"Main gate\"".into()));
+        assert_eq!(send("PUT", format!("/{GATE}"), json!({ "name": "Gate 10" })).await.0, 200);
+        assert_eq!(entry("PTZ preset changed").0, 1, "nothing was changed");
+        assert_eq!(send("PUT", format!("/{GATE}"), json!({ "name": "GATE 2" })).await.0, 409);
+        assert_eq!(send("PUT", format!("/{GATE}"), json!({ "position": { "pan": 0.5, "tilt": 0.5, "zoom": 0 } })).await.0, 200);
+        assert_eq!((last().2, entry("PTZ preset changed").2), (json!({ "tilt": 0.5 }), "Yard: Gate 10; tilt: 0.25 -> 0.5".into()));
+
+        // The task carries the preset it is about, never an empty body.
+        assert_eq!(send("POST", format!("/{RAMP}/default"), Value::Null).await.0, 200);
+        assert_eq!(last(), ("keeper".into(), format!("POST cameras/{CAM1}/ptzPresets?task=DefaultPtzPreset"), json!({ "itemSelection": { "type": "ptzPresets", "id": RAMP } })));
+        assert_eq!(entry("PTZ preset made the default"), (1, true, "Yard: Gate 2".into()));
+
+        // The rules that name a preset are said before and written down after.
+        let (_, used, _) = ask_cookie(at, "GET", &format!("/api/presets/{CAM1}/{RAMP}/usedby"), &[("Cookie", "oxc_session=keeper")], "").await;
+        assert_eq!(used["users"], json!([{ "kind": "rule", "id": "r-1", "name": "Night round" }]));
+        assert_eq!(send("DELETE", format!("/{RAMP}"), Value::Null).await.0, 200);
+        assert_eq!(entry("PTZ preset deleted"), (1, true, "Yard: Gate 2; named by “Night round”".into()));
+        assert!(!kept.lock().unwrap().iter().any(|p| p["id"] == json!(RAMP)));
+        assert_eq!(send("DELETE", format!("/{RAMP}"), Value::Null).await, (404, "This preset no longer exists".into()));
+        assert_eq!(entry("PTZ preset deleted").0, 2);
+    }
 }

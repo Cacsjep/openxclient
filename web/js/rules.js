@@ -128,7 +128,7 @@ export const nameWords = (x) => (builtIn(x) ? choiceWords({ displayName: x.name 
 // ---------- actions
 
 /** The rules and alarm definitions that name a thing, as words. */
-const usedWords = (used) => (used || []).map((u) => `${u.kind === 'rule' ? 'the rule' : 'the alarm definition'} “${u.name}”`);
+export const usedWords = (used) => (used || []).map((u) => `${u.kind === 'rule' ? 'the rule' : 'the alarm definition'} “${u.name}”`);
 
 let creating = false; // a second press while a new one is being opened (or open) opens no second one
 export async function create(kind) {

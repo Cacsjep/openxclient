@@ -59,6 +59,9 @@ fn fault_sentence(name: &str, method: &str, number: u32, sub: u32, said: &str) -
         (PTZ_ERROR, 10) => "This camera cannot be moved: it is not a PTZ camera, or PTZ is switched off for it in Milestone.".into(),
         (PTZ_ERROR, 20) => "Someone with a higher PTZ priority is controlling this camera. Try again when they are done.".into(),
         (PTZ_ERROR, 21) => "The camera gets too many PTZ requests at once. Wait a moment.".into(),
+        // Measured while the recording server had no connection to the camera.
+        (PTZ_ERROR, 2) => "The camera could not be moved. It may be offline.".into(),
+        (10000, _) if method == "PTZGetAbsolutePosition" => "The camera did not say where it stands. It may be offline, or not be a PTZ camera.".into(),
         (PTZ_ERROR, _) => format!("{name} refused to move the camera (PTZ error {sub})."),
         _ if said.to_lowercase().contains("access") || said.to_lowercase().contains("permission") || said.to_lowercase().contains("not authori") => "Milestone does not allow you to do this with this camera.".into(),
         _ => format!("{name} could not do this ({method}): {}{}.", said.trim_end_matches('.'), if number > 0 { format!(", error {number}{}", if sub > 0 { format!("/{sub}") } else { String::new() }) } else { String::new() }),
@@ -198,13 +201,6 @@ pub fn center_xml(width: f64, height: f64, x: f64, y: f64) -> String {
     format!("<refWidth>{}</refWidth><refHeight>{}</refHeight><centerX>{}</centerX><centerY>{}</centerY><zoom>-1</zoom>", number(width), number(height), number(x), number(y.clamp(0.0, height)))
 }
 
-/// Reads `PresetGetListResult`: the names of the presets.
-pub fn read_presets(body: &str) -> Vec<String> {
-    let Some(doc) = parse(body) else { return vec![] };
-    let Some(list) = first(doc.root(), "PresetGetListResult") else { return vec![] };
-    list.children().filter(|n| n.is_element()).map(text).filter(|name| !name.is_empty()).collect()
-}
-
 /// Reads `PTZGetAbsolutePositionResult`: pan, tilt and zoom as the camera counts them.
 pub fn read_position(body: &str) -> Option<(f64, f64, f64)> {
     let doc = parse(body)?;
@@ -281,10 +277,6 @@ impl Recorders {
         self.command(r, token, "PTZCenter", &format!("{}{}", device(camera), center_xml(width, height, x, y))).await.map(|_| ())
     }
 
-    pub async fn ptz_presets(&self, r: &Recorder, token: &str, camera: &str) -> Result<Vec<String>, Failed> {
-        self.command(r, token, "PresetGetList", &device(camera)).await.map(|body| read_presets(&body))
-    }
-
     pub async fn ptz_preset(&self, r: &Recorder, token: &str, camera: &str, name: &str) -> Result<(), Failed> {
         self.command(r, token, "PresetMoveTo", &format!("{}<presetName>{}</presetName>", device(camera), xml_escape(name))).await.map(|_| ())
     }
@@ -338,28 +330,25 @@ mod tests {
     }
 
     #[test]
-    fn presets_and_the_position_are_read() {
-        let none = real(&format!("<PresetGetListResponse xmlns=\"{NS}\"><PresetGetListResult /></PresetGetListResponse>"));
-        assert_eq!((answered("R", "PresetGetList", 200, &none), read_presets(&none)), (Ok(()), vec![]));
-        // With presets the result is an ArrayOfString, as the WSDL says (constructed: the real camera has none).
-        let two = real(&format!("<PresetGetListResponse xmlns=\"{NS}\"><PresetGetListResult><string>Gate</string><string>Car park &amp; ramp</string></PresetGetListResult></PresetGetListResponse>"));
-        assert_eq!(read_presets(&two), ["Gate", "Car park & ramp"]);
+    fn the_position_is_read() {
         let position = real(&format!("<PTZGetAbsolutePositionResponse xmlns=\"{NS}\"><PTZGetAbsolutePositionResult><movement><name>pan</name><value>0</value></movement><movement><name>tilt</name><value>0.181818181818182</value></movement><movement><name>zoom</name><value>0</value></movement></PTZGetAbsolutePositionResult></PTZGetAbsolutePositionResponse>"));
         assert_eq!(read_position(&position), Some((0.0, 0.181818181818182, 0.0)));
-        assert_eq!(read_position(&none), None);
+        assert_eq!(read_position(&real("<PTZGetAbsolutePositionResult />")), None);
     }
 
     #[test]
     fn a_fault_is_a_sentence_and_a_refused_token_is_told_apart() {
         let fault = |code: &str, said: &str, detail: &str| real(&format!("<soap:Fault><faultcode>soap:{code}</faultcode><faultstring>{said}</faultstring><detail>{detail}</detail></soap:Fault>"));
         // Real: a token that is not taken.
-        assert!(matches!(answered("Recorder", "PresetGetList", 500, &fault("Client", "Token invalid", "<ErrorNumber>20001</ErrorNumber><SubErrorNumber>2</SubErrorNumber>")), Err(Failed::Token(said)) if said == "Recorder did not take the token: Token invalid."));
+        assert!(matches!(answered("Recorder", "PTZMoveHome", 500, &fault("Client", "Token invalid", "<ErrorNumber>20001</ErrorNumber><SubErrorNumber>2</SubErrorNumber>")), Err(Failed::Token(said)) if said == "Recorder did not take the token: Token invalid."));
         // Real: asking a camera without PTZ for its position.
         let plain = answered("Recorder", "PTZGetAbsolutePosition", 500, &fault("Server", "Error processing message", "<ErrorNumber>10000</ErrorNumber>")).unwrap_err();
-        assert_eq!(plain, Failed::Fault { number: 10000, sub: 0, said: "Recorder could not do this (PTZGetAbsolutePosition): Error processing message, error 10000.".into() });
+        assert_eq!(plain, Failed::Fault { number: 10000, sub: 0, said: "The camera did not say where it stands. It may be offline, or not be a PTZ camera.".into() });
+        let other = answered("Recorder", "SequencesGet", 500, &fault("Server", "Error processing message", "<ErrorNumber>10000</ErrorNumber>")).unwrap_err();
+        assert_eq!(other.sentence(), "Recorder could not do this (SequencesGet): Error processing message, error 10000.");
         // The PTZ refusals, by their sub number.
         let ptz = |sub: u32| answered("Recorder", "PTZMoveStart", 500, &fault("Server", "Error processing message", &format!("<ErrorNumber>40295</ErrorNumber><SubErrorNumber>{sub}</SubErrorNumber>"))).unwrap_err();
-        assert!(ptz(10).sentence().contains("not a PTZ camera") && ptz(20).sentence().contains("higher PTZ priority") && ptz(21).sentence().contains("too many PTZ requests"));
+        assert!(ptz(10).sentence().contains("not a PTZ camera") && ptz(20).sentence().contains("higher PTZ priority") && ptz(21).sentence().contains("too many PTZ requests") && ptz(2).sentence().contains("may be offline"));
         assert_eq!(ptz(77), Failed::Fault { number: 40295, sub: 77, said: "Recorder refused to move the camera (PTZ error 77).".into() });
         assert!(matches!(answered("R", "X", 401, ""), Err(Failed::Token(_))) && matches!(answered("R", "X", 500, "boom"), Err(Failed::Other(_))) && matches!(answered("R", "X", 200, "no xml"), Err(Failed::Other(_))));
     }

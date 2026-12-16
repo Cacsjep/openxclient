@@ -1937,7 +1937,6 @@ pub(crate) mod tests {
         pub commands: Vec<String>,
         /// The command service answers PTZ calls with this fault (error, sub error).
         pub ptz_fault: Option<(u32, u32)>,
-        pub presets: Vec<String>,
         /// This many `PTZMoveStop` are answered with an error that is no fault (500, no XML).
         pub stops_fail: u32,
         /// Calls of this method are done (written down) but answered only after this long.
@@ -1961,7 +1960,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, presets: vec![], stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2096,7 +2095,6 @@ pub(crate) mod tests {
                 return (500, envelope(format!("<soap:Fault><faultcode>soap:Server</faultcode><faultstring>Error processing message</faultstring><detail><ErrorNumber>{error}</ErrorNumber><SubErrorNumber>{sub}</SubErrorNumber></detail></soap:Fault>")));
             }
             let inner = match method.as_str() {
-                "PresetGetList" => format!("<PresetGetListResult>{}</PresetGetListResult>", script.presets.iter().map(|p| format!("<string>{p}</string>")).collect::<String>()),
                 "TimeLineInformationGet" => {
                     // One mark per interval: recorded where a group of pictures starts in it; motion in every second of those.
                     let begin = chrono::DateTime::parse_from_rfc3339(&text("timeLineInformationBeginTime")).map(|t| t.timestamp_millis() as u64).unwrap_or(0);

@@ -9,6 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- PTZ presets: a bookmark icon on a PTZ camera in Live sends it to a preset; presets are saved, renamed, set to another position, made the default, locked and deleted there and on the tab Presets of the camera page.
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
 ### Changed

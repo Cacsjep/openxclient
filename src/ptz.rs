@@ -70,6 +70,8 @@ impl Default for Pace {
 }
 
 pub const NO_PTZ: &str = "Milestone does not allow you to move this camera";
+const TOO_FAST: &str = "That was too fast. Try again in a moment.";
+const NO_POSITION: &str = "This camera does not say where it stands, so its position cannot be saved.";
 pub const NO_PRESET: &str = "Milestone does not allow you to send this camera to a preset";
 const NO_LONGER: &str = "You are signed out, or Milestone no longer allows you to move this camera.";
 
@@ -107,7 +109,6 @@ pub enum Ask {
     /// Make this point of the picture its middle.
     Center { width: f64, height: f64, x: f64, y: f64 },
     Home,
-    Presets,
     Preset(String),
     Position,
 }
@@ -120,8 +121,7 @@ pub fn ask(text: &str) -> Option<Ask> {
         "stop" => Some(Ask::Stop),
         "center" => Some(Ask::Center { width: n("width").filter(|w| *w >= 1.0)?, height: n("height").filter(|h| *h >= 1.0)?, x: n("x")?, y: n("y")? }),
         "home" => Some(Ask::Home),
-        "presets" => Some(Ask::Presets),
-        "preset" => m["name"].as_str().filter(|name| !name.is_empty() && name.len() <= 200).map(|name| Ask::Preset(name.to_string())),
+        "preset" => m["name"].as_str().filter(|name| !name.is_empty() && name.chars().count() <= crate::api::NAME_AT_MOST).map(|name| Ask::Preset(name.to_string())),
         "position" => Some(Ask::Position),
         _ => None,
     }
@@ -297,6 +297,29 @@ impl Ptz {
         self.rates.lock().unwrap().entry(who.to_lowercase()).or_default().force(now);
     }
 
+    /// The camera for one order outside a socket, with a call of this user's taken for it.
+    async fn hand(self: &Arc<Ptz>, who: &str, camera: &str, token: UserToken) -> Result<Hand, (StatusCode, String)> {
+        let place = self.live.place(camera).await.map_err(|(_, said)| (StatusCode::BAD_GATEWAY, said))?;
+        self.take(who, Instant::now()).map_err(|_| (StatusCode::TOO_MANY_REQUESTS, TOO_FAST.to_string()))?;
+        Ok(Hand { ptz: self.clone(), who: who.to_string(), camera: camera.to_string(), name: place.name, recorder: place.recorder, token, current: None })
+    }
+
+    /// Sends a camera to a preset for who has no PTZ socket open: the same order, entry in
+    /// Activity and share of calls as through one.
+    pub async fn send_to(self: &Arc<Ptz>, who: &str, camera: &str, preset: &str, token: UserToken) -> Result<(), (StatusCode, String)> {
+        let mut hand = self.hand(who, camera, token).await?;
+        hand.send_to(preset).await.map_err(|failed| {
+            hand.refusal(&failed);
+            status_of(failed)
+        })
+    }
+
+    /// Where the camera stands, asked with the user's own token.
+    pub async fn position(self: &Arc<Ptz>, who: &str, camera: &str, token: UserToken) -> Result<(f64, f64, f64), (StatusCode, String)> {
+        let mut hand = self.hand(who, camera, token).await?;
+        hand.position().await.map_err(status_of)?.ok_or_else(|| (StatusCode::CONFLICT, NO_POSITION.to_string()))
+    }
+
     /// A refusal is written down, but not every one of a row of them.
     fn note_refusal(&self, who: &str, camera: &str, name: &str, sentence: &str) {
         let now = Instant::now();
@@ -397,6 +420,17 @@ impl Hand {
         result
     }
 
+    async fn send_to(&mut self, preset: &str) -> Result<(), Failed> {
+        let wanted = preset.to_string();
+        self.call(move |live, r, token, camera| { let preset = wanted.clone(); async move { live.recorders.ptz_preset(&r, &token, &camera, &preset).await } }).await?;
+        self.ptz.live.store.audit(&self.who, "PTZ preset", &format!("{}: {preset}", self.name), true);
+        Ok(())
+    }
+
+    async fn position(&mut self) -> Result<Option<(f64, f64, f64)>, Failed> {
+        self.call(|live, r, token, camera| async move { live.recorders.ptz_position(&r, &token, &camera).await }).await
+    }
+
     fn refusal(&self, failed: &Failed) -> String {
         let sentence = failed.sentence().to_string();
         if matches!(failed, Failed::Fault { .. }) {
@@ -404,6 +438,12 @@ impl Hand {
         }
         json!({ "type": "error", "text": sentence, "refused": matches!(failed, Failed::Fault { .. }) }).to_string()
     }
+}
+
+/// A call that was not done as the answer to a request: a fault is a refusal, the rest is silence.
+fn status_of(failed: Failed) -> (StatusCode, String) {
+    let status = if matches!(failed, Failed::Fault { .. }) { StatusCode::CONFLICT } else { StatusCode::BAD_GATEWAY };
+    (status, failed.sentence().to_string())
 }
 
 /// Moves that follow each other closely: one entry in Activity for the row of them.
@@ -531,7 +571,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                                 let _ = hand.halt(&mut steering).await;
                             }
                             if ptz.take(&who, Instant::now()).is_err() {
-                                open = page.say(json!({ "type": "error", "text": "That was too fast. Try again in a moment." }).to_string()).await;
+                                open = page.say(json!({ "type": "error", "text": TOO_FAST }).to_string()).await;
                                 continue;
                             }
                             let name = place.name.clone();
@@ -552,26 +592,15 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                                     }
                                     Err(failed) => hand.refusal(&failed),
                                 },
-                                Ask::Presets => match hand.call(|live, r, token, camera| async move { live.recorders.ptz_presets(&r, &token, &camera).await }).await {
-                                    Ok(mut presets) => {
-                                        presets.sort_by(|a, b| crate::report::natural(a, b));
-                                        json!({ "type": "presets", "presets": presets, "allowed": may_preset }).to_string()
+                                Ask::Preset(_) if !may_preset => json!({ "type": "error", "text": NO_PRESET }).to_string(),
+                                Ask::Preset(preset) => match hand.send_to(&preset).await {
+                                    Ok(()) => {
+                                        steering.ordered(Instant::now());
+                                        json!({ "type": "done", "what": "preset", "name": preset }).to_string()
                                     }
                                     Err(failed) => hand.refusal(&failed),
                                 },
-                                Ask::Preset(_) if !may_preset => json!({ "type": "error", "text": NO_PRESET }).to_string(),
-                                Ask::Preset(preset) => {
-                                    let wanted = preset.clone();
-                                    match hand.call(move |live, r, token, camera| { let preset = wanted.clone(); async move { live.recorders.ptz_preset(&r, &token, &camera, &preset).await } }).await {
-                                        Ok(()) => {
-                                            steering.ordered(Instant::now());
-                                            ptz.live.store.audit(&who, "PTZ preset", &format!("{name}: {preset}"), true);
-                                            json!({ "type": "done", "what": "preset", "name": preset }).to_string()
-                                        }
-                                        Err(failed) => hand.refusal(&failed),
-                                    }
-                                }
-                                Ask::Position => match hand.call(|live, r, token, camera| async move { live.recorders.ptz_position(&r, &token, &camera).await }).await {
+                                Ask::Position => match hand.position().await {
                                     Ok(Some((pan, tilt, zoom))) => json!({ "type": "position", "pan": pan, "tilt": tilt, "zoom": zoom }).to_string(),
                                     Ok(None) => json!({ "type": "position" }).to_string(),
                                     // Asking where it stands is no attempt to move it: not for Activity.
@@ -809,7 +838,10 @@ mod tests {
         assert_eq!(ask("{\"type\":\"stop\"}"), Some(Ask::Stop));
         assert_eq!(ask("{\"type\":\"center\",\"width\":1280,\"height\":720,\"x\":100,\"y\":50}"), Some(Ask::Center { width: 1280.0, height: 720.0, x: 100.0, y: 50.0 }));
         assert_eq!(ask("{\"type\":\"preset\",\"name\":\"Gate\"}"), Some(Ask::Preset("Gate".into())));
-        assert_eq!((ask("{\"type\":\"home\"}"), ask("{\"type\":\"presets\"}"), ask("{\"type\":\"position\"}")), (Some(Ask::Home), Some(Ask::Presets), Some(Ask::Position)));
+        assert_eq!((ask("{\"type\":\"home\"}"), ask("{\"type\":\"position\"}")), (Some(Ask::Home), Some(Ask::Position)));
+        // As long as Milestone takes a name: 256 characters, however many bytes they have.
+        let long = |n: usize| ask(&json!({ "type": "preset", "name": "ü".repeat(n) }).to_string());
+        assert_eq!((long(256), long(257)), (Some(Ask::Preset("ü".repeat(256))), None));
         for nonsense in ["", "{}", "{\"type\":\"center\",\"width\":0,\"height\":720,\"x\":1,\"y\":1}", "{\"type\":\"center\",\"width\":10,\"height\":10}", "{\"type\":\"preset\",\"name\":\"\"}", "{\"type\":\"preset\"}", "{\"type\":\"reserve\"}"] {
             assert_eq!(ask(nonsense), None, "{nonsense}");
         }
@@ -927,12 +959,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn presets_home_centre_and_what_the_recording_server_refuses() {
         let b = bench(crate::live::Limits::default()).await;
-        b.fake.set(|s| s.presets = vec!["Gate 10".into(), "Gate 2".into()]);
         let ptz = Ptz::with(b.live.clone(), Pace { calls: 50, ..Pace::default() });
         let (at, _) = served(ptz.clone(), b.recorders.clone()).await;
         let mut ws = page(at, "").await;
-        say(&mut ws, "{\"type\":\"presets\"}").await;
-        assert_eq!(heard(&mut ws).await, json!({ "type": "presets", "presets": ["Gate 2", "Gate 10"], "allowed": true }));
         say(&mut ws, "{\"type\":\"preset\",\"name\":\"Gate 2\"}").await;
         assert_eq!(heard(&mut ws).await, json!({ "type": "done", "what": "preset", "name": "Gate 2" }));
         say(&mut ws, "{\"type\":\"home\"}").await;
@@ -940,8 +969,8 @@ mod tests {
         say(&mut ws, "{\"type\":\"center\",\"width\":1000,\"height\":500,\"x\":250,\"y\":100}").await;
         assert_eq!(heard(&mut ws).await, json!({ "type": "done", "what": "center" }));
         let all = calls(&b);
-        assert_eq!(all[..3], ["PresetGetList", "PresetMoveTo Gate 2", "PTZMoveHome"]);
-        assert!(all[3] == "PTZCenter 1000x500 at 750,100 zoom -1" || all[3] == "PTZCenter 1000x500 at 250,100 zoom -1", "{}", all[3]);
+        assert_eq!(all[..2], ["PresetMoveTo Gate 2", "PTZMoveHome"]);
+        assert!(all[2] == "PTZCenter 1000x500 at 750,100 zoom -1" || all[2] == "PTZCenter 1000x500 at 250,100 zoom -1", "{}", all[2]);
         assert_eq!((b.store.audit_page("PTZ preset", 0, 10).0[0].detail.as_str(), b.store.audit_page("PTZ home", 0, 10).0[0].detail.as_str()), ("Front door: Gate 2", "Front door"));
 
         // Someone with a higher priority has the camera: said in a sentence, and written down once, not per try.
@@ -971,7 +1000,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(calls(&b).len(), before);
 
-        // Without the right for presets the list is still shown, going to one is refused here.
+        // Without the right for presets going to one is refused here.
         b.fake.set(|s| s.ptz_fault = None);
         let ptz = Ptz::with(b.live.clone(), Pace { recheck: Duration::from_millis(100), ..Pace::default() });
         let (at, _) = served(ptz, b.recorders.clone()).await;
@@ -980,6 +1009,27 @@ mod tests {
         say(&mut ws, "{\"type\":\"preset\",\"name\":\"Gate 2\"}").await;
         assert_eq!(heard(&mut ws).await, json!({ "type": "error", "text": NO_PRESET }));
         assert_eq!(calls(&b).len(), before);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_is_sent_to_a_preset_without_a_socket_under_the_same_limit() {
+        let b = bench(crate::live::Limits::default()).await;
+        let ptz = Ptz::with(b.live.clone(), Pace { calls: 2, ..Pace::default() });
+        let recorders = b.recorders.clone();
+        let token: UserToken = Arc::new(move |_| { let recorders = recorders.clone(); Box::pin(async move { recorders.token.get().await.map_err(|e| e.message) }) });
+        ptz.send_to("ann", CAMERA, "Gate 2", token.clone()).await.unwrap();
+        assert_eq!(calls(&b), ["PresetMoveTo Gate 2"]);
+        assert_eq!(b.store.audit_page("PTZ preset", 0, 10).0[0].detail, "Front door: Gate 2");
+        b.fake.set(|s| s.ptz_fault = Some((40295, 20)));
+        let (status, said) = ptz.send_to("ann", CAMERA, "Gate 2", token.clone()).await.unwrap_err();
+        assert!(status == StatusCode::CONFLICT && said.starts_with("Someone with a higher PTZ priority"), "{status} {said}");
+        assert_eq!(b.store.audit_page("PTZ refused", 0, 10).0.len(), 1);
+        assert_eq!(ptz.send_to("ann", CAMERA, "Gate 2", token.clone()).await, Err((StatusCode::TOO_MANY_REQUESTS, TOO_FAST.into())));
+        // Where it stands is asked with the same token; what is no answer is a sentence, and no entry.
+        b.fake.set(|s| s.ptz_fault = Some((10000, 0)));
+        let (status, said) = ptz.position("ben", CAMERA, token).await.unwrap_err();
+        assert!(status == StatusCode::CONFLICT && said.starts_with("The camera did not say where it stands."), "{status} {said}");
+        assert_eq!(b.store.audit_page("PTZ refused", 0, 10).0.len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

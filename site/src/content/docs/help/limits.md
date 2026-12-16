@@ -34,6 +34,7 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | Recent picks of the smart bar, per user and browser | 10 | no |
 | Cells of a view | 64 | no |
 | PTZ calls a second per person | 5 | no |
+| A PTZ preset | a name of 256 characters, once per camera; a description of 1024 | no |
 | A PTZ move without a sign of life from the page | stops after 2 seconds | no |
 | A viewer's permission is checked | every 20 seconds | no |
 
@@ -91,6 +92,8 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | The overall security of all roles (the page asks every 3 seconds while it fills) | 240 |
 | Appointments and series of a time profile: added, changed, removed | 30 |
 | XProtect views: new, saved, deleted | 30 |
+| PTZ presets: read | 120 |
+| PTZ presets: new, changed, made the default, deleted | 60 |
 | XVideo-Wall entries: new, changed, deleted, shown now | 30 |
 
 Reading everything again from Milestone (F5 on the tree) is taken 30 times a minute per person. Beyond that the
