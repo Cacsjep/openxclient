@@ -169,7 +169,7 @@ export function workPage(main, { chrome, param }) {
   const active = h('ak-switch', { checked: ws.enabled }, 'Active');
   const span = h('span', { class: 'sec cal-span' });
   const grid = h('div', { class: 'cal' });
-  const summary = h('div', {});
+  const summary = h('div', { class: 'cal-now' });
   const step = (n) => { month = new Date(month.getFullYear(), month.getMonth() + n, 1); shown.set(param, month); paint(); };
   const nav = (icon, label, fn) => h('button', { class: 'pill icon', type: 'button', 'aria-label': label, 'data-tip': label, onclick: fn, prop: { innerHTML: ic(icon) } });
 

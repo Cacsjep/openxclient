@@ -8,7 +8,7 @@ import { S, onReset, can } from './state.js';
 import { pager, menuAt, shareBar } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
-import { liveView, openLive, stateBadge, asShown, setStarting } from './live.js';
+import { liveView, openLive, stateWord, asShown, setStarting } from './live.js';
 
 export const EVERY = 5000;
 
@@ -262,8 +262,8 @@ function deviceTable(withRecorder) {
   const table = h('ak-table', { density: 'compact', empty: 'No camera matches', label: 'Cameras', selectable: true, class: 'devices' });
   table.columns = [
     { key: 'name', label: 'Camera', width: '18%' },
-    { key: 'state', label: 'State', width: '104px', render: (row) => stateBadge(row) },
-    { key: 'reason', label: 'Why', render: (row) => h('span', { 'data-tip': row.state === 'online' ? null : asShown(row).reason || null }, row.state === 'online' ? '' : asShown(row).reason || '') },
+    { key: 'state', label: 'State', width: '104px', render: (row) => stateWord(row) },
+    { key: 'reason', label: 'Why', render: (row) => { const why = row.state === 'online' ? '' : asShown(row).reason || ''; return /^disabled$/i.test(why) ? '' : h('span', { 'data-tip': why || null }, why); } },
     // Over all recording servers the server takes the place of codec and frame rate.
     withRecorder ? { key: 'recorderName', label: 'Recording server', width: '18%' } : null,
     { key: 'width', label: 'Resolution', width: '92px', format: (v, row) => (row.width && row.height ? `${row.width} × ${row.height}` : '') },

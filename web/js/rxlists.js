@@ -9,7 +9,7 @@ import { can } from './state.js';
 import { go } from './nav.js';
 import { tag, tags } from './ui.js';
 import { choiceWords, names as linkNames } from './fields.js';
-import { hooks, itemsOf, needKind, rowMenu, trigger, kindOf, builtIn, offMark } from './rules.js';
+import { hooks, itemsOf, needKind, rowMenu, trigger, kindOf, builtIn, nameWords, offMark } from './rules.js';
 import { seriesWords, ONE, SERIES } from './timeprofiles.js';
 
 // Icons the app and the kit do not have (Material Design Icons, Apache 2.0).
@@ -128,7 +128,7 @@ function eventList(key) {
       const sub = key === 'genericevents' ? (x.expression ? h('code', { class: 'sub ev-expr' }, x.expression) : null) : x.description ? h('span', { class: 'sub' }, x.description) : null;
       const el = h('div', { class: `ev-row${x.enabled === false ? ' is-off' : ''}`, oncontextmenu: rowMenu(key, x) },
         h('button', { class: 'ev-open', type: 'button', onclick: () => open(key, x), title: [x.name, x.description].filter(Boolean).join('\n') },
-          icon(k.icon, `i${own ? ' acc' : ''}`), h('span', { class: 'grow' }, h('span', { class: 'title' }, (own ? x.name : choiceWords({ displayName: x.name })) || '(no name)', x.enabled === false ? offMark() : null), sub)),
+          icon(k.icon, `i${own ? ' acc' : ''}`), h('span', { class: 'grow' }, h('span', { class: 'title' }, nameWords(x), x.enabled === false ? offMark() : null), sub)),
         h('span', { class: 'ev-use' }, chipsOf(u.rules)), h('span', { class: 'ev-use' }, chipsOf(u.defs)), h('span', { class: 'ev-tail' }, tail(x)));
       return { x, el, own, u, text: `${x.name} ${x.description || ''} ${x.expression || ''} ${everyone(u).map((y) => y.name).join(' ')}` };
     };
@@ -196,12 +196,12 @@ function tpFacts(x, item) {
   if (x.timeProfileType === 'Sunclock') {
     const fact = (iconName, label, value) => h('div', { class: 'tp-fact' }, icon(iconName), h('span', { class: 'sec' }, label), h('b', {}, String(value ?? '')));
     return h('div', { class: 'tp-facts' }, fact('pin', 'Position', x.sunclockGPSCoordinate), fact('clock', 'Time zone', x.sunclockTimeZone),
-      fact('sun', 'Sunrise offset', x.sunclockSunRise), fact('moon', 'Sunset offset', x.sunclockSunSet));
+      fact('sun', 'Sunrise offset (minutes)', x.sunclockSunRise), fact('moon', 'Sunset offset (minutes)', x.sunclockSunSet));
   }
   if (!item) return null;
   const now = Date.now();
   const series = [...(item[SERIES] || [])].sort((a, b) => byName(a.subject, b.subject)).slice(0, 5);
-  const next = (item[ONE] || []).filter((a) => (wall(a.endDateTime)?.getTime() ?? 0) >= now).sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime))).slice(0, Math.max(0, 5 - series.length));
+  const next = (item[ONE] || []).filter((a) => (wall(a.endDateTime)?.getTime() ?? 0) >= now).sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime)) || byName(a.subject, b.subject)).slice(0, Math.max(0, 5 - series.length));
   if (!series.length && !next.length) return null;
   const line = (iconName, title, sub) => h('div', { class: 'tp-line' }, icon(iconName), h('span', { class: 'grow' }, h('span', { class: 'title' }, title), h('span', { class: 'sub' }, sub)));
   return [h('div', { class: 'cap' }, 'Calendar'), h('div', { class: 'tp-lines' },

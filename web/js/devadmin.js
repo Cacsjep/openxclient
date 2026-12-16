@@ -4,7 +4,8 @@
 import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, icon, arrow, byName, byNameOf } from './util.js';
 import { dragged } from './tree.js';
 import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog, working, progressDialog, field, menuAt, isMenuKey, said, shareBar } from './ui.js';
+import { formDialog, confirmDialog, keepFocus, working, progressDialog, field, menuAt, isMenuKey, said, enabledWord, shareBar } from './ui.js';
+import { stateWord } from './live.js';
 import { picker, pickDialog } from './picker.js';
 import { go } from './nav.js';
 import { licenceNote } from './licenses.js';
@@ -418,8 +419,6 @@ function groupTable({ tops, kindColumn = false }) {
 // ---------- the cameras as one table that folds open: recording server › hardware › camera
 
 const devOpen = new Set(); // hardware folded open and recording servers folded shut (`-<key>`), while the page lives in this tab
-const CAM_STATE = { online: ['done', 'Online', 'on'], offline: ['error', 'Offline', 'bad'], unlicensed: ['warn', 'Not licensed', 'warn'], disabled: ['minuscircle', 'Disabled', 'off'] };
-const camWord = (c) => said(...(CAM_STATE[c.state] || ['infofill', 'Not known yet', 'off']));
 const where = (uri) => (uri || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
 
 /**
@@ -469,7 +468,7 @@ function cameraTable() {
         return row({ key: cKey, kind: 'camera', node: c, has: false, open: false, go: cKey }, `d2${c.state === 'disabled' ? ' is-off' : ''}`,
           h('td', { role: 'gridcell' }, name(2, cKey, false, false, 'cctv', c.name)),
           h('td', { role: 'gridcell', class: 'sec dv-why' }, c.state === 'online' ? '' : c.reason || ''),
-          h('td', { role: 'gridcell', class: 'dg-st-cell' }, camWord(c)));
+          h('td', { role: 'gridcell', class: 'dg-st-cell' }, stateWord(c)));
       }) : [])];
     }) : [])];
   };
@@ -676,7 +675,7 @@ export function deviceGroupPage(main, { chrome, param }) {
     fill(body, g.devices.length ? [h('div', { class: 'cap' }, k.title), h('div', { class: 'group' }, g.devices.map((d) => h('div', { class: 'row' },
       h('span', { class: 'cut start' }, icon(k.icon, 'go')),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name)),
-      h('span', { class: `badge ${d.enabled ? 'on' : ''}` }, d.enabled ? 'Enabled' : 'Disabled'),
+      enabledWord(d.enabled),
       h('button', { class: 'pill tiny', type: 'button', 'data-confirm': 'Press again', onclick: () => removeFromGroup(kind, g, [d]) }, 'Remove'))))]
       : h('ak-empty', { heading: `No ${k.title.toLowerCase()} in this group` }));
   }
@@ -1606,7 +1605,7 @@ export async function addHardware(recorderId) {
         foot();
         await finish();
       } else if (s === S_FINISH) d.close();
-    } catch (e) { say(e.message); } finally { st.stepping = false; foot(); }
+    } catch (e) { say(e.message); } finally { st.stepping = false; foot(); keepFocus(next); }
   });
   back.addEventListener('click', () => {
     if (st.stepping || st.busy || st.scanning) return;

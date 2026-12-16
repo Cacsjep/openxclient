@@ -8,7 +8,7 @@ import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, tag, tags } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
-import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
+import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
 import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark, rowMenu } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
@@ -31,10 +31,12 @@ const KIND_WORDS = { Event: 'On an event', TimeInterval: 'In a time interval', R
 const STOP_WORDS = { None: 'It does not stop', Event: 'On an event', Timer: 'After a time', TimeInterval: 'At the end of the interval' };
 const COND_WORDS = { withinTimeProfile: 'Within a time profile', outsideTimeProfile: 'Outside a time profile', timeOfDayBetween: 'Within a time of day', daysOfWeek: 'On days of the week',
   withinWindow: 'Within a time window', failoverActive: 'While failover is active', failoverInactive: 'While failover is inactive' };
-const WORDS = { name: 'Name', description: 'Description', startEventGroup: 'Event group', startEventType: 'Event', startEventSources: 'Sources', stopEventGroup: 'Event group', stopEventType: 'Event',
+const WORDS = { name: 'Name', description: 'Description', startRuleType: 'It starts', startEventGroup: 'Event group', startEventType: 'Event', startEventSources: 'Sources', stopEventGroup: 'Event group', stopEventType: 'Event',
   stopEventSources: 'Sources', startActions: 'Actions', stopActions: 'Actions', timerTime: 'Seconds', stopRuleType: 'It stops', 'schedule.Frequency': 'Repeats', 'schedule.DailyFrequency': 'In a day',
   'schedule.DailyFrequency.Once.StartTime': 'At', 'schedule.Frequency.Monthly.Day': 'Day of the month', 'schedule.Frequency.Daily.Every': 'Every … days',
   'schedule.Frequency.Weekly.Every': 'Every … weeks', 'schedule.Frequency.Monthly.Every': 'Every … months', 'schedule.Frequency.MonthlyRelative.Every': 'Every … months' };
+/** What is asked for when one of these is still empty; event group and event are one control. */
+const CHOOSE = { startEventGroup: 'Choose the event.', startEventType: 'Choose the event.', startEventSources: 'Choose at least one source.', startActions: 'Choose what the rule does.' };
 const wordOf = (k) => WORDS[k] || COND_WORDS[k] || label(k);
 
 /** What an action does to the world, said before a rule with it is made: everything but a log entry and a bookmark acts on something. An action of a plug-in is named, as one. */
@@ -277,11 +279,8 @@ function fieldRow(st, k, redraw, o = {}) {
 /** A step panel that is drawn anew after each answer of Milestone, keeping the focus where it was. */
 function panel(st, draw) {
   const box = h('div', { class: 'group' });
-  const paint = () => {
-    const at = document.activeElement?.closest?.('[data-key]')?.dataset.key;
-    fill(box, draw(redraw));
-    if (at) box.querySelector(`[data-key="${CSS.escape(at)}"] ak-field`)?.focus();
-  };
+  const put = filler(box);
+  const paint = () => put(draw(redraw));
   const redraw = async () => {
     try { await asked(st); } catch (e) { toast(e.message, { kind: 'bad' }); }
     paint();
@@ -501,6 +500,7 @@ function actionsStep(st) {
 function stopStep(st) {
   return () => {
     const box = h('div', { class: 'group' });
+    const put = filler(box);
     const paint = () => {
       const v = st.v;
       const kinds = (st.defs.stopRuleType?.options || []).map((o) => ({ value: o.value, displayName: STOP_WORDS[o.value] || strip(o.displayName) }));
@@ -537,7 +537,7 @@ function stopStep(st) {
           for (const [k, p] of params) rows.push(fieldRow(st, k, paint, { def: p.def, quiet: TYPED.has(p.def?.valueType), of: () => ownerOf(st, k) }));
         }
       }
-      fill(box, rows);
+      put(rows);
     };
     paint();
     return box;
@@ -570,7 +570,7 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
     const wrong = badOne(st, (k) => partOf(k) === part);
     if (wrong) throw new Error(`${wordOf(wrong)} cannot be taken as it is.`);
     const need = missing(st, part);
-    if (need.length) throw new Error(`${wordOf(need[0])} needs a value.`);
+    if (need.length) throw new Error(CHOOSE[need[0]] || `“${wordOf(need[0])}” is empty.`);
     await more?.();
   };
   const steps = [
@@ -583,7 +583,7 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
     { title: 'Schedule', skip: () => st.v.startRuleType !== 'RecurringTime', build: scheduleStep(st), leave: leaveWith('schedule') },
     { title: 'Conditions', build: conditionsStep(st), leave: leaveWith('conditions') },
     { title: 'Actions', build: actionsStep(st), leave: leaveWith('actions', async () => {
-      if (!st.v.startActions) throw new Error('Choose what the rule does.');
+      if (!st.v.startActions) throw new Error(CHOOSE.startActions);
       if (!st.complete) throw new Error(`Milestone needs ${wordOf((missing(st, 'actions')[0]) || 'startActions').toLowerCase()} too.`);
     }) },
     { title: 'Stop', build: stopStep(st), leave: async () => {
@@ -596,7 +596,7 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
       if (v.stopRuleType !== 'None' && !v.stopActions) throw new Error('Choose what is done when the rule stops.');
       if (v.stopRuleType !== 'None') await fillStops(st); // also when Next was pressed before their parameters were there
       const blank = Object.keys(v).find((k) => k.startsWith('stop.') && !k.endsWith('.Delay') && empty(v[k]));
-      if (blank) throw new Error(`${wordOf(blank)} needs a value.`);
+      if (blank) throw new Error(`“${wordOf(blank)}” is empty.`);
     } },
     { title: 'Finish', build: finishStep(st) },
   ];

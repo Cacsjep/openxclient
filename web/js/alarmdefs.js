@@ -7,7 +7,7 @@ import { S, can } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, said, tag, tags } from './ui.js';
 import { pickDialog, pickEvent } from './picker.js';
-import { control, learn, learnWhy, tipOf, wizard, choiceWords, names, nameOf } from './fields.js';
+import { control, learn, learnWhy, tipOf, wizard, filler, choiceWords, names, nameOf } from './fields.js';
 import { hooks, loadKind, isOpen, itemsOf, pageEdits, offMark, rowMenu } from './rules.js';
 import { masterList } from './rxlists.js';
 
@@ -142,7 +142,8 @@ async function createDef() {
   };
   const step = (pick, extra = () => null) => () => {
     const box = h('div', { class: 'group' });
-    redraw = () => fill(box, parts(v, defs, ch, set, true, tpl.timeLimits || [])[pick], extra());
+    const put = filler(box);
+    redraw = () => put(parts(v, defs, ch, set, true, tpl.timeLimits || [])[pick], extra());
     redraw();
     return box;
   };

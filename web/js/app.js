@@ -468,14 +468,14 @@ async function shell({ fresh = false } = {}) {
     const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key === 'overview' || key === 'log' || key === 'activity' ? ' wide' : ''}` });
     fill(main, banner, box);
     main.scrollTop = 0;
-    const again = page?.key === key;
+    const again = page?.key === key && !page.asked;
     page = { key, options };
     tree.select(key, { follow: !again }); // the same page drawn anew leaves the rail where the user put it
     // A late answer of a page that is gone puts no title and no buttons on the one that shows now.
     page.view = mount(box, { chrome: (x) => { if (box.isConnected) chrome(x); }, param, options, signOut }) || null;
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
-  onGo((key, options) => { if (viewing) { page = { key, options, view: null }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });
+  onGo((key, options) => { if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });
   tree.mount(treeBox, (key) => go(key), railBox);
   whenRecordersChange(() => tree.paint()); // the recording servers and cameras under Servers
   whenServersChange(() => tree.paint()); // the failover and mobile servers
@@ -602,6 +602,16 @@ async function rights() {
 }
 whenRefusedAsNoAdmin(() => { if (S.admin) rights(); });
 whenSignedOut((said) => { if (S.user) { signedIn({}); get('session').then((session) => login(session, said), () => login({}, said)); } });
+// The kit takes a tip away when the pointer leaves its element. An element that is drawn anew or hidden under a pointer that
+// rests is never left, and its tip would lie over whatever comes next: it is told so then. For the life of the page.
+setInterval(() => {
+  const tip = document.querySelector('.ak-tip:popover-open');
+  if (!tip || document.querySelector(`[aria-describedby="${tip.id}"]`)?.checkVisibility()) return;
+  const left = h('i', { hidden: true, 'data-tip': ' ' });
+  document.body.append(left);
+  left.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+  left.remove();
+}, 500);
 (async () => {
   let session = {};
   try { session = await get('session'); } catch (e) { if (e.status !== 401) { fill(app, h('ak-empty', { kind: 'error', heading: 'The service does not answer', text: e.message })); return; } session = e.body || {}; }

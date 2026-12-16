@@ -172,7 +172,7 @@ export function rolesPage(main, { chrome }) {
     const areas = st.lens === 'areas';
     const busy = areas && areasRead && (areasRead.reading || areasRead.done < areasRead.total) && !areasRead.error;
     reading.hidden = !busy;
-    if (busy) reading.textContent = `Reading the overall security: ${areasRead.total - areasRead.done} to go`;
+    if (busy) { const left = areasRead.total - areasRead.done; reading.textContent = left ? `Reading the overall security: ${left} to go` : 'Reading the overall security…'; } // nothing is counted yet at the very start
     tell(trouble, areas ? areasRead?.error : '');
     const rows = S.data.roles.filter((r) => (showAdmins || !isAdminRole(r)) && matches(`${r.name} ${r.description || ''}`, term)).sort((a, b) => (isAdminRole(b) - isAdminRole(a)) || byName(a.name, b.name));
     const left = scroll.scrollLeft; const top = scroll.scrollTop;

@@ -49,7 +49,7 @@ export function seriesWords(s) {
   else if (s.recurrencePatternFrequency !== 'Daily') {
     how += s.recurrencePatternType === 'Calculated'
       ? ` on the ${String(s.recurrencePatternOccurrenceOfDayInMonth || '').toLowerCase()} ${daysWords(s.recurrencePatternDaysOfWeek)}${yearly ? ` of ${month}` : ''}`
-      : yearly ? ` on ${month} ${s.recurrencePatternDayOfMonth}` : ` on day ${s.recurrencePatternDayOfMonth}`;
+      : yearly ? ` on ${s.recurrencePatternDayOfMonth} ${month}` : ` on day ${s.recurrencePatternDayOfMonth}`;
   }
   const start = minutes(s.recurrenceOccurrenceStartTime);
   const time = `${clock(s.recurrenceOccurrenceStartTime)} to ${clock(hhmm(start + minutes(s.recurrenceOccurrenceDuration)))}`;
@@ -127,7 +127,7 @@ export function calendarPart({ profile, used, editable, reload }) {
   ].flat().filter(Boolean);
 
   // ---------- dialogs: a change says that the old one is removed and the new one added
-  const ask = (changing, word) => [changing ? `Saving adds the ${word} anew and then removes the one it was.` : '', usedSentence(used)].filter(Boolean).join(' ');
+  const ask = (changing, word) => [changing ? `Saving adds the ${word} anew and then removes the old one.` : '', usedSentence(used)].filter(Boolean).join(' ');
   const line = (label, control) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label), h('span', { class: 'grow cam-ctl' }, control));
 
   function appointmentDialog(was = null) {

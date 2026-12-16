@@ -14,6 +14,8 @@ export function faces(names, most = 7) {
 
 /** A state with its icon and word, never by colour alone: `tone` "on", "warn", "bad", "acc" (the accent) colours the icon, "off" greys both. `cls` "wraps" for a sentence. */
 export const said = (iconName, word, tone = '', cls = '') => h('span', { class: ['said', tone && `t-${tone}`, cls].filter(Boolean).join(' ') }, icon(iconName), word);
+/** Whether a device or its hardware is switched on in Milestone. */
+export const enabledWord = (on) => (on ? said('done', 'Enabled', 'on') : said('minuscircle', 'Disabled', 'off'));
 /** A chip that names a thing: icon and name, no button. `acc` gives the icon the accent. */
 export const tag = (iconName, text, { tip = null, acc = false } = {}) => h('span', { class: `tag-chip${acc ? ' acc' : ''}`, title: tip }, icon(iconName), h('span', {}, text));
 export const tags = (...list) => h('span', { class: 'tag-chips' }, list);
@@ -40,6 +42,12 @@ export async function run(job, said) {
     return false;
   }
 }
+
+/** A button switched off while it works loses the focus, and the keys of the dialog (Escape, Tab) go nowhere: to the first control of the step then, else to `button`. */
+export const keepFocus = (button, panel = null) => setTimeout(() => {
+  if (document.activeElement && document.activeElement !== document.body) return;
+  (panel?.querySelector('button:not([disabled]), input:not([disabled], [type=number]), textarea:not([disabled]), [tabindex="0"]') || button).focus();
+}, 0);
 
 /**
  * A dialog with a form. `primary.run({ say })` saves: when it throws, the sentence is shown and the
@@ -78,6 +86,7 @@ export function formDialog({ title, wide = false, body, primary, remove = null, 
       } catch (e) {
         error.textContent = e.message;
         error.hidden = false;
+        keepFocus(button);
       } finally {
         busy = false;
         say('');

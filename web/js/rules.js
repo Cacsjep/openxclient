@@ -6,8 +6,8 @@ import { h, fill, toast, findToggle, byNameOf, when, plural } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, menuAt, said, working } from './ui.js';
-import { rows, label, names as linkNames, forgetThings, learnWhy } from './fields.js';
+import { confirmDialog, formDialog, keepFocus, menuAt, said, working } from './ui.js';
+import { rows, label, choiceWords, names as linkNames, forgetThings, learnWhy } from './fields.js';
 import { calendarPart, ONE, SERIES } from './timeprofiles.js';
 
 /** The kinds, in the order of the tree. `api` is where the service lists them; `may` the right that lets one change them. */
@@ -94,8 +94,8 @@ function kindNode(k) {
   const key = `rx:${k.key}`;
   const off = (x) => x.enabled === false;
   return { key, kind: 'rxkind', rxKind: k.key, title: k.title, icon: k.icon,
-    kids: items ? (items.length ? items.map((x) => ({ key: `${key}/${x.id}`, kind: 'rxitem', rxKind: k.key, item: x, title: x.name || '(no name)', icon: k.icon, tone: off(x) ? 'off' : '',
-      tip: [x.name, off(x) ? 'Switched off' : null, x.description].filter(Boolean).join('\n') }))
+    kids: items ? (items.length ? items.map((x) => ({ key: `${key}/${x.id}`, kind: 'rxitem', rxKind: k.key, item: x, title: nameWords(x), icon: k.icon, tone: off(x) ? 'off' : '',
+      tip: [nameWords(x), off(x) ? 'Switched off' : null, x.description].filter(Boolean).join('\n') }))
       : [note(`${key}/none`, `No ${many(k)}`)])
       : [errorOf(k.key) ? note(`${key}/failed`, 'Could not read them. Press F5 to try again.', errorOf(k.key)) : note(`${key}/wait`, 'Reading…')] };
 }
@@ -121,6 +121,8 @@ export const hooks = { create: {}, copy: {}, remove: {}, page: {}, list: {}, mor
 /** The mark of something that is switched off. */
 export const offMark = () => said('minuscircle', 'Off', 'off');
 export const builtIn = (x) => typeof x.subtype === 'string' && x.subtype !== 'UserDefined';
+/** The name a person reads: Milestone names its built-in events by an identifier ("RequestStartRecording"). */
+export const nameWords = (x) => (builtIn(x) ? choiceWords({ displayName: x.name }) : x.name) || '(no name)';
 
 // ---------- actions
 
@@ -176,7 +178,7 @@ export async function remove(kind, x, known) {
 }
 
 export async function trigger(x) {
-  await working(`Triggering “${x.name}”`, () => post(`events/userevents/${x.id}/trigger`), `Triggered “${x.name}”`, `trigger:${x.id}`);
+  await working(`Triggering “${nameWords(x)}”`, () => post(`events/userevents/${x.id}/trigger`), `Triggered “${nameWords(x)}”`, `trigger:${x.id}`);
 }
 
 // ---------- pages
@@ -258,6 +260,7 @@ export function pageEdits({ item, write, undo, word = label }) {
       for (const key of Object.keys(changes)) if (!bad.has(key) && same(changes[key], item()[key])) delete changes[key];
       mark();
       saveButton.disabled = drop.disabled = false;
+      keepFocus(saveButton);
     }
   }
   const save = async () => {
@@ -276,7 +279,8 @@ const SKIP = new Set(['id', 'displayName', 'relations', 'createdDate', 'shadowId
 /** The page of one plain thing: its values as a sheet, Save and Discard, who names it, Trigger and Delete. */
 function thingPage(main, { chrome }, k, id) {
   // The title of the page before stays not a moment longer: the name as the list read it, no actions until it is read.
-  chrome({ title: itemsOf(k.key)?.find((x) => x.id === id)?.name || k.word, icon: k.icon });
+  const listed = itemsOf(k.key)?.find((x) => x.id === id);
+  chrome({ title: listed ? nameWords(listed) : k.word, icon: k.icon });
   let item = null;
   let defs = {};
   let used = null;
@@ -296,7 +300,7 @@ function thingPage(main, { chrome }, k, id) {
       paint();
     } catch (e) {
       if (!main.isConnected) return;
-      chrome({ title: item?.name || k.word, icon: k.icon });
+      chrome({ title: item ? nameWords(item) : k.word, icon: k.icon });
       fill(body, h('ak-empty', { heading: e.message }));
     }
   }
@@ -304,7 +308,7 @@ function thingPage(main, { chrome }, k, id) {
     const editable = canKind(k) && !builtIn(item);
     // The calendar of a time profile of the kind Calendar: its appointments and series (timeprofiles.js).
     const calendar = k.key === 'timeprofiles' && item.timeProfileType === 'Calendar' ? calendarPart({ profile: { ...item, id }, used, editable, reload: () => load() }) : null;
-    chrome({ title: item.name || k.word, icon: k.icon, actions: [
+    chrome({ title: nameWords(item), icon: k.icon, actions: [
       ...(calendar?.actions || []),
       k.key === 'userevents' && can('trigger') ? h('button', { class: 'pill', type: 'button', onclick: () => trigger(item) }, 'Trigger') : null,
       editable ? h('button', { class: 'pill', type: 'button', onclick: () => remove(k.key, item, used || []) }, 'Delete') : null,

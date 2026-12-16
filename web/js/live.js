@@ -28,6 +28,7 @@ import { h, fill, ic, icon, bitrate } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { view as openViewing } from './nav.js';
 import { tally } from './stats.js';
+import { said } from './ui.js';
 
 const BACKOFF = [1, 2, 5, 10, 15]; // seconds until the next try after the connection was lost
 const HEALTHY = 30000; // this long with pictures: the next loss starts at 1 s again
@@ -725,12 +726,9 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
 
 // ---------- the camera large
 
-const TONE = { online: 'on', offline: 'bad', unknown: 'warn' };
-const STATE = { online: 'Online', offline: 'Offline', unlicensed: 'Not licensed', disabled: 'Disabled', unknown: 'Unknown' };
-/** The badge of something that is being started: it turns until its recording server runs it. */
-export const startingBadge = () => h('span', { class: 'badge starting' }, icon('spinner', 'spin'), 'Starting…');
-/** The badge of a camera's state, as the status pages show it too. */
-export const stateBadge = (row) => (asShown(row).state === 'starting' ? startingBadge() : h('span', { class: `badge ${TONE[row.state] || ''}` }, STATE[row.state] || row.state || 'Unknown'));
+const STATE = { online: ['done', 'Online', 'on'], offline: ['error', 'Offline', 'bad'], unlicensed: ['warn', 'Not licensed', 'warn'], disabled: ['minuscircle', 'Disabled', 'off'] };
+/** How a camera is, with its icon and word; what is being started turns until its recording server runs it. */
+export const stateWord = (row) => (asShown(row).state === 'starting' ? h('span', { class: 'said' }, icon('spinner', 'spin'), 'Starting…') : said(...(STATE[row.state] || ['infofill', 'Not known yet', 'off'])));
 
 /** "1920 × 1080 · H264 · 30 fps · 6.2 Mbit/s", as far as it is known. */
 export function figures(row) {
@@ -746,7 +744,7 @@ export function openLive(row, { onClose = null, log = null, poster = null } = {}
   let timer = null;
   const view = liveView({ cameraId: row.id, name: row.name, size: 'full', state: row, log, poster });
   const facts = h('div', { class: 'live-facts' });
-  const show = (r) => fill(facts, stateBadge(r),
+  const show = (r) => fill(facts, stateWord(r),
     h('span', { class: 'live-fig' }, figures(r) || (r.state === 'online' ? 'No figures yet' : r.reason || '')),
     h('span', { class: 'live-where' }, [r.recorderName, r.hardwareName, r.address].filter(Boolean).join(' · ')),
     h('button', { class: 'pill tiny', type: 'button', 'data-tip': 'Recordings, the timeline, snapshots and PTZ are in the Viewing mode', onclick: () => { const id = row.id; shut?.(); openViewing(`cam/${id}`); } }, 'Open in Viewing mode'));

@@ -2,6 +2,7 @@
 // one control per key, for the pages and wizards of rules, alarm definitions, time profiles and events.
 // What a link names (cameras, groups, events, time profiles…) is chosen in a picker that lists what Milestone has.
 import { h, fill } from './util.js';
+import { keepFocus } from './ui.js';
 import { get } from './api.js';
 import { pickDialog } from './picker.js';
 import { cameraById } from './status.js';
@@ -58,7 +59,7 @@ const WORDS = { DeviceIds: 'Devices', DeviceId: 'Device', PresetId: 'Preset', Ti
   TimeBefore: 'Seconds before', TimeAfter: 'Seconds after', RetrieveSecondsBefore: 'Seconds before', Every: 'Every', Day: 'Day', Offset: 'Which', timerTime: 'Seconds', VideoWallId: 'Video wall', MonitorId: 'Monitor',
   LayoutId: 'Layout', SiteId: 'Site', UserDefinedEvent: 'User-defined event', PluginIds: 'Plug-ins', ArchiveIds: 'Archives', Items: 'Items', Items2: 'Items', PatrollingSchemaId: 'Patrolling profile', MatrixId: 'Matrix',
   messageText: 'Message', timeBetweenMails: 'Seconds between e-mails', timeBeforeEvent: 'Seconds before the event', timeAfterEvent: 'Seconds after the event', timeBetweenImages: 'Milliseconds between images',
-  includeAVI: 'Include AVI', sunclockGPSCoordinate: 'GPS coordinates', sunclockSunRise: 'Minutes to sunrise', sunclockSunSet: 'Minutes to sunset', sunclockTimeZone: 'Time zone', timeProfileType: 'Kind',
+  includeAVI: 'Include AVI', sunclockGPSCoordinate: 'GPS coordinates', sunclockSunRise: 'Sunrise offset (minutes)', sunclockSunSet: 'Sunset offset (minutes)', sunclockTimeZone: 'Time zone', timeProfileType: 'Kind',
   dataSource: 'Data source', expressionType: 'Expression type', sourceArray: 'Sources' };
 export const label = (key) => { const last = String(key).split('.').pop(); return WORDS[last] || keyLabel(last); };
 
@@ -69,10 +70,10 @@ export const KNOWN = new Set(['bool', 'int', 'double', 'string', 'enum', 'separa
 export const linkTypes = (def) => (Array.isArray(def?.type) ? def.type : def?.type ? [def.type] : []);
 
 /** Words of choices that Milestone names by an identifier ("EventTriggered" for when an alarm definition is active, measured on 2026 R2). Kept in step with `CHOICE_WORDS` in `src\api\events.rs`. */
-const CHOICE_WORDS = { TimeProfile: 'Time profile', EventTriggered: 'Event triggered', MonthlyRelative: 'Monthly on a weekday', WeekDay: 'Weekday', WeekendDay: 'Weekend day' };
+const CHOICE_WORDS = { TimeProfile: 'Time profile', EventTriggered: 'Event triggered', MonthlyRelative: 'Monthly on a weekday', WeekDay: 'Weekday', WeekendDay: 'Weekend day', Sunclock: 'Day length' };
 const CAMEL = /^[A-Za-z][A-Za-z0-9]*$/;
-/** "EarlyFireDetection" as "Early fire detection"; "HTTPRequest" as "HTTP request". */
-const apart = (t) => t.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(' ').map((w, i) => (i && !/^[A-Z0-9]+$/.test(w) ? w.toLowerCase() : w)).join(' ');
+/** "EarlyFireDetection" as "Early fire detection"; "HTTPRequest" as "HTTP request"; "PtzMoveToDefault" as "PTZ move to default". */
+const apart = (t) => t.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(' ').map((w, i) => (/^ptz$/i.test(w) ? 'PTZ' : i && !/^[A-Z0-9]+$/.test(w) ? w.toLowerCase() : w)).join(' ');
 /** The words of one choice `{value, displayName}`: Milestone's own name when that is words, else ours; never an identifier in CamelCase. */
 export function choiceWords(o) {
   const t = String(o?.displayName ?? '').trim() || String(o?.value ?? '').trim();
@@ -88,8 +89,8 @@ export function shown(v, def) {
   if (def?.valueType === 'separator') return String(v || '').split(';').filter(Boolean).map((x) => choiceWords(def.options?.find((o) => o.value === x) || { value: valueWords(x) })).join(', ') || 'None';
   const o = def?.options?.find((x) => String(x.value) === String(v));
   if (o) return choiceWords(o);
-  if (Array.isArray(v)) return v.map(valueWords).join(', ');
-  return v === null || v === undefined || v === '' ? 'None' : valueWords(v);
+  if (Array.isArray(v)) return v.map((x) => choiceWords({ value: valueWords(x) })).join(', ') || 'None';
+  return v === null || v === undefined || v === '' ? 'None' : CHOICE_WORDS[v] || valueWords(v);
 }
 
 /** Milestone names the days of the week in English (2026 R2: "Sunday" to "Saturday"). */
@@ -106,7 +107,7 @@ export const dayWord = (i, how = 'short') => new Intl.DateTimeFormat(navigator.l
 const bounded = (def) => [def.MinValue, def.MaxValue].every((v) => v !== undefined && v !== null && v !== '' && Math.abs(Number(String(v).replace(',', '.'))) < 2e9);
 /**
  * One control for `key` as `def` says, starting at `value`. `change(value, ok)` is told every change (`ok` false while a typed
- * number cannot be taken). `o.of` names the camera a preset belongs to; `o.extra` are links offered first ("the device of the event").
+ * number cannot be taken). `o.of` names the camera a preset belongs to; `o.extra` are links offered first ("the device of the event"), `o.none` what it says while nothing is chosen.
  */
 export function control(key, def, value, change, o = {}) {
   const text = o.label || label(key);
@@ -157,7 +158,7 @@ export function control(key, def, value, change, o = {}) {
     let now = listOf(value).filter((l) => !(l.id === EVENT_DEVICE && l.type === 'ptzPresets'));
     if (!many && now.length && now[0].id === EVENT_DEVICE && !o.extra?.some((x) => x.id === EVENT_DEVICE)) now = [];
     const said = h('span', { class: 'grow link-said' });
-    const paint = () => { fill(said, now.length ? now.map(nameOf).join(', ') : 'None'); said.title = now.map(tipOf).filter((t, i) => t !== nameOf(now[i])).join('\n'); };
+    const paint = () => { fill(said, now.length ? now.map(nameOf).join(', ') : o.none || 'None'); said.title = now.map(tipOf).filter((t, i) => t !== nameOf(now[i])).join('\n'); };
     paint();
     const b = h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Choose ${text.toLowerCase()}`, onclick: async () => {
       const picked = await pickLinks({ title: text, types: linkTypes(def), many, picked: now, of: typeof o.of === 'function' ? o.of() : o.of, extra: o.extra || [], allowAll: !!def.allowAllItems });
@@ -169,7 +170,7 @@ export function control(key, def, value, change, o = {}) {
     return h('span', { class: 'link-ctl' }, said, b);
   }
   if (kind === 'array') {
-    const el = h('ak-field', { rows: 3, label: text, value: listOf(value).join('\n') });
+    const el = h('ak-field', { rows: 3, label: text, value: listOf(value).join('\n'), class: 'cam-in text' });
     el.addEventListener('input', () => change(String(el.value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean), true));
     return el;
   }
@@ -248,6 +249,24 @@ export function rows(keys, values, defs, change, o = {}) {
 }
 
 /**
+ * Draws the rows of `box` anew whenever it is called. The control that had the focus is gone with them: the same one of the
+ * row of the same key or label gets it, at once and after a list that closes has given the focus to the one that is gone.
+ */
+export function filler(box) {
+  const ROW = '[data-key], .row';
+  const keyOf = (row) => row.dataset.key || row.querySelector('.cam-key')?.textContent || '';
+  const controls = (row) => [...row.querySelectorAll('button, input, textarea, [tabindex="0"]')].filter((x) => !x.closest('[role="listbox"]'));
+  const nowhere = () => !document.activeElement || document.activeElement === document.body;
+  let last = null;
+  box.addEventListener('focusin', (e) => { const row = e.target.closest(ROW); const n = row ? controls(row).indexOf(e.target) : -1; if (n >= 0) last = { key: keyOf(row), n }; });
+  const back = () => {
+    const row = nowhere() && last && [...box.querySelectorAll(ROW)].find((x) => keyOf(x) === last.key);
+    if (row) { const all = controls(row); (all[last.n] || all[0])?.focus(); }
+  };
+  return (...rows) => { const had = !nowhere(); fill(box, ...rows); if (had) { back(); setTimeout(back, 0); } };
+}
+
+/**
  * A wizard in the frame of "Add hardware": numbered steps above, one panel, Cancel / Back / Next below. `steps` are
  * [{ title, build(): node (built anew whenever the step is shown), leave?: async () => void (throws an Error whose message is said),
  * skip?: () => bool (a step that does not apply now) }].
@@ -263,6 +282,7 @@ export function wizard({ title, steps, finish, start = 0 }) {
     const say = (text) => { error.textContent = text || ''; error.hidden = !text; };
     const list = h('ol', { class: 'wiz-steps', 'aria-label': 'Steps' }, steps.map((s, i) => h('li', {}, h('b', {}, String(i + 1)), h('span', {}, s.title))));
     const panel = h('div', { class: 'wiz-panel' });
+    new MutationObserver(() => say('')).observe(panel, { childList: true, subtree: true }); // something was chosen since: what was said of it before no longer holds
     const cancel = h('button', { slot: 'foot', class: 'pill at-start', type: 'button' }, 'Cancel');
     const back = h('button', { slot: 'foot', class: 'pill', type: 'button' }, 'Back');
     const next = h('button', { slot: 'foot', class: 'pill primary', type: 'button' }, 'Next');
@@ -275,7 +295,7 @@ export function wizard({ title, steps, finish, start = 0 }) {
       next.textContent = at === steps.length - 1 ? finish.label : 'Next';
       next.classList.toggle('busy', busy && at === steps.length - 1);
     };
-    const show = (i) => { at = i; say(''); fill(panel, steps[at].build()); foot(); setTimeout(() => { const f = panel.querySelector('ak-field'); if (f && f.getAttribute('type') !== 'number') f.querySelector('input, textarea')?.focus(); }, 50); }; // a number first (a delay) is not focused: its bounds would show at once
+    const show = (i) => { at = i; say(''); fill(panel, steps[at].build()); foot(); setTimeout(() => { const f = panel.querySelector('ak-field'); if (f && f.getAttribute('type') !== 'number') f.querySelector('input, textarea')?.focus(); else keepFocus(next, panel); }, 50); }; // a number first (a delay) is not focused: its bounds would show at once
     next.addEventListener('click', async () => {
       if (busy) return;
       busy = true; foot(); say('');
@@ -285,7 +305,7 @@ export function wizard({ title, steps, finish, start = 0 }) {
         result = await finish.run();
         busy = false;
         d.close();
-      } catch (e) { say(e.message); } finally { busy = false; foot(); }
+      } catch (e) { say(e.message); keepFocus(next); } finally { busy = false; foot(); }
     });
     back.addEventListener('click', () => { if (busy) return; let n = at - 1; while (n > 0 && steps[n].skip?.()) n -= 1; show(n); });
     cancel.addEventListener('click', () => { if (!busy) d.close(); });

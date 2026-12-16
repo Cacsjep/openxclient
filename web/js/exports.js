@@ -22,7 +22,7 @@ export function lengthText(ms) {
 
 /** What a row of the list says of an export: span, format, codec or pictures, size. */
 function aboutText(j) {
-  const what = j.format === 'jpeg' ? (j.pictures ? `${j.pictures} pictures` : null) : j.codec || null;
+  const what = j.format === 'jpeg' ? (j.pictures ? j.pictures === 1 ? 'one picture' : `${j.pictures} pictures` : null) : j.codec || null;
   return [spanText(j.from, j.to), formatText(j.format) || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
 }
 

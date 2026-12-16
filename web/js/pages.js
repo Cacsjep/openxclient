@@ -3,7 +3,7 @@
 import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, byName, matches, debounce, toast, findToggle } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
-import { run, chip, menuAt, formDialog, confirmDialog, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys } from './ui.js';
+import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
 import * as dialogs from './dialogs.js';
@@ -474,21 +474,21 @@ export function reportsPage(main, { chrome }) {
 
 export function settingsPage(main, { chrome, signOut }) {
   chrome({ title: 'Connection', icon: 'cog' });
-  const said = h('p', { class: 'hint' });
+  const outcome = h('p', { class: 'hint' });
   const body = h('div', {});
   const logging = h('div', { class: 'conn-sect' });
   const support = h('div', { class: 'conn-sect' });
-  fill(main, body, said);
+  fill(main, body, outcome);
 
   // The recording servers are asked only when "Check" is pressed: opening this page costs Milestone nothing.
   const recorders = h('div', {});
   const check = h('button', { class: 'pill', type: 'button' }, 'Check');
   const recorderRow = (r) => {
     const where = [r.uri || 'No address', r.via ? `reached through ${r.via}` : null, r.version ? `version ${r.version}` : null, r.tls ? 'encrypted' : null].filter(Boolean).join(' · ');
-    const [tone, text] = !r.enabled ? ['', 'Disabled'] : r.ok ? ['on', 'Connected'] : r.error ? ['bad', 'Failed'] : r.attach ? ['warn', `${r.attach} / ${r.connection}`] : ['', 'Not checked'];
+    const st = !r.enabled ? ['minuscircle', 'Disabled', 'off'] : r.ok ? ['done', 'Connected', 'on'] : r.error ? ['error', 'Failed', 'bad'] : r.attach ? ['warn', `${r.attach} / ${r.connection}`, 'warn'] : ['infofill', 'Not checked', 'off'];
     return h('div', { class: 'row' }, disc('server'),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, r.name), h('span', { class: 'sub' }, where), r.error ? h('span', { class: 'sub bad' }, r.error) : null),
-      h('span', { class: `badge ${tone}` }, text));
+      said(...st));
   };
   check.addEventListener('click', async () => {
     check.disabled = true;
@@ -503,6 +503,7 @@ export function settingsPage(main, { chrome, signOut }) {
       fill(recorders, h('ak-banner', { kind: 'bad' }, e.message));
     } finally {
       check.disabled = false;
+      keepFocus(check);
     }
   });
 
@@ -575,23 +576,24 @@ export function settingsPage(main, { chrome, signOut }) {
     const every = h('ak-number', { value: cs.reconcileIntervalSeconds, min: 10, max: 3600, step: 10, unit: 's' });
     const save = h('button', { class: 'pill primary', type: 'button' }, 'Save and connect');
     save.addEventListener('click', async () => {
-      said.textContent = 'Connecting…';
-      said.className = 'hint';
+      outcome.textContent = 'Connecting…';
+      outcome.className = 'hint';
       save.disabled = true;
       try {
         const { signedOut, warning } = await put('settings/connection', { serverUrl: url.value.trim(), username: name.value.trim(), password: pass.value || null, acceptInvalidCertificates: untrusted.checked, reconcileIntervalSeconds: Number(every.value) || 60 });
         toast('Connected and saved', { kind: 'ok' });
         if (warning) toast(warning, { kind: 'warn' });
-        said.textContent = '';
+        outcome.textContent = '';
         if (signedOut) return void get('data/local').catch(() => {}); // another server: every session ended, the sign-in page follows
         await refreshStatus();
         await reloadAll(true);
         await load();
       } catch (e) {
-        said.textContent = e.message;
-        said.className = 'hint bad';
+        outcome.textContent = e.message;
+        outcome.className = 'hint bad';
       } finally {
         save.disabled = false;
+        keepFocus(save);
       }
     });
     fill(body, 

@@ -8,7 +8,7 @@ import { go } from './nav.js';
 import { confirmDialog, working } from './ui.js';
 import { hooks, loadKind, itemsOf, isOpen, whenRulesChange, offMark, rowMenu } from './rules.js';
 import { chips, cardLine, cardBlock, cardFlow, noLine, stripStep, arrowOf } from './rulewiz.js';
-import { control, wizard, choiceWords, nameOf, names as linkNames, learn, ALL_GROUPS } from './fields.js';
+import { control, wizard, filler, choiceWords, nameOf, names as linkNames, learn, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 
 const KIND = 'walls';
@@ -52,7 +52,7 @@ function showLines(x) {
   if (s.kind === 'cameras') return [s.cameras.map(cameraName).join(', '), s.cell ? `Into cell ${s.cell} of the grid that shows` : ''];
   return [showWord(s.kind), ''];
 }
-const forWords = (x) => (x.for ? `For ${x.for} s` : 'Until something else shows');
+const forWords = (x) => (x.for ? `${x.for} s` : 'Until something else shows');
 
 const chipsOf = (names) => chips(names.map((text) => ({ icon: 'cctv', text, tip: text })));
 
@@ -69,7 +69,7 @@ function strip(x) {
     arrowOf(),
     stripStep(x.who.groups.length && !x.who.users.length ? 'group' : 'user', who.join(', ') || 'Nobody', '', 'quiet'),
     arrowOf('a2'),
-    stripStep(showIcon(x), show, sub),
+    stripStep(showIcon(x), show, sub, 'then'),
     stripStep(x.for ? 'hourglass' : 'infinity', forWords(x), '', 'quiet'));
 }
 
@@ -191,7 +191,8 @@ async function openWizard(was, start) {
     leave: async () => { v.name = String(v.name || '').trim(); if (!v.name) throw new Error('A name is needed.'); } },
     { title: 'When', build: () => {
       const box = h('div', { class: 'group' });
-      redraw = () => fill(box,
+      const put = filler(box);
+      redraw = () => put(
         row('Event', chooser(v.when.event ? eventName(v) : 'None', 'Choose the event', async () => {
           const r = await pickEvent({ title: 'Event', groups: await groups(), eventsOf: async (g) => (await draft({ startEventGroup: g })).definitions?.startEventType?.options?.map((o) => ({ value: String(o.value), label: choiceWords(o) })) || [], cache: st.eventCache, now: { group: v.when.group, type: v.when.event } });
           if (!r || (r.group === v.when.group && r.type === v.when.event)) return;
@@ -200,7 +201,7 @@ async function openWizard(was, start) {
           await sourcesOf().catch(() => null);
           redraw();
         })),
-        v.when.event && st.sourcesDef ? row('Sources', control('startEventSources', st.sourcesDef, v.when.sources, (x) => { v.when.sources = (Array.isArray(x) ? x : x ? [x] : []).map(({ type, id }) => (id === undefined ? { type } : { type, id: String(id).toLowerCase() })); })) : null);
+        v.when.event && st.sourcesDef ? row('Sources', control('startEventSources', st.sourcesDef, v.when.sources, (x) => { v.when.sources = (Array.isArray(x) ? x : x ? [x] : []).map(({ type, id }) => (id === undefined ? { type } : { type, id: String(id).toLowerCase() })); }, { none: 'Any' })) : null);
       redraw();
       return box;
     }, leave: async () => { if (!v.when.event) throw new Error('Choose the event.'); } },
@@ -210,7 +211,8 @@ async function openWizard(was, start) {
       const userGroups = S.data.groups || [];
       for (const u of users) linkNames.set(u.sid.toUpperCase(), u.displayName);
       for (const g of userGroups) linkNames.set(String(g.id), g.name);
-      const draw = () => fill(box,
+      const put = filler(box);
+      const draw = () => put(
         row('Users', chooser(v.who.users.map(userName).join(', ') || 'None', 'Choose the users', async () => {
           const r = await pickDialog({ title: 'Users', many: true, picked: new Set(v.who.users), items: userItems(users), placeholder: 'Search users…', label: 'Users', sort: false });
           if (r) { v.who.users = r.map((x) => x.id); draw(); }
@@ -224,6 +226,7 @@ async function openWizard(was, start) {
     }, leave: async () => { if (!v.who.users.length && !v.who.groups.length) throw new Error('Choose who sees it: users or user groups.'); } },
     { title: 'Shows', build: () => {
       const box = h('div', { class: 'group' });
+      const put = filler(box);
       const draw = () => {
         const s = v.show;
         const kinds = row('What', choiceChips(SHOWS, s.kind, (k) => { if (k === v.show.kind) return; v.show = { kind: k, id: '', cameras: [], cell: null }; draw(); }, 'What it shows'));
@@ -247,7 +250,7 @@ async function openWizard(was, start) {
           }));
           if (s.id && !(xviews instanceof Map)) readXViews().then(() => { if (box.isConnected && v.show === s) draw(); });
         }
-        fill(box, kinds, more);
+        put(kinds, more);
       };
       draw();
       return box;

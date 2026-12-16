@@ -78,7 +78,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const sw = (key) => h('ak-switch', { checked: d[key], disabled: off, label: key });
     const smart = sw('allowSmartClientLogOn'), web = sw('allowWebClientLogOn'), mobile = sw('allowMobileClientLogOn'), dual = sw('dualAuthorizationRequired'), anon = sw('makeUsersAnonymousDuringPtzSession');
     const times = (alwaysId) => [{ id: alwaysId, name: 'Always' }, ...lookups.timeProfiles.filter((t) => ![lookups.alwaysTimeProfileId, lookups.noTimeProfileId].some((x) => sameId(x, t.id))).sort((a, b) => byName(a.name, b.name))];
-    const pick = (list, value) => h('ak-select', { value: list.find((o) => sameId(o.id, value))?.id || value, disabled: off, label: 'Profile' }, options(list));
+    const pick = (list, value) => h('ak-select', { value: list.find((o) => sameId(o.id, value))?.id || value || (d.isAdministrators ? list[0]?.id : ''), disabled: off, label: 'Profile' }, options(list));
     const login = pick(times(lookups.noTimeProfileId), d.logOnTimeProfileId);
     const deflt = pick(times(lookups.alwaysTimeProfileId), d.defaultTimeProfileId);
     const profile = pick([...lookups.clientProfiles].sort((a, b) => byName(a.name, b.name)), d.clientProfileId);

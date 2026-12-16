@@ -5,10 +5,10 @@
 import { h, fill, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, icon, arrow, kept, keep, byName, byNameOf } from './util.js';
 import { get, post, put } from './api.js';
 import { can as allowed, sameId } from './state.js';
-import { formDialog, confirmDialog, divider } from './ui.js';
+import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog } from './picker.js';
 import { go, view as openViewing } from './nav.js';
-import { liveView, stateBadge, figures } from './live.js';
+import { liveView, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
 import { painter, twoMasks, masksXml, SOLID, regionsParse, regionsText, resample, GRIDS, gridOf, gridName } from './regions.js';
 
@@ -30,6 +30,8 @@ export function label(key) {
 const yes = (v) => (v === undefined || v === null ? '' : v ? 'Yes' : 'No');
 export const day = (iso) => when(iso, 'near');
 // A value of Milestone as a short text: what is nested or empty is left out.
+/** What a device does while a failover server stands in for its recording server. */
+export const DURING = [['FullSupport', 'Full support'], ['LiveOnly', 'Live only'], ['Disabled', 'Disabled']];
 const plain = (v) => (v === null || v === undefined || v === '' || typeof v === 'object' ? '' : typeof v === 'boolean' ? yes(v) : String(v));
 export const fact = (text, value, cls = '') => (value === null || value === undefined || value === '' ? null : h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: `grow cam-value ${cls}` }, value)));
 export const jump = (text, value, key) => h('button', { class: 'row', type: 'button', onclick: () => go(key) }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-value' }, value), arrow());
@@ -305,7 +307,7 @@ export function pane(o) {
   // Tabs that do not fit are scrolled: the side that has more is marked (it fades out), and the open tab is brought into view.
   const more = () => { seg.classList.toggle('more-left', seg.scrollLeft > 2); seg.classList.toggle('more-right', seg.scrollLeft + seg.clientWidth < seg.scrollWidth - 2); };
   seg.addEventListener('scroll', more, { passive: true });
-  seg.addEventListener('change', () => seg.querySelector('[aria-checked="true"], [aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  seg.addEventListener('change', () => seg.querySelector('[aria-checked="true"], [aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
   if ('ResizeObserver' in window) new ResizeObserver(more).observe(seg);
   const find = labelled(h('ak-field', { type: 'search', placeholder: 'Search settings…', class: 'cam-find' }), 'Search settings');
   const changes = h('span', { class: 'grow' });
@@ -425,6 +427,7 @@ export function pane(o) {
     for (const [key, d] of sent) { const now = dirty.get(key); if (now && now.value === (saved.has(key) ? d.value : now.original)) dirty.delete(key); }
     flight.clear();
     count();
+    keepFocus(saveButton);
     return ok;
   }
   /** One save at a time: a second press while one runs waits for that one. */
@@ -707,7 +710,7 @@ export function cameraPage(main, { chrome, param }) {
       return [section('Recording', rowsOf(entries, 'Record', 'Recording', x)), section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording frame rate', rowsOf(entries, 'Record', 'Recording frame rate', x)),
         section('Storage', storagePicker(cfg, x, mem), fact('Path', st ? st.diskPath : ''), fact('Used by this camera', row?.usedBytes ? bytes(row.usedBytes) : ''),
           fact('Keeps', st && st.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st && st.maxSize ? bytes(st.maxSize * 1048576) : ''),
-          fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', plain(c.failoverSetting)))];
+          fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === c.failoverSetting)?.[1] || plain(c.failoverSetting)))];
     }
     if (tab === 'streams') {
       const list = cfg.streams?.[0]?.stream;
@@ -754,7 +757,7 @@ export function cameraPage(main, { chrome, param }) {
       view.start();
     } else view.setState(r);
     // One line under the picture, as the enlarged view has it.
-    fill(figuresLine, stateBadge(r), h('span', { class: 'live-fig' }, r.state === 'online' ? figures(r) || 'No figures yet' : r.reason || ''));
+    fill(figuresLine, stateWord(r), h('span', { class: 'live-fig' }, r.state === 'online' ? figures(r) || 'No figures yet' : r.reason || ''));
   };
   openPage = { main, side, covers: (hid) => sameId(side.cfg()?.hardware?.id ?? '', hid) || (hardwareById(hid)?.cameraIds || []).includes(id) };
   fill(main, failed, split(h('div', { class: 'cam-stage' }, stage, figuresLine, toolsLine), side.el));
@@ -849,7 +852,7 @@ export function hardwarePage(main, { chrome, param }) {
       if (!list.length) return null;
       return [h('div', { class: 'cap' }, title), h('div', { class: 'group' }, list.map((dev) => {
         const inner = [h('span', { class: 'grow' }, h('span', { class: 'title' }, dev.name || ''), dev.channel !== undefined && dev.channel !== null ? h('span', { class: 'sub' }, `Port ${dev.channel + 1}`) : null),
-          kind === 'cameras' && state.get(dev.id) ? stateBadge(state.get(dev.id)) : h('span', { class: `badge ${dev.enabled ? 'on' : ''}` }, dev.enabled ? 'Enabled' : 'Disabled')];
+          kind === 'cameras' && state.get(dev.id) ? stateWord(state.get(dev.id)) : enabledWord(dev.enabled)];
         return kind === 'cameras' && cfg.recorder?.id ? h('button', { class: 'row', type: 'button', onclick: () => go(`status/recorder:${cfg.recorder.id}/hw:${id}/cam:${dev.id}`) }, inner, arrow()) : h('div', { class: 'row' }, inner);
       }))];
     }).filter(Boolean);
@@ -897,7 +900,7 @@ export function hardwarePage(main, { chrome, param }) {
       const hw = side.cfg()?.hardware;
       if (rows.length) showTiles(rows);
       else { for (const v of tiles.values()) v.destroy(); tiles.clear(); fill(stage, h('ak-empty', { heading: 'No cameras' })); }
-      fill(summary, hw ? h('span', { class: `badge ${hw.enabled ? 'on' : ''}` }, hw.enabled ? 'Enabled' : 'Disabled') : null, h('span', { class: 'live-where' }, [hw?.model, hw?.address].filter(Boolean).join(' · ')));
+      fill(summary, hw ? enabledWord(hw.enabled) : null, h('span', { class: 'live-where' }, [hw?.model, hw?.address].filter(Boolean).join(' · ')));
       if (first && rows.length && !side.dirty()) side.redraw(); // the list of devices shows their state
     } catch (e) { tell(failed, e.message); }
     return EVERY;

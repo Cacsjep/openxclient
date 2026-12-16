@@ -9,7 +9,7 @@ import { go } from './nav.js';
 import { can, onReset, sameId } from './state.js';
 import { poll, settle, keeps, lastStatus, camerasIn } from './status.js';
 import { stateOfDevices, recorderActions } from './devadmin.js';
-import { pane, split, chosen, rowsOf, section, fact, jump, day, NAME_AT_MOST } from './device.js';
+import { pane, split, chosen, rowsOf, section, fact, jump, day, DURING, NAME_AT_MOST } from './device.js';
 
 // ---------- what the tree shows under "Failover servers" and "Mobile servers": read every half minute
 
@@ -76,7 +76,6 @@ const FAILOVER_FIELDS = [['Failover', 'Failover groups', 'primaryFailoverGroup',
 const MULTICAST_FIELDS = [['Multicast', 'Multicast', 'enabled', 'Multicast'], ['Multicast', 'Address range', 'iPAddressStart', 'First address', { maxLength: 45, MinValue: undefined, MaxValue: undefined, tip: '224.0.0.0 to 239.255.255.255' }],
   ['Multicast', 'Address range', 'iPAddressEnd', 'Last address', { maxLength: 45, MinValue: undefined, MaxValue: undefined }], ['Multicast', 'Port range', 'portRangeStart', 'First port', PORT], ['Multicast', 'Port range', 'portRangeEnd', 'Last port', PORT],
   ['Multicast', 'Datagrams', 'MTU', 'MTU', { valueType: 'int', MinValue: 68, MaxValue: 65535 }], ['Multicast', 'Datagrams', 'TTL', 'TTL', { valueType: 'int', MinValue: 0, MaxValue: 255 }]];
-const DURING = [['FullSupport', 'Full support'], ['LiveOnly', 'Live only'], ['Disabled', 'Disabled']];
 const DEVICE_WORD = { cameras: 'Camera', microphones: 'Microphone', speakers: 'Speaker', metadata: 'Metadata' };
 
 const recorderEntries = (cfg) => {
@@ -247,7 +246,7 @@ export function recorderFrame(left, id, o = {}) {
 
 // ---------- the folders: recording servers, failover servers, mobile servers
 
-const tone = ([t, why]) => (why ? h('span', { class: `badge ${t === 'ok' ? 'on' : t === 'bad' ? 'bad' : ''}` }, why) : null);
+const tone = ([t, why]) => (why ? said(t === 'ok' ? 'done' : t === 'bad' ? 'error' : 'minuscircle', why, t === 'ok' ? 'on' : t) : null);
 /** The host of a server for the line under its name: not when it is the name. */
 const hostOf = (s) => (s.hostName && s.hostName !== s.name ? s.hostName : '');
 const serverRow = (s, key, sub) => h('button', { class: 'row', type: 'button', onclick: () => go(key) }, h('span', { class: 'grow' }, h('span', { class: 'title' }, s.name), sub ? h('span', { class: 'sub' }, sub) : null), tone(reachOf(s)), arrow());
@@ -310,8 +309,6 @@ function recorderStrip(r) {
 function failoverLanes(f) {
   const may = can('management');
   const card = (s, i, g) => {
-    const [t, why] = reachOf(s);
-    const st = why ? said(t === 'ok' ? 'done' : t === 'bad' ? 'error' : 'minuscircle', why, t === 'ok' ? 'on' : t === 'bad' ? 'bad' : 'off') : null;
     const last = g ? g.servers.length - 1 : -1;
     return h('div', { class: `fo-card${s.enabled === false ? ' is-off' : ''}`, tabindex: '0', role: 'button', dataset: { server: s.id } },
       h('span', { class: 'fo-ch' }, g ? h('span', { class: 'fo-place', 'aria-label': `Place ${i + 1}` }, String(i + 1)) : icon('server', 'rs-disc'),
@@ -319,7 +316,7 @@ function failoverLanes(f) {
         g && may && g.servers.length > 1 ? h('span', { class: 'fo-ud' },
           h('button', { class: 'pill tiny icon', type: 'button', disabled: i === 0, 'aria-label': `Move ${s.name} up`, 'data-tip': 'Move up', dataset: { move: String(i - 1) }, prop: { innerHTML: ic('up1') } }),
           h('button', { class: 'pill tiny icon', type: 'button', disabled: i === last, 'aria-label': `Move ${s.name} down`, 'data-tip': 'Move down', dataset: { move: String(i + 1) }, prop: { innerHTML: ic('down1') } })) : null),
-      st);
+      tone(reachOf(s)));
   };
   const lane = (g) => h('section', { class: 'fo-lane', dataset: g ? { group: g.id } : {} },
     h(g ? 'button' : 'div', { class: 'fo-laneh', type: g ? 'button' : null }, icon(g ? 'folder' : 'minuscircle', `i${g ? ' acc' : ''}`), h('span', { class: 'title' }, g ? g.name : 'Not in a group')),

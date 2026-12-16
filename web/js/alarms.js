@@ -15,7 +15,7 @@ import { liveView } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
 import { askReason } from './reasons.js';
 import { client, onClient } from './client.js';
-import { formDialog, menuAt, isMenuKey, working } from './ui.js';
+import { formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
 const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*\)$/, '');
@@ -259,6 +259,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
         b.classList.remove('busy');
         d.toggleAttribute('fixed', false);
         paintButtons();
+        if (!dead) keepFocus(b.disabled ? mine : b);
       }
     }
     const cams = () => { const known = cameras(); return a.cameras.filter((c) => known.has(c)).map((c) => known.get(c).name); };
