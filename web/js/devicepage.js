@@ -7,7 +7,7 @@ import { enabledWord } from './ui.js';
 import { go } from './nav.js';
 import { keeps, cameraById } from './status.js';
 import { pane, sheet, walked, chosen, rowsOf, eventEntries, eventsTab, section, fact, jump, yes, plain, pageOpened, LEFT, DURING, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
-import { DEVICE_KINDS, deviceInGroups, loadGroups, whenGroupsChange } from './devadmin.js';
+import { DEVICE_KINDS, deviceInGroups, outputActions, loadGroups, whenGroupsChange } from './devadmin.js';
 
 const hasAny = (entries, tab) => entries.some((e) => e.tab === tab);
 const DEVICE_TABS = [['info', 'Info'], ['settings', 'Settings', (cfg) => hasAny(deviceEntries(cfg), 'Settings')], ['record', 'Record', (cfg) => cfg.device?.recordingEnabled !== undefined],
@@ -26,7 +26,11 @@ export function devicePage(main, { chrome, param }) {
   const at = param.indexOf(':');
   const [kind, id] = [param.slice(0, at), param.slice(at + 1)];
   const k = DEVICE_KINDS.find((one) => one.kind === kind) || DEVICE_KINDS[1];
-  const title = (name) => chrome({ title: name || k.one.replace(/^./, (c) => c.toUpperCase()), icon: k.icon });
+  const title = (cfg) => {
+    const d = cfg?.device;
+    const actions = kind === 'outputs' && d && cfg.maySwitch !== false ? outputActions(d).map((a) => h('button', { class: 'pill', type: 'button', onclick: a.run }, a.label)) : [];
+    chrome({ title: d?.name || k.one.replace(/^./, (c) => c.toUpperCase()), icon: k.icon, actions });
+  };
 
   function draw(tab, cfg, x) {
     const dev = cfg.device || {};
@@ -56,14 +60,14 @@ export function devicePage(main, { chrome, param }) {
 
   const base = `devices/${kind}/${encodeURIComponent(id)}`;
   const side = pane({ tabs: DEVICE_TABS, store: 'oxc.device.tab', base, own: 'device', parts: new Set(['settings', 'clientSettings', 'hardwareDeviceEvents']), locked: !can(kind),
-    read: async () => { const cfg = await get(base); title(cfg.device?.name); return cfg; }, draw, entries: deviceEntries, changed: () => loadGroups(kind) });
+    read: async () => { const cfg = await get(base); title(cfg); return cfg; }, draw, entries: deviceEntries, changed: () => loadGroups(kind) });
   // Renamed or switched from a menu while its page is open: read again, unless something waits to be saved.
   const off = whenGroupsChange(() => {
     const [now, had] = [deviceInGroups(kind, id), side.cfg()?.device];
     if (now && had && (now.name !== had.name || now.enabled !== had.enabled) && !side.dirty()) side.reload();
   });
   pageOpened({ main, side, covers: (hid) => sameId(side.cfg()?.hardware?.id ?? '', hid) });
-  title('');
+  title(null);
   fill(main, h('div', { class: 'srv-page' }, side.el));
   side.reload();
   return { update: () => true, dirty: side.dirty, save: side.save, stop: off };

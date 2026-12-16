@@ -984,12 +984,21 @@ export function cameraActions(c, key) {
   ];
 }
 
+/** Switching an output by hand: the word of the button, what the service is asked, what is said afterwards. */
+const SWITCHES = [['Activate', 'activate', 'Activated'], ['Deactivate', 'deactivate', 'Deactivated'], ['Trigger', 'trigger', 'Triggered']];
+/** Activate…, Deactivate… and Trigger… of an output that is on, each after a question that names it. Something in the world moves: the focus of the question is on Cancel, so a held Enter does nothing. */
+export const outputActions = (d) => (d.enabled && can('switchOutputs') ? SWITCHES.map(([word, what, did]) => ({ label: `${word}…`, icon: 'bolt', run: async () => {
+  if (await confirmDialog('', { title: `${word} “${d.name}”?`, ok: word, danger: true, run: () => post(`devices/outputs/${encodeURIComponent(d.id)}/switch`, { do: what }) })) toast(`${did} “${d.name}”`, { kind: 'ok' });
+} })) : []);
+
 /** What the menu of a microphone, speaker, metadata device, input or output offers. `d`: { id, name, enabled }; `key` is where it is opened from. */
 export function deviceActions(kind, d, key) {
   const path = `devices/${kind}/${encodeURIComponent(d.id)}`;
   const item = { ...d, devKind: kind };
+  const switches = kind === 'outputs' ? outputActions(d) : [];
   return [
     { label: 'Open', icon: 'next', run: () => go(key) },
+    ...(switches.length ? [{ sep: true }, ...switches, { sep: true }] : []),
     can(kind) && { label: 'Rename…', icon: 'edit', run: () => renameItem(path, item, kindOf(kind).one) },
     can(kind) && { label: 'Enabled', icon: d.enabled ? 'check' : '', run: () => setEnabled(path, item, !d.enabled) },
     can('management') && { label: 'Add to group…', icon: 'folder', run: () => addOneToGroup(kind, d) },

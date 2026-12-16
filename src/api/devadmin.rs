@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::{bad, change_item, change_part, done, fail, gone, name_of, not_found, note, note_refused, refused, ApiError, App, Kind, Me, Who, R, CAMERA_AS_DEVICE, INPUT, METADATA, MICROPHONE, OUTPUT, SPEAKER};
+use super::{bad, change_item, change_part, conflict, done, fail, gone, name_of, not_found, not_too_often, note, note_refused, refused, ApiError, App, Kind, Me, Who, R, CAMERA_AS_DEVICE, INPUT, METADATA, MICROPHONE, OUTPUT, SPEAKER};
 use crate::milestone::{secret_values, without_secrets, Milestone, MsError};
 use crate::store::{OpenTask, Store};
 use axum::http::StatusCode;
@@ -950,7 +950,56 @@ pub async fn device(Extension(me): Extension<Me>, Path((k, id)): Path<(String, S
         return Err(not_found("This page"));
     }
     let id = guid(&id, kind.this)?;
-    Ok(Json(me.client.device_details(kind.resource, &id, kind.parts).await.map_err(gone(kind.this))?))
+    let mut details = me.client.device_details(kind.resource, &id, kind.parts).await.map_err(gone(kind.this))?;
+    if kind.resource == OUTPUT.resource {
+        // Not known is null: the page then offers it, and the press is checked again.
+        details["maySwitch"] = json!(me.client.may_switch(&id).await.ok());
+    }
+    Ok(Json(details))
+}
+
+/// How often one user may switch outputs in a minute.
+const SWITCHES_A_MINUTE: u32 = 30;
+const NO_SWITCH: &str = "Milestone does not allow you to switch this output.";
+
+#[derive(Deserialize)]
+pub struct Switching {
+    #[serde(rename = "do")]
+    what: String,
+}
+
+/// `POST /api/devices/outputs/{id}/switch`: activates, deactivates or triggers an output now, with the
+/// user's own login. Something in the world moves: sent once, whatever comes of it, and only when
+/// Milestone says that this user may.
+pub async fn switch_output(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(asked): Json<Switching>) -> R {
+    let (task, action, did) = match asked.what.as_str() {
+        "activate" => ("Activate", "Output activated", "activated"),
+        "deactivate" => ("Deactivate", "Output deactivated", "deactivated"),
+        "trigger" => ("Trigger", "Output triggered", "triggered"),
+        _ => return Err(bad("An output is activated, deactivated or triggered.")),
+    };
+    let id = guid(&id, OUTPUT.this)?;
+    not_too_often(&me.user, "outputs switched", SWITCHES_A_MINUTE)?;
+    let output = me.client.item(OUTPUT.resource, &id).await.map_err(gone(OUTPUT.this))?;
+    let name = output["name"].as_str().unwrap_or(&id).to_string();
+    let result = async {
+        if output["enabled"] != true {
+            return Err(conflict("This output is disabled."));
+        }
+        if !me.client.may_switch(&id).await.map_err(refused)? {
+            return Err(fail(StatusCode::FORBIDDEN, NO_SWITCH));
+        }
+        match me.client.change_once(Method::POST, &format!("outputs/{id}?task={task}"), json!({})).await {
+            Ok(started) => follow(&app.store, &me.client, app.conn.client().as_deref(), &started, Duration::from_secs(30), "Switching the output", (&me.user, &name)).await.map(|_| ()),
+            // No answer, or one of something in between: it may have got through. Never sent again.
+            Err(e) if e.retry_in().is_none() && e.status.is_none_or(|status| status >= 500) => Err(unknown(format!("Milestone did not say whether the output was {did}. Look at it before you try again."), "unknown")),
+            Err(e) => Err(lost(OUTPUT.this)(e)),
+        }
+    }
+    .await;
+    note(&app, &me.user, action, &name, &result);
+    result?;
+    Ok(Json(json!({ "ok": true, "name": name })))
 }
 
 /// `PUT /api/devices/{kind}/{id}`: the properties of a device of any kind that may be changed here.

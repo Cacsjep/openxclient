@@ -103,7 +103,14 @@ The page has the tabs Milestone has something for:
 Which cameras a device belongs to is set on the [camera](../camera-settings/). Changes are kept with **Save**; the
 magnifier searches all tabs.
 
+### Switch an output
+
+The menu and the page of an enabled output have **Activate…**, **Deactivate…** and **Trigger…**. Each asks first and names
+the output: a gate, a light or a siren may hang on it. Every press is an entry in Activity, with its outcome.
+
+When Milestone gives no answer, the page says so and nothing is sent again: look at the output before you try once more.
+
 ## What your role needs
 
 To create and change device groups your role needs *Edit* under Management Server; to change a device, *Edit*
-for its kind (cameras, microphones and so on) under overall security. See [Signing in](../../start/signing-in/#everyone-else).
+for its kind (cameras, microphones and so on) under overall security; to switch an output, *Read* and *Activate* on it. See [Signing in](../../start/signing-in/#everyone-else).

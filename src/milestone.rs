@@ -19,7 +19,9 @@ const CLIENT_ID: &str = "GrantValidatorClient";
 /// The parts of a hardware that are read with their definitions, and the kinds of devices on it.
 const HARDWARE_PARTS: [&str; 3] = ["hardwareDriverSettings", "hardwarePtzSettings", "hardwareDeviceEvents"];
 /// What `may_edit` answers about, in its order.
-pub(crate) const MAY: [&str; 14] = ["cameras", "hardware", "recorders", "management", "addHardware", "rules", "alarmDefinitions", "userEvents", "trigger", "microphones", "speakers", "metadata", "inputs", "outputs"];
+pub(crate) const MAY: [&str; 15] = ["cameras", "hardware", "recorders", "management", "addHardware", "rules", "alarmDefinitions", "userEvents", "trigger", "microphones", "speakers", "metadata", "inputs", "outputs", "switchOutputs"];
+/// What Milestone's namespace of the outputs calls the right to switch one by hand.
+const SWITCH_OUTPUT: &[&str] = &["GENERIC_READ", "ACTIVATE"];
 const HARDWARE_DEVICES: [&str; 6] = ["cameras", "microphones", "speakers", "metadata", "inputEvents", "outputs"];
 const MAX_PARALLEL: usize = 6;
 /// The slots for requests to Milestone. One line for all clients: every signed-in user has a
@@ -1920,9 +1922,20 @@ impl Milestone {
         let (cameras, hardware, recorders, management, add) = tokio::join!(one("cameras", "cameras", "", EDIT), one("hardware", "hardware", "", EDIT), one("recorders", "recordingServers", "", EDIT), one("management", "", crate::catalog::MANAGEMENT_SERVER, EDIT), one("recorders for adding hardware", "recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]));
         use crate::catalog::{ALARM_DEFINITIONS_NS, RULES_NS, USER_EVENTS_NS};
         let (rules, alarm_definitions, user_events, trigger) = tokio::join!(one("rules", "", RULES_NS, EDIT), one("alarm definitions", "", ALARM_DEFINITIONS_NS, EDIT), one("user-defined events", "", USER_EVENTS_NS, EDIT), one("user-defined events to trigger", "", USER_EVENTS_NS, &["TRIGGER"]));
-        let (microphones, speakers, metadata, inputs, outputs) = tokio::join!(one("microphones", "microphones", "", EDIT), one("speakers", "speakers", "", EDIT), one("metadata", "metadata", "", EDIT), one("inputs", "inputEvents", "", EDIT), one("outputs", "outputs", "", EDIT));
-        let known = [cameras, hardware, recorders, management, add, rules, alarm_definitions, user_events, trigger, microphones, speakers, metadata, inputs, outputs];
+        let (microphones, speakers, metadata, inputs, outputs, switch) = tokio::join!(one("microphones", "microphones", "", EDIT), one("speakers", "speakers", "", EDIT), one("metadata", "metadata", "", EDIT), one("inputs", "inputEvents", "", EDIT), one("outputs", "outputs", "", EDIT), one("outputs to switch", "outputs", "", SWITCH_OUTPUT));
+        let known = [cameras, hardware, recorders, management, add, rules, alarm_definitions, user_events, trigger, microphones, speakers, metadata, inputs, outputs, switch];
         std::array::from_fn(|at| (MAY[at], known[at]))
+    }
+
+    /// Whether this login may switch this output now, as Milestone says: the same two rights as `may_edit` asks
+    /// for, but of this one output. An administrator gets an empty list and may. An error is "not known".
+    pub(crate) async fn may_switch(&self, output: &str) -> Res<bool> {
+        let unknown = || MsError::new("Milestone does not say who may switch outputs");
+        let ns = self.security_namespaces().await?.iter().find(|n| n.resource_type == "outputs").ok_or_else(unknown)?;
+        let bits = SWITCH_OUTPUT.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits)).ok_or_else(unknown)?;
+        let said = self.get(&format!("effectivePermissions/{}", ns.id)).await?;
+        let admin = said.get("data").unwrap_or(&said)["isAdministrator"] == true;
+        Ok(admin || masks_for([output], &masks_of(&said))[0] & bits == bits)
     }
 
     /// Removes a rule through the SOAP Configuration API, the one way that worked for a rule that

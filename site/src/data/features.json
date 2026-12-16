@@ -85,7 +85,7 @@
         { "name": "One setting changed on several cameras at once", "client": "mc", "status": "missing", "plan": "planned", "effort": "medium", "text": "A camera's settings are changed one camera at a time." },
         { "name": "Microphones, speakers, metadata, inputs, outputs: list, rename, enable and disable", "client": "mc", "status": "built", "text": "Listed with their state in device groups and on their hardware; named and enabled while adding hardware and later; enabled or disabled several at once from the tree; permissions per role.", "where": "devadmin.rs: /api/devices/{kind}/{id}", "docs": "guide/devices/" },
         { "name": "Microphones, speakers, metadata, inputs, outputs: settings page", "client": "mc", "status": "built", "text": "The property sheet of cameras: names, the settings of the device, recording and pre-buffer, events, client settings, as far as Milestone has them for the kind.", "where": "devicepage.js; /api/devices/{kind}/{id}", "docs": "guide/devices/#microphones-speakers-metadata-inputs-and-outputs" },
-        { "name": "Trigger an output by hand", "client": "sc", "status": "missing", "plan": "planned", "effort": "low", "text": "Outputs have the tasks Activate, Deactivate and Trigger in Config REST. A rule can switch an output.", "source": "openapi" }
+        { "name": "Switch an output by hand", "client": "sc", "status": "built", "text": "Activate, Deactivate and Trigger in the menu and on the page of an output, after a question that names it, for who has the right in Milestone; written to Activity.", "where": "devadmin.rs: switch_output", "docs": "guide/devices/#switch-an-output" }
       ]
     },
     {

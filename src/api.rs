@@ -3187,6 +3187,7 @@ pub fn routes() -> Router<App> {
         .route("/api/devices/{kind}", get(devadmin::devices))
         .route("/api/devices/{kind}/{id}", get(devadmin::device).put(devadmin::update_device))
         .route("/api/devices/{kind}/{id}/{part}", put(devadmin::update_device_part))
+        .route("/api/devices/outputs/{id}/switch", post(devadmin::switch_output))
         .route("/api/devicegroups/{kind}", get(devadmin::groups).post(devadmin::create_group))
         .route("/api/devicegroups/{kind}/{id}", put(devadmin::update_group).delete(devadmin::delete_group))
         .route("/api/devicegroups/{kind}/{id}/members", post(devadmin::add_members))
@@ -4273,14 +4274,14 @@ mod tests {
         let (_, said, renewed) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &boss)], "").await;
         assert_eq!((&said["user"], &said["admin"], &said["setup"]), (&json!("boss"), &json!(true), &json!(false)));
         assert!(renewed.is_some_and(|set| set.starts_with(&boss) && set.contains("Max-Age=2592000") && set.contains("HttpOnly")));
-        assert_eq!(said["may"], json!({ "cameras": true, "hardware": true, "recorders": true, "management": true, "addHardware": true, "rules": true, "alarmDefinitions": true, "userEvents": true, "trigger": true, "microphones": true, "speakers": true, "metadata": true, "inputs": true, "outputs": true }));
+        assert_eq!(said["may"], json!({ "cameras": true, "hardware": true, "recorders": true, "management": true, "addHardware": true, "rules": true, "alarmDefinitions": true, "userEvents": true, "trigger": true, "microphones": true, "speakers": true, "metadata": true, "inputs": true, "outputs": true, "switchOutputs": true }));
         let (_, said, renewed) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &sub)], "").await;
         assert_eq!((&said["user"], &said["admin"], renewed), (&json!("sub"), &json!(false), None));
         // What the user may edit, by its own effective permissions: a hardware with the Edit bits
         // is yes, recording servers without them is no, and what Milestone does not say (cameras:
         // no such action named; the management server: an empty list) is not known. Asked once a minute.
         // Adding hardware asks for Read and "Manage hardware" of one recording server, not for Edit.
-        assert_eq!(said["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null, "microphones": null, "speakers": null, "metadata": null, "inputs": null, "outputs": null }), "{said}");
+        assert_eq!(said["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null, "microphones": null, "speakers": null, "metadata": null, "inputs": null, "outputs": null, "switchOutputs": null }), "{said}");
         let asked = fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/");
         ask_cookie(at, "GET", "/api/session", &[("Cookie", &sub)], "").await;
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET /api/rest/v1/effectivePermissions/ns-")), (asked, 0));
@@ -5474,6 +5475,81 @@ mod tests {
         assert_eq!((sent.lock().unwrap().len(), app.store.audit_page("Device changed", 0, 10).1), (2, 2));
     }
 
+    /// Milestone with three outputs (the second disabled, the third not to be switched by this user), which
+    /// answers a switch with `answer`. Gives its address and what was sent that changes something.
+    #[allow(clippy::type_complexity)]
+    fn output_milestone(admin: bool, namespace: Value, answer: (u16, Value)) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let kept = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if line.starts_with("POST ") {
+                kept.lock().unwrap().push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
+                return (answer.0, answer.1.to_string());
+            }
+            let output = |id: &str, name: &str, on: bool| (200, json!({ "data": { "id": id, "name": name, "enabled": on } }).to_string());
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [namespace] }).to_string()),
+                "effectivePermissions/ns-out" if admin => (200, json!({ "data": { "isAdministrator": true, "objectPermissions": [] } }).to_string()),
+                "effectivePermissions/ns-out" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1.to_uppercase(), "mask": 5 }, { "id": CAM2, "mask": 5 }, { "id": OUT3, "mask": 3 }] } }).to_string()),
+                p if p == format!("outputs/{CAM1}") => output(CAM1, "Gate relay", true),
+                p if p == format!("outputs/{CAM2}") => output(CAM2, "Siren", false),
+                p if p == format!("outputs/{OUT3}") => output(OUT3, "Door", true),
+                _ => (404, String::new()),
+            }
+        });
+        (base, sent)
+    }
+    const OUT3: &str = "7a1d0c5e-2b34-4c6f-8e19-5d2f4b6a8c01";
+
+    #[tokio::test]
+    async fn an_output_is_switched_once_by_who_may_and_every_press_is_an_entry() {
+        let rights = json!({ "id": "ns-out", "resourceType": "outputs", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2 }, { "name": "ACTIVATE", "securityMask": 4 }] });
+        let no_right_named = json!({ "id": "ns-out", "resourceType": "outputs", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] });
+        let done = (200, json!({ "result": { "state": "Success" } }));
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let press = |what: &str| json!({ "do": what }).to_string();
+        let way = |id: &str| format!("/api/devices/outputs/{id}/switch");
+
+        let (milestone, sent) = output_milestone(false, rights.clone(), done.clone());
+        let (app, at) = served("output-switch", Some(&milestone), false).await;
+        let entries = || app.store.audit_page("Output ", 0, 20).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect::<Vec<_>>();
+        for (what, task, action) in [("activate", "Activate", "Output activated"), ("deactivate", "Deactivate", "Output deactivated"), ("trigger", "Trigger", "Output triggered")] {
+            assert_eq!(ask(at, "POST", &way(CAM1), &me, &press(what)).await.0, 200, "{what}");
+            assert_eq!(sent.lock().unwrap().last(), Some(&(format!("outputs/{CAM1}?task={task}"), json!({}))));
+            assert_eq!(entries()[0], (action.to_string(), "Gate relay".to_string(), true));
+        }
+        // Disabled, not allowed, gone, no such word, no output: nothing goes out.
+        for (id, what, status) in [(CAM2, "activate", 409), (OUT3, "activate", 403), ("7a1d0c5e-2b34-4c6f-8e19-5d2f4b6a8c99", "activate", 404), (CAM1, "TruncateStorage", 400), (CAM1, "", 400), ("x", "activate", 404)] {
+            let (got, said) = ask(at, "POST", &way(id), &me, &press(what)).await;
+            assert_eq!(got, status, "{id} {what}: {said}");
+        }
+        assert_eq!(sent.lock().unwrap().len(), 3);
+        assert_eq!(entries()[..2], [("Output activated".to_string(), "Door (Milestone does not allow you to switch this output)".to_string(), false), ("Output activated".to_string(), "Siren (This output is disabled)".to_string(), false)]);
+        assert_eq!(entries().len(), 5);
+
+        // An administrator has an empty list and may. Who may is not told: nothing goes out.
+        let (milestone, sent) = output_milestone(true, rights.clone(), done.clone());
+        let (_app, at) = served("output-switch-admin", Some(&milestone), true).await;
+        assert_eq!((ask(at, "POST", &way(OUT3), &me, &press("trigger")).await.0, sent.lock().unwrap().len()), (200, 1));
+        let (milestone, sent) = output_milestone(true, no_right_named, done);
+        let (_app, at) = served("output-switch-unknown", Some(&milestone), true).await;
+        assert_eq!((ask(at, "POST", &way(CAM1), &me, &press("trigger")).await.0, sent.lock().unwrap().len()), (502, 0));
+
+        // Milestone in trouble: sent once, and the answer says that it is not known.
+        let (milestone, sent) = output_milestone(true, rights, (504, json!({})));
+        let (app, at) = served("output-switch-late", Some(&milestone), true).await;
+        let (status, said) = ask(at, "POST", &way(CAM1), &me, &press("activate")).await;
+        assert!(status == 504 && said.contains("did not say whether the output was activated"), "{status} {said}");
+        let last = app.store.audit_page("Output ", 0, 20).0;
+        assert_eq!((sent.lock().unwrap().len(), last.len(), last[0].success), (1, 1, false));
+    }
+
     /// A storage ("Main", 1 day) whose archives are kept as 2026 R2 keeps them: a POST ignores the
     /// schedule, and with `deaf` a PATCH of it too. Answers its address, the archives and the writes.
     #[allow(clippy::type_complexity)]
@@ -6297,7 +6373,7 @@ mod tests {
         let (_app, at) = served("mslog-as-user", Some(&fake.base), true).await;
         let (_, signed_in, sub, _) = log_in(at, "sub", "pw", false).await;
         // (Signing in says what the user may edit, as the session does from then on.)
-        assert_eq!(signed_in["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null, "microphones": null, "speakers": null, "metadata": null, "inputs": null, "outputs": null }));
+        assert_eq!(signed_in["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null, "microphones": null, "speakers": null, "metadata": null, "inputs": null, "outputs": null, "switchOutputs": null }));
         let (status, said, _) = ask_cookie(at, "GET", "/api/milestone/logs/audit", &[("Cookie", &sub), ("X-Request-Id", "rid0mslogsub1")], "").await;
         assert!(status == 502 && said["reason"].is_string(), "{status} {said}");
         let lines: Vec<_> = lines_of("rid0mslogsub1").into_iter().filter(|l| l.1 == "mslogs").collect();
