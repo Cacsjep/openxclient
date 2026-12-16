@@ -1,16 +1,14 @@
 // The pages on the right: overview, a user, the roles, activity, log, the logs of Milestone, reports, connection.
 // A page is mount(main, ctx) and may answer { update() } to follow new data without being built again.
-import { h, fill, ic, icon, short, wall, when as whenText, dated, plural, names, byName, matches, debounce, toast, findToggle } from './util.js';
+import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, names, byName, matches, debounce, toast, findToggle } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, now, user, group, groupsOf, membershipsOf, warningsOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
-import { run, chip, menuAt, formDialog, confirmDialog, working, pager, tableComfort, filterMenu, faces } from './ui.js';
+import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
+import { run, chip, menuAt, formDialog, confirmDialog, working, pager, tableComfort, filterMenu, faces, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
 import * as dialogs from './dialogs.js';
 
 const link = (text, key, cls = 'link') => h('button', { class: cls, type: 'button', onclick: () => go(key) }, text);
-const disc = (name) => h('span', { class: 'cut start' }, h('span', { class: 'go', prop: { innerHTML: ic(name) } }));
-const arrow = () => h('span', { class: 'cut end' }, h('span', { class: 'go', prop: { innerHTML: ic('next') } }));
 const empty = (heading, text = '') => h('ak-empty', { heading, text });
 
 // ---------- overview
@@ -45,7 +43,7 @@ export function userPage(main, { chrome, param }) {
   const roleRows = membershipsOf(u.sid).map((m) => ({ id: m.roleId, name: m.roleName })).sort((a, b) => byName(a.name, b.name));
   const shift = onShift(u.sid);
 
-  fill(main, 
+  fill(main,
     h('h1', {}, u.displayName),
     h('p', { class: 'sec' }, `${u.account} · ${u.kind === 'Windows' ? 'Windows user' : 'Basic user'}`),
     isAdminUser(u.sid) ? h('ak-banner', { kind: 'info' }, 'In an administrator role: never deactivated, and cannot be added to user groups or work schedules.') : null,
@@ -287,15 +285,7 @@ export function milestoneLogPage(main, { chrome, param }) {
 
 /** A state with its icon and word, as on the cards of user groups, work schedules and reports. */
 export const said = (iconName, word, tone = '') => h('span', { class: `lc-st${tone ? ` t-${tone}` : ''}` }, icon(iconName), word);
-const round = (name) => h('span', { class: 'go lc-go', prop: { innerHTML: ic(name) } });
-/** The work schedules that name a group on any day. */
-const schedulesOf = (g) => (S.data.work?.schedules || []).filter((w) => Object.values(w.days || {}).some((d) => d.groupIds.includes(g.id))).sort((a, b) => byName(a.name, b.name));
-
-// A delete is confirmed in a dialog whose button does it: the dialog stays until the list has lost the group.
-async function deleteGroup(g) {
-  if (await confirmDialog('It is taken off the days of the work schedules it is on. The users themselves stay.', { title: `Delete user group “${g.name}”?`, ok: 'Delete group', danger: true,
-    run: async () => { await del(`groups/${g.id}`); await reloadLocal(); } })) toast(`Deleted user group “${g.name}”`, { kind: 'ok' });
-}
+const round = (name) => icon(name, 'go lc-go');
 
 /** User groups as cards: who is in it, the work schedules that name it, and whether it asks for a reason. */
 export function groupsPage(main, { chrome }) {
@@ -326,19 +316,10 @@ export function groupsPage(main, { chrome }) {
     const g = groupOf(c);
     if (!g || !S.admin) return;
     choose(c);
-    menuAt(x, y, [{ label: 'Edit group…', icon: 'edit', key: 'Enter', run: () => edit(g) }, { label: 'Delete group…', icon: 'trash', danger: true, key: 'Del', run: () => deleteGroup(g) }], g.name);
+    menuAt(x, y, [{ label: 'Edit group…', icon: 'edit', key: 'Enter', run: () => edit(g) }, { label: 'Delete group…', icon: 'trash', danger: true, key: 'Del', run: () => dialogs.deleteGroup(g) }], g.name);
   };
   box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (!c) return; choose(c); edit(groupOf(c)); });
-  box.addEventListener('contextmenu', (e) => { const c = e.target.closest('.lc-card'); if (!c) return; e.preventDefault(); menu(c, e.clientX, e.clientY); });
-  box.addEventListener('keydown', (e) => {
-    const c = e.target.closest('.lc-card');
-    if (!c) return;
-    const cards = [...box.querySelectorAll('.lc-card')];
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (step) { e.preventDefault(); const next = cards[Math.max(0, Math.min(cards.length - 1, cards.indexOf(c) + step))]; next?.focus(); if (next) choose(next); }
-    else if (e.key === 'Delete' && S.admin) { e.preventDefault(); const g = groupOf(c); if (g) deleteGroup(g); }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const r = c.getBoundingClientRect(); menu(c, r.left + 40, r.bottom); }
-  });
+  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const g = groupOf(c); if (g && S.admin) dialogs.deleteGroup(g); } });
   fill(main, box);
   paint();
   // New data: the cards follow, and what is typed into the search stays.
@@ -354,7 +335,7 @@ function pickFolder(start, standard) {
     let chosen = null;
     const where = h('p', { class: 'folder-path' });
     const list = h('div', { class: 'picklist folders' });
-    const row = (text, icon, path) => h('button', { class: 'folder', type: 'button', dataset: { path } }, h('span', { class: 'i', prop: { innerHTML: ic(icon) } }), text);
+    const row = (text, iconName, path) => h('button', { class: 'folder', type: 'button', dataset: { path } }, icon(iconName), text);
     const show = async (path) => {
       let r;
       try { r = await get(`folders?path=${encodeURIComponent(path)}`); } catch (e) {
@@ -404,6 +385,7 @@ export function reportsPage(main, { chrome }) {
   const runCameras = h('button', { class: 'pill small', type: 'button' }, 'Write now');
   let timer = null;
   let built = false;
+  let listed = ''; // the reports the list was built of
   const nameOf = (x) => (x.cameraPermissions ? `Camera permissions${x.disabledCameras === true ? ' with disabled cameras' : x.disabledCameras === false ? ' without disabled cameras' : ''}` : 'Roles and users');
   const file = (x, kind, label) => (x[kind] ? h('a', { class: 'pill small rp-file', href: `api/reports/${x.id}/${kind}`, download: true, 'data-tip': size(x[kind]), 'aria-label': `${label}, ${size(x[kind])}` }, icon('download'), label) : null);
 
@@ -438,11 +420,14 @@ export function reportsPage(main, { chrome }) {
       if (days.at(-1)?.head !== head) days.push({ head, rows: [] });
       days.at(-1).rows.push([x, at]);
     }
-    fill(list, days.length ? days.map((d) => h('section', { class: 'rp-day' }, h('div', { class: 'cap' }, d.head), h('div', { class: 'rp-rows' }, d.rows.map(([x, at]) => h('div', { class: 'rp-row', tabindex: '0', dataset: { id: x.id, name: nameOf(x) } },
+    // Every reading of a running report comes here: the rows are built again only when they changed, so none goes under a press.
+    const rows = JSON.stringify([r.reports, isoDay(today)]);
+    if (rows !== listed) fill(list, days.length ? days.map((d) => h('section', { class: 'rp-day' }, h('div', { class: 'cap' }, d.head), h('div', { class: 'rp-rows' }, d.rows.map(([x, at]) => h('div', { class: 'rp-row', tabindex: '0', dataset: { id: x.id, name: nameOf(x) } },
       icon(x.cameraPermissions ? 'camera' : 'shield'),
       h('span', { class: 'title' }, nameOf(x)),
       h('span', { class: 'sec rp-time' }, at ? whenText(at, 'minute') : x.id),
       h('span', { class: 'rp-files' }, file(x, 'pdf', 'PDF'), file(x, 'xlsx', 'Excel'), file(x, 'csv', 'CSV'))))))) : empty('No reports yet'));
+    listed = rows;
     clearTimeout(timer);
     running = r.running;
     if (r.running && main.isConnected) timer = setTimeout(follow, 700);
@@ -475,21 +460,7 @@ export function reportsPage(main, { chrome }) {
     if (await confirmDialog('The files of the report are deleted from its folder.', { title: `Delete report “${name}”?`, ok: 'Delete report', danger: true, run: async () => { await del(`reports/${row.dataset.id}`); await load(); } })) toast(`Deleted report “${name}”`, { kind: 'ok' });
   };
   const menu = (row, x, y) => menuAt(x, y, [{ label: 'Delete report…', icon: 'trash', danger: true, key: 'Del', run: () => remove(row) }], row.dataset.name);
-  list.addEventListener('contextmenu', (e) => {
-    const row = e.target.closest('.rp-row');
-    if (!row || !own) return;
-    e.preventDefault();
-    menu(row, e.clientX, e.clientY);
-  });
-  list.addEventListener('keydown', (e) => {
-    const row = e.target.closest('.rp-row');
-    if (!row || e.target !== row) return;
-    const rows = [...list.querySelectorAll('.rp-row')];
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (step) { e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(row) + step))]?.focus(); }
-    else if (e.key === 'Delete' && own) { e.preventDefault(); remove(row); }
-    else if (own && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) { e.preventDefault(); const b = row.getBoundingClientRect(); menu(row, b.left + 40, b.bottom); }
-  });
+  rowKeys(list, '.rp-row', own ? { menu, del: remove } : {});
   const control = (iconName, title, sub, end, ...rest) => h('div', { class: 'rp-ctl' }, h('div', { class: 'lc-head' }, round(iconName), h('span', { class: 'grow' }, h('span', { class: 'title' }, title), sub), end), ...rest);
   fill(main, h('div', { class: 'rp' },
     h('div', { class: 'rp-ctls' },
@@ -723,5 +694,3 @@ export function settingsPage(main, { chrome, signOut }) {
   run(loadLogging);
   return { update: () => true };
 }
-
-export { icon, put };

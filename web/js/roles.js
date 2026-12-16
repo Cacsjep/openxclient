@@ -1,14 +1,14 @@
 // The Roles page: one matrix, roles down the side, and columns by lens. Members: the user groups (a pie of how many of a group are
 // members; a group unfolds into its users). Areas: the overall security of every role, read by the service in the background
 // (`roleeditor/overall`) and filled in as it comes.
-import { h, fill, ic, plural, byName, matches, findToggle } from './util.js';
+import { h, fill, ic, icon, plural, byName, matches, morph, kept, keep, findToggle } from './util.js';
 import { get } from './api.js';
 import { S, membersOf, isAdminRole, onReset } from './state.js';
-import { chip, menuAt } from './ui.js';
+import { chip, menuAt, rowKeys } from './ui.js';
 import { go } from './nav.js';
+import { tell } from './status.js';
 import * as dialogs from './dialogs.js';
 
-const I = (name, cls = 'i') => h('span', { class: cls, prop: { innerHTML: ic(name) } });
 const low = (id) => String(id ?? '').toLowerCase();
 const up = (sid) => String(sid ?? '').toUpperCase();
 
@@ -29,7 +29,7 @@ const dash = (label) => h('span', { class: 'mx-dash', role: 'img', 'aria-label':
 
 // What stays while the page is left and opened again.
 let showAdmins = false;
-const st = { lens: localStorage.getItem('oxc.roles.lens') === 'areas' ? 'areas' : 'members', open: new Set(), closed: new Set(), colTerm: '', only: false, colGroup: '' };
+const st = { lens: kept('oxc.roles.lens') === 'areas' ? 'areas' : 'members', open: new Set(), closed: new Set(), colTerm: '', only: false, colGroup: '' };
 /** The last answer of the service about the overall security, kept while the page is away: it fills at once when it comes back. */
 let areasRead = null;
 // The next user starts with the page as it comes, the lens aside (a choice of this browser).
@@ -126,7 +126,7 @@ function matrix(L, rows) {
       h('th', { class: 'mx-name mx-corner', rowspan: 2, scope: 'col' }, 'Role'),
       L.extra ? h('th', { class: 'mx-x', rowspan: 2, scope: 'col' }, L.extra.head) : null,
       heads.map((g, i) => h('th', { class: `mx-gh${i ? '' : ' first'}${g.fold ? ' folded' : ''}`, colspan: g.n, scope: 'colgroup' },
-        h('button', { class: 'mx-fold', type: 'button', 'aria-expanded': String(!g.fold), 'aria-label': `${g.fold ? 'Unfold' : 'Fold'} ${g.group}`, 'data-tip': g.fold ? g.group : null, dataset: { fold: g.group } }, I('chevron'), h('span', {}, g.group)))),
+        h('button', { class: 'mx-fold', type: 'button', 'aria-expanded': String(!g.fold), 'aria-label': `${g.fold ? 'Unfold' : 'Fold'} ${g.group}`, 'data-tip': g.fold ? g.group : null, dataset: { fold: g.group } }, icon('chevron'), h('span', {}, g.group)))),
       h('th', { class: 'mx-fill', rowspan: 2, 'aria-hidden': 'true' })),
     h('tr', { class: 'mx-h2' }, drawn.map((c, i) => h('th', { class: `mx-rot${c.fold ? ' fold' : ''}${first(i)}`, scope: 'col', dataset: { col: String(i) }, 'data-tip': c.fold ? `${c.name}: folded` : c.name.length > 16 ? c.name : null }, h('span', {}, c.name)))));
   const body = h('tbody', {}, rows.map((r) => {
@@ -134,10 +134,10 @@ function matrix(L, rows) {
     const tip = r.name.length > 30 || (r.description || '').length > 44 ? `${r.name}${r.description ? `\n${r.description}` : ''}` : null;
     return h('tr', { tabindex: '0', dataset: { id: r.id }, 'aria-label': r.name },
       h('th', { class: 'mx-name', scope: 'row', 'data-tip': tip },
-        h('span', { class: 'mx-rn' }, I(isAdminRole(r) ? 'star' : 'shield', `i${isAdminRole(r) ? ' acc' : ''}`), h('span', { class: 'mx-t' }, h('b', {}, r.name), r.description ? h('small', {}, r.description) : null))),
+        h('span', { class: 'mx-rn' }, icon(isAdminRole(r) ? 'star' : 'shield', `i${isAdminRole(r) ? ' acc' : ''}`), h('span', { class: 'mx-t' }, h('b', {}, r.name), r.description ? h('small', {}, r.description) : null))),
       L.extra ? h('td', { class: 'mx-x', 'data-tip': L.extra.tip(r) || null }, L.extra.cell(r)) : null,
       span
-        ? h('td', { class: `mx-span first${span[0] === 'lock' ? ' cannot' : ''}`, colspan: drawn.length }, h('span', {}, I(span[0]), span[1]))
+        ? h('td', { class: `mx-span first${span[0] === 'lock' ? ' cannot' : ''}`, colspan: drawn.length }, h('span', {}, icon(span[0]), span[1]))
         : drawn.map((c, i) => h('td', { class: first(i).trim(), dataset: { col: String(i) }, 'data-tip': c.fold ? L.summaryTip(r, c.group) : L.tip(r, c) }, c.fold ? L.summary(r, c.group) : L.cell(r, c))),
       h('td', { class: 'mx-fill' }));
   }));
@@ -157,6 +157,12 @@ export function rolesPage(main, { chrome }) {
   const reading = h('span', { class: 'mx-reading', role: 'status', hidden: true });
   const trouble = h('ak-banner', { kind: 'warn', hidden: true });
 
+  let column; // the one under the pointer
+  const hover = () => {
+    for (const x of scroll.querySelectorAll('.hc')) if (x.dataset.col !== column) x.classList.remove('hc');
+    if (column !== undefined) for (const x of scroll.querySelectorAll(`[data-col="${column}"]`)) x.classList.add('hc');
+  };
+
   const paint = () => {
     const L = lenses()[st.lens];
     if (st.colGroup && !L.groups.includes(st.colGroup)) st.colGroup = '';
@@ -167,11 +173,14 @@ export function rolesPage(main, { chrome }) {
     const busy = areas && areasRead && (areasRead.reading || areasRead.done < areasRead.total) && !areasRead.error;
     reading.hidden = !busy;
     if (busy) reading.textContent = `Reading the overall security: ${areasRead.total - areasRead.done} to go`;
-    trouble.hidden = !(areas && areasRead?.error);
-    trouble.textContent = areasRead?.error || '';
+    tell(trouble, areas ? areasRead?.error : '');
     const rows = S.data.roles.filter((r) => (showAdmins || !isAdminRole(r)) && matches(`${r.name} ${r.description || ''}`, term)).sort((a, b) => (isAdminRole(b) - isAdminRole(a)) || byName(a.name, b.name));
     const left = scroll.scrollLeft; const top = scroll.scrollTop;
-    fill(scroll, areas && !areasRead ? h('ak-empty', { heading: 'Reading the overall security…' }) : matrix(L, rows));
+    const next = areas && !areasRead ? h('ak-empty', { heading: 'Reading the overall security…' }) : matrix(L, rows);
+    // The matrix follows in the rows that are there: a press, the focus and the marks under the pointer outlast a reading.
+    const had = scroll.firstElementChild;
+    if (had?.localName === 'table' && next.localName === 'table') morph(had, next); else fill(scroll, next);
+    hover();
     scroll.scrollLeft = left; scroll.scrollTop = top;
   };
 
@@ -186,7 +195,8 @@ export function rolesPage(main, { chrome }) {
     if (!document.hidden && !document.querySelector('dialog[open]')) {
       asking = true;
       let quiet = false;
-      try { areasRead = await get('roleeditor/overall'); } catch (e) {
+      try { const r = await get('roleeditor/overall'); if (!over) areasRead = r; } catch (e) {
+        if (over) return; // another page, or another user
         if (e.status === 429) { quiet = true; wait = 10000; } else areasRead = { ...(areasRead || { roles: {}, cannot: {}, areas: [], labels: {}, done: 0, total: 0 }), reading: false, error: e.message };
       } finally { asking = false; }
       if (over || st.lens !== 'areas') return;
@@ -196,17 +206,13 @@ export function rolesPage(main, { chrome }) {
   };
 
   const lens = h('ak-seg', { value: st.lens, label: 'Columns' }, [['members', 'Members'], ['areas', 'Areas']].map(([v, t]) => h('option', { value: v }, t)));
-  lens.addEventListener('change', (e) => { if (e.target !== lens) return; st.lens = lens.value === 'areas' ? 'areas' : 'members'; st.colGroup = ''; localStorage.setItem('oxc.roles.lens', st.lens); paint(); readAreas(); });
+  lens.addEventListener('change', (e) => { if (e.target !== lens) return; st.lens = lens.value === 'areas' ? 'areas' : 'members'; st.colGroup = ''; keep('oxc.roles.lens', st.lens); paint(); readAreas(); });
   const colField = h('ak-field', { type: 'search', placeholder: 'Filter columns…', class: 'mx-colfield', oninput: (e) => { st.colTerm = e.currentTarget.value.trim(); paint(); } });
   const search = h('ak-field', { type: 'search', placeholder: 'Search roles…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
 
   // The row and the column under the pointer.
-  scroll.addEventListener('pointerover', (e) => {
-    const c = e.target.closest('[data-col]')?.dataset.col;
-    scroll.querySelectorAll('.hc').forEach((x) => x.classList.remove('hc'));
-    if (c !== undefined) scroll.querySelectorAll(`[data-col="${c}"]`).forEach((x) => x.classList.add('hc'));
-  });
-  scroll.addEventListener('pointerleave', () => scroll.querySelectorAll('.hc').forEach((x) => x.classList.remove('hc')));
+  scroll.addEventListener('pointerover', (e) => { const c = e.target.closest('[data-col]')?.dataset.col; if (c !== column) { column = c; hover(); } });
+  scroll.addEventListener('pointerleave', () => { column = undefined; hover(); });
   const roleOf = (tr) => S.data.roles.find((r) => r.id === tr?.dataset.id);
   const menu = (r, x, y) => menuAt(x, y, [
     { label: 'Open', icon: 'next', key: 'Enter', run: () => go(`role:${r.id}`) },
@@ -225,16 +231,10 @@ export function rolesPage(main, { chrome }) {
     const r = roleOf(e.target.closest('tbody tr'));
     if (r) go(`role:${r.id}`);
   });
-  scroll.addEventListener('contextmenu', (e) => { const r = roleOf(e.target.closest('tbody tr')); if (!r) return; e.preventDefault(); menu(r, e.clientX, e.clientY); });
-  scroll.addEventListener('keydown', (e) => {
-    const tr = e.target.closest('tbody tr');
-    const r = roleOf(tr);
-    if (!r) return;
-    const step = { ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling' }[e.key];
-    if (step) { e.preventDefault(); tr[step]?.focus(); }
-    else if (e.key === 'Enter') { e.preventDefault(); go(`role:${r.id}`); }
-    else if (e.key === 'Delete' && S.admin && !isAdminRole(r)) { e.preventDefault(); dialogs.deleteRole(r); }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const b = tr.getBoundingClientRect(); menu(r, b.left + 40, b.bottom); }
+  rowKeys(scroll, 'tbody tr', {
+    open: (tr) => go(`role:${tr.dataset.id}`),
+    menu: (tr, x, y) => { const r = roleOf(tr); if (r) menu(r, x, y); },
+    del: (tr) => { const r = roleOf(tr); if (r && S.admin && !isAdminRole(r)) dialogs.deleteRole(r); },
   });
 
   const only = chip('Only columns with something set', st.only, (on) => { st.only = on; paint(); });

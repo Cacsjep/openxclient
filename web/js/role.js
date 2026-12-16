@@ -452,7 +452,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   fill(body, wait.el);
   (async () => {
     try {
-      lookups = lookups || await get('roleeditor/lookups');
+      if (!lookups) { const r = await get('roleeditor/lookups'); if (!main.isConnected) return; lookups = r; }
       details = await get(`roleeditor/roles/${listed.id}`);
       if (!main.isConnected) return; // left while it was read
       show(tab, true);
@@ -466,5 +466,3 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
 /** What a save that did not get through everything says: the rest stays ticked. */
 const notSaved = (done, failed, left, what) => `${[failed ? `${failed} failed` : null, left ? `${left} not sent` : null].filter(Boolean).join(', ')}${done ? `, ${done} saved` : ''} of ${plural(done + failed + left, what)}. What was not saved is still marked: press Save to send it.`;
 onReset(() => { lookups = null; });
-
-export { S };

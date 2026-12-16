@@ -1,6 +1,6 @@
 // Start: once the setup of the service account, then sign in with one's own Milestone account, then the shell with the tree and the pages.
 import '../kit/kit.js';
-import { h, fill, ic, byName, matches, plural, toast, findToggle } from './util.js';
+import { h, fill, ic, icon, byName, matches, plural, kept, keep, toast, findToggle } from './util.js';
 import { get, post, isOutdated, whenSignedOut, whenHeld, whenRefusedAsNoAdmin } from './api.js';
 import { S, watch, reloadAll, refreshStatus, resetAll, signedIn, warningsOf, sortedUsers, groupsOf, membershipsOf, role, user, isAdminRole, isOffShift, isDisabled } from './state.js';
 import { onGo, go, onView } from './nav.js';
@@ -16,14 +16,14 @@ import { rolesPage } from './roles.js';
 import { rolePage } from './role.js';
 import * as dialogs from './dialogs.js';
 import { workPage, workList } from './work.js';
-import { statusPage, recorderPage, whenRecordersChange, watchTree, stopTree } from './status.js';
+import { statusPage, recorderPage, whenRecordersChange, watchTree, stopTree, tell } from './status.js';
 import { cameraPage, hardwarePage } from './device.js';
 import { deviceKindPage, deviceGroupPage, whenGroupsChange, reloadGroups } from './devadmin.js';
 import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
 import './walls.js'; // hangs XVideo-Wall into rules.js
 import './rulewiz.js'; // hangs its pages into rules.js
-import { unsavedDialog, closeDialogs, menuAt } from './ui.js';
+import { unsavedDialog, closeDialogs, menuAt, initials, rowKeys } from './ui.js';
 import { licensePage } from './licenses.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 
@@ -65,8 +65,8 @@ function leave() {
 // ---------- sign in
 
 const REMEMBERED = 'oxc.user'; // the user name of who ticked "Remember me": never a password
-const recall = () => { try { return localStorage.getItem(REMEMBERED) || ''; } catch { return ''; } };
-const keepName = (name) => { try { if (name) localStorage.setItem(REMEMBERED, name); else localStorage.removeItem(REMEMBERED); } catch { /* no storage: nothing is prefilled */ } };
+const recall = () => kept(REMEMBERED);
+const keepName = (name) => keep(REMEMBERED, name || null);
 const WHY = {
   restarted: 'The OpenXClient service was restarted. Your password is kept in memory only, so sign in again.',
   ended: 'Your session has ended. Sign in again.',
@@ -220,20 +220,17 @@ async function signOut() {
 
 // ---------- list pages of the tree's folders
 
-const initials = (name) => { const w = String(name).replace(/^.*\\/, '').split(/[\s._-]+/).filter((x) => /^\p{L}/u.test(x)); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
-const sign = (name, cls = 'i') => h('span', { class: cls, prop: { innerHTML: ic(name) } });
-
 /** A list of users as a directory: cards under the first letter of the name, the letters at the side. */
 function userList(main, { chrome, param }) {
   const sets = {
     basic: ['Basic users', 'user', (u) => u.kind !== 'Windows'], windows: ['Windows users', 'windows', (u) => u.kind === 'Windows'],
     ungrouped: ['Not in any group', 'user', (u) => !groupsOf(u.sid).length], warnings: ['Warnings', 'warn', (u) => warningsOf(u.sid).length > 0],
   };
-  const [title, icon, test] = sets[param] || sets.basic;
+  const [title, iconName, test] = sets[param] || sets.basic;
   // The list has no row of its own for the search: its icon stands with the buttons of the page.
   const search = h('ak-field', { type: 'search', placeholder: 'Search users…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
   const find = findToggle(search, 'Search users');
-  chrome({ title, icon, actions: param === 'windows' ? (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => (S.data.groups.length ? dialogs.windowsAccounts() : toast('Create a user group first', { kind: 'bad' })) }, 'Add Windows accounts')] : [find]) : (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.basicUser({}) }, 'New basic user')] : [find]) });
+  chrome({ title, icon: iconName, actions: param === 'windows' ? (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => (S.data.groups.length ? dialogs.windowsAccounts() : toast('Create a user group first', { kind: 'bad' })) }, 'Add Windows accounts')] : [find]) : (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.basicUser({}) }, 'New basic user')] : [find]) });
   let all = sortedUsers(S.data.users.filter(test));
   let term = '';
   let shown = [];
@@ -247,7 +244,7 @@ function userList(main, { chrome, param }) {
   const mixed = param === 'ungrouped' || param === 'warnings';
   const sub = (u) => {
     const account = u.account && u.account !== u.displayName ? u.account : mixed ? (u.kind === 'Windows' ? 'Windows user' : 'Basic user') : '';
-    return account ? h('span', { class: 'sub' }, sign(u.kind === 'Windows' ? 'windows' : 'user'), h('span', { class: 'ud-acc' }, account)) : null;
+    return account ? h('span', { class: 'sub' }, icon(u.kind === 'Windows' ? 'windows' : 'user'), h('span', { class: 'ud-acc' }, account)) : null;
   };
   const card = (u) => {
     const roles = membershipsOf(u.sid).map((m) => role(m.roleId)).filter(Boolean).sort((a, b) => byName(a.name, b.name));
@@ -257,13 +254,14 @@ function userList(main, { chrome, param }) {
     return h('button', { class: `ud-card${st ? ' dim' : ''}${picked.has(u.sid) ? ' sel' : ''}`, type: 'button', dataset: { sid: u.sid }, 'aria-selected': picked.has(u.sid) ? 'true' : null },
       h('span', { class: 'ud-head' }, h('span', { class: `ud-av${admin ? ' acc' : ''}`, 'aria-hidden': 'true' }, initials(u.displayName)),
         h('span', { class: 'grow' }, h('span', { class: 'title' }, u.displayName), sub(u)),
-        st ? h('span', { class: `ud-st t-${st[2]}` }, sign(st[0]), st[1]) : null),
-      warn ? h('span', { class: 'ud-st ud-warn t-warn' }, sign('warn'), warn.text) : null, // the warning itself, not only that there is one
-      roles.length || groupsOf(u.sid).length ? h('span', { class: 'ud-chips' }, roles.map((r) => h('span', { class: `ud-chip${isAdminRole(r) ? ' acc' : ''}` }, sign('shield'), r.name)), groupsOf(u.sid).map((g) => h('span', { class: 'ud-chip' }, sign('group'), g.name))) : null);
+        st ? h('span', { class: `ud-st t-${st[2]}` }, icon(st[0]), st[1]) : null),
+      warn ? h('span', { class: 'ud-st ud-warn t-warn' }, icon('warn'), warn.text) : null, // the warning itself, not only that there is one
+      roles.length || groupsOf(u.sid).length ? h('span', { class: 'ud-chips' }, roles.map((r) => h('span', { class: `ud-chip${isAdminRole(r) ? ' acc' : ''}` }, icon('shield'), r.name)), groupsOf(u.sid).map((g) => h('span', { class: 'ud-chip' }, icon('group'), g.name))) : null);
   };
   const paint = () => {
-    shown = all.filter((u) => matches(`${u.displayName} ${u.account}`, term)).slice(0, 300);
-    const more = all.filter((u) => matches(`${u.displayName} ${u.account}`, term)).length - shown.length;
+    const hits = all.filter((u) => matches(`${u.displayName} ${u.account}`, term));
+    shown = hits.slice(0, 300);
+    const more = hits.length - shown.length;
     const letters = [...new Set(shown.map(letterOf))];
     fill(index, ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...(letters.includes('#') ? ['#'] : [])].map((l) => h('button', { type: 'button', disabled: !letters.includes(l), 'aria-label': `Users under ${l}`, onclick: () => box.querySelector(`[data-l="${l}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, l)));
     fill(box, ...(shown.length ? letters.map((l) => h('section', { class: 'ud-sec', dataset: { l } }, h('div', { class: 'cap ud-letter' }, l), h('div', { class: 'ud-cards' }, shown.filter((u) => letterOf(u) === l).map(card)))) : [h('ak-empty', { heading: 'Nobody here' })]),
@@ -296,17 +294,9 @@ function userList(main, { chrome, param }) {
     picked.clear(); picked.add(c.dataset.sid); anchor = c.dataset.sid; mark();
     go(`users:${param}/user:${c.dataset.sid}`);
   });
-  box.addEventListener('contextmenu', (e) => { const c = e.target.closest('.ud-card'); if (!c) return; e.preventDefault(); menu(c.dataset.sid, e.clientX, e.clientY); });
-  box.addEventListener('keydown', (e) => {
-    const c = e.target.closest('.ud-card');
-    if (!c) return;
-    const cards = [...box.querySelectorAll('.ud-card')];
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (step) { e.preventDefault(); cards[Math.max(0, Math.min(cards.length - 1, cards.indexOf(c) + step))]?.focus(); }
-    else if (e.key === 'Escape' && picked.size) { e.preventDefault(); picked.clear(); mark(); }
-    else if (e.key === 'Delete' && param === 'basic') { const list = chosen(c.dataset.sid); if (deletable(list)) { e.preventDefault(); tree.deleteUsers(list); } }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const r = c.getBoundingClientRect(); menu(c.dataset.sid, r.left + 40, r.bottom); }
-  });
+  rowKeys(box, '.ud-card', { across: true, menu: (c, x, y) => menu(c.dataset.sid, x, y),
+    del: param === 'basic' ? (c) => { const list = chosen(c.dataset.sid); if (deletable(list)) tree.deleteUsers(list); } : null });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && picked.size) { e.preventDefault(); picked.clear(); mark(); } });
   fill(main, h('div', { class: 'ud-wrap' }, box, index));
   paint();
   // New data: the list follows, and what is typed into the search stays.
@@ -364,11 +354,11 @@ async function shell({ fresh = false } = {}) {
   const resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the side', tabindex: '0' });
   let side = null;
   let least = 0;
-  const setWidth = (px, keep = true) => {
+  const setWidth = (px, remember = true) => {
     least = least || side.getBoundingClientRect().width;
     const width = Math.round(Math.min(Math.max(px, least), window.innerWidth * 0.6));
     side.style.width = width > least ? `${width}px` : '';
-    if (keep) try { localStorage.setItem('oxc.side', String(width)); } catch { /* not kept */ }
+    if (remember) keep('oxc.side', width);
   };
   resizer.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -435,7 +425,7 @@ async function shell({ fresh = false } = {}) {
         }
       }
       if (viewing || !S.user) return;
-      try { localStorage.setItem(MODE, mode); } catch { /* not kept */ }
+      keep(MODE, mode);
       rest();
       config.hidden = true;
       viewing = mountViewing({ tools: corner('viewing'), target, configure: S.admin ? () => setMode('config') : null });
@@ -443,7 +433,7 @@ async function shell({ fresh = false } = {}) {
       wallViewing(viewing.wall);
       if (!location.hash.startsWith('#viewing')) history.replaceState(null, '', '#viewing');
     } else {
-      try { localStorage.setItem(MODE, mode); } catch { /* not kept */ }
+      keep(MODE, mode);
       const was = viewing;
       viewing?.destroy();
       viewing = null;
@@ -471,7 +461,7 @@ async function shell({ fresh = false } = {}) {
   smartBar({ mode: () => (viewing ? 'viewing' : 'config'), setMode, settings: () => openSettings({ install: installPrompt ? installApp : null }), signOut });
   window.onhashchange = () => { if (!S.user) return; if (location.hash.startsWith('#viewing')) setMode('viewing', location.hash.slice(9)); else if (viewing) setMode('config'); };
 
-  try { const kept = Number(localStorage.getItem('oxc.side')); if (kept) setWidth(kept, false); } catch { /* nothing kept */ }
+  if (Number(kept('oxc.side'))) setWidth(Number(kept('oxc.side')), false);
 
   const chrome = ({ title: text, icon = 'home', actions: list = [] }) => {
     title.textContent = text;
@@ -546,8 +536,7 @@ async function shell({ fresh = false } = {}) {
   shell.paintStatus = paintStatus;
   let dataSign = '';
   shell.onData = () => {
-    banner.hidden = !S.error;
-    banner.textContent = S.error;
+    tell(banner, S.error);
     if (viewing) return; // the Configuration is at rest: it reads again when it comes back
     tree.paint();
     // A page is built again only when something it shows changed: the clock of the service alone is no change.
@@ -566,8 +555,7 @@ async function shell({ fresh = false } = {}) {
   await Promise.all([refreshStatus(), reloadAll()]);
   if (!S.user) return; // signed out while it was read
   // Where this browser was, or what the link asks for.
-  let was = '';
-  try { was = localStorage.getItem(MODE) || ''; } catch { /* nothing kept */ }
+  const was = kept(MODE);
   // Straight into the Viewing mode: the page of the Configuration is only noted, and built when that mode is left.
   if (!page && (location.hash.startsWith('#viewing') || was === 'viewing')) page = { key: keptPage() || 'overview', options: {}, view: null };
   if (!page) open(keptPage() || 'overview');
@@ -621,8 +609,10 @@ async function rights() {
       signedIn(session);
       toast(S.admin ? 'You are in the Administrators role of Milestone now.' : 'You are no longer in the Administrators role of Milestone.', { kind: 'warn' });
       await shell();
-    } else if (mayChanged) { S.may = session.may || {}; shell.onData?.(); }
-    else rightsNote.remove();
+      return;
+    }
+    rightsNote.remove(); // taken back before the hands were free
+    if (mayChanged) { S.may = session.may || {}; shell.onData?.(); }
   } catch { /* asked again with the next round */ } finally { asking = false; }
 }
 whenRefusedAsNoAdmin(() => { if (S.admin) rights(); });

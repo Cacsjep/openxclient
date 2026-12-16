@@ -2,7 +2,7 @@
 // new work schedule, the shift of a day.
 import { h, plural, toast, when } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S, groupsOf, membersOf, isAdminRole, isAdminUser, isDisabled, isControlled, withoutAdmins, reloadAll, reloadLocal, sameId } from './state.js';
+import { S, groupsOf, membersOf, isAdminRole, isAdminUser, isDisabled, isControlled, withoutAdmins, reloadAll, reloadLocal } from './state.js';
 import { formDialog, confirmDialog, field, chip, adminsLocked, delta } from './ui.js';
 import { userPicker } from './picker.js';
 import { go } from './nav.js';
@@ -187,7 +187,13 @@ export async function newRole() {
   });
 }
 
-// ---------- deleting a role
+// ---------- deleting a user group or a role
+
+/** Deletes a user group after a question; the dialog stays until no list has the group any more. */
+export async function deleteGroup(g) {
+  if (await confirmDialog('It is taken off the days of the work schedules it is on. The users themselves stay.', { title: `Delete user group “${g.name}”?`, ok: 'Delete group', danger: true,
+    run: async () => { await del(`groups/${g.id}`); await reloadLocal(); } })) toast(`Deleted user group “${g.name}”`, { kind: 'ok' });
+}
 
 /**
  * Asks, deletes and says so. Milestone makes a view group of the same name with every role and leaves it
@@ -294,5 +300,3 @@ export function shiftDay({ ws, date, day }) {
     },
   }).then(() => result);
 }
-
-export { sameId };
