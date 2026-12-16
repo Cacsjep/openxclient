@@ -38,8 +38,7 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
 1. `main` is green (workflow **ci**) and has everything the release should have.
 2. In one commit:
    - `Cargo.toml`: the new `version`; run `cargo check` so `Cargo.lock` follows;
-   - `CHANGELOG.md`: the section of the version with today's date, without the paragraph under `## [Unreleased]`
-     that says nothing is released yet (the section becomes the text of the GitHub release);
+   - `CHANGELOG.md`: the section of the version with today's date (the section becomes the text of the GitHub release);
    - `site/src/data/features.json`: `basedOn` and `updated`, and every item that changed;
    - `site/src/assets/screens/*.png`: taken again from a running instance of this build, made anonymous as section 9 of `AGENTS.md` says, and `site/src/data/screens.json` with them.
 3. Commit (`chore: release X.Y.Z`), push to `main`, wait for **ci**.
@@ -151,10 +150,10 @@ gives `installer\out\OpenXClient-<version>-win-x64.msi`. Public releases come fr
 `installer\build.ps1 -Version 0.1.1` builds the same program as an installer of another version, for trying an
 upgrade over an installed one.
 
-### Install test, by hand, before the first release and after a change of the installer
+### Install test, by hand, after a change of the installer
 
-On a test computer, in an elevated PowerShell (the installer of 0.1.0 was built and its tables were read, but
-it has not been installed by its authors yet: do this once before the first tag):
+On a test computer, in an elevated PowerShell (0.1.0 was installed by the release workflow on a
+clean Windows runner only, not yet beside a real Milestone system):
 
 - `msiexec /i OpenXClient-<version>-win-x64.msi PORT=5391 /l*v install.log`; the service `OpenXClient` runs as
   `NT SERVICE\OpenXClient` (`sc.exe qc OpenXClient`) and listens on the port.

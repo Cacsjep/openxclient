@@ -400,8 +400,8 @@ default as the installed service**: on a computer with the service installed alw
 and neither can unseal the other's stored password. At the start the service writes a WARN line when
 anybody else may read the folder (`win::readable_by_others`).
 
-**Installer** (WiX 5.0.2; built and its tables read, **not installed yet**: the list for that is in
-`RELEASING.md`):
+**Installer** (WiX 5.0.2; installed, upgraded, repaired and removed by `release.yml` on a clean Windows runner, **not yet
+used with a real Milestone system**: the list for that is in `RELEASING.md`):
 
 - Data folder: every user may make a folder under `%ProgramData%`, with links in it, or a link in its
   place, and what runs as SYSTEM would follow it. So the MSI has no `CreateFolder`, no `icacls` and no
@@ -2691,7 +2691,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   system), a change of the settings of a Sunclock time profile (6.17: never sent), hot standby (6.10), the Clear
   tasks on groups other than camera groups (6.5), rule actions other than a log entry and a bookmark and plug-in
   stop actions (6.17: looked ahead, never written).
-- Installer and Windows service (all as read from the built MSI, none installed): the log and server
+- Installer and Windows service (installed on the clean runner of `release.yml` only, without a Milestone system): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
   the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
@@ -2742,8 +2742,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - A stored connection cannot be read by another Windows account (a change of the service's account, a
   copied database): the first setup is asked again. An older build cannot read a newer database's
   connection.
-- The installer has not been installed by its authors yet (no elevated session at hand); see
-  `RELEASING.md`, "Install test", and the dry run of `release.yml`.
+- The installed service has not been used with a real Milestone system yet: the installer was tried by `release.yml`
+  on a clean Windows runner only (`RELEASING.md`, "Install test").
 - "Edit" on a single device cannot be granted (6.5). Clear tasks were measured on camera groups only.
 - Video Push of the mobile server: the switch and the number of channels only (6.10).
 - Work schedules do not treat daylight-saving changes specially.
