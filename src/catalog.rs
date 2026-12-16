@@ -89,7 +89,7 @@ const LABELS: &[(&str, &str)] = &[
     ("CREATE_EVIDENCE_LOCK", "Create evidence locks"), ("READ_EVIDENCE_LOCK", "View evidence locks"), ("DELETE_EVIDENCE_LOCK", "Delete evidence locks"),
     ("CREATE_RESTRICTIONS", "Create restrictions"), ("READ_RESTRICTIONS", "View restrictions"), ("DELETE_RESTRICTIONS", "Delete restrictions"),
     ("START_MANUAL_RECORDING", "Start manual recording"), ("STOP_MANUAL_RECORDING", "Stop manual recording"),
-    ("AUX_COMMANDS", "AUX commands"), ("ptz_CONTROL", "PTZ control"), ("PTZ_CONTROL", "PTZ control"), ("ACTIVATE_PTZ_PRESET", "PTZ presets"),
+    ("AUX_COMMANDS", "AUX commands"), ("HARDWARECOMMAND", "Hardware commands"), ("ptz_CONTROL", "PTZ control"), ("PTZ_CONTROL", "PTZ control"), ("ACTIVATE_PTZ_PRESET", "PTZ presets"),
     ("MANAGE_PTZ_PRESET", "Manage PTZ presets"), ("MANAGE_LOCK_PTZ_PRESET", "Lock PTZ presets"),
     ("RESERVE_PTZ_SESSION", "Reserve PTZ session"), ("RELEASE_PTZ_SESSION", "Release PTZ session"),
     ("DELETE_RECORDINGS", "Delete recordings"), ("LIFT_PRIVACY_MASKING", "Lift privacy masking"), ("DEVICEPTZPRIORITY", "PTZ priority"),

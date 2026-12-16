@@ -100,7 +100,7 @@ fn link_ok(def: &Value, v: &Value, what: &str) -> Result<(), String> {
 
 /// Words of choices that Milestone names by an identifier ("EventTriggered" for when an alarm
 /// definition is active, measured on 2026 R2). Kept in step with `CHOICE_WORDS` in `web\js\fields.js`.
-const CHOICE_WORDS: &[(&str, &str)] = &[("TimeProfile", "Time profile"), ("EventTriggered", "Event triggered"), ("MonthlyRelative", "Monthly on a weekday"), ("WeekDay", "Weekday"), ("WeekendDay", "Weekend day")];
+const CHOICE_WORDS: &[(&str, &str)] = &[("TimeProfile", "Time profile"), ("EventTriggered", "Event triggered"), ("MonthlyRelative", "Monthly on a weekday"), ("WeekDay", "Weekday"), ("WeekendDay", "Weekend day"), ("Sunclock", "Day length")];
 
 /// The words of a choice: Milestone's own name of it when that is words, else ours; a name in
 /// CamelCase that no table knows is taken apart ("EarlyFireDetection" is "Early fire detection").
@@ -125,7 +125,7 @@ pub(crate) fn choice_words(text: &str) -> String {
         now.push(*c);
     }
     words.push(now);
-    words.iter().enumerate().map(|(i, w)| if i > 0 && !w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) { w.to_lowercase() } else { w.clone() }).collect::<Vec<_>>().join(" ")
+    words.iter().enumerate().map(|(i, w)| if w.eq_ignore_ascii_case("ptz") { "PTZ".into() } else if i > 0 && !w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) { w.to_lowercase() } else { w.clone() }).collect::<Vec<_>>().join(" ")
 }
 
 /// A value as it is written into Activity: a choice by its words, anything else as it is.
@@ -484,6 +484,8 @@ mod tests {
         assert_eq!(choice_words("TimeProfile"), "Time profile");
         assert_eq!(choice_words("EarlyFireDetection"), "Early fire detection");
         assert_eq!(choice_words("HTTPRequestSent"), "HTTP request sent");
+        assert_eq!(choice_words("PtzMoveToDefault"), "PTZ move to default");
+        assert_eq!(choice_words("Sunclock"), "Day length");
         for words in ["Always", "Smart Map", "Regular expression", "Devices - Predefined events", "H.264", "ICX"] {
             assert_eq!(choice_words(words), words);
         }
