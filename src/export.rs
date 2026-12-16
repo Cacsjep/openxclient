@@ -1509,9 +1509,13 @@ impl Exports {
         let what = format!("{}: {}", job.names(), job.format.said());
         match outcome {
             Ok(_) => {
-                let (bytes, pictures, files, missed) = {
+                let (bytes, pictures, files, missed, sha) = {
                     let status = job.status.lock().unwrap();
-                    (status.bytes, status.pictures, status.files.len(), status.missed.clone())
+                    // The export goes with its download, the entry stays: a video file is found by its checksum later.
+                    // Without the names of the files: the server report anonymises a camera's name, not the form `clean` gives it.
+                    // Not for still images, of which there are up to 10,000.
+                    let sha = if matches!(job.format, Format::Stills { .. }) { String::new() } else { format!("; SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", ")) };
+                    (status.bytes, status.pictures, status.files.len(), status.missed.clone(), sha)
                 };
                 // The cameras that were exported, and those that were not, with why.
                 let exported = job.cameras.iter().enumerate().filter(|(i, _)| !missed.iter().any(|(m, _)| m == i)).map(|(_, (_, n))| n.as_str()).collect::<Vec<_>>().join(", ");
@@ -1520,7 +1524,7 @@ impl Exports {
                 let _ = tokio::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).await;
                 let seconds = began.elapsed().as_secs_f64().max(0.001);
                 crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={files} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), seconds);
-                store.audit(&job.owner, "Export created", &format!("{exported}: {}, recordings from {}, {}{not}{}", job.format.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
+                store.audit(&job.owner, "Export created", &format!("{exported}: {}, recordings from {}, {}{not}{sha}{}", job.format.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
             }
             Err(why) => {
                 crate::warn!("export not written id={} {} {} format={} {} {}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), crate::log::kv("said", &why));
@@ -2312,7 +2316,9 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let created = &b.store.audit_page("Export created", 0, 10).0[0];
-        assert!(created.user == "Ann" && created.detail.starts_with("Front: door?: Matroska, recordings from ") && created.detail.ends_with(&size_text(status.bytes)), "{}", created.detail);
+        assert!(created.user == "Ann" && created.detail.starts_with("Front: door?: Matroska, recordings from ") && created.detail.ends_with(&format!(", {}; SHA-256: {}", size_text(status.bytes), sha(&bytes))), "{}", created.detail);
+        // Who holds the file finds its export by the sum, in either case of the letters (PowerShell writes capitals).
+        assert_eq!(b.store.audit_page(&sha(&bytes).to_uppercase(), 0, 10).1, 1);
 
         // It is the user's own: nobody else lists, downloads or removes it.
         assert!(exports.list("bob").is_empty() && exports.file("bob", &job.id.to_string()).is_none() && exports.remove("bob", &job.id.to_string()).await.is_none());
@@ -2835,7 +2841,7 @@ pub(crate) mod tests {
         until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 0).await;
         let created = &b.store.audit_page("Export created", 0, 10).0[0];
         // The camera that could not be read is not among the exported ones: it is named with why.
-        assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with("on this port); reason: \"Incident 42\""), "{}", created.detail);
+        assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with(&format!("on this port); SHA-256: {}, {}; reason: \"Incident 42\"", sha(&inside[1].1), sha(&inside[2].1))), "{}", created.detail);
 
         // Of two cameras one is left: the ZIP is named by its camera and says which one is missing; after a restart too.
         let alone = exports.start("ann", Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
@@ -2890,7 +2896,7 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let created = &b.store.audit_page("Export created", 0, 10).0[0];
-        assert!(created.detail.starts_with("Front door: Matroska, recordings from ") && created.detail.contains("; not exported: Back door (") && created.detail.ends_with("stopped answering in the middle of the export)"), "{}", created.detail);
+        assert!(created.detail.starts_with("Front door: Matroska, recordings from ") && created.detail.contains("; not exported: Back door (") && created.detail.ends_with(&format!("stopped answering in the middle of the export); SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", "))), "{}", created.detail);
         assert!(!created.detail.contains("Back door, ") && !created.detail.contains("Front door, Back door"), "{}", created.detail);
         let inside = unzip(&download(&exports, "ann", &job).await);
         assert!(inside.iter().all(|(name, _)| !name.is_empty() && !name.ends_with('/')));
@@ -2942,6 +2948,10 @@ pub(crate) mod tests {
         assert_eq!(inside.len(), 9);
         assert!(inside[1..].iter().all(|(_, data)| data.starts_with(&[0xFF, 0xD8])));
         assert!(String::from_utf8(inside[0].1.clone()).unwrap().contains("Format: still images (JPEG), one every 1 s, converted by the recording server"));
+        // There may be thousands of them: their checksums are in `export.txt` only.
+        until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 0).await;
+        let created = &b.store.audit_page("Export created", 0, 10).0[0];
+        assert!(created.detail.ends_with(&size_text(status.bytes)), "{}", created.detail);
 
         // So many still images in an export, and no more.
         let few = Exports::with(b.live.clone(), folder.join("few"), Limits { stills: 3, ..Limits::default() });

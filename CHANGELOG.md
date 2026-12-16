@@ -14,6 +14,7 @@ short line in plain words (what the user gets, not how).
 ### Changed
 
 - An export of one video file comes as a ZIP with `export.txt` too, so whoever receives it can see who exported it and check its SHA-256.
+- The entry "Export created" in Activity has the SHA-256 of every video file, so a file can be matched to its export after that was downloaded and deleted.
 
 ## [0.1.0] - 2026-12-16
 
