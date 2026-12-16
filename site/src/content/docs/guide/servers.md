@@ -32,8 +32,10 @@ behind the search icon, **Search cameras…**. Your choice of tiles and view is 
 ### Storage
 
 - **Stop the recording server if a recording storage is unavailable.**
-- **Recording storages**: each with its path, how full it is, how long it keeps recordings and how many devices
-  record to it. Under it stand its **archives**, in their order, each with its schedule.
+- **Recording storages**: each as what happens to a recording, from top to bottom: **Record** (the storage, with
+  its path, how full it is and how many devices record to it), **Archive** (each of its archives, in their order)
+  and **Deleted**. The arrow between two steps says after how long, and when the archive is filled.
+- A press on the name of a storage or an archive opens its settings.
 - **Add storage…** asks for a name, the **path on the recording server**, the **largest size** and the
   **retention time**.
 - The menu of a storage (**⋯**): **Edit…**, **Add archive…**, **Make default…**, **Remove…**.

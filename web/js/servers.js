@@ -59,7 +59,6 @@ const hint = (text) => h('p', { class: 'hint' }, text);
 const gb = (mb) => Math.round((mb / 1024) * 100) / 100;
 /** Minutes as a number and its unit: 4320 is 3 days, 90 is 90 minutes. */
 const span = (m) => (m % 1440 === 0 ? [m / 1440, 1440] : m % 60 === 0 ? [m / 60, 60] : [m, 1]);
-const table = (cls, head, rows) => h('div', { class: 'matrix-wrap srv-table' }, h('table', { class: `matrix ${cls}` }, h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
 
 // ---------- one recording server: its settings beside its cameras
 
@@ -214,10 +213,11 @@ async function deleteArchive(a, reload) {
 
 function storageTab(cfg, x, id) {
   const list = cfg.storages;
+  const edit = async (s) => { if (await storageDialog(id, s, x.reload)) toast(`Saved storage “${s.name}”`, { kind: 'ok' }); };
   const menu = (s, button) => {
     const r = button.getBoundingClientRect();
     menuAt(r.left, r.bottom + 4, [
-      { label: 'Edit…', icon: 'edit', run: async () => { if (await storageDialog(id, s, x.reload)) toast(`Saved storage “${s.name}”`, { kind: 'ok' }); } },
+      { label: 'Edit…', icon: 'edit', run: () => edit(s) },
       s.archives && { label: 'Add archive…', icon: 'plus', run: () => archiveDialog(s, null, x.reload) },
       !s.isDefault && { label: 'Make default…', icon: 'check', run: async () => {
         if (await confirmDialog('Devices that are added from now on record to it. The devices that record to another storage stay where they are.', { title: `Make “${s.name}” the default storage?`, ok: 'Make default',
@@ -242,26 +242,37 @@ function storageTab(cfg, x, id) {
       a === s.archives.at(-1) && { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteArchive(a, x.reload) },
     ], a.name);
   };
-  const more = (s, open) => h('td', { class: 'mid' }, can('recorders') ? h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${s.name}`, onclick: (e) => open(e.currentTarget) }, '⋯') : null);
-  const usedCell = (s) => {
-    const info = s.info;
-    const part = info && info.usedSpace >= 0 && s.maxSize ? Math.min(100, (info.usedSpace / s.maxSize) * 100) : null;
-    return h('td', {}, info && info.isAvailable === false ? h('span', { class: 'bad' }, 'Not available') : part === null ? '–' : [fullBar(part, part >= 95 ? 'bad' : part >= 90 ? 'warn' : '', bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
-      part >= 90 ? said('warn', part >= 95 ? 'Full' : 'Nearly full', part >= 95 ? 'bad' : 'warn') : null,
-      h('span', { class: 'sub' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`)]);
+  // What happens to a recording, in its order: recorded, moved from archive to archive, deleted.
+  const block = (s, head, edit, open) => h('div', { class: 'sto-block' },
+    h('div', { class: 'sto-top' }, h('span', { class: 'rc-head' }, head), can('recorders') ? h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${s.name}`, onclick: (e) => open(e.currentTarget) }, '⋯') : null),
+    can('recorders') ? h('button', { class: 'srv-link sto-name', type: 'button', onclick: edit }, s.name) : h('span', { class: 'sto-name' }, s.name),
+    h('span', { class: 'sec' }, s.diskPath), usedOf(s), s.frames === null || s.frames === undefined ? null : h('span', { class: 'sec' }, `${s.frames} pictures a second`));
+  const way = (keep, ...more) => h('div', { class: 'sto-way' }, icon('arrow'), h('span', {}, h('span', {}, `After ${keeps(keep)}`), more));
+  const flow = (s) => {
+    const archives = s.archives || [];
+    const last = archives.at(-1) || s;
+    return h('div', { class: 'sto-card' },
+      h('div', { class: 'sto-flow' },
+        block(s, [h('span', {}, 'Record'), s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null,
+          s.devices === null ? null : h('span', { 'data-tip': 'Devices of this recording server that record to it' }, plural(s.devices, 'device'))], () => edit(s), (button) => menu(s, button)),
+        archives.flatMap((a, i) => [way((archives[i - 1] || s).retainMinutes, h('span', { class: 'sec' }, runs(a.schedule))),
+          block(a, 'Archive', () => archiveDialog(s, a, x.reload), (button) => archiveMenu(s, a, button))]),
+        way(last.retainMinutes), h('div', { class: 'sto-block sto-end' }, icon('trash'), h('span', {}, 'Deleted'))));
   };
-  const row = (s) => [h('tr', {},
-    h('th', {}, h('span', { class: 'srv-name' }, s.name, s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null), h('span', { class: 'sub', 'data-tip': s.diskPath }, s.diskPath)),
-    usedCell(s), h('td', {}, keeps(s.retainMinutes)),
-    h('td', { class: 'mid', 'data-tip': s.devices === null ? null : `${plural(s.devices, 'device')} of this recording server record to it` }, s.devices === null ? '–' : String(s.devices)),
-    more(s, (button) => menu(s, button))),
-  ...(s.archives || []).map((a) => h('tr', { class: 'srv-archive' },
-    h('th', {}, h('span', { class: 'srv-name' }, a.name, h('span', { class: 'badge' }, 'Archive')), h('span', { class: 'sub', 'data-tip': a.diskPath }, a.diskPath)),
-    usedCell(a), h('td', { colspan: 2 }, keeps(a.retainMinutes), h('span', { class: 'sub' }, runs(a.schedule)), a.frames === null ? null : h('span', { class: 'sub' }, `${a.frames} pictures a second`)),
-    more(a, (button) => archiveMenu(s, a, button))))];
   return [section('Storage', rowsOf(recorderEntries(cfg), 'Storage', 'Storage', x)),
     h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Recording storages'), can('recorders') ? h('button', { class: 'pill tiny', type: 'button', onclick: async () => { if (await storageDialog(id, null, x.reload)) toast('Added the storage', { kind: 'ok' }); } }, 'Add storage…') : null),
-    list === null ? h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the storages to your login.' }) : list.length ? table('srv-sto', ['Storage', 'Used', 'Keeps', 'Devices', ''], [...list].sort(byNameOf).flatMap(row)) : h('ak-empty', { heading: 'No storages' })];
+    list === null ? h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the storages to your login.' }) : list.length ? h('div', { class: 'sto-list' }, [...list].sort(byNameOf).map(flow)) : h('ak-empty', { heading: 'No storages' })];
+}
+
+/** How full a storage or an archive is: a bar and the figures, with a sign when nearly full. */
+function usedOf(s) {
+  const info = s.info;
+  const part = info && info.usedSpace >= 0 && s.maxSize ? Math.min(100, (info.usedSpace / s.maxSize) * 100) : null;
+  if (info?.isAvailable === false) return said('error', 'Not available', 'bad');
+  if (part === null) return !s.maxSize ? null : h('span', { class: 'sec' }, `Up to ${bytes(s.maxSize * 1048576)}`);
+  const tone = part >= 95 ? 'bad' : part >= 90 ? 'warn' : '';
+  return [fullBar(part, tone, bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
+    h('span', { class: 'sto-fig' }, tone ? said('warn', part >= 95 ? 'Full' : 'Nearly full', tone) : null, h('span', { class: 'sec' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`))];
 }
 
 /** What every device does while a failover server has taken over: a table to tick in, and one choice for the ticked ones. */
