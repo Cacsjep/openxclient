@@ -14,7 +14,7 @@ import { get, post } from './api.js';
 import { liveView } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
 import { askReason } from './reasons.js';
-import { client, onClient } from './client.js';
+import { client, onClient, keep, kept } from './client.js';
 import { formDialog, menuAt, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
@@ -25,8 +25,6 @@ const FILTERS = [['open', 'Open'], ['new', 'New'], ['inprogress', 'In progress']
 const LEVEL = { new: 1, inprogress: 4, onhold: 9, closed: 11 };
 const PRIORITY = { 1: 'high', 2: 'medium', 3: 'low' };
 const STATE_ICON = { 1: 'bell', 4: 'tick', 9: 'pause', 11: 'done' }; // New, In progress, On hold, Closed
-const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* not kept */ } };
-const kept = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const thisYear = new Date().getFullYear();
 const rowTime = (t) => when(t, new Date(t).getFullYear() === thisYear ? 'stamp' : 'near');
 const ACTS = { acknowledge: 'Acknowledge', hold: 'Put on hold', close: 'Close…', assign: 'Assign to me' };
@@ -47,6 +45,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   let anchor = null;
   let inSight = false;
   let timer = null;
+  let readingClosed = false;
+  let asked = 0; // alarms asked for to be opened: the last one is shown, whatever answers first
+  const told = new Set(); // the toasts of new alarms that may still stand: they go with the Viewing mode
 
   // ---------- the panel
 
@@ -106,11 +107,13 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   async function readClosed() {
     closed = null;
+    readingClosed = true;
     paint();
     try {
       const r = await get('alarms?state=closed');
       if (filter === 'closed' && !dead) { closed = r.alarms; error = ''; }
-    } catch (e) { error = e.message; }
+    } catch (e) { if (filter === 'closed') error = e.message; }
+    readingClosed = false;
     paint();
   }
 
@@ -215,9 +218,10 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     end?.(); // also when no close event comes (closed already, or taken out of the page)
   }
   async function openAlarm(id) {
+    const turnOf = ++asked;
     let a;
-    try { a = await get(`alarms/${encodeURIComponent(id)}`); } catch (e) { toast(e.message, { kind: 'bad' }); return; }
-    if (dead) return;
+    try { a = await get(`alarms/${encodeURIComponent(id)}`); } catch (e) { if (!dead) toast(e.message, { kind: 'bad' }); return; }
+    if (dead || turnOf !== asked) return;
     shutDialog();
     const facts = h('dl', { class: 'al-facts' });
     const history = h('div', { class: 'al-history' });
@@ -423,6 +427,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const one = fresh.length === 1 ? fresh[0] : null;
     const go = () => (one ? openAlarm(one.id) : onPanel());
     const leave = toast(one ? `New alarm: ${one.name} – ${one.source || 'unknown source'}` : `${fresh.length} new alarms`, { kind: 'alarm', stay: 10000, action: { label: one ? 'Open' : 'Show', run: go } });
+    told.add(leave);
+    setTimeout(() => told.delete(leave), 11000);
     // The whole toast opens it, not only its button.
     const t = document.querySelector('.ak-toasts > .ak-toast:last-child');
     if (t) { t.classList.add('al-toast'); t.addEventListener('click', (e) => { if (e.target.closest('button')) return; leave(); go(); }); }
@@ -481,6 +487,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     clearTimeout(timer);
     if (dead) return;
     await readChanges();
+    // The closed ones could not be read: asked for again as long as they are wanted.
+    if (!dead && !document.hidden && filter === 'closed' && closed === null && !readingClosed) await readClosed();
     // Alarms Milestone does not give this user (no permission, no Alarm Manager) are asked for once a minute only.
     if (!dead) timer = setTimeout(turn, error && !cursor ? 60000 : EVERY);
   }
@@ -499,6 +507,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
       shutDialog();
+      for (const leave of told) leave();
       el.remove();
     },
   };

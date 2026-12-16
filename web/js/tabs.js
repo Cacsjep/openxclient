@@ -22,6 +22,7 @@
 //   .paint(), .destroy()
 import { h } from './util.js';
 import { menuAt } from './ui.js';
+import { keep, kept } from './client.js';
 
 const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const PIN = svg('M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z');
@@ -43,14 +44,17 @@ export function tabStrip({ key, show, look, what, busy = () => false }) {
   const made = (shown, pinned = false) => ({ id: ++ids, shown, what: what(shown), title: '', kind: shown?.kind || '', pinned });
 
   function save() {
-    const list = tabs.map((t) => ({ what: t.shown ? what(t.shown) : t.what, title: look(t).title, kind: t.shown?.kind || t.kind, pinned: t.pinned })).filter((t) => t.what);
-    try { localStorage.setItem(key(), JSON.stringify({ at: Math.max(0, at), tabs: list })); } catch { /* not kept */ }
+    const list = tabs.map((t) => ({ t, what: t.shown ? what(t.shown) : t.what })).filter((x) => x.what);
+    // The wall's tab is not kept: while it is open, the tab it came over is the open one of next time.
+    const open = active()?.kind === 'wall' ? before : active();
+    keep(key(), JSON.stringify({ at: Math.max(0, list.findIndex((x) => x.t === open)), tabs: list.map(({ t, what: w }) => ({ what: w, title: look(t).title, kind: t.shown?.kind || t.kind, pinned: t.pinned })) }));
   }
   /** Pinned tabs come first. */
   const order = () => { const was = active(); tabs = [...tabs.filter((t) => t.pinned), ...tabs.filter((t) => !t.pinned)]; at = tabs.indexOf(was); };
 
   function choose(i, focus = false) {
     if (!tabs[i]) return;
+    if (tabs[i].kind === 'wall' && active() !== tabs[i]) before = active(); // chosen by hand: the tab before it comes back after it all the same
     at = i;
     save();
     paint();
@@ -232,7 +236,7 @@ export function tabStrip({ key, show, look, what, busy = () => false }) {
       const there = tabs.findIndex((t) => same(t.shown ? what(t.shown) : t.what, w));
       const t = active();
       if (there >= 0 && !(how === 'new' && there === at)) { tabs[there].shown = shown; at = there; }
-      else if (how === 'here' && t && !t.pinned) Object.assign(t, made(shown), { id: t.id });
+      else if (how === 'here' && t && !t.pinned && t.kind !== 'wall') Object.assign(t, made(shown), { id: t.id });
       else {
         // A new tab comes after the open one, and after the pinned ones.
         const after = Math.max(at + 1, tabs.filter((x) => x.pinned).length);
@@ -251,11 +255,11 @@ export function tabStrip({ key, show, look, what, busy = () => false }) {
       paint();
     },
     restore() {
-      let kept = null;
-      try { kept = JSON.parse(localStorage.getItem(key()) || 'null'); } catch { /* none */ }
-      if (!Array.isArray(kept?.tabs) || !kept.tabs.length) return false;
-      tabs = kept.tabs.filter((t) => t && t.what).map((t) => ({ id: ++ids, shown: null, what: t.what, title: String(t.title || ''), kind: String(t.kind || ''), pinned: !!t.pinned }));
-      at = Math.min(Math.max(0, Number(kept.at) || 0), tabs.length - 1);
+      let had = null;
+      try { had = JSON.parse(kept(key()) || 'null'); } catch { /* none that can be read */ }
+      if (!Array.isArray(had?.tabs) || !had.tabs.length) return false;
+      tabs = had.tabs.filter((t) => t && t.what).map((t) => ({ id: ++ids, shown: null, what: t.what, title: String(t.title || ''), kind: String(t.kind || ''), pinned: !!t.pinned }));
+      at = Math.min(Math.max(0, Number(had.at) || 0), tabs.length - 1);
       order();
       paint();
       return tabs.length > 0;

@@ -12,7 +12,7 @@ import { h, ic, NATURAL, toast, when } from './util.js';
 import { get } from './api.js';
 import { S, onReset } from './state.js';
 import { go, view } from './nav.js';
-import { client, comboOf, setTheme, theme } from './client.js';
+import { client, comboOf, setTheme, theme, keep, kept } from './client.js';
 import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
@@ -64,7 +64,7 @@ const AGE = { cams: 120000, views: 60000, xview: 120000, alarms: 15000 };
 const PATH = { cams: 'viewing/cameras', views: 'viewing/views', xview: 'viewing/xprotect', alarms: 'alarms?state=open' };
 let readFor = ''; // whose lists the cache holds
 onReset(() => { for (const k of Object.keys(cache)) cache[k] = null; readFor = ''; });
-/** Reads what is older than its age; answers when all of it is there (or failed: then what was there stays). */
+/** Reads what is older than its age; answers when all of it is there (or failed: then what was there stays, and the next opening asks again). */
 function readViewing() {
   if (readFor !== S.user) { for (const k of Object.keys(cache)) cache[k] = null; readFor = S.user; }
   const now = Date.now();
@@ -72,7 +72,7 @@ function readViewing() {
     const had = cache[k];
     if (had && (had.busy || now - had.at < AGE[k])) return had.busy;
     const who = S.user;
-    const busy = get(PATH[k]).then((body) => { if (S.user === who) cache[k] = { at: Date.now(), body }; }, () => { if (S.user === who) cache[k] = { at: Date.now(), body: had?.body || null }; });
+    const busy = get(PATH[k]).then((body) => { if (S.user === who) cache[k] = { at: Date.now(), body }; }, () => { if (S.user === who) cache[k] = { at: had?.at || 0, body: had?.body || null }; });
     cache[k] = { at: had?.at || 0, body: had?.body || null, busy };
     return busy;
   }));
@@ -229,11 +229,11 @@ function score(item, words) {
 // ---------- what was picked lately, per user
 
 const recentKey = () => `oxc.smartbar.recent.${lower(S.user)}`;
-function recent() { try { const list = JSON.parse(localStorage.getItem(recentKey()) || '[]'); return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []; } catch { return []; } }
+function recent() { try { const list = JSON.parse(kept(recentKey()) || '[]'); return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []; } catch { return []; } }
 function remember(id) {
   if (id.startsWith('alarm:')) return; // an alarm is over soon
   const list = [id, ...recent().filter((x) => x !== id)].slice(0, RECENT);
-  try { localStorage.setItem(recentKey(), JSON.stringify(list)); } catch { /* not kept */ }
+  keep(recentKey(), JSON.stringify(list));
 }
 
 /** The rows for what is typed: [{ kind, items }] in the order they are shown, at most MOST items in all. */
@@ -291,8 +291,8 @@ export function openSmartBar() {
   let picked = []; // cameras chosen with Tab or Ctrl+click: Enter shows them together
   let byKeys = false; // the keyboard moved the choice: the pointer resting on a row does not take it back
 
-  const paint = (keep = true) => {
-    const was = keep ? rows[at]?.id : null;
+  const paint = (stay = true) => {
+    const was = stay ? rows[at]?.id : null;
     const groups = results(all, input.value, only);
     rows = groups.flatMap((g) => g.items);
     at = Math.max(0, was ? rows.findIndex((x) => x.id === was) : 0);
@@ -333,7 +333,7 @@ export function openSmartBar() {
   };
   const run = (x, how = 'run') => {
     if (!x) return;
-    const job = how === 'page' && x.page ? x.page : x.cam && picked.length && how === 'run' ? () => view(`cam/${[...new Set([...picked, x.cam])].join(',')}`) : x.run;
+    const job = how === 'page' && x.page ? x.page : x.cam && picked.length && how === 'run' ? () => view(inMode(`cam/${[...new Set([...picked, x.cam])].join(',')}`)) : x.run;
     remember(x.id);
     d.close();
     setTimeout(() => { try { job(); } catch (e) { toast(e.message, { kind: 'bad' }); } }, 0);

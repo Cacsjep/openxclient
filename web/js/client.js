@@ -7,7 +7,11 @@
 //   onClient(fn)                         told after a change; answers how to end that
 //   openSettings({ install })            opens the settings as a dialog
 //   closeSettings()
+//   keep(key, value) / kept(key)         something this browser remembers (null forgets it); a browser that keeps nothing is no error
 import { h, toast } from './util.js';
+
+export const keep = (key, value) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not kept */ } };
+export const kept = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 
 const KEY = 'oxc.client';
 const THEME = 'oxc.theme'; // read by web\theme.js before the page is drawn
@@ -50,10 +54,10 @@ function refused(combo) {
 }
 
 try {
-  const kept = JSON.parse(localStorage.getItem(KEY) || '{}');
-  for (const [k, v] of Object.entries(VALUES)) if (v.includes(kept?.[k])) client[k] = kept[k];
-  if (typeof kept?.keys === 'string' && !refused(kept.keys)) client.keys = kept.keys;
-} catch { /* nothing kept, or nothing that can be read */ }
+  const had = JSON.parse(kept(KEY) || '{}');
+  for (const [k, v] of Object.entries(VALUES)) if (v.includes(had?.[k])) client[k] = had[k];
+  if (typeof had?.keys === 'string' && !refused(had.keys)) client.keys = had.keys;
+} catch { /* nothing that can be read */ }
 
 const told = new Set();
 export function onClient(fn) { told.add(fn); return () => told.delete(fn); }
@@ -61,14 +65,14 @@ function change(key, value) {
   if (key === 'keys' ? refused(value) : !VALUES[key].includes(value)) return;
   if (client[key] === value) return;
   client[key] = value;
-  try { localStorage.setItem(KEY, JSON.stringify(client)); } catch { /* until the page is loaded again */ }
+  keep(KEY, JSON.stringify(client));
   for (const fn of told) fn(key);
 }
 
 export const theme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
 export function setTheme(value) {
   if (value === 'light') document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
-  try { localStorage.setItem(THEME, value); } catch { /* until the page is loaded again */ }
+  keep(THEME, value);
 }
 
 let dialog = null;

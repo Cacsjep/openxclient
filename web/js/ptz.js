@@ -59,7 +59,8 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
   const el = h('div', { class: 'ptz', tabindex: '0', 'aria-label': `Move ${name}` }, ring, h('div', { class: 'ptz-tools' }, pad, side), status);
   const home = pad.querySelector('.home');
 
-  const say = (text, bad = false) => { status.textContent = text; status.classList.toggle('bad', bad); status.hidden = !text; };
+  let quiet = null; // a word of what is going on goes again by itself; what came after it stays
+  const say = (text, bad = false) => { clearTimeout(quiet); status.textContent = text; status.classList.toggle('bad', bad); status.hidden = !text; };
   const send = (m) => { try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } } catch { /* the close that follows is handled */ } return false; };
   const same = (a, b) => a && b && a.pan === b.pan && a.tilt === b.tilt && a.zoom === b.zoom;
 
@@ -120,7 +121,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
     const end = () => { ring.removeEventListener('pointermove', moved); stop(); };
     ring.addEventListener('pointermove', moved);
     ring.addEventListener('pointerup', end, { once: true });
-    ring.addEventListener('pointercancel', end, { once: true });
+    // Follows on every release and every cancelled press: nothing of this gesture stays behind.
     ring.addEventListener('lostpointercapture', end, { once: true });
   });
 
@@ -135,7 +136,6 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
       move(b.dataset.zoom ? { zoom: Number(b.dataset.zoom) * PAD_SPEED } : { pan: Number(b.dataset.pan) * PAD_SPEED, tilt: Number(b.dataset.tilt) * PAD_SPEED });
       const end = () => stop();
       b.addEventListener('pointerup', end, { once: true });
-      b.addEventListener('pointercancel', end, { once: true });
       b.addEventListener('lostpointercapture', end, { once: true });
     });
     b.addEventListener('click', (e) => e.stopPropagation());
@@ -224,7 +224,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
         if (performance.now() - saidAt > 4000) { saidAt = performance.now(); toast(m.text, { kind: 'bad' }); }
         if (m.fatal) { ready = false; fatal = true; }
       }
-      if (m.type === 'done' || m.type === 'moving') setTimeout(() => { if (!want) say(''); }, 2500);
+      if (m.type === 'done' || m.type === 'moving') quiet = setTimeout(() => { if (!want) say(''); }, 2500);
     };
     socket.onclose = (e) => {
       if (ws !== socket) return;

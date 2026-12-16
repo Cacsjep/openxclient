@@ -342,7 +342,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stats`, `sharpen(z)` (more canvas pixels while zoomed). |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
-| `client.js` | Settings of this browser (`client`, `onClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
+| `client.js` | Settings of this browser (`client`, `onClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5); `keep` / `kept`, the guarded way to this browser's storage. |
 | `smartbar.js` | The smart bar (4.5): `smartBar(how)`, `openSmartBar()`, `closeSmartBar()`, key listened for on `window` (capture), ranking (`score`), recent picks. |
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `when(…, 'minute')` (`clock`), days in the browser's language (`dayWord` of `fields.js`). |
