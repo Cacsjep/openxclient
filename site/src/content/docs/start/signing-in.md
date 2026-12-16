@@ -25,6 +25,12 @@ A basic user whose own name has an `@` in it signs in with that name as ever. Th
 by itself or through a Windows group. OpenXClient always asks for the password; it does not take over the Windows
 sign-in of your computer.
 
+### External identity provider
+
+When Milestone has an external identity provider, such as Microsoft Entra ID, the card has a second button, **Sign in with** and
+its name. You sign in there with the account of your organisation. An administrator sets it up:
+[Sign in with an external identity provider](../external-identity-provider/).
+
 ## Who may sign in
 
 Whoever may read the configuration of the management server. Your user needs a role with these permissions under
@@ -135,6 +141,8 @@ After a sign-out nothing of the person before stays in the page: lists, open dia
 selected are gone before the next person signs in.
 
 ## When a sign-in is refused
+
+For the button of an identity provider see [there](../external-identity-provider/#when-it-does-not-work).
 
 | The page says | |
 | --- | --- |

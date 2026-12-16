@@ -46,6 +46,16 @@ The password of a Windows account is never sent to Milestone. Windows itself pro
 own for each sign-in, bound to the certificate of that server. One account has one count of wrong passwords however its
 name is written, and a login that failed as a Windows account is never tried as a basic user, or the other way round.
 
+### External identity provider
+
+- The sign-in through an [external identity provider](../../start/external-identity-provider/) happens on the pages of the
+  provider and of Milestone. OpenXClient sees no password, and the browser gets no token: the service fetches it from Milestone itself.
+- What comes back in the address of the page is a code that is good once, for this one sign-in, in the browser that began it,
+  for ten minutes. The page takes it out of the address at once.
+- The service checks who signed the answer, for whom, and that it belongs to this sign-in, before anybody is signed in.
+- Before the sign-in the page learns only the name of the provider.
+- The client secret goes to Milestone and is kept there; OpenXClient neither stores nor shows nor logs it.
+
 ## Who may do what
 
 - What you read and change on Milestone's things goes to Milestone **with your login**. A refusal by Milestone

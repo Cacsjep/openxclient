@@ -124,6 +124,8 @@ pub(crate) fn sends_on(from: &reqwest::Url, location: &str, asked: &str) -> Opti
 pub const TOO_MANY_PACED: &str = "Too many permission changes of this login are waiting for their turn at Milestone (one a second). Wait until they are through.";
 /// The password is right, but Milestone takes it only for setting a new one (`forcePasswordChange` of a basic user).
 pub const NEW_PASSWORD_FIRST: &str = "Milestone asks you to set a new password first.";
+/// The same as `LOGIN_OVER` for who signed in through an external identity provider: they typed no password here.
+pub const EXTERNAL_LOGIN_OVER: &str = "Milestone no longer renews your sign-in through the identity provider. Sign in again.";
 /// What a client of a signed-in user says once Milestone refused its login.
 pub const LOGIN_OVER: &str = "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in again.";
 
@@ -693,6 +695,9 @@ pub struct Milestone {
     accept_untrusted: bool,
     /// Overwritten when the client goes (the session ended and its last request is through).
     password: zeroize::Zeroizing<String>,
+    /// Who signed in through an external identity provider has no password here but this: the
+    /// refresh token, good for one use, each answer bringing the next. `None` inside when it is used up.
+    refresh: Option<std::sync::Mutex<Option<zeroize::Zeroizing<String>>>>,
     /// What this login has under way, with every other client of the same login.
     share: std::sync::Arc<Share>,
     /// The login of a signed-in user, kept in memory for the session: named in the log, and its
@@ -826,6 +831,49 @@ fn ensure_success(result: &Value, what: &str) -> Res<()> {
     }
 }
 
+/// Where the identity server gives tokens to a page that signs in through it, and the client
+/// Milestone has for web pages: both as its own Web Client uses them (measured on 2026 R2).
+pub(crate) const TOKEN_ENDPOINT: &str = "/idp/connect/token";
+pub(crate) const WEB_CLIENT_ID: &str = "VmsWebClient";
+
+/// What a token says, read without checking it: Milestone checks its own tokens with every request.
+pub(crate) fn claims_of(token: &str) -> Value {
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// The access token of an answer of the identity server, with the seconds it is good for.
+pub struct Access {
+    pub token: String,
+    expires: u64,
+}
+
+impl Access {
+    /// As a client keeps it: renewed two minutes before it runs out.
+    fn kept(self) -> (String, Instant, Instant) {
+        let now = Instant::now();
+        (self.token, now + Duration::from_secs(self.expires.saturating_sub(120).max(30)), now + Duration::from_secs(self.expires))
+    }
+}
+
+/// An answer of the identity server that gives tokens.
+pub struct TokenAnswer {
+    pub access: Access,
+    refresh: Option<zeroize::Zeroizing<String>>,
+}
+
+impl TokenAnswer {
+    pub fn read(json: &Value) -> Res<TokenAnswer> {
+        let token = json["access_token"].as_str().ok_or_else(|| MsError::new("The identity server gave no token"))?.to_string();
+        let refresh = json["refresh_token"].as_str().filter(|r| !r.is_empty()).map(|r| zeroize::Zeroizing::new(r.to_string()));
+        Ok(TokenAnswer { access: Access { token, expires: json["expires_in"].as_u64().unwrap_or(3600).min(24 * 3600) }, refresh })
+    }
+}
+
 /// The token goes as the password does (`Zeroizing`): overwritten, not just given back.
 impl Drop for Milestone {
     fn drop(&mut self) {
@@ -842,6 +890,32 @@ impl Milestone {
         client.session = true;
         client.share = share_of(&format!("user {}", settings.username.trim()));
         Ok(client)
+    }
+
+    /// The client of a user who signed in at Milestone's own page, with the tokens that came of
+    /// it (api/external.rs). `name`: as Milestone names the user.
+    pub fn for_external(settings: &ConnectionSettings, name: &str, answer: TokenAnswer) -> Res<Milestone> {
+        let mut client = Milestone::for_user(&ConnectionSettings { username: name.to_string(), password: None, windows: false, ..settings.clone() })?;
+        client.windows = false; // whatever the provider calls the user
+        client.refresh = Some(std::sync::Mutex::new(answer.refresh));
+        *client.token.get_mut() = Some(answer.access.kept());
+        Ok(client)
+    }
+
+    /// Why a session whose login was refused is over, for its user.
+    pub fn over_because(&self) -> &'static str {
+        if self.refresh.is_some() { EXTERNAL_LOGIN_OVER } else { LOGIN_OVER }
+    }
+
+    /// Whether the user signed in through an external identity provider.
+    pub fn is_external(&self) -> bool {
+        self.refresh.is_some()
+    }
+
+    /// The name Milestone knows the user of this client by: OpenXClient's own name for a user of
+    /// an external identity provider says the provider too (api/external.rs).
+    pub fn milestone_name(&self) -> &str {
+        if self.refresh.is_some() { &self.username } else { &self.known_as }
     }
 
     /// Whether Milestone refused the login of this session: the session is over.
@@ -880,6 +954,7 @@ impl Milestone {
             windows: settings.is_windows(),
             accept_untrusted: settings.accept_invalid_certificates,
             password: zeroize::Zeroizing::new(settings.password.clone().unwrap_or_default()),
+            refresh: None,
             share: share_of("service"),
             session: false,
             gave_up: std::sync::atomic::AtomicBool::new(false),
@@ -894,7 +969,8 @@ impl Milestone {
     /// its token, for the last look over a server report before it leaves the service.
     pub(crate) fn secrets(&self) -> Vec<String> {
         let token = self.token.try_lock().ok().and_then(|kept| kept.as_ref().map(|t| t.0.clone()));
-        [Some(self.password.to_string()), token].into_iter().flatten().filter(|s| s.len() >= 4).collect()
+        let refresh = self.refresh.as_ref().and_then(|r| r.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.to_string()));
+        [Some(self.password.to_string()), token, refresh].into_iter().flatten().filter(|s| s.len() >= 4).collect()
     }
 
     /// What the reading of Milestone's own logs (mslogs.rs) works with: the address and the HTTP client.
@@ -940,7 +1016,7 @@ impl Milestone {
     async fn token_for(&self, force: bool, entered: bool) -> Res<(String, Instant)> {
         let mut kept = self.token.lock().await;
         if self.gave_up() {
-            return Err(MsError { message: LOGIN_OVER.into(), status: Some(401), bad_login: true });
+            return Err(MsError { message: self.over_because().into(), status: Some(401), bad_login: true });
         }
         if !force {
             if let Some((token, until, expires)) = kept.as_ref() {
@@ -951,8 +1027,8 @@ impl Milestone {
         }
         let ours = if entered { None } else { Some(self.breaker.enter()?) };
         let started = Instant::now();
-        let asked = if self.windows { crate::windows_login::TOKEN_PATH } else { "/API/IDP/connect/token" };
-        let answer = if self.windows { self.ask_as_windows_user().await } else { self.ask_as_basic_user(asked).await };
+        let asked = if self.windows { crate::windows_login::TOKEN_PATH } else if self.refresh.is_some() { TOKEN_ENDPOINT } else { "/API/IDP/connect/token" };
+        let answer = if self.windows { self.ask_as_windows_user().await } else if self.refresh.is_some() { self.ask_with_refresh_token().await } else { self.ask_as_basic_user(asked).await };
         let (status, location, body) = match answer {
             Ok(answer) => answer,
             Err(e) => {
@@ -984,7 +1060,7 @@ impl Milestone {
             // The identity server names no password, but whatever else answers at an address typed wrong may repeat the form.
             // Measured on 2026 R2: "ChangePassword" comes only with the right password, a wrong one is "InvalidCredentials".
             let new_one = bad_login && said["error_code"] == "ChangePassword";
-            let mut message = if new_one { NEW_PASSWORD_FIRST.to_string() } else if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, self.windows))) };
+            let mut message = if new_one { NEW_PASSWORD_FIRST.to_string() } else if bad_login { if self.is_external() { EXTERNAL_LOGIN_OVER.to_string() } else { "Wrong user name or password".to_string() } } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, self.windows || self.is_external()))) };
             if !bad_login && !self.password.is_empty() {
                 // As it is, and as the form carried it ("%21" for "!").
                 let in_form = reqwest::Url::parse_with_params("http://localhost/", [("", self.password.as_str())]).ok().and_then(|u| u.query().map(|q| q.trim_start_matches('=').to_string()));
@@ -992,24 +1068,62 @@ impl Milestone {
                     message = message.replace(&form, "***");
                 }
             }
-            crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if new_one { "a new password has to be set first" } else if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
+            crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if new_one { "a new password has to be set first" } else if bad_login && self.is_external() { "the refresh token is no longer taken" } else if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
             return Err(MsError { message, status: Some(status), bad_login });
         }
         let json: Value = serde_json::from_str(&body).map_err(|_| MsError::new("The identity server gave an answer that is not JSON. Is this a Milestone management server?"))?;
-        let token = json["access_token"].as_str().ok_or_else(|| MsError::new("The identity server gave no token"))?.to_string();
-        let expires = json["expires_in"].as_u64().unwrap_or(3600);
-        let now = Instant::now();
-        *kept = Some((token.clone(), now + Duration::from_secs(expires.saturating_sub(120).max(30)), now + Duration::from_secs(expires)));
+        let TokenAnswer { access, refresh } = TokenAnswer::read(&json)?;
+        if let Some(kept) = &self.refresh {
+            *kept.lock().unwrap_or_else(|e| e.into_inner()) = refresh;
+        }
+        let expires = access.expires;
+        let now = access.kept();
+        let answer = (now.0.clone(), now.2);
+        *kept = Some(now);
         crate::debug!("token renewed {} ms={} expires_in_s={expires}", self.tag(), started.elapsed().as_millis());
-        Ok((token, now + Duration::from_secs(expires)))
+        Ok(answer)
     }
 
     /// The answer to the request for a token: (status, where it sends on to, body).
     async fn ask_as_basic_user(&self, path: &str) -> Res<(u16, Option<String>, String)> {
         let form = [("grant_type", "password"), ("client_id", CLIENT_ID), ("username", self.username.as_str()), ("password", self.password.as_str())];
-        let resp = self.http.post(format!("{}{path}", self.base)).form(&form).send().await.map_err(|e| self.unreachable(&e))?;
+        self.ask_identity_server(path, &form).await
+    }
+
+    /// The same for who signed in through an external identity provider (measured on 2026 R2: the
+    /// refresh token is good once, the answer brings the next; a used one is `invalid_grant`).
+    /// Without one (Milestone gave none, or the answer to the last one got lost) the sign-in is over.
+    async fn ask_with_refresh_token(&self) -> Res<(u16, Option<String>, String)> {
+        let refresh = self.refresh.as_ref().and_then(|r| r.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        let Some(refresh) = refresh else { return Err(MsError { message: EXTERNAL_LOGIN_OVER.into(), status: Some(400), bad_login: true }) };
+        let form = [("grant_type", "refresh_token"), ("client_id", WEB_CLIENT_ID), ("refresh_token", refresh.as_str())];
+        self.ask_identity_server(TOKEN_ENDPOINT, &form).await
+    }
+
+    /// A form to the identity server: (status, where it sends on to, body). Nothing of it is logged.
+    async fn ask_identity_server(&self, path: &str, form: &[(&str, &str)]) -> Res<(u16, Option<String>, String)> {
+        let resp = self.http.post(format!("{}{path}", self.base)).form(form).send().await.map_err(|e| self.unreachable(&e))?;
         let (status, location) = (resp.status().as_u16(), resp.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).map(str::to_string));
         Ok((status, location, resp.text().await.unwrap_or_default()))
+    }
+
+    /// A request to the identity server that needs no login, through the breaker: what it offers,
+    /// its keys, the exchange of a code (`form`). Nothing of it is logged but that it failed.
+    pub(crate) async fn identity(&self, path: &str, form: Option<&[(&str, &str)]>) -> Res<(u16, Option<String>, String)> {
+        let ours = self.breaker.enter()?;
+        let answer = match form {
+            Some(form) => self.ask_identity_server(path, form).await,
+            None => async {
+                let resp = self.http.get(format!("{}{path}", self.base)).send().await.map_err(|e| self.unreachable(&e))?;
+                let (status, location) = (resp.status().as_u16(), resp.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).map(str::to_string));
+                Ok((status, location, resp.text().await.unwrap_or_default()))
+            }.await,
+        };
+        match &answer {
+            Ok((status, _, body)) => ours.leave(no_answer(*status, body).then_some("the identity server answered with a fault")),
+            Err(e) => ours.leave(Some(e.message.as_str())),
+        }
+        answer
     }
 
     /// The same for a Windows account. What has a status is a refusal, with the sentence for the user.
@@ -1028,12 +1142,7 @@ impl Milestone {
     /// Logs in and says who this is: (name, SID). The SID is the `sub` of the token.
     pub async fn who_am_i(&self) -> Res<(String, String)> {
         let token = self.token(true).await?;
-        let claims = token
-            .split('.')
-            .nth(1)
-            .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .unwrap_or(Value::Null);
+        let claims = claims_of(&token);
         let name = claims["name"].as_str().unwrap_or(&self.username).to_string();
         Ok((name, s(&claims, "sub").to_uppercase()))
     }

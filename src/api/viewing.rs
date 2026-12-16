@@ -537,7 +537,7 @@ pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let where_ = if target.private { "Private".to_string() } else { target.name.clone() };
     // A refusal after the group is known is an entry too: somebody tried to make a view there.
     let refused = |e: ApiError| { super::note_refused(&app, &who, "XProtect view created", &format!("{where_} / {name}: {}", what_it_holds(&cells)), &e); e };
-    if target.top && !own_private(&target, &me.user) {
+    if target.top && !own_private(&target, me.client.milestone_name()) {
         return Err(refused(bad("Views are made in the private group or in a group inside a top group.")));
     }
     named_twice(&names_in(&me, &group).await.map_err(&refused)?, &name, "").map_err(&refused)?;

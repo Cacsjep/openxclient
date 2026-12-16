@@ -650,7 +650,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
     let def = definition_of(a).and_then(|d| book.definitions.get(&d));
     let mut detail = object.clone();
     if asked.act == Act::Assign {
-        detail.push_str(&format!(" to {}", Some(asked.assigned(&me.user)).filter(|who| !who.is_empty()).as_deref().map_or("nobody".into(), |who| cut(who, 200))));
+        detail.push_str(&format!(" to {}", Some(asked.assigned(me.client.milestone_name())).filter(|who| !who.is_empty()).as_deref().map_or("nobody".into(), |who| cut(who, 200))));
     }
     if let Some(id) = &asked.priority {
         let now = a["priority"]["id"].as_str().unwrap_or("");
@@ -682,7 +682,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
         }
     }
     // Somebody else is named: only who Milestone's own client would offer for this alarm, never any text.
-    if let Some(to) = asked.to.as_ref().filter(|to| !to.is_empty() && **to != assignee(&me.user)) {
+    if let Some(to) = asked.to.as_ref().filter(|to| !to.is_empty() && **to != assignee(me.client.milestone_name())) {
         let refused = match super::assignees::whom(app, me, book, id, a).await {
             Ok(people) if people.contains(to) => None,
             Ok(_) => Some(bad("This alarm cannot be assigned to this person")),
@@ -693,7 +693,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
             return Err(Box::new((json!(name), e)));
         }
     }
-    let patch = match body(asked, book, &me.user, a) {
+    let patch = match body(asked, book, me.client.milestone_name(), a) {
         Ok(patch) => patch,
         Err(said) => {
             app.store.audit(&me.user, asked.act.audit(), &format!("{detail} ({said})"), false);

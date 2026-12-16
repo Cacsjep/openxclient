@@ -288,6 +288,8 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\presets.rs` | PTZ presets of a camera (6.13): `list` with what the user may do (`rights`: go, edit, lock), `position` (where the camera stands now), `go` (without a PTZ socket), `create`, `change` (only what differs, the id stays), `make_default`, `used` (the patrolling profiles and rules that name one; a preset a profile goes to is refused by `remove` before Milestone does), `remove`. Allow-list `Asked` / `wanted`, a name once per camera (`named_twice`). |
 | `api\patrols.rs` | Patrolling profiles of a PTZ camera (6.13): `list` (with the presets and what the user may do), `create` (without presets, each added by a task, then a `PATCH`; deleted again when that fails), `change` (`patch`: only what differs, presets by their place, then the surplus taken away), both read back (`write`), `used`, `remove`, `start` / `stop` and `running` at the recording server. One shape in and out, `Profile`, checked by `checked`; `words` for Activity; `that_use` (the profiles that go to a preset). |
 | `api\logcsv.rs` | Activity, the log and Milestone's logs as CSV (`audit/csv`, `log/csv`, `milestone/logs/{kind}/csv`): the filtering of the pages (`Store::audit_below`, `log_filter`, `mslogs::read`), the upper ends, `file` (sent piece by piece, every cell through `log::scrub` and `csv_cell`, `X-Left-Out`). |
+| `api\external.rs` | Sign-in through an external identity provider (5.8): `Flows` (sign-ins on their way, what is known of Milestone's identity server: `known`, `taken`), routes `signin/providers`, `start`, `finish`; `own_address` (where the browser comes back to), `for_browser` (Milestone's address as the browser reaches it), `check_id_token`, `name_here`. |
+| `api\loginproviders.rs` | The provider, its registered claims and the claims of a role at Milestone (6.1), `admin_only`, with the user's own login: allow-list `Asked` / `wanted`, the redirect addresses (`address`), which roles go by a claim (`list`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`). |
 | `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
 | `api\rule_stops.json` | The 18 built-in stop actions of a rule as measured on 2026 R2, with parameters and defaults; plug-in actions are not in it (`plugin_stop` asks Milestone). |
@@ -339,7 +341,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 
 | Module | Role |
 | --- | --- |
-| `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
+| `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; `cameBack()` takes `code` and `state` of an external sign-in out of the address before anything else (the link open before is kept in `sessionStorage` `oxc.link`); the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
 | `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service; `download(path)` fetches a file and hands it to the browser, so that a refusal is a sentence and a download that breaks off saves nothing. |
 | `state.js` | Shared state `S` (session, `S.admin`, `S.may`, `S.docs`, tree data, caches); `can(what)`; `onReset(fn)` / `resetAll()`: every module that keeps something of a user registers how to forget it (`role.js`, `servers.js`, `status.js`, `devadmin.js`, `smartbar.js`, `reasons.js`, `rules.js`, `rulewiz.js`, `roles.js`; `tree.js` forgets in `mount`; `view.js` keys its browser storage by user: `oxc.view.last.<user>`, `oxc.view.tabs.<user>`). A 429 on a read of `data` means "use what there is" once something is loaded; on the very first read it shows the service's sentence. |
 | `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash.** Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
@@ -356,6 +358,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `regions.js` | Painted grids: motion `excludeRegions` and the privacy mask. |
 | `role.js` | Role editor: members, overall security, device permissions with origin, Clear dialogs. |
 | `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`; `storageTab` draws each storage as what happens to a recording, Record → Archive → Deleted, with the time and the schedule at each arrow), failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
+| `idp.js` | The page External identity provider (Security, administrators; `mount`, so that it can become a tab): the settings with a save bar (`pageEdits`), Claims, Redirect addresses. Claims of a role are the tab Claims of `role.js`. |
 | `licenses.js` | Licence pages; `deviceLicences()` for the Overview figure. |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
@@ -571,9 +574,9 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | --- | --- |
    | 120 | PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
-   | 60 | PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
+   | 60 | checks of the redirect address (page External identity provider); PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
-   | 20 | alarm list (newest 1000; changes 500) |
+   | 20 | external sign-ins begun, per address (100 for all); alarm list (newest 1000; changes 500) |
    | 6 | Activity, Log and Milestone's logs as CSV (together) |
 
    Two give what there is instead of a 429: `data?refresh` (30 a minute throw the shared reading away,
@@ -758,6 +761,8 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
 | Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
+| External sign-ins on their way | state | 10 min, 20 an address, 500 in all; good once | its use, time, another server |
+| Providers, issuer and keys of Milestone's identity server | one | 60 s (a failure too); a redirect address it takes 60 s | own writes, another server |
 | Exports | id | 24 h, 10 a user | download, owner, timer |
 | Counters (sign-in, `not_too_often`, page faults, PTZ) | user or address | 1 min | time |
 | XVideo-Wall: group members; event ids; entry fired | group; id; entry | 5 min; 512; 2 s | time |
@@ -944,6 +949,7 @@ some failed; the page must show them.
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
+| Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). |
@@ -1511,6 +1517,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   live, archive or PTZ socket asks at each rights check (`Me::still_signed_in`, every 20 s) and ends
   when its session is over or signed out.
 
+- **Through an external identity provider**: 5.8.
+
 ### 5.2 Whose login does what
 
 | Work | Login |
@@ -1533,13 +1541,15 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Every write (and every WebSocket) needs `same_origin` (Origin or Referer equal to
   the service's own address); otherwise 403 "This request did not come from the page of this service".
 - No CORS headers are ever sent. Pages cannot be framed.
+- An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from
+  its own origin; the `SameSite=Strict` cookie goes along with that post.
 
 ### 5.4 Administrators only
 
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
 open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
@@ -1637,6 +1647,32 @@ certificate (it sends nothing and follows no redirect).
 - An Archive already open when a group starts asking plays on until its socket connects again (then
   it is refused and the page asks).
 
+### 5.8 Sign-in through an external identity provider
+
+- Authorization code flow with PKCE at **Milestone's** identity server, run by the service with Milestone's client for
+  web pages, `VmsWebClient` (a public client, no secret). The own form stays; a button per enabled provider stands under it.
+- **Open to who is not signed in**: `signin/providers` (display name and an opaque choice, nothing else; from what is
+  kept), `signin/start` and `signin/finish` (writes, so `same_origin` holds). `start` and a wrong `finish` are limited (2.5, and
+  the counts of 5.1 under the name "(external)").
+- `start` makes state, nonce and verifier, keeps them (`Flows`, 2.9) and sets a cookie of its own (`oxc_signin`,
+  `__Host-` over HTTPS, HttpOnly, SameSite=Strict, 10 minutes). `finish` takes state and cookie **together and once**, so a
+  code of somebody else's sign-in is worth nothing in another browser.
+- **Where the browser comes back to** is `<origin>/index.html` of the `Origin` header, over https only. A forged one gains
+  nothing: Milestone sends to registered addresses only, and `start` asks it first (`taken`), so that the reader gets our
+  sentence and not Milestone's error page. The address the browser is sent to comes from the settings (a loopback name there becomes
+  the host the page was opened with), never from the request; nothing of the request says where to go afterwards.
+- `code` and `state` are in the address of the page for a moment (static files have no log line); the page takes them
+  out before it loads anything. No token reaches the page, the log or Activity.
+- **The ID token is checked** (`check_id_token`, ring): RS256 only, a published key, issuer as the discovery says it,
+  audience our client, `exp` (clocks may differ a little), nonce; and its `sub` is that of the access token. Not checked: `at_hash` (both come in
+  one answer over TLS). What anybody may do is decided by Milestone with the access token, as for everybody (5.1).
+- **The name here is `<name> (external)`** (`name_here`): the provider chooses the name, and own views, exports and limits go by it.
+  Milestone is told the name without it (`milestone_name`: the private view group, "assign to me").
+- The access token is renewed with a refresh token (`offline_access`), which changes at each renewal, is kept in memory only, overwritten,
+  and one of the secrets the server report looks for. Refused once: never asked again, the session ends with
+  `EXTERNAL_LOGIN_OVER`. No password is kept. Remember me lasts as in 5.1, as long as Milestone renews.
+- The provider's client secret passes through to Milestone: never stored, shown, logged or in Activity; a change reads `(changed)`.
+
 ---
 
 ## 6. Milestone API knowledge base
@@ -1681,18 +1717,29 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   service account does (`set_own_password`: `ChangePasswordBasicUser`, then the flag off with a `PATCH`), only right after Milestone
   itself answered `ChangePassword` to the old password, never for the login of the service or a deactivated user. Milestone's own way is a
   page of its identity server (`https://vms.example/IDP`, "Set password").
-- **Milestone's own sign-in page, with an external identity provider** (not built; 2026 R2, GETs only):
-  - [D] The way of Milestone's samples (`OauthLoginFlow` of `mipsdk-samples-protocol`, the login sample of the XProtect Web Client): authorization code with
-    PKCE at `https://vms.example/IDP/connect/authorize` (`response_type=code`, `code_challenge_method=S256`, `nonce`, `state`, `client_id`,
-    `scope=openid profile managementserver offline_access`, `redirect_uri`, `acr_values=idp:<loginProviderId>`, `culture`, `prompt=login`), then
-    `grant_type=authorization_code` with `code`, `code_verifier`, `redirect_uri`, `client_id` at `/IDP/connect/token`. The providers
-    are at `external_providers_uri` of `/IDP/.well-known/openid-configuration` (`loginProviderId`, `displayName`; [M] `[]` without one).
-  - [D] The client of web pages is `VmsWebClient`; its redirect addresses are the list "Redirect URIs for web clients"
-    (Management Client, Tools > Options > External IDP), exact but for case, HTTPS only. [U] that the address of OpenXClient is taken there, and
-    that the token works for Config REST as any other. [U] whether the list can be written through REST (not in the OpenAPI text).
-  - [M] `VmsAdminClient` with a loopback redirect (`http://127.0.0.1:<port>/`) gets Milestone's page: user name and
-    password, "Continue with Windows". Every other pair of client and address tried got the page "An unexpected error has occurred".
-  - [D] The user becomes a basic user of Milestone at the first sign-in (`isExternal`); claims give the roles. One provider per system.
+- **External identity provider** (2026 R2):
+  - [M] `/idp/.well-known/openid-configuration`: the issuer is `http://<computer name>/IDP` whatever the address asked; one RSA key
+    under `…/jwks`; the enabled providers (`loginProviderId`, `displayName`) under `…/externalproviders`, open to everybody.
+  - [M] `GET /idp/connect/authorize` (code, S256, scope `openid profile managementserver offline_access`): 302 to
+    `/idp/Error` when client and `redirect_uri` are not registered, to `/idp/Identity/Account/Login` when they are; with `acr_values=idp:<id>`
+    that page goes on to the provider by itself, `prompt=login` beside it changes nothing in this. [U] a registered address of `VmsWebClient`: the answer was measured with `VmsAdminClient` and a loopback address.
+  - [M] `POST /idp/connect/token` with the code and verifier: access token (1 h; like that of a password, with `idp`
+    "local" for Milestone's own login), ID token (RS256, 5 min) and refresh token; a code is good once, a refresh token too
+    (400 `invalid_grant`). The access token works for Config REST, alarms and the SOAP `Login`.
+  - [M] Management server without a provider it can reach or trust: its page says "An unexpected error has occurred." (503).
+  - [U] **A whole sign-in through a provider** (no provider with a trusted certificate at hand): the `idp` claim and name of such a user,
+    the name of the private view group, Milestone's form of who an alarm is assigned to.
+  - [M] Config REST `loginProviders` (list with `?disabled`): `POST`, `PATCH`, `DELETE` answer at once. `authority` must be https; the
+    secret reads `""`, `clientSecretHasValue` says it is there; a second one with the same authority is refused ([D] only one can be added).
+    `loginProviders/<id>/registeredClaims`: `POST {name, displayName, caseSensitive}`, the id is a number, no change. A name
+    twice, a claim a role goes by and a provider that has claims cannot be deleted (400, with a sentence).
+  - [M] `POST roles/<id>/claims?task=AddRoleClaim` / `RemoveRoleClaim` `{claimProvider, claimName, claimValue}`: at once, no task
+    record; twice, not registered and not there are 400. `roles?includeChildren=claims` has them under the key `Claim`, left out where empty.
+  - **The redirect addresses of `VmsWebClient` have no documented interface** ([M] no Config REST resource; the identity server's client API answers an
+    administrator's token with 403): they are entered in the Management Client (Tools > Options > External IDP). Never write that client
+    by another way: a wrong call could take the address of Milestone's Web Client away.
+  - [D] The user becomes a basic user of Milestone at the first sign-in (`isExternal`). The redirect list is exact but for case, https only.
+  - [M] `VmsAdminClient` with a loopback redirect (`http://127.0.0.1:<port>/`) is taken: for measuring by hand only, the product uses `VmsWebClient`.
 - [M] An OAuth access token is **not** accepted by the recorder's image protocol ("Security token
   invalid"); the SOAP token is needed.
 
@@ -2865,6 +2912,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 - Sign-in with the user's own Milestone login (basic user, or a Windows account: tried with a local account of the
   management server), Remember me, first setup on the service's computer.
+- Sign-in through an external identity provider, its settings, its claims and the claims of a role (5.8, 6.1).
 - User groups (named lists of users, used by work schedules), work schedules (lock and unlock users),
   roles as one matrix with the lenses Members and Areas (the overall security of every role, read in the
   background, 6.5) and the role editor (members, overall security, device permissions with origin, group
@@ -2919,6 +2967,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
+- The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
@@ -2960,8 +3009,6 @@ Chosen next, one after the other (owner, 2026-12-16), in this order:
 9. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
 10. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 11. Alarm statistics by time, camera, priority and state, as a report too.
-12. Sign-in through an external identity provider, on Milestone's own sign-in page (6.1), and the provider with its claims
-    set up here (`loginProviders`).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -2977,6 +3024,7 @@ hardware to another recording server and of hot standby.
 
 **Known limitations** (each is explained in the section named)
 
+- The redirect address of an external sign-in is entered in the Management Client, for each address the page is opened with (6.1).
 - Archives of a storage: weekly and monthly schedules are kept but not made here; the path is fixed; never tried with
   recordings in them (6.10).
 - Alarms: at most the newest 1000 of a state are listed and counted; members of a Windows group are not
@@ -3040,6 +3088,8 @@ hardware to another recording server and of hot standby.
 | The typed name decides between Windows account and basic user (backslash or "@"), no switch on the sign-in card; never one way after the other | Nothing to choose for anybody; a second try with the same password is a second guess and can lock an account. A basic user whose name has an "@" is looked up first, so nobody is locked out. |
 | A new password Milestone asks for is set on our sign-in page, by the service account | Owner's decision (2026-12-16): nobody should need another client for it; the old password, taken by Milestone in the same request, is the proof of who asks. |
 | The Windows handshake through Windows' own SSPI, package Negotiate, on a connection of its own | No cryptography and no dependency of ours; Negotiate takes Kerberos where a domain offers it, else NTLM; NTLM signs in the connection, so one of the shared client could carry the next user's request. |
+| External sign-in: the service runs the flow with Milestone's own client for web pages; no client of ours is registered, and the own form stays | Owner's decision (2026-12-16) that it stands beside the form. The page never holds a token, and `VmsWebClient` is the one whose addresses an administrator can enter. |
+| A provider with claims, or a claim a role goes by, is not taken apart by one press | Milestone refuses both; what locks people out is done step by step. |
 | Password in memory only; Remember me 30 days sliding, 90 days at most | Token renewal needs it; nothing sensitive on disk; no session lives for ever. |
 | Own data areas (settings, log, folders, Activity, groups, schedules, reports) for Administrators only, reads included | Milestone cannot guard what is not Milestone's; a list of who works when is not for everyone. |
 | `admin` is asked again while a session runs | Somebody taken out of the Administrators role must not keep its rights for a day. |

@@ -33,5 +33,8 @@
   { "file": "milestone-log.png", "title": "Milestone system log", "shows": "The system log of Milestone: the time range, the search, Filter, the order, Columns and the rows of the last 24 hours." },
   { "file": "licences.png", "title": "License information", "shows": "The page License information; the licence codes are dots." },
   { "file": "sign-in.png", "title": "Sign in", "shows": "The sign-in card with the OpenXClient mark and wordmark, empty fields, Remember me." },
+  { "file": "sign-in-external.png", "title": "Sign in with an identity provider", "shows": "The sign-in card with the button of an external identity provider below Sign in." },
+  { "file": "identity-provider.png", "title": "External identity provider", "shows": "The page External identity provider: General, the claims with the roles that go by them, and the two redirect addresses." },
+  { "file": "role-claims.png", "title": "Claims of a role", "shows": "The role editor on the tab Claims with two claims of an identity provider." },
   { "file": "ptz.png", "title": "PTZ", "shows": "A live cell with PTZ control switched on: the ring, zoom buttons, presets. Not made yet: no PTZ camera was online on the test system." }
 ]

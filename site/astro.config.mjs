@@ -59,6 +59,7 @@ export default defineConfig({
 						{ label: 'What OpenXClient is', slug: 'start/introduction' },
 						{ label: 'Installation', slug: 'start/installation' },
 						{ label: 'Signing in', slug: 'start/signing-in' },
+						{ label: 'External identity provider', slug: 'start/external-identity-provider' },
 						{ label: 'Install as app', slug: 'start/install-as-app' },
 						{ label: 'Smart bar', slug: 'start/smart-bar' },
 					],

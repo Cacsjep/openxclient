@@ -17,6 +17,8 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | Wrong passwords a minute | 5 for one user name from one address, 20 from one address, 100 from everywhere |
 | Sign-ins that ask Milestone at once | 4 |
 | A sign-in waits for Milestone | 20 seconds |
+| A sign-in through an identity provider has to be finished within | 10 minutes |
+| Sign-ins through an identity provider begun a minute | 20 from one address, 100 from everywhere |
 | User name | 256 characters |
 | Administrator rights are asked again | Every 5 minutes of use; without an answer the last one holds for 15 minutes |
 

@@ -45,6 +45,8 @@
   .login { width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; padding: 28px 24px 24px; border-radius: var(--pr); background: var(--panel); }
   .login > ak-field { width: auto; }
   .login p { margin: 0; }
+  .login-others { display: flex; flex-direction: column; gap: 8px; } .login-others[hidden] { display: none; } .login-others > .pill { width: 100%; overflow-wrap: anywhere; }
+  .idp-address { user-select: all; overflow-wrap: anywhere; }
   /* the name and the mark: "Open" light, the X in the fill colour, the mark an X of boxes */
   .brand { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
   .brand h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.03em; } .brand h1 .lt { font-weight: 300; } .brand h1 .x { color: var(--fill); }

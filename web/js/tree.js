@@ -161,7 +161,8 @@ function build() {
     { key: 'roles', kind: 'roles', title: 'Roles', icon: 'shield', kids: roles },
     ...(S.admin ? [{ key: 'works', kind: 'works', title: 'Work schedules', icon: 'calendar', kids: (d.work?.schedules || []).map((w) => ({
       key: `work:${w.id}`, kind: 'work', title: w.name, icon: 'calendar', sub: !w.enabled ? 'off' : w.onDuty.length ? 'on shift' : '', subOn: w.enabled && w.onDuty.length > 0, work: w,
-    })) }] : []),
+    })) },
+    { key: 'idp', kind: 'page', title: 'External identity provider', icon: 'login' }] : []),
     ] },
     { key: 'system', kind: 'category', title: 'System', icon: 'cog', kids: [
       ...(S.admin ? [{ key: 'openxclient', kind: 'category', title: 'OpenXClient', icon: 'folder', kids: [
@@ -333,7 +334,7 @@ export function select(key, { follow = true } = {}) {
   picked.clear();
   const parts = key.split('/');
   const head = parts[0];
-  const above = head.startsWith('dev:') ? ['devices'] : head.startsWith('dg:') ? devGroupWay(head) : head.startsWith('users:') || head === 'groups' ? ['security', 'usersroot'] : head.startsWith('group:') ? ['security', 'usersroot', 'groups'] : head.startsWith('role:') || ['usersroot', 'roles', 'works'].includes(head) ? ['security', ...(head.startsWith('role:') ? ['roles'] : [])] : head.startsWith('work:') ? ['security', 'works'] : ['activity', 'connection', 'reports', 'log'].includes(head) ? ['system', 'openxclient'] : head.startsWith('mslog:') || head === 'licenses' ? ['system', 'milestone']
+  const above = head.startsWith('dev:') ? ['devices'] : head.startsWith('dg:') ? devGroupWay(head) : head.startsWith('users:') || head === 'groups' ? ['security', 'usersroot'] : head.startsWith('group:') ? ['security', 'usersroot', 'groups'] : head.startsWith('role:') || ['usersroot', 'roles', 'works', 'idp'].includes(head) ? ['security', ...(head.startsWith('role:') ? ['roles'] : [])] : head.startsWith('work:') ? ['security', 'works'] : ['activity', 'connection', 'reports', 'log'].includes(head) ? ['system', 'openxclient'] : head.startsWith('mslog:') || head === 'licenses' ? ['system', 'milestone']
     : ['recorders', 'failover', 'mobile'].includes(head) ? ['servers'] : head.startsWith('mobile:') ? ['servers', 'mobile'] : head.startsWith('fo:group:') ? ['servers', 'failover']
     : head.startsWith('fo:server:') ? ['servers', 'failover', failoverGroupOf(head.slice(10)) ? `fo:group:${failoverGroupOf(head.slice(10)).id}` : 'fo:none']
     : head.startsWith('rx:') ? ['rx', ...(EVENT_KINDS.has(head.slice(3)) ? [EVENTS_KEY] : [])] : [];
