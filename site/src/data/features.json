@@ -45,7 +45,7 @@
       "title": "Users, roles and permissions",
       "items": [
         { "name": "Basic users: create, description, password, activate, deactivate, delete", "client": "mc", "status": "built", "text": "Also several deleted after one question. A warning for users who are in several roles.", "where": "api.rs: /api/basicusers", "docs": "guide/users/" },
-        { "name": "Basic users: rename, password change forced at the next sign-in", "client": "mc", "status": "missing", "plan": "not planned", "effort": "low", "text": "basicUsers can be changed through Config REST; which of these fields Milestone lets be set was not measured.", "source": "openapi" },
+        { "name": "Basic users: rename, password change forced at the next sign-in", "client": "mc", "status": "missing", "plan": "planned", "effort": "low", "text": "basicUsers can be changed through Config REST; which of these fields Milestone lets be set was not measured.", "source": "openapi" },
         { "name": "Windows users and groups in roles", "client": "mc", "status": "built", "text": "Listed where they are members, put into roles and user groups, new ones added by account name.", "where": "api.rs: /api/windows/resolve", "docs": "guide/users/#windows-users" },
         { "name": "Browsing Active Directory", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Accounts are typed by name. Browsing would mean the service asks the directory itself; Milestone offers no route for it." },
         { "name": "Roles: create, copy, delete, members", "client": "mc", "status": "built", "text": "New role empty, from a template or as a copy; members in a dialog or dragged onto the role; deleting a role also deletes the empty view group Milestone made for it.", "where": "role.js, dialogs.js; /api/roleeditor/roles, /api/roles/{id}/members", "docs": "guide/roles/" },
@@ -83,8 +83,8 @@
         { "name": "Cameras: rename, enable, disable, put into groups, several at once", "client": "mc", "status": "built", "text": "In the tree and on the Cameras page; a settings page with the tabs below.", "where": "devadmin.js, device.js; /api/cameras/{id}", "docs": "guide/camera-settings/" },
         { "name": "One setting changed on several cameras at once", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "A camera's settings are changed one camera at a time." },
         { "name": "Microphones, speakers, metadata, inputs, outputs: list, name and enable", "client": "mc", "status": "built", "text": "Listed with their state in device groups and on their hardware; named and enabled while adding hardware; enabled or disabled several at once from the tree; permissions per role.", "where": "devadmin.rs: /api/devices/{kind}/{id}", "docs": "guide/devices/" },
-        { "name": "Microphones, speakers, metadata, inputs, outputs: settings page, rename later", "client": "mc", "status": "missing", "plan": "not planned", "effort": "low", "text": "The property sheet of cameras and the route that renames would serve them; neither is offered for these kinds yet." },
-        { "name": "Trigger an output by hand", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "Outputs have the tasks Activate, Deactivate and Trigger in Config REST. A rule can switch an output.", "source": "openapi" }
+        { "name": "Microphones, speakers, metadata, inputs, outputs: settings page, rename later", "client": "mc", "status": "missing", "plan": "planned", "effort": "low", "text": "The property sheet of cameras and the route that renames would serve them; neither is offered for these kinds yet." },
+        { "name": "Trigger an output by hand", "client": "sc", "status": "missing", "plan": "planned", "effort": "low", "text": "Outputs have the tasks Activate, Deactivate and Trigger in Config REST. A rule can switch an output.", "source": "openapi" }
       ]
     },
     {
@@ -162,9 +162,9 @@
       "items": [
         { "name": "Alarm list", "client": "sc", "status": "built", "text": "The alarms you may see, search, the states Open, New, In progress, On hold and Closed, the number of new ones on the switch, a message for a new alarm. The newest 1000 of a state.", "where": "alarms.rs, alarms.js; /api/alarms, /api/alarms/changes", "docs": "viewing/alarms/" },
         { "name": "Alarm handling", "client": "sc", "status": "built", "text": "Acknowledge, put on hold, close (with a reason and comment where the definition wants one), assign to yourself, comment; one alarm or up to 100 at once, with your own login. A dialog with history and the alarm's cameras, live or from its moment; the grid stays as it is.", "where": "/api/alarms/act, /api/alarms/{id}", "docs": "viewing/alarms/" },
-        { "name": "Assign an alarm to somebody else, change its priority", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "The one change Milestone takes carries both fields already.", "source": "AGENTS.md 6.16" },
+        { "name": "Assign an alarm to somebody else, change its priority", "client": "sc", "status": "missing", "plan": "planned", "effort": "low", "text": "The one change Milestone takes carries both fields already.", "source": "AGENTS.md 6.16" },
         { "name": "Delete alarms", "client": "sc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not measured." },
-        { "name": "Alarm sound", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "No sound." },
+        { "name": "Alarm sound", "client": "sc", "status": "missing", "plan": "planned", "effort": "low", "text": "No sound." },
         { "name": "Alarms on a map", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "There are no maps (see Views and video walls)." },
         { "name": "Alarm reports (statistics)", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Milestone's alarm statistics can be read; not used.", "source": "AGENTS.md 6.11" }
       ]
@@ -173,7 +173,7 @@
       "title": "Logs, reports and monitoring",
       "items": [
         { "name": "System log and audit log", "client": "mc", "status": "built", "text": "Ranges up to 31 days, search, a filter per field, columns to choose and widen. Needs 2026 R1 or newer with the API Gateway.", "where": "mslogs.rs: /api/milestone/logs/{kind}", "docs": "guide/milestone-logs/" },
-        { "name": "Export of the logs", "client": "mc", "status": "missing", "plan": "not planned", "effort": "low", "text": "Shown, not exported." },
+        { "name": "Export of the logs", "client": "mc", "status": "missing", "plan": "planned", "effort": "low", "text": "Shown, not exported." },
         { "name": "Rule-triggered log", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not used; the rule log was not looked into.", "source": "AGENTS.md 6.14" },
         { "name": "System Monitor: servers, storage and cameras", "client": "mc", "status": "built", "text": "The Overview: cameras online, recording servers connected, the fullest storage, device licences; each recording server with its storages and retention; cameras by state. Collected while somebody looks.", "where": "sysstatus.rs, status.js; /api/status/system", "docs": "guide/overview/" },
         { "name": "System Monitor: CPU, memory, network and their history", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Milestone's Status API was not looked into." },
@@ -203,7 +203,7 @@
         { "name": "Bookmarks: see, make, change, delete", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "Milestone documents bookmark management in its Server Command service (SOAP), which OpenXClient uses already for other calls. A rule can set a bookmark.", "source": "Milestone documentation" },
         { "name": "Search: motion, smart search, people and vehicles", "client": "sc", "status": "missing", "plan": "not planned", "effort": "extreme", "text": "No documented protocol for it was found; Smart Client does it through Milestone's .NET libraries (not verified in detail)." },
         { "name": "Sequence explorer", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The recordings of a camera are read already (previous and next recording)." },
-        { "name": "Retrieve recordings from the camera's own storage", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "Cameras have the task RetrieveEdgeStorage in Config REST; a rule can retrieve them.", "source": "openapi" }
+        { "name": "Retrieve recordings from the camera's own storage", "client": "sc", "status": "missing", "plan": "planned", "effort": "low", "text": "Cameras have the task RetrieveEdgeStorage in Config REST; a rule can retrieve them.", "source": "openapi" }
       ]
     },
     {
@@ -303,7 +303,7 @@
       { "name": "A log that says who did what", "status": "built", "text": "One line per event with a reference that is on the request, on every call to Milestone it caused, in Activity and in an error message.", "docs": "guide/activity-log/#log" },
       { "name": "Patience with a Milestone that does not answer", "status": "untried", "text": "After five requests without an answer OpenXClient waits 5 to 60 seconds with a countdown. Tested with a stand-in, never tripped by a real system.", "docs": "help/troubleshooting/#milestone-is-not-answering" },
       { "name": "Fair share of Milestone", "status": "built", "text": "At most six requests at once for everybody, four per person; permission changes one a second.", "docs": "help/limits/" },
-      { "name": "Installer and a Windows account of its own", "status": "untried", "text": "A virtual service account, the data folder restricted to it, a firewall rule for the Domain and Private profiles. Installed, upgraded, repaired and removed by the release workflow on a clean Windows; not yet used with a real Milestone system.", "docs": "start/installation/#firewall-and-port" },
+      { "name": "Installer and a Windows account of its own", "status": "built", "text": "A virtual service account, the data folder restricted to it, a firewall rule for the Domain and Private profiles. Installed, upgraded, repaired and removed by the release workflow on a clean Windows, and set up with a real Milestone system.", "docs": "start/installation/#firewall-and-port" },
       { "name": "Installer signed with a certificate", "status": "missing", "plan": "planned", "text": "The installer of this release is not signed; check it against its checksum." },
       { "name": "Service for Linux or macOS", "status": "missing", "plan": "not planned", "text": "The service is a Windows service." }
     ]

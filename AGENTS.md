@@ -400,8 +400,8 @@ default as the installed service**: on a computer with the service installed alw
 and neither can unseal the other's stored password. At the start the service writes a WARN line when
 anybody else may read the folder (`win::readable_by_others`).
 
-**Installer** (WiX 5.0.2; installed, upgraded, repaired and removed by `release.yml` on a clean Windows runner, **not yet
-used with a real Milestone system**: the list for that is in `RELEASING.md`):
+**Installer** (WiX 5.0.2; installed, upgraded, repaired and removed by `release.yml` on a clean Windows runner; a build
+of the day before 0.1.0 was installed by the owner and set up with a real Milestone system; the full list is in `RELEASING.md`):
 
 - Data folder: every user may make a folder under `%ProgramData%`, with links in it, or a link in its
   place, and what runs as SYSTEM would follow it. So the MSI has no `CreateFolder`, no `icacls` and no
@@ -2651,9 +2651,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages, failover
   servers and groups, mobile server.
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
-  server report for administrators (2.8), Milestone audit and system logs, own certificate, installer
-  (its row "Installer and a Windows account of its own" is `untried` in `features.json` until the install test
-  of `RELEASING.md` is done).
+  server report for administrators (2.8), Milestone audit and system logs, own certificate, installer.
 - Viewing mode: tree of cameras, camera groups, own views (private or shared by an administrator) and
   XProtect views (changed, made and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live
   or Archive; links by hash; digital zoom; stream statistics; settings of the browser.
@@ -2691,7 +2689,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   system), a change of the settings of a Sunclock time profile (6.17: never sent), hot standby (6.10), the Clear
   tasks on groups other than camera groups (6.5), rule actions other than a log entry and a bookmark and plug-in
   stop actions (6.17: looked ahead, never written).
-- Installer and Windows service (installed on the clean runner of `release.yml` only, without a Milestone system): the log and server
+- Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
   the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
@@ -2699,10 +2697,32 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Exercised in a browser against a real system (2026-12): stream add and remove from the page, drag of
   a multi-selection onto a device group, a tick made just before Save in the role editor.
 
-**Planned, in backlog order**
+**Planned, in backlog order** (chosen by the owner, 2026-12-16)
 
-1. Sign-in with Windows (AD) accounts. Licence activation.
-2. Export: audio (no microphone of the test system records).
+To build:
+
+1. Alarms: assign to somebody else and change the priority (measure both on a test alarm first; who may not read
+   the users at Milestone needs another source for the names).
+2. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
+3. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
+4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
+5. A sound for a new alarm: a Client Setting, off at first.
+6. Activity, Log and Milestone's logs as CSV, with the filters that are set.
+7. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
+8. Sign-in with Windows (AD) accounts. Licence activation.
+9. Export: audio (no microphone of the test system records).
+
+To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
+
+1. Rules with other actions than a log entry and a bookmark, made switched off.
+2. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
+3. A Milestone that stops answering, with a relay between a dev instance and the management server.
+4. Storage of a camera changed with its recordings.
+5. Clearing a role in groups other than camera groups.
+6. The settings of a Sunclock time profile.
+
+Not wanted for now: recording started and stopped by hand, passwords of several devices at once, tries of moving
+hardware to another recording server and of hot standby.
 
 **Known limitations** (each is explained in the section named)
 
@@ -2742,8 +2762,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - A stored connection cannot be read by another Windows account (a change of the service's account, a
   copied database): the first setup is asked again. An older build cannot read a newer database's
   connection.
-- The installed service has not been used with a real Milestone system yet: the installer was tried by `release.yml`
-  on a clean Windows runner only (`RELEASING.md`, "Install test").
+- The released MSI of 0.1.0 itself was tried by `release.yml` on a clean Windows runner; with a real Milestone system
+  a build of the day before was installed and set up, not every line of the install test (`RELEASING.md`) was gone through.
 - "Edit" on a single device cannot be granted (6.5). Clear tasks were measured on camera groups only.
 - Video Push of the mobile server: the switch and the number of channels only (6.10).
 - Work schedules do not treat daylight-saving changes specially.

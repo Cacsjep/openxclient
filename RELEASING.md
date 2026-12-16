@@ -153,7 +153,7 @@ upgrade over an installed one.
 ### Install test, by hand, after a change of the installer
 
 On a test computer, in an elevated PowerShell (0.1.0 was installed by the release workflow on a
-clean Windows runner only, not yet beside a real Milestone system):
+clean Windows runner; a build of the day before ran beside a real Milestone system, without this whole list):
 
 - `msiexec /i OpenXClient-<version>-win-x64.msi PORT=5391 /l*v install.log`; the service `OpenXClient` runs as
   `NT SERVICE\OpenXClient` (`sc.exe qc OpenXClient`) and listens on the port.
