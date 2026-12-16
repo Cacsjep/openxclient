@@ -2869,6 +2869,7 @@ Chosen next, one after the other (owner, 2026-12-16), in this order:
 12. Alarm statistics by time, camera, priority and state, as a report too.
 13. Sign-in through an external identity provider, on Milestone's own sign-in page (6.1), and the provider with its claims
     set up here (`loginProviders`).
+14. Milestone's Tools > Options (`toolOptions`) as one page with tabs; the external identity provider is one of them.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
