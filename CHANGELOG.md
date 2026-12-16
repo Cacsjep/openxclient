@@ -24,6 +24,8 @@ that name.
 - One picker for everything chosen from a list: search, ticks, folders, "All …" standing for its whole kind, and switched-off things hidden until "Show disabled".
 - List pages as cards, strips, lanes and tables: user groups, work schedules and reports as cards, users as a directory under their letters, recording servers as strips, failover servers as lanes per group, device groups and cameras as tables that fold open.
 - Menus without a title line, with the key that does the same beside an entry.
+- The rows in the lists of rules, alarm definitions and XVideo-Wall have the menu of the tree (right mouse button or menu key).
+- States, chips and fill bars look the same on every page; a storage that is nearly full says so in words in the table of storages.
 - Messages (toasts) at the top right, under the round button, each with the icon of its kind.
 - Add hardware with a scan of addresses or a range, or with Express scan, which finds the devices on the network of the recording server by itself; rename, enable, update, move, replace and remove hardware; change its password.
 - Camera page with the tabs Info, Settings, Streams, Record, Motion, Events, Client and Privacy, one search and one save bar.

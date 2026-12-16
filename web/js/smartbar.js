@@ -8,11 +8,11 @@
 //   smartBar({ mode, setMode, settings, signOut })   the shell says how the modes, the settings and the sign-out are reached
 //   openSmartBar()                                   opens it (again a press of its key closes it)
 //   closeSmartBar()
-import { h, ic, NATURAL, toast, when } from './util.js';
+import { h, ic, icon, svg, keep, kept, byName, toast, when } from './util.js';
 import { get } from './api.js';
-import { S, onReset } from './state.js';
+import { S, CAM_TONE, onReset } from './state.js';
 import { go, view } from './nav.js';
-import { client, comboOf, setTheme, theme, keep, kept } from './client.js';
+import { client, comboOf, setTheme, theme } from './client.js';
 import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
@@ -21,7 +21,6 @@ import { formDialog, momentField } from './ui.js';
 
 const MOST = 50; // rows shown: the best of what matches
 const RECENT = 10; // picks remembered per user
-const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const GRID = svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3');
 const SHARED = svg('M16,13C15.71,13 15.38,13 15.03,13.05C16.19,13.89 17,15 17,16.5V19H23V16.5C23,14.17 18.33,13 16,13M8,13C5.67,13 1,14.17 1,16.5V19H15V16.5C15,14.17 10.33,13 8,13M8,11A3,3 0 0,0 11,8A3,3 0 0,0 8,5A3,3 0 0,0 5,8A3,3 0 0,0 8,11M16,11A3,3 0 0,0 19,8A3,3 0 0,0 16,5A3,3 0 0,0 13,8A3,3 0 0,0 16,11Z');
 const FULL = svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z');
@@ -36,7 +35,6 @@ const ORDER = Object.keys(KINDS);
 // How much of the way in the tree a row shows under its name: not the folders its heading names already.
 const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9 };
 // How a camera is, as both trees say it: the colour of its icon and, when it is not online, the word.
-const TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
 const WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
 const VIEWING = new Set(['cam', 'grp', 'view', 'xview', 'alarm']);
 // The chips under the field: one kind of thing at a time (Alt+1…, Alt+0 all). A chip is there only when something of its kind is.
@@ -244,7 +242,7 @@ function results(all, text, only = null) {
   const rank = new Map(lately.map((id, i) => [id, i]));
   const mode = shell?.mode();
   if (!words.length && only) { // a chip without words: all of its kind, recent first
-    const list = [...all].sort((a, b) => (rank.has(b.id) - rank.has(a.id)) || ((a.state === 'disabled') - (b.state === 'disabled')) || (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || NATURAL.compare(a.title, b.title));
+    const list = [...all].sort((a, b) => (rank.has(b.id) - rank.has(a.id)) || ((a.state === 'disabled') - (b.state === 'disabled')) || (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0) || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || byName(a.title, b.title));
     return grouped(list.slice(0, MOST));
   }
   if (!words.length) {
@@ -263,7 +261,7 @@ function results(all, text, only = null) {
     if (x.state === 'disabled') s -= 5; // a switched-off copy of a name comes after the camera that works
     hits.push([s, x]);
   }
-  hits.sort((a, b) => b[0] - a[0] || ORDER.indexOf(a[1].kind) - ORDER.indexOf(b[1].kind) || NATURAL.compare(a[1].title, b[1].title));
+  hits.sort((a, b) => b[0] - a[0] || ORDER.indexOf(a[1].kind) - ORDER.indexOf(b[1].kind) || byName(a[1].title, b[1].title));
   return grouped(hits.slice(0, MOST).map(([, x]) => x));
 }
 function grouped(list) {
@@ -283,7 +281,7 @@ export function openSmartBar() {
   // The keys, at the foot as the SmartBar plugin has them (owner's wish): a key and its word, nothing more.
   const key = (keys, word) => h('span', { class: 'sb-key' }, keys.map((k) => h('kbd', null, k)), word);
   const foot = h('div', { class: 'sb-foot', 'aria-hidden': 'true' }, key(['↑', '↓'], 'Move'), key(['↵'], 'Open'), key(['Shift', '↵'], 'Settings'), key(['Tab'], 'Choose'), key(['Alt', '1…'], 'Only'), key(['Esc'], 'Close'));
-  const d = h('dialog', { class: 'sb', 'aria-label': 'Smart bar' }, h('div', { class: 'sb-head' }, h('span', { class: 'sb-i', prop: { innerHTML: ic('search') } }), input), chips, list, foot);
+  const d = h('dialog', { class: 'sb', 'aria-label': 'Smart bar' }, h('div', { class: 'sb-head' }, icon('search', 'sb-i'), input), chips, list, foot);
   let only = null; // the chip that is on, or all
   let all = [];
   let rows = []; // the items in the order of the rows
@@ -304,7 +302,7 @@ export function openSmartBar() {
         const chosen = x.cam && picked.includes(x.cam);
         const word = WORD[x.state]; // as in the trees: the icon says it, the word is in the tip and what is read out
         const row = h('div', { class: `sb-row${chosen ? ' on' : ''}`, role: 'option', id: `sb-${i}`, 'aria-selected': String(i === at), 'aria-label': word ? [x.title, word, x.sub].filter(Boolean).join(', ') : null, 'data-tip': word ? `${x.title}: ${word}` : null, dataset: { i } },
-          h('span', { class: `sb-ri${TONE[x.state] ? ` is-${TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
+          h('span', { class: `sb-ri${CAM_TONE[x.state] ? ` is-${CAM_TONE[x.state]}` : ''}`, prop: { innerHTML: chosen ? ic('check') : x.icon } }),
           h('span', { class: 'sb-t' }, x.title),
           x.sub ? h('span', { class: 'sb-s' }, x.sub) : null,
           x.page && x.run !== x.page ? h('button', { class: 'sb-page', type: 'button', tabindex: '-1', 'aria-label': 'Configuration', 'data-tip': 'Configuration', prop: { innerHTML: ic('cog') } }) : null);

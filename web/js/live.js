@@ -24,8 +24,8 @@
 // The service sends the camera's own video (H.264/H.265) in a WebSocket; WebCodecs decodes it and
 // the newest picture is drawn on a canvas. Where the browser cannot decode it, the view asks for
 // JPEG images instead. A camera that is offline, not licensed or disabled is never connected to.
-import { h, fill, ic, bitrate } from './util.js';
-import { get, report } from './api.js';
+import { h, fill, ic, icon, bitrate } from './util.js';
+import { get, report, socketUrl } from './api.js';
 import { view as openViewing } from './nav.js';
 import { tally } from './stats.js';
 
@@ -209,7 +209,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     } catch { /* starts without a picture */ }
   }
   const waitLine = h('span', {});
-  const wait = h('div', { class: 'live-wait', role: 'status', dataset: { name } }, h('span', { class: 'live-spin', prop: { innerHTML: ic('spinner') } }), waitLine);
+  const wait = h('div', { class: 'live-wait', role: 'status', dataset: { name } }, icon('spinner', 'live-spin'), waitLine);
   const cardIcon = h('span', { class: 'live-ci' });
   const cardTitle = h('strong', {});
   const cardText = h('p', {});
@@ -553,9 +553,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     connectAt = performance.now();
     let socket;
     try {
-      const url = new URL(`api/live/${encodeURIComponent(cameraId)}?size=${tile ? 'tile' : 'full'}`, document.baseURI);
-      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(url);
+      socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${tile ? 'tile' : 'full'}`));
     } catch {
       phase = 'final';
       card = { kind: 'error', text: 'This browser did not open the connection for the live view.' };
@@ -730,7 +728,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
 const TONE = { online: 'on', offline: 'bad', unknown: 'warn' };
 const STATE = { online: 'Online', offline: 'Offline', unlicensed: 'Not licensed', disabled: 'Disabled', unknown: 'Unknown' };
 /** The badge of something that is being started: it turns until its recording server runs it. */
-export const startingBadge = () => h('span', { class: 'badge starting' }, h('span', { class: 'spin', prop: { innerHTML: ic('spinner') } }), 'Starting…');
+export const startingBadge = () => h('span', { class: 'badge starting' }, icon('spinner', 'spin'), 'Starting…');
 /** The badge of a camera's state, as the status pages show it too. */
 export const stateBadge = (row) => (asShown(row).state === 'starting' ? startingBadge() : h('span', { class: `badge ${TONE[row.state] || ''}` }, STATE[row.state] || row.state || 'Unknown'));
 

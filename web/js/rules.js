@@ -2,11 +2,11 @@
 // the plain kinds (user-defined events, time profiles, notification profiles, analytics events, generic events). Rules and
 // alarm definitions have pages of their own (rulewiz.js, alarmdefs.js). Everything is read and written with the user's own
 // login: Milestone decides who may see and change what.
-import { h, fill, icon, toast, matches, findToggle, NATURAL, when, plural } from './util.js';
+import { h, fill, toast, findToggle, byNameOf, when, plural } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, working } from './ui.js';
+import { confirmDialog, formDialog, menuAt, said, working } from './ui.js';
 import { rows, label, names as linkNames, forgetThings, learnWhy } from './fields.js';
 import { calendarPart, ONE, SERIES } from './timeprofiles.js';
 
@@ -51,7 +51,7 @@ export async function loadKind(kind) {
     const r = await get(k.api);
     // Milestone that cannot read its rules answers no list (the service says why): what was read before stays, as after a failure.
     if (mine === c.asked && r.error) { c.error = r.error; c.unreadable = r.unreadable || null; } else if (mine === c.asked) {
-      c.items = (r.items || []).sort((a, b) => NATURAL.compare(a.name || '', b.name || ''));
+      c.items = (r.items || []).sort(byNameOf);
       c.error = '';
       c.unreadable = r.unreadable || null;
       for (const x of c.items) if (x.id) linkNames.set(String(x.id).toLowerCase(), x.name);
@@ -113,11 +113,13 @@ export function rxActions(n) {
     canKind(k) && !builtIn(x) && { label: 'Delete…', icon: 'trash', danger: true, run: () => remove(k.key, x) },
   ];
 }
+/** The right mouse button and the menu key on a row of a list open the menu the same thing has in the tree. */
+export const rowMenu = (kind, item) => (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, rxActions({ kind: 'rxitem', rxKind: kind, item }), item.name); };
 /** Rules and alarm definitions hang their own new, copy and delete in here (rulewiz.js, alarmdefs.js). */
 export const hooks = { create: {}, copy: {}, remove: {}, page: {}, list: {}, more: {} };
 
 /** The mark of something that is switched off. */
-export const offMark = () => h('span', { class: 'rx-off' }, icon('minuscircle'), 'Off');
+export const offMark = () => said('minuscircle', 'Off', 'off');
 export const builtIn = (x) => typeof x.subtype === 'string' && x.subtype !== 'UserDefined';
 
 // ---------- actions
@@ -202,32 +204,22 @@ function pageOf(main, ctx) {
 function listPage(main, { chrome }, k) {
   let term = '';
   const search = h('ak-field', { type: 'search', placeholder: `Search ${many(k)}…`, oninput: (e) => { term = e.currentTarget.value; paint(); } });
-  // Rules and alarm definitions show their list their own way (rulewiz.js, alarmdefs.js), with their search in their own row.
-  const own = hooks.list[k.key]?.({ repaint: () => paint(), search: findToggle(search, `Search ${many(k)}`), term: () => term });
-  chrome({ title: k.title, icon: k.icon, actions: [own ? null : findToggle(search, `Search ${many(k)}`), canKind(k) ? h('button', { class: 'pill primary', type: 'button', onclick: () => create(k.key) }, `New ${k.word}`) : null] });
+  // Every kind draws its own list (rulewiz.js, alarmdefs.js, walls.js, rxlists.js), with the search in its own row.
+  const own = hooks.list[k.key]({ repaint: () => paint(), search: findToggle(search, `Search ${many(k)}`), term: () => term });
+  chrome({ title: k.title, icon: k.icon, actions: [canKind(k) ? h('button', { class: 'pill primary', type: 'button', onclick: () => create(k.key) }, `New ${k.word}`) : null] });
   const box = h('div', {});
   const paint = () => {
     const items = itemsOf(k.key);
     const error = errorOf(k.key);
-    if (own) {
-      const shown = items?.length ? own.show(items) : null;
-      fill(box, error ? h('ak-banner', { kind: 'bad' }, error) : null, k.key === 'rules' ? hooks.unreadable?.() : null,
-        !items ? (error ? null : h('ak-empty', { kind: 'loading', heading: 'Reading' })) : items.length ? [own.bar, shown || h('ak-empty', { heading: 'Nothing matches' })] : h('ak-empty', { heading: `No ${many(k)}` }));
-      return;
-    }
-    const shownItems = (items || []).filter((x) => matches(`${x.name} ${x.description || ''}`, term));
+    const shown = items?.length ? own.show(items) : null;
     fill(box, error ? h('ak-banner', { kind: 'bad' }, error) : null, k.key === 'rules' ? hooks.unreadable?.() : null,
-      !items ? (error ? null : h('ak-empty', { kind: 'loading', heading: 'Reading' }))
-        : shownItems.length ? h('div', { class: 'group' }, shownItems.slice(0, 500).map((x) => h('button', { class: 'row', type: 'button', onclick: () => go(`rx:${k.key}/${x.id}`) },
-          h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'), x.description || x.summary ? h('span', { class: 'sub' }, x.summary || x.description) : null),
-          x.enabled === false ? h('span', { class: 'badge' }, 'off') : null)))
-          : h('ak-empty', { heading: items.length ? 'Nothing matches' : `No ${many(k)}` }));
+      !items ? (error ? null : h('ak-empty', { kind: 'loading', heading: 'Reading' })) : items.length ? [own.bar, shown || h('ak-empty', { heading: 'Nothing matches' })] : h('ak-empty', { heading: `No ${many(k)}` }));
   };
   const off = whenRulesChange(() => (main.isConnected ? paint() : off()));
   fill(main, box);
   paint();
   loadKind(k.key);
-  return { update: () => true, stop: () => { off(); own?.stop?.(); } };
+  return { update: () => true, stop: () => { off(); own.stop?.(); } };
 }
 
 /**

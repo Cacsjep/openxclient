@@ -20,11 +20,9 @@
 //   .running         a sequence goes on; .stop() ends it
 //   .key(e)          Alt+1…9 choose a tab; answers whether the key was taken
 //   .paint(), .destroy()
-import { h } from './util.js';
-import { menuAt } from './ui.js';
-import { keep, kept } from './client.js';
+import { h, svg, keep, kept } from './util.js';
+import { menuAt, isMenuKey } from './ui.js';
 
-const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const PIN = svg('M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z');
 const CLOSE = svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z');
 export const EVERY = [10, 30, 60]; // seconds a sequence stays on a tab
@@ -200,7 +198,7 @@ export function tabStrip({ key, show, look, what, busy = () => false }) {
     const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
     if (to !== undefined) { if (tabs[to]) { stop(); choose(to, true); } }
     else if (e.key === 'Delete' && !t.pinned) close([t]);
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { const r = e.target.getBoundingClientRect(); menu(t, r.left + 12, r.bottom); }
+    else if (isMenuKey(e)) { const r = e.target.getBoundingClientRect(); menu(t, r.left + 12, r.bottom); }
     else if (e.key === 'Enter' || e.key === ' ') { stop(); choose(i); }
     else return;
     e.preventDefault();

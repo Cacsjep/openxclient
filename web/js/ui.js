@@ -1,6 +1,6 @@
 // Pieces several views share: a dialog with a form, a menu at the pointer, tables that are comfortable to read.
 import { openPopup } from '../kit/kit.js';
-import { h, fill, ic, toast, byName, kept, keep } from './util.js';
+import { h, fill, ic, icon, toast, byName, kept, keep } from './util.js';
 import { isAdminUser, ADMIN_WHY } from './state.js';
 
 /** "AB" of "Anna Berg", "AN" of "anna": the initials a face shows. */
@@ -10,6 +10,23 @@ export function faces(names, most = 7) {
   const all = [...names].sort(byName);
   return h('span', { class: 'faces', role: 'img', 'aria-label': all.join(', '), 'data-tip': all.join('\n') },
     all.slice(0, most).map((n) => h('span', { class: 'face' }, initials(n))), all.length > most ? h('span', { class: 'face more' }, `+${all.length - most}`) : null);
+}
+
+/** A state with its icon and word, never by colour alone: `tone` "on", "warn", "bad", "acc" (the accent) colours the icon, "off" greys both. `cls` "wraps" for a sentence. */
+export const said = (iconName, word, tone = '', cls = '') => h('span', { class: ['said', tone && `t-${tone}`, cls].filter(Boolean).join(' ') }, icon(iconName), word);
+/** A chip that names a thing: icon and name, no button. `acc` gives the icon the accent. */
+export const tag = (iconName, text, { tip = null, acc = false } = {}) => h('span', { class: `tag-chip${acc ? ' acc' : ''}`, title: tip }, icon(iconName), h('span', {}, text));
+export const tags = (...list) => h('span', { class: 'tag-chips' }, list);
+/**
+ * A thin bar of parts `[count, tone, label, text]`: `tone` "ok", "warn", "bad", "off", "fill" (how full something is while nothing is
+ * wrong with it) or none (what is left). A part of nothing is left out, and with none at all the bar is its track. Its label and tip say
+ * the parts (`text` instead of the count); beside "warn" and "bad" stands `said` or an icon with its words.
+ */
+export function shareBar(parts) {
+  const shown = parts.filter((x) => x[0] > 0);
+  const words = shown.map((x) => `${x[2]}: ${x[3] || x[0].toLocaleString()}`).join(', ');
+  return h('span', { class: 'share-bar', role: 'img', 'aria-label': words || 'No figures', 'data-tip': words || null },
+    shown.length ? shown.map((x) => h('i', { class: x[1] ? `is-${x[1]}` : null, style: `flex-grow:${x[0]}` })) : h('i', { style: 'flex-grow:1' }));
 }
 
 /** Runs a job and says what went wrong, if anything did. Answers whether it went well. */
@@ -133,6 +150,24 @@ export function rowKeys(box, selector, { menu = null, del = null, open = null, m
     else if (menu && isMenuKey(e)) { const b = row.getBoundingClientRect(); menu(row, b.left + 40, b.bottom); } else return;
     e.preventDefault();
   });
+}
+
+/**
+ * A handle that is dragged to change a width: `begin(e)` at the press, `move(e)` while it is dragged, `end()` once the press is over,
+ * however it ended (a release and a cancelled press both lose the pointer). `step(by)` is a step of ← and → (24 px, to the right
+ * more), and those keys stay with the handle; `reset()` is a double press. It has the class `on` while it is dragged.
+ */
+export function divider(handle, { begin = null, move, end = null, step = null, reset = null }) {
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    begin?.(e);
+    handle.classList.add('on');
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('lostpointercapture', () => { handle.removeEventListener('pointermove', move); handle.classList.remove('on'); end?.(); }, { once: true });
+  });
+  if (reset) handle.addEventListener('dblclick', reset);
+  if (step) handle.addEventListener('keydown', (e) => { const by = { ArrowRight: 24, ArrowLeft: -24 }[e.key]; if (by) { e.preventDefault(); e.stopPropagation(); step(by); } });
 }
 
 /** Closes every dialog and menu, whatever it is doing: nobody is signed in any more, or the shell is built again. */
@@ -482,17 +517,12 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
       if (!th.querySelector('.col-grip')) {
         const grip = h('span', { class: 'col-grip', 'aria-hidden': 'true' });
         grip.addEventListener('click', (e) => e.stopPropagation());
-        grip.addEventListener('dblclick', (e) => { e.stopPropagation(); delete widths[key]; keepJson(widthsKey, widths); setColumn(i, 0); lay(); });
-        grip.addEventListener('pointerdown', (e) => {
-          e.preventDefault(); e.stopPropagation();
-          grip.setPointerCapture(e.pointerId);
-          const from = e.clientX;
-          const was = th.getBoundingClientRect().width;
-          const move = (m) => { widths[key] = Math.round(Math.max(48, was + m.clientX - from)); setColumn(i, widths[key]); lay(); };
-          const up = () => { grip.removeEventListener('pointermove', move); keepJson(widthsKey, widths); };
-          grip.addEventListener('pointermove', move);
-          grip.addEventListener('pointerup', up, { once: true });
-          grip.addEventListener('pointercancel', up, { once: true });
+        let from = 0; let was = 0;
+        divider(grip, {
+          begin: (e) => { e.stopPropagation(); from = e.clientX; was = th.getBoundingClientRect().width; },
+          move: (e) => { widths[key] = Math.round(Math.max(48, was + e.clientX - from)); setColumn(i, widths[key]); lay(); },
+          end: () => keepJson(widthsKey, widths),
+          reset: (e) => { e.stopPropagation(); delete widths[key]; keepJson(widthsKey, widths); setColumn(i, 0); lay(); },
         });
         th.append(grip);
       }
@@ -557,7 +587,7 @@ export function filterMenu({ store, offer, label, build, removed }) {
   const was = keptJson(store, []);
   let added = Array.isArray(was) ? was.filter((key) => typeof key === 'string').slice(0, 40) : [];
   const el = h('div', { class: 'filters' });
-  const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu' }, h('span', { class: 'i', prop: { innerHTML: ic('filter') } }), 'Filter');
+  const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu' }, icon('filter'), 'Filter');
   const left = () => offer().filter((f) => !added.includes(f.key));
   const paint = () => {
     fill(el, added.map((key) => {

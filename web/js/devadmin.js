@@ -1,18 +1,17 @@
 // Device groups (as Management Client has them, one tree per kind of device), the steps of
 // "Add hardware" and the removing of a hardware. Milestone creates a new hardware and its devices
 // switched off; the last steps name them, switch them on and put them into groups.
-import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, NATURAL } from './util.js'; // NATURAL: the one order of names
+import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, icon, arrow, byName, byNameOf } from './util.js';
 import { dragged } from './tree.js';
 import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog, working, progressDialog, field, menuAt } from './ui.js';
+import { formDialog, confirmDialog, working, progressDialog, field, menuAt, isMenuKey, said, shareBar } from './ui.js';
 import { picker, pickDialog } from './picker.js';
 import { go } from './nav.js';
 import { licenceNote } from './licenses.js';
-import { S, can, reloadAll, refreshStatus, onReset } from './state.js';
-import { EVERY, poll, arrow, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting } from './status.js';
+import { S, CAM_TONE, can, reloadAll, refreshStatus, onReset } from './state.js';
+import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting } from './status.js';
 import { unsavedOn, forgetChanges, changeHardwarePassword, NAME_AT_MOST } from './device.js';
 
-const byName = (a, b) => NATURAL.compare(a.name || '', b.name || '');
 const stop = (sentence) => { throw new Error(sentence); };
 /** Milestone's manual advises fewer devices than this in one group. */
 export const GROUP_LIMIT = 400;
@@ -37,7 +36,7 @@ const listeners = new Set();
 // Another user signs in, or the rights changed: nothing of the groups read before is shown.
 onReset(() => { for (const c of cache.values()) c.asked++; cache.clear(); });
 const slot = (kind) => { if (!cache.has(kind)) cache.set(kind, { groups: null, error: '', asked: 0, busy: 0 }); return cache.get(kind); };
-const sorted = (g) => ({ ...g, groups: (g.groups || []).map(sorted).sort(byName), devices: [...(g.devices || [])].sort(byName) });
+const sorted = (g) => ({ ...g, groups: (g.groups || []).map(sorted).sort(byNameOf), devices: [...(g.devices || [])].sort(byNameOf) });
 
 /** Calls `fn` whenever groups were read again. Answers a function that ends it. */
 export function whenGroupsChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -53,7 +52,7 @@ export async function loadGroups(kind) {
   c.busy += 1;
   try {
     const r = await get(`devicegroups/${kind}`);
-    if (mine === c.asked) { c.groups = (r.groups || []).map(sorted).sort(byName); c.error = ''; }
+    if (mine === c.asked) { c.groups = (r.groups || []).map(sorted).sort(byNameOf); c.error = ''; }
   } catch (e) {
     if (mine === c.asked) c.error = e.message; // what was read before stays
   }
@@ -163,7 +162,7 @@ export async function deleteGroup(kind, g) {
 /** Several groups after one question that lists them, one after another. `pairs`: [[kind, group]]. */
 export async function deleteGroups(pairs, { done = () => {} } = {}) {
   if (pairs.length === 1) { await deleteGroup(...pairs[0]); return done(); }
-  const rows = pairs.map(([kind, g]) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, h('span', { class: 'go', prop: { innerHTML: ic('folder') } })),
+  const rows = pairs.map(([kind, g]) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, icon('folder', 'go')),
     h('span', { class: 'grow' }, h('span', { class: 'title' }, g.name), h('span', { class: 'sub' }, [kindOf(kind).title, insideOf(kind, g) ? `has ${insideOf(kind, g)} in it` : 'empty'].join(' · ')))));
   if (!(await confirmDialog('These groups are deleted, with the groups in them. The devices themselves stay in Milestone.', { title: `Delete ${plural(pairs.length, 'group')}?`, ok: `Delete ${plural(pairs.length, 'group')}`, danger: true, wide: true, body: h('div', { class: 'group ask-list' }, rows) }))) return undefined;
   const { failed } = await progressDialog({ title: `Deleting ${plural(pairs.length, 'group')}`, items: pairs, name: ([, g]) => g.name, doing: 'deleting',
@@ -201,7 +200,6 @@ export function removeFromGroup(kind, g, devices) {
   return working(`Removing ${devices.length === 1 ? `“${devices[0].name}”` : count(kind, devices.length)} from “${g.name}”…`, () => removeMembers(kind, g, devices), '', `members:${g.id}`);
 }
 
-const CAM_TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
 /** A list of devices to tick, with a search. Resolves to the ticked ones, or to none when it was closed. */
 async function pickDevices({ title, kind, devices, label, note = () => '', run = () => {} }) {
   const said = h('span', { class: 'sec grow' });
@@ -322,7 +320,6 @@ export function clearPermissions(kind, g, below) {
 const opened = new Set(); // `${kind}:${id}` of the groups folded open, while the page lives in this tab
 const kindWord = (k) => cap1(k.one);
 const cap1 = (t) => t.replace(/^./, (c) => c.toUpperCase());
-export const stateWord = (iconName, text, tone) => h('span', { class: `dg-st t-${tone}` }, h('span', { class: 'i', prop: { innerHTML: ic(iconName) } }), text);
 
 /** How the devices of a group are: a bar of their parts and words beside it, never colour alone. Cameras by the state the tree last read; other devices only by their switch. */
 export function stateOfDevices(kind, devices) {
@@ -336,13 +333,12 @@ export function stateOfDevices(kind, devices) {
     else if (s === 'unlicensed') t.nolic++;
     else t.quiet++;
   }
-  const words = [t.bad ? stateWord('error', `${t.bad} offline`, 'bad') : null, t.nolic ? stateWord('warn', `${t.nolic} not licensed`, 'warn') : null,
-    t.off ? stateWord('minuscircle', `${t.off} disabled`, 'off') : null].filter(Boolean);
-  if (!words.length && kind === 'cameras' && t.on === devices.length) words.push(stateWord('done', 'All online', 'on'));
-  if (!words.length && kind !== 'cameras') words.push(stateWord('done', 'All enabled', 'quiet'));
-  const said = [t.on ? `${t.on} online` : '', t.bad ? `${t.bad} offline` : '', t.nolic ? `${t.nolic} not licensed` : '', t.off ? `${t.off} disabled` : '', t.quiet ? `${t.quiet} ${kind === 'cameras' ? 'not known yet' : 'enabled'}` : ''].filter(Boolean).join(', ');
+  const words = [t.bad ? said('error', `${t.bad} offline`, 'bad') : null, t.nolic ? said('warn', `${t.nolic} not licensed`, 'warn') : null,
+    t.off ? said('minuscircle', `${t.off} disabled`, 'off') : null].filter(Boolean);
+  if (!words.length && kind === 'cameras' && t.on === devices.length) words.push(said('done', 'All online', 'on'));
+  if (!words.length && kind !== 'cameras') words.push(said('done', 'All enabled', 'off'));
   return h('span', { class: 'dg-state' },
-    h('span', { class: 'dg-bar', role: 'img', 'aria-label': said }, Object.entries(t).filter(([, n]) => n).map(([k, n]) => h('i', { class: k, style: `flex:${n}` }))),
+    shareBar([[t.on, 'ok', 'Online'], [t.bad, 'bad', 'Offline'], [t.nolic, 'warn', 'Not licensed'], [t.off, 'off', 'Disabled'], [t.quiet, 'fill', kind === 'cameras' ? 'Not known yet' : 'Enabled']]),
     h('span', { class: 'dg-words' }, words));
 }
 
@@ -365,8 +361,8 @@ function groupTable({ tops, kindColumn = false }) {
     const tr = h('tr', { role: 'row', tabindex: '0', class: `d${Math.min(depth, 2)}`, 'aria-level': String(depth + 1), 'aria-expanded': has ? String(open) : null },
       h('td', { role: 'gridcell' }, h('span', { class: 'dg-name', style: `--d:${depth}` },
         h('button', { class: `dg-fold${has ? '' : ' none'}${open ? ' open' : ''}`, type: 'button', tabindex: '-1', 'aria-label': open ? `Fold “${g.name}”` : `Unfold “${g.name}”`, prop: { innerHTML: ic('chevron') } }),
-        h('span', { class: 'i', prop: { innerHTML: ic(open ? 'folderopen' : 'folder') } }), h('span', { class: 'title' }, g.name))),
-      kindColumn ? h('td', { role: 'gridcell', class: 'sec' }, h('span', { class: 'dg-kind', title: kindWord(k) }, h('span', { class: 'i', prop: { innerHTML: ic(k.icon) } }), h('span', { class: 'w' }, kindWord(k)))) : null,
+        icon(open ? 'folderopen' : 'folder'), h('span', { class: 'title' }, g.name))),
+      kindColumn ? h('td', { role: 'gridcell', class: 'sec' }, h('span', { class: 'dg-kind', title: kindWord(k) }, icon(k.icon), h('span', { class: 'w' }, kindWord(k)))) : null,
       h('td', { role: 'gridcell', class: 'num' }, inAll(g)),
       h('td', { role: 'gridcell', class: 'num sec' }, has ? g.groups.length : '–'),
       h('td', { role: 'gridcell', class: 'dg-st-cell' }, stateOfDevices(kind, below(g).map((x) => x.device))));
@@ -401,7 +397,7 @@ function groupTable({ tops, kindColumn = false }) {
     else if (e.key === 'ArrowLeft' && opened.has(r.key)) { e.preventDefault(); fold(r, false); }
     else if (e.key === 'Enter') { e.preventDefault(); go(groupKey(r.kind, r.g)); }
     else if (e.key === 'Delete' && can('management') && !r.g.builtIn) { e.preventDefault(); deleteGroup(r.kind, r.g); }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const b = tr.getBoundingClientRect(); menu(r, b.left + 40, b.bottom); }
+    else if (isMenuKey(e)) { e.preventDefault(); const b = tr.getBoundingClientRect(); menu(r, b.left + 40, b.bottom); }
   });
   // Devices dragged out of the tree go into the group they are dropped on, when it is of their kind.
   const target = (e) => { const r = rowOf.get(e.target.closest('tr')); const d = dragged(); return r && d?.devices && d.devKind === r.kind && can('management') ? r : null; };
@@ -423,7 +419,7 @@ function groupTable({ tops, kindColumn = false }) {
 
 const devOpen = new Set(); // hardware folded open and recording servers folded shut (`-<key>`), while the page lives in this tab
 const CAM_STATE = { online: ['done', 'Online', 'on'], offline: ['error', 'Offline', 'bad'], unlicensed: ['warn', 'Not licensed', 'warn'], disabled: ['minuscircle', 'Disabled', 'off'] };
-const camWord = (c) => stateWord(...(CAM_STATE[c.state] || ['infofill', 'Not known yet', 'quiet']));
+const camWord = (c) => said(...(CAM_STATE[c.state] || ['infofill', 'Not known yet', 'off']));
 const where = (uri) => (uri || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
 
 /**
@@ -449,8 +445,8 @@ function cameraTable() {
   const rowsOf = (rec) => {
     const rKey = `status/recorder:${rec.id}`;
     const cams = new Map(camerasIn(rec.id).map((c) => [c.id, c]));
-    const hws = [...hardwareIn(rec.id)].sort((a, b) => NATURAL.compare(a.name, b.name) || NATURAL.compare(a.address || '', b.address || ''))
-      .map((x) => ({ x, own: x.cameraIds.map((id) => cams.get(id)).filter(Boolean).sort(byName) }))
+    const hws = [...hardwareIn(rec.id)].sort((a, b) => byNameOf(a, b) || byName(a.address, b.address))
+      .map((x) => ({ x, own: x.cameraIds.map((id) => cams.get(id)).filter(Boolean).sort(byNameOf) }))
       .filter(({ x, own }) => !term || matches(`${x.name} ${x.address || ''} ${x.model || ''}`, term) || own.some((c) => matches(c.name, term)));
     if (term && !hws.length && !matches(rec.name, term)) return [];
     const open = isOpen(rKey, true);
@@ -459,7 +455,7 @@ function cameraTable() {
     return [row({ key: rKey, kind: 'recorder', node: rec, has: hws.length > 0, open, go: rKey }, 'd0',
       h('td', { role: 'gridcell' }, name(0, rKey, hws.length > 0, open, 'server', rec.name, off || '', off ? 'bad' : '')),
       h('td', { role: 'gridcell', class: 'sec dv-addr' }, where(rec.uri)),
-      h('td', { role: 'gridcell', class: 'dg-st-cell' }, rec.enabled === false ? stateWord('minuscircle', 'Disabled', 'off') : stateOfDevices('cameras', all.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
+      h('td', { role: 'gridcell', class: 'dg-st-cell' }, rec.enabled === false ? said('minuscircle', 'Disabled', 'off') : stateOfDevices('cameras', all.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
     ...(open ? hws.flatMap(({ x, own }) => {
       const hKey = `${rKey}/hw:${x.id}`;
       const hOpen = own.length > 0 && isOpen(hKey);
@@ -467,7 +463,7 @@ function cameraTable() {
       return [row({ key: hKey, kind: 'hardware', node: x, has: own.length > 0, open: hOpen, go: hKey }, `d1${x.enabled ? '' : ' is-off'}`,
         h('td', { role: 'gridcell' }, name(1, hKey, own.length > 0, hOpen, 'chip', x.name, x.model)),
         h('td', { role: 'gridcell', class: 'sec dv-addr mono' }, where(x.address)),
-        h('td', { role: 'gridcell', class: 'dg-st-cell' }, !x.enabled ? stateWord('minuscircle', 'Hardware disabled', 'off') : stateOfDevices('cameras', own.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
+        h('td', { role: 'gridcell', class: 'dg-st-cell' }, !x.enabled ? said('minuscircle', 'Hardware disabled', 'off') : stateOfDevices('cameras', own.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
       ...(hOpen ? shown.map((c) => {
         const cKey = `${hKey}/cam:${c.id}`;
         return row({ key: cKey, kind: 'camera', node: c, has: false, open: false, go: cKey }, `d2${c.state === 'disabled' ? ' is-off' : ''}`,
@@ -546,7 +542,7 @@ function cameraTable() {
     else if (e.key === ' ' && r.kind !== 'recorder') { e.preventDefault(); choose(r, { ctrlKey: true }); }
     else if (e.key === 'Escape' && picked.size) { e.preventDefault(); done(); }
     else if (e.key === 'Delete' && r.kind !== 'recorder') { e.preventDefault(); bulkDelete(chosen(r).map(nodeOf), { done }); }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const b = tr.getBoundingClientRect(); menu(r, b.left + 40, b.bottom); }
+    else if (isMenuKey(e)) { e.preventDefault(); const b = tr.getBoundingClientRect(); menu(r, b.left + 40, b.bottom); }
   });
   return { el: h('div', { class: 'dg-wrap' }, table), paint };
 }
@@ -678,7 +674,7 @@ export function deviceGroupPage(main, { chrome, param }) {
       g.groups.length ? [h('div', { class: 'cap' }, 'Groups'), subTable()] : null);
     if (wall) { wall.load(); return; }
     fill(body, g.devices.length ? [h('div', { class: 'cap' }, k.title), h('div', { class: 'group' }, g.devices.map((d) => h('div', { class: 'row' },
-      h('span', { class: 'cut start' }, h('span', { class: 'go', prop: { innerHTML: ic(k.icon) } })),
+      h('span', { class: 'cut start' }, icon(k.icon, 'go')),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name)),
       h('span', { class: `badge ${d.enabled ? 'on' : ''}` }, d.enabled ? 'Enabled' : 'Disabled'),
       h('button', { class: 'pill tiny', type: 'button', 'data-confirm': 'Press again', onclick: () => removeFromGroup(kind, g, [d]) }, 'Remove'))))]
@@ -724,7 +720,7 @@ export async function removeHardware(ids, { done = () => {} } = {}) {
   let all;
   try { all = await Promise.all(ids.map(hardwareFacts)); } catch (e) { toast(e.message, { kind: 'bad' }); return; }
   const one = all.length === 1 ? all[0] : null;
-  const rows = all.map((x) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, h('span', { class: 'go', prop: { innerHTML: ic('chip') } })),
+  const rows = all.map((x) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, icon('chip', 'go')),
     h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name), h('span', { class: 'sub' }, [x.address, x.parts.length ? x.parts.map(([k, list]) => plural(list.length, k.one)).join(', ') : 'no devices'].filter(Boolean).join(' · ')))));
   const devices = all.reduce((sum, x) => sum + x.parts.reduce((n, [, list]) => n + list.length, 0), 0);
   const body = [h('div', { class: 'group ask-list' }, rows),
@@ -832,7 +828,7 @@ async function updateHardware(hw) {
 function moveHardware(list, recorders, { done = () => {} } = {}) {
   list = [].concat(list);
   const one = list.length === 1 ? list[0] : null;
-  const others = (one ? recorders.filter((r) => r.id !== one.recorderId) : [...recorders]).sort(byName);
+  const others = (one ? recorders.filter((r) => r.id !== one.recorderId) : [...recorders]).sort(byNameOf);
   const to = h('ak-select', { label: 'Move to recording server', value: others[0]?.id || '' }, others.map((r) => h('option', { value: r.id }, r.name)));
   const nameOf = (id) => others.find((r) => r.id === id)?.name || 'the recording server';
   let target = '';
@@ -1150,8 +1146,8 @@ export async function addHardware(recorderId) {
   ];
   let method = 'express';
   const express = () => method === 'express';
-  const how = h('div', { class: 'wiz-methods', role: 'group', 'aria-label': 'Method' }, METHODS.map(([value, title, icon, text]) => h('button', { class: 'wiz-method', type: 'button', 'aria-pressed': String(value === method), dataset: { value } },
-    h('span', { class: 'wiz-method-icon', prop: { innerHTML: ic(icon) } }), h('span', { class: 'wiz-method-title' }, title), h('span', { class: 'wiz-method-text' }, text))));
+  const how = h('div', { class: 'wiz-methods', role: 'group', 'aria-label': 'Method' }, METHODS.map(([value, title, sign, text]) => h('button', { class: 'wiz-method', type: 'button', 'aria-pressed': String(value === method), dataset: { value } },
+    icon(sign, 'wiz-method-icon'), h('span', { class: 'wiz-method-title' }, title), h('span', { class: 'wiz-method-text' }, text))));
   how.addEventListener('click', (e) => {
     const b = e.target.closest('.wiz-method');
     if (!b) return;
@@ -1181,7 +1177,7 @@ export async function addHardware(recorderId) {
     fill(famSaid, !ticked.size ? null : allTicked() ? h('span', { class: 'bad' }, `All ${drivers.length} drivers are tried: that takes minutes for every address.`)
       : n > 60 ? `${n} drivers are tried: that can take a minute or more for every address.` : null);
   };
-  const famPicker = picker({ items: [...families.keys()].map((f) => ({ id: f, name: f, sub: families.get(f).map((d) => d.name).sort(NATURAL.compare).join(', '), icon: 'folder' })), picked: ticked, many: true, most: 100000,
+  const famPicker = picker({ items: [...families.keys()].map((f) => ({ id: f, name: f, sub: families.get(f).map((d) => d.name).sort(byName).join(', '), icon: 'folder' })), picked: ticked, many: true, most: 100000,
     placeholder: 'Search driver families…', empty: 'No driver family matches.', label: 'Driver families', foot: famSaid, change: () => { st.fresh = true; paintFamilies(); } });
   const drvPicker = picker({ items: drivers.map((d) => ({ id: d.id, name: d.name, sub: [d.group, d.inUse ? `in use by ${d.inUse}` : null].filter(Boolean).join(' · '), search: String(d.number), icon: 'chip' })), many: false,
     placeholder: 'Search drivers…', empty: 'No driver matches.', label: 'Drivers', change: (p) => { one = [...p][0] || ''; st.fresh = true; } });
@@ -1341,7 +1337,7 @@ export async function addHardware(recorderId) {
       // A login that fitted stays in the service (`kept`): the hardware is added with it from there.
       st.rows = (rows || []).map((f) => ({ address: f.address, status: f.found ? 'found' : f.answered ? 'answered' : 'none', mac: f.mac || '', driverId: f.driverId || '', express: f.driverId || '', onThis: !!f.onThisRecorder, onOther: !!f.onAnotherRecorder,
         factory: !!f.factoryLogin, userName: f.userName || '', note: f.note || '', login: f.kept ? { factoryLogin: true } : null, ticked: !!f.found && !!f.kept && !f.onThisRecorder && !f.onAnotherRecorder }))
-        .sort((a, b) => NATURAL.compare(plainAddress(a.address), plainAddress(b.address)));
+        .sort((a, b) => byName(plainAddress(a.address), plainAddress(b.address)));
     } catch (e) { if (!NOTHING.test(e.message)) st.failed = e.message; } // Milestone's error for "nothing took a login" is no failure: nothing was found
     if (mine !== expressRun) return;
     st.scanning = false;
@@ -1412,13 +1408,13 @@ export async function addHardware(recorderId) {
         for (const d of a.devs) if (was && d.field.value.startsWith(was)) d.field.value = (now + d.field.value.slice(was.length)).slice(0, NAME_AT_MOST);
         was = now;
       });
-      const rows = DEVICE_KINDS.flatMap((k) => [...(a.devices[k.kind] || [])].sort((x, y) => (x.channel ?? 0) - (y.channel ?? 0) || byName(x, y)).map((d, i, list) => {
+      const rows = DEVICE_KINDS.flatMap((k) => [...(a.devices[k.kind] || [])].sort((x, y) => (x.channel ?? 0) - (y.channel ?? 0) || byNameOf(x, y)).map((d, i, list) => {
         const dev = { kind: k.kind, id: d.id, original: d.name || '', check: h('ak-check', { checked: k.kind === 'cameras', label: `Enable ${d.name}`, 'data-tip': 'Enabled' }), field: labelled(h('ak-field', { value: d.name || '', maxlength: NAME_AT_MOST }), `Name of ${d.name || k.one}`) };
         a.devs.push(dev);
-        return h('div', { class: 'wiz-nrow', role: 'row' }, h('span', { class: 'wiz-tick', role: 'cell' }, dev.check), h('span', { class: 'wiz-kind', role: 'cell' }, h('span', { class: 'go', prop: { innerHTML: ic(k.icon) } }), `${k.one[0].toUpperCase()}${k.one.slice(1)}${list.length > 1 ? ` ${i + 1}` : ''}`), h('span', { role: 'cell' }, dev.field));
+        return h('div', { class: 'wiz-nrow', role: 'row' }, h('span', { class: 'wiz-tick', role: 'cell' }, dev.check), h('span', { class: 'wiz-kind', role: 'cell' }, icon(k.icon, 'go'), `${k.one[0].toUpperCase()}${k.one.slice(1)}${list.length > 1 ? ` ${i + 1}` : ''}`), h('span', { role: 'cell' }, dev.field));
       }));
       return h('div', { class: 'wiz-ngroup', role: 'rowgroup' },
-        h('div', { class: 'wiz-nrow top', role: 'row' }, h('span', { class: 'wiz-tick', role: 'cell' }, a.enable), h('span', { class: 'wiz-kind', role: 'cell' }, h('span', { class: 'go', prop: { innerHTML: ic('chip') } }), h('span', {}, 'Hardware', h('span', { class: 'sub' }, a.address))), h('span', { role: 'cell' }, a.nameField)),
+        h('div', { class: 'wiz-nrow top', role: 'row' }, h('span', { class: 'wiz-tick', role: 'cell' }, a.enable), h('span', { class: 'wiz-kind', role: 'cell' }, icon('chip', 'go'), h('span', {}, 'Hardware', h('span', { class: 'sub' }, a.address))), h('span', { role: 'cell' }, a.nameField)),
         rows);
     });
     // Above the table: one tick box per kind that is there, for all of its column.
@@ -1519,7 +1515,7 @@ export async function addHardware(recorderId) {
       h('div', { class: 'cap' }, 'New hardware'),
       h('div', { class: 'group' }, st.added.map((a) => {
           return h('button', { class: 'row', type: 'button', onclick: () => { d.close(); go(`status/recorder:${recorderId}/hw:${a.id}`); } },
-          h('span', { class: 'cut start' }, h('span', { class: 'go', prop: { innerHTML: ic('chip') } })),
+          h('span', { class: 'cut start' }, icon('chip', 'go')),
           h('span', { class: 'grow' }, h('span', { class: 'title' }, a.final), h('span', { class: 'sub' }, a.address)), arrow());
       })),
       grouped.length ? h('p', { class: 'sec' }, `In groups: ${grouped.join(', ')}.`) : null);

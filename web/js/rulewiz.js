@@ -2,14 +2,14 @@
 // delete, and removing a rule that Milestone cannot read back. What a step asks is what Milestone asks: the service sends the start
 // part so far as a look-ahead (never with a stop, so Milestone never takes it for a whole rule) and the step shows what came back.
 // A rule is written whole by the service, after it checked it (AGENTS.md section 6.17).
-import { h, fill, toast, icon, plural, NATURAL, matches, choiceChips } from './util.js';
+import { h, fill, toast, icon, plural, byNameOf, matches, choiceChips } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog } from './ui.js';
+import { confirmDialog, formDialog, tag, tags } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
-import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark } from './rules.js';
+import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark, rowMenu } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
 const KIND = 'rules';
@@ -459,7 +459,7 @@ async function pickActions(options, now) {
   const order = [...ACTION_KINDS.map(([n]) => n), 'Other'];
   const items = [...folders.values()].sort((a, b) => {
     const [x, y] = [order.indexOf(a.name), order.indexOf(b.name)];
-    return (x < 0 ? order.length : x) - (y < 0 ? order.length : y) || NATURAL.compare(a.name, b.name);
+    return (x < 0 ? order.length : x) - (y < 0 ? order.length : y) || byNameOf(a, b);
   });
   for (const f of items) if (f.icon === 'shapes' && f.name !== 'Plug-ins') f.sub = 'Plug-in';
   const picked = new Set(before);
@@ -803,8 +803,8 @@ const FOLD = 8;
 export function chips(list) {
   if (!list.length) return null;
   const n = list.length > FOLD ? FOLD - 2 : list.length;
-  return h('span', { class: 'rx-chips' }, list.slice(0, n).map((x) => h('span', { class: 'rx-chip', title: x.tip }, icon(x.icon), h('span', {}, x.text))),
-    list.length > n ? h('span', { class: 'rx-chip more', title: list.slice(n).map((x) => x.text).join('\n') }, `and ${list.length - n} more`) : null);
+  return tags(list.slice(0, n).map((x) => tag(x.icon, x.text, x)),
+    list.length > n ? h('span', { class: 'tag-chip more', title: list.slice(n).map((x) => x.text).join('\n') }, `and ${list.length - n} more`) : null);
 }
 function linkChips(list) {
   return chips((Array.isArray(list) ? list : list ? [list] : []).filter((x) => x && (x.id !== undefined || x.type) && x.type !== 'externals') // `{type}` alone is all of that kind
@@ -959,7 +959,7 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
         learnEvents();
         // The service hands over the whole stored rule (event, conditions, actions, stop) or only its kind.
         const whole = items.some((x) => 'startActions' in x || 'stopRuleType' in x);
-        made = items.slice(0, 500).map((x) => { const el = ruleStrip(x, whole); return { x, el, text: `${x.name} ${x.description || ''} ${el.textContent}` }; });
+        made = items.slice(0, 500).map((x) => { const el = ruleStrip(x, whole); el.oncontextmenu = rowMenu(KIND, x); return { x, el, text: `${x.name} ${x.description || ''} ${el.textContent}` }; });
         const kinds = TYPES.filter(([t]) => items.some((x) => x.startRuleType === t));
         if (!kinds.some(([t]) => t === only) && !(only === 'off' && items.some((x) => x.enabled === false))) only = 'all';
         fill(box, choiceChips([['all', 'All'], ...kinds, ...(items.some((x) => x.enabled === false) ? [['off', 'Off', 'minuscircle']] : [])], only, (to) => { only = to; repaint(); }, 'Rules'));

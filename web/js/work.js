@@ -1,13 +1,12 @@
 // A work schedule: a month as a calendar of shifts. Users and user groups are dragged from the
 // tree onto a day; they can log in to Milestone during their shifts only.
-import { h, fill, ic, icon, isoDay, wall, short, when, byName, plural, matches, debounce, toast, findToggle } from './util.js';
+import { h, fill, ic, icon, clock, minutes, isoDay, wall, short, when, byName, plural, matches, debounce, toast, findToggle } from './util.js';
 import { post } from './api.js';
 import { S, now, user, group, groupName, isAdminUser, reloadLocal, sameId } from './state.js';
-import { menuAt, faces, rowKeys } from './ui.js';
+import { menuAt, faces, said, tag, tags, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import * as dialogs from './dialogs.js';
 import { dragged, deleteWork } from './tree.js';
-import { said } from './pages.js';
 import { dayWord } from './fields.js';
 
 // Days from Monday (0) on, in the browser's language as the days of a rule are written (fields.js).
@@ -28,9 +27,6 @@ function shift(ws, date, day) {
   return [from, to];
 }
 
-const minutes = (t) => { const [hh, mm] = String(t).split(':').map(Number); return hh * 60 + (mm || 0); };
-/** "08:00" (or "8:00 AM") of a stored "08:00", as the page writes a time of day. */
-const clock = (t) => { const m = minutes(t || '0:0'); return when(new Date(2000, 0, 1, Math.floor(m / 60), m % 60), 'minute'); };
 /** The shift as an arc on a 24-hour dial, midnight at the top, and a hand for now. */
 function dial(w, at, onNow) {
   const r = 22; const C = 2 * Math.PI * r;
@@ -68,7 +64,7 @@ export function workList(main, { chrome }) {
       h('span', { class: 'lc-foot' },
         !w.enabled ? said('minuscircle', 'Off', 'off') : onNow ? h('span', { class: 'ws-duty' }, said('done', 'On shift', 'on'), faces(w.onDuty.map((sid) => user(sid)?.displayName || sid), 5)) : said('clock', 'Nobody on shift', 'off'),
         next ? h('span', { class: 'ws-next' }, `Next change ${when(next, isoDay(next) === today ? 'minute' : 'short')}`) : null),
-      groups.length || users.length ? h('span', { class: 'ud-chips' }, groups.map((g) => h('span', { class: 'ud-chip' }, icon('group'), g.name)), users.map((u) => h('span', { class: 'ud-chip' }, icon('user'), u.displayName))) : h('span', { class: 'lc-none' }, 'Nobody on it'));
+      groups.length || users.length ? tags(groups.map((g) => tag('group', g.name)), users.map((u) => tag('user', u.displayName))) : h('span', { class: 'lc-none' }, 'Nobody on it'));
   };
   const paint = () => {
     const at = now();

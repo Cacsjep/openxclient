@@ -29,7 +29,6 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   const tabs = h('ak-seg', { value: tab, label: 'Role', hidden: readOnly }, [['general', 'General'], ['overall', 'Overall security'], ['devices', 'Devices']].map(([v, t]) => h('option', { value: v }, t)));
 
   const paintChrome = () => {
-    if (!main.isConnected) return; // another page is open by now: its title and buttons stay
     if (readOnly) return chrome({ title: listed.name, icon: 'shield' });
     const admin = details?.isAdministrators;
     const save = saver && h('button', { class: 'pill primary', type: 'button', onclick: (e) => { e.currentTarget.disabled = true; e.currentTarget.classList.add('busy'); saver.run(); } }, saver.label);

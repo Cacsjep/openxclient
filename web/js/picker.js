@@ -1,7 +1,7 @@
 // The one picker of the page: a search, a list of things to tick (or to choose one of), and the keys of the trees. Users of a
 // group or role, cameras and devices of a group, events of a device, what a link of a rule names, the event of a rule or an alarm
 // definition (a folder per event group), drivers, groups and owners are all chosen in it, so they look and behave the same.
-import { h, fill, icon, matches, NATURAL } from './util.js';
+import { h, fill, icon, matches, byName, byNameOf } from './util.js';
 import { formDialog, chip } from './ui.js';
 import { sortedUsers } from './state.js';
 
@@ -135,7 +135,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
   // holds is always in natural order (owner's rule: everything chosen from is sorted naturally).
   const sorted = (l, top = true) => {
     let out = l;
-    if (sort || !top) out = [...out].sort((a, b) => NATURAL.compare(String(a.group || ''), String(b.group || '')) || NATURAL.compare(String(a.name), String(b.name)));
+    if (sort || !top) out = [...out].sort((a, b) => byName(a.group, b.group) || byNameOf(a, b));
     if (pickedFirst) out = [...out].sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)));
     return out;
   };
@@ -342,14 +342,16 @@ export async function pickEvent({ title = 'Event', groups, eventsOf, cache = new
 
 const kindText = (u) => (u.account && u.account !== u.displayName ? `${u.account} · ${u.kind}` : u.kind);
 
+/** Users as the items of a picker, by name; `locked` maps a SID (capitals) to the reason it cannot be changed. */
+export const userItems = (users, locked = new Map()) => sortedUsers(users).map((u) => {
+  const sid = u.sid.toUpperCase();
+  return { id: sid, name: u.displayName, sub: kindText(u), search: u.account, icon: u.kind === 'Windows' ? 'windows' : 'user', locked: locked.get(sid) || false };
+});
+
 /**
  * Users to tick, inside another dialog. `picked` is a Set of SIDs (capitals) that it changes; `locked` maps a SID to the
  * reason it cannot be changed.
  */
 export function userPicker({ users, picked, locked = new Map(), onlyPickedFirst = false, placeholder = 'Search users…', change = () => {} }) {
-  const items = sortedUsers(users).map((u) => {
-    const sid = u.sid.toUpperCase();
-    return { id: sid, name: u.displayName, sub: kindText(u), search: u.account, icon: u.kind === 'Windows' ? 'windows' : 'user', locked: locked.get(sid) || false };
-  });
-  return picker({ items, picked, many: true, sort: false, pickedFirst: true, onlyPicked: onlyPickedFirst, placeholder, empty: 'Nobody matches.', label: 'Users', change });
+  return picker({ items: userItems(users, locked), picked, many: true, sort: false, pickedFirst: true, onlyPicked: onlyPickedFirst, placeholder, empty: 'Nobody matches.', label: 'Users', change });
 }

@@ -3,11 +3,10 @@
 // moving" twice a second while the pointer is down, and stops on release, when the window
 // loses the focus, when the tab is hidden and when the layer goes. Should all of that fail,
 // the service stops the camera two seconds after the last word.
-import { h, matches, toast } from './util.js';
-import { get, report } from './api.js';
+import { h, svg, matches, toast } from './util.js';
+import { get, report, socketUrl } from './api.js';
 import { formDialog } from './ui.js';
 
-const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const ARROW = svg('M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z');
 const HOME = svg('M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z');
 const PLUS = svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z');
@@ -199,9 +198,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
   });
 
   function connect() {
-    const url = new URL(`api/ptz/${encodeURIComponent(cameraId)}`, document.baseURI);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(socketUrl(`ptz/${encodeURIComponent(cameraId)}`));
     ws = socket;
     say('Connecting…');
     socket.onmessage = (e) => {

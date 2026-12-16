@@ -2,14 +2,14 @@
 // Client has for it. What Milestone lets be set is a field right in its tab; the changes are kept
 // until "Save" (a bar at the bottom), also while another tab or the search is shown. The fields are
 // built from Milestone's own "?definitions": whether a value can be set, its kind, its choices.
-import { h, fill, ic, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, NATURAL } from './util.js'; // NATURAL: the one order of names
+import { h, fill, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, icon, arrow, kept, keep, byName, byNameOf } from './util.js';
 import { get, post, put } from './api.js';
-import { can as allowed } from './state.js';
-import { formDialog, confirmDialog } from './ui.js';
+import { can as allowed, sameId } from './state.js';
+import { formDialog, confirmDialog, divider } from './ui.js';
 import { pickDialog } from './picker.js';
 import { go, view as openViewing } from './nav.js';
 import { liveView, stateBadge, figures } from './live.js';
-import { EVERY, poll, tell, kept, keep, arrow, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
+import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
 import { painter, twoMasks, masksXml, SOLID, regionsParse, regionsText, resample, GRIDS, gridOf, gridName } from './regions.js';
 
 const HIDDEN = new Set(['id', 'relations', 'displayName', 'lastModified', 'createdDate', 'streamReferenceId', 'edgeTrackId']);
@@ -57,11 +57,11 @@ const shown = (v, def) => {
   const option = def?.options?.find((o) => String(o.value) === String(v));
   return option ? optionName(option) : def?.valueType === 'enum' && /^(true|false)$/i.test(String(v)) ? yes(truth(String(v))) : String(v);
 };
-/** Why a typed number cannot be saved, as a sentence, or nothing: the definition's least and largest value, and whole numbers where it takes only those. */
+/** Why a typed number cannot be saved, as a sentence, or nothing: the definition's least and largest value (text in the server's language too: "0,01"), and whole numbers where it takes only those. */
 export function numberError(text, def, typed) {
   const n = Number(typed);
   if (String(typed).trim() === '' || !Number.isFinite(n)) return 'Type a number.';
-  const [min, max] = [def?.MinValue, def?.MaxValue].map((x) => (x === undefined || x === null || x === '' || !Number.isFinite(Number(x)) ? null : Number(x)));
+  const [min, max] = [def?.MinValue, def?.MaxValue].map((x) => { const b = x === undefined || x === null || x === '' ? NaN : Number(String(x).replace(',', '.')); return Number.isFinite(b) ? b : null; });
   if ((min !== null && n < min) || (max !== null && n > max)) return min !== null && max !== null ? `${text} must be between ${min} and ${max}.` : min !== null ? `${text} must be at least ${min}.` : `${text} must be at most ${max}.`;
   if ((def?.whole || def?.valueType === 'int') && !Number.isInteger(n)) return `${text} takes whole numbers only.`;
   return '';
@@ -133,7 +133,7 @@ const LEFT = {
   camera: among([/^brightness$/, /^sharpness$/, /^contrast$/, /^saturation$/, /^white ?balance/, /^black ?and ?white ?mode$/, /^osd/, /multicast/, ...PTZ_CAN]),
 };
 // Sections by name, "General" first; the entries of a list keep their place (streams are told apart by it).
-const sectionOrder = (a, b) => Number(b === 'General') - Number(a === 'General') || NATURAL.compare(a, b);
+const sectionOrder = (a, b) => Number(b === 'General') - Number(a === 'General') || byName(a, b);
 const NONE_LEFT = () => false;
 
 /** A part of the configuration as folding groups, however Milestone nests it. `left(key)` says what is not shown (one of LEFT). */
@@ -145,7 +145,7 @@ function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) 
   const leaves = (x, d) => Object.entries(x).filter(([kk, vv]) => kk !== 'name' && seen(kk, d[kk]) && (vv === null || typeof vv !== 'object'));
   const group = (title, o, d, path, open) => {
     d = d || {};
-    const flat = Object.entries(o).filter(([k, v]) => seen(k, d[k]) && (v === null || typeof v !== 'object')).sort(([a], [b]) => NATURAL.compare(label(a), label(b)));
+    const flat = Object.entries(o).filter(([k, v]) => seen(k, d[k]) && (v === null || typeof v !== 'object')).sort(([a], [b]) => byName(label(a), label(b)));
     const titleOf = ([k, v]) => (Array.isArray(v) ? label(k) : v.displayName || v.name || label(k));
     const nested = Object.entries(o).filter(([k, v]) => seen(k, d[k]) && v && typeof v === 'object' && !(Array.isArray(v) && v.every((x) => !x || typeof x !== 'object' || ('type' in x && 'id' in x && Object.keys(x).length === 2)))).sort((a, b) => sectionOrder(titleOf(a), titleOf(b)));
     const rows = flat.map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label(k)), control(k, v, d[k], [...path, k], edit)));
@@ -164,7 +164,7 @@ function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) 
     });
     if (!rows.length && !inner.length) return null;
     if (!title && !rows.length) return inner;
-    return h('details', { class: 'cam-fold', open: open || null }, h('summary', {}, h('span', { class: 'tw', prop: { innerHTML: ic('chevron') } }), title || 'General', h('span', { class: 'tc' }, rows.length ? String(rows.length) : '')), rows.length ? h('div', { class: 'group' }, rows) : null, inner);
+    return h('details', { class: 'cam-fold', open: open || null }, h('summary', {}, icon('chevron', 'tw'), title || 'General', h('span', { class: 'tc' }, rows.length ? String(rows.length) : '')), rows.length ? h('div', { class: 'group' }, rows) : null, inner);
   };
   const out = items.map((o, i) => group(items.length > 1 ? o.displayName || o.name || `${i + 1}` : '', o, Array.isArray(defs) ? defs[i] || defs[0] : defs, [i], true)).flat().filter(Boolean);
   return out.length ? out : h('ak-empty', { heading: none });
@@ -248,8 +248,8 @@ function eventsTab(part, data, defs, x) {
   const edit = x.edit(part);
   const dk = defs?.[0]?.[EVENT_LIST] || [];
   const all = list.map((e, i) => [e, i]);
-  const mine = all.filter(([e, i]) => eventUsed(e, i, edit)).sort((a, b) => NATURAL.compare(eventName(...a), eventName(...b)));
-  const unused = all.filter(([e, i]) => !eventUsed(e, i, edit)).sort((a, b) => NATURAL.compare(eventName(...a), eventName(...b)));
+  const mine = all.filter(([e, i]) => eventUsed(e, i, edit)).sort((a, b) => byName(eventName(...a), eventName(...b)));
+  const unused = all.filter(([e, i]) => !eventUsed(e, i, edit)).sort((a, b) => byName(eventName(...a), eventName(...b)));
   const add = edit.can && unused.length ? h('button', { class: 'pill tiny', type: 'button', onclick: async () => {
     for (const i of await pickEvents(unused)) {
       edit.set(eventAt(i, 'eventUsed'), true, !!list[i].eventUsed);
@@ -452,21 +452,8 @@ export function split(left, right) {
     box.style.setProperty('--side', `${width}px`);
     if (store) keep(KEY, width);
   };
-  handle.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    handle.setPointerCapture(e.pointerId);
-    handle.classList.add('on');
-    const move = (m) => set(box.getBoundingClientRect().right - m.clientX);
-    const up = () => { handle.removeEventListener('pointermove', move); handle.classList.remove('on'); };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up, { once: true });
-    handle.addEventListener('pointercancel', up, { once: true });
-  });
-  handle.addEventListener('dblclick', () => { box.style.removeProperty('--side'); try { localStorage.removeItem(KEY); } catch { /* nothing kept */ } });
-  handle.addEventListener('keydown', (e) => {
-    const step = { ArrowLeft: 24, ArrowRight: -24 }[e.key];
-    if (step) { e.preventDefault(); set(right.getBoundingClientRect().width + step); }
-  });
+  divider(handle, { move: (e) => set(box.getBoundingClientRect().right - e.clientX), step: (by) => set(right.getBoundingClientRect().width - by),
+    reset: () => { box.style.removeProperty('--side'); keep(KEY, null); } });
   const was = Number(kept(KEY, 0));
   if (was) requestAnimationFrame(() => set(was, false)); // once it is in the page and has a width
   return box;
@@ -516,7 +503,6 @@ const PRIVACY_FIELDS = [['Privacy', 'Privacy masking', 'enabled', 'Privacy maski
 const CLIENT_FIELDS = [['Client', 'Client settings', 'shortcut', 'Shortcut (number)', { MinValue: 0, whole: true, optional: true, tip: 'Empty for none' }], ['Client', 'Client settings', 'multicastEnabled', 'Live multicast']];
 const KINDS = { cameras: 'Cameras', microphones: 'Microphones', speakers: 'Speakers', metadata: 'Metadata', inputEvents: 'Inputs', outputs: 'Outputs' };
 
-const sameId = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const streamTitle = (s, i) => s.displayName || s.name || `Stream ${i + 1}`;
 /** The title of a stream for the search: two of the same name are told apart by their place. */
 const streamGroup = (list, i) => { const t = streamTitle(list[i], i); return list.some((s, j) => j !== i && streamTitle(s, j) === t) ? `${t} · ${i + 1}` : t; };
@@ -630,7 +616,7 @@ function relatedDevices(cs, cfg, x, def) {
   return RELATED.map(([kind, title, word]) => {
     const all = cfg.related?.[kind] || [];
     const mine = list.filter((r) => r.type === kind);
-    const rest = all.filter((dev) => !mine.some((r) => sameId(r.id, dev.id))).sort((a, b) => Number(b.hardware === cfg.hardware?.id) - Number(a.hardware === cfg.hardware?.id) || NATURAL.compare(a.name || '', b.name || ''));
+    const rest = all.filter((dev) => !mine.some((r) => sameId(r.id, dev.id))).sort((a, b) => Number(b.hardware === cfg.hardware?.id) - Number(a.hardware === cfg.hardware?.id) || byNameOf(a, b));
     const add = can && rest.length ? h('ak-select', { placeholder: 'Add…', 'aria-label': `Add a ${word}`, class: 'cam-in rel-add' }, rest.map((dev) => h('option', { value: dev.id }, dev.name || dev.id))) : null;
     add?.addEventListener('change', (e) => { const id = String(e.detail ?? add.value); if (e.target === add && id) put([...list, { type: kind, id }]); });
     const rows = mine.map((r) => {
@@ -651,7 +637,7 @@ function storagePicker(cfg, x, mem) {
   const edit = x.edit('storage');
   const PATH = [0, 'to'];
   const now = cfg.storage?.id || '';
-  const list = [...(cfg.storages || [])].sort((a, b) => NATURAL.compare(a.name || '', b.name || ''));
+  const list = [...(cfg.storages || [])].sort(byNameOf);
   if (!edit.can || !now || !list.some((s) => sameId(s.id, now))) return fact('Storage', cfg.storage?.name || '');
   const to = edit.get(PATH);
   const set = (storage, moveData) => { mem.move = moveData; edit.set(PATH, sameId(storage, now) ? undefined : { storage, moveData }, undefined); x.redraw(); };
@@ -859,7 +845,7 @@ export function hardwarePage(main, { chrome, param }) {
     const devices = cfg.devices || {};
     const state = new Map((rows || []).map((r) => [r.id, r]));
     const groups = Object.entries(KINDS).map(([kind, title]) => {
-      const list = [...(devices[kind] || [])].sort((a, b) => (a.channel ?? 0) - (b.channel ?? 0) || NATURAL.compare(a.name || '', b.name || ''));
+      const list = [...(devices[kind] || [])].sort((a, b) => (a.channel ?? 0) - (b.channel ?? 0) || byNameOf(a, b));
       if (!list.length) return null;
       return [h('div', { class: 'cap' }, title), h('div', { class: 'group' }, list.map((dev) => {
         const inner = [h('span', { class: 'grow' }, h('span', { class: 'title' }, dev.name || ''), dev.channel !== undefined && dev.channel !== null ? h('span', { class: 'sub' }, `Port ${dev.channel + 1}`) : null),
@@ -873,7 +859,7 @@ export function hardwarePage(main, { chrome, param }) {
   const side = pane({ tabs: HARDWARE_TABS, store: 'oxc.hardware.tab', base: `hardware/${encodeURIComponent(id)}`, own: 'hardware', parts: new Set(['hardwareDriverSettings', 'hardwarePtzSettings', 'hardwareDeviceEvents']),
     locked: !allowed('hardware'), read: async () => { const cfg = await get(`hardware/${encodeURIComponent(id)}`); title(cfg.hardware?.name); return cfg; }, draw, entries: hardwareEntries, changed: () => loop?.now(),
     switched: (on) => (on ? startingHardware(id) : notStarting(hardwareById(id)?.cameraIds || [])) });
-  const title = (name) => { if (main.isConnected && name && name !== named) { named = name; chrome({ title: name, icon: 'chip', actions: !allowed('hardware') ? [] : [h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => { const b = e.currentTarget; import('./devadmin.js').then((m) => m.hardwareMenu(id, b)); } }, 'Actions ⋯')] }); } };
+  const title = (name) => { if (name && name !== named) { named = name; chrome({ title: name, icon: 'chip', actions: !allowed('hardware') ? [] : [h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => { const b = e.currentTarget; import('./devadmin.js').then((m) => m.hardwareMenu(id, b)); } }, 'Actions ⋯')] }); } };
 
   /** The tiles follow the cameras: one that stays keeps its picture and is only told its new state. */
   function showTiles(list) {
@@ -907,7 +893,7 @@ export function hardwarePage(main, { chrome, param }) {
       if (!main.isConnected) return EVERY;
       tell(failed, '');
       const first = rows === null;
-      rows = [...r.rows].sort((a, b) => NATURAL.compare(a.name, b.name));
+      rows = [...r.rows].sort(byNameOf);
       const hw = side.cfg()?.hardware;
       if (rows.length) showTiles(rows);
       else { for (const v of tiles.values()) v.destroy(); tiles.clear(); fill(stage, h('ak-empty', { heading: 'No cameras' })); }

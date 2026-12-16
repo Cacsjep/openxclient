@@ -9,13 +9,13 @@
 //     .focus()       puts the cursor into the search
 //     .shown(on)     the panel is in sight (or not)
 //     .destroy()
-import { h, fill, toast, when, matches, plural, ic } from './util.js';
+import { h, fill, toast, when, matches, plural, ic, icon, keep, kept } from './util.js';
 import { get, post } from './api.js';
 import { liveView } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
 import { askReason } from './reasons.js';
-import { client, onClient, keep, kept } from './client.js';
-import { formDialog, menuAt, working } from './ui.js';
+import { client, onClient } from './client.js';
+import { formDialog, menuAt, isMenuKey, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
 const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*\)$/, '');
@@ -66,7 +66,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     // One line: the icon says the state in the colour of the priority; the words are in the tip and for a screen reader.
     const words = [a.priority?.name ? `${a.priority.name} priority` : '', a.state?.name, a.source].filter(Boolean).join(' · ');
     const r = h('div', { class: `tn al-row${picked.has(a.id) ? ' sel' : ''}${a.state?.level === 1 ? ' fresh' : ''}`, role: 'option', tabindex: '-1', 'aria-selected': String(picked.has(a.id)), 'aria-label': `${a.name || ''}, ${words}`, 'data-tip': words, dataset: { id: a.id } },
-      h('span', { class: `al-i ${level}`, prop: { innerHTML: ic(STATE_ICON[a.state?.level] || 'bell') } }), h('span', { class: 'al-name' }, a.name || ''), h('span', { class: 'al-time' }, rowTime(a.time)));
+      icon(STATE_ICON[a.state?.level] || 'bell', `al-i ${level}`), h('span', { class: 'al-name' }, a.name || ''), h('span', { class: 'al-time' }, rowTime(a.time)));
     r.style.setProperty('--d', 0);
     return r;
   }
@@ -151,7 +151,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     else if (e.key === ' ' && r) choose(r.dataset.id, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
     else if (e.key === 'Enter' && r) { if (e.ctrlKey || e.shiftKey) choose(r.dataset.id, { ctrl: e.ctrlKey, shift: e.shiftKey }); else openAlarm(r.dataset.id); }
     else if (e.key === 'Escape' && picked.size) { picked = new Set(); paint(); }
-    else if (r && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) { if (!picked.has(r.dataset.id)) choose(r.dataset.id); const b = r.getBoundingClientRect(); menu(b.left + 40, b.bottom); }
+    else if (r && (isMenuKey(e))) { if (!picked.has(r.dataset.id)) choose(r.dataset.id); const b = r.getBoundingClientRect(); menu(b.left + 40, b.bottom); }
     else if (e.key === 'Delete') { /* nothing is deleted here */ }
     else return;
     e.preventDefault();

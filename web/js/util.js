@@ -122,10 +122,9 @@ const PATHS = {
 };
 
 /** An icon as an SVG string: one of the app's own, else one of the kit. */
-export function ic(name, cls = '') {
-  if (PATHS[name]) return `<svg class="${cls}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
-  return kitIcon(name, cls);
-}
+export const ic = (name, cls = '') => (PATHS[name] ? svg(PATHS[name], cls) : kitIcon(name, cls));
+/** A drawn path (24 by 24, in the text colour) as an SVG string: for icons only one module has. */
+export const svg = (d, cls = '') => `<svg${cls ? ` class="${cls}"` : ''} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 
 /** An icon as an element. */
 export function icon(name, cls = 'i') {
@@ -184,6 +183,10 @@ export const dated = (text) => String(text ?? '').replace(/\b\d{4}-\d\d-\d\dT\d\
 export const short = (d) => when(d, 'short');
 /** "Wednesday, 21.10.2026, 06:00" */
 export const long = (d) => when(d, 'long');
+/** A time of day as it is stored ("08:00", "08:00:00") in minutes; nothing is midnight. */
+export const minutes = (t) => { const [hh, mm] = String(t || '').split(':').map(Number); return (hh || 0) * 60 + (mm || 0); };
+/** The same as the page writes a time of day: "08:00" or "8:00 AM". */
+export const clock = (t) => { const m = minutes(t); return when(new Date(2000, 0, 1, Math.floor(m / 60), m % 60), 'minute'); };
 /** "2026-12-05" of a Date */
 export const isoDay = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 
@@ -195,7 +198,7 @@ export function matches(text, term) {
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** The one order of names, everywhere a list has no order of its own: "Camera 2" before "Camera 10", capitals and accents aside. */
-export const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const NATURAL = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 export const byName = (a, b) => NATURAL.compare(a ?? '', b ?? '');
 /** The same for things with a `name`. */
 export const byNameOf = (a, b) => NATURAL.compare(a?.name ?? '', b?.name ?? '');

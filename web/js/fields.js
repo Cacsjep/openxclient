@@ -5,7 +5,8 @@ import { h, fill } from './util.js';
 import { get } from './api.js';
 import { pickDialog } from './picker.js';
 import { cameraById } from './status.js';
-import { label as keyLabel } from './device.js';
+import { label as keyLabel, numberError } from './device.js';
+import { CAM_TONE } from './state.js';
 
 /** The names of what links point at, by id in small letters: filled by every list read here and by the service's answers. */
 export const names = new Map();
@@ -103,18 +104,6 @@ export const dayWord = (i, how = 'short') => new Intl.DateTimeFormat(navigator.l
 
 /** Whether Milestone's bounds of a number say something: both given, and not the ends of a 32-bit number it names for "any" (measured: -2147482800 to 2147482800 for a delay). */
 const bounded = (def) => [def.MinValue, def.MaxValue].every((v) => v !== undefined && v !== null && v !== '' && Math.abs(Number(String(v).replace(',', '.'))) < 2e9);
-/** Why a typed number is not taken, or ''. Bounds come as text in the server's language ("0,01"). */
-function numberError(text, def) {
-  const t = String(text).trim();
-  if (!t) return 'A number is needed.';
-  const n = Number(t);
-  if (!Number.isFinite(n) || (def.valueType === 'int' && !Number.isInteger(n))) return def.valueType === 'int' ? 'A whole number is needed.' : 'A number is needed.';
-  const b = (k) => (def[k] === undefined || def[k] === null ? null : Number(String(def[k]).replace(',', '.')));
-  if (b('MinValue') !== null && n < b('MinValue')) return `At least ${def.MinValue}.`;
-  if (b('MaxValue') !== null && n > b('MaxValue')) return `At most ${def.MaxValue}.`;
-  return '';
-}
-
 /**
  * One control for `key` as `def` says, starting at `value`. `change(value, ok)` is told every change (`ok` false while a typed
  * number cannot be taken). `o.of` names the camera a preset belongs to; `o.extra` are links offered first ("the device of the event").
@@ -191,7 +180,7 @@ export function control(key, def, value, change, o = {}) {
   el.addEventListener('input', () => {
     const t = String(el.value ?? '');
     if (!numeric) return change(t, true);
-    const why = numberError(t, def);
+    const why = numberError(text, def, t);
     el.error = why;
     change(why ? t : Number(t), !why);
   });
@@ -216,7 +205,6 @@ export const forgetThings = () => { era += 1; things.clear(); names.clear(); why
 
 const KIND_ICONS = { cameras: 'cctv', microphones: 'mic', speakers: 'sound', metadata: 'tag', inputEvents: 'input', outputs: 'output', hardware: 'chip', recordingServers: 'server',
   userDefinedEvents: 'bolt', genericEvents: 'bolt', analyticsEvents: 'bolt', timeProfiles: 'calendar', mailNotificationProfiles: 'mail', ptzPresets: 'pin', externals: 'bolt' };
-const CAM_TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
 const kindIcon = (k) => KIND_ICONS[k] || (/Groups$/.test(k) ? 'folder' : '');
 
 /**
