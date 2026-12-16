@@ -116,9 +116,9 @@ pub(crate) fn sends_on(from: &reqwest::Url, location: &str, asked: &str) -> Opti
     Some(format!("This address sends on to {shown}. Type that address."))
 }
 
-/// What a client of a signed-in user says once Milestone refused its login.
 /// What a login is told whose permission tasks already fill the line.
 pub const TOO_MANY_PACED: &str = "Too many permission changes of this login are waiting for their turn at Milestone (one a second). Wait until they are through.";
+/// What a client of a signed-in user says once Milestone refused its login.
 pub const LOGIN_OVER: &str = "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in again.";
 
 /// What one login may read, by id in small letters: asked with its own token.
@@ -975,6 +975,10 @@ impl Milestone {
     }
 
     async fn go(&self, method: Method, path: &str, body: Option<Value>, how: How, note: &str) -> Res<Value> {
+        if !path_ok(path) {
+            crate::error!("{method} {} not sent: not an address this service builds {}", crate::log::kv("path", &cut(path)), self.tag());
+            return Err(MsError::new("The address of this request is not one OpenXClient sends, so it was not sent."));
+        }
         // A Milestone that does not answer is not asked by everyone at once: said before any waiting.
         if let Some(seconds) = self.breaker.wait() {
             STATS.held_back.fetch_add(1, Relaxed);
@@ -1067,10 +1071,6 @@ impl Milestone {
     /// to be tried again: four requests of one login that wait would hold up all its others.
     async fn send_now<'a>(&'a self, method: Method, path: &str, body: Option<Value>, how: How, tries: &mut u32, last: &mut Option<u16>, slots: (&mut Option<tokio::sync::SemaphorePermit<'a>>, &mut Option<tokio::sync::SemaphorePermit<'static>>)) -> Res<Value> {
         let (own, slot) = slots;
-        if !path_ok(path) {
-            self.breaker.leave(None);
-            return Err(MsError::new("The address of this request is not one OpenXClient sends, so it was not sent."));
-        }
         let url = format!("{}/api/rest/v1/{}", self.base, path.trim_start_matches('/'));
         let mut fresh_token = false;
         let mut attempt = 0u32;
@@ -2040,12 +2040,16 @@ mod pace_tests {
     #[tokio::test]
     async fn a_path_that_is_not_one_of_ours_never_goes_out() {
         let (client, asked) = stand_in_milestone(|_, _| (200, "{}".into()));
+        // Nothing is asked, so nothing is said about whether Milestone answers.
+        assert!(client.breaker().enter().is_ok());
+        client.breaker().leave(Some("no answer"));
         for wrong in ["roles/../basicUsers", "basicUsers/x#y", "roles/1?task=A?task=B"] {
             let e = client.call(Method::GET, wrong, None).await.unwrap_err();
             assert!(e.message.contains("was not sent"), "{}", e.message);
             assert!(client.call_once(Method::POST, wrong, json!({})).await.is_err() && client.poll(wrong).await.is_err());
         }
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(client.breaker().state()["failuresInARow"], 1);
     }
 
     #[tokio::test]

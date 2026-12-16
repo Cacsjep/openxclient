@@ -148,6 +148,8 @@ impl Readings {
             reading.known.lock().unwrap_or_else(|e| e.into_inner()).running = false;
             return;
         };
+        // Counted before the roles are read: a role made meanwhile is not in their list.
+        let forgotten = reading.known.lock().unwrap_or_else(|e| e.into_inner()).forgotten;
         let roles = first.roles().await;
         drop(first);
         let roles = match roles {
@@ -164,11 +166,11 @@ impl Readings {
         let mut roles: Vec<_> = roles.into_iter().filter(|r| r.role_type == "UserDefined").collect();
         roles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         let ids: Vec<String> = roles.iter().map(|r| r.id.to_lowercase()).collect();
-        let (todo, forgotten) = {
+        let todo = {
             let mut k = reading.known.lock().unwrap_or_else(|e| e.into_inner());
             k.cells.retain(|id, _| ids.contains(id));
             k.cannot.retain(|id, _| ids.contains(id));
-            k.stale = false;
+            k.stale = k.forgotten != forgotten;
             if again {
                 // Asked anew: a refusal or an area's absence may have changed meanwhile. What was
                 // read stays shown until it is read again.
@@ -179,7 +181,7 @@ impl Readings {
                 .filter(|(id, ns)| !k.missing.contains(ns) && (again || !k.cells.get(id).is_some_and(|c| c.contains_key(ns)))).collect();
             k.total = ids.len() * catalog::NAMESPACES.len();
             k.done = k.total - todo.len();
-            (todo, k.forgotten)
+            todo
         };
         let (mut read, mut refused_in_a_row, mut skip_role): (usize, usize, Option<String>) = (0, 0, None);
         // Area → roles of this pass that answered without it.
@@ -235,6 +237,12 @@ impl Readings {
                     k.cells.remove(&id);
                     k.cannot.remove(&id);
                     skip_role = Some(id);
+                }
+                // The login itself is over: that says nothing about the role.
+                Err(e) if e.bad_login => {
+                    k.done -= 1;
+                    ended = "signed out";
+                    break;
                 }
                 Err(e) if matches!(e.status, Some(401 | 403)) => {
                     k.cannot.insert(id.clone(), CANNOT.into());
@@ -516,6 +524,47 @@ mod tests {
         let again: Vec<_> = seen.lock().unwrap()[before..].to_vec();
         assert_eq!(again.len(), catalog::NAMESPACES.len());
         assert!(again.iter().all(|c| c.0 == A));
+    }
+
+    #[tokio::test]
+    async fn a_role_forgotten_while_the_roles_are_read_makes_the_reading_old() {
+        let readings = readings(1);
+        let (client, _) = milestone(&[A], |_, ns| values(ns));
+        readings.answer(client.clone(), "anna");
+        // The task that reads now waits for the list of roles.
+        tokio::task::yield_now().await;
+        readings.forget_role(&client, B);
+        for _ in 0..1000 {
+            if !readings.all.lock().unwrap().values().next().unwrap().known.lock().unwrap().running { break; }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(readings.all.lock().unwrap().values().next().unwrap().known.lock().unwrap().stale, "the next question reads the roles again");
+    }
+
+    #[tokio::test]
+    async fn a_login_that_is_over_says_nothing_about_the_roles() {
+        let readings = readings(1);
+        let refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let now_refused = refused.clone();
+        let base = stand_in(move |head, body| {
+            if head.contains("/IDP/connect/token") {
+                return if now_refused.load(Ordering::Relaxed) { (400, "{\"error\":\"invalid_grant\"}".into()) } else { (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into()) };
+            }
+            if body.is_empty() {
+                return (200, json!({ "array": [{ "id": A, "name": "Role", "roleType": "UserDefined" }] }).to_string());
+            }
+            // The token is not taken any more, and the password was changed.
+            now_refused.store(true, Ordering::Relaxed);
+            (401, String::new())
+        });
+        let client = Arc::new(Milestone::for_user(&ConnectionSettings { server_url: base, username: "berta".into(), password: Some("x".into()), ..Default::default() }).unwrap());
+        readings.answer(client.clone(), "berta");
+        for _ in 0..1000 {
+            if !readings.all.lock().unwrap().values().next().unwrap().known.lock().unwrap().running { break; }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(client.gave_up());
+        assert!(readings.all.lock().unwrap().values().next().unwrap().known.lock().unwrap().cannot.is_empty());
     }
 
     #[tokio::test]
