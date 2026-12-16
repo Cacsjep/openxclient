@@ -285,7 +285,8 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
 | `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
 | `api\overall.rs` | The overall security of every role for the lens Areas of the Roles page (6.5): one reading per login and management server in the background (`Readings::answer`), paced for the whole service (`EVERY`), kept (`KEEP`), paused while nobody asks (`UNWATCHED`), forgotten for a role by every route that changes its overall security or makes or deletes a role (`forget_role`). |
-| `api\presets.rs` | PTZ presets of a camera (6.13): `list` with what the user may do (`rights`: go, edit, lock), `position` (where the camera stands now), `go` (without a PTZ socket), `create`, `change` (only what differs, the id stays), `make_default`, `used` (the rules that name one), `remove`. Allow-list `Asked` / `wanted`, a name once per camera (`named_twice`). |
+| `api\presets.rs` | PTZ presets of a camera (6.13): `list` with what the user may do (`rights`: go, edit, lock), `position` (where the camera stands now), `go` (without a PTZ socket), `create`, `change` (only what differs, the id stays), `make_default`, `used` (the patrolling profiles and rules that name one; a preset a profile goes to is refused by `remove` before Milestone does), `remove`. Allow-list `Asked` / `wanted`, a name once per camera (`named_twice`). |
+| `api\patrols.rs` | Patrolling profiles of a PTZ camera (6.13): `list` (with the presets and what the user may do), `create` (without presets, each added by a task, then a `PATCH`; deleted again when that fails), `change` (`patch`: only what differs, presets by their place, then the surplus taken away), both read back (`write`), `used`, `remove`, `start` / `stop` and `running` at the recording server. One shape in and out, `Profile`, checked by `checked`; `words` for Activity; `that_use` (the profiles that go to a preset). |
 | `api\logcsv.rs` | Activity, the log and Milestone's logs as CSV (`audit/csv`, `log/csv`, `milestone/logs/{kind}/csv`): the filtering of the pages (`Store::audit_below`, `log_filter`, `mslogs::read`), the upper ends, `file` (sent piece by piece, every cell through `log::scrub` and `csv_cell`, `X-Left-Out`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`). |
 | `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
@@ -369,7 +370,8 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `wall.js` | The page's XVideo-Wall socket for the whole session (`startWall` after the sign-in, `stopWall` in `leave()`), reconnecting 2 s to 60 s, not after 4401; tells the service whether the Viewing mode shows (`wallViewing(handler)`); a word that comes while the Configuration shows waits (a toast) and is handed to the Viewing mode when it opens within the entry's time. |
 | `archive.js` | Archive: session socket (`archiveSession`), one WebCodecs player per cell, the timeline (`timeline()`, `cameras(list)`, `choose(id, begins)`, `marks(from, to)`; all rows in one request, `archive/timelines`). While rows are dragged the pointer owns the clock (`held`; `show()` leaves it alone), and while answers to seeks are on their way the clock keeps the time asked last (`owed`). `momentTimeline({moment, cameras, now, seek})`: the short timeline of the alarm dialog's "At the alarm" (a minute before to two after; press seeks, drag of the band pans, drag of the clock line scrubs, wheel and two fingers zoom 20 s to 6 h towards the pointer, arrows step 5 s / 30 s; the moment a blue mark, an arrow at the edge while out of sight; one `archive/timelines` request after the band rests 120 ms, only when the view leaves what was read or the zoom changes 1.5×; `home()`). |
 | `ptz.js` | PTZ layer over a live picture: ring, zoom, click to centre, presets (`presetMenu`; `go(name)` through its socket, after a stop), home; stops asking after a refusal. |
-| `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetList` (rows with a ⋯ menu, of the dialog "Edit presets…" and the tab Presets of a camera page). |
+| `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, the patrolling profiles, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetsPane` (the presets as rows with a ⋯ menu, below them the patrolling profiles: the content of the dialog "Edit presets…" and the tab Presets of a camera page). |
+| `patrols.js` | Patrolling profiles: `patrolList` (a card per profile in the look of the Storage tab: preset → after N seconds → preset …, from the top again, what comes when it ends), the dialog of one (`profileDialog`: rows with a grip, dragged or moved with ↑ ↓; presets added through `pickDialog`, several at once), `patrolEntries` (Start and Stop patrolling for the menu of a live cell; waits 1.5 s at most for `running`). |
 | `alarms.js` | Alarm panel of the Viewing mode (`alarmCenter`, `alarmPictures`; 4.5). |
 | `exports.js` | Export dialog (`ask`, built of parts, each with its element and its share of the request) and the list of the user's exports with progress (`exportsCenter`). |
 | `reasons.js` | The reason before recordings are opened (5.7): `askReason`, `openArchive`, `reasonOwed`, `heldReason`, `forgetReason`, `whenAsked`, `reasonOf`. |
@@ -566,10 +568,10 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 
    | Limit a minute | What |
    | --- | --- |
-   | 120 | PTZ presets read (the list, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
+   | 120 | PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
-   | 60 | PTZ preset changes; sequence; status refresh; one alarm; alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
-   | 30 | outputs switched; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
+   | 60 | PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm; alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
+   | 30 | outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
    | 20 | alarm list (newest 1000; changes 500) |
    | 6 | Activity, Log and Milestone's logs as CSV (together) |
 
@@ -943,7 +945,7 @@ some failed; the page must show them.
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
-| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`). |
+| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
 | Alarms | "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again). Details below. |
@@ -1202,7 +1204,9 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   reach the top; `.at-corner` (tools of the top right cell left of the button) is set only then.
 - **A PTZ camera's live cell has a pin icon** (no bookmark: that is kept for bookmarks) among its tools (who may send it to presets): a menu of the presets
   by name, a choice sends the camera there, with or without the PTZ layer; below a line "Save this position…" and
-  "Edit presets…" for who may change them. The layer's button opens the same menu.
+  "Edit presets…" for who may change them. The layer's button opens the same menu. Between the two stand the patrolling
+  profiles of the camera: "Start patrolling “x”" (a submenu from two on), and "Stop patrolling “x”" while one runs, for every
+  profile when the recording server does not say whether one does. A profile is shown from top to bottom like a storage.
 - Live tiles have no retry button: a waiting tile, or one in a final state, asks again by itself.
 - A layout is `{cols, rows, cells:[{x,y,w,h}]}` (at most 64 cells), checked by `Grid::check`; cameras
   keep their place by cell order. A layout with fewer cells says how many cameras "do not fit" before it
@@ -1518,6 +1522,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 | Recorder token for live view and playback | SOAP login of the service; the user's right is checked first and again every 20 s |
 | PTZ, where a camera stands | the user's own VMS token (6.13) |
 | PTZ presets: list, make, change, default, delete | the user's own login; the right is asked first (`Visible.preset`, `preset_edit`, `preset_lock`) |
+| Patrolling profiles: list, make, change, delete; start and stop | the user's own login, and their own VMS token for start, stop and what runs; `Visible.preset` to start and stop, `preset_edit` to change (Milestone has one right for presets and patrolling profiles) |
 
 ### 5.3 Origin rules (CSRF)
 
@@ -2197,7 +2202,7 @@ devices of an own simulated hardware, each read back):
   `Steering::ordered`). While a stop is owed, a requested move, the same one included, waits behind it.
   The rights check never holds the dead man back. A PTZ call and its token get 4 s each. At the stop of
   the service every moving camera is stopped.
-- No reserve, no patrol.
+- No reserve.
 
 **PTZ presets (`api\presets.rs`)** [M] 2026 R2 (2026-12-16, through the product, on an own preset):
 
@@ -2219,6 +2224,33 @@ devices of an own simulated hardware, each read back):
   the camera was offline (a sentence came).
 - `GetDevicePresets` ("Get presets from camera") is not used and was not called: its body is an unexplained
   `sessionDataId`, and what it does to the presets there is not known [U].
+- Milestone refuses to delete a preset a patrolling profile goes to, at a stop or at the end: 400 "could not move the hardware
+  … The preset is used by one or more patrolling profiles". The product says so first (409, and a toast instead of the question).
+
+**Patrolling profiles (`api\patrols.rs`)** [M] 2026 R2 (2026-12-16, through the product, on an own profile of own presets;
+every write answers at once, no task record):
+
+- The rights are those of the presets: `ACTIVATE_PTZ_PRESET` is "Activate PTZ presets or patrolling profiles",
+  `MANAGE_PTZ_PRESET` "Manage PTZ presets or patrolling profiles".
+- `GET cameras/<id>/patrollingProfiles`, `GET patrollingProfiles/<id>` (a preset has no such address: 400). Fields: `name`,
+  `description`, `customizeTransitions`, `initSpeed` (1), `initTransitionTime` (3), `endPresetId` ("" for none), `endSpeed`,
+  `endTransitionTime`, and `patrollingEntry` (left out while empty): `order`, `presetId`, `waitTime`, with
+  `customizeTransitions` also `speed` (1) and `transitionTime` (3), which the OpenAPI does not name.
+- `POST cameras/<id>/patrollingProfiles` takes name and description; **with `patrollingEntry` it is a 404** "Element group not
+  found" and nothing is made. A stop is added by `?task=AddPatrollingEntry {order, presetId, waitTime}` and taken away by
+  `?task=RemovePatrollingEntry {"itemSelection": "PatrollingEntry[n]"}` (its place from 0); `?tasks` lists neither.
+  `PATCH patrollingProfiles/<id>` changes all the rest at once, the nth of `patrollingEntry` the nth stop; the id stays.
+- **Seconds must be written as whole numbers**: `waitTime` 7.5, and 7.0 too, is taken and stored as 0; a transition time of
+  that form is refused. 0 to 86400 for the stay and 1 to 86400 for a movement were taken (the product offers 1 to 3600),
+  speeds from 0 to 1 with decimals. `endPresetId` is refused without `endSpeed` and `endTransitionTime` (from 1). A preset may
+  stand in a profile several times. Because of what is dropped silently the product reads back every write and compares.
+- **A profile a rule names is deleted without a word**: the rule stays, readable, its link becomes `unknown`. So the question
+  names the rules.
+- [U] that speed and time of a stop are those of the movement to the next one (those of the first movement are `init…`).
+- Start and stop go to the recording server with the user's own token, so with their own PTZ priority:
+  `PTZActivatePatrollingSchema` / `PTZDeactivatePatrollingSchema` (`deviceId`, `patrollingSchemaId`) [D], never sent: the camera was offline.
+  `PTZGetSessionInfo` says `IsPatrolling`, `ManualPatrollingProfileId` and `PatrollingProfileId` [D]; [M] it answered
+  "does not patrol" in 6 ms with the camera offline. The Config REST tasks `PTZStartPatrolling` / `PTZStopPatrolling` are not used.
 
 **Export (`export.rs`)**
 
@@ -2552,7 +2584,9 @@ only.
   `StartFeed`, `StartRecordAllFrames`, `PausePatrolling` (stop `ResumePatrolling`), `RetrieveEdgeStorage`,
   `VideoWallSetToPreset`, `VideoWallRemoveCameras`, `SendSNMPTrap`, `StartPluginOnDevices` (stop
   `StopPluginOnDevices`), and plug-in actions with an item, one of them as stop action too. They were not run.
-  `PtzMoveToPreset` was written the same way with an own preset. [U] never written: `StartPatrolling`, `TriggerEventOnRemoteSite` (nothing to name at hand),
+  `PtzMoveToPreset` was written the same way with an own preset. `StartPatrolling` with an own profile (`DeviceId`,
+  `PatrollingSchemaId`, `Priority` 10; stop `StopPatrolling` after 30 s) was read back as sent, and the picker lists the profiles of
+  the camera. [U] never written: `TriggerEventOnRemoteSite` (nothing to name at hand),
   `DeviceChangeSettings` (`Settings`) and `RetrieveEdgeStorageTimeOrMetadata` (`StartTime`, `EndTime`): texts whose
   form the definitions do not say. `VideoWallSetToCameras`, `VideoWallSetToText`, `ActivateArchiving` and
   `SetMatrixView` cannot be completed in the product: `LISTED` has no list of `layouts`, `archiveStorages`, `matrix`.
@@ -2835,6 +2869,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - PTZ: move, zoom, click to centre, presets, home; dead-man stop; back-off after a refusal.
 - PTZ presets (6.13): a menu on the live cell and in the PTZ layer, made, renamed, set to another position, made the
   default, locked and deleted there and on the tab Presets of the camera page.
+- Patrolling profiles (6.13): made of presets, changed and deleted on the tab Presets of the camera page and in the dialog
+  "Edit presets…"; started and stopped from the menu of the live cell.
 - Snapshot of the shown picture; export of up to 24 hours of up to 16 cameras as MP4, Matroska or still
   images (JPEG), as one ZIP with `export.txt` and SHA-256 sums.
 - A reason before playback and export (5.7).
@@ -2866,9 +2902,9 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
   system), hot standby (6.10), saving the position a
-  PTZ camera stands at and sending it to a preset made here (the camera was offline, 6.13), the rule actions
-  patrolling, new device settings, remote recordings between two times and event on another site (6.17), an output switched by hand
-  (only against a stand-in, 6.8).
+  PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol (the camera was offline, 6.13),
+  the rule actions new device settings, remote recordings between two times and event on another site (6.17), an
+  output switched by hand (only against a stand-in, 6.8).
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
@@ -2889,24 +2925,23 @@ To build:
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 
-1. Patrolling profiles from presets; started and stopped from the live picture.
-2. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
+1. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
    one camera to its recordings, with a small timeline inside its cell. The Archive mode stays as it is.
-3. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
-4. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
+2. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
+3. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
    to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
    Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
-5. Several cameras set at once: what all the chosen ones have; at the end which did not take it.
-6. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
-7. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
-8. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+4. Several cameras set at once: what all the chosen ones have; at the end which did not take it.
+5. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
+6. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
+7. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
     camera has a microphone (needs one switched on at the test system).
-9. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
+8. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
     dual authorization. No Management Client profile; no making of Smart Client profiles.
-10. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
-11. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-12. Alarm statistics by time, camera, priority and state, as a report too.
-13. Sign-in through an external identity provider, on Milestone's own sign-in page (6.1), and the provider with its claims
+9. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
+10. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+11. Alarm statistics by time, camera, priority and state, as a report too.
+12. Sign-in through an external identity provider, on Milestone's own sign-in page (6.1), and the provider with its claims
     set up here (`loginProviders`).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
@@ -2914,7 +2949,8 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
 2. A Milestone that stops answering, with a relay between a dev instance and the management server.
 3. Storage of a camera changed with its recordings.
-4. The position of a PTZ camera saved as a preset and the camera sent to it, once it is online.
+4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
+   stopped, once it is online.
 
 Not wanted for now: Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving

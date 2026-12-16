@@ -134,6 +134,7 @@ fn one_of(kind: &str) -> &'static str {
         "genericEvents" => "generic event", "analyticsEvents" => "analytics event", "mailNotificationProfiles" => "notification profile", "videoWalls" => "video wall",
         "childSites" => "site", "cameraGroups" => "camera group", "microphoneGroups" => "microphone group", "speakerGroups" => "speaker group",
         "metadataGroups" => "metadata group", "inputEventGroups" => "input group", "outputGroups" => "output group", "mipKinds" => "plug-in kind",
+        "patrollingProfiles" => "patrolling profile",
         "unknown" => "source", _ => "item",
     }
 }
@@ -152,6 +153,21 @@ pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Valu
             let tree = me.client.call(Method::GET, &format!("{kind}?includeChildren={kind}"), None).await.ok()?;
             let mut out = vec![];
             flatten(tree["array"].as_array().map(Vec::as_slice).unwrap_or(&[]), kind, "", &mut out);
+            return Some((kind.clone(), out));
+        }
+        // A patrolling profile is listed under its camera only; Milestone also gives it by its id.
+        if kind == "patrollingProfiles" {
+            let mut ids: Vec<String> = links.iter().filter(|l| l["type"] == "patrollingProfiles").filter_map(|l| guid(l["id"].as_str()?, "a profile").ok()).filter(|id| !BUILT_IN.contains(&id.as_str())).collect();
+            ids.sort();
+            ids.dedup();
+            let mut out = vec![];
+            for id in ids {
+                match me.client.item("patrollingProfiles", &id).await {
+                    Ok(item) => out.push(item),
+                    Err(e) if e.status == Some(404) => {}
+                    Err(_) => return None,
+                }
+            }
             return Some((kind.clone(), out));
         }
         let read = me.client.call(Method::GET, list_of(kind)?, None).await.ok()?;
@@ -1281,6 +1297,23 @@ mod tests {
         // A change of another management server is none of this one.
         kept(&here, "more", async { forget_kept_of("https://other.vms.example"); Some(json!(1)) }).await;
         assert_eq!((kept_now(&here, "more"), kept_now(&other, "more")), (Some(json!(1)), None));
+    }
+
+    #[tokio::test]
+    async fn a_patrolling_profile_of_a_rule_is_named_by_its_id() {
+        const ROUND: &str = "bbbbbbbb-0000-4000-8000-000000000001";
+        let base = crate::recorders::tests::stand_in(|head, _| match head {
+            h if h.contains("/IDP/connect/token") => (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into()),
+            h if h.contains(&format!("/patrollingProfiles/{ROUND}")) => (200, json!({ "data": { "id": ROUND, "name": "Night round" } }).to_string()),
+            _ => (404, "{}".into()),
+        });
+        let client = crate::milestone::Milestone::for_user(&crate::models::ConnectionSettings { server_url: base, username: "anna".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let me = Me::new("anna".into(), "S-1".into(), true, std::sync::Arc::new(client));
+        let link = |id: &str| json!({ "type": "patrollingProfiles", "id": id });
+        let gone = ROUND.replace("01", "02");
+        let (names, why) = names_and_why(&me, &[link(ROUND), link(&gone), link(BUILT_IN[0])]).await;
+        assert_eq!(Value::Object(names), json!({ ROUND: "Night round", gone.as_str(): "Unknown patrolling profile" }));
+        assert!(why[&gone].as_str().unwrap().starts_with("Milestone has no patrolling profile of this id"));
     }
 
     #[tokio::test]

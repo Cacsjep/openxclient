@@ -47,7 +47,7 @@ pub struct Going {
 
 /// What the user may do with the presets of this camera: send it to one, make and change them,
 /// lock them. Nothing of a camera the user may not read.
-async fn rights(app: &App, me: &Me, camera: &str) -> Result<(String, [bool; 3]), ApiError> {
+pub(super) async fn rights(app: &App, me: &Me, camera: &str) -> Result<(String, [bool; 3]), ApiError> {
     let id = camera_id(camera)?;
     let seen = me.sees(app, false).await;
     if !may(&seen, &id, |s| &s.cameras) {
@@ -69,16 +69,16 @@ async fn to_change(app: &App, me: &Me, camera: &str) -> Result<(String, String, 
     Ok((id, name, lock))
 }
 
-async fn read(me: &Me, camera: &str) -> Result<Vec<Value>, ApiError> {
+pub(super) async fn read(me: &Me, camera: &str) -> Result<Vec<Value>, ApiError> {
     let all = me.client.call(Method::GET, &format!("cameras/{camera}/ptzPresets"), None).await.map_err(gone("This camera"))?;
     Ok(all["array"].as_array().cloned().unwrap_or_default())
 }
 
-fn name(preset: &Value) -> &str {
+pub(super) fn name(preset: &Value) -> &str {
     preset["name"].as_str().unwrap_or("")
 }
 
-fn is(preset: &Value, id: &str) -> bool {
+pub(super) fn is(preset: &Value, id: &str) -> bool {
     preset["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id))
 }
 
@@ -92,11 +92,20 @@ fn one<'a>(all: &'a [Value], id: &str, lock: bool) -> Result<&'a Value, ApiError
 }
 
 /// Going to a preset goes by its name, so a camera has each name once.
-fn named_twice(all: &[Value], wanted: &str, not: &str) -> Result<(), ApiError> {
+/// So with a patrolling profile (`what`), which the menu of the live picture tells by its name.
+pub(super) fn named_twice(what: &str, all: &[Value], wanted: &str, not: &str) -> Result<(), ApiError> {
     if all.iter().any(|p| !is(p, not) && name(p).to_lowercase() == wanted.to_lowercase()) {
-        return Err(conflict(format!("This camera has a preset named “{wanted}” already.")));
+        return Err(conflict(format!("This camera has a {what} named “{wanted}” already.")));
     }
     Ok(())
+}
+
+pub(super) fn description_of(text: &str) -> Result<&str, ApiError> {
+    let text = text.trim();
+    if text.chars().count() > DESCRIPTION_AT_MOST || text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(bad(format!("A description has at most {DESCRIPTION_AT_MOST} characters.")));
+    }
+    Ok(text)
 }
 
 /// What is to be written, out of what was asked.
@@ -106,11 +115,7 @@ fn wanted(asked: Asked) -> Result<Map<String, Value>, ApiError> {
         out.insert("name".into(), json!(name_of(asked.name.as_deref(), "A preset", NAME_AT_MOST)?));
     }
     if let Some(text) = asked.description {
-        let text = text.trim();
-        if text.chars().count() > DESCRIPTION_AT_MOST || text.chars().any(|c| c.is_control() && c != '\n') {
-            return Err(bad(format!("A description has at most {DESCRIPTION_AT_MOST} characters.")));
-        }
-        out.insert("description".into(), json!(text));
+        out.insert("description".into(), json!(description_of(&text)?));
     }
     if let Some(locked) = asked.locked {
         out.insert("locked".into(), json!(locked));
@@ -136,7 +141,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Path(cam
     Ok(Json(json!({ "items": items, "may": { "go": go, "edit": edit, "lock": edit && lock } })))
 }
 
-fn token_of(me: &Me) -> crate::ptz::UserToken {
+pub(super) fn token_of(me: &Me) -> crate::ptz::UserToken {
     let me = me.clone();
     std::sync::Arc::new(move |fresh| {
         let me = me.clone();
@@ -190,7 +195,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extens
     let preset = body["name"].as_str().unwrap_or("").to_string();
     let made = async {
         lockable(&body, lock)?;
-        named_twice(&read(&me, &id).await?, &preset, "")?;
+        named_twice("preset", &read(&me, &id).await?, &preset, "")?;
         let mut body = body;
         body.insert("locked".into(), json!(locks));
         me.client.change_once(Method::POST, &format!("cameras/{id}/ptzPresets"), Value::Object(body)).await.map_err(lost("This camera"))
@@ -220,7 +225,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Extens
             return Ok(false);
         }
         if let Some(wanted) = body.get("name").and_then(Value::as_str) {
-            named_twice(&all, wanted, &preset)?;
+            named_twice("preset", &all, wanted, &preset)?;
         }
         me.client.change_once(Method::PATCH, &format!("cameras/{id}/ptzPresets/{preset}"), Value::Object(body)).await.map_err(lost("This preset"))?;
         Ok::<bool, ApiError>(true)
@@ -251,13 +256,25 @@ pub async fn make_default(State(app): State<App>, Extension(me): Extension<Me>, 
     done()
 }
 
-/// `GET /api/presets/{camera}/{id}/usedby`: the rules that name it (`users` is null when they
-/// could not be read), for the question before it is deleted.
+/// `GET /api/presets/{camera}/{id}/usedby`: the patrolling profiles and rules that name it (`users` is null
+/// when they could not be read), for the question before it is deleted.
 pub async fn used(State(app): State<App>, Extension(me): Extension<Me>, Path((camera, preset)): Path<(String, String)>) -> R {
-    rights(&app, &me, &camera).await?;
+    let (id, _) = rights(&app, &me, &camera).await?;
     let preset = guid(&preset, "a preset")?;
     not_too_often(&me.user, "PTZ presets", READS_A_MINUTE)?;
-    Ok(Json(json!({ "users": used_by(&me, &[preset]).await })))
+    let ids = [preset];
+    let (patrols, rules) = tokio::join!(super::patrols::that_use(&me, &id, &ids[0]), used_by(&me, &ids));
+    Ok(Json(json!({ "users": patrols.zip(rules).map(|(patrols, rules)| [patrols, rules].concat()) })))
+}
+
+/// “x”, “y”
+fn quoted(things: &[Value]) -> String {
+    things.iter().map(|t| format!("“{}”", name(t))).collect::<Vec<_>>().join(", ")
+}
+
+/// "; named by “x”, “y”", for the entry about a thing that was deleted.
+pub(super) fn named_by(users: &[Value]) -> String {
+    if users.is_empty() { String::new() } else { format!("; named by {}", quoted(users)) }
 }
 
 /// `DELETE /api/presets/{camera}/{id}`
@@ -268,10 +285,12 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extens
     let result = async {
         let all = read(&me, &id).await?;
         detail = format!("{camera}: {}", name(one(&all, &preset, lock)?));
-        let users = used_by(&me, std::slice::from_ref(&preset)).await.unwrap_or_default();
-        if !users.is_empty() {
-            detail += &format!("; named by {}", users.iter().filter_map(|u| u["name"].as_str().map(|n| format!("“{n}”"))).collect::<Vec<_>>().join(", "));
+        // Milestone refuses this too, with the words "could not move the hardware".
+        let patrols = super::patrols::that_use(&me, &id, &preset).await.unwrap_or_default();
+        if !patrols.is_empty() {
+            return Err(conflict(format!("This preset is used by the patrolling profile {}. Take it out there first.", quoted(&patrols))));
         }
+        detail += &named_by(&used_by(&me, std::slice::from_ref(&preset)).await.unwrap_or_default());
         me.client.call(Method::DELETE, &format!("cameras/{id}/ptzPresets/{preset}"), None).await.map_err(lost("This preset"))
     }
     .await;

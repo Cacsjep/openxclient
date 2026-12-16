@@ -1,12 +1,13 @@
 // The PTZ presets of a camera (src/api/presets.rs): the menu that sends it to one, of the icon on a
-// live cell and of the PTZ layer, and the list in which they are made and changed, as a dialog of
-// the Viewing mode and as the tab Presets of the camera page.
+// live cell and of the PTZ layer, and the list in which they are made and changed, with the patrolling
+// profiles (patrols.js) below it, as a dialog of the Viewing mode and as the tab Presets of the camera page.
 import { h, fill, morph, toast, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { confirmDialog, field, formDialog, menuAt, rowKeys, tag, tags, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { forgetThings } from './fields.js';
-import { usedWords } from './rules.js';
+import { usedQuestion, usedWords } from './rules.js';
+import { patrolEntries, patrolList } from './patrols.js';
 
 const NAME_AT_MOST = 256;
 const DESCRIPTION_AT_MOST = 1024;
@@ -22,8 +23,10 @@ const failed = (e) => toast(e.message, { kind: 'bad' });
  */
 export async function presetMenu(camera, button, send = () => false) {
   const base = baseOf(camera);
+  const patrols = patrolEntries(camera);
   let list;
   try { list = await read(base); } catch (e) { failed(e); return; }
+  const more = await patrols;
   if (!button.isConnected) return;
   const { items, may } = list;
   const go = (p) => { if (!send(p.name)) post(`${base}/go`, { name: p.name }).catch(failed); };
@@ -35,6 +38,7 @@ export async function presetMenu(camera, button, send = () => false) {
   menuAt(at.left, at.bottom, [
     ...(items.length > SEARCH_FROM && may.go ? [{ label: 'Search…', run: search }, { sep: true }] : []),
     ...(items.length ? items.map((p) => ({ label: p.name, disabled: !may.go, run: () => go(p) })) : [{ label: 'No presets', disabled: true }]),
+    ...more,
     ...(may.edit ? [{ sep: true }, { label: 'Save this position…', run: () => add(camera) }, { label: 'Edit presets…', run: () => editPresets(camera) }] : []),
   ], `Presets of ${camera.name}`);
 }
@@ -60,12 +64,12 @@ async function add(camera, after = null) {
   if (outcome) toast(`Saved preset “${name}”`, { kind: 'ok' });
 }
 
-/** The presets of a camera as rows with what the user may do with each: { el, add, load }. `add` is the button for a new one. */
-export function presetList(camera) {
+/** The presets of a camera as rows with what the user may do with each: { el, add }. `add` is the button for a new one; `after` runs when one was changed. */
+function presetList(camera, after) {
   const base = baseOf(camera);
   let list = { items: [], may: {} };
   const rows = h('div', { class: 'group presets' }, h('ak-empty', { kind: 'loading', heading: 'Reading the presets' }));
-  const addButton = h('button', { class: 'pill', type: 'button', hidden: true, onclick: () => add(camera, load) }, 'Save this position…');
+  const addButton = h('button', { class: 'pill tiny', type: 'button', hidden: true, onclick: () => add(camera, async () => { await load(); after(); }) }, 'Save this position…');
   const row = (p) => h('div', { class: 'row', tabindex: '0', 'aria-label': p.name, dataset: { id: p.id } },
     h('span', { class: 'grow' }, h('span', { class: 'title' }, p.name), p.description ? h('span', { class: 'sub' }, p.description) : null),
     p.default || p.locked ? tags(p.default ? tag('star', 'Default') : null, p.locked ? tag('lock', 'Locked') : null) : null,
@@ -78,7 +82,7 @@ export function presetList(camera) {
     try { list = await read(base); } catch (e) { fill(rows, h('ak-empty', { kind: 'error', heading: 'The presets could not be read', text: e.message })); return; }
     paint();
   }
-  const changed = async (job) => { await job; forgetThings(); await load(); };
+  const changed = async (job) => { await job; forgetThings(); await load(); after(); };
   const todo = {
     go: (p) => post(`${base}/go`, { name: p.name }).catch(failed),
     rename: async (p) => { if (await about('Name and description', 'Save', p, (asked) => changed(put(`${base}/${p.id}`, asked)))) toast('Saved to Milestone', { kind: 'ok' }); },
@@ -90,9 +94,11 @@ export function presetList(camera) {
     default: (p) => working('Setting the default preset…', () => changed(post(`${base}/${p.id}/default`)), `“${p.name}” is the default preset`),
     lock: (p) => working(p.locked ? 'Unlocking the preset…' : 'Locking the preset…', () => changed(put(`${base}/${p.id}`, { locked: !p.locked })), `${p.locked ? 'Unlocked' : 'Locked'} preset “${p.name}”`),
     delete: async (p) => {
-      const used = await get(`${base}/${p.id}/usedby`).then((r) => r.users && usedWords(r.users), () => null);
-      const question = !used ? 'Whether a rule uses it could not be read. It cannot be brought back.' : used.length ? `It is named by ${used.join(', ')}, which then ${used.length === 1 ? 'misses' : 'miss'} it.` : 'It cannot be brought back.';
-      if (await confirmDialog(question, { title: `Delete preset “${p.name}”?`, ok: 'Delete', danger: true, run: () => changed(del(`${base}/${p.id}`)) })) toast(`Deleted preset “${p.name}”`, { kind: 'ok' });
+      const used = await get(`${base}/${p.id}/usedby`).then((r) => r.users, () => null);
+      // Milestone keeps a preset a patrolling profile goes to: said instead of a question it would refuse.
+      const patrols = (used || []).filter((u) => u.kind === 'patrol');
+      if (patrols.length) { toast(`Preset “${p.name}” is used by ${usedWords(patrols).join(', ')}. Take it out there first.`, { kind: 'warn' }); return; }
+      if (await confirmDialog(usedQuestion(used), { title: `Delete preset “${p.name}”?`, ok: 'Delete', danger: true, run: () => changed(del(`${base}/${p.id}`)) })) toast(`Deleted preset “${p.name}”`, { kind: 'ok' });
     },
   };
   const of = (el) => list.items.find((p) => p.id === el.dataset.id);
@@ -116,14 +122,19 @@ export function presetList(camera) {
     if (b) { const at = b.getBoundingClientRect(); menu(b.closest('.row'), at.left, at.bottom + 4); }
   });
   load();
-  return { el: rows, add: addButton, load };
+  return { el: rows, add: addButton };
+}
+
+/** The presets of a camera and below them its patrolling profiles, each with the button for a new one. */
+export function presetsPane(camera) {
+  const patrols = patrolList(camera);
+  const presets = presetList(camera, patrols.load);
+  const head = (word, add) => h('div', { class: 'caprow' }, h('span', { class: 'cap' }, word), add);
+  return [head('Presets', presets.add), presets.el, head('Patrolling', patrols.add), patrols.el];
 }
 
 function editPresets(camera) {
-  const list = presetList(camera);
-  list.add.slot = 'foot';
-  list.add.classList.add('at-start');
-  const d = h('ak-dialog', { label: `Presets of ${camera.name}`, class: 'wide' }, list.el, list.add, h('button', { slot: 'foot', class: 'pill primary', type: 'button', 'data-close': true }, 'Close'));
+  const d = h('ak-dialog', { label: `Presets of ${camera.name}`, class: 'wide' }, h('div', { class: 'presets-pane' }, presetsPane(camera)), h('button', { slot: 'foot', class: 'pill primary', type: 'button', 'data-close': true }, 'Close'));
   d.addEventListener('close', (e) => { if (e.target === d) setTimeout(() => d.remove(), 400); });
   document.body.append(d);
   d.open();

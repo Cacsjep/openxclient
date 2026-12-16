@@ -97,7 +97,6 @@ paint.
 
 These tabs of Management Client are missing. Use Management Client for them.
 
-- **Patrolling** of PTZ cameras. Their presets are on the tab **Presets**, see [PTZ](../../viewing/ptz/#presets).
 - **Fisheye lens**
 - The picture settings named under [Settings](#settings)
 

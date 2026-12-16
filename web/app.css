@@ -213,6 +213,18 @@
   .sto-way { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 4px 12px; } .sto-way > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
   .sto-way > .i { display: grid; color: var(--accent); transform: rotate(90deg); } .sto-way > .i svg { width: 16px; height: 16px; }
   .sto-end { flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; color: var(--sec); } .sto-end > .i { display: grid; } .sto-end svg { width: 16px; height: 16px; }
+  /* A patrolling profile as what the camera does, from preset to preset (patrols.js). */
+  .patrols .sto-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .pt-head { margin: 0 2px 8px 4px; } .pt-head > span { display: grid; min-width: 0; overflow-wrap: anywhere; } .pt-head .sec { font-size: 12px; }
+  .pt-stop { flex-direction: row; align-items: center; gap: 8px; padding: 8px 12px; } .pt-stop > .i { display: grid; color: var(--sec); } .pt-stop svg { width: 16px; height: 16px; }
+  .pt-end { margin-top: 4px; }
+  dialog.ak-dialog:has(> .ak-body > .pt-edit) { width: min(640px, calc(100vw - 32px)); }
+  .pt-edit { display: grid; gap: 6px; font-size: 13px; } .pt-edit:empty { display: none; }
+  .pt-row { flex-direction: row; align-items: center; gap: 8px; padding: 6px 8px 6px 4px; color: var(--sec); } .pt-row > ak-select { flex: 1; min-width: 0; color: var(--text); }
+  .pt-row.before { box-shadow: 0 -2px 0 var(--accent); } .pt-row.after { box-shadow: 0 2px 0 var(--accent); }
+  .pt-num { width: 84px; } .pt-way { color: var(--sec); } .pt-way[hidden] { display: none; } .pt-way > span { align-items: center; }
+  .pt-grip { display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--sec); cursor: grab; } .pt-grip svg { width: 18px; height: 18px; pointer-events: none; }
+  .pt-grip:hover { background: color-mix(in srgb, var(--text) 8%, transparent); } .pt-grip:focus-visible { outline: 2px solid var(--accent); }
   .srv-page > div > .cap { margin-top: 18px; }
   .srv-link { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; display: flex; flex-direction: column; min-width: 0; }
   .cert-box { margin-top: 22px; } .cert-box > .bar { margin-top: 10px; }
@@ -940,7 +952,7 @@
   .ptz-say { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); max-width: 80%; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #000 62%, transparent); color: #fff; pointer-events: none; text-align: center; }
   .ptz-say.bad { background: color-mix(in srgb, var(--red) 82%, #000); } .ptz-say:empty { display: none; }
   @container (max-height: 170px) { .ptz-tools { display: none; } }
-  .presets { overflow-wrap: anywhere; } .ak-dialog .presets { max-height: min(52vh, 420px); overflow-y: auto; }
+  .presets { overflow-wrap: anywhere; } .presets-pane { display: grid; gap: 14px; }
   @media (max-width: 1100px) { .vw-said { display: none; } }
   /* The tabs of the Viewing mode (tabs.js): a row on the page colour above the pictures, as high as the round button
      beside it; with it the button no longer lies on a picture, and the grid has all its corners. */

@@ -320,6 +320,19 @@ impl Ptz {
         hand.position().await.map_err(status_of)?.ok_or_else(|| (StatusCode::CONFLICT, NO_POSITION.to_string()))
     }
 
+    /// Starts or stops a patrolling profile with the user's own token. The caller writes it down.
+    pub async fn patrol(self: &Arc<Ptz>, who: &str, camera: &str, profile: &str, on: bool, token: UserToken) -> Result<(), (StatusCode, String)> {
+        let mut hand = self.hand(who, camera, token).await?;
+        let profile = profile.to_string();
+        hand.call(move |live, r, token, camera| { let profile = profile.clone(); async move { live.recorders.ptz_patrol(&r, &token, &camera, &profile, on).await } }).await.map_err(status_of)
+    }
+
+    /// The patrolling profile the camera runs now, asked with the user's own token.
+    pub async fn patrolling(self: &Arc<Ptz>, who: &str, camera: &str, token: UserToken) -> Result<Option<String>, (StatusCode, String)> {
+        let mut hand = self.hand(who, camera, token).await?;
+        hand.call(|live, r, token, camera| async move { live.recorders.ptz_patrolling(&r, &token, &camera).await }).await.map_err(status_of)
+    }
+
     /// A refusal is written down, but not every one of a row of them.
     fn note_refusal(&self, who: &str, camera: &str, name: &str, sentence: &str) {
         let now = Instant::now();
@@ -1030,6 +1043,23 @@ mod tests {
         let (status, said) = ptz.position("ben", CAMERA, token).await.unwrap_err();
         assert!(status == StatusCode::CONFLICT && said.starts_with("The camera did not say where it stands."), "{status} {said}");
         assert_eq!(b.store.audit_page("PTZ refused", 0, 10).0.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_patrol_is_started_stopped_and_asked_about_with_the_users_token() {
+        let b = bench(crate::live::Limits::default()).await;
+        let ptz = Ptz::with(b.live.clone(), Pace::default());
+        let recorders = b.recorders.clone();
+        let token: UserToken = Arc::new(move |_| { let recorders = recorders.clone(); Box::pin(async move { recorders.token.get().await.map_err(|e| e.message) }) });
+        let round = "bbbbbbbb-0000-4000-8000-000000000001";
+        assert_eq!(ptz.patrolling("ann", CAMERA, token.clone()).await, Ok(None));
+        ptz.patrol("ann", CAMERA, round, true, token.clone()).await.unwrap();
+        assert_eq!(ptz.patrolling("ann", CAMERA, token.clone()).await, Ok(Some(round.into())));
+        ptz.patrol("ann", CAMERA, round, false, token.clone()).await.unwrap();
+        assert_eq!(calls(&b), ["PTZGetSessionInfo".to_string(), format!("PTZActivatePatrollingSchema {round}"), "PTZGetSessionInfo".into(), format!("PTZDeactivatePatrollingSchema {round}")]);
+        b.fake.set(|s| s.ptz_fault = Some((40295, 20)));
+        let (status, said) = ptz.patrol("ben", CAMERA, round, true, token).await.unwrap_err();
+        assert!(status == StatusCode::CONFLICT && said.starts_with("Someone with a higher PTZ priority"), "{status} {said}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -43,6 +43,7 @@ mod rules;
 mod licenses;
 mod logcsv;
 mod overall;
+mod patrols;
 mod presets;
 pub(crate) mod reasons;
 mod servers;
@@ -3318,6 +3319,12 @@ pub fn routes() -> Router<App> {
         .route("/api/alarms/{id}", get(alarms::one))
         .route("/api/ptz/{camera}", get(viewing::ptz))
         .route("/api/ptz/{camera}/capabilities", get(viewing::ptz_capabilities))
+        .route("/api/patrols/{camera}", get(patrols::list).post(patrols::create))
+        .route("/api/patrols/{camera}/running", get(patrols::running))
+        .route("/api/patrols/{camera}/{id}", put(patrols::change).delete(patrols::remove))
+        .route("/api/patrols/{camera}/{id}/start", post(patrols::start))
+        .route("/api/patrols/{camera}/{id}/stop", post(patrols::stop))
+        .route("/api/patrols/{camera}/{id}/usedby", get(patrols::used))
         .route("/api/presets/{camera}", get(presets::list).post(presets::create))
         .route("/api/presets/{camera}/go", post(presets::go))
         .route("/api/presets/{camera}/position", get(presets::position))
@@ -8002,6 +8009,7 @@ mod tests {
         let kept = Arc::new(Mutex::new(presets.as_array().unwrap().clone()));
         let writes = Arc::new(Mutex::new(vec![]));
         let (all, sent) = (kept.clone(), writes.clone());
+        let patrols: Mutex<Vec<Value>> = Mutex::new(vec![]);
         let base = stand_in(move |head, body| {
             let line = head.lines().next().unwrap_or("").to_string();
             if line.contains("/API/IDP/connect/token") {
@@ -8016,6 +8024,7 @@ mod tests {
                 let mut all = all.lock().unwrap();
                 let of = path.rsplit('/').next().unwrap_or("").to_string();
                 return match method.as_str() {
+                    _ if path.contains("atrollingProfiles") => patrolling(&mut patrols.lock().unwrap(), &method, &path, sent_body),
                     "DELETE" => { all.retain(|p| p["id"] != json!(of)); (200, json!({ "state": "Success" }).to_string()) }
                     "POST" if path.contains("?task=") => (200, json!({ "result": { "state": "Success" } }).to_string()),
                     "POST" => { all.push(sent_body); (200, json!({ "result": { "id": "aaaaaaaa-0000-4000-8000-000000000009", "state": "Success" } }).to_string()) }
@@ -8031,7 +8040,8 @@ mod tests {
                 p if p.starts_with("effectivePermissions/") => json!({ "data": { "isAdministrator": admin, "objectPermissions": [] } }),
                 p if p == format!("cameras/{CAM1}") => json!({ "data": { "id": CAM1, "name": "Yard" } }),
                 p if p == format!("cameras/{CAM1}/ptzPresets") => json!({ "array": *all.lock().unwrap() }),
-                "rules?disabled" => json!({ "array": [{ "id": "r-1", "name": "Night round", "start.PtzMoveToPreset.PresetId": [{ "type": "ptzPresets", "id": "AAAAAAAA-0000-4000-8000-000000000002" }] }] }),
+                p if p == format!("cameras/{CAM1}/patrollingProfiles") => json!({ "array": *patrols.lock().unwrap() }),
+                "rules?disabled" => json!({ "array": [{ "id": "r-1", "name": "Night round", "start.PtzMoveToPreset.PresetId": [{ "type": "ptzPresets", "id": "AAAAAAAA-0000-4000-8000-000000000002" }] }, { "id": "r-2", "name": "Patrol at night", "start.StartPatrolling.PatrollingSchemaId": { "type": "patrollingProfiles", "id": ROUND } }] }),
                 _ => json!({ "array": [] }),
             };
             (200, answer.to_string())
@@ -8039,6 +8049,49 @@ mod tests {
         (base, kept, writes)
     }
 
+    /// A write of a patrolling profile as 2026 R2 takes it: presets only through the two tasks and by their place in a `PATCH`,
+    /// a time that is not written as a whole number stored as 0, an end only with its movement.
+    fn patrolling(all: &mut Vec<Value>, method: &str, path: &str, body: Value) -> (u16, String) {
+        let whole = |v: &Value| if v.is_u64() { v.clone() } else { json!(0) };
+        let refused = |said: &str| (400, json!({ "error": { "details": [{ "errorText": said }] } }).to_string());
+        if method == "DELETE" {
+            all.retain(|p| !path.ends_with(p["id"].as_str().unwrap()));
+        } else if path.starts_with("cameras/") {
+            if body.get("patrollingEntry").is_some() {
+                return (404, json!({ "error": { "details": [{ "errorText": "Element group not found" }] } }).to_string());
+            }
+            let made = json!({ "id": ROUND, "name": body["name"], "description": body["description"], "customizeTransitions": false, "initSpeed": 1, "initTransitionTime": 3, "endPresetId": "", "endSpeed": null, "endTransitionTime": 0 });
+            all.push(made.clone());
+            return (201, json!({ "result": made }).to_string());
+        } else {
+            let profile = &mut all[0];
+            let mut entries = profile["patrollingEntry"].as_array().cloned().unwrap_or_default();
+            if path.ends_with("?task=AddPatrollingEntry") {
+                if body["presetId"] == json!(DOOR) {
+                    return refused("No more of these");
+                }
+                entries.push(json!({ "order": body["order"], "presetId": body["presetId"], "waitTime": whole(&body["waitTime"]), "speed": 1, "transitionTime": 3 }));
+            } else if path.ends_with("?task=RemovePatrollingEntry") {
+                entries.remove(body["itemSelection"].as_str().unwrap().trim_start_matches("PatrollingEntry[").trim_end_matches(']').parse().unwrap());
+            } else {
+                for (key, v) in body.as_object().unwrap() {
+                    match key.as_str() {
+                        "patrollingEntry" => for (entry, change) in entries.iter_mut().zip(v.as_array().unwrap()) {
+                            for (key, v) in change.as_object().unwrap() {
+                                entry[key.as_str()] = if key.ends_with("Time") { whole(v) } else { v.clone() };
+                            }
+                        },
+                        "endPresetId" if *v != json!("") && !body["endTransitionTime"].is_u64() => return refused("End position: Transition time - Not an valid transition value"),
+                        _ => profile[key.as_str()] = v.clone(),
+                    }
+                }
+            }
+            profile["patrollingEntry"] = json!(entries);
+        }
+        (200, json!({ "result": { "state": "Success" } }).to_string())
+    }
+
+    const ROUND: &str = "bbbbbbbb-0000-4000-8000-000000000001";
     const GATE: &str = "aaaaaaaa-0000-4000-8000-000000000001";
     const RAMP: &str = "aaaaaaaa-0000-4000-8000-000000000002";
     const DOOR: &str = "aaaaaaaa-0000-4000-8000-000000000003";
@@ -8135,5 +8188,80 @@ mod tests {
         assert!(!kept.lock().unwrap().iter().any(|p| p["id"] == json!(RAMP)));
         assert_eq!(send("DELETE", format!("/{RAMP}"), Value::Null).await, (404, "This preset no longer exists".into()));
         assert_eq!(entry("PTZ preset deleted").0, 2);
+    }
+    #[tokio::test]
+    async fn a_patrolling_profile_is_written_in_the_steps_milestone_takes_and_read_back() {
+        let (base, _, writes) = milestone_with_presets(three_presets());
+        let (app, at) = served("patrols-writes", Some(&base), true).await;
+        sign_in(&app, "keeper", "keeper", false, &base);
+        sign_in(&app, "guard", "guard", false, &base);
+        let send = |method: &'static str, path: String, body: Value| async move {
+            ask(at, method, &format!("/api/{path}"), &[("Cookie", "oxc_session=keeper"), ("Content-Type", "application/json")], &if body.is_null() { String::new() } else { body.to_string() }).await
+        };
+        let list = || async move { ask_cookie(at, "GET", &format!("/api/patrols/{CAM1}"), &[("Cookie", "oxc_session=keeper")], "").await.1 };
+        let entry = |what: &str| { let e = app.store.audit_page(what, 0, 20).0; (e.len(), e[0].success, e[0].detail.clone()) };
+        let sent = |from: usize| writes.lock().unwrap()[from..].iter().map(|(_, what, body)| format!("{} {body}", what.replace(CAM1, "cam").replace(ROUND, "round"))).collect::<Vec<_>>();
+        let (all, one) = (format!("patrols/{CAM1}"), format!("patrols/{CAM1}/{ROUND}"));
+        let short = |stops: Value| json!({ "name": "Round", "stops": stops });
+
+        // Nothing but what is listed, in its bounds; half a second would be stored as none at all.
+        for (body, status) in [
+            (short(json!([])), 400), (short(json!([{ "preset": GATE, "wait": 86_401 }])), 400), (short(json!([{ "preset": GATE, "wait": 7.5 }])), 422), (short(json!([{ "preset": "gate", "wait": 7 }])), 400),
+            (short(json!(vec![json!({ "preset": GATE, "wait": 1 }); 51])), 400), (json!({ "name": " ", "stops": [{ "preset": GATE, "wait": 1 }] }), 400), (json!({ "name": "Round", "stops": [{ "preset": GATE, "wait": 1 }], "initSpeed": 1 }), 422),
+            (json!({ "name": "Round", "stops": [{ "preset": GATE, "wait": 1 }], "end": { "preset": GATE, "speed": 1, "time": 0 } }), 400), (json!({ "name": "Round", "transitions": true, "first": { "speed": 1.1, "time": 3 }, "stops": [{ "preset": GATE, "wait": 1 }] }), 400),
+        ] {
+            assert_eq!(send("POST", all.clone(), body.clone()).await.0, status, "{body}");
+        }
+        assert!(app.store.audit_page("Patrolling profile", 0, 10).0.is_empty());
+        // A preset of another camera.
+        assert_eq!(send("POST", all.clone(), short(json!([{ "preset": ROUND, "wait": 1 }]))).await, (409, "A preset of this patrolling profile no longer exists on this camera.".into()));
+        assert!(writes.lock().unwrap().is_empty());
+
+        // New: without presets, then one by one, then what Milestone sets otherwise.
+        let whole = json!({ "name": " Round ", "description": "", "stops": [{ "preset": GATE, "wait": 5 }, { "preset": RAMP, "wait": 10 }], "end": { "preset": GATE, "speed": 0.5, "time": 2 } });
+        assert_eq!(send("POST", all.clone(), whole).await.0, 200);
+        assert_eq!(sent(0), [
+            "POST cameras/cam/patrollingProfiles {\"name\":\"Round\",\"description\":\"\"}".to_string(),
+            format!("POST patrollingProfiles/round?task=AddPatrollingEntry {{\"order\":0,\"presetId\":\"{GATE}\",\"waitTime\":5}}"),
+            format!("POST patrollingProfiles/round?task=AddPatrollingEntry {{\"order\":1,\"presetId\":\"{RAMP}\",\"waitTime\":10}}"),
+            format!("PATCH patrollingProfiles/round {{\"endPresetId\":\"{GATE}\",\"endSpeed\":0.5,\"endTransitionTime\":2}}"),
+        ]);
+        assert_eq!(entry("Patrolling profile created"), (2, true, "Yard: Round; presets: “Gate 10” for 5 s, “Gate 2” for 10 s; at the end: “Gate 10”, speed 0.5, 2 s".into()));
+        let kept = list().await;
+        assert_eq!(kept["items"][0], json!({ "id": ROUND, "name": "Round", "description": "", "transitions": false, "first": null, "stops": [{ "preset": GATE, "wait": 5, "next": null }, { "preset": RAMP, "wait": 10, "next": null }], "end": { "preset": GATE, "speed": 0.5, "time": 2 } }));
+        assert_eq!((&kept["may"], kept["presets"][0]["name"].as_str()), (&json!({ "go": false, "edit": true }), Some("Door")));
+        assert_eq!(send("POST", all.clone(), short(json!([{ "preset": GATE, "wait": 1 }]))).await, (409, "This camera has a patrolling profile named “Round” already.".into()));
+
+        // The same again is no write and no entry.
+        let before = writes.lock().unwrap().len();
+        assert_eq!(send("PUT", one.clone(), json!({ "name": "Round", "stops": [{ "preset": GATE, "wait": 5 }, { "preset": RAMP, "wait": 10 }], "end": { "preset": GATE, "speed": 0.5, "time": 2 } })).await.0, 200);
+        assert!(writes.lock().unwrap().len() == before && app.store.audit_page("Patrolling profile changed", 0, 10).0.is_empty());
+        // Another order and one less: what differs by its place, then the last is taken away.
+        assert_eq!(send("PUT", one.clone(), json!({ "name": "Round", "transitions": true, "first": { "speed": 0.5, "time": 4 }, "stops": [{ "preset": RAMP, "wait": 5, "next": { "speed": 1, "time": 9 } }] })).await.0, 200);
+        assert_eq!(sent(before), [
+            format!("PATCH patrollingProfiles/round {{\"customizeTransitions\":true,\"initSpeed\":0.5,\"initTransitionTime\":4,\"endPresetId\":\"\",\"patrollingEntry\":[{{\"presetId\":\"{RAMP}\",\"transitionTime\":9}}]}}"),
+            "POST patrollingProfiles/round?task=RemovePatrollingEntry {\"itemSelection\":\"PatrollingEntry[1]\"}".to_string(),
+        ]);
+        assert_eq!(entry("Patrolling profile changed"), (1, true, "Yard: Round; presets: “Gate 10” for 5 s, “Gate 2” for 10 s -> “Gate 2” for 5 s, then speed 1, 9 s; first movement: plain -> speed 0.5, 4 s; at the end: “Gate 10”, speed 0.5, 2 s -> nothing".into()));
+
+        // A preset it goes to is not deleted, and the question before says who uses it.
+        let used = |path: String| async move { ask_cookie(at, "GET", &format!("/api/{path}/usedby"), &[("Cookie", "oxc_session=keeper")], "").await.1["users"].clone() };
+        assert_eq!(used(format!("presets/{CAM1}/{RAMP}")).await, json!([{ "kind": "patrol", "id": ROUND, "name": "Round" }, { "kind": "rule", "id": "r-1", "name": "Night round" }]));
+        assert_eq!(send("DELETE", format!("presets/{CAM1}/{RAMP}"), Value::Null).await, (409, "This preset is used by the patrolling profile “Round”. Take it out there first.".into()));
+        assert_eq!(used(one.clone()).await, json!([{ "kind": "rule", "id": "r-2", "name": "Patrol at night" }]));
+
+        // Who may only send the camera somewhere changes none; who may only change them starts none.
+        for (who, method, path, said) in [("guard", "DELETE", one.clone(), "Milestone does not allow you to change the patrolling profiles of this camera"), ("keeper", "POST", format!("{one}/start"), "Milestone does not allow you to start or stop patrolling with this camera"), ("keeper", "POST", format!("{one}/stop"), "Milestone does not allow you to start or stop patrolling with this camera")] {
+            assert_eq!(ask(at, method, &format!("/api/{path}"), &[("Cookie", &format!("oxc_session={who}")), ("Content-Type", "application/json")], "").await, (403, said.into()), "{who} {path}");
+        }
+        assert_eq!(send("DELETE", one.clone(), Value::Null).await.0, 200);
+        assert_eq!(entry("Patrolling profile deleted"), (2, true, "Yard: Round; named by “Patrol at night”".into()));
+        assert_eq!(list().await["items"], json!([]));
+
+        // One that Milestone does not take whole is not left half made.
+        assert_eq!(send("POST", all, short(json!([{ "preset": GATE, "wait": 1 }, { "preset": DOOR, "wait": 1 }]))).await.0, 400);
+        let (_, ok, detail) = entry("Patrolling profile created");
+        assert!(!ok && detail.contains("; it was deleted again (") && detail.contains("no more of these"), "{detail}");
+        assert_eq!(list().await["items"], json!([]));
     }
 }

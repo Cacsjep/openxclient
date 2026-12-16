@@ -1,6 +1,6 @@
 ---
 title: PTZ
-description: Move a PTZ camera from the Viewing mode of OpenXClient. The ring, zoom, click to centre, home, presets and how to make them, and what happens when Milestone refuses.
+description: Move a PTZ camera from the Viewing mode of OpenXClient. The ring, zoom, click to centre, home, presets and how to make them, patrolling, and what happens when Milestone refuses.
 ---
 
 In **Live**, the tool **PTZ control** on a cell switches moving on for that camera. It shows only for PTZ
@@ -29,10 +29,31 @@ Who may manage the presets of the camera in Milestone also finds there:
   description. A camera takes each name once.
 - **Edit presets…**: the list, with a menu on each: **Go to preset**, **Name and description…**, **Set to this
   position…** (asks first, the old position is lost), **Make default**, **Lock** or **Unlock** (needs the right to
-  lock presets), **Delete…** (the question names the rules that use it).
+  lock presets), **Delete…** (the question names the rules that use it; a preset a patrolling profile goes to stays until
+  it is taken out there).
 
 The same list is the tab **Presets** of the camera's page in the Configuration. A rule keeps a preset that is renamed
 or set to another position. A rule whose preset is deleted stays, without its target.
+
+## Patrolling
+
+A patrolling profile sends the camera from preset to preset, in an order of yours and for the time you set at each, and
+then from the top again. The profiles of a camera stand below its presets, on the tab **Presets** of its page and in
+**Edit presets…**. Each is read from top to bottom: preset, after how many seconds, next preset. The menu on it, or
+Enter and Delete on the chosen one, changes, deletes, starts and stops it.
+
+**New patrolling profile…** asks for:
+
+- **Presets**: **Add presets…** takes several at once, and the same one more than once. Drag a row by its grip, or press
+  the up and down arrows on the grip, to change the order.
+- **Customise the movements**: how many seconds each movement takes and how fast it is, from 0 to 1. Without it Milestone
+  decides.
+- **When it ends, go to**: the preset the camera goes to when the patrol is stopped.
+
+The menu of the pin icon on the live cell starts a profile, and stops the one that runs. Who may send the camera to
+presets may do that; who may manage presets may change the profiles. A rule starts and stops patrolling by itself, see
+[Rules](../../guide/rules-events/). When a profile is deleted, the question names the rules that use it; they stay, without
+their target.
 
 The position can be saved only while the camera is online and says where it stands. Otherwise the page says "The
 camera did not say where it stands. It may be offline, or not be a PTZ camera."
@@ -59,9 +80,10 @@ the request.
 
 Every burst of moves, every preset and every home position is written to Activity with your name: "PTZ moved",
 "PTZ preset", "PTZ home". So is every change of a preset: "PTZ preset created", "PTZ preset changed", "PTZ preset made
-the default", "PTZ preset deleted".
+the default", "PTZ preset deleted", and of a patrolling profile: "Patrolling profile created",
+"Patrolling profile changed", "Patrolling profile deleted", "PTZ patrolling started", "PTZ patrolling stopped".
 
 ## Not built
 
-Taking over the presets stored in the camera itself, patrols, reserving a PTZ session, and moving by dragging a
+Taking over the presets stored in the camera itself, reserving a PTZ session, and moving by dragging a
 rectangle.

@@ -209,6 +209,18 @@ pub fn read_position(body: &str) -> Option<(f64, f64, f64)> {
     Some((axis("pan")?, axis("tilt")?, axis("zoom")?))
 }
 
+/// Reads `PTZGetSessionInfoResult`: the patrolling profile that runs, one started by hand before one
+/// of a rule; `Some(None)` is a camera that does not patrol, None an answer that does not say.
+pub fn read_patrolling(body: &str) -> Option<Option<String>> {
+    let doc = parse(body)?;
+    let result = first(doc.root(), "PTZGetSessionInfoResult")?;
+    match child(result, "IsPatrolling")?.to_lowercase().as_str() {
+        "false" => Some(None),
+        "true" => ["ManualPatrollingProfileId", "PatrollingProfileId"].iter().filter_map(|key| child(result, key)).filter_map(|id| uuid::Uuid::parse_str(id.trim()).ok()).find(|id| !id.is_nil()).map(|id| Some(id.to_string())),
+        _ => None,
+    }
+}
+
 fn device(camera: &str) -> String {
     format!("<deviceId>{}</deviceId>", xml_escape(camera))
 }
@@ -281,6 +293,19 @@ impl Recorders {
         self.command(r, token, "PresetMoveTo", &format!("{}<presetName>{}</presetName>", device(camera), xml_escape(name))).await.map(|_| ())
     }
 
+    /// Starts (`on`) or stops the patrolling profile with this id (the WSDL of the recording server
+    /// calls a profile a schema).
+    pub async fn ptz_patrol(&self, r: &Recorder, token: &str, camera: &str, profile: &str, on: bool) -> Result<(), Failed> {
+        let method = if on { "PTZActivatePatrollingSchema" } else { "PTZDeactivatePatrollingSchema" };
+        self.command(r, token, method, &format!("{}<patrollingSchemaId>{}</patrollingSchemaId>", device(camera), xml_escape(profile))).await.map(|_| ())
+    }
+
+    /// The patrolling profile the camera runs now, in small letters; none when it runs none.
+    pub async fn ptz_patrolling(&self, r: &Recorder, token: &str, camera: &str) -> Result<Option<String>, Failed> {
+        let body = self.command(r, token, "PTZGetSessionInfo", &device(camera)).await?;
+        read_patrolling(&body).ok_or_else(|| Failed::Other(format!("{} did not say whether the camera patrols.", r.name)))
+    }
+
     pub async fn ptz_position(&self, r: &Recorder, token: &str, camera: &str) -> Result<Option<(f64, f64, f64)>, Failed> {
         self.command(r, token, "PTZGetAbsolutePosition", &device(camera)).await.map(|body| read_position(&body))
     }
@@ -334,6 +359,18 @@ mod tests {
         let position = real(&format!("<PTZGetAbsolutePositionResponse xmlns=\"{NS}\"><PTZGetAbsolutePositionResult><movement><name>pan</name><value>0</value></movement><movement><name>tilt</name><value>0.181818181818182</value></movement><movement><name>zoom</name><value>0</value></movement></PTZGetAbsolutePositionResult></PTZGetAbsolutePositionResponse>"));
         assert_eq!(read_position(&position), Some((0.0, 0.181818181818182, 0.0)));
         assert_eq!(read_position(&real("<PTZGetAbsolutePositionResult />")), None);
+    }
+
+    #[test]
+    fn the_patrol_that_runs_is_read_one_started_by_hand_first() {
+        const NONE: &str = "00000000-0000-0000-0000-000000000000";
+        let info = |runs: &str, by_rule: &str, by_hand: &str| real(&format!("<PTZGetSessionInfoResponse xmlns=\"{NS}\"><PTZGetSessionInfoResult><DeviceId>{CAMERA}</DeviceId><PatrollingProfileId>{by_rule}</PatrollingProfileId><ManualPatrollingProfileId>{by_hand}</ManualPatrollingProfileId><IsPatrolling>{runs}</IsPatrolling></PTZGetSessionInfoResult></PTZGetSessionInfoResponse>"));
+        let (rule, hand) = ("AAAAAAAA-0000-4000-8000-000000000001", "bbbbbbbb-0000-4000-8000-000000000001");
+        assert_eq!(read_patrolling(&info("false", NONE, NONE)), Some(None));
+        assert_eq!(read_patrolling(&info("true", rule, hand)), Some(Some(hand.into())));
+        assert_eq!(read_patrolling(&info("true", rule, NONE)), Some(Some(rule.to_lowercase())));
+        // It patrols and does not say what, or does not say whether: not known.
+        assert_eq!((read_patrolling(&info("true", NONE, NONE)), read_patrolling(&info("", rule, NONE)), read_patrolling(&real("<PTZGetSessionInfoResult />"))), (None, None, None));
     }
 
     #[test]
