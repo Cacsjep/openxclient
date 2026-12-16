@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::{bad, done, fail, gone, not_found, refused, ApiError, App, Me, Who, R};
+use super::{bad, done, fail, gone, name_of, not_found, note, note_refused, refused, ApiError, App, Me, Who, NAME_AT_MOST, R};
 use crate::milestone::{secret_values, without_secrets, Milestone, MsError};
 use crate::store::{OpenTask, Store};
 use axum::http::StatusCode;
@@ -46,9 +46,6 @@ pub(super) fn guid(id: &str, what: &str) -> Result<String, ApiError> {
     if is_guid(id) { Ok(id.to_lowercase()) } else { Err(not_found(what)) }
 }
 
-/// The longest name of a hardware or a device: Milestone cuts a longer one off without a word
-/// (measured on 2026 R2). A device group takes 200 (measured).
-pub(super) const NAME_AT_MOST: usize = 256;
 /// The longest list a request may carry (devices for a group, drivers for a scan).
 const LIST_AT_MOST: usize = 500;
 /// A scan tries the drivers it is given one after the other: a hundred take minutes already.
@@ -60,12 +57,8 @@ const LOGINS_AT_MOST: usize = 3;
 fn at_most(listed: usize, most: usize, what: &str) -> Result<(), ApiError> {
     if listed > most { Err(bad(format!("At most {most} {what} at once."))) } else { Ok(()) }
 }
+/// The longest name of a device group (measured on 2026 R2): shorter than `NAME_AT_MOST`.
 const GROUP_NAME_AT_MOST: usize = 200;
-
-fn name_of(text: Option<&str>, what: &str, most: usize) -> Result<String, ApiError> {
-    let name = text.unwrap_or("").trim();
-    if name.is_empty() || name.chars().count() > most || name.chars().any(char::is_control) { Err(bad(format!("{what} needs a name of up to {most} characters."))) } else { Ok(name.to_string()) }
-}
 
 // ---------- device groups
 
@@ -102,9 +95,9 @@ pub async fn create_group(State(app): State<App>, Extension(me): Extension<Me>, 
         Some(parent) => format!("{groups}/{}/{groups}", guid(parent, "The group above")?),
         None => groups.to_string(),
     };
-    let result = me.client.call(Method::POST, &path, Some(json!({ "name": name, "description": req.description.unwrap_or_default() }))).await;
-    app.store.audit(&who, "Device group created", &format!("{name} ({word} group)"), result.is_ok());
-    let made = result.map_err(lost("The group above"))?;
+    let result = me.client.call(Method::POST, &path, Some(json!({ "name": name, "description": req.description.unwrap_or_default() }))).await.map_err(lost("The group above"));
+    note(&app, &who, "Device group created", &format!("{name} ({word} group)"), &result);
+    let made = result?;
     app.conn.invalidate();
     let id = made["result"]["id"].as_str().or(made["result"]["path"]["id"].as_str()).unwrap_or("").to_string();
     Ok(Json(json!({ "ok": true, "id": id })))
@@ -125,10 +118,10 @@ pub async fn update_group(State(app): State<App>, Extension(me): Extension<Me>, 
     }
     let client = me.client.clone();
     let before = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
-    let result = client.call(Method::PATCH, &format!("{groups}/{id}"), Some(Value::Object(changes.clone()))).await;
+    let result = client.call(Method::PATCH, &format!("{groups}/{id}"), Some(Value::Object(changes.clone()))).await.map_err(lost("This group"));
     let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {}", super::shown(&before["data"][key]), super::shown(v))).collect();
-    app.store.audit(&who, "Device group changed", &format!("{} ({word} group): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), result.is_ok());
-    result.map_err(lost("This group"))?;
+    note(&app, &who, "Device group changed", &format!("{} ({word} group): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), &result);
+    result?;
     app.conn.invalidate();
     done()
 }
@@ -145,17 +138,12 @@ pub async fn delete_group(State(app): State<App>, Extension(me): Extension<Me>, 
     }
     let all = q.get("contents").is_some_and(|v| v == "1");
     let result = client.call(Method::DELETE, &format!("{groups}/{id}{}", if all { "?removeMembers=true" } else { "" }), None).await;
-    app.store.audit(&who, "Device group removed", &format!("{name} ({word} group){}", if all { " with what was in it" } else { "" }), result.is_ok());
-    match result {
-        Ok(_) => {
-            // Its devices lose what roles had on the group: who sees what is read anew.
-            app.conn.invalidate();
-            done()
-        }
-        Err(e) if !all && not_empty(&e) => Err(fail(StatusCode::CONFLICT, "The group is not empty.")),
-        Err(e) if e.status == Some(404) => Err(not_found("This group")),
-        Err(e) => Err(refused(e)),
-    }
+    let result = result.map_err(|e| if !all && not_empty(&e) { fail(StatusCode::CONFLICT, "The group is not empty.") } else { lost("This group")(e) });
+    note(&app, &who, "Device group removed", &format!("{name} ({word} group){}", if all { " with what was in it" } else { "" }), &result);
+    result?;
+    // Its devices lose what roles had on the group: who sees what is read anew.
+    app.conn.invalidate();
+    done()
 }
 
 /// Whether Milestone refused to remove a group because something is in it (VMO60187 on 2026 R2).
@@ -190,8 +178,9 @@ pub async fn add_members(State(app): State<App>, Extension(me): Extension<Me>, E
             Err(e) if e.message.contains("already exists") => {}
             Err(e) => {
                 app.conn.invalidate(); // the ones added before this one are in the group
-                app.store.audit(&who, "Device group members added", &format!("{name}: {added} of {} {word}s, then: {}", ids.len(), super::said(&e)), false);
-                return Err(if e.status == Some(404) { not_found("This device") } else { refused(e) });
+                let e = lost("This device")(e);
+                note_refused(&app, &who, "Device group members added", &format!("{name}: {added} of {}", crate::models::counted(ids.len(), word)), &e);
+                return Err(e);
             }
         }
     }
@@ -206,9 +195,9 @@ pub async fn remove_member(State(app): State<App>, Extension(me): Extension<Me>,
     let (id, device) = (guid(&id, "This group")?, guid(&device, "This device")?);
     let client = me.client.clone();
     let group = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
-    let result = client.call_again(Method::DELETE, &format!("{groups}/{id}/{devices}/{device}"), None).await;
-    app.store.audit(&who, "Device group member removed", &format!("{}: one {word}", group["data"]["name"].as_str().unwrap_or(&id)), result.is_ok());
-    result.map_err(|e| if e.status == Some(404) { not_found("This device") } else { refused(e) })?;
+    let result = client.call_again(Method::DELETE, &format!("{groups}/{id}/{devices}/{device}"), None).await.map_err(lost("This device"));
+    note(&app, &who, "Device group member removed", &format!("{}: one {word}", group["data"]["name"].as_str().unwrap_or(&id)), &result);
+    result?;
     app.conn.invalidate();
     done()
 }
@@ -261,8 +250,9 @@ pub async fn clear_permissions(State(app): State<App>, Extension(me): Extension<
         // Nothing was cleared: the numbers are no longer what Milestone counts.
         Ok(now) => Err(ApiError(StatusCode::CONFLICT, json!({ "error": "Milestone now counts differently, so nothing was cleared.", "preview": { "devices": now.devices, "groups": now.groups } }))),
         Err(e) => {
-            app.store.audit(&who, "Group permissions cleared", &format!("{about}: {}", super::said(&e)), false);
-            Err(lost("This group")(e))
+            let e = lost("This group")(e);
+            note_refused(&app, &who, "Group permissions cleared", &about, &e);
+            Err(e)
         }
     }
 }
@@ -318,6 +308,11 @@ fn reason(ended: &Value) -> &str {
     ended["errorText"].as_str().filter(|t| !t.is_empty()).unwrap_or("Milestone gave no reason")
 }
 
+/// The same without the login the task holds: Milestone repeats it in its `errorText`.
+fn reason_without_secrets(ended: &Value) -> String {
+    secret_values(ended).iter().fold(reason(ended).to_string(), |why, secret| why.replace(secret.as_str(), "***"))
+}
+
 /// A task is asked about often while it is young and once a second after ten seconds.
 fn poll_pause(since: Duration) -> Duration {
     Duration::from_millis(if since < Duration::from_secs(10) { 400 } else { 1000 })
@@ -329,11 +324,13 @@ fn unknown(sentence: String, outcome: &str) -> ApiError {
     ApiError(StatusCode::GATEWAY_TIMEOUT, json!({ "error": sentence, "outcome": outcome }))
 }
 
-/// What Activity says after the detail when nobody knows how a task ended; else nothing.
-pub(super) fn unknown_note<T>(result: &Result<T, ApiError>) -> String {
+/// How a task that was followed came out, in a word for the log: one nobody knows the end of is
+/// no failure.
+fn outcome<T>(result: &Result<T, ApiError>) -> &'static str {
     match result {
-        Err(e) if e.1["outcome"].is_string() => format!(" - {}", e.1["error"].as_str().unwrap_or("The outcome is unknown.")),
-        _ => String::new(),
+        Ok(_) => "answered",
+        Err(e) if e.1["outcome"].is_string() => "outcome unknown",
+        Err(_) => "failed",
     }
 }
 
@@ -344,7 +341,7 @@ pub(super) fn still_at_it<T>(result: &Result<T, ApiError>) -> bool {
 
 /// Follows a task Milestone started until it ended, and cleans its record up whatever came of it.
 /// Gives what the task ended with; a task that failed is an error with what Milestone said, and
-/// one that did not end in time is an error that says the outcome is unknown (see `unknown_note`).
+/// one that did not end in time is an error that says the outcome is unknown (see `unknown`).
 /// `by` is who asked for it and what it is about (a name, an address, never a secret): what
 /// Activity says should the task end after the wait for it was over.
 /// The task was started with the login of who asked for it (`client`), and is asked about with
@@ -366,7 +363,7 @@ async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milest
         return match first["state"].as_str() {
             None => Ok(first.clone()),
             state if went_well(state) => Ok(first.clone()),
-            _ => Err(bad(format!("{what} failed: {}", reason(first)))),
+            _ => Err(bad(format!("{what} failed: {}", reason_without_secrets(first)))),
         };
     };
     // Marked as followed first: the timer must not find it written down and nobody following it.
@@ -405,7 +402,7 @@ async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milest
     }
     match went_well(ended["state"].as_str()) {
         true => Ok(ended),
-        false => Err(bad(format!("{what} failed: {}", reason(&ended)))),
+        false => Err(bad(format!("{what} failed: {}", reason_without_secrets(&ended)))),
     }
 }
 
@@ -438,11 +435,7 @@ fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>) {
     let (said, fine) = match ended {
         None => ("Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false),
         Some(e) if went_well(e["state"].as_str()) => ("went well in the end".to_string(), true),
-        Some(e) => {
-            let mut why = reason(e).to_string();
-            secret_values(e).iter().for_each(|secret| why = why.replace(secret.as_str(), "***"));
-            (format!("failed in the end ({}): {why}", e["state"].as_str().unwrap_or("no state")), false)
-        }
+        Some(e) => (format!("failed in the end ({}): {}", e["state"].as_str().unwrap_or("no state"), reason_without_secrets(e)), false),
     };
     store.audit(&task.user, "Task ended", &format!("{about}: {said}"), fine);
     store.task_told(&task.id);
@@ -737,7 +730,7 @@ pub async fn scan(State(app): State<App>, Extension(me): Extension<Me>, Extensio
         Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
         Err(e) => Err(hush(e, &req.password)),
     };
-    crate::info!("hardware scan address={address} recorder={recorder} {} outcome=\"{}\"", crate::log::kv("user", &who), if found.is_ok() { "answered" } else if unknown_note(&found).is_empty() { "failed" } else { "outcome unknown" });
+    crate::info!("hardware scan address={address} recorder={recorder} {} outcome=\"{}\"", crate::log::kv("user", &who), outcome(&found));
     // The factory login fitted, but Milestone does not say which it was: nothing to add the
     // hardware with (never with an empty login), so it counts as a device whose login is not known.
     let nameless = |f: &Value| req.factory_login && scan_state(f) == "found" && f["userName"].as_str().is_none_or(str::is_empty);
@@ -861,7 +854,7 @@ pub async fn scan_express(State(app): State<App>, Extension(me): Extension<Me>, 
         Ok(_) => format!("{} found", list.iter().filter(|r| r["found"] == true).count()) + &match list.iter().filter(|r| r["answered"] == true).count() { 0 => String::new(), n => format!(", {n} more answered and refused the login") },
         Err(e) => e.1["error"].as_str().unwrap_or("failed").to_string(),
     };
-    crate::info!("hardware detection recorder={recorder} {} outcome=\"{}\"", crate::log::kv("user", &who), if found.is_ok() { "answered" } else if unknown_note(&found).is_empty() { "failed" } else { "outcome unknown" });
+    crate::info!("hardware detection recorder={recorder} {} outcome=\"{}\"", crate::log::kv("user", &who), outcome(&found));
     app.store.audit(&who, "Hardware detected", &format!("{about}: {said}"), found.is_ok());
     found?;
     Ok(Json(json!({ "rows": list })))
@@ -921,10 +914,10 @@ pub async fn add_hardware(State(app): State<App>, Extension(me): Extension<Me>, 
         Err(e) => Err(hush(e, &req.password)),
     };
     let id = result.as_ref().ok().and_then(|r| r["path"]["id"].as_str().filter(|_| r["path"]["type"] == "hardware")).and_then(|id| guid(id, "").ok());
-    app.store.audit(&who, "Hardware added", &format!("{address} as {}{}", if req.user_name.is_empty() { "nobody" } else { &req.user_name }, unknown_note(&result)), id.is_some());
+    let made = result.and_then(|_| id.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "Milestone did not say which hardware it created. Look in Management Client.")));
+    note(&app, &who, "Hardware added", &format!("{address} as {}", if req.user_name.is_empty() { "nobody" } else { &req.user_name }), &made);
     app.conn.invalidate();
-    result?;
-    let id = id.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "Milestone did not say which hardware it created. Look in Management Client."))?;
+    let id = made?;
     // The hardware is there; should it not let itself be read now, the page gets it without devices.
     let hw = hardware_with_devices(&client, &id).await.unwrap_or(Value::Null);
     Ok(Json(json!({ "ok": true, "id": id, "name": hw["name"], "devices": devices_view(&hw) })))
@@ -960,9 +953,9 @@ pub async fn update_device(State(app): State<App>, Extension(me): Extension<Me>,
     let client = me.client.clone();
     let before = client.call(Method::GET, &format!("{devices}/{id}"), None).await.map_err(gone("This device"))?;
     let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {}", super::shown(&before["data"][key]), super::shown(v))).collect();
-    let result = client.call(Method::PATCH, &format!("{devices}/{id}"), Some(Value::Object(changes))).await;
-    app.store.audit(&who, "Device changed", &format!("{} ({word}): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), result.is_ok());
-    result.map_err(|e| if e.status == Some(404) { not_found("This device") } else { refused(e) })?;
+    let result = client.call(Method::PATCH, &format!("{devices}/{id}"), Some(Value::Object(changes))).await.map_err(lost("This device"));
+    note(&app, &who, "Device changed", &format!("{} ({word}): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), &result);
+    result?;
     app.conn.invalidate();
     done()
 }
@@ -979,7 +972,7 @@ pub async fn remove_hardware(State(app): State<App>, Extension(me): Extension<Me
         Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Removing the hardware", (&who, &name)).await.map(|_| ()),
         Err(e) => Err(lost("This hardware")(e)),
     };
-    app.store.audit(&who, "Hardware removed", &format!("{name} ({}){}", before["data"]["address"].as_str().unwrap_or(""), unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Hardware removed", &format!("{name} ({})", before["data"]["address"].as_str().unwrap_or("")), &result);
     app.conn.invalidate();
     result?;
     done()
@@ -1010,7 +1003,7 @@ pub async fn update_hardware_data(State(app): State<App>, Extension(me): Extensi
         Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Updating the hardware", (&who, &name)).await.map(|_| ()),
         Err(e) => Err(lost("This hardware")(e)),
     };
-    app.store.audit(&who, "Hardware updated", &format!("{name}{}", unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Hardware updated", &name, &result);
     app.conn.invalidate();
     result?;
     done()
@@ -1038,7 +1031,7 @@ pub async fn move_hardware(State(app): State<App>, Extension(me): Extension<Me>,
         Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Moving the hardware", (&who, &name)).await.map(|_| ()),
         Err(e) => Err(lost("This hardware")(e)),
     };
-    app.store.audit(&who, "Hardware moved", &format!("{name} to {}{}", target["data"]["name"].as_str().unwrap_or(&to), unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Hardware moved", &format!("{name} to {}", target["data"]["name"].as_str().unwrap_or(&to)), &result);
     app.conn.invalidate();
     result?;
     done()
@@ -1096,7 +1089,7 @@ pub async fn replace_hardware(State(app): State<App>, Extension(me): Extension<M
         Err(e) if e.status == Some(404) => Err(not_found("This hardware")),
         Err(e) => Err(hush(e, &req.password)),
     };
-    app.store.audit(&who, "Hardware replaced", &format!("{name}: now {address} port {}, driver {}, as {}{}", if req.use_https { req.https_port } else { req.port }, req.driver, if req.user_name.is_empty() { "nobody" } else { &req.user_name }, unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Hardware replaced", &format!("{name}: now {address} port {}, driver {}, as {}", if req.use_https { req.https_port } else { req.port }, req.driver, if req.user_name.is_empty() { "nobody" } else { &req.user_name }), &result);
     app.conn.invalidate();
     result?;
     done()
@@ -1105,6 +1098,14 @@ pub async fn replace_hardware(State(app): State<App>, Extension(me): Extension<M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Milestone repeats a login in plain words too, where no line of the log could know it for one.
+    #[test]
+    fn why_a_task_failed_never_says_the_login_its_record_holds() {
+        let ended = json!({ "state": "Error", "userName": "root", "password": "plain-word-7781", "errorText": "The device did not take plain-word-7781 for root." });
+        assert_eq!(reason_without_secrets(&ended), reason(&ended).replace("plain-word-7781", "***"));
+        assert!(reason_without_secrets(&ended).contains("did not take *** for root"), "{}", reason_without_secrets(&ended));
+    }
 
     #[test]
     fn the_devices_of_a_hardware_come_out_of_one_answer_and_a_missing_kind_is_empty() {
@@ -1248,7 +1249,7 @@ mod tests {
         let by = ("admin", "Door north");
         let refused = follow(&store, &nobody, Some(&nobody), &json!({ "result": { "state": "Error", "errorText": "The recording server is not known" } }), limit, "Moving the hardware", by).await;
         assert_eq!((refused.as_ref().err().map(|e| e.0), said(&refused).as_str()), (Some(StatusCode::BAD_REQUEST), "Moving the hardware failed: The recording server is not known"));
-        assert_eq!(unknown_note(&refused), "", "a refusal is a failure, not an unknown outcome");
+        assert_eq!(outcome(&refused), "failed", "a refusal is a failure, not an unknown outcome");
         assert_eq!(said(&follow(&store, &nobody, Some(&nobody), &json!({ "state": "Failed" }), limit, "The scan", by).await), "The scan failed: Milestone gave no reason");
         // A task whose id could change the request is not followed, and so not done either.
         assert!(follow(&store, &nobody, Some(&nobody), &json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "1/../../roles" } } }), limit, "x", by).await.is_err());
@@ -1282,7 +1283,7 @@ mod tests {
         });
         let (store, client) = (temp_store("follow"), client(&base));
         let started = json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "t-1" } } });
-        let ended = follow(&store, &client, Some(&client), &started, Duration::from_secs(20), "Adding the hardware", ("admin", "http://192.0.2.5")).await.ok().expect("one answer that did not come is not the end");
+        let ended = follow(&store, &client, Some(&client), &started, Duration::from_secs(20), "Adding the hardware", ("admin", "http://192.0.2.5")).await.unwrap_or_else(|e| panic!("one answer that did not come is not the end: {:?}", e.1));
         assert_eq!(ended, json!({ "state": "Success", "userName": "root", "path": { "type": "hardware", "id": "h" } }), "and never with the password");
         assert_eq!((polls.load(Ordering::SeqCst), cleaned.load(Ordering::SeqCst)), (3, 1));
         assert!(store.open_tasks().is_empty(), "cleaned up and crossed out");
@@ -1312,7 +1313,7 @@ mod tests {
         let result = follow(&store, &client, Some(&client), &json!({ "result": { "path": { "type": "tasks", "id": "t-2" } } }), Duration::from_secs(1), "Replacing the hardware", ("admin", "Door north")).await;
         assert_eq!(result.as_ref().err().map(|e| e.0), Some(StatusCode::GATEWAY_TIMEOUT));
         assert_eq!(said(&result), "Replacing the hardware did not end in 1 seconds: the outcome is unknown. Look in Management Client before trying again.");
-        assert_eq!(unknown_note(&result), format!(" - {}", said(&result)));
+        assert_eq!(outcome(&result), "outcome unknown");
         assert!(still_at_it(&result) && !said(&result).contains("failed"));
         assert_eq!(store.open_tasks().iter().map(|t| (t.id.as_str(), t.what.as_str(), t.server == base, t.user.as_str(), t.about.as_str())).collect::<Vec<_>>(), [("t-2", "Replacing the hardware", true, "admin", "Door north")], "written down for the timer");
         assert_eq!(cleaned.load(Ordering::SeqCst), 0, "a task that still runs is not cleaned up");
@@ -1335,7 +1336,7 @@ mod tests {
         assert_eq!(activity().len(), 2);
         // A record that is gone while it is followed: unknown as well, and nothing left to clean up.
         let gone = follow(&store, &client, Some(&client), &json!({ "result": { "path": { "type": "tasks", "id": "t-3" } } }), Duration::from_secs(5), "The scan", ("admin", "x")).await;
-        assert!(!unknown_note(&gone).is_empty() && !still_at_it(&gone) && store.open_tasks().is_empty(), "{}", said(&gone));
+        assert!(outcome(&gone) == "outcome unknown" && !still_at_it(&gone) && store.open_tasks().is_empty(), "{}", said(&gone));
     }
 
     #[tokio::test]

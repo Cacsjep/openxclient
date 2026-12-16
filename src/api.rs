@@ -463,6 +463,70 @@ pub(crate) fn said(e: &MsError) -> String {
     format!("Milestone does not allow you to do this: {}", why.trim_end_matches('.'))
 }
 
+/// What a refused write gives as its reason to Activity: the sentence the page gets.
+pub(crate) trait Why {
+    fn why(&self) -> String;
+}
+impl Why for ApiError {
+    fn why(&self) -> String {
+        self.1["error"].as_str().unwrap_or("it failed").to_string()
+    }
+}
+impl Why for MsError {
+    fn why(&self) -> String {
+        refused(self.clone()).why()
+    }
+}
+impl Why for String {
+    fn why(&self) -> String {
+        self.clone()
+    }
+}
+
+/// The longest reason in an entry of Activity.
+const WHY_AT_MOST: usize = 600;
+
+/// The one entry in Activity about a write, with how it ended: `detail`, and for one that failed
+/// why, in brackets at its end.
+pub(crate) fn note<T, E: Why>(app: &App, who: &str, action: &str, detail: &str, result: &Result<T, E>) {
+    match result {
+        Ok(_) => app.store.audit(who, action, detail, true),
+        Err(e) => note_refused(app, who, action, detail, e),
+    }
+}
+
+/// The entry about a write that failed. The reason is scrubbed like a line of the log (Activity
+/// itself is kept as it is given), and its brackets are in pairs: `without_why` finds it again.
+pub(crate) fn note_refused(app: &App, who: &str, action: &str, detail: &str, e: &impl Why) {
+    app.store.audit(who, action, &with_why(detail, &e.why()), false);
+}
+
+fn with_why(detail: &str, why: &str) -> String {
+    let mut why = crate::models::cut(crate::log::scrub(why).trim().trim_end_matches('.'), WHY_AT_MOST);
+    let mut open = 0i32;
+    if why.chars().any(|c| { open += i32::from(c == '(') - i32::from(c == ')'); open < 0 }) || open != 0 {
+        why.retain(|c| !matches!(c, '(' | ')'));
+    }
+    format!("{detail} ({why})")
+}
+
+/// The detail of an entry about a write that failed, without the reason at its end (`note_refused`).
+pub(crate) fn without_why(detail: &str) -> &str {
+    let mut open = 0;
+    for (at, c) in detail.char_indices().rev() {
+        match c {
+            ')' => open += 1,
+            '(' => open -= 1,
+            _ => {}
+        }
+        if open == 0 {
+            // Nothing in brackets at the end, or the bracket that opens it.
+            return if c == '(' { detail[..at].trim_end() } else { detail };
+        }
+    }
+    detail
+}
+
 /// For a login and for trying a connection: a 404 of the identity server or of the API says
 /// that the address is not that of a management server.
 /// Every other failure is one fixed sentence per cause: what answered at the address may be
@@ -696,7 +760,7 @@ fn shown_query(query: Option<&str>) -> String {
         _ => pair.to_string(),
     }).collect();
     let all = pairs.join("&");
-    format!("?{}", if all.chars().count() > 300 { format!("{}…", all.chars().take(300).collect::<String>()) } else { all })
+    format!("?{}", crate::models::cut(&all, 300))
 }
 
 /// What the page asks for every few seconds: a line only as detail, unless something is off.
@@ -727,7 +791,7 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     let status = response.status().as_u16();
     let said = response.extensions().get::<Said>().map(|s| s.0.clone());
     // An address is written as far as an address of this service can be long: the rest is somebody's filling.
-    let shown: String = if path.chars().count() > PATH_SHOWN { format!("{}…", path.chars().take(PATH_SHOWN).collect::<String>()) } else { path.clone() };
+    let shown = crate::models::cut(&path, PATH_SHOWN);
     let mut line = format!("{method} {shown}{query} status={status} ms={ms} {} admin={} {}", crate::log::kv("user", me.as_ref().map_or("-", |m| m.user.as_str())), me.as_ref().is_some_and(|m| m.admin), crate::log::kv("peer", &peer));
     if socket {
         line.push_str(" socket=true");
@@ -1092,8 +1156,10 @@ const TRIES_PER_NAME: u32 = 5;
 const TRIES_PER_ADDRESS: u32 = 20;
 const TRIES_OF_ALL: u32 = 100;
 const SIGN_INS_AT_ONCE: usize = 4;
-/// The longest user name and password that are sent on to Milestone.
-const NAME_AT_MOST: usize = 256;
+/// The longest name that is sent to Milestone, of a user as of any item: it cuts a longer one off
+/// without a word (measured on 2026 R2; a device group takes less, see `devadmin`).
+pub(crate) const NAME_AT_MOST: usize = 256;
+/// The longest password that is sent on to Milestone.
 const PASSWORD_AT_MOST: usize = 1024;
 
 /// Holds back who guesses passwords. An attempt is counted BEFORE Milestone is asked, so a burst
@@ -1592,14 +1658,13 @@ struct BasicUser {
     password: Option<String>,
 }
 
-/// The name of a role or a basic user: something, and no longer than Milestone keeps it (it cuts
-/// a longer one off without a word).
-fn name_of(asked: &str) -> Result<&str, ApiError> {
-    match asked.trim() {
-        "" => Err(bad("Name is required")),
-        name if name.chars().count() > NAME_AT_MOST => Err(bad(format!("A name has at most {NAME_AT_MOST} characters"))),
-        name => Ok(name),
+/// The name somebody gave to `what`, trimmed: something, on one line, and no longer than `most`.
+pub(crate) fn name_of(asked: Option<&str>, what: &str, most: usize) -> Result<String, ApiError> {
+    let name = asked.unwrap_or("").trim();
+    if name.is_empty() || name.chars().count() > most || name.chars().any(char::is_control) {
+        return Err(bad(format!("{what} needs a name of up to {most} characters.")));
     }
+    Ok(name.to_string())
 }
 
 /// The name of a basic user for Activity, where the id says nothing to who reads it later.
@@ -1608,15 +1673,16 @@ async fn basic_user_name(me: &Me, sid: &str) -> String {
 }
 
 async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
-    let name = name_of(&req.name)?;
+    let name = name_of(Some(&req.name), "A basic user", NAME_AT_MOST)?;
     let password = req.password.filter(|p| !p.is_empty()).ok_or_else(|| bad("Password is required"))?;
-    let user = match me.client.create_basic_user(name, &req.description, &password).await {
+    let user = match me.client.create_basic_user(&name, &req.description, &password).await {
         Ok(user) => user,
         Err(e) => {
-            app.store.audit(&who, "Basic user created", name, false);
             // Milestone's own words for it are a line of a protocol; the dialog gets a sentence like for groups and roles.
             let taken = e.status == Some(400) && e.message.to_lowercase().contains("already exists");
-            return Err(if taken { conflict(format!("A basic user named '{name}' already exists")) } else { e.into() });
+            let e = if taken { conflict(format!("A basic user named '{name}' already exists")) } else { e.into() };
+            note_refused(&app, &who, "Basic user created", &name, &e);
+            return Err(e);
         }
     };
     app.store.audit(&who, "Basic user created", &user.display_name, true);
@@ -1646,10 +1712,10 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         (Ok(()), Some(Ok(()))) => " (password changed)",
         (Ok(()), None) => "",
     };
-    let result = described.and_then(|()| changed.unwrap_or(Ok(())));
-    app.store.audit(&who, "Basic user updated", &format!("{name}{said}"), result.is_ok());
+    let result = described.and_then(|()| changed.unwrap_or(Ok(()))).map_err(gone("This user"));
+    note(&app, &who, "Basic user updated", &format!("{name}{said}"), &result);
     app.conn.invalidate();
-    result.map_err(gone("This user"))?;
+    result?;
     done()
 }
 
@@ -1678,9 +1744,9 @@ async fn set_basic_user_enabled(State(app): State<App>, Extension(Who(who)): Ext
             return Err(bad("You cannot deactivate the user you are signed in with."));
         }
     }
-    let result = client.set_basic_user_enabled(&sid, req.enabled).await;
-    app.store.audit(&who, if req.enabled { "User activated" } else { "User deactivated" }, &format!("{name}: by hand"), result.is_ok());
-    result.map_err(gone("This user"))?;
+    let result = client.set_basic_user_enabled(&sid, req.enabled).await.map_err(gone("This user"));
+    note(&app, &who, if req.enabled { "User activated" } else { "User deactivated" }, &format!("{name}: by hand"), &result);
+    result?;
     done()
 }
 
@@ -1797,8 +1863,8 @@ fn item_changes(kind: &Kind, asked: &Value) -> Result<serde_json::Map<String, Va
         if kind.text.contains(&key) {
             let text = value.as_str().ok_or(format!("{} must be a text", label(key)))?.trim();
             // Milestone cuts a longer name off without a word (measured on 2026 R2).
-            if key == "name" && text.chars().count() > devadmin::NAME_AT_MOST {
-                return Err(format!("A name can have at most {} characters", devadmin::NAME_AT_MOST));
+            if key == "name" && text.chars().count() > NAME_AT_MOST {
+                return Err(format!("A name can have at most {NAME_AT_MOST} characters"));
             }
             if text.chars().count() > 400 {
                 return Err(format!("{} is too long", label(key)));
@@ -1871,9 +1937,9 @@ async fn change_item(app: &App, me: &Me, kind: &Kind, id: &str, asked: &Value) -
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let what: Vec<String> = changes.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(&before[k]), shown(v))).collect();
     let saved_name = changes.get("name").and_then(|n| n.as_str()).map(String::from);
-    let result = client.update_item(kind.resource, &id, Value::Object(changes)).await;
-    app.store.audit(who, kind.audit, &format!("{name}: {}", what.join(", ")), result.is_ok());
-    result.map_err(|e| if e.status == Some(404) { not_found(kind.this) } else { refused(e) })?;
+    let result = client.update_item(kind.resource, &id, Value::Object(changes)).await.map_err(devadmin::lost(kind.this));
+    note(app, who, kind.audit, &format!("{name}: {}", what.join(", ")), &result);
+    result?;
     app.conn.invalidate();
     // With the name it has now: what the page says it did is said with that, not with an older reading.
     let name = saved_name.unwrap_or(name);
@@ -1979,9 +2045,9 @@ async fn change_part(app: &App, me: &Me, kind: &Kind, id: &str, part: &str, chan
             what = part_changes(kind, part, &changes, Some(&old)).map_err(bad)?;
         }
     }
-    let result = client.update_part(kind.resource, &id, part, changes).await;
-    app.store.audit(who, kind.audit, &format!("{name}, {part}: {}", what.join(", ")), result.is_ok());
-    result.map_err(|e| part_refused(kind, e))?;
+    let result = client.update_part(kind.resource, &id, part, changes).await.map_err(|e| part_refused(kind, e));
+    note(app, who, kind.audit, &format!("{name}, {part}: {}", what.join(", ")), &result);
+    result?;
     done()
 }
 
@@ -2042,8 +2108,9 @@ async fn camera_stream(State(app): State<App>, Extension(Who(who)): Extension<Wh
         (_, Some(s)) if stream_stays(used.len(), s).is_some() => return Err(bad(stream_stays(used.len(), s).unwrap_or_default())),
         (_, Some(s)) => (client.remove_stream(&id, &reference).await, format!("{} removed", s["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&title))),
     };
-    app.store.audit(&who, CAMERA.audit, &format!("{name}, streams: {said}"), result.is_ok());
-    result.map_err(devadmin::lost(CAMERA.this))?;
+    let result = result.map_err(devadmin::lost(CAMERA.this));
+    note(&app, &who, CAMERA.audit, &format!("{name}, streams: {said}"), &result);
+    result?;
     done()
 }
 
@@ -2092,7 +2159,7 @@ async fn camera_storage(State(app): State<App>, Extension(Who(who)): Extension<W
         app.store.audit(&who, CAMERA.audit, &format!("{said} - not yet known: Milestone is still at it. Activity says how it ended."), false);
         return Ok(Json(json!({ "ok": true, "note": "Milestone is still changing the storage. This can take a while when recordings are moved; Activity says how it ended, and the camera can be read again later." })));
     }
-    app.store.audit(&who, CAMERA.audit, &format!("{said}{}", devadmin::unknown_note(&result)), result.is_ok());
+    note(&app, &who, CAMERA.audit, &said, &result);
     result?;
     done()
 }
@@ -2146,7 +2213,7 @@ async fn hardware_password(State(app): State<App>, Extension(Who(who)): Extensio
         Err(e) if e.status == Some(404) => Err(not_found(HARDWARE.this)),
         Err(e) => Err(devadmin::hush(e, &ask.password)),
     };
-    app.store.audit(&who, "Hardware password changed", &format!("{name}: {}{}", if ask.on_device { "in Milestone and on the device" } else { "in Milestone only" }, devadmin::unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Hardware password changed", &format!("{name}: {}", if ask.on_device { "in Milestone and on the device" } else { "in Milestone only" }), &result);
     result?;
     app.conn.invalidate();
     done()
@@ -2158,15 +2225,16 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
     let started = match me.client.delete_basic_user(&sid).await {
         Ok(started) => started,
         Err(e) => {
-            app.store.audit(&who, "Basic user deleted", &name, false);
-            return Err(gone("This user")(e));
+            let e = gone("This user")(e);
+            note_refused(&app, &who, "Basic user deleted", &name, &e);
+            return Err(e);
         }
     };
     // Should Milestone name a task for it, the task is followed and its record cleaned up, as
     // with every other one. (The record "DeleteIdpUser" it leaves besides is the timer's.)
     let ended = devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, Duration::from_secs(60), "Deleting the user", (&who, &name)).await;
     if let Err(e) = ended {
-        app.store.audit(&who, "Basic user deleted", &format!("{name}{}", devadmin::unknown_note::<Value>(&Err(ApiError(e.0, e.1.clone())))), false);
+        note_refused(&app, &who, "Basic user deleted", &name, &e);
         app.conn.invalidate();
         return Err(e);
     }
@@ -2268,12 +2336,9 @@ struct Saved<T> {
 
 async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Saved<UserGroup>>) -> R {
     let mut g = UserGroup { id: asked.id.unwrap_or(asked.it.id), ..asked.it };
-    g.name = g.name.trim().to_string();
-    if g.name.is_empty() {
-        return Err(bad("Name is required"));
-    }
-    if g.name.chars().count() > devadmin::NAME_AT_MOST || g.members.len() > 5000 {
-        return Err(bad(format!("A group has a name of at most {} characters and at most 5000 members", devadmin::NAME_AT_MOST)));
+    g.name = name_of(Some(&g.name), "A user group", NAME_AT_MOST)?;
+    if g.members.len() > 5000 {
+        return Err(bad("A user group has at most 5000 members"));
     }
     // Milestone is asked first: from the reading of the groups to the write nothing waits, so no
     // other change comes in between and is lost.
@@ -4862,6 +4927,11 @@ mod tests {
         for said in ["Hardware password changed", "Hardware added", "Hardware scanned", "Hardware detected", "Hardware replaced", "Mobile server changed", "Basic user updated", "Notification profile changed", "Unreadable rule removed"] {
             assert!(activity.contains(said), "{said} is in Activity: {activity}");
         }
+        // A write that was refused says why, with what Milestone repeated of the login taken out.
+        for said in ["Basic user created", "Basic user updated", "Hardware added", "Hardware replaced", "Mobile server changed"] {
+            let refused: Vec<String> = app.store.audit_page(said, 0, 50).0.into_iter().filter(|a| !a.success).map(|a| a.detail).collect();
+            assert!(!refused.is_empty() && refused.iter().all(|d| d.ends_with(')') && (d.contains("ould not do ") || d.contains(" failed with ") || d.contains("is too simple")) && (d.contains("***") || said == "Mobile server changed")), "{said}: {refused:?}");
+        }
         // A secret of a notification profile is only said to have changed; the SOAP request (its envelope, its login) is said nowhere.
         assert!(activity.contains("smtpPassword: (changed)") && activity.contains("accessKey: (changed)") && activity.contains("subject: \"Alarm\" -> \"Gate\""), "{activity}");
         assert!(log.contains("SOAP ConfigurationApi GetItem status=500") && activity.contains("Broken rule"), "the SOAP request was sent: {activity}");
@@ -4875,6 +4945,93 @@ mod tests {
                 assert!(!text.contains(secret), "{secret} is in {name}: {}", text.lines().find(|l| l.contains(secret)).unwrap_or(""));
             }
         }
+    }
+
+    /// Every write Milestone refuses is in Activity with Milestone's reason, whatever it was about.
+    #[tokio::test]
+    async fn activity_names_the_reason_of_every_write_milestone_refuses() {
+        const X: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
+        const Y: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        let milestone = stand_in(|head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            if !line.starts_with("GET ") {
+                return (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "The disk (D:) is full. VMO60001" }] } }).to_string());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let user = json!({ "sid": "S-1-5-21-1-2-3-1001", "name": "anna", "displayName": "anna", "identityType": "BasicUser", "status": "Enabled", "relations": { "self": { "id": "m1" } } });
+            let storage = json!({ "id": Y, "name": "Second", "isDefault": false });
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "roles" | "roles?includeChildren=users" => (200, json!({ "array": [{ "id": GUARDS, "name": "Guards", "roleType": "UserDefined", "users": [user] }] }).to_string()),
+                "basicUsers" => (200, json!({ "array": [user] }).to_string()),
+                p if p.starts_with("effectivePermissions/") => (200, json!({ "data": { "isAdministrator": true, "objectPermissions": [] } }).to_string()),
+                p if p.ends_with("/users") => (200, json!({ "array": [user] }).to_string()),
+                p if p.ends_with("/storages") => (200, json!({ "array": [storage] }).to_string()),
+                p if p.contains(X) && !p.ends_with("failoverRecorders?disabled") => (200, json!({ "data": { "id": X, "name": "Gate", "roleType": "UserDefined", "failoverSetting": "Disabled", "recordingStorage": { "type": "storages", "id": X }, "relations": { "parent": { "type": "recordingServers", "id": Y } } } }).to_string()),
+                p if p.contains(Y) || p.contains(GUARDS) => (200, json!({ "data": { "id": Y, "name": "Guards", "roleType": "UserDefined", "relations": { "parent": { "type": "recordingServers", "id": Y } } } }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (app, at) = served("refused-writes", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let asked: Vec<(&str, String, Value, &str)> = vec![
+            ("POST", "/api/devicegroups/cameras".into(), json!({ "name": "North" }), "Device group created"),
+            ("PUT", format!("/api/devicegroups/cameras/{X}"), json!({ "name": "North" }), "Device group changed"),
+            ("DELETE", format!("/api/devicegroups/cameras/{X}"), Value::Null, "Device group removed"),
+            ("POST", format!("/api/devicegroups/cameras/{X}/members"), json!({ "ids": [Y] }), "Device group members added"),
+            ("DELETE", format!("/api/devicegroups/cameras/{X}/members/{Y}"), Value::Null, "Device group member removed"),
+            ("PUT", format!("/api/devices/cameras/{X}"), json!({ "name": "Yard" }), "Device changed"),
+            ("PUT", format!("/api/devices/cameras/{X}/failover"), json!({ "setting": "LiveOnly" }), "Device changed"),
+            ("PUT", format!("/api/cameras/{X}"), json!({ "name": "Yard" }), "Camera changed"),
+            ("PUT", format!("/api/cameras/{X}/storage"), json!({ "to": { "storage": Y } }), "Camera changed"),
+            ("PUT", format!("/api/hardware/{X}"), json!({ "name": "Yard" }), "Hardware changed"),
+            ("DELETE", format!("/api/hardware/{X}"), Value::Null, "Hardware removed"),
+            ("POST", format!("/api/hardware/{X}/update"), json!({}), "Hardware updated"),
+            ("POST", format!("/api/hardware/{X}/move"), json!({ "recorder": Y }), "Hardware moved"),
+            ("PUT", format!("/api/hardware/{X}/password"), json!({ "password": "pw" }), "Hardware password changed"),
+            ("POST", format!("/api/recorders/{Y}/storages"), json!({ "name": "Third", "diskPath": "D:\\Video", "maxSize": 1024, "retainMinutes": 1440 }), "Storage added"),
+            ("DELETE", format!("/api/storages/{X}"), Value::Null, "Storage removed"),
+            ("POST", format!("/api/storages/{X}/default"), json!({}), "Storage made default"),
+            ("POST", "/api/failover/groups".into(), json!({ "name": "Spare" }), "Failover group created"),
+            ("DELETE", format!("/api/failover/groups/{X}"), Value::Null, "Failover group deleted"),
+            ("POST", format!("/api/failover/servers/{X}/move"), json!({ "group": Y, "position": 0 }), "Failover server moved"),
+            ("POST", "/api/basicusers".into(), json!({ "name": "new", "password": "pw" }), "Basic user created"),
+            ("PUT", "/api/basicusers/S-1-5-21-1-2-3-1001".into(), json!({ "description": "x" }), "Basic user updated"),
+            ("PUT", "/api/basicusers/S-1-5-21-1-2-3-1001/enabled".into(), json!({ "enabled": false }), "User deactivated"),
+            ("DELETE", "/api/basicusers/S-1-5-21-1-2-3-1001".into(), Value::Null, "Basic user deleted"),
+            ("POST", format!("/api/roles/{GUARDS}/members"), json!({ "sids": ["S-1-5-21-1-2-3-1002"] }), "Added to role"),
+            ("DELETE", format!("/api/roles/{GUARDS}/members/S-1-5-21-1-2-3-1001"), Value::Null, "Removed from role"),
+            ("POST", "/api/roleeditor/roles".into(), json!({ "name": "Night" }), "Role created"),
+            ("DELETE", format!("/api/roleeditor/roles/{GUARDS}"), Value::Null, "Role deleted"),
+        ];
+        for (method, path, body, action) in asked {
+            let before = app.store.audit_page("", 0, 500).1;
+            let (status, said) = ask(at, method, &path, &me, &if body.is_null() { String::new() } else { body.to_string() }).await;
+            let (entries, now) = app.store.audit_page("", 0, 1);
+            assert_eq!((status, now), (400, before + 1), "{method} {path}: {said}");
+            assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
+            assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
+        }
+    }
+
+    #[test]
+    fn the_reason_of_a_refused_write_stands_in_one_pair_of_brackets_and_is_found_again() {
+        for (detail, why, whole) in [
+            ("Gate (camera)", "It is full.", "Gate (camera) (It is full)"),
+            ("Gate", "Port (80) is taken", "Gate (Port (80) is taken)"),
+            // Brackets that do not belong together would hide where the reason begins.
+            ("Gate", "a) first, (second", "Gate (a first, second)"),
+            ("Gate", "pwd=hunter2 is wrong", "Gate (pwd=*** is wrong)"),
+        ] {
+            assert_eq!(with_why(detail, why), whole);
+            assert_eq!(without_why(whole), detail);
+        }
+        assert_eq!((without_why("Gate"), without_why("Gate)"), without_why("")), ("Gate", "Gate)", ""));
+        let long = with_why("Gate", &format!("({})", "ü".repeat(2000)));
+        assert!(long.chars().count() < 620 && without_why(&long) == "Gate", "{long}");
     }
 
     // ---------- the server report
@@ -5295,18 +5452,18 @@ mod tests {
         let entries = |what: &str| app.store.audit_page(what, 0, 10).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         // A refusal once the group is known is written too, with its sentence.
         assert_eq!(entries("XProtect view created"), [
-            ("Private / gates: 2 cells, 0 cameras put in - There is a view named gates in this view group already".to_string(), false),
+            ("Private / gates: 2 cells, 0 cameras put in (There is a view named gates in this view group already)".to_string(), false),
             ("Private / Yard: 2 cells, 1 camera put in".to_string(), true),
         ]);
         let saved = entries("XProtect view saved");
         assert_eq!(saved[..4], [
             ("Private / Gates: name: \"Gates\" -> \"Gates west\"".to_string(), true),
-            ("Private / Gates west - This view was changed by somebody else meanwhile. It is shown as it is now; make the change again.".to_string(), false),
-            ("Private / Gates west - There is a view named yard in this view group already".to_string(), false),
+            ("Private / Gates west (This view was changed by somebody else meanwhile. It is shown as it is now; make the change again)".to_string(), false),
+            ("Private / Gates west (There is a view named yard in this view group already)".to_string(), false),
             ("Private / Gates west: 2 cells, 1 camera put in, 1 kept; made anew".to_string(), true),
         ]);
         let saved = saved[2..].to_vec();
-        assert!(saved[2].0.starts_with("Private / Gates west: 1 cell, 0 cameras put in, 1 kept; made anew as \"Gates west (saving ") && saved[2].0.ends_with("\", but the old view could not be deleted, both are there - Milestone did not accept this: the view is in use") && !saved[2].1, "{saved:?}");
+        assert!(saved[2].0.starts_with("Private / Gates west: 1 cell, 0 cameras put in, 1 kept; made anew as \"Gates west (saving ") && saved[2].0.ends_with("\", but the old view could not be deleted, both are there (Milestone did not accept this: the view is in use)") && !saved[2].1, "{saved:?}");
         assert!(entries("XProtect view deleted")[0].0.starts_with("Private / Gates west (saving "));
     }
 
@@ -5325,8 +5482,8 @@ mod tests {
         // Refused before anything was sent, and still written: somebody tried.
         let entries = || app.store.audit_page("XProtect view created", 0, 10).0.into_iter().rev().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries(), [
-            ("Guards / Yard: 1 cell, 1 camera put in - Views are made in the private group or in a group inside a top group.".to_string(), false),
-            ("Private / Yard: 1 cell, 1 camera put in - Views are made in the private group or in a group inside a top group.".to_string(), false),
+            ("Guards / Yard: 1 cell, 1 camera put in (Views are made in the private group or in a group inside a top group)".to_string(), false),
+            ("Private / Yard: 1 cell, 1 camera put in (Views are made in the private group or in a group inside a top group)".to_string(), false),
         ]);
         // The user's own private group, at the top too, takes it.
         let path = format!("/api/viewing/xprotect/groups/{XV_GROUP}/views");
@@ -5389,11 +5546,11 @@ mod tests {
         assert!(lines.iter().any(|l| l.0 == "WARN" && l.1 == "api" && l.2.contains("status=400")) && !lines.iter().any(|l| l.0 == "ERROR"), "{lines:?}");
         assert!(!crate::log::seen().iter().any(|l| l.contains("Simple-0-Unique-7731")));
         // What was refused is in Activity too, with the name and nothing of the password.
-        assert_eq!(app.store.audit_page("Basic user created", 0, 10).0.iter().map(|a| (a.detail.as_str(), a.success)).collect::<Vec<_>>(), [("new", false)]);
+        assert_eq!(app.store.audit_page("Basic user created", 0, 10).0.iter().map(|a| (a.detail.as_str(), a.success)).collect::<Vec<_>>(), [("new (Milestone did not accept this: password not complex enough)", false)]);
         // Milestone cuts a longer name off without a word: refused before it is asked.
         let long = "n".repeat(257);
-        for (path, body) in [("/api/basicusers", json!({ "name": long, "password": "x" })), ("/api/roleeditor/roles", json!({ "name": long }))] {
-            assert_eq!(ask(at, "POST", path, &tester, &body.to_string()).await, (400, "A name has at most 256 characters".into()), "{path}");
+        for (path, what, body) in [("/api/basicusers", "A basic user", json!({ "name": long, "password": "x" })), ("/api/roleeditor/roles", "A role", json!({ "name": long }))] {
+            assert_eq!(ask(at, "POST", path, &tester, &body.to_string()).await, (400, format!("{what} needs a name of up to 256 characters.")), "{path}");
         }
         let ms = |message: &str, status| MsError { message: message.into(), status, bad_login: false };
         let said = |e: ApiError| (e.0.as_u16(), e.1["error"].as_str().unwrap_or("").to_string());
@@ -5885,7 +6042,11 @@ mod tests {
                 ("POST", p) if p == format!("timeProfiles/{TP_CAL}?task=RemoveRecurringAppointment&definitions") => invalid(s.1.iter().map(|a| json!({ "value": a["appointmentRootId"], "displayName": a["subject"] })).collect()),
                 ("POST", p) if p == format!("timeProfiles/{TP_CAL}?task=RemoveAppointment") => {
                     let at = b["itemSelection"].as_str().and_then(|v| v.rsplit('-').next()).and_then(|n| n.parse::<usize>().ok()).filter(|n| *n >= 1 && *n <= s.0.len());
-                    match at { Some(n) => { s.0.remove(n - 1); done } None => invalid(vec![]) }
+                    match at {
+                        Some(n) if s.0[n - 1]["subject"] == "Gate" => (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "The appointment is in use." }] } }).to_string()),
+                        Some(n) => { s.0.remove(n - 1); done }
+                        None => invalid(vec![]),
+                    }
                 }
                 ("POST", p) if p == format!("timeProfiles/{TP_CAL}?task=RemoveRecurringAppointment") => {
                     let before = s.1.len();
@@ -5924,7 +6085,7 @@ mod tests {
         let one: Value = serde_json::from_str(&one).unwrap();
         assert_eq!(one["usedBy"][0]["name"], json!("Record at night"));
         let shown_series = one["item"][timeprofiles::SERIES][0].clone();
-        let shown_service = one["item"][timeprofiles::ONE][1].clone();
+        let (shown_gate, shown_service) = (one["item"][timeprofiles::ONE][0].clone(), one["item"][timeprofiles::ONE][1].clone());
         // Another save makes the series a new id: the remove still finds it, by its values.
         assert_eq!(post(json!({ "add": { "one": { "subject": "Holiday", "allDayEvent": true, "startDateTime": "2026-12-24T00:00:00", "endDateTime": "2026-12-24T00:00:00" } } })).await.0, 200);
         assert_eq!(post(json!({ "remove": { "series": shown_series } })).await.0, 200);
@@ -5932,10 +6093,13 @@ mod tests {
         assert_eq!(post(json!({ "add": { "one": { "subject": "Service", "startDateTime": "2026-12-17T12:00:00", "endDateTime": "2026-12-17T13:00:00" } }, "remove": { "one": shown_service.clone() } })).await.0, 200);
         // What is gone by now is not removed blindly.
         assert_eq!(post(json!({ "remove": { "one": shown_service.clone() } })).await, (409, "This was changed meanwhile. The page shows the calendar as it is now.".into()));
-        // A change whose old entry cannot be removed after the new one was added: both are there, and that is said (502, `both`).
-        let (status, both, _) = ask_cookie(at, "POST", &path, &me, &json!({ "add": { "one": { "subject": "Lunch", "startDateTime": "2026-12-17T12:00:00", "endDateTime": "2026-12-17T13:00:00" } }, "remove": { "one": shown_service } }).to_string()).await;
+        // A change whose old entry is gone adds nothing: only the new one would be there, and nobody asked for that.
+        let lunch = json!({ "subject": "Lunch", "startDateTime": "2026-12-17T12:00:00", "endDateTime": "2026-12-17T13:00:00" });
+        assert_eq!(post(json!({ "add": { "one": lunch }, "remove": { "one": shown_service } })).await, (409, "This was changed meanwhile. The page shows the calendar as it is now.".into()));
+        // A change whose old entry Milestone does not remove after the new one was added: both are there, and that is said (502, `both`).
+        let (status, both, _) = ask_cookie(at, "POST", &path, &me, &json!({ "add": { "one": lunch }, "remove": { "one": shown_gate } }).to_string()).await;
         assert_eq!(status, 502, "{both}");
-        assert_eq!((both["error"].as_str().unwrap(), &both["both"]), ("The new one was added, but the old one could not be removed: This was changed meanwhile. The page shows the calendar as it is now. Both are in the calendar now; remove the one that is not wanted.", &json!(true)));
+        assert_eq!((both["error"].as_str().unwrap(), &both["both"]), ("The new one was added, but the old one could not be removed: Milestone did not accept this: the appointment is in use. Both are in the calendar now; remove the one that is not wanted.", &json!(true)));
         let sent: Vec<String> = writes.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
         assert_eq!(sent, [
             format!("POST timeProfiles/{TP_CAL}?task=AddAppointment"),
@@ -5947,6 +6111,8 @@ mod tests {
             format!("POST timeProfiles/{TP_CAL}?task=RemoveAppointment&definitions"),
             format!("POST timeProfiles/{TP_CAL}?task=RemoveAppointment"),
             format!("POST timeProfiles/{TP_CAL}?task=AddAppointment"),
+            format!("POST timeProfiles/{TP_CAL}?task=RemoveAppointment&definitions"),
+            format!("POST timeProfiles/{TP_CAL}?task=RemoveAppointment"),
         ]);
         // Every body whole; the remove takes what the template offered: the second appointment, at its place.
         let bodies: Vec<Value> = writes.lock().unwrap().iter().map(|(_, b)| serde_json::from_str(b).unwrap_or(Value::Null)).collect();
@@ -5961,8 +6127,9 @@ mod tests {
             ("Night: added the appointment “Holiday”, all day 2026-12-24".to_string(), true),
             ("Night: removed the series “Office”, every week on Monday, Tuesday, Wednesday, Thursday and Friday, 08:00 for 01:00, from 2026-12-17, without end".to_string(), true),
             ("Night: added the appointment “Service”, 2026-12-17 12:00 to 2026-12-17 13:00; removed the appointment “Service”, 2026-12-17 10:00 to 2026-12-17 11:00".to_string(), true),
-            ("Night: not removed the appointment “Service”, 2026-12-17 10:00 to 2026-12-17 11:00 (This was changed meanwhile. The page shows the calendar as it is now.)".to_string(), false),
-            ("Night: added the appointment “Lunch”, 2026-12-17 12:00 to 2026-12-17 13:00; not removed the appointment “Service”, 2026-12-17 10:00 to 2026-12-17 11:00 (This was changed meanwhile. The page shows the calendar as it is now.)".to_string(), false),
+            ("Night: not removed the appointment “Service”, 2026-12-17 10:00 to 2026-12-17 11:00 (This was changed meanwhile. The page shows the calendar as it is now)".to_string(), false),
+            ("Night: not added the appointment “Lunch”, 2026-12-17 12:00 to 2026-12-17 13:00; not removed the appointment “Service”, 2026-12-17 10:00 to 2026-12-17 11:00 (This was changed meanwhile. The page shows the calendar as it is now)".to_string(), false),
+            ("Night: added the appointment “Lunch”, 2026-12-17 12:00 to 2026-12-17 13:00; not removed the appointment “Gate”, 2026-12-18 10:00 to 2026-12-18 11:00 (Milestone did not accept this: the appointment is in use)".to_string(), false),
         ]);
     }
 

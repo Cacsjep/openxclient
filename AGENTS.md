@@ -126,7 +126,9 @@ Installing or building a package runs its code with your rights.
   | requests, rights, state of a user | `get`, `post`, `put`, `del` (`api.js`), `can`, `onReset` (`state.js`) |
   | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
   | work beside a request, limits, repeated failures | `log::spawn`, `not_too_often`, `log::trouble` / `log::recovered` |
-  | text inside XML or a CSV cell, a moment in a sentence | `recorders::xml_escape`, `support::csv_cell`, `models::moment` |
+  | text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `support::csv_cell`, `models::moment`, `models::cut` |
+  | the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
+  | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
 
 - **The smallest change that does it.** No options, layers or parameters for later; no reformatting or renaming
   on the way. Code that nothing calls any more goes in the same change; no commented-out code, no
@@ -297,7 +299,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
 | `recorders.rs` | Recorder side: SOAP login for the recorder token, recorder address rule, `RecorderStatusService2` calls, back-off. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
-| `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`, `previous`, `begin`, `end`), frame and group parsing. |
+| `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, presets, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
@@ -594,7 +596,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   after a failure 1 s doubling to 5 minutes, also when Milestone closes it within 10 s. Every such event, and every opening (a change may have come while no
   socket listened), forgets what is kept of that management server at once: the kept lists of `rules.rs` (event
   types, plug-in items and kinds, event groups and their events of alarm definitions, names of single event types)
-  and the alarm book, and calls `invalidate`. Time stays the safety net: all of these still go after five minutes,
+  and the alarm book, and calls `invalidate`. A reading that began before is handed to who asked but not kept
+  (`rules::reading_begins` / `keep`; the alarm book drops its shelf). Time stays the safety net: all of these still go after five minutes,
   for a change while the socket is down and for a change Milestone does not announce (only made and deleted
   user-defined events were measured). Not tied to it: `places` of `live.rs`, the device groups of XVideo-Wall,
   the storage figures of the system status. Lines "configuration changes followed" / "… no longer followed
@@ -636,7 +639,8 @@ to it.
 - **WebSockets** (`live`, `archive`, `ptz`): "… socket open" with camera and user, "… socket closed"
   with `s` (seconds), `sent`, `bytes`, the counters of the kind and `reason` (PTZ also `stopped`). A
   PTZ stop that fails: "ptz stop not done, trying again" (WARN once), "ptz stop got through"; at the
-  stop of the service "… sockets ended for the stop open=N".
+  stop of the service one line per kind, `wall` too, from one place (`live::Sockets::close_all`): "… sockets ended
+  for the stop open=N", or WARN "… sockets did not all end in time" (for PTZ ERROR: a camera may still be moving).
 - **Start and stop**: version, build, pid, Windows, computer, data folder, address, certificate
   (subject, names, days left, SHA-256), settings in force, "listening"; at the end what was still
   running and whether the stop was clean. A panic is one ERROR line with its place.
@@ -779,7 +783,7 @@ is not loosened for it. Order of a release build: site offline build, copy to `w
 `cargo build --release`, `wix build` (`RELEASING.md`).
 
 **Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked
---all-targets` says nothing new, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, the change was seen working in the page (dark and light theme where
+--all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, the change was seen working in the page (dark and light theme where
 it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and this
 file is updated. Do not restart a running service or run cargo while another agent works in the same
 tree unless you were told to.
@@ -837,6 +841,11 @@ some failed; the page must show them.
   as a sentence fragment ("Camera renamed", "Certificate replaced", "Request stopped unexpectedly").
   One entry per outcome, also when Milestone or
   the service refused (`ok=false`).
+- **Every refused write ends with why, in brackets**: "Gate (The camera no longer exists)", "Yard (camera group)
+  (Milestone did not accept this: …)": the sentence the page shows, scrubbed, at most 600 characters, what was
+  sent as a secret taken out (5.5). Written with `note` / `note_refused` (`api.rs`); `audit(…, false)` only where
+  the sentence goes on after the reason or the outcome is the content (a scan, a certificate). `without_why` takes it off again (the server report learns names without it). When
+  several things were to be saved the first reasons are listed ("2 not saved: Gate: …; Yard: …").
 - Property changes: `name: "old" -> "new"` (ASCII arrow, JSON values, cut to 200 characters).
   Permissions and renames use `→`. **Secrets never appear**: a changed password reads `(changed)`.
 - Every entry is also a line of the part `audit` in the log, with the request id.
@@ -851,11 +860,11 @@ some failed; the page must show them.
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Basic user updated" and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
-| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset", "PTZ home". |
+| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset", "PTZ home". |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
 | Alarms | "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again). Details below. |
-| Alarm definitions, events | "Alarm definition created / changed / copied / deleted"; "<Kind> created / renamed / changed / deleted" for user-defined events, time profiles, notification profiles, analytics events and generic events (`name: "old" -> "new"`); "User-defined event triggered"; "Time profile changed" for its calendar, one entry per request and outcome: "<profile>: added the appointment “x”, 2026-12-17 10:00 to 2026-12-17 11:00; removed …" (a series in words: "every week on Monday and Friday, 08:00 for 01:00, from 2026-12-17, without end"; wall-clock times of the management server, no offset), with "not added" / "not removed … (why)" when `ok=false`, also for a refusal after the profile was read (not a Calendar profile, gone: the profile's id stands for its name then). A change whose new entry was added and whose old one could not be removed answers 502 "… Both are in the calendar now; remove the one that is not wanted." with `both: true`, and the page reads the calendar again before it shows the sentence. Choices are written by their words, not ids (`events::chosen`: the option's `displayName`, an identifier such as "EventTriggered" as "Event triggered"). |
+| Alarm definitions, events | "Alarm definition created / changed / copied / deleted"; "<Kind> created / renamed / changed / deleted" for user-defined events, time profiles, notification profiles, analytics events and generic events (`name: "old" -> "new"`); "User-defined event triggered"; "Time profile changed" for its calendar, one entry per request and outcome: "<profile>: added the appointment “x”, 2026-12-17 10:00 to 2026-12-17 11:00; removed …" (a series in words: "every week on Monday and Friday, 08:00 for 01:00, from 2026-12-17, without end"; wall-clock times of the management server, no offset), with "not added" / "not removed … (why)" when `ok=false`, also for a refusal after the profile was read (not a Calendar profile, gone: the profile's id stands for its name then). A change whose old entry is gone already adds nothing (409, "This was changed meanwhile. …"). A change whose new entry was added and whose old one could not be removed answers 502 "… Both are in the calendar now; remove the one that is not wanted." with `both: true`, and the page reads the calendar again before it shows the sentence. Choices are written by their words, not ids (`events::chosen`: the option's `displayName`, an identifier such as "EventTriggered" as "Event triggered"). |
 
 Rules and alarm definitions in detail:
 
@@ -1913,7 +1922,7 @@ Administrators; the camera list is filtered to what the caller may read.
   `goto <time in ms>` answers one whole group of pictures (a key frame and what depends on it, about a
   second) with a 36-byte header (codec, length, start, end, width, height, picture count) and the times
   `Prev`, `Current`, `Next`. `next` / `previous` answer the group after / before; `begin` / `end` the
-  first / last. **At the end of the recordings `Next == Current`.**
+  first / last (only `goto` and `next` are used). **At the end of the recordings `Next == Current`.**
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the
@@ -2424,7 +2433,8 @@ working notes of the change):
   is gone). Remove with a valid selection: 200 at once.
 - A `PATCH` of the whole `timeProfileAppointmentRoot` list (every entry with its four settable keys, one
   subject changed) was taken in place (200; the list, the other profiles and `rules?disabled` read
-  fine afterwards). The product does not use it: a change is an add and then a remove.
+  fine afterwards). The product does not use it: a change is an add and then a remove, and nothing at all when
+  the old entry is gone by then.
 - Deleting a profile that has appointments: 200. Exceptions of one occurrence of a series
   (`AddRecurringVariance`) exist in the SOAP Configuration API only and are not built.
 
@@ -2765,6 +2775,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 | Test data uses documentation address ranges and invented ids and names | Addresses and ids of the test system had found their way into tests. |
 | XVideo-Wall: own entries, administrators only; targets are users and user groups, never screens; no conditions inside an entry; its own tab that never takes the Archive, a dialog or the Configuration; firings are log lines, changes and Show now Activity entries | Owner's decisions (2026-12-16): Milestone's Smart Wall stays out; what an operator does is not taken from them; conditions are a rule's work. |
 | XVideo-Wall listens with the service account, one events socket, only while somebody of an entry views | One connection whatever the number of pages; nothing is held open for nobody. What is shown is read with each user's own login, so the wall adds no right. |
+| Activity names Milestone's reason on every refused write (owner's decision, 2026-12-16) | "It failed" sends the administrator to the log; the reason is known at that moment. |
 | `AGENTS.md` and `CLAUDE.md` in sync, without private details | One source of truth, readable by everyone. |
 | npm scripts are off for the site (`ignore-scripts`) and globally on every computer that works here | Owner's decision: a package that is taken over runs its code at the installation; nothing here needs such a script. |
 | The rules for contributors and their agents stand first in this file (section 0), and a script checks what a script can | OpenXClient is written almost wholly with agents and open to everybody; some tools load only the beginning of a long file, and a rule that is checked needs no reviewer's memory. |

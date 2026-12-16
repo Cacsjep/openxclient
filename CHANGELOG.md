@@ -61,6 +61,7 @@ that name.
 - Install OpenXClient as an app from Chrome or Edge ("Install as app" in the Client Settings; needs a trusted certificate or localhost).
 - The number of cameras recordings are played for at once is a setting (`archiveMaxCells`, 16 by default), and cells beyond it say so.
 - Server report for administrators (Connection page): one ZIP with logs, settings, Activity and what Milestone says about itself, without secrets, optionally with names and addresses anonymised.
+- Activity says why for every change Milestone refused, not only that it failed.
 - Every request has a reference that is in the log, on the calls to Milestone it caused, in Activity and at the end of an error message; the Log page filters by level, user, reference and part.
 - Log level and the size and age of the log files are set on the Connection page while the service runs; faults of the page in the browser are written to the log.
 - When Milestone stops answering, OpenXClient waits and says "Milestone is not answering, trying again in N s" instead of asking again and again.

@@ -13,7 +13,8 @@ use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use super::{bad, conflict, cookie, kept, not_found, not_too_often, ApiError, App, Me, Who, R};
+use super::{bad, conflict, cookie, kept, not_found, not_too_often, note, ApiError, App, Me, Who, R};
+use crate::models::cut;
 use crate::wall::{Entry, Fired, ENTRIES_AT_MOST};
 
 /// Changes of entries and "Show now" a user may make in a minute.
@@ -124,8 +125,9 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         return Err(conflict(format!("An XVideo-Wall entry named “{}” exists already.", e.name)));
     }
     let written = app.store.try_save_wall(&mut e);
-    app.store.audit(&who, "XVideo-Wall entry created", &format!("{}: {}", e.name, words(&e, &names)), written.is_ok());
-    kept(written)?;
+    let written = kept(written);
+    note(&app, &who, "XVideo-Wall entry created", &format!("{}: {}", e.name, words(&e, &names)), &written);
+    written?;
     app.wall.entries_changed();
     Ok(Json(json!({ "id": e.id, "name": e.name })))
 }
@@ -161,14 +163,11 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         parts.push(format!("{} -> {}", json!(old), json!(new)));
     }
     let written = app.store.try_save_wall(&mut e);
-    app.store.audit(&who, "XVideo-Wall entry changed", &format!("{}: {}", e.name, cut(&parts.join("; "))), written.is_ok());
-    kept(written)?;
+    let written = kept(written);
+    note(&app, &who, "XVideo-Wall entry changed", &format!("{}: {}", e.name, cut(&parts.join("; "), 600)), &written);
+    written?;
     app.wall.entries_changed();
     Ok(Json(json!({ "id": e.id, "name": e.name })))
-}
-
-fn cut(text: &str) -> String {
-    if text.chars().count() > 600 { format!("{}…", text.chars().take(600).collect::<String>()) } else { text.to_string() }
 }
 
 /// `DELETE /api/walls/{id}`.
@@ -176,8 +175,9 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "XVideo-Wall changes", CHANGES_A_MINUTE)?;
     let Some(e) = app.store.walls().into_iter().find(|x| x.id == id) else { return Err(not_found("This XVideo-Wall entry")) };
     let written = app.store.try_delete_wall(id);
-    app.store.audit(&who, "XVideo-Wall entry deleted", &e.name, written.is_ok());
-    kept(written)?;
+    let written = kept(written);
+    note(&app, &who, "XVideo-Wall entry deleted", &e.name, &written);
+    written?;
     app.wall.entries_changed();
     Ok(Json(json!({ "ok": true })))
 }
