@@ -32,8 +32,9 @@ own folder of pictures), named after the camera; a camera whose video passed 2 G
 
 For video the checksums are also in the entry "Export created" of
 [Activity](../../guide/activity-log/#activity), which stays when the export is deleted. An administrator who is
-given a file can put its SHA-256 into the search there and see who exported it, when and why. The checksums of
-still images are only in `export.txt`.
+given a file can put its SHA-256 into the search there and see who exported it and when, with the reason if one
+was asked for. Two people who exported the same recordings can have the same file: both entries are found. The
+checksums of still images are only in `export.txt`.
 
 You need the *Export* permission in Milestone for every camera of the export.
 

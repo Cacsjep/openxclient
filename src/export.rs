@@ -1509,21 +1509,21 @@ impl Exports {
         let what = format!("{}: {}", job.names(), job.format.said());
         match outcome {
             Ok(_) => {
-                let (bytes, pictures, sums, missed) = {
+                let (bytes, pictures, files, missed, sha) = {
                     let status = job.status.lock().unwrap();
-                    (status.bytes, status.pictures, status.files.iter().map(|f| f.sha256.clone()).collect::<Vec<_>>(), status.missed.clone())
+                    // The export goes with its download, the entry stays: a video file is found by its checksum later.
+                    // Without the names of the files: the server report anonymises a camera's name, not the form `clean` gives it.
+                    // Not for still images, of which there are up to 10,000.
+                    let sha = if matches!(job.format, Format::Stills { .. }) { String::new() } else { format!("; SHA-256: {}", status.files.iter().map(|f| f.sha256.as_str()).collect::<Vec<_>>().join(", ")) };
+                    (status.bytes, status.pictures, status.files.len(), status.missed.clone(), sha)
                 };
                 // The cameras that were exported, and those that were not, with why.
                 let exported = job.cameras.iter().enumerate().filter(|(i, _)| !missed.iter().any(|(m, _)| m == i)).map(|(_, (_, n))| n.as_str()).collect::<Vec<_>>().join(", ");
                 let not = missed.iter().filter_map(|(i, why)| job.cameras.get(*i).map(|(_, n)| format!("{n} ({})", why.trim().trim_end_matches('.')))).collect::<Vec<_>>();
                 let not = if not.is_empty() { String::new() } else { format!("; not exported: {}", not.join(", ")) };
-                // The export goes with its download, the entry stays: a video file is found by its checksum later.
-                // Without the names of the files: the server report anonymises a camera's name, not the form `clean` gives it.
-                // Not for still images, of which there are up to 10,000.
-                let sha = if matches!(job.format, Format::Stills { .. }) { String::new() } else { format!("; SHA-256: {}", sums.join(", ")) };
                 let _ = tokio::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).await;
                 let seconds = began.elapsed().as_secs_f64().max(0.001);
-                crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), sums.len(), seconds);
+                crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={files} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), seconds);
                 store.audit(&job.owner, "Export created", &format!("{exported}: {}, recordings from {}, {}{not}{sha}{}", job.format.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
             }
             Err(why) => {

@@ -1232,7 +1232,9 @@ pub(crate) fn named_in(action: &str, detail: &str) -> Vec<String> {
     // So are the reason for closing and the comment of an alarm (`Cleaner::alarm_text`).
     let detail = if action.starts_with("Alarm ") { [": reason “", ": comment “"].iter().find_map(|at| detail.split_once(at)).map_or(detail, |(before, _)| before).trim() } else { detail };
     // Nor are the checksums of an export (`Exports::ended`), and many of them would make its entry too long to look at.
-    let detail = if action == "Export created" { detail.rsplit_once("; SHA-256: ").map_or(detail, |(before, _)| before) } else { detail };
+    // Only what is checksums to its end: a camera may be called "HQ; SHA-256".
+    let sums = |text: &str| text.split(", ").all(|sum| sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit()));
+    let detail = if action == "Export created" { detail.rsplit_once("; SHA-256: ").filter(|(_, rest)| sums(rest)).map_or(detail, |(before, _)| before) } else { detail };
     if detail.is_empty() || detail.chars().count() > 400 || ABOUT_THE_SERVICE.contains(&action) {
         return vec![];
     }
@@ -1872,6 +1874,7 @@ pub(crate) mod tests {
         // Nor are the checksums of an export, however many files it has.
         let sums = vec!["0123456789abcdef".repeat(4); 8].join(", ");
         assert_eq!(names("Export created", &format!("Gate North: MP4, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T11:00:00+01:00, 14.2 GB; SHA-256: {sums}; reason: \"Theft\"")), ["Gate North"]);
+        assert_eq!(names("Export created", "HQ; SHA-256: still images (JPEG), one every 10 s, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T10:05:00+01:00, 2.1 MB"), ["HQ; SHA-256"]);
         assert_eq!(names("Added to role", "Anna Keller → 'Night Guards'"), ["Anna Keller", "Night Guards"]);
         assert_eq!(names("Group permissions changed", "Guards: group “North site” (cameras): GENERIC_READ off → on"), ["North site", "Guards"]);
         assert_eq!(names("Archive viewed", "Gate, Yard: recordings from 10.12.2026 10:00:00 to 10:05:00, looked at for 1 min"), ["Gate, Yard", "Gate", "Yard"]);
