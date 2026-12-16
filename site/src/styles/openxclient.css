@@ -91,6 +91,31 @@
 	font-size: var(--sl-text-xs);
 }
 
+/* A picture opened large (src/components/ImageZoom.astro). Fixed dark colours on both themes: what is behind a
+   picture is dark. The room above the picture keeps the button off its corner. */
+.oxc-zoomable { cursor: zoom-in; }
+.oxc-zoomable:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+dialog.oxc-zoom {
+	position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
+	overflow: hidden; border: 0; border-radius: 0; background: rgb(0 0 0 / 0.9); color-scheme: dark;
+}
+dialog.oxc-zoom::backdrop { background: none; }
+.oxc-zoom-pane {
+	display: flex; box-sizing: border-box; width: 100%; height: 100%; padding: 68px 12px 12px;
+	overflow: auto; overscroll-behavior: contain;
+}
+.oxc-zoom-pane img { display: block; flex: none; height: auto; max-width: none; margin: auto; border-radius: 8px; background: #1c1c1e; }
+.oxc-zoom > button {
+	position: absolute; z-index: 1; top: 12px; right: 12px; display: grid; place-items: center; width: 44px; height: 44px;
+	padding: 0; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 50%; background: #1c1c1e; color: #fff;
+	cursor: pointer; transform-origin: calc(100% + 12px) -12px;
+}
+.oxc-zoom > button:hover { background: #2c2c2e; }
+.oxc-zoom > button:focus-visible { outline: 2px solid var(--fill); outline-offset: 2px; }
+.oxc-zoom > button svg { width: 22px; height: 22px; }
+/* The page behind stays where it is. */
+html:has(dialog.oxc-zoom[open]) { overflow: hidden; }
+
 /* A planned thing inside a docs page. */
 .oxc-planned {
 	display: inline-flex;
