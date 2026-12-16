@@ -22,13 +22,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use bytes::{BufMut, Bytes, BytesMut};
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use crate::imageserver::{self, Client, Event, Picture};
-use crate::live::{self, Allowed, Config, Draft, Feed, Live, Noted, Out, Sink};
+use crate::live::{self, Allowed, Browser, Config, Draft, Feed, Live, Noted, Out, Sink};
 
 // ---------- limits and timing
 
@@ -429,6 +429,7 @@ impl Cell {
 
     async fn run(mut self) {
         let mut only_pictures: Option<String> = None;
+        let mut said = String::new();
         loop {
             let jpeg = only_pictures.is_some() || self.wants_pictures();
             match self.attempt(jpeg).await {
@@ -440,6 +441,11 @@ impl Cell {
                 }
                 Ended::Problem(state, text, wait) => {
                     self.report(Report { out: true, ..Report::default() });
+                    // Looked at again every few seconds: written down when it changes, or after it had worked.
+                    if said != text || matches!(self.state.as_str(), "ok" | "blank") {
+                        crate::warn!("archive camera not shown camera={} state={state} again_in_s={} {}", self.camera, wait.as_secs(), crate::log::kv("said", &text));
+                        said = text.clone();
+                    }
                     if !self.say(state, &text).await {
                         return;
                     }
@@ -459,7 +465,8 @@ impl Cell {
         let archive = self.archive.clone();
         let (live, pace) = (&archive.live, &archive.pace);
         let recheck = live.pace.recheck;
-        if !self.say("connecting", "Connecting…").await {
+        // A camera with nothing to show says so until there is something: not "connecting" at every look.
+        if !matches!(self.state.as_str(), "empty" | "masked") && !self.say("connecting", "Connecting…").await {
             return Ended::Closed;
         }
         let place = match live.place(&self.camera).await {
@@ -476,14 +483,14 @@ impl Cell {
         let (addresses, _) = match live.addresses(r).await {
             Ok(found) => found,
             Err(text) => {
-                live.forget(&self.camera).await;
+                live.forget(&self.camera);
                 return Ended::Problem("error", text, recheck);
             }
         };
         let io = match imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await {
             Ok(io) => io,
             Err(e) => {
-                live.forget(&self.camera).await;
+                live.forget(&self.camera);
                 return Ended::Problem("error", crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why), recheck);
             }
         };
@@ -618,7 +625,14 @@ impl Cell {
                 changed = self.clock.changed() => if changed.is_err() { return Ended::Closed },
                 _ = self.out.closed() => return Ended::Closed,
                 _ = async { let _ = self.pictures.wait_for(|bits| (*bits & bit != 0) != wanted).await; } => return Ended::Mode,
-                event = client.next() => if let Event::Closed(why) = event { return Ended::Problem("connecting", format!("{}. Connecting again…", why.trim_end_matches('.')), live.pace.steps[0]) },
+                event = client.next() => match event {
+                    Event::Closed(why) => return Ended::Problem("connecting", format!("{}. Connecting again…", why.trim_end_matches('.')), live.pace.steps[0]),
+                    Event::Reply { connected: Some(false), reason, .. } => {
+                        let _ = live.recorders.token.refused(&token).await;
+                        return Ended::Problem("error", format!("{} did not take the renewed token: {}.", r.name, reason.replace(&token, "<token>").trim_end_matches('.')), live.pace.steps[0]);
+                    }
+                    _ => {}
+                },
                 changed = news.changed() => {
                     if changed.is_err() {
                         return Ended::Problem("error", "The service is no longer signed in at the recording servers.".into(), recheck);
@@ -761,39 +775,20 @@ pub fn refuse_without_reason(who: String, sentence: &'static str, headers: &Head
 use crate::models::moment as local;
 
 async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: Vec<Asked>, time_ms: i64, given: Option<String>, allowed: Allowed) {
-    let (mut sink, mut source) = socket.split();
+    let (sink, mut source) = socket.split();
     let pace = archive.pace.clone();
-    let send_within = archive.live.pace.send;
-    // What went to the browser, what it asked for, and why the socket ended, for the line at its end.
-    let (mut sent, mut bytes, mut commands) = (0u64, 0u64, 0u32);
+    let mut page = Browser::new(sink, archive.live.pace.send);
+    // What the browser asked for, and why the socket ended, for the line at its end.
+    let mut commands = 0u32;
     let mut reason = "";
-    macro_rules! send {
-        ($out:expr) => {{
-            let message = match $out {
-                Out::Text(text) => Message::Text(crate::log::without_os_error(&text).into_owned().into()),
-                Out::Binary(data) => Message::Binary(data),
-            };
-            let size = match &message {
-                Message::Text(text) => text.len(),
-                Message::Binary(data) => data.len(),
-                _ => 0,
-            };
-            let went = matches!(tokio::time::timeout(send_within, sink.send(message)).await, Ok(Ok(())));
-            if went {
-                (sent, bytes) = (sent + 1, bytes + size as u64);
-            }
-            went
-        }};
-    }
     let mut door = archive.sockets.enter();
     let rid = crate::log::rid();
-    let _seat = match archive.seat(&who) {
+    let seat = match archive.seat(&who) {
         Ok(seat) => seat,
         Err(sentence) => {
             crate::warn!("archive socket refused {} {}", crate::log::kv("user", &who), crate::log::kv("said", &sentence));
-            send!(Out::Text(json!({ "type": "session", "state": "limit", "text": sentence }).to_string()));
-            let _ = (sent, bytes);
-            let _ = tokio::time::timeout(Duration::from_secs(2), sink.close()).await;
+            page.say(json!({ "type": "session", "state": "limit", "text": sentence }).to_string()).await;
+            page.close(false).await;
             return;
         }
     };
@@ -825,17 +820,18 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
     let (out_tx, mut out_rx) = mpsc::channel::<Out>(32);
     let shared = Arc::new(Shared { reports: Mutex::new(cameras.iter().map(|c| Report { out: !c.allowed, ..Report::default() }).collect()), span: Mutex::new(None) });
     let mut cells = tokio::task::JoinSet::new();
-    let mut open = send!(Out::Text(json!({ "type": "session", "state": "ok", "cells": cameras.len() }).to_string()));
+    let mut open = page.say(json!({ "type": "session", "state": "ok", "cells": cameras.len() }).to_string()).await;
     for (index, asked) in cameras.iter().enumerate() {
         if !asked.allowed {
-            open = open && send!(Out::Text(json!({ "type": "cell", "cell": index, "state": "denied", "text": crate::api::NO_PLAYBACK }).to_string()));
+            open = open && page.say(json!({ "type": "cell", "cell": index, "state": "denied", "text": crate::api::NO_PLAYBACK }).to_string()).await;
             continue;
         }
         // What a cell writes to the log carries the id of the request that opened the view.
         cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new() }.run()));
     }
     drop((out_tx, clock_rx, pictures_rx));
-    open = open && send!(Out::Text(clock_tx.borrow().json(Instant::now(), None)));
+    let clock = clock_tx.borrow().json(Instant::now(), None);
+    open = open && page.say(clock).await;
 
     let ping_every = archive.live.pace.ping;
     let mut ping = tokio::time::interval_at(Instant::now() + ping_every, ping_every);
@@ -850,7 +846,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
         tokio::select! {
             // With no cell at all the view stays for what it says.
             out = out_rx.recv(), if cells_left => match out {
-                Some(out) => open = send!(out),
+                Some(out) => open = page.send(out).await,
                 None => cells_left = false,
             },
             message = source.next() => match message {
@@ -870,7 +866,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
                     if let Some(next) = next {
                         clock_tx.send_replace(next);
                         told = now;
-                        open = send!(Out::Text(next.json(now, None)));
+                        open = page.say(next.json(now, None)).await;
                     }
                 }
                 Some(Ok(Message::Close(_))) => {
@@ -900,10 +896,10 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
                 if let Some(next) = next {
                     clock_tx.send_replace(next);
                     told = now;
-                    open = send!(Out::Text(next.json(now, note)));
+                    open = page.say(next.json(now, note)).await;
                 } else if told.elapsed() >= pace.tell {
                     told = now;
-                    open = send!(Out::Text(clock.json(now, None)));
+                    open = page.say(clock.json(now, None)).await;
                 }
             }
             _ = ping.tick() => {
@@ -912,11 +908,11 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
                     break;
                 }
                 check.begin();
-                open = matches!(tokio::time::timeout(send_within, sink.send(Message::Ping(Bytes::new()))).await, Ok(Ok(())));
+                open = page.ping().await;
             }
             still = check.answer() => {
                 if !still {
-                    send!(Out::Text(json!({ "type": "session", "state": "ended", "text": NO_LONGER }).to_string()));
+                    page.say(json!({ "type": "session", "state": "ended", "text": NO_LONGER }).to_string()).await;
                     reason = "signed out or no longer allowed";
                     break;
                 }
@@ -928,10 +924,12 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
         }
     }
     cells.shutdown().await;
-    live::close(&mut sink, reason == live::STOPPING).await;
+    // Its connections are closed: the place is free, however long Milestone takes to say the names.
+    drop(seat);
+    page.close(reason == live::STOPPING).await;
     let names = naming.await.unwrap_or_default();
     let span = *shared.span.lock().unwrap();
-    crate::info!("archive socket closed cells={} {} s={} sent={sent} bytes={bytes} commands={commands} looked_at={} {}", cameras.len(), crate::log::kv("user", &who), began.elapsed().as_secs(), span.is_some(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
+    crate::info!("archive socket closed cells={} {} s={} sent={} bytes={} commands={commands} looked_at={} {}", cameras.len(), crate::log::kv("user", &who), began.elapsed().as_secs(), page.sent, page.bytes, span.is_some(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
     if let Some((from, to)) = span {
         archive.live.store.audit(&who, "Archive viewed", &format!("{}: recordings from {} to {}, looked at for {}", names.join(", "), local(from), local(to), live::watched(began.elapsed())), true);
     }
@@ -941,6 +939,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::SinkExt;
     use crate::live::tests::{bench, fast, CAMERA};
 
     fn shot(time: i64, key: bool) -> Shot {
@@ -1375,5 +1374,24 @@ mod tests {
             }
         };
         assert_eq!(closed, Some(CloseCode::Away));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cell_whose_renewed_token_is_refused_connects_again() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = RECORDED.to_vec());
+        let archive = Archive::with(b.live.clone(), Limits::default(), Pace::default());
+        let at = served(archive.clone(), true).await;
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        until(&mut ws, |v| v["picture"].is_u64() && v["hidden"] == false).await;
+        b.fake.set(|s| s.refuse_update = true);
+        let connects = b.fake.get(|s| s.connects.len());
+        let token = b.recorders.token.get().await.unwrap();
+        b.recorders.token.refused(&token).await.unwrap();
+        // Said while the view stands still, not at the next seek as "This camera has no recordings."
+        let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] == "error").await;
+        assert!(seen.last().unwrap()["text"].as_str().unwrap().contains("did not take the renewed token"), "{seen:?}");
+        until(&mut ws, |v| v["type"] == "cell" && v["state"] == "ok").await;
+        assert!(b.fake.get(|s| s.connects.len()) > connects);
     }
 }

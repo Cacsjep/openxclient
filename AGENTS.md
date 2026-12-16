@@ -120,7 +120,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
 | `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as one file or a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
 | `h26x.rs` | H.264 / H.265 bitstream helpers (parameter sets, codec strings, key frames). |
-| `live.rs` | Live relay: one upstream per camera, mode and size, many viewers over WebSocket; `Recheck` of the viewer's right; `places`. |
+| `live.rs` | Live relay: one upstream per camera, mode and size, many viewers over WebSocket; `Recheck` of the viewer's right; `places` (a lock per camera); `Browser`, the sending end of the live, archive and PTZ sockets. |
 | `mslogs.rs` | Milestone audit and system logs through the API Gateway (LogsQL). |
 | `mslog_names.rs` | Translation of localised Milestone log field names back to English. |
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered`, panics, tail for the Log page (section 2.7). |
@@ -1774,7 +1774,7 @@ Administrators; the camera list is filtered to what the caller may read.
   service sends no further start until the page says stop (pointer released), and the page stops asking
   too (`refused` in the error message).
 - [C] **A camera counts as moving until a stop succeeded or the recorder answered a Fault.** A stop that
-  fails is tried again (0.5 s doubling to 4 s while the socket lives, five more times after it closed,
+  fails is tried again (0.5 s doubling to 4 s while the socket lives, five more times within 8 s after it closed,
   then an ERROR line). A start whose outcome is unknown (no answer, an unreadable answer) is followed by
   a stop **and one more when its own time to answer has passed** (the start may reach the camera behind
   the first stop; a preset, home or centre in between does not take that second stop away:
