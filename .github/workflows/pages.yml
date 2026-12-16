@@ -25,7 +25,8 @@ concurrency:
 jobs:
   build:
     name: build website
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # (A run of release by hand is a dry run: it releases nothing.)
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

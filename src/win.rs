@@ -2,6 +2,10 @@
 //! service runs as), finding the SID of a Windows account, and who may read a file or folder.
 
 use std::ffi::c_void;
+use std::fs::File;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 #[repr(C)]
@@ -29,8 +33,8 @@ extern "system" {
     fn LookupAccountNameW(system: *const u16, account: *const u16, sid: *mut c_void, sid_len: *mut u32, domain: *mut u16, domain_len: *mut u32, kind: *mut u32) -> i32;
     fn LookupAccountSidW(system: *const u16, sid: *mut c_void, name: *mut u16, name_len: *mut u32, domain: *mut u16, domain_len: *mut u32, kind: *mut u32) -> i32;
     fn ConvertSidToStringSidW(sid: *mut c_void, text: *mut *mut u16) -> i32;
-    fn GetNamedSecurityInfoW(name: *const u16, kind: i32, info: u32, owner: *mut *mut c_void, group: *mut *mut c_void, dacl: *mut *mut c_void, sacl: *mut *mut c_void, descriptor: *mut *mut c_void) -> u32;
-    fn SetNamedSecurityInfoW(name: *mut u16, kind: i32, info: u32, owner: *mut c_void, group: *mut c_void, dacl: *mut c_void, sacl: *mut c_void) -> u32;
+    fn GetSecurityInfo(handle: *mut c_void, kind: i32, info: u32, owner: *mut *mut c_void, group: *mut *mut c_void, dacl: *mut *mut c_void, sacl: *mut *mut c_void, descriptor: *mut *mut c_void) -> u32;
+    fn SetSecurityInfo(handle: *mut c_void, kind: i32, info: u32, owner: *mut c_void, group: *mut c_void, dacl: *mut c_void, sacl: *mut c_void) -> u32;
     fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
     fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: *const u16, revision: u32, descriptor: *mut *mut c_void, size: *mut u32) -> i32;
     fn GetSecurityDescriptorDacl(descriptor: *mut c_void, present: *mut i32, dacl: *mut *mut c_void, defaulted: *mut i32) -> i32;
@@ -51,6 +55,8 @@ const EVERYONE: &str = "S-1-1-0";
 pub const EARLIER_SERVICE: &str = "S-1-5-80-2291937873-2835175577-3589767730-56443977-1200309079";
 /// The account the installer gives the service.
 const INSTALLED_SERVICE: &str = "NT SERVICE\\OpenXClient";
+/// The same account as a SID (`sc showsid OpenXClient`): known also while the service is not installed.
+pub const INSTALLED_SERVICE_SID: &str = "S-1-5-80-648320517-2632945118-3040833745-1305625887-518170057";
 
 #[repr(C)]
 struct OsVersion {
@@ -88,6 +94,28 @@ extern "system" {
     fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut MemoryCounters, size: u32) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
     fn GetDriveTypeW(root: *const u16) -> u32;
+    fn GetSystemWindowsDirectoryW(buffer: *mut u16, len: u32) -> u32;
+    fn CreateDirectoryW(name: *const u16, security: *const SecurityAttributes) -> i32;
+}
+
+#[repr(C)]
+struct SecurityAttributes {
+    size: u32,
+    descriptor: *mut c_void,
+    inherit: i32,
+}
+
+#[repr(C)]
+struct Guid(u32, u16, u16, [u8; 8]);
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut c_void, path: *mut *mut u16) -> i32;
+}
+
+#[link(name = "ole32")]
+extern "system" {
+    fn CoTaskMemFree(memory: *mut c_void);
 }
 
 /// The version of Windows as it is, not as it tells programs that do not know it: "10.0.17763".
@@ -185,6 +213,18 @@ pub fn resolve_account(account: &str) -> Result<(String, String, String), String
 
 // ---------- who may read a file or folder
 
+/// The text Windows left at an address.
+///
+/// # Safety
+/// `at` points at a text that ends with a zero.
+unsafe fn text_at(at: *const u16) -> String {
+    let mut len = 0;
+    while *at.add(len) != 0 {
+        len += 1;
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(at, len))
+}
+
 /// A SID as text ("S-1-5-18").
 ///
 /// # Safety
@@ -194,11 +234,7 @@ unsafe fn sid_text(sid: *mut c_void) -> Option<String> {
     if ConvertSidToStringSidW(sid, &mut out) == 0 || out.is_null() {
         return None;
     }
-    let mut len = 0;
-    while *out.add(len) != 0 {
-        len += 1;
-    }
-    let found = String::from_utf16_lossy(std::slice::from_raw_parts(out, len));
+    let found = text_at(out);
     LocalFree(out as *mut c_void);
     Some(found)
 }
@@ -245,15 +281,38 @@ pub fn process_account() -> String {
     process_user().map(|(_, name)| name).unwrap_or_default()
 }
 
-/// The security descriptor of a file or folder; `with` gets its owner and its DACL (either may be null).
-fn security<T>(path: &std::path::Path, info: u32, with: impl FnOnce(*mut c_void, *mut c_void) -> T) -> Result<T, String> {
-    let name = wide(&path.to_string_lossy());
+const READ_CONTROL: u32 = 0x2_0000;
+const WRITE_DAC: u32 = 0x4_0000;
+
+/// Opens a file or folder to see who may what (and what `access` adds). `itself`: a link is opened,
+/// not what it leads to.
+fn opened(path: &Path, access: u32, itself: bool) -> std::io::Result<File> {
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000; // without it no folder is opened
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new().access_mode(READ_CONTROL | access).custom_flags(BACKUP_SEMANTICS | if itself { OPEN_REPARSE_POINT } else { 0 }).open(path)
+}
+
+/// Opens what stands at `path` itself, never what a link leads to, for questions and a change of
+/// its access list: everything asked of the handle is about one and the same thing, whatever
+/// somebody puts at the path meanwhile.
+pub fn open_itself(path: &Path) -> std::io::Result<File> {
+    opened(path, WRITE_DAC, true)
+}
+
+/// `opened` to ask only, with the path in the error.
+fn seen(path: &Path) -> Result<File, String> {
+    opened(path, 0, false).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The security descriptor of an open file or folder; `with` gets its owner and its DACL (either may be null).
+fn security<T>(file: &File, info: u32, with: impl FnOnce(*mut c_void, *mut c_void) -> T) -> Result<T, String> {
     let (mut owner, mut dacl, mut descriptor): (*mut c_void, *mut c_void, *mut c_void) = (null_mut(), null_mut(), null_mut());
-    // SAFETY: Windows fills the pointers, which point into `descriptor`; it is freed after use.
+    // SAFETY: the handle is open while `file` lives. Windows fills the pointers, which point into
+    // `descriptor`; it is freed after use.
     unsafe {
-        let code = GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, info, &mut owner, null_mut(), &mut dacl, null_mut(), &mut descriptor);
+        let code = GetSecurityInfo(file.as_raw_handle(), SE_FILE_OBJECT, info, &mut owner, null_mut(), &mut dacl, null_mut(), &mut descriptor);
         if code != 0 {
-            return Err(format!("{}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32)));
+            return Err(std::io::Error::from_raw_os_error(code as i32).to_string());
         }
         let out = with(owner, dacl);
         LocalFree(descriptor);
@@ -262,26 +321,27 @@ fn security<T>(path: &std::path::Path, info: u32, with: impl FnOnce(*mut c_void,
 }
 
 const READS: u32 = 0x1 | 0x8000_0000 | 0x1000_0000; // FILE_READ_DATA (in FILE_GENERIC_READ), GENERIC_READ, GENERIC_ALL
-/// Writing into a file, putting a file or folder into a folder, deleting from it, and changing
-/// who may: FILE_WRITE_DATA / FILE_ADD_FILE, FILE_APPEND_DATA / FILE_ADD_SUBDIRECTORY,
-/// FILE_DELETE_CHILD, DELETE, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE, GENERIC_ALL.
-const WRITES: u32 = 0x2 | 0x4 | 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
+/// Writing into a file, putting a file or folder into a folder, deleting from it, making a link of
+/// an empty folder (writing attributes is enough for that), and changing who may: FILE_WRITE_DATA /
+/// FILE_ADD_FILE, FILE_APPEND_DATA / FILE_ADD_SUBDIRECTORY, FILE_WRITE_EA, FILE_DELETE_CHILD,
+/// FILE_WRITE_ATTRIBUTES, DELETE, WRITE_DAC, WRITE_OWNER, GENERIC_WRITE, GENERIC_ALL.
+const WRITES: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
 
 /// (SID, account) of everyone but SYSTEM, the Administrators and this process's own account that
 /// the access list of `path` lets read.
-fn readers(path: &std::path::Path) -> Result<Vec<(String, String)>, String> {
-    allowed(path, READS, &[])
+fn readers(path: &Path) -> Result<Vec<(String, String)>, String> {
+    allowed(&seen(path)?, READS, &[])
 }
 
-/// (SID, account) of everyone the access list of `path` allows something of `mask`, apart from
+/// (SID, account) of everyone the access list of `file` allows something of `mask`, apart from
 /// SYSTEM, the Administrators, this process's own account and `also`.
-fn allowed(path: &std::path::Path, mask_asked: u32, also: &[&str]) -> Result<Vec<(String, String)>, String> {
+fn allowed(file: &File, mask_asked: u32, also: &[&str]) -> Result<Vec<(String, String)>, String> {
     const ALLOWED: u8 = 0; // ACCESS_ALLOWED_ACE_TYPE
     const ALLOWED_IF: u8 = 9; // ACCESS_ALLOWED_CALLBACK_ACE_TYPE: the same layout, with a condition
     // Creator owner, creator group and owner rights stand for whoever makes or owns a file.
     let own = process_user().map(|(sid, _)| sid).unwrap_or_default();
     let fine = |sid: &str| [SYSTEM, ADMINISTRATORS, "S-1-3-0", "S-1-3-1", "S-1-3-4"].contains(&sid) || sid == own || also.contains(&sid);
-    security(path, DACL_SECURITY_INFORMATION, |_, dacl| {
+    security(file, DACL_SECURITY_INFORMATION, |_, dacl| {
         // No access list at all lets everyone do everything.
         if dacl.is_null() {
             return vec![(EVERYONE.to_string(), "Everyone".to_string())];
@@ -315,23 +375,33 @@ fn allowed(path: &std::path::Path, mask_asked: u32, also: &[&str]) -> Result<Vec
 /// The accounts, apart from SYSTEM, the Administrators and the account this process runs as, that
 /// the access list of a file or folder lets read it. Entries that only pass on to what is inside
 /// a folder count too: they are who reads the files in it.
-pub fn readable_by_others(path: &std::path::Path) -> Result<Vec<String>, String> {
+pub fn readable_by_others(path: &Path) -> Result<Vec<String>, String> {
     Ok(readers(path)?.into_iter().map(|(sid, name)| if name.is_empty() { sid } else { name }).collect())
 }
 
 /// The accounts, apart from SYSTEM, the Administrators, the account this process runs as and
 /// `also` (SIDs), that the access list of a file or folder lets write to it, put something into
 /// it or change who may.
-pub fn writable_by_others(path: &std::path::Path, also: &[&str]) -> Result<Vec<String>, String> {
-    Ok(allowed(path, WRITES, also)?.into_iter().map(|(sid, name)| if name.is_empty() { sid } else { name }).collect())
+pub fn writable_by_others(path: &Path, also: &[&str]) -> Result<Vec<String>, String> {
+    writers(&seen(path)?, also)
+}
+
+/// `writable_by_others` of what is open already.
+pub fn writers(file: &File, also: &[&str]) -> Result<Vec<String>, String> {
+    Ok(allowed(file, WRITES, also)?.into_iter().map(|(sid, name)| if name.is_empty() { sid } else { name }).collect())
 }
 
 /// Whether a file or folder belongs to SYSTEM, to the Administrators, to the account this
 /// process runs as or to one of `also` (SIDs): nobody else can have put it there.
-pub fn owned_by_system_administrators_or_me(path: &std::path::Path, also: &[&str]) -> Result<bool, String> {
+pub fn owned_by_system_administrators_or_me(path: &Path, also: &[&str]) -> Result<bool, String> {
+    owned(&seen(path)?, also)
+}
+
+/// `owned_by_system_administrators_or_me` of what is open already.
+pub fn owned(file: &File, also: &[&str]) -> Result<bool, String> {
     let own = process_user().map(|(sid, _)| sid).unwrap_or_default();
     // SAFETY: the owner is a valid SID while the descriptor lives, which is for the closure.
-    security(path, OWNER_SECURITY_INFORMATION, |owner, _| !owner.is_null() && unsafe { sid_text(owner) }.is_some_and(|sid| sid == SYSTEM || sid == ADMINISTRATORS || sid == own || also.contains(&sid.as_str())))
+    security(file, OWNER_SECURITY_INFORMATION, |owner, _| !owner.is_null() && unsafe { sid_text(owner) }.is_some_and(|sid| sid == SYSTEM || sid == ADMINISTRATORS || sid == own || also.contains(&sid.as_str())))
 }
 
 /// Whether a Windows service of this name is there and not stopped. None when the service
@@ -364,29 +434,75 @@ fn restricted(flags: &str, own: &str, installed: Option<&str>) -> String {
 /// this process runs as, and to nobody else: nothing is inherited from the folder above any more.
 /// Run by hand on a computer that has the service installed (`--reset-connection`, a key made
 /// anew), the account of that service is named too: it must still read what it finds at its start.
-pub fn restrict_to_service(path: &std::path::Path) -> Result<(), String> {
+pub fn restrict_to_service(path: &Path) -> Result<(), String> {
     let flags = if path.is_dir() { "OICI" } else { "" };
     let Some((own, _)) = process_user() else { return Err("Windows does not say which account the service runs as".into()) };
     // Windows knows the account only while the service is installed.
     let installed = resolve_account(INSTALLED_SERVICE).ok().map(|(sid, _, _)| sid);
     let sddl = restricted(flags, &own, installed.as_deref());
-    let failed = |code: u32| format!("{}: {}", path.display(), std::io::Error::from_raw_os_error(code as i32));
-    let (sddl, mut name) = (wide(&sddl), wide(&path.to_string_lossy()));
-    // SAFETY: the descriptor is made by Windows from the text and freed after use; the DACL
-    // points into it. The name is a buffer of our own that ends with a zero.
+    opened(path, WRITE_DAC, false).and_then(|file| set_access(&file, &sddl)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Windows' form of a security descriptor written as text, for the length of `with`.
+fn described<T>(sddl: &str, with: impl FnOnce(*mut c_void) -> std::io::Result<T>) -> std::io::Result<T> {
+    let sddl = wide(sddl);
+    let mut descriptor: *mut c_void = null_mut();
+    // SAFETY: the text ends with a zero; the descriptor is made by Windows and freed after use.
     unsafe {
-        let mut descriptor: *mut c_void = null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut descriptor, null_mut()) == 0 {
-            return Err(format!("{}: {}", path.display(), std::io::Error::last_os_error()));
+            return Err(std::io::Error::last_os_error());
         }
-        let (mut present, mut defaulted, mut dacl) = (0i32, 0i32, null_mut());
-        let code = if GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) == 0 || present == 0 {
-            std::io::Error::last_os_error().raw_os_error().unwrap_or(1) as u32
-        } else {
-            SetNamedSecurityInfoW(name.as_mut_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, null_mut(), null_mut(), dacl, null_mut())
-        };
+        let out = with(descriptor);
         LocalFree(descriptor);
-        if code == 0 { Ok(()) } else { Err(failed(code)) }
+        out
+    }
+}
+
+/// Gives an open file or folder the access list of `sddl` and nothing inherited. Windows hands it
+/// on to what is in a folder and inherits from it, but not through links (measured on Windows 10 1809).
+pub fn set_access(file: &File, sddl: &str) -> std::io::Result<()> {
+    described(sddl, |descriptor| {
+        let (mut present, mut defaulted, mut dacl) = (0i32, 0i32, null_mut());
+        // SAFETY: the handle is open while `file` lives; the DACL points into the descriptor.
+        let code = unsafe {
+            if GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) == 0 || present == 0 {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+            SetSecurityInfo(file.as_raw_handle(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, null_mut(), null_mut(), dacl, null_mut())
+        };
+        if code == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(code as i32)) }
+    })
+}
+
+/// Makes a folder that has the access list of `sddl` from its first moment. One that exists is an error.
+pub fn create_folder(path: &Path, sddl: &str) -> std::io::Result<()> {
+    let name = wide(&path.to_string_lossy());
+    described(sddl, |descriptor| {
+        let security = SecurityAttributes { size: std::mem::size_of::<SecurityAttributes>() as u32, descriptor, inherit: 0 };
+        // SAFETY: the name ends with a zero; name, structure and descriptor live for the call.
+        if unsafe { CreateDirectoryW(name.as_ptr(), &security) } == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+    })
+}
+
+/// `%ProgramData%` as Windows has it, not as the environment says: an installer may hand on the
+/// environment of whoever started it. Windows itself puts the variable SystemDrive into its
+/// answer (measured on Windows 10 1809), so that one is set right first.
+pub fn program_data() -> Option<PathBuf> {
+    const PROGRAM_DATA: Guid = Guid(0x62AB_5D82, 0xFDC1, 0x4DC3, [0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97]);
+    const DONT_VERIFY: u32 = 0x4000;
+    let mut windows = vec![0u16; 512];
+    // SAFETY: the buffer is as long as it says.
+    if unsafe { GetSystemWindowsDirectoryW(windows.as_mut_ptr(), windows.len() as u32) } == 0 {
+        return None;
+    }
+    std::env::set_var("SystemDrive", text(&windows).get(..2)?);
+    let mut found: *mut u16 = null_mut();
+    // SAFETY: Windows fills the pointer with a text that ends with a zero; it is copied and freed as the API asks.
+    unsafe {
+        let ok = SHGetKnownFolderPath(&PROGRAM_DATA, DONT_VERIFY, null_mut(), &mut found) == 0 && !found.is_null();
+        let path = ok.then(|| PathBuf::from(text_at(found)));
+        CoTaskMemFree(found as *mut c_void);
+        path
     }
 }
 
@@ -402,11 +518,11 @@ pub fn drive_is_remote(letter: char) -> bool {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> std::path::PathBuf {
+    fn temp(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("oxc-win-{name}-{}", std::process::id()))
     }
 
-    fn icacls(path: &std::path::Path, grant: &str) -> bool {
+    fn icacls(path: &Path, grant: &str) -> bool {
         std::process::Command::new("icacls").arg(path).args(["/grant", grant]).output().is_ok_and(|o| o.status.success())
     }
 
@@ -439,10 +555,10 @@ mod tests {
         let others = readers(&file).unwrap();
         assert!(others.iter().all(|(sid, _)| sid.starts_with("S-1-5-80-")), "{others:?}");
         assert_eq!(std::fs::read(&file).unwrap(), b"key");
-        let count = security(&file, DACL_SECURITY_INFORMATION, |_, dacl| unsafe { *(dacl as *const u16).add(2) }).unwrap();
+        let count = security(&seen(&file).unwrap(), DACL_SECURITY_INFORMATION, |_, dacl| unsafe { *(dacl as *const u16).add(2) }).unwrap();
         assert!((2..=4).contains(&count), "{count} entries");
         // The account of the installed service is named beside the one of a run by hand, once.
-        let (hand, service) = ("S-1-5-21-1-2-3-1001", "S-1-5-80-648320517-2632945118-3040833745-1305625887-518170057");
+        let (hand, service) = ("S-1-5-21-1-2-3-1001", INSTALLED_SERVICE_SID);
         assert_eq!(restricted("", hand, Some(service)), format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{hand})(A;;FA;;;{service})"));
         assert_eq!(restricted("OICI", service, Some(service)), format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{service})"));
         assert_eq!(restricted("", SYSTEM, None), "D:P(A;;FA;;;SY)(A;;FA;;;BA)");
@@ -459,7 +575,7 @@ mod tests {
         assert_eq!(owned_by_system_administrators_or_me(&file, &[]), Ok(true));
         assert!(owned_by_system_administrators_or_me(&temp("not-there"), &[]).is_err());
         // The Windows folder was made by the system.
-        assert!(std::env::var_os("SystemRoot").map(std::path::PathBuf::from).is_none_or(|w| owned_by_system_administrators_or_me(&w.join("System32").join("kernel32.dll"), &[]).is_ok()));
+        assert!(std::env::var_os("SystemRoot").map(PathBuf::from).is_none_or(|w| owned_by_system_administrators_or_me(&w.join("System32").join("kernel32.dll"), &[]).is_ok()));
         let _ = std::fs::remove_file(file);
     }
 
@@ -483,9 +599,9 @@ mod tests {
             assert_eq!(writable_by_others(&dir, &[]).unwrap(), before, "who only reads does not write");
         }
         if icacls(&dir, "*S-1-1-0:(CI)(WD)") {
-            let after = allowed(&dir, WRITES, &[]).unwrap();
+            let after = allowed(&seen(&dir).unwrap(), WRITES, &[]).unwrap();
             assert!(after.iter().any(|(sid, _)| sid == EVERYONE), "{before:?} {after:?}");
-            assert!(!allowed(&dir, WRITES, &[EVERYONE]).unwrap().iter().any(|(sid, _)| sid == EVERYONE), "an account that is named as fine is not told");
+            assert!(!allowed(&seen(&dir).unwrap(), WRITES, &[EVERYONE]).unwrap().iter().any(|(sid, _)| sid == EVERYONE), "an account that is named as fine is not told");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -495,10 +611,12 @@ mod tests {
         assert_eq!(service_runs("oxc-no-service-of-this-name"), Some(false));
         // The service every Windows runs; where the manager does not say, nothing is claimed.
         assert_ne!(service_runs("RpcSs"), Some(false));
-        // The account of the earlier name is the one Windows reckons from the name of the service.
-        if let Ok(out) = std::process::Command::new("sc").args(["showsid", "MilestoneCommander"]).output() {
-            let said = String::from_utf8_lossy(&out.stdout).to_string();
-            assert!(!said.contains("S-1-5-80-") || said.contains(EARLIER_SERVICE), "{said}");
+        // The accounts of both names are the ones Windows reckons from the name of the service.
+        for (name, sid) in [("MilestoneCommander", EARLIER_SERVICE), ("OpenXClient", INSTALLED_SERVICE_SID)] {
+            if let Ok(out) = std::process::Command::new("sc").args(["showsid", name]).output() {
+                let said = String::from_utf8_lossy(&out.stdout).to_string();
+                assert!(!said.contains("S-1-5-80-") || said.contains(sid), "{said}");
+            }
         }
     }
 

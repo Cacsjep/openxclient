@@ -1,6 +1,8 @@
 name: release
 
-# Runs only for release tags (v0.1.0, v1.2.0, v1.3.0-rc.1, ...). See RELEASING.md.
+# Runs for release tags (v0.1.0, v1.2.0, v1.3.0-rc.1, ...). See RELEASING.md.
+# Started by hand ("Run workflow") it is a dry run: everything but the last job, so the MSI is built, installed and
+# removed on the runner and kept as an artifact, and nothing is published.
 #   1. tests      cargo test on Windows; the tag must be the version of Cargo.toml and have a CHANGELOG.md section
 #   2. docs       the offline copy of the docs (site/, npm run build:offline), checked
 #   3. installer  the release program with the offline docs inside (web/docs/), the MSI with WiX 5:
@@ -12,6 +14,7 @@ name: release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
 
 permissions: {}
 
@@ -31,6 +34,7 @@ jobs:
         with:
           persist-credentials: false
       - name: The tag is the version of Cargo.toml
+        if: github.event_name == 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -135,7 +139,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
           $msiVersion = ($version -split '-')[0]
           $exe = Join-Path $PWD 'target\release\openxclient.exe'
           if (-not (Test-Path $exe)) { throw "$exe missing: is the package named openxclient in Cargo.toml?" }
@@ -148,6 +152,8 @@ jobs:
       # answer, the firewall rule is there with the two profiles and gone after the removal. Then a second MSI
       # of the same version (built anew, so another product code) with another port: it replaces the first
       # instead of standing beside it, and the port of its command line wins over the remembered one.
+      # The first installation finds a data folder as any user could have planted it, the last one a link in its
+      # place: both are set aside, and what their links lead to keeps its owner and its rights.
       - name: Install, check, install the same version again, uninstall
         shell: pwsh
         run: |
@@ -187,14 +193,42 @@ jobs:
           }
           function Products { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'OpenXClient' }) }
 
+          # What a link of the planted folder leads to: a folder with a file, and who owns them and may what.
+          $data = Join-Path $env:ProgramData 'OpenXClient'
+          $foreign = Join-Path $env:SystemDrive 'foreign'
+          New-Item -ItemType Directory $foreign, $data | Out-Null
+          Set-Content (Join-Path $foreign 'file.txt') 'foreign'
+          New-Item -ItemType Junction -Path (Join-Path $data 'tls') -Target $foreign | Out-Null
+          # Rights of its own and SYSTEM as the owner: so a reset or another owner would show.
+          icacls $foreign /inheritance:d /T /Q | Out-Null
+          icacls $foreign /setowner '*S-1-5-18' /T /Q | Out-Null
+          icacls $data /setowner '*S-1-5-32-545' /Q | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'The planted folder could not be given to the users' }
+          function Foreign { (Get-ChildItem $foreign | ForEach-Object Name) -join '|'; (Get-Acl $foreign).Sddl; (Get-Acl (Join-Path $foreign 'file.txt')).Sddl }
+          $before = Foreign | Out-String
+          function Aside { @(Get-ChildItem $env:ProgramData -Force | Where-Object { $_.Name -like 'OpenXClient.set-aside-*' }) }
+          # $count things were set aside, the targets are as they were, and the folder in use is the service's own.
+          function DataIsSafe($count) {
+            if ((Aside).Count -ne $count) { throw "There are $((Aside).Count) folders set aside, not $count" }
+            if ((Foreign | Out-String) -ne $before) { throw "What a link led to was changed. Before: $before After: $(Foreign | Out-String)" }
+            if ((Get-Item $data -Force).LinkType) { throw "$data is a link" }
+            $acl = Get-Acl $data
+            $who = @($acl.Access | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique) -join ', '
+            if (-not $acl.AreAccessRulesProtected -or $who -ne 'BUILTIN\Administrators, NT AUTHORITY\SYSTEM, NT SERVICE\OpenXClient') { throw "The rights of ${data}: $who" }
+            if (-not (Test-Path (Join-Path $data 'openxclient.db'))) { throw "The service does not use $data" }
+          }
+
           Install $msi @() 'install.log'
           Answers 5290
+          DataIsSafe 1
+          if (-not (Test-Path (Join-Path (Aside)[0].FullName 'tls\file.txt'))) { throw 'The folder that was set aside is not the planted one' }
+          Set-Content (Join-Path $data 'kept.txt') 'kept'
           ShortcutsOpen 5290 'OpenXClient'
           $rule = Rule
           if ($LASTEXITCODE -ne 0 -or $rule -notmatch 'LocalPort:\s+5290' -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
 
           # The same version once more, as another product, with another port, the Public profile and another folder.
-          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
           $again = Join-Path $PWD 'again.msi'
           wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $again
           if ($LASTEXITCODE -ne 0) { throw 'The second installer did not build.' }
@@ -213,6 +247,9 @@ jobs:
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the upgrades" }
           Answers 5391
           ShortcutsOpen 5391 'OpenXClient elsewhere'
+          # The upgrades kept the data folder and what is in it.
+          DataIsSafe 1
+          if (-not (Test-Path (Join-Path $data 'kept.txt'))) { throw 'An upgrade did not keep the data folder' }
           $rule = Rule
           if ($rule -notmatch 'LocalPort:\s+5391' -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the second installation: $rule" }
           # The product that is installed, run once more, is a repair: it keeps the port and the rule whatever is given.
@@ -233,8 +270,18 @@ jobs:
           if ((Products).Count -ne 0) { throw 'The product is still listed after the uninstall' }
           foreach ($file in Shortcuts) { if (Test-Path $file) { throw "$file is still there after the uninstall" } }
           if (Test-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient')) { throw 'The Start menu folder is still there after the uninstall' }
+          if (-not (Test-Path (Join-Path $data 'kept.txt'))) { throw 'The uninstall did not keep the data folder' }
+
+          # Installed again where the data folder is a link itself.
+          Rename-Item $data 'OpenXClient.before'
+          New-Item -ItemType Junction -Path $data -Target $foreign | Out-Null
+          Install $msi @() 'link.log'
+          Answers 5290
+          DataIsSafe 2
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The second msiexec /x ended with $($p.ExitCode)" }
           Remove-Item $again, $third, ([IO.Path]::ChangeExtension($again, 'wixpdb')), ([IO.Path]::ChangeExtension($third, 'wixpdb')) -ErrorAction SilentlyContinue
-          # The runner ends this step with the code of the last program: netsh, which found no rule (1), as it should.
+          # The runner ends this step with the code of the last program, which need not be 0 (netsh finds no rule: 1).
           exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -245,6 +292,7 @@ jobs:
 
   release:
     name: GitHub release
+    if: github.event_name == 'push'
     needs: [tests, docs, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 15

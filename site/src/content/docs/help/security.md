@@ -70,7 +70,8 @@ refused.
   Local System, no password, nobody can sign in with it.
 - The data folder `C:\ProgramData\OpenXClient` is open to SYSTEM, the Administrators and that account only. The
   key of the certificate has these rights of its own. At its start the service writes a warning to its log when
-  anybody else may read the folder.
+  anybody else may read the folder. The installer does not use a folder of that name that somebody else could have
+  made or changed: it [sets it aside](../../start/installation/#a-data-folder-that-is-there-already).
 - The firewall rule is for the network profiles Domain and Private; Public only if you ask for it
   ([FIREWALLPUBLIC](../../start/installation/#options-on-the-command-line)).
 - Data of a build under the earlier name is [taken over](../../start/installation/#coming-from-a-build-under-the-earlier-name)

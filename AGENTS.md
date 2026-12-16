@@ -294,6 +294,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\servers.rs` | Recording server settings and parts, storages, failover servers and groups, mobile server. |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
+| `datafolder.rs` | The data folder as the installer leaves it (`--prepare-data`): `prepare` (trusted, or set aside and made anew), `make`, `set_aside` (section 2.4). |
 | `migrate.rs` | Data of the earlier name: `take_over`, its checks (`Checks`), outcomes (`Taken`), `settled`, `first_setup_is_open` (section 2.4). |
 | `milestone.rs` | The Milestone client: token, Config REST calls, retry, pacing, the breaker, error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
 | `events.rs` | Milestone's events socket (6.18), the one way to it for `wall.rs` and `changes.rs`: `connect` (token, a slot, the breaker, when it is due anew; TLS as the connection says, token in the header only, 10 s, 4 MiB), `BackOff`, `start_session`, `subscribe`, `unsubscribe`, `next` (pings after 30 s of quiet); `events_of`, `address_of`. |
@@ -317,7 +318,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `mslog_names.rs` | Translation of localised Milestone log field names back to English. |
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered`, panics, tail for the Log page (section 2.7). |
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |
-| `win.rs` | Windows calls: DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, `service_runs`, drive type. |
+| `win.rs` | Windows calls: DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type. |
 | `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`), the page socket (`upgrade`, `serve`). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
@@ -401,11 +402,25 @@ anybody else may read the folder (`win::readable_by_others`).
 **Installer** (WiX 5.0.2; built and its tables read, **not installed yet**: the list for that is in
 `RELEASING.md`):
 
-- Rights: the data folder and everything in it is given to the Administrators as owner (`DataOwner`: every user may
-  make a folder under `%ProgramData%`, and an owner can always give themselves rights back), then restricted to SYSTEM, the Administrators and `NT SERVICE\OpenXClient`,
-  recursively, inheritance reset; `tls\key.pem*` gets its own protected list again right after
-  (`DataAclKeys` in `installer\Package.wxs`), as the service sets it itself. The id of the data folder
-  (`DataFolder`) cannot be given on the command line.
+- Data folder: every user may make a folder under `%ProgramData%`, with links in it, or a link in its
+  place, and what runs as SYSTEM would follow it. So the MSI has no `CreateFolder`, no `icacls` and no
+  directory for it: the custom action `PrepareData` (deferred, not impersonated, checked; after
+  `InstallFiles`, before the service is made and started; at installation, upgrade and repair) runs
+  `openxclient.exe --prepare-data` (`datafolder.rs`). **Never add an action that goes through the path of the
+  data folder.** It takes no folder: always the default one, asked of Windows, not of the environment
+  (`win::program_data`).
+  - **Trusted**, all asked of one handle that opens a link itself: no link, a folder, owned by SYSTEM, the
+    Administrators or `NT SERVICE\OpenXClient` (by SID, known while the service is not installed), and nobody
+    else may write to it. Then it stays, with everything in it, and gets the rights of the installer: SYSTEM
+    and the Administrators everything, the service modify, nothing inherited. Windows hands them on to what
+    is in it and inherits, not through links [M, Windows 10 1809]; a key with a list of its own keeps it.
+  - **Anything else** (a link, a file, a folder of somebody else or with the default rights of
+    `%ProgramData%`) is renamed to `OpenXClient.set-aside-<yyyyMMdd-HHmmss>`, the link itself and not its
+    target, nothing in it changed, and a folder is made that has its rights from the first moment. Ten tries
+    (somebody may put one back), then the installation ends with the sentence of `Error` 1722 in
+    `Package.wxs`. While something is set aside every start of the service writes one WARN line.
+  - What lies inside a trusted folder is not judged: an administrator's PFX in `tls\` must not cost the data.
+  - The installed service makes a default data folder that was deleted with the same rights (`datafolder::make`).
 - Firewall rule for the Domain and Private profiles; `FIREWALLPUBLIC=1` adds Public. The firewall
   actions run from the Windows folder, so the rule goes at a removal.
 - `PORT`, `FIREWALLPUBLIC`, `DESKTOPSHORTCUT` and `INSTALLFOLDER` are remembered for upgrades; given on the command line
@@ -2676,8 +2691,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   tasks on groups other than camera groups (6.5), rule actions other than a log entry and a bookmark and plug-in
   stop actions (6.17: looked ahead, never written).
 - Installer and Windows service (all as read from the built MSI, none installed): the log and server
-  report under the installed service, `FIREWALLPUBLIC` and the key rights after an upgrade
-  (`DataAclKeys`), command-line values over remembered ones, launch conditions, the same-version upgrade,
+  report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
+  (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
   the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
   the installed service's own account.
 - Exercised in a browser against a real system (2026-12): stream add and remove from the page, drag of
@@ -2718,13 +2733,16 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - The data of the earlier name is not taken from a folder that still has the default rights under
   `%ProgramData%`; when a take-over works only at a later start, the certificate the first start made
   stays (2.4).
+- A data folder in which an administrator gave somebody else the right to write, or that was made a link to another
+  drive, is set aside at the next installation, upgrade or repair; nothing in it is lost, but the service starts
+  without it (2.4).
 - Behind a reverse proxy on the computer of the service that adds no forwarding header, every visitor
   counts as the console for the sign-in limits (5.1).
 - A stored connection cannot be read by another Windows account (a change of the service's account, a
   copied database): the first setup is asked again. An older build cannot read a newer database's
   connection.
 - The installer has not been installed by its authors yet (no elevated session at hand); see
-  `RELEASING.md`, "Install test".
+  `RELEASING.md`, "Install test", and the dry run of `release.yml`.
 - "Edit" on a single device cannot be granted (6.5). Clear tasks were measured on camera groups only.
 - Video Push of the mobile server: the switch and the number of channels only (6.10).
 - Work schedules do not treat daylight-saving changes specially.
@@ -2758,6 +2776,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 | No `Strict-Transport-Security` header | A browser holds it for the whole host name on every port; the host is usually the management server, whose pages over plain HTTP it would break. |
 | Firewall rule for the Domain and Private profiles only; `FIREWALLPUBLIC=1` adds Public | A laptop on a public network does not offer the page; a stand-alone server whose network Windows holds for public is reached again by a choice. |
 | Installer: a value on the command line wins over the remembered one; the same version built anew upgrades | What is typed is what is meant; two products of one name must not stand side by side. |
+| Installer: a data folder that cannot be trusted is renamed aside and a new one made, without a question; nothing is deleted | Owner's decision (2026-12-16): anybody can make a folder under `%ProgramData%`; the installation goes on, and what was there can be looked at. |
 | Installer is not signed | No certificate for the first release; documented for users. |
 | The service stops within 25 s | Windows Installer gives a service 30 s; an upgrade must not fail because a request was half way. |
 | Nobody holds more than 4 of the 6 request slots; lists are capped; costly reads are limited per user | One busy page must not starve the others. |
@@ -2858,7 +2877,8 @@ signing, review of the "not planned" rows of the feature table.
 - The process is in **`RELEASING.md`**, with the order of a build that carries the documentation, the
   install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.1.0` (`Cargo.toml`, with
   `license = "MIT"` and the repository address).
-- `release.yml`: tests, documentation, installer, release. The MSI is unsigned; say so in release notes.
+- `release.yml`: tests, documentation, installer, release; started by hand it is a dry run that builds, installs
+  and removes the MSI on the runner and publishes nothing. The MSI is unsigned; say so in release notes.
 - `CHANGELOG.md` gets an entry with every user-visible change.
 - `site\` builds the public website (`pages.yml`: on every push to `main` that changes `site/` or
   `CHANGELOG.md`, after every release, and by hand) and the offline copy in `web\docs\` that the product carries (section 3). Help texts live there, not
