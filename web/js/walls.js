@@ -6,7 +6,8 @@ import { get, post, put, del } from './api.js';
 import { S, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, working } from './ui.js';
-import { hooks, loadKind, itemsOf, isOpen } from './rules.js';
+import { hooks, loadKind, itemsOf, isOpen, whenRulesChange, offMark } from './rules.js';
+import { chips, cardLine, cardBlock, cardFlow, noLine, stripStep, arrowOf } from './rulewiz.js';
 import { control, wizard, choiceWords, nameOf, names as linkNames, learn, ALL_GROUPS } from './fields.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 
@@ -38,41 +39,38 @@ const xviewOf = (id) => (xviews instanceof Map ? xviews.get(String(id)) : null);
 // ---------- words
 
 const eventName = (x) => { const n = nameOfId(x.when.event); return n ? topicOf(choiceWords({ displayName: n })).name : 'Unknown event'; };
-const sourceName = (l) => (l.id ? nameOf(l) : `All ${l.type}`);
-const whoNames = (x) => [...x.who.users.map((u) => nameOfId(u) || u), ...x.who.groups.map((g) => nameOfId(g) || 'A user group that is gone')];
+const userName = (u) => nameOfId(u) || 'A user that is gone';
+const groupName = (g) => nameOfId(g) || 'A user group that is gone';
+const cameraName = (c) => nameOfId(c) || 'A camera that is gone';
+/** The name of a view of XProtect; one the list of this user does not have (deleted, or private to somebody else) has none. */
+const xviewName = (id) => xviewOf(id)?.name || (xviews instanceof Map ? 'Unknown view' : '…');
+const showIcon = (x) => SHOWS.find(([v]) => v === x.show.kind)?.[2] || 'wall';
 function showLines(x) {
   const s = x.show;
   if (s.kind === 'view') return [showWord(s.kind), nameOfId(s.id) || 'A view that is gone'];
-  if (s.kind === 'xview') { const v = xviewOf(s.id); return [showWord(s.kind), v ? v.name : '…']; }
-  if (s.kind === 'cameras') return [`${s.cameras.map((c) => nameOfId(c) || 'A camera that is gone').join(', ')}`, s.cell ? `Into cell ${s.cell} of the grid that shows` : ''];
+  if (s.kind === 'xview') return [showWord(s.kind), xviewName(s.id)];
+  if (s.kind === 'cameras') return [s.cameras.map(cameraName).join(', '), s.cell ? `Into cell ${s.cell} of the grid that shows` : ''];
   return [showWord(s.kind), ''];
 }
 const forWords = (x) => (x.for ? `For ${x.for} s` : 'Until something else shows');
 
-const chips = (list, iconName) => (list.length ? h('span', { class: 'rx-chips' }, list.slice(0, 6).map((n) => h('span', { class: 'rx-chip', title: n }, icon(iconName), h('span', {}, n))),
-  list.length > 8 ? h('span', { class: 'rx-chip more', title: list.slice(6).join('\n') }, `and ${list.length - 6} more`) : list.slice(6).map((n) => h('span', { class: 'rx-chip', title: n }, icon(iconName), h('span', {}, n)))) : null);
+const chipsOf = (names) => chips(names.map((text) => ({ icon: 'cctv', text, tip: text })));
 
 // ---------- the list: a strip per entry
 
-function stepOf(iconName, main, sub = '', cls = '') {
-  return h('span', { class: `rx-step ${cls}`, title: [main, sub].filter(Boolean).join('\n') }, icon(iconName),
-    h('span', { class: 'grow' }, h('span', { class: 'm' }, main), sub ? h('span', { class: 's' }, sub) : null));
-}
-const arrow = (cls = '') => icon('arrow', `i rx-arrow ${cls}`);
-
 function strip(x) {
   const off = x.enabled === false;
-  const sources = x.when.sources.map(sourceName).join(', ');
+  const sources = x.when.sources.map(nameOf).join(', ');
   const [show, sub] = showLines(x);
-  const who = whoNames(x);
+  const who = [...x.who.users.map(userName), ...x.who.groups.map(groupName)];
   return h('button', { class: `rx-flow${off ? ' is-off' : ''}`, type: 'button', onclick: () => go(`rx:${KIND}/${x.id}`) },
-    h('span', { class: 'rx-name' }, h('span', { class: 'title', title: x.name }, x.name), off ? h('span', { class: 'rx-off' }, icon('minuscircle'), 'Off') : null),
-    stepOf('bolt', eventName(x), sources),
-    arrow(),
-    stepOf(x.who.groups.length && !x.who.users.length ? 'group' : 'user', who.join(', ') || 'Nobody', '', 'quiet'),
-    arrow('a2'),
-    stepOf(SHOWS.find(([v]) => v === x.show.kind)?.[2] || 'wall', show, sub),
-    stepOf(x.for ? 'hourglass' : 'infinity', forWords(x), '', 'quiet'));
+    h('span', { class: 'rx-name' }, h('span', { class: 'title', title: x.name }, x.name), off ? offMark() : null),
+    stripStep('bolt', eventName(x), sources),
+    arrowOf(),
+    stripStep(x.who.groups.length && !x.who.users.length ? 'group' : 'user', who.join(', ') || 'Nobody', '', 'quiet'),
+    arrowOf('a2'),
+    stripStep(showIcon(x), show, sub),
+    stripStep(x.for ? 'hourglass' : 'infinity', forWords(x), '', 'quiet'));
 }
 
 hooks.list[KIND] = ({ repaint, search, term }) => {
@@ -85,7 +83,7 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
     show(items) {
       if (of !== items) {
         of = items;
-        if (!(xviews instanceof Map) && items.some((x) => x.show.kind === 'xview')) readXViews().then(() => { if (bar.isConnected) loadKind(KIND); });
+        if (!(xviews instanceof Map) && items.some((x) => x.show.kind === 'xview')) readXViews().then((all) => { if (all.size && bar.isConnected) repaint(); });
         const off = items.some((x) => x.enabled === false);
         if (!off) only = 'all';
         fill(box, off ? choiceChips([['all', 'All'], ['off', 'Off', 'minuscircle']], only, (to) => { only = to; repaint(); }, 'XVideo-Wall') : null);
@@ -102,24 +100,14 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
 // ---------- the page: a card of the four blocks
 
 function card(x, open) {
-  const block = (head, step, lines) => {
-    const el = h('div', { class: 'rc-block open', role: 'button', tabindex: '0' }, h('span', { class: 'rc-head' }, head), h('div', { class: 'rc-body' }, lines));
-    el.addEventListener('click', () => open(step));
-    el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(step); } });
-    return el;
-  };
-  const line = (iconName, main, sub = '', more = null) => h('div', { class: 'rc-line' }, icon(iconName), h('div', { class: 'rc-words' }, h('span', { class: 'm' }, main), sub ? h('span', { class: 's' }, sub) : null, more));
+  const block = (head, step, lines) => cardBlock(head, lines, () => open(step));
   const [show, sub] = showLines(x);
-  const who = [...x.who.users.map((u) => ['user', nameOfId(u) || u]), ...x.who.groups.map((g) => ['group', nameOfId(g) || 'A user group that is gone'])];
-  return h('div', { class: 'rule-card' },
-    h('div', { class: 'rc-flow' },
-      block('When', 1, line('bolt', eventName(x), '', chips(x.when.sources.map(sourceName), 'cctv'))),
-      icon('arrow', 'i rc-arrow'),
-      block('Who', 2, who.length ? who.map(([i, n]) => line(i, n)) : h('div', { class: 'rc-none' }, 'Nobody')),
-      icon('arrow', 'i rc-arrow'),
-      block('Shows', 3, x.show.kind === 'cameras' ? line('cctv', 'Cameras', sub, chips(x.show.cameras.map((c) => nameOfId(c) || 'A camera that is gone'), 'cctv')) : line(SHOWS.find(([v]) => v === x.show.kind)?.[2] || 'wall', show, sub)),
-      icon('arrow', 'i rc-arrow'),
-      block('For', 4, line(x.for ? 'hourglass' : 'infinity', forWords(x), x.enabled === false ? 'Switched off' : ''))));
+  const who = [...x.who.users.map((u) => ['user', userName(u)]), ...x.who.groups.map((g) => ['group', groupName(g)])];
+  return h('div', { class: 'rule-card' }, cardFlow([
+    block('When', 1, cardLine('bolt', eventName(x), '', chipsOf(x.when.sources.map(nameOf)))),
+    block('Who', 2, who.length ? who.map(([i, n]) => cardLine(i, n)) : noLine('Nobody')),
+    block('Shows', 3, x.show.kind === 'cameras' ? cardLine('cctv', 'Cameras', sub, chipsOf(x.show.cameras.map(cameraName))) : cardLine(showIcon(x), show, sub)),
+    block('For', 4, cardLine(x.for ? 'hourglass' : 'infinity', forWords(x), x.enabled === false ? 'Switched off' : ''))]));
 }
 
 async function showNow(x) {
@@ -151,18 +139,24 @@ function entryPage(main, { chrome }, id) {
     ] : [] });
     if (!x) { fill(box, itemsOf(KIND) ? h('ak-empty', { heading: 'This XVideo-Wall entry is gone' }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); return; }
     fill(box, card(x, (step) => edit(x, step)));
+    if (x.show.kind === 'xview' && !(xviews instanceof Map)) readXViews().then((all) => { if (all.size) paint(); });
   };
   fill(main, box);
   paint();
-  let busy = false;
-  const timer = setInterval(() => { if (!busy && !find() && itemsOf(KIND)) paint(); }, 1000);
-  (async () => { busy = true; await loadKind(KIND); if (find()?.show.kind === 'xview') await readXViews(); busy = false; paint(); })();
-  return { update: () => { paint(); return true; }, stop: () => clearInterval(timer) };
+  const off = whenRulesChange(() => (main.isConnected ? paint() : off())); // also after the wizard saved
+  loadKind(KIND);
+  return { update: () => true, stop: off };
 }
 
 // ---------- the wizard: Entry, When, Who, Shows, For
 
+let wizardOn = false; // a second press while the wizard is being opened (or open) opens no second one
 async function edit(was, start = 0) {
+  if (wizardOn) return;
+  wizardOn = true;
+  try { await openWizard(was, start); } finally { wizardOn = false; }
+}
+async function openWizard(was, start) {
   const v = was ? copyOf(was) : blank();
   const st = { groups: null, eventCache: new Map(), sourcesDef: null };
   // The groups of events and the sources an event may have, as a rule's look-ahead names them (it makes nothing).
@@ -180,6 +174,14 @@ async function edit(was, start = 0) {
   if (v.when.event) await sourcesOf().catch(() => null);
   const row = (labelText, ctl) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, labelText), h('span', { class: 'grow cam-ctl' }, ctl));
   const chooser = (said, label, run) => h('span', { class: 'link-ctl' }, h('span', { class: 'grow link-said' }, said), h('button', { class: 'pill tiny', type: 'button', 'aria-label': label, onclick: run }, 'Choose…'));
+
+  // A number that may be left empty: one that cannot be taken is not saved as "none", its step is not left with it.
+  let wrong = '';
+  const number = (words, MinValue, MaxValue, now, set) => {
+    wrong = '';
+    return row(words, control(words, { valueType: 'int', canSet: true, MinValue, MaxValue }, now ?? '', (x, ok) => { const none = x === ''; wrong = ok || none ? '' : words; if (!wrong) set(none ? null : Number(x)); }, { label: words }));
+  };
+  const numbersOk = () => { if (wrong) throw new Error(`${wrong} cannot be taken as it is.`); };
 
   let redraw = () => {};
   const steps = [
@@ -209,11 +211,11 @@ async function edit(was, start = 0) {
       for (const u of users) linkNames.set(u.sid.toUpperCase(), u.displayName);
       for (const g of userGroups) linkNames.set(String(g.id), g.name);
       const draw = () => fill(box,
-        row('Users', chooser(v.who.users.map((u) => nameOfId(u) || u).join(', ') || 'None', 'Choose the users', async () => {
+        row('Users', chooser(v.who.users.map(userName).join(', ') || 'None', 'Choose the users', async () => {
           const r = await pickDialog({ title: 'Users', many: true, picked: new Set(v.who.users), items: [...users].sort((a, b) => NATURAL.compare(a.displayName, b.displayName)).map((u) => ({ id: u.sid.toUpperCase(), name: u.displayName, sub: u.account && u.account !== u.displayName ? u.account : u.kind, icon: u.kind === 'Windows' ? 'windows' : 'user' })), placeholder: 'Search users…', label: 'Users', sort: false });
           if (r) { v.who.users = r.map((x) => x.id); draw(); }
         })),
-        row('User groups', chooser(v.who.groups.map((g) => nameOfId(g) || 'A user group that is gone').join(', ') || 'None', 'Choose the user groups', async () => {
+        row('User groups', chooser(v.who.groups.map(groupName).join(', ') || 'None', 'Choose the user groups', async () => {
           const r = await pickDialog({ title: 'User groups', many: true, picked: new Set(v.who.groups.map(String)), items: userGroups.map((g) => ({ id: String(g.id), name: g.name, icon: 'group' })), placeholder: 'Search user groups…', label: 'User groups' });
           if (r) { v.who.groups = r.map((x) => x.id); draw(); }
         })));
@@ -224,11 +226,11 @@ async function edit(was, start = 0) {
       const box = h('div', { class: 'group' });
       const draw = () => {
         const s = v.show;
-        const kinds = row('What', choiceChips(SHOWS, s.kind, (k) => { v.show = { kind: k, id: '', cameras: [], cell: null }; draw(); }, 'What it shows'));
+        const kinds = row('What', choiceChips(SHOWS, s.kind, (k) => { if (k === v.show.kind) return; v.show = { kind: k, id: '', cameras: [], cell: null }; draw(); }, 'What it shows'));
         let more = null;
         if (s.kind === 'cameras') {
           more = [row('Cameras', control('cameras', { valueType: 'pathList', type: ['cameras'], canSet: true }, s.cameras.map((id) => ({ type: 'cameras', id })), (x) => { s.cameras = (Array.isArray(x) ? x : x ? [x] : []).filter((l) => l.id && !Object.values(ALL_GROUPS).some(([g]) => g === l.id)).map((l) => String(l.id).toLowerCase()); })),
-            row('Into cell', control('cell', { valueType: 'int', canSet: true, MinValue: 1, MaxValue: 64 }, s.cell ?? '', (x, ok) => { s.cell = ok && x !== '' && x !== null ? Number(x) : null; }))];
+            number('Into cell', 1, 64, s.cell, (n) => { s.cell = n; })];
         } else if (s.kind === 'view') {
           more = row('View', chooser(nameOfId(s.id) || 'None', 'Choose the view', async () => {
             const r = await get('viewing/views');
@@ -237,13 +239,13 @@ async function edit(was, start = 0) {
             if (p?.[0]) { s.id = p[0].id; draw(); }
           }));
         } else if (s.kind === 'xview') {
-          more = row('View', chooser(xviewOf(s.id)?.name || (s.id ? '…' : 'None'), 'Choose the view', async () => {
+          more = row('View', chooser(s.id ? xviewName(s.id) : 'None', 'Choose the view', async () => {
             xviews = null;
             const all = await readXViews();
             const p = await pickDialog({ title: 'XProtect view', many: false, picked: new Set(s.id ? [s.id] : []), items: [...all].map(([id, x]) => ({ id, name: x.name, sub: x.sub, icon: 'dashboard' })), placeholder: 'Search views…', label: 'Views', need: 'Choose a view.' });
             if (p?.[0]) { s.id = p[0].id; draw(); }
           }));
-          if (s.id && !xviewOf(s.id)) readXViews().then(() => { if (box.isConnected) draw(); });
+          if (s.id && !(xviews instanceof Map)) readXViews().then(() => { if (box.isConnected && v.show === s) draw(); });
         }
         fill(box, kinds, more);
       };
@@ -253,9 +255,9 @@ async function edit(was, start = 0) {
       const s = v.show;
       if ((s.kind === 'view' || s.kind === 'xview') && !s.id) throw new Error('Choose the view.');
       if (s.kind === 'cameras' && !s.cameras.length) throw new Error('Choose at least one camera.');
+      if (s.kind === 'cameras') numbersOk();
     } },
-    { title: 'For', build: () => h('div', { class: 'group' },
-      row('Seconds', control('for', { valueType: 'int', canSet: true, MinValue: 5, MaxValue: 86400 }, v.for ?? '', (x, ok) => { v.for = ok && x !== '' && x !== null ? Number(x) : null; }))) },
+    { title: 'For', build: () => h('div', { class: 'group' }, number('Seconds', 5, 86400, v.for, (n) => { v.for = n; })), leave: async () => numbersOk() },
   ];
   const made = await wizard({ title: was ? `XVideo-Wall entry “${was.name}”` : 'New XVideo-Wall entry', steps, start,
     finish: { label: was ? 'Save' : 'Create', async run() {

@@ -2,7 +2,7 @@
 // the plain kinds (user-defined events, time profiles, notification profiles, analytics events, generic events). Rules and
 // alarm definitions have pages of their own (rulewiz.js, alarmdefs.js). Everything is read and written with the user's own
 // login: Milestone decides who may see and change what.
-import { h, fill, toast, matches, findToggle, NATURAL, when, plural } from './util.js';
+import { h, fill, icon, toast, matches, findToggle, NATURAL, when, plural } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
@@ -116,6 +116,8 @@ export function rxActions(n) {
 /** Rules and alarm definitions hang their own new, copy and delete in here (rulewiz.js, alarmdefs.js). */
 export const hooks = { create: {}, copy: {}, remove: {}, page: {}, list: {}, more: {} };
 
+/** The mark of something that is switched off. */
+export const offMark = () => h('span', { class: 'rx-off' }, icon('minuscircle'), 'Off');
 export const builtIn = (x) => typeof x.subtype === 'string' && x.subtype !== 'UserDefined';
 
 // ---------- actions
@@ -228,6 +230,54 @@ function listPage(main, { chrome }, k) {
   return { update: () => true, stop: () => { off(); own?.stop?.(); } };
 }
 
+/**
+ * What is typed on a page and not saved yet, with its save bar: `{ changes, bar, dirty, mark, set, save }`. `item()` is what Milestone
+ * has, `write(changes)` saves and reads it again, `undo()` draws the page after Discard, `word(key)` names a field that cannot be
+ * taken. What is typed while a save runs stays a change, and a second save waits for the one that runs.
+ */
+export function pageEdits({ item, write, undo, word = label }) {
+  const changes = {};
+  const bad = new Set();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const said = h('span', { class: 'grow' });
+  const saveButton = h('button', { class: 'pill primary', type: 'button', onclick: () => save() }, 'Save');
+  const drop = h('button', { class: 'pill', type: 'button', onclick: () => { for (const key of Object.keys(changes)) delete changes[key]; bad.clear(); mark(); undo(); } }, 'Discard');
+  const bar = h('div', { class: 'cam-save', hidden: true }, said, drop, saveButton);
+  const dirty = () => Object.keys(changes).length > 0;
+  const mark = () => { bar.hidden = !dirty(); said.textContent = dirty() ? plural(Object.keys(changes).length, 'change') : ''; };
+  let flight = {}; // what a running save has sent: the value from before it is a change again
+  const set = (key, v, ok = true) => {
+    if (ok && !(key in flight) && same(v, item()[key])) delete changes[key]; else changes[key] = v;
+    if (ok) bad.delete(key); else bad.add(key);
+    mark();
+  };
+  let saving = null;
+  async function saveNow() {
+    const sent = flight = { ...changes };
+    saveButton.disabled = drop.disabled = true;
+    try {
+      await write(sent, () => { for (const [key, v] of Object.entries(sent)) if (same(changes[key], v)) delete changes[key]; mark(); });
+      return !dirty();
+    } catch (e) {
+      toast(e.message, { kind: 'bad' });
+      return false;
+    } finally {
+      flight = {};
+      for (const key of Object.keys(changes)) if (!bad.has(key) && same(changes[key], item()[key])) delete changes[key];
+      mark();
+      saveButton.disabled = drop.disabled = false;
+    }
+  }
+  const save = async () => {
+    if (saving) return saving;
+    if (!dirty()) return true;
+    if (bad.size) { toast(`${word([...bad][0])} cannot be taken as it is.`, { kind: 'bad' }); return false; }
+    saving = saveNow().finally(() => { saving = null; });
+    return saving;
+  };
+  return { changes, bar, dirty, mark, set, save };
+}
+
 // Keys a page of a plain thing does not show: ids, Milestone's own bookkeeping, what is said elsewhere.
 const SKIP = new Set(['id', 'displayName', 'relations', 'createdDate', 'shadowId', 'subtype', 'usedBy', 'lastModified', ONE, SERIES]);
 
@@ -238,14 +288,13 @@ function thingPage(main, { chrome }, k, id) {
   let item = null;
   let defs = {};
   let used = null;
-  let changes = {};
-  const bad = new Set();
   const body = h('div', {});
-  const said = h('span', { class: 'grow' });
-  const saveButton = h('button', { class: 'pill primary', type: 'button', onclick: () => save() }, 'Save');
-  const bar = h('div', { class: 'cam-save', hidden: true }, said, h('button', { class: 'pill', type: 'button', onclick: () => { changes = {}; bad.clear(); paint(); } }, 'Discard'), saveButton);
-  const dirty = () => Object.keys(changes).length > 0;
-  const mark = () => { bar.hidden = !dirty(); said.textContent = dirty() ? plural(Object.keys(changes).length, 'change') : ''; };
+  const edits = pageEdits({ item: () => item, undo: () => paint(), async write(changes, saved) {
+    await put(`${k.api}/${id}`, { changes });
+    saved();
+    await load();
+    loadKind(k.key);
+  } });
 
   async function load() {
     try {
@@ -269,39 +318,20 @@ function thingPage(main, { chrome }, k, id) {
       editable ? h('button', { class: 'pill', type: 'button', onclick: () => remove(k.key, item, used || []) }, 'Delete') : null,
     ] });
     const keys = Object.keys(item).filter((key) => !SKIP.has(key) && defs[key] && !defs[key].hidden);
-    const values = { ...item, ...changes };
+    const values = { ...item, ...edits.changes };
     const set = editable ? defs : Object.fromEntries(keys.map((key) => [key, { ...defs[key], canSet: false }]));
-    const lines = rows(keys, values, set, (key, v, ok) => {
-      if (JSON.stringify(v) === JSON.stringify(item[key])) delete changes[key]; else changes[key] = v;
-      if (ok) bad.delete(key); else bad.add(key);
-      mark();
-    });
+    const lines = rows(keys, values, set, edits.set);
     fill(body,
       h('div', { class: 'cap' }, 'General'), h('div', { class: 'group' }, lines,
         item.lastModified ? h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Last changed'), h('span', { class: 'grow cam-value' }, when(item.lastModified))) : null),
       calendar?.el,
       used && used.length ? [h('div', { class: 'cap' }, 'Named by'), h('div', { class: 'group' }, used.map((u) => h('button', { class: 'row', type: 'button', onclick: () => go(`rx:${u.kind === 'rule' ? 'rules' : 'alarmdefs'}/${u.id}`) },
         h('span', { class: 'grow' }, h('span', { class: 'title' }, u.name), h('span', { class: 'sub' }, u.kind === 'rule' ? 'Rule' : 'Alarm definition')))))] : null,
-      bar);
-    mark();
-  }
-  async function save() {
-    if (!dirty()) return true;
-    if (bad.size) { toast(`${label([...bad][0])} cannot be taken as it is.`, { kind: 'bad' }); return false; }
-    saveButton.disabled = true;
-    try {
-      await put(`${k.api}/${id}`, { changes });
-      changes = {};
-      await load();
-      loadKind(k.key);
-      return true;
-    } catch (e) {
-      toast(e.message, { kind: 'bad' });
-      return false;
-    } finally { saveButton.disabled = false; }
+      edits.bar);
+    edits.mark();
   }
   fill(main, body);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   load();
-  return { dirty, save, update: () => true };
+  return { dirty: edits.dirty, save: edits.save, update: () => true };
 }
