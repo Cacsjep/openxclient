@@ -176,8 +176,8 @@ jobs:
             $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient'
             @((Join-Path $menu 'OpenXClient.url'), (Join-Path $menu 'OpenXClient documentation.url'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'OpenXClient.url'))
           }
-          function ShortcutsOpen($port) {
-            $ico = Join-Path $env:ProgramFiles 'OpenXClient\openxclient.ico'
+          function ShortcutsOpen($port, $folder) {
+            $ico = Join-Path $env:ProgramFiles "$folder\openxclient.ico"
             if (-not (Test-Path $ico)) { throw "$ico is missing" }
             foreach ($file in Shortcuts) {
               if (-not (Test-Path $file)) { throw "$file is missing" }
@@ -189,21 +189,21 @@ jobs:
 
           Install $msi @() 'install.log'
           Answers 5290
-          ShortcutsOpen 5290
+          ShortcutsOpen 5290 'OpenXClient'
           $rule = Rule
           if ($LASTEXITCODE -ne 0 -or $rule -notmatch 'LocalPort:\s+5290' -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
 
-          # The same version once more, as another product, with another port and the Public profile.
+          # The same version once more, as another product, with another port, the Public profile and another folder.
           $version = "$env:GITHUB_REF_NAME".TrimStart('v')
           $again = Join-Path $PWD 'again.msi'
           wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $again
           if ($LASTEXITCODE -ne 0) { throw 'The second installer did not build.' }
-          Install $again @('PORT=5391', 'FIREWALLPUBLIC=1', 'DESKTOPSHORTCUT=0') 'again.log'
+          Install $again @('PORT=5391', 'FIREWALLPUBLIC=1', 'DESKTOPSHORTCUT=0', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient elsewhere`"") 'again.log'
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the same version was installed again" }
           Answers 5391
           $desktop = (Shortcuts)[2]
           if (Test-Path $desktop) { throw "$desktop is there after an installation with DESKTOPSHORTCUT=0" }
-          # Once more as a third product without the property: the choice is remembered, and it comes back when asked for.
+          # Once more as a third product without the properties: they are remembered, and the entry comes back when asked for.
           $third = Join-Path $PWD 'third.msi'
           wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $third
           if ($LASTEXITCODE -ne 0) { throw 'The third installer did not build.' }
@@ -212,9 +212,14 @@ jobs:
           Install $again @('DESKTOPSHORTCUT=1') 'again2.log'
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the upgrades" }
           Answers 5391
-          ShortcutsOpen 5391
+          ShortcutsOpen 5391 'OpenXClient elsewhere'
           $rule = Rule
           if ($rule -notmatch 'LocalPort:\s+5391' -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the second installation: $rule" }
+          # The product that is installed, run once more, is a repair: it keeps the port and the rule whatever is given.
+          Install $again @('REINSTALL=ALL', 'REINSTALLMODE=omus', 'PORT=5392', 'FIREWALLPUBLIC=0') 'repair.log'
+          Answers 5391
+          $rule = Rule
+          if ($rule -notmatch 'LocalPort:\s+5391' -or $rule -notmatch 'Public') { throw "A repair changed the firewall rule: $rule" }
           # A port that is none is refused before anything is changed.
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'PORT=http' -Wait -PassThru
           if ($p.ExitCode -eq 0) { throw 'An installation with PORT=http was taken' }
@@ -229,6 +234,8 @@ jobs:
           foreach ($file in Shortcuts) { if (Test-Path $file) { throw "$file is still there after the uninstall" } }
           if (Test-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient')) { throw 'The Start menu folder is still there after the uninstall' }
           Remove-Item $again, $third, ([IO.Path]::ChangeExtension($again, 'wixpdb')), ([IO.Path]::ChangeExtension($third, 'wixpdb')) -ErrorAction SilentlyContinue
+          # The runner ends this step with the code of the last program: netsh, which found no rule (1), as it should.
+          exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-win-x64
