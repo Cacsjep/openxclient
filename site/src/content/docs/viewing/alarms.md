@@ -58,8 +58,10 @@ definition can make the reason or the comment necessary; the dialog says so befo
 
 **Assign to…** lists the people whose role in Milestone may see the alarm, and **Nobody**. Administrators are in the list
 when the alarm definition has **Assignable to administrators** switched on. With several alarms chosen it lists who may
-see all of them. Members of a Windows group that is in a role are not listed: Milestone does not name them. The history shows
-every assignment to a person; Milestone writes none when an alarm is assigned to nobody.
+see all of them. Members of a Windows group that is in a role are not listed: Milestone does not name them. When an
+alarm is assigned to nobody, its history has an entry with the time and who did it, but Milestone does not write what was changed.
+
+After a role was made in Milestone it can take about half an hour until its users can change alarms and are in this list.
 
 The address names the alarm (`#viewing/alarm/<id>`): a link opens it for whoever may see it.
 

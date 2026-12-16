@@ -2385,12 +2385,14 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   against that list for each alarm; free text is refused; oneself always goes.
 - [M] **What a user who is no administrator needs to see an alarm**: View of the Alarms area, View of its definition **and** Read
   of the item it came from (a role with the first two saw none of the alarms of a user-defined event, with Read of User-defined
-  Events all of them, about a second later). Reading was possible without Manage (`GENERIC_WRITE` of the Alarms area); every
-  change was then 403 with an empty body.
-- [M] **The alarm service learns of a new role late**: more than an hour after a throwaway role with every right of the Alarms area was
-  made, its user read the alarms, but `authorizedRoles` did not name the role, also for an alarm raised after it, and every change
-  stayed 403. [U] that the two belong together, when the service learns of it (as with a new user-defined event, 6.17), and that
-  Manage is what a change needs.
+  Events all of them, about a second later).
+- [M] **The alarm service learns of a new role late**: the user of a throwaway role with every right of the Alarms area read the
+  alarms at once, but every change was 403 with an empty body (last seen 16 minutes after the role was made) and
+  `authorizedRoles` did not name the role, also for an alarm raised after it. 25 minutes after it was made the role was named,
+  and the same changes (comment, assign to somebody else and to nobody, priority) went through, with nothing else changed.
+  [U] what sets that time (compare a new user-defined event, 6.17).
+- [U] Which right a change needs. [D] Manage (`GENERIC_WRITE` of the Alarms area); but with it taken away again changes
+  were still taken 64 s later, by the same lateness or because another right of the area is enough.
 - [M] A user whose roles lack the Alarms area's Read gets **403 with an empty body** on the list, one
   alarm and its history (measured with a throwaway role and user, made and removed through the
   product). The page says "Milestone does not allow you to see alarms." (one alarm: "… this alarm.").
@@ -2827,7 +2829,6 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
-- Changes of alarms by a user who is no administrator (Milestone refused them to a new role, 6.16).
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
@@ -2889,8 +2890,8 @@ hardware to another recording server and of hot standby.
 - Archives of a storage: weekly and monthly schedules are kept but not made here; the path is fixed; never tried with
   recordings in them (6.10).
 - Alarms: at most the newest 1000 of a state are listed and counted; members of a Windows group are not
-  offered as the person an alarm is assigned to; no deletion, a sound only while the tab is in sight, no map; which right a change needs is not
-  settled (6.16).
+  offered as the person an alarm is assigned to; no deletion, a sound only while the tab is in sight, no map; the users of a new role
+  cannot change alarms for up to about half an hour; which right a change needs is not settled (6.16).
 - Rules and events: the events of a plug-in that Milestone's REST does not list (on the test system
   "Certificate Watchdog") are "Unknown event"; an action with
   devices added to a rule that does not have it makes the rule anew (a new id); exceptions of one
