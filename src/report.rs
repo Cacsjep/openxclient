@@ -262,15 +262,7 @@ impl Reports {
     /// Whether Activity does not have this failure of the daily report yet: one entry a day and
     /// reason, however often it is tried. Numbers do not make another reason ("again in 37 s").
     fn new_daily_failure(&self, day: &str, reason: &str) -> bool {
-        let mut plain = String::new();
-        for c in reason.chars() {
-            if !c.is_ascii_digit() {
-                plain.push(c);
-            } else if !plain.ends_with('#') {
-                plain.push('#');
-            }
-        }
-        let now = Some((day.to_string(), plain));
+        let now = Some((day.to_string(), crate::log::without_numbers(reason)));
         let mut daily = self.daily();
         if daily.failed == now {
             return false;
