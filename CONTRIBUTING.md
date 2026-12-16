@@ -50,10 +50,13 @@ it to change: never work against a system somebody relies on.
 5. Clone the repository, then check that everything is in order before you change anything:
 
    ```powershell
-   powershell -File tools\check-agents.ps1     # the rules a script can check
+   powershell -ExecutionPolicy Bypass -File tools\check-agents.ps1     # the rules a script can check
    cargo test --locked
    cargo audit
    ```
+
+   Windows runs no script files unless it is told to; `-ExecutionPolicy Bypass` allows this one, this once. The first
+   build takes some minutes.
 
 ## Run it
 
@@ -62,11 +65,13 @@ cargo run -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"
 ```
 
 `https://127.0.0.1:5291`, with a data folder of its own, so it never touches an installed OpenXClient. `web/` is read
-from disk: UI edits show on reload. The first start asks for the management server and the service account (see
-the docs, *Installation*).
+from disk: UI edits show on reload. The browser warns once, as the certificate is self-signed. The first page asks for
+the management server and the service account (see the docs, *Installation*); that is as far as it goes without an
+XProtect system. Ctrl+C stops it.
 
-The installer, only if you change it: `installer\build.ps1` (needs WiX 5:
-`dotnet tool install --global wix --version 5.0.2` and `wix extension add -g WixToolset.Util.wixext/5.0.2`).
+The installer, only if you change it: `powershell -ExecutionPolicy Bypass -File installer\build.ps1 -NoDocs` (without
+`-NoDocs` it wants the docs built first, below). It needs the .NET SDK and WiX 5:
+`dotnet tool install --global wix --version 5.0.2` and `wix extension add -g WixToolset.Util.wixext/5.0.2`.
 
 ### The website and the docs
 
