@@ -1231,6 +1231,8 @@ pub(crate) fn named_in(action: &str, detail: &str) -> Vec<String> {
     let detail = detail.split_once("; reason: \"").map_or(detail, |(before, _)| before).trim();
     // So are the reason for closing and the comment of an alarm (`Cleaner::alarm_text`).
     let detail = if action.starts_with("Alarm ") { [": reason “", ": comment “"].iter().find_map(|at| detail.split_once(at)).map_or(detail, |(before, _)| before).trim() } else { detail };
+    // Nor are the checksums of an export (`Exports::ended`), and many of them would make its entry too long to look at.
+    let detail = if action == "Export created" { detail.rsplit_once("; SHA-256: ").map_or(detail, |(before, _)| before) } else { detail };
     if detail.is_empty() || detail.chars().count() > 400 || ABOUT_THE_SERVICE.contains(&action) {
         return vec![];
     }
@@ -1867,6 +1869,9 @@ pub(crate) mod tests {
         assert_eq!(names("Hardware removed", "Old encoder (192.0.2.9)"), ["Old encoder (192.0.2.9)", "Old encoder"]);
         // A reason is free text with a stand-in of its own, never a name.
         assert_eq!(names("Archive opened", "Gate North; reason: \"Theft: “Anna” saw it\""), ["Gate North"]);
+        // Nor are the checksums of an export, however many files it has.
+        let sums = vec!["0123456789abcdef".repeat(4); 8].join(", ");
+        assert_eq!(names("Export created", &format!("Gate North: MP4, recordings from 2026-12-10T10:00:00+01:00 to 2026-12-10T11:00:00+01:00, 14.2 GB; SHA-256: {sums}; reason: \"Theft\"")), ["Gate North"]);
         assert_eq!(names("Added to role", "Anna Keller → 'Night Guards'"), ["Anna Keller", "Night Guards"]);
         assert_eq!(names("Group permissions changed", "Guards: group “North site” (cameras): GENERIC_READ off → on"), ["North site", "Guards"]);
         assert_eq!(names("Archive viewed", "Gate, Yard: recordings from 10.12.2026 10:00:00 to 10:05:00, looked at for 1 min"), ["Gate, Yard", "Gate", "Yard"]);
