@@ -24,11 +24,11 @@ An export writes a span of the recordings of **one or more cameras** into files,
 For video nothing is encoded again, so an export is fast and loses nothing. A gap in the recordings stays a gap
 in the time of the file: the player shows the last picture before it until the recordings go on.
 
-One video file is downloaded as it is. **More files come as one ZIP file**: several cameras, a video that was
-split because it passed 2 GB, and still images. The ZIP holds `export.txt` with the cameras, the span, the
-format, who exported it and when, and the SHA-256 checksum of every file in the form `sha256sum -c` reads, so
-a recipient can check that nothing was changed. Each camera has its own file (or its own folder of pictures),
-named after the camera; a camera whose video passed 2 GB has its parts, `<camera> part 1.mp4`, `part 2`, ….
+**Every export comes as one ZIP file**, also one video of one camera. The ZIP holds `export.txt` with the
+cameras, the span, the format, who exported it and when, and the SHA-256 checksum of every file in the form
+`sha256sum -c` reads, so a recipient can check that nothing was changed. Each camera has its own file (or its
+own folder of pictures), named after the camera; a camera whose video passed 2 GB has its parts,
+`<camera> part 1.mp4`, `part 2`, ….
 
 You need the *Export* permission in Milestone for every camera of the export.
 

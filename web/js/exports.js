@@ -2,8 +2,7 @@
 // service (src/export.rs) as MP4 or Matroska files with the cameras' own video, or as still
 // images, and the list of the user's exports with how far each is. An export runs in the
 // service: the list can be closed and the page left while it is written. A finished export waits
-// for its download (one video file as it is, more files as one ZIP): the service deletes it when
-// all of it went out.
+// for its download (one ZIP with export.txt): the service deletes it when all of it went out.
 import { h, fill, svg, keep, kept, toast, bytes, dated } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, confirmDialog, momentField } from './ui.js';

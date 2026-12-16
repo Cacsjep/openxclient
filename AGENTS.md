@@ -312,7 +312,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, presets, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
-| `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as one file or a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
+| `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
 | `h26x.rs` | H.264 / H.265 bitstream helpers (parameter sets, codec strings, key frames). |
 | `live.rs` | Live relay: one upstream per camera, mode and size, many viewers over WebSocket; `Recheck` of the viewer's right; `places` (a lock per camera); `Browser`, the sending end of the live, archive and PTZ sockets. |
 | `mslogs.rs` | Milestone audit and system logs through the API Gateway (LogsQL). |
@@ -2109,19 +2109,19 @@ Administrators; the camera list is filtered to what the caller may read.
   parameter sets seen so far (`Mux::follow`), for a camera that sends them only once. Whether a group
   still fits is reckoned by writing it and taking the muxer back (`Mux::mark` / `rewind`, leaving out
   cues and fragments, so the cost does not grow with the file). Names of cameras are made fit for a file
-  and unique (" (2)"). SHA-256 and CRC are reckoned once when a file is closed and kept in the sidecar.
+  and unique (" (2)"); one like a Windows device (AUX, COM1) gets a leading "_". SHA-256 and CRC are
+  reckoned once when a file is closed and kept in the sidecar.
 - **Several cameras**: every camera needs the Export permission at the start (403 naming the first that
   has not). One camera that cannot be read (recorder away, no recordings) does not end the export:
   `export.txt` names it with the reason; when none could be read the export fails. A camera that fails
   after it wrote something leaves nothing: its files go, it is named as not exported (`Status.missed`;
   Activity, 4.4), and its codec is taken out of the status again (`Status::before` / `back_to`).
-- **The download.** An export of one video file is sent as it is (`video/mp4`, `video/x-matroska`);
-  anything else (several files, still images, parts) is **one ZIP, stored, not compressed**, put
+- **The download.** Every export, one video file too, is **one ZIP, stored, not compressed**, put
   together while it is sent (`package`: the headers of `support::stored_layout` between the files on
   disk, ZIP64 past 4 GiB), with `export.txt` first: cameras, span, format, who and when, the reason
   (`Order.reason`, 5.7), and the SHA-256 of every file in the form of `sha256sum -c`. The download is
-  named "<camera> <from> to <to>.<mp4|mkv|zip>" or "N cameras … .zip", counted by the cameras in it
-  (`Job::exported`: one of two left is named by its camera, and as one video file it is no ZIP);
+  named "<camera> <from> to <to>.zip" or "N cameras … .zip", counted by the cameras in it
+  (`Job::exported`: one of two left is named by its camera);
   `export.txt` names those too, the others in its note. Every camera in the export needs the Export
   permission **again at every download** (403 once it is gone; the export stays listed so it can be
   deleted). Whether the files are all there is asked of the disk once per download, away from the
@@ -2675,7 +2675,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   motion), speeds, reverse, single pictures, previous and next recording.
 - PTZ v1: move, zoom, click to centre, presets, home; dead-man stop; back-off after a refusal.
 - Snapshot of the shown picture; export of up to 24 hours of up to 16 cameras as MP4, Matroska or still
-  images (JPEG), several files as one ZIP with `export.txt` and SHA-256 sums.
+  images (JPEG), as one ZIP with `export.txt` and SHA-256 sums.
 - A reason before playback and export (5.7).
 - Alarms in the Viewing mode (6.16): list, search, state filter, number of new ones on the switch, toast
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
@@ -2876,6 +2876,7 @@ hardware to another recording server and of hot standby.
 | MP4 is fragmented, a fragment per group of pictures | It is written as the groups arrive, needs no index of the whole file in memory and stays readable up to the last fragment. |
 | Several cameras are one file per camera in a stored ZIP, not one file with several tracks | Every player shows a file of one camera; cameras may have different codecs; a camera that fails leaves the others. Stored, because video does not compress, and the ZIP is put together while it is sent. |
 | An export carries SHA-256 sums in `export.txt`, not a signature | A sum shows a change; a signature would need a key that a recipient can trust, which the service does not have. |
+| One video file is downloaded as a ZIP too | Whoever receives it gets `export.txt` with who, when, why and the SHA-256; a file alone carries none of it. |
 | No XProtect format, no AVI, nothing burnt in | Only Milestone's .NET libraries write the XProtect format; the rest means coding the video anew. |
 | Exports run in the service, limited (24 h of recordings, 16 cameras, 2 GiB a file, 2 at once, one per user, 20 GiB together, 2 GiB free disk, kept 24 h) | The browser may go away; the disk of the service must not fill. |
 | An export is deleted by the download that took its whole file; completion is what the service handed to the connection | The owner's rule: a file that was fetched has no reason to stay. The browser does not tell the page when a download is done, so the service decides by what it sent. |
