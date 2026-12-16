@@ -1,0 +1,295 @@
+//! What the service keeps and what crosses its API. JSON is camelCase.
+//! The readers are lenient on purpose: they also accept what an earlier service wrote into its
+//! database (enums as numbers).
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+/// A number of things as a person says it: "1 camera", "4 cameras", "0 views".
+pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str) -> String {
+    let more = if n == N::from(1) { "" } else { "s" };
+    format!("{n} {one}{more}")
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum MemberKind {
+    #[default]
+    Basic,
+    Windows,
+}
+
+impl<'de> Deserialize<'de> for MemberKind {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Value::deserialize(d)? {
+            Value::Number(n) if n.as_i64() == Some(1) => MemberKind::Windows,
+            Value::String(s) if s.eq_ignore_ascii_case("windows") => MemberKind::Windows,
+            _ => MemberKind::Basic,
+        })
+    }
+}
+
+/// A Milestone identity (basic user or Windows account), identified by its SID.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UserRef {
+    pub sid: String,
+    pub display_name: String,
+    pub account: String,
+    pub kind: MemberKind,
+}
+
+/// A virtual user group. Milestone has no groups for basic users, so these live here.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UserGroup {
+    pub id: Uuid,
+    pub name: String,
+    pub description: String,
+    pub members: Vec<UserRef>,
+    pub modified: DateTime<Utc>,
+    /// Its members give a reason before they open recordings or export them (`api::reasons`).
+    pub ask_reason: bool,
+}
+
+impl Default for UserGroup {
+    fn default() -> Self {
+        UserGroup { id: Uuid::new_v4(), name: String::new(), description: String::new(), members: vec![], modified: Utc::now(), ask_reason: false }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MilestoneRole {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub role_type: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleMember {
+    pub id: String,
+    pub sid: String,
+    pub display_name: String,
+    pub account: String,
+    pub identity_type: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditEntry {
+    pub id: i64,
+    pub time: String,
+    pub user: String,
+    pub action: String,
+    pub detail: String,
+    pub success: bool,
+    /// The id of the request of the page that caused it; empty for what the service did by itself.
+    pub rid: String,
+}
+
+/// How the service reaches the management server. The password never leaves the service.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionSettings {
+    pub server_url: String,
+    pub username: String,
+    pub password: Option<String>,
+    pub accept_invalid_certificates: bool,
+    /// How often the service looks at Milestone, apart from the starts and ends of shifts.
+    pub reconcile_interval_seconds: u32,
+}
+
+/// Written by hand: a `{:?}` in a log line or a panic must not carry the password.
+impl std::fmt::Debug for ConnectionSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionSettings")
+            .field("server_url", &self.server_url)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "***"))
+            .field("accept_invalid_certificates", &self.accept_invalid_certificates)
+            .field("reconcile_interval_seconds", &self.reconcile_interval_seconds)
+            .finish()
+    }
+}
+
+impl Default for ConnectionSettings {
+    fn default() -> Self {
+        ConnectionSettings { server_url: "https://localhost".into(), username: String::new(), password: None, accept_invalid_certificates: false, reconcile_interval_seconds: 60 }
+    }
+}
+
+/// A live role membership in Milestone.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleMembership {
+    pub sid: String,
+    pub role_id: String,
+    pub role_name: String,
+}
+
+// ---------- role editor
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoleDetails {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub role_type: String,
+    pub allow_smart_client_log_on: bool,
+    pub allow_web_client_log_on: bool,
+    pub allow_mobile_client_log_on: bool,
+    pub dual_authorization_required: bool,
+    pub make_users_anonymous_during_ptz_session: bool,
+    pub client_profile_id: String,
+    pub log_on_time_profile_id: String,
+    pub default_time_profile_id: String,
+    #[serde(skip_deserializing)]
+    pub is_administrators: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OverallPermissions {
+    pub namespace_id: String,
+    pub namespace_name: String,
+    /// Allow, Deny or None per permission key.
+    pub values: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DevicePermissions {
+    pub device_id: String,
+    pub device_name: String,
+    pub groups: Vec<String>,
+    /// What is to be set on the device itself.
+    pub values: std::collections::BTreeMap<String, bool>,
+    /// What was set on the device itself when the page read it: only what differs is written.
+    pub before: std::collections::BTreeMap<String, bool>,
+}
+
+/// What a role is to get on one device group itself, as the role editor sends it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroupPermissions {
+    pub group_id: String,
+    pub group_name: String,
+    pub values: std::collections::BTreeMap<String, bool>,
+    pub before: std::collections::BTreeMap<String, bool>,
+}
+
+/// A view of the Viewing mode: a layout and the camera of each of its cells. It belongs to who
+/// made it; a shared one is shown to everyone (with the cameras each may see).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SavedView {
+    pub id: Uuid,
+    pub name: String,
+    /// One of `LAYOUTS`, or "custom" with `grid`.
+    pub layout: String,
+    /// A layout of one's own: unit squares joined to cells. It decides when it is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
+    /// The id of the camera per cell, in the order of the layout; None is an empty cell.
+    pub cells: Vec<Option<String>>,
+    pub shared: bool,
+    /// The user it belongs to, as signed in.
+    pub owner: String,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for SavedView {
+    fn default() -> Self {
+        SavedView { id: Uuid::new_v4(), name: String::new(), layout: "2x2".into(), grid: None, cells: vec![], shared: false, owner: String::new(), modified: Utc::now() }
+    }
+}
+
+/// A layout drawn by its user: `cols` × `rows` unit squares, and the cells as rectangles of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Grid {
+    pub cols: u32,
+    pub rows: u32,
+    pub cells: Vec<GridCell>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridCell {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+pub const GRID_SIDE_AT_MOST: u32 = 8;
+
+impl Grid {
+    /// What is wrong with it, as a sentence: every unit square belongs to exactly one cell.
+    pub fn check(&self) -> Result<(), &'static str> {
+        if !(1..=GRID_SIDE_AT_MOST).contains(&self.cols) || !(1..=GRID_SIDE_AT_MOST).contains(&self.rows) {
+            return Err("A layout has 1 to 8 columns and 1 to 8 rows");
+        }
+        if self.cells.is_empty() || self.cells.len() > 64 {
+            return Err("A layout has 1 to 64 cells");
+        }
+        let mut taken = vec![false; (self.cols * self.rows) as usize];
+        for c in &self.cells {
+            if c.w == 0 || c.h == 0 || c.x >= self.cols || c.y >= self.rows || c.w > self.cols - c.x || c.h > self.rows - c.y {
+                return Err("A cell of the layout is outside of it");
+            }
+            for y in c.y..c.y + c.h {
+                for x in c.x..c.x + c.w {
+                    let at = (y * self.cols + x) as usize;
+                    if std::mem::replace(&mut taken[at], true) {
+                        return Err("Two cells of the layout overlap");
+                    }
+                }
+            }
+        }
+        if taken.contains(&false) { Err("The cells of the layout leave a part of it empty") } else { Ok(()) }
+    }
+}
+
+/// The layouts a view can have, with the number of their cells.
+pub const LAYOUTS: &[(&str, usize)] = &[("1", 1), ("2x2", 4), ("3x3", 9), ("4x4", 16), ("1+5", 6), ("1+7", 8)];
+
+/// A moment as the service writes it into a sentence (Activity, the note of an export): ISO with
+/// the offset of the service's clock, to the second. The page shows it in the manner of the
+/// reader's browser (`dated` in util.js); the log and the server report keep it as it is.
+pub fn moment(ms: i64) -> String {
+    DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S%:z").to_string()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_password_of_the_connection_is_never_printed_but_is_still_written_and_read() {
+        let cs = ConnectionSettings { username: "svc".into(), password: Some("hunter2-models".into()), ..Default::default() };
+        let printed = format!("{cs:?} {:#?}", Some(&cs));
+        assert!(!printed.contains("hunter2-models") && printed.contains("password: Some(\"***\")") && printed.contains("username: \"svc\""), "{printed}");
+        assert!(format!("{:?}", ConnectionSettings::default()).contains("password: None"));
+        let json = serde_json::to_string(&cs).unwrap();
+        assert!(json.contains("\"password\":\"hunter2-models\"") && json.contains("\"serverUrl\""));
+        assert_eq!(serde_json::from_str::<ConnectionSettings>(&json).unwrap().password.as_deref(), Some("hunter2-models"));
+    }
+
+    #[test]
+    fn a_moment_in_a_sentence_is_iso_with_its_offset() {
+        let text = moment(1_796_900_000_123);
+        assert_eq!((text.len(), DateTime::parse_from_rfc3339(&text).map(|t| t.timestamp_millis())), (25, Ok(1_796_900_000_000)), "{text}");
+        assert_eq!(moment(i64::MAX), "");
+    }
+}

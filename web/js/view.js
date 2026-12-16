@@ -1,0 +1,1545 @@
+// The Viewing mode: on the left the cameras by their groups and the views, in the middle the
+// grid of what was picked, at the bottom the bar with Live | Archive, the playback controls
+// and the timeline. Live cells are the live views of live.js, recordings come from archive.js,
+// a PTZ camera is moved through ptz.js. A part of a picture is shown larger by zoom.js, and what
+// arrives at a cell is counted by stats.js. What is shown is held by a tab of tabs.js.
+import { h, fill, matches, toast, NATURAL, plural, bitrate, bytes, pool } from './util.js';
+import { get, post, put, del } from './api.js';
+import { S } from './state.js';
+import { liveView } from './live.js';
+import { client, onClient } from './client.js';
+import { archiveSession, timeline, clockText, dayText } from './archive.js';
+import { reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
+import { ptzLayer } from './ptz.js';
+import { zoomer } from './zoom.js';
+import { meter } from './stats.js';
+import { exportsCenter, lengthText } from './exports.js';
+import { formDialog, confirmDialog, menuAt, working, momentField } from './ui.js';
+import { alarmCenter } from './alarms.js';
+import { tabStrip } from './tabs.js';
+
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
+const I = {
+  camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
+  move: svg('M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z'),
+  ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
+  folder: svg('M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'),
+  grid: svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3'),
+  shared: svg('M16,13C15.71,13 15.38,13 15.03,13.05C16.19,13.89 17,15 17,16.5V19H23V16.5C23,14.17 18.33,13 16,13M8,13C5.67,13 1,14.17 1,16.5V19H15V16.5C15,14.17 10.33,13 8,13M8,11A3,3 0 0,0 11,8A3,3 0 0,0 8,5A3,3 0 0,0 5,8A3,3 0 0,0 8,11M16,11A3,3 0 0,0 19,8A3,3 0 0,0 16,5A3,3 0 0,0 13,8A3,3 0 0,0 16,11Z'),
+  chevron: svg('M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z'),
+  plus: svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z'),
+  more: svg('M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z'),
+  play: svg('M8,5.14V19.14L19,12.14L8,5.14Z'),
+  back: svg('M16,18.86V4.86L5,11.86L16,18.86Z'),
+  pause: svg('M14,19H18V5H14M6,19H10V5H6V19Z'),
+  stepOn: svg('M5,5V19H8V5M10,5V19L21,12'),
+  stepBack: svg('M19,5V19H16V5M14,5V19L3,12'),
+  seqOn: svg('M16,18H18V6H16M6,18L14.5,12L6,6V18Z'),
+  seqBack: svg('M6,18V6H8V18H6M9.5,12L18,6V18L9.5,12Z'),
+  snapshot: svg('M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9Z'),
+  save: svg('M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z'),
+  large: svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z'),
+  small: svg('M14,14H19V16H16V19H14V14M5,14H10V19H8V16H5V14M8,5H10V10H5V8H8V5M19,8V10H14V5H16V8H19Z'),
+  out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
+  markIn: svg('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z'),
+  wall: svg('M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z'),
+  markOut: svg('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z'),
+};
+
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
+const speedText = (s) => ({ 0.25: '¼×', 0.5: '½×' }[s] || `${s}×`);
+const MOST = 16; // cameras a group or a selection puts into a grid
+const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
+const keep = (key, value) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not kept */ } };
+const kept = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+/** What was shown last is kept per user: the next one who signs in at this browser does not get it. */
+const lastKey = () => `oxc.view.last.${String(S.user || '').toLowerCase()}`;
+const tabsKey = () => `oxc.view.tabs.${String(S.user || '').toLowerCase()}`;
+const two = (n) => String(n).padStart(2, '0');
+
+// A layout is unit squares joined to cells: { cols, rows, cells: [{ x, y, w, h }] }, the cells in
+// reading order. The known layouts are such grids too, and where a drawn one starts from.
+const unitGrid = (cols, rows) => ({ cols, rows, cells: Array.from({ length: cols * rows }, (_, i) => ({ x: i % cols, y: Math.floor(i / cols), w: 1, h: 1 })) });
+const bigGrid = (n) => ({ cols: n, rows: n, cells: [{ x: 0, y: 0, w: n - 1, h: n - 1 }, ...Array.from({ length: n - 1 }, (_, y) => ({ x: n - 1, y, w: 1, h: 1 })), ...Array.from({ length: n }, (_, x) => ({ x, y: n - 1, w: 1, h: 1 }))] });
+// Drawn minus and plus: a typed − or + sits on the font's line and never in the middle of the round button.
+const STEP_LESS = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5,11H19V13H5Z"/></svg>';
+const STEP_MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11,5H13V11H19V13H13V19H11V13H5V11H11Z"/></svg>';
+const PRESETS = { 1: () => unitGrid(1, 1), '2x2': () => unitGrid(2, 2), '3x3': () => unitGrid(3, 3), '4x4': () => unitGrid(4, 4), '1+5': () => bigGrid(3), '1+7': () => bigGrid(4) };
+/** The grid of a layout by its name; any other name is as many equal cells as there are cameras. */
+export function gridOf(layout, count = 1) {
+  if (PRESETS[layout]) return PRESETS[layout]();
+  const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+  return unitGrid(cols, Math.max(1, Math.ceil(count / cols)));
+}
+const gridRects = (g) => g.cells.map((c) => ({ x: c.x / g.cols, y: c.y / g.rows, w: c.w / g.cols, h: c.h / g.rows }));
+const inReadingOrder = (cells) => cells.sort((p, q) => p.y - q.y || p.x - q.x);
+/** Where the cells of a layout are, as parts of the area: [{ x, y, w, h }]. */
+export const rects = (layout, count) => gridRects(gridOf(layout, count));
+const SIDE = 8;
+
+/**
+ * The editor of a layout: squares that are dragged across to join them to one cell; a press on a
+ * joined cell splits it again. With the keyboard: arrows move, Shift and arrows select, Enter
+ * joins, Delete splits. Answers { el, value }.
+ */
+function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
+  let g = { cols: start.cols, rows: start.rows, cells: start.cells.map((c) => ({ ...c })) };
+  let cur = { x: 0, y: 0 };
+  let anchor = { x: 0, y: 0 };
+  let drag = null;
+  const board = h('div', { class: 'vw-ed', tabindex: '0', role: 'application', 'data-tip': 'Drag across squares to join them. A press on a joined cell splits it.', 'aria-label': 'Layout. Arrow keys move, Shift and arrow keys select squares, Enter joins them to one cell, Delete splits a cell.', style: `aspect-ratio:${Math.min(2.4, Math.max(1, aspect)).toFixed(3)}` });
+  const cellAt = (x, y) => g.cells.find((c) => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h);
+  const touches = (c, r) => c.x <= r.x1 && c.x + c.w - 1 >= r.x0 && c.y <= r.y1 && c.y + c.h - 1 >= r.y0;
+  // What is selected, grown until it cuts through no cell: only rectangles come of it.
+  const picked = () => {
+    const r = { x0: Math.min(cur.x, anchor.x), y0: Math.min(cur.y, anchor.y), x1: Math.max(cur.x, anchor.x), y1: Math.max(cur.y, anchor.y) };
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const c of g.cells) {
+        if (!touches(c, r)) continue;
+        const n = { x0: Math.min(r.x0, c.x), y0: Math.min(r.y0, c.y), x1: Math.max(r.x1, c.x + c.w - 1), y1: Math.max(r.y1, c.y + c.h - 1) };
+        if (n.x0 !== r.x0 || n.y0 !== r.y0 || n.x1 !== r.x1 || n.y1 !== r.y1) { Object.assign(r, n); grew = true; }
+      }
+    }
+    return r;
+  };
+  const changed = () => { inReadingOrder(g.cells); paint(); onChange(g); };
+  const join = () => {
+    const r = picked();
+    const inside = g.cells.filter((c) => touches(c, r));
+    if (inside.length < 2) return;
+    g.cells = [...g.cells.filter((c) => !touches(c, r)), { x: r.x0, y: r.y0, w: r.x1 - r.x0 + 1, h: r.y1 - r.y0 + 1 }];
+    cur = { x: r.x0, y: r.y0 };
+    anchor = { ...cur };
+    changed();
+  };
+  const split = (c) => {
+    if (!c || c.w * c.h === 1) return;
+    g.cells = g.cells.filter((x) => x !== c);
+    for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) g.cells.push({ x, y, w: 1, h: 1 });
+    changed();
+  };
+  const set = (next) => { g = next; cur = { x: Math.min(cur.x, g.cols - 1), y: Math.min(cur.y, g.rows - 1) }; anchor = { ...cur }; changed(); };
+  // Other numbers of columns and rows keep the cells that still fit; the rest is single squares.
+  const size = (cols, rows) => {
+    if (cols < 1 || rows < 1 || cols > SIDE || rows > SIDE) return;
+    const kept = g.cells.filter((c) => c.x + c.w <= cols && c.y + c.h <= rows);
+    const next = { cols, rows, cells: kept };
+    const taken = new Set(kept.flatMap((c) => Array.from({ length: c.w * c.h }, (_, i) => `${c.x + (i % c.w)},${c.y + Math.floor(i / c.w)}`)));
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (!taken.has(`${x},${y}`)) next.cells.push({ x, y, w: 1, h: 1 });
+    set(next);
+  };
+  const stepper = (label, key) => {
+    const number = h('strong', { 'aria-live': 'polite' });
+    const btn = (by, text) => h('button', { class: 'vw-step', type: 'button', 'aria-label': `${by > 0 ? 'One more' : 'One less'}: ${label.toLowerCase()}`, onclick: () => (key === 'cols' ? size(g.cols + by, g.rows) : size(g.cols, g.rows + by)), prop: { innerHTML: text } });
+    const el = h('span', { class: 'vw-steps' }, h('span', { class: 'sec' }, label), btn(-1, STEP_LESS), number, btn(1, STEP_MORE));
+    return { el, paint: () => { number.textContent = String(g[key]); el.children[1].disabled = g[key] <= 1; el.children[3].disabled = g[key] >= SIDE; } };
+  };
+  const colsStep = stepper('Columns', 'cols');
+  const rowsStep = stepper('Rows', 'rows');
+  function paint() {
+    const r = picked();
+    const many = r.x0 !== r.x1 || r.y0 !== r.y1;
+    board.style.gridTemplateColumns = `repeat(${g.cols}, minmax(0, 1fr))`;
+    board.style.gridTemplateRows = `repeat(${g.rows}, minmax(0, 1fr))`;
+    const here = cellAt(cur.x, cur.y);
+    fill(board, ...g.cells.map((c, i) => h('i', { class: `${many && touches(c, r) ? 'in' : ''}${c === here ? ' cur' : ''}${c.w * c.h > 1 ? ' joined' : ''}`, style: `grid-area:${c.y + 1} / ${c.x + 1} / span ${c.h} / span ${c.w}` }, String(i + 1))));
+    colsStep.paint();
+    rowsStep.paint();
+  }
+  const squareAt = (e) => { const b = board.getBoundingClientRect(); return { x: Math.min(g.cols - 1, Math.max(0, Math.floor(((e.clientX - b.left) / b.width) * g.cols))), y: Math.min(g.rows - 1, Math.max(0, Math.floor(((e.clientY - b.top) / b.height) * g.rows))) }; };
+  board.addEventListener('pointerdown', (e) => { if (e.button) return; cur = squareAt(e); anchor = { ...cur }; drag = { moved: false }; try { board.setPointerCapture(e.pointerId); } catch { /* no capture */ } paint(); });
+  board.addEventListener('pointermove', (e) => { if (!drag) return; const sq = squareAt(e); if (sq.x === cur.x && sq.y === cur.y) return; cur = sq; drag.moved = true; paint(); });
+  board.addEventListener('pointerup', () => { if (!drag) return; const moved = drag.moved; drag = null; if (moved) join(); else split(cellAt(cur.x, cur.y)); if (!moved) paint(); });
+  board.addEventListener('pointercancel', () => { drag = null; anchor = { ...cur }; paint(); });
+  board.addEventListener('keydown', (e) => {
+    const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (by) { cur = { x: Math.min(g.cols - 1, Math.max(0, cur.x + by[0])), y: Math.min(g.rows - 1, Math.max(0, cur.y + by[1])) }; if (!e.shiftKey) anchor = { ...cur }; paint(); } else if (e.key === 'Enter') join(); else if (e.key === 'Delete' || e.key === 'Backspace') split(cellAt(cur.x, cur.y)); else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  const el = h('div', { class: 'vw-edit' },
+    h('div', { class: 'vw-edrow' }, colsStep.el, rowsStep.el, h('span', { class: 'grow' }), h('button', { class: 'pill', type: 'button', onclick: () => set(unitGrid(g.cols, g.rows)) }, 'Reset')),
+    board);
+  paint();
+  return { el, get value() { return { cols: g.cols, rows: g.rows, cells: g.cells.map((c) => ({ ...c })) }; } };
+}
+
+/**
+ * Builds the Viewing mode. `tools` is the round button of the top right corner (the other
+ * mode, the settings, signing out), `configure` leads an administrator to the Configuration from the switch below, `target` is what a link asked for ("cam/<id>", "view/<id>"…).
+ */
+export function mountViewing({ tools, target = '', configure = null }) {
+  let dead = false;
+  let cams = new Map(); // id → { id, name, ptz, live, playback, move, preset }
+  let groups = [];
+  let views = [];
+  let xgroups = null; // null: not read yet
+  let xerror = '';
+  let xTimer = null; // the views of XProtect are asked for again after a failure
+  let term = '';
+  const open = new Set(JSON.parse(kept('oxc.view.open') || '["all","views"]'));
+  let picked = []; // the cameras picked in the tree, in the order they were picked
+  let anchor = null;
+  let shown = null; // { key, title, layout, rects?, cells, view?, dirty, more }
+  let mode = 'live'; // the mode of the grid shown now
+  let wanted = 'live'; // the mode the user chose: a tab without a camera to play back is shown live, the next one in Archive again
+  let sel = 0;
+  let big = null;
+  let cells = []; // what is on the screen: [{ box, cam, live, ptz, player }]
+  let session = null;
+  let line = null;
+  let speed = 1;
+  let startAt = 0; // the time a link asked for
+  let figuresTimer = null;
+  let frame = 0;
+  let clockNote = '';
+  let playMost = 16; // cameras recordings are played for at once: the service says (setting archiveMaxCells)
+  let marks = { from: null, to: null }; // the span marked on the timeline for an export
+  let states = null; // how the cameras are: id → { state, reason }; null until the service said it
+  const exportsOf = exportsCenter();
+
+  // ---------- the frame
+
+  const search = h('ak-field', { type: 'search', placeholder: 'Search cameras and views…' });
+  const treeBox = h('div', { class: 'tree vw-tree', role: 'tree' });
+  const grid = h('div', { class: 'vw-grid' });
+  const stage = h('div', { class: 'vw-stage' }, grid);
+  const modeSeg = h('ak-seg', { value: 'live', label: 'Live or recordings' }, h('option', { value: 'live' }, 'Live'), h('option', { value: 'archive' }, 'Archive'), configure ? h('option', { value: 'config' }, 'Configuration') : null);
+  const pickBar = h('div', { class: 'vw-pick', hidden: true });
+  const ctl = (icon, label, act) => h('button', { class: 'pill icon', type: 'button', 'aria-label': label, 'data-tip': label, onclick: act, prop: { innerHTML: icon } });
+  const playBtn = ctl(I.play, 'Play (Space)', () => togglePlay());
+  const backBtn = ctl(I.back, 'Play backwards (key frames)', () => session?.play(-speed));
+  const speedBtn = h('button', { class: 'pill vw-speed', type: 'button', 'data-tip': 'Speed (+ and −). Faster than 4× and backwards show key frames only.' }, '1×');
+  const when = momentField({ label: 'Date and time' });
+  const latest = h('button', { class: 'pill', type: 'button', 'data-tip': 'The newest recordings (End)' }, 'Latest');
+  const said = h('span', { class: 'vw-said', role: 'status' });
+  // The switch sits in a tab that grows out of the bottom edge. Live: it comes when the pointer
+  // is near the bottom (or it has the focus) and goes a moment after. Archive: it stays, with the
+  // timeline above it and the controls on both sides.
+  const tab = h('div', { class: 'notch bc vw-tab away' }, modeSeg);
+  const gap = h('div', { class: 'vw-gap' }); // the room of the tab in the row of the controls
+  const leftCtl = h('div', { class: 'vw-ctl left' }, said, when, ctl(I.seqBack, 'Previous recording (Ctrl+←)', () => sequence(-1)), ctl(I.stepBack, 'One picture back (←)', () => step(-1)), backBtn);
+  // The span for an export: its begin and its end are set at the time of the clock, of the selected camera.
+  const markIn = ctl(I.markIn, 'Start of the export here (I)', () => mark('from'));
+  const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
+  const exportBtn = h('button', { class: 'pill', type: 'button', disabled: true, onclick: () => exportSpan() }, 'Export…');
+  const exportBox = h('div', { class: 'vw-export', hidden: true, role: 'group', 'aria-label': 'Export' }, markIn, markOut, exportBtn);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, exportBox, exportsOf.button);
+  const lineBox = h('div', { class: 'vw-line' });
+  const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
+
+  const resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the side', tabindex: '0' });
+  // At the bottom of the side: the cameras and views, or the alarms of Milestone in their place.
+  const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
+  const sideSeg = h('ak-seg', { value: 'cameras', label: 'Cameras or alarms', class: 'vw-switch' }, h('option', { value: 'cameras' }, 'Cameras'), h('option', { value: 'alarms' }, 'Alarms'));
+  const alarms = alarmCenter({ cameras: () => cams, onCount: (n) => paintCount(n), onPanel: () => sideTo('alarms') });
+  const side = h('div', { class: 'pane side', density: 'compact' }, resizer, h('div', { class: 'surface' }, h('div', { class: 'side-in' }, camBox, alarms.el, sideSeg)));
+  // The side folded away leaves a tab at the left edge, which comes when the pointer is near it.
+  const unfold = h('button', { class: 'vw-unfold away', type: 'button', hidden: true, 'aria-label': 'Show cameras and views', 'data-tip': 'Show cameras and views', prop: { innerHTML: I.chevron }, onclick: (e) => { fold(false); if (!e.detail) resizer.focus(); } });
+  // The tabs: each holds what it shows; the open one is `shown`.
+  const tabs = tabStrip({ key: tabsKey, show: (t) => { const r = t.shown && /^(cams|temp)$/.test(t.shown.kind) ? null : resolve(t.shown ? whatOf(t.shown) : t.what); if (r) t.shown = r; picked = t.shown?.kind === 'cams' ? [...t.shown.cells] : []; apply(t.shown || null); }, look: lookOf, what: whatOf, busy: () => !!document.querySelector('dialog[open], body > [role="menu"]') });
+  const el = h('div', { class: 'screen vw' }, side, unfold,
+    h('div', { class: 'pane' }, tabs.el, h('div', { class: 'surface' }, h('div', { class: 'vw-main' }, stage, bar)), h('div', { class: 'notch tr' }, tools), tab));
+  const pane = el.lastElementChild;
+  // The pictures have the menu of what is shown: a grid that has no row in the tree (cameras dropped into cells) is kept as a view from here.
+  grid.addEventListener('contextmenu', (e) => { if (!keepable()) return; e.preventDefault(); menuAt(e.clientX, e.clientY, [{ label: 'Save as view…', run: keepShown }], shown.title); });
+  let tabTimer = null;
+  const touch = window.matchMedia?.('(hover: none)').matches;
+  const tabShow = (on) => { clearTimeout(tabTimer); if (on || touch || mode === 'archive') tab.classList.remove('away'); else tabTimer = setTimeout(() => { if (!tab.matches(':focus-within') && mode !== 'archive') tab.classList.add('away'); }, 1500); };
+  pane.addEventListener('pointermove', (e) => tabShow(pane.getBoundingClientRect().bottom - e.clientY < 80));
+  pane.addEventListener('pointerleave', () => tabShow(false));
+  tab.addEventListener('focusin', () => tabShow(true));
+  tab.addEventListener('focusout', () => tabShow(false));
+  if (touch) tab.classList.remove('away');
+  resizer.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    const left = side.getBoundingClientRect().left;
+    // Well under the least width it folds away; the same drag can bring it back, so it is taken out of the page only at the release.
+    const move = (m) => { const px = m.clientX - left; side.classList.toggle('folded', px < SIDE_LEAST / 2); if (px >= SIDE_LEAST / 2) sideWidth(px); };
+    const up = () => { resizer.removeEventListener('pointermove', move); resizer.classList.remove('on'); if (side.classList.contains('folded')) fold(true); };
+    resizer.classList.add('on');
+    resizer.addEventListener('pointermove', move);
+    resizer.addEventListener('pointerup', up, { once: true });
+    resizer.addEventListener('pointercancel', up, { once: true });
+  });
+  resizer.addEventListener('keydown', (e) => {
+    const step = { ArrowRight: 24, ArrowLeft: -24 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    e.stopPropagation(); // the arrows are the steps of the Archive elsewhere
+    const px = side.getBoundingClientRect().width + step;
+    if (px < SIDE_LEAST) { fold(true); unfold.focus(); } else sideWidth(px);
+  });
+  const SIDE_LEAST = 240;
+  const sideWidth = (px) => { side.style.width = `${Math.round(Math.min(Math.max(px, SIDE_LEAST), window.innerWidth * 0.6))}px`; keep('oxc.side', String(parseInt(side.style.width, 10))); };
+  let unfoldTimer = null;
+  const unfoldShow = (on, ms = 600) => { clearTimeout(unfoldTimer); if (on || touch) unfold.classList.remove('away'); if (!on && !touch) unfoldTimer = setTimeout(() => unfold.classList.add('away'), ms); };
+  function fold(on) {
+    side.hidden = on;
+    side.classList.remove('folded');
+    unfold.hidden = !on;
+    keep('oxc.view.side', on ? 'folded' : '');
+    if (on) { unfoldShow(true); unfoldShow(false, 2500); } // seen once, so its place is known
+  }
+  el.addEventListener('pointermove', (e) => { if (!side.hidden) return; const near = e.clientX < 60; if (near || !unfold.classList.contains('away')) unfoldShow(near); });
+  if (Number(kept('oxc.side'))) side.style.width = `${Number(kept('oxc.side'))}px`;
+  let newAlarms = 0;
+  function sideTo(kind) {
+    camBox.hidden = kind === 'alarms';
+    alarms.shown(kind === 'alarms');
+    sideSeg.value = kind;
+    keep('oxc.view.panel', kind === 'alarms' ? 'alarms' : null);
+    if (side.hidden) fold(false);
+  }
+  /** The number of new alarms on the switch (an exception to "no numbers" the owner made): nothing when there is none. */
+  function paintCount(n = newAlarms) {
+    newAlarms = n;
+    const b = sideSeg.querySelector('button[data-at="1"]');
+    if (!b) return;
+    let badge = b.querySelector('.vw-count');
+    if (!n) badge?.remove();
+    else { if (!badge) { badge = h('b', { class: 'vw-count' }); b.append(badge); } if (badge.textContent !== String(n)) badge.textContent = String(n); }
+    b.setAttribute('aria-label', n ? `Alarms, ${n} new` : 'Alarms');
+    sideSeg.place?.();
+  }
+  sideSeg.addEventListener('change', (e) => { if (e.target === sideSeg) sideTo(e.detail); });
+  sideTo(kept('oxc.view.panel') === 'alarms' ? 'alarms' : 'cameras');
+  if (kept('oxc.view.side') === 'folded') fold(true);
+
+  // ---------- the tree
+
+  const camsIn = (g) => [...g.cameras, ...g.groups.flatMap(camsIn)].filter((id, i, all) => all.indexOf(id) === i && cams.has(id));
+  const findGroup = (id, list = groups) => { for (const g of list) { if (g.id === id) return g; const inner = findGroup(id, g.groups); if (inner) return inner; } return null; };
+  const xviews = (list = xgroups || []) => list.flatMap((g) => [...g.views, ...xviews(g.groups)]);
+  /** A view of XProtect with its group, and whether it is in the user's private group (or one inside it). */
+  const xfind = (id, list = xgroups || [], mine = null) => {
+    for (const g of list) {
+      const own = mine ?? !!g.private;
+      const v = g.views.find((x) => x.id === id);
+      if (v) return { v, g, mine: own };
+      const inner = xfind(id, g.groups, own);
+      if (inner) return inner;
+    }
+    return null;
+  };
+
+  function row({ key, depth, icon, text, has = false, sub = '', drag = null, tip = '', cls = '', more = null, menu = null }) {
+    const isOpen = open.has(key) || (term && has);
+    const r = h('div', { class: `tn${shown?.key === key ? ' cur' : ''}${cls}`, role: 'treeitem', tabindex: '-1', 'aria-expanded': has ? String(!!isOpen) : null, draggable: drag ? 'true' : null, 'data-tip': tip || null, dataset: { key } },
+      h('span', { class: `tw${has ? '' : ' none'}`, prop: { innerHTML: I.chevron } }), h('span', { class: 'ti', prop: { innerHTML: icon } }), h('span', { class: 'tt' }, text),
+      sub ? h('span', { class: 'ts' }, sub) : null,
+      more ? h('button', { class: 'tm', type: 'button', 'aria-label': `More for ${text}`, prop: { innerHTML: I.more }, onclick: (e) => { e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(); more(b.left, b.bottom); } }) : null);
+    r.style.setProperty('--d', depth);
+    if (drag) r.addEventListener('dragstart', (e) => { const ids = drag(); e.dataTransfer.setData('text/plain', ids.map((id) => cams.get(id)?.name || '').join('\n')); e.dataTransfer.setData('application/x-oxc-cameras', JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'copy'; });
+    if (more || menu) r.addEventListener('contextmenu', (e) => { e.preventDefault(); (more || menu)(e.clientX, e.clientY); });
+    return r;
+  }
+  // How a camera is, as the tree of the Configuration says it: the colour of its icon, and always the word too
+  // (by the colour of its icon, in the tip and in the name for a screen reader; no word beside the name: owner's decision).
+  const TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
+  const WORD = { online: 'Online', offline: 'Offline', unlicensed: 'Not licensed', disabled: 'Disabled', unknown: 'State unknown' };
+  const beside = (r, text) => {
+    let s = r.querySelector(':scope > .ts.st');
+    if (!text) { s?.remove(); return; }
+    if (!s) { s = h('span', { class: 'ts st' }); r.querySelector(':scope > .tt').after(s); }
+    if (s.textContent !== text) s.textContent = text;
+  };
+  const tipOf = (r, text) => { if (text) r.dataset.tip = text; else delete r.dataset.tip; };
+  function camState(r, c) {
+    const s = states?.get(c.id);
+    const word = s ? WORD[s.state] || '' : '';
+    const why = s?.reason && s.reason.toLowerCase() !== word.toLowerCase() ? s.reason : '';
+    r.classList.remove('is-ok', 'is-bad', 'is-off');
+    if (s && TONE[s.state]) r.classList.add(`is-${TONE[s.state]}`);
+    tipOf(r, [c.ptz ? 'PTZ camera' : '', word, why].filter(Boolean).join('\n'));
+    if (word) r.setAttribute('aria-label', [c.name, word, why].filter(Boolean).join(', ')); else r.removeAttribute('aria-label');
+    return r;
+  }
+  /** After a reading of the states: the rows that are there are changed in place, none is built anew (one may be under the pointer or on its way to a cell). */
+  function paintStates(changed = null) {
+    for (const r of treeBox.querySelectorAll('.tn')) {
+      const key = r.dataset.key || '';
+      if (key.startsWith('c:')) { const id = key.slice(2).split('@')[0]; if (cams.has(id) && (!changed || changed.has(id))) camState(r, cams.get(id)); }
+    }
+  }
+
+  const camRow = (id, depth, parent) => {
+    const c = cams.get(id);
+    return camState(row({ key: `c:${id}@${parent}`, depth, icon: c.ptz ? I.ptz : I.camera, text: c.name, cls: picked.includes(id) ? ' sel' : '', tip: c.ptz ? 'PTZ camera' : '', drag: () => (picked.includes(id) && picked.length > 1 ? picked : [id]),
+      menu: (x, y) => { const ids = picked.includes(id) && picked.length > 1 ? picked : [id]; menuAt(x, y, [{ label: 'Open in new tab', run: () => show(camsShown(ids, ids.length === 1 ? `c:${id}@${parent}` : 'picked'), true) }, { label: 'Save as view…', run: () => saveAs(ids, ids.length === 1 ? c.name : '') }], ids.length === 1 ? c.name : plural(ids.length, 'camera')); } }), c);
+  };
+
+  // A group with more cameras than a grid holds says in the tip of its row how many of them are shown.
+  const partOf = (key, n) => (shown?.key === key && shown.more ? `${MOST} of ${n} cameras are shown` : '');
+  function paintTree() {
+    const out = [];
+    const hit = (name) => matches(name, term);
+    const all = [...cams.values()];
+    const groupRows = (g, depth) => {
+      const inside = camsIn(g);
+      const mine = term ? inside.filter((id) => hit(cams.get(id).name)) : inside;
+      if (term && !mine.length && !hit(g.name)) return;
+      const key = `g:${g.id}`;
+      out.push(row({ key, depth, icon: I.folder, text: g.name, has: true, tip: partOf(key, inside.length), drag: () => inside.slice(0, MOST), menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(key, true) }, { label: 'Save as view…', run: () => saveAs(inside.slice(0, MOST), g.name) }], g.name) }));
+      if (!(open.has(key) || term)) return;
+      for (const inner of g.groups) groupRows(inner, depth + 1);
+      for (const id of g.cameras) if (cams.has(id) && (!term || hit(cams.get(id).name) || hit(g.name))) out.push(camRow(id, depth + 1, key));
+    };
+    const some = term ? all.filter((c) => hit(c.name)) : all;
+    out.push(h('div', { class: 'cap vw-cap' }, 'Cameras'));
+    out.push(row({ key: 'all', depth: 0, icon: I.folder, text: 'All cameras', has: true, tip: partOf('all', all.length), drag: () => all.slice(0, MOST).map((c) => c.id),
+      menu: all.length ? (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey('all', true) }, { label: 'Save as view…', run: () => saveAs(all.slice(0, MOST).map((c) => c.id), '') }], 'All cameras') : null }));
+    if (open.has('all') || term) for (const c of some) out.push(camRow(c.id, 1, 'all'));
+    for (const g of groups) groupRows(g, 0);
+    if (!all.length) out.push(h('p', { class: 'hint' }, 'There is no camera you may see.'));
+
+    out.push(h('div', { class: 'cap vw-cap', oncontextmenu: (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, [{ label: 'New view…', run: () => newView() }], 'Views'); } }, h('span', { class: 'grow' }, 'Views'),
+      h('button', { class: 'tm on', type: 'button', 'aria-label': 'New view', 'data-tip': 'New view…', prop: { innerHTML: I.plus }, onclick: () => newView() })));
+    const mineViews = views.filter((v) => !term || hit(v.name));
+    for (const v of mineViews) { out.push(row({ key: `v:${v.id}`, depth: 0, icon: v.shared ? I.shared : I.grid, text: v.name, sub: v.shared ? 'shared' : '', tip: v.shared ? `Shared with everyone by ${v.owner}` : '', more: v.canEdit ? (x, y) => viewMenu(v, x, y) : null, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`v:${v.id}`, true) }], v.name) })); if (saveSaid.key === `v:${v.id}`) beside(out[out.length - 1], saveSaid.text); }
+    if (!views.length) out.push(h('p', { class: 'hint' }, 'No views yet'));
+
+    // A new view of XProtect goes into the user's private group from here, into another group from the menu of its row.
+    const privateGroup = (xgroups || []).find((g) => g.private);
+    out.push(h('div', { class: 'cap vw-cap', oncontextmenu: privateGroup ? (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, [{ label: 'New view…', run: () => newXView(privateGroup) }], 'XProtect views'); } : null }, h('span', { class: 'grow' }, 'XProtect views'),
+      privateGroup ? h('button', { class: 'tm on', type: 'button', 'aria-label': 'New view in Private…', 'data-tip': 'New view in Private…', prop: { innerHTML: I.plus }, onclick: () => newXView(privateGroup) }) : null));
+    const xRows = (g, depth, mine) => {
+      const inside = xviews([g]);
+      if (term && !inside.some((v) => hit(v.name)) && !hit(g.name)) return;
+      const key = `xg:${g.id}`;
+      const edits = mine || S.admin;
+      // A group at the top holds groups, not views (Milestone lists no view directly in one), but for the user's private group.
+      out.push(row({ key, depth, icon: I.folder, text: g.name, has: true, menu: edits && (depth > 0 || g.private) ? (x, y) => menuAt(x, y, [{ label: 'New view…', run: () => newXView(g) }], g.name) : null }));
+      if (!(open.has(key) || term)) return;
+      for (const inner of g.groups) xRows(inner, depth + 1, mine);
+      for (const v of g.views) {
+        if (term && !hit(v.name) && !hit(g.name)) continue;
+        const k = `xv:${v.id}`;
+        out.push(row({ key: k, depth: depth + 1, icon: I.grid, text: v.name, more: edits ? (x, y) => xviewMenu(v, g, x, y) : null, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(k, true) }], v.name) }));
+        if (saveSaid.key === k) beside(out[out.length - 1], saveSaid.text);
+      }
+    };
+    if (xgroups === null) out.push(h('p', { class: 'hint' }, xerror || 'Reading…'));
+    else if (!xgroups.length) out.push(h('p', { class: 'hint' }, 'XProtect has no views for you.'));
+    else for (const g of xgroups) xRows(g, 0, !!g.private);
+    const top = treeBox.scrollTop;
+    const had = treeBox.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
+    fill(treeBox, ...out);
+    treeBox.scrollTop = top;
+    // One row is the stop of the Tab key: the one that had the focus, else the open one, else the first.
+    const rowOf = (key) => (key ? treeBox.querySelector(`.tn[data-key="${CSS.escape(key)}"]`) : null);
+    const stop = rowOf(had) || treeBox.querySelector('.tn.cur') || treeBox.querySelector('.tn');
+    stop?.setAttribute('tabindex', '0');
+    if (had) rowOf(had)?.focus({ preventScroll: true });
+  }
+
+  // By keyboard, as in the tree of the Configuration: arrows move and unfold, Enter and Space open (with Ctrl or Shift: pick several), the menu key opens the menu.
+  treeBox.addEventListener('keydown', (e) => {
+    const r = e.target.closest?.('.tn');
+    if (!r || e.target !== r) return;
+    const rows = [...treeBox.querySelectorAll('.tn')];
+    const at = rows.indexOf(r);
+    const to = (row) => { if (!row) return; for (const x of rows) x.tabIndex = -1; row.tabIndex = 0; row.focus(); };
+    const folds = r.getAttribute('aria-expanded');
+    if (e.key === 'ArrowDown') to(rows[at + 1]);
+    else if (e.key === 'ArrowUp') to(rows[at - 1]);
+    else if ((e.key === 'ArrowRight' && folds === 'false') || (e.key === 'ArrowLeft' && folds === 'true')) r.querySelector('.tw').click();
+    else if (e.key === 'Enter' || e.key === ' ') r.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey }));
+    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.bottom })); }
+    else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.ctrlKey && !e.shiftKey) { /* nothing to fold here: the key is still the tree's, not a step in the recordings */ }
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  treeBox.addEventListener('click', (e) => {
+    const r = e.target.closest('.tn');
+    if (!r || e.target.closest('.tm')) return;
+    const key = r.dataset.key;
+    const toggles = r.hasAttribute('aria-expanded');
+    if (toggles && (e.target.closest('.tw') || shown?.key === key)) {
+      if (open.has(key)) open.delete(key); else open.add(key);
+      keep('oxc.view.open', JSON.stringify([...open]));
+      if (e.target.closest('.tw')) return paintTree();
+    } else if (toggles) { open.add(key); keep('oxc.view.open', JSON.stringify([...open])); }
+    if (key.startsWith('c:')) {
+      const id = key.slice(2).split('@')[0];
+      if (e.ctrlKey || e.metaKey) picked = picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id];
+      else if (e.shiftKey && anchor) {
+        const order = [...treeBox.querySelectorAll('.tn[data-key^="c:"]')].map((n) => n.dataset.key);
+        const [a, b] = [order.indexOf(anchor), order.indexOf(key)].sort((x, y) => x - y);
+        picked = a < 0 ? [id] : order.slice(a, b + 1).map((k) => k.slice(2).split('@')[0]).filter((x, i, list) => list.indexOf(x) === i);
+      } else picked = [id];
+      if (!e.shiftKey) anchor = key;
+      if (picked.length > MOST) { picked = picked.slice(0, MOST); toast(`A grid shows at most ${MOST} cameras.`, { kind: 'bad' }); }
+      // Ctrl and Shift grow the selection in its own tab; a plain press opens the camera in a tab of its own.
+      return picked.length ? show(camsShown(picked, picked.length === 1 ? key : 'picked'), false, e.ctrlKey || e.metaKey || e.shiftKey) : paintTree();
+    }
+    picked = [];
+    return openKey(key);
+  });
+  // The middle button opens a row in a tab of its own.
+  treeBox.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.tn')) e.preventDefault(); });
+  treeBox.addEventListener('auxclick', (e) => {
+    const r = e.target.closest('.tn');
+    if (e.button !== 1 || !r) return;
+    e.preventDefault();
+    const key = r.dataset.key;
+    if (key.startsWith('c:')) show(camsShown([key.slice(2).split('@')[0]], key), true);
+    else if (key === 'all' || /^(g|v|xv):/.test(key)) openKey(key, true);
+  });
+
+  /** One camera or several picked ones; a selection is called so in its tab. */
+  function camsShown(ids, key, more = 0) {
+    const list = [...ids];
+    return { key: list.length === 1 ? key : 'picked', kind: 'cams', title: list.length === 1 ? cams.get(list[0])?.name || 'Camera' : 'Selection', layout: 'auto', cells: list, more };
+  }
+
+  /** What a row of the tree shows, or null when it is gone. */
+  function shownOfKey(key) {
+    if (key === 'all' || key.startsWith('g:')) {
+      const g = key === 'all' ? null : findGroup(key.slice(2));
+      if (key !== 'all' && !g) return null;
+      const ids = g ? camsIn(g) : [...cams.keys()];
+      return { key, kind: 'group', title: g ? g.name : 'All cameras', layout: 'auto', cells: ids.slice(0, MOST), more: Math.max(0, ids.length - MOST) };
+    }
+    if (key.startsWith('v:')) {
+      const v = views.find((x) => x.id === key.slice(2));
+      return v ? { key, kind: 'view', title: v.name, layout: v.layout, grid: v.grid || null, cells: v.cells.map((id) => (id && cams.has(id) ? id : null)), unseen: v.cells.map((id) => (id && !cams.has(id) ? id : null)), view: v } : null;
+    }
+    if (key.startsWith('xv:')) {
+      const found = xfind(key.slice(3));
+      if (!found) return null;
+      const { v, g, mine } = found;
+      // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
+      return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
+        other: v.cells.map((c) => c.other || null), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+    }
+    return null;
+  }
+  /** Shows a row of the tree: in the open tab, or in a new one (`fresh`, or the open tab is pinned). */
+  function openKey(key, fresh = false) {
+    const next = shownOfKey(key);
+    return next ? show(next, fresh) : paintTree();
+  }
+
+  // ---------- what a tab holds
+  // A tab keeps what it shows as the link does ("cam/<ids>", "group/<id>", "view/<id>", "xview/<id>"); cameras
+  // dropped into a grid that is no view of one's own are kept as they are ({ temp }).
+  function whatOf(s) {
+    if (!s) return null;
+    if (s.kind === 'cams') return `cam/${s.cells.join(',')}`;
+    if (s.kind === 'group') return `group/${s.key === 'all' ? 'all' : s.key.slice(2)}`;
+    if (s.kind === 'view') return `view/${s.view.id}`;
+    if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
+    if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
+    return null;
+  }
+  /** What a kept tab shows with what is known now: null when it is gone, undefined while the views of XProtect are still read. */
+  function resolve(what) {
+    if (what && typeof what === 'object') {
+      const t = what.temp;
+      if (!t || !Array.isArray(t.cells)) return null;
+      const cells = t.cells.slice(0, 64).map((id) => (typeof id === 'string' && cams.has(id) ? id : null));
+      return cells.some(Boolean) ? { key: 'temp', kind: 'temp', title: String(t.title || 'Selection'), layout: t.layout || 'auto', grid: t.grid || null, rects: Array.isArray(t.rects) ? t.rects : null, cells, unseen: null, view: null, more: 0 } : null;
+    }
+    const [kind, id] = String(what || '').split('/');
+    if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
+    if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
+    if (kind === 'view' && id) return shownOfKey(`v:${id}`);
+    if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
+    return null;
+  }
+  const KIND_ICON = { group: I.folder, view: I.grid, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall };
+  function lookOf(t) {
+    const s = t.shown;
+    if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
+    const one = s.kind === 'cams' && s.cells.length === 1 ? cams.get(s.cells[0]) : null;
+    return { title: s.title, icon: one ? (one.ptz ? I.ptz : I.camera) : s.kind === 'view' && s.view?.shared ? I.shared : KIND_ICON[s.kind] || I.grid };
+  }
+
+  search.addEventListener('input', () => { term = search.value.trim(); paintTree(); });
+
+  // ---------- views: new, save, rename, share, delete
+
+  /** The dialog of a view: its name, its layout, and for administrators whether everyone sees it. Answers the saved view.
+   *  `send(data)` saves somewhere else than the own views (a view of XProtect); the cells are then whatever stands for their contents. */
+  async function viewDialog({ title, label, name = '', grid: from = gridOf('2x2'), shared = false, cells = null, existing = null, onlyLayout = false, send = null }) {
+    const field = h('ak-field', { label: 'Name', value: name, maxlength: '80' });
+    const had = cells || existing?.cells || [];
+    const cameras = had.filter(Boolean).length;
+    // Cameras keep their place by the order of the cells; those behind the last cell move up while there is room.
+    const fitted = (count) => {
+      const out = had.slice(0, count);
+      while (out.length < count) out.push(null);
+      for (const id of had.slice(count)) { const free = id ? out.indexOf(null) : -1; if (free >= 0) out[free] = id; }
+      return out;
+    };
+    const lost = (count) => cameras - fitted(count).filter(Boolean).length;
+    const fits = h('p', { class: 'hint vw-fits', role: 'status' });
+    const tell = (g) => { const n = lost(g.cells.length); fits.textContent = n > 0 ? `${plural(n, 'camera')} of this view ${n === 1 ? 'does' : 'do'} not fit into this layout and ${n === 1 ? 'is' : 'are'} taken out of it.` : ''; fits.hidden = n <= 0; };
+    const pick = layoutEditor(from, { aspect: stage.clientHeight > 50 ? stage.clientWidth / stage.clientHeight : 16 / 9, onChange: tell });
+    tell(from);
+    const share = h('ak-check', { checked: shared ? true : null }, 'Share with everyone');
+    let saved = null;
+    const body = onlyLayout ? [pick.el, fits]
+      : [field, h('div', { class: 'cap' }, 'Layout'), pick.el, fits, S.admin && !send ? share : null];
+    await formDialog({ title, body, primary: { label, run: async () => {
+      const grid = pick.value;
+      const gone = lost(grid.cells.length);
+      const data = { grid, cells: fitted(grid.cells.length), ...(onlyLayout ? {} : { name: field.value.trim(), ...(S.admin && !send ? { shared: !!share.checked } : {}) }) };
+      if (send) saved = await send(data);
+      else {
+        saved = (existing ? await put(`viewing/views/${existing.id}`, data) : await post('viewing/views', data)).view;
+        await loadViews();
+      }
+      if (gone > 0) toast(`${plural(gone, 'camera')} did not fit into the layout and ${gone === 1 ? 'was' : 'were'} taken out of the view.`);
+    } } });
+    return saved;
+  }
+
+  async function newView() {
+    const v = await viewDialog({ title: 'New view', label: 'Create' });
+    if (v) { picked = []; openKey(`v:${v.id}`); }
+  }
+
+  /** Keeps some cameras (what is shown, a selection, a group) as a view. */
+  async function saveAs(ids, name = '') {
+    const list = ids.filter(Boolean);
+    const asShown = shown?.cells === ids && !shown.rects;
+    const v = await viewDialog({ title: 'Save as view', label: 'Save', name, grid: asShown ? shown.grid || gridOf(shown.layout, ids.length) : gridOf('auto', list.length), cells: asShown ? ids : list });
+    if (v) { picked = []; toast(`Saved view “${v.name}”`, { kind: 'ok' }); openKey(`v:${v.id}`); }
+  }
+
+  // A view the user may change keeps what is done to it: saved at once, one change after the other.
+  let saving = Promise.resolve();
+  let hintTimer = null;
+  let saveSaid = { key: '', text: '' }; // said on the row of the view (`v:<id>` or `xv:<id>`)
+  const hint = (key, text) => {
+    clearTimeout(hintTimer);
+    saveSaid = { key, text };
+    const r = treeBox.querySelector(`.tn[data-key="${CSS.escape(key)}"]`);
+    if (r) beside(r, text);
+    if (text === 'Saved') hintTimer = setTimeout(() => hint(key, ''), 2500);
+  };
+  function autosave() {
+    const v = shown.view;
+    // A cell that looks empty may hold a camera this user may not see: it stays in the view, unless a camera was put in its place.
+    const data = { cells: shown.cells.map((id, i) => id ?? shown.unseen?.[i] ?? null) };
+    hint(`v:${v.id}`, 'Saving…');
+    saving = saving.then(() => put(`viewing/views/${v.id}`, data)).then((r) => {
+      views = views.map((x) => (x.id === v.id ? r.view : x));
+      if (shown?.view?.id === v.id) shown.view = r.view;
+      hint(`v:${v.id}`, 'Saved');
+      if (!dead) paintTree(); // its row and its menu are of the view as it is now
+    }, async (e) => {
+      hint(`v:${v.id}`, '');
+      toast(`“${v.name}” could not be saved: ${e.message}`, { kind: 'bad' });
+      // The page shows what was not saved: it shows the view as the service has it again.
+      try { await loadViews(); } catch { /* shown as it is */ }
+      if (!dead && shown?.view?.id === v.id) openKey(`v:${v.id}`);
+    });
+  }
+
+  function viewMenu(listed, x, y) {
+    // The view as it is now: the row was painted before what was dropped into the view was saved.
+    const v = views.find((one) => one.id === listed.id) || listed;
+    const current = async () => { await saving; return views.find((one) => one.id === v.id) || v; };
+    const again = () => { if (shown?.view?.id === v.id) openKey(`v:${v.id}`); else paintTree(); };
+    const change = (data, text) => working(text, async () => { await put(`viewing/views/${v.id}`, data); await loadViews(); again(); });
+    menuAt(x, y, [
+      { label: 'Rename…', run: async () => {
+        const name = h('ak-field', { label: 'Name', value: v.name, maxlength: '80' });
+        await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await put(`viewing/views/${v.id}`, { name: name.value.trim() }); await loadViews(); again(); } } });
+      } },
+      { label: 'Change layout…', run: async () => { const now = await current(); if (await viewDialog({ title: `Layout of ${now.name}`, label: 'Change', grid: now.grid || gridOf(now.layout, now.cells.length), existing: now, onlyLayout: true })) again(); } },
+      { label: 'Duplicate', run: () => working('Duplicating the view…', async () => {
+        const names = new Set(views.map((x) => x.name.toLowerCase()));
+        let name = `${v.name} (copy)`;
+        for (let n = 2; names.has(name.toLowerCase()); n++) name = `${v.name} (copy ${n})`;
+        const now = await current();
+        const made = (await post('viewing/views', { name: name.slice(0, 80), ...(now.grid ? { grid: now.grid } : { layout: now.layout }), cells: now.cells })).view;
+        await loadViews();
+        openKey(`v:${made.id}`);
+      }) },
+      S.admin ? { label: v.shared ? 'Stop sharing' : 'Share with everyone', run: () => change({ shared: !v.shared }, v.shared ? 'Making the view private…' : 'Sharing the view…') } : null,
+      { label: 'Delete…', danger: true, run: async () => {
+        if (await confirmDialog(`The view is deleted${v.shared ? ' for everyone' : ''}. The cameras stay as they are.`, { title: `Delete view “${v.name}”?`, ok: 'Delete view', danger: true, run: async () => {
+          await del(`viewing/views/${v.id}`);
+          await loadViews();
+          tabs.drop((w) => w === `view/${v.id}`);
+          paintTree();
+        } })) toast(`Deleted view “${v.name}”`, { kind: 'ok' });
+      } },
+    ], v.name);
+  }
+
+  // ---------- views of XProtect: new, save, rename, delete
+  // Saved to Milestone with the user's own login, which decides. Another layout or other cells make the view
+  // anew under a new id (the service deletes the old one after): the tree and the tabs follow the new id.
+
+  /** Reads the views of XProtect again; tabs in the back say the names as they are now. */
+  async function loadX() {
+    const x = await get('viewing/xprotect');
+    if (dead) return;
+    xerror = '';
+    xgroups = x.groups;
+    let renamed = false;
+    for (const t of tabs.all()) if (t !== tabs.active && t.shown?.kind === 'xview') { const r = shownOfKey(t.shown.key); if (r) { renamed ||= r.title !== t.shown.title; t.shown = r; } }
+    if (renamed) { tabs.paint(); tabs.save(); }
+  }
+  /** What a cell of a view of XProtect is to show, as the service takes it: a camera put in, nothing, or what cell n showed before. */
+  const xcellsOf = (s) => s.cells.map((id, i) => {
+    const was = s.from[i];
+    if (id) return was !== null && s.view.cells[was]?.camera === id ? { keep: was } : id;
+    return was !== null ? { keep: was } : null;
+  });
+  const xmoved = new Map(); // id of a view of XProtect → the id it was made anew under
+  const xnow = (id) => { for (let n = 0; xmoved.has(id) && n < 50; n++) id = xmoved.get(id); return id; };
+  /** After a save: the view under its id now, in every tab that showed it. */
+  async function afterX(r, oldId) {
+    const id = r.view?.id || oldId;
+    if (id !== oldId) xmoved.set(oldId, id);
+    await loadX();
+    if (dead) return id; // the mode went meanwhile: nothing is drawn or connected any more
+    if (r.replaced || id !== oldId) for (const t of tabs.all()) if (t.shown?.kind === 'xview' && t.shown.key === `xv:${oldId}`) t.shown = shownOfKey(`xv:${id}`) || t.shown;
+    if (shown?.kind === 'xview' && (shown.key === `xv:${oldId}` || shown.key === `xv:${id}`)) { shown = shownOfKey(`xv:${id}`) || shown; tabs.update(shown); render(); writeHash(); }
+    tabs.paint();
+    tabs.save();
+    paintTree();
+    return id;
+  }
+  /** A failed save that left both views says so, and shows the one that was made. */
+  async function failedX(e, oldId) {
+    if (e.body?.made?.id) { try { await afterX({ view: { id: e.body.made.id }, replaced: oldId }, oldId); } catch { /* shown as it is */ } }
+  }
+  // Cameras dropped into a view of XProtect, or taken out of it, are saved at once, one save after the other.
+  let xsaving = Promise.resolve();
+  function xautosave() {
+    const s = shown;
+    const cellsNow = xcellsOf(s);
+    const first = s.key.slice(3);
+    hint(s.key, 'Saving…');
+    xsaving = xsaving.then(async () => {
+      // An earlier save made the view anew meanwhile: this one goes to the view as it is now, whose cells are where they were.
+      const id = xnow(first);
+      const seen = id === first ? s.view.modified : shownOfKey(`xv:${id}`)?.view.modified;
+      const r = await put(`viewing/xprotect/views/${id}`, { cells: cellsNow, seen });
+      const at = await afterX(r, id);
+      hint(`xv:${at}`, 'Saved');
+    }).catch(async (e) => {
+      hint(`xv:${xnow(first)}`, '');
+      toast(`“${s.view.name}” could not be saved: ${e.message}`, { kind: 'bad' });
+      await failedX(e, xnow(first));
+      try { await loadX(); } catch { /* shown as it is */ }
+      const back = shown?.kind === 'xview' ? shownOfKey(shown.key) : null;
+      if (!dead && back) { shown = back; tabs.update(shown); render(); paintTree(); }
+    });
+  }
+  /** A layout of XProtect (places in thousandths) as squares of the editor, when it is one: else as many equal cells. */
+  function gridOfRects(rects) {
+    let best = null;
+    for (let rows = 1; rows <= SIDE; rows++) {
+      for (let cols = 1; cols <= SIDE; cols++) {
+        if (best && cols * rows >= best.cols * best.rows) continue;
+        const near = (v, n) => Math.abs(v * n - Math.round(v * n)) < 0.03;
+        if (!rects.every((r) => near(r.x, cols) && near(r.x + r.w, cols) && near(r.y, rows) && near(r.y + r.h, rows))) continue;
+        const cells = rects.map((r) => { const x = Math.round(r.x * cols); const y = Math.round(r.y * rows); return { x, y, w: Math.round((r.x + r.w) * cols) - x, h: Math.round((r.y + r.h) * rows) - y }; });
+        const taken = new Set();
+        let whole = cells.every((c) => c.w > 0 && c.h > 0 && c.x + c.w <= cols && c.y + c.h <= rows);
+        for (const c of cells) for (let y = c.y; whole && y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) { if (taken.has(`${x},${y}`)) whole = false; taken.add(`${x},${y}`); }
+        if (whole && taken.size === cols * rows) best = { cols, rows, cells };
+      }
+    }
+    return best || gridOf('auto', rects.length);
+  }
+  async function newXView(g) {
+    const v = await viewDialog({ title: `New view in ${g.name}`, label: 'Create', send: async (data) => {
+      const r = await post(`viewing/xprotect/groups/${g.id}/views`, { name: data.name, grid: data.grid, cells: data.grid.cells.map(() => null) });
+      await loadX();
+      return r.view;
+    } });
+    if (v) { open.add(`xg:${g.id}`); keep('oxc.view.open', JSON.stringify([...open])); picked = []; openKey(`xv:${v.id}`); }
+  }
+  function xviewMenu(v, g, x, y) {
+    const key = `xv:${v.id}`;
+    // A save may make the view anew under another id meanwhile: the actions work on the id it has once that save is done.
+    const now = () => shownOfKey(`xv:${xnow(v.id)}`);
+    menuAt(x, y, [
+      { label: 'Open in new tab', run: () => openKey(key, true) },
+      { label: 'Rename…', run: async () => {
+        const name = h('ak-field', { label: 'Name', value: v.name, maxlength: '80' });
+        await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await xsaving; const s = now(); if (!s) throw new Error('This view no longer exists'); const id = xnow(v.id); await afterX(await put(`viewing/xprotect/views/${id}`, { name: name.value.trim(), seen: s.view.modified }), id); } } });
+      } },
+      { label: 'Change layout…', run: async () => {
+        await xsaving;
+        const s = now();
+        if (!s) return;
+        // What each cell shows goes along with it: by the order of the cells, as with a view of one's own.
+        const tokens = s.view.cells.map((c, i) => (c.camera || c.other || s.cells[i] ? { from: i } : null));
+        await viewDialog({ title: `Layout of ${s.title}`, label: 'Change', grid: gridOfRects(s.rects), cells: tokens, onlyLayout: true, send: async (data) => {
+          const cells = data.cells.map((t) => (t ? { keep: t.from } : null));
+          const id = xnow(v.id); try { const r = await put(`viewing/xprotect/views/${id}`, { grid: data.grid, cells, seen: s.view.modified }); await afterX(r, id); return r.view; } catch (e) { await failedX(e, id); throw e; }
+        } });
+      } },
+      { label: 'Delete…', danger: true, run: async () => {
+        if (await confirmDialog(`The view is deleted in XProtect, for everyone who sees ${g.private ? 'it' : `the group ${g.name}`}. The cameras stay as they are.`, { title: `Delete view “${v.name}”?`, ok: 'Delete view', danger: true, run: async () => {
+          await xsaving;
+          const id = xnow(v.id);
+          await del(`viewing/xprotect/views/${id}`);
+          await loadX();
+          tabs.drop((w) => w === `xview/${id}` || w === `xview/${v.id}`);
+          paintTree();
+        } })) toast(`Deleted view “${v.name}”`, { kind: 'ok' });
+      } },
+    ], v.name);
+  }
+
+  // ---------- the grid
+
+  const selected = () => cells[sel] || null;
+
+  function endCells() {
+    cancelAnimationFrame(frame);
+    clearInterval(figuresTimer);
+    for (const c of cells) { clearTimeout(c.resize); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
+    session?.close();
+    line?.destroy();
+    session = line = null;
+    cells = [];
+  }
+
+  /** A further cell of a camera the view shows already: the same pictures, decoded once and drawn again. */
+  function mirrorOf(c, first) {
+    const canvas = h('canvas', { class: 'live-pic', width: '16', height: '9' });
+    const said = h('div', { class: 'arc-note', dataset: { name: c.cam.name } });
+    const el = h('div', { class: 'live', dataset: { shows: 'none' } }, canvas, said, h('span', { class: 'live-name' }, c.cam.name));
+    const ctx = canvas.getContext('2d');
+    let frame = 0;
+    let n = 0;
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      if (++n % 2) return; // every other frame is as often as a camera sends
+      const src = first.player ? first.player.el : first.live?.el;
+      const from = src?.querySelector('canvas');
+      const pic = !!from && src.dataset.shows === 'pic' && from.width > 16;
+      if (pic) {
+        if (canvas.width !== from.width || canvas.height !== from.height) { canvas.width = from.width; canvas.height = from.height; }
+        try { ctx.drawImage(from, 0, 0); } catch { /* a picture that is being changed is skipped */ }
+      }
+      if (pic !== (el.dataset.shows === 'pic') || n % 60 === 0) {
+        el.dataset.shows = pic ? 'pic' : 'none';
+        const text = pic || !src ? '' : src.dataset.shows === 'card' ? src.querySelector('.live-card strong')?.textContent || '' : src.dataset.shows === 'wait' ? 'Connecting…' : src.querySelector('.arc-note')?.textContent || '';
+        if (said.textContent !== text) said.textContent = text;
+        said.hidden = pic;
+      }
+    };
+    tick();
+    return { el, destroy() { cancelAnimationFrame(frame); canvas.width = canvas.height = 2; } };
+  }
+
+  function liveInto(c, size) {
+    const before = c.live?.el.querySelector('canvas');
+    const poster = before && before.width > 16 ? before : null;
+    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster });
+    if (c.live) { c.live.el.replaceWith(next.el); c.live.destroy(); } else c.box.prepend(next.el);
+    c.live = next;
+    c.size = size;
+    next.start();
+    if (c.ptz) next.el.append(c.ptz.el);
+    c.zoom?.again();
+    sharpen(c);
+  }
+  /** A picture that is shown larger (in this cell, or in another one of the same camera) is drawn with as many more pixels,
+   *  and once the zoom rests it is asked for in full: the small picture of a tile has nothing more to show. */
+  function sharpen(c) {
+    const first = c.same || c;
+    if (!first.live) return;
+    first.live.sharpen(Math.max(1, ...cells.filter((x) => (x.same || x) === first).map((x) => x.zoom?.z || 1)), client.fit === 'fill');
+    clearTimeout(first.resize);
+    if (sizeOf(first) !== first.size) first.resize = setTimeout(() => { if (cells.includes(first) && sizeOf(first) !== first.size) liveInto(first, sizeOf(first)); }, 700);
+  }
+  const sizeOf = (first) => (cells.length === 1 || cells.some((x) => (x.same || x) === first && (x.index === big || x.zoom?.z > 1)) ? 'full' : 'tile');
+
+  function render() {
+    // Recordings stay where they were when the grid is built again (another layout, a camera dropped in, another view): the time, and playing.
+    const carry = session && mode === 'archive' ? { time: session.now(), play: session.clock.playing ? session.clock.speed : 0 } : null;
+    const zoomed = cells.filter((c) => c.zoom?.z > 1).map((c) => [c.index, c.cam.id, c.zoom.state]);
+    // A camera that is live in the grid before and after (another tab, another layout) keeps its connection.
+    const spare = new Map();
+    for (const c of cells) if (c.live && !c.same) { spare.set(`${c.cam.id} ${c.size}`, c.live); c.live = null; }
+    endCells();
+    for (const v of spare.values()) { const pic = v.el.querySelector('.live-pic'); if (pic) pic.style.transform = ''; v.el.remove(); }
+    delete said.dataset.own;
+    said.textContent = '';
+    big = null;
+    fill(grid);
+    grid.classList.remove('one-big');
+    document.title = shown ? `${shown.title} · OpenXClient` : 'Viewing · OpenXClient';
+    el.classList.toggle('has-tabs', !tabs.el.hidden);
+    paintPick();
+    if (!shown) {
+      for (const v of spare.values()) v.destroy();
+      fill(grid, h('ak-empty', { heading: 'Pick a camera, a group or a view' }));
+      paintBar();
+      return;
+    }
+    const lines = shown.rects ? null : shown.grid || gridOf(shown.layout, shown.cells.length);
+    const places = shown.rects || gridRects(lines);
+    grid.classList.toggle('lines', !!lines);
+    grid.style.gridTemplateColumns = lines ? `repeat(${lines.cols}, minmax(0, 1fr))` : '';
+    grid.style.gridTemplateRows = lines ? `repeat(${lines.rows}, minmax(0, 1fr))` : '';
+    const list = shown.cells.slice(0, places.length);
+    while (list.length < places.length) list.push(null);
+    const anyPlayback = list.some((id) => id && cams.get(id)?.playback);
+    mode = wanted === 'archive' && anyPlayback ? 'archive' : 'live';
+    // A reason first, when one is asked (reasons.js): Live until it is given, and Live it stays when it is not.
+    if (mode === 'archive' && reasonOwed()) {
+      mode = 'live';
+      openArchive().then((ok) => {
+        if (dead || wanted !== 'archive' || mode === 'archive') return; // Live chosen meanwhile, or another answer to the same question opened it
+        if (!ok) { wanted = 'live'; startAt = 0; modeSeg.value = mode; writeHash(); return; } // the time of a link goes with its Archive
+        if (!shown || !cells.some((c) => c.cam?.playback)) return;
+        const large = big;
+        render();
+        writeHash();
+        if (large !== null && cells[large]) enlarge(large);
+      });
+    } else if (mode === 'live') startAt = 0; // a link's time is for its own Archive, not for one opened later
+    modeSeg.value = mode;
+    cells = places.map((p, i) => {
+      const cam = list[i] ? cams.get(list[i]) : null;
+      const box = h('div', { class: 'vw-cell', tabindex: '0', dataset: { cell: i }, style: lines ? `grid-area:${lines.cells[i].y + 1} / ${lines.cells[i].x + 1} / span ${lines.cells[i].h} / span ${lines.cells[i].w}` : `left:${p.x * 100}%;top:${p.y * 100}%;width:${p.w * 100}%;height:${p.h * 100}%` });
+      if (tabs.el.hidden && p.y < 0.001 && p.x + p.w > 0.999) box.classList.add('at-corner'); // the round button of the corner lies over it: its tools stand beside that
+      const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
+      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
+      box.addEventListener('pointerdown', () => select(i));
+      box.addEventListener('focus', () => select(i));
+      box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring')) enlarge(big === i ? null : i); });
+      box.addEventListener('dragover', (e) => { if (takesDrops() && [...e.dataTransfer.types].includes('application/x-oxc-cameras')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
+      box.addEventListener('dragleave', () => box.classList.remove('drop'));
+      box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('drop'); if (!takesDrops()) return; let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-oxc-cameras')); } catch { /* not ours */ } if (ids.length) dropInto(i, ids); });
+      return c;
+    });
+    grid.append(...cells.map((c) => c.box));
+    const withCam = cells.filter((c) => c.cam);
+    if (mode === 'live') {
+      const firstOf = new Map(); // a camera is watched once, however many cells show it
+      for (const c of withCam) {
+        if (!c.cam.live) { c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), NO_LIVE)); continue; }
+        if (firstOf.has(c.cam.id)) { c.same = firstOf.get(c.cam.id); c.mirror = mirrorOf(c, c.same); c.box.prepend(c.mirror.el); continue; }
+        firstOf.set(c.cam.id, c);
+        const size = cells.length === 1 ? 'full' : 'tile';
+        const again = spare.get(`${c.cam.id} ${size}`);
+        if (again) { spare.delete(`${c.cam.id} ${size}`); c.live = again; c.size = size; c.box.prepend(again.el); } else liveInto(c, size);
+        // The live picture first, the tools of the cell over it (below).
+      }
+    } else if (withCam.length) {
+      const firstOf = new Map();
+      const once = withCam.filter((c) => !firstOf.has(c.cam.id) && firstOf.set(c.cam.id, c));
+      const played = once.slice(0, playMost);
+      if (once.length > playMost) toast(`Recordings are played for ${playMost} cameras at once: ${plural(once.length - playMost, 'camera')} of this view ${once.length - playMost === 1 ? 'is' : 'are'} not played.`, { kind: 'warn' });
+      session = archiveSession({ cameras: played.map((c) => ({ id: c.cam.id, name: c.cam.name })), time: startAt || carry?.time || Date.now() - 15000, play: startAt ? 0 : carry?.play || 0, onClock, onEnd: (text, state) => { if (state === 'reason') { setTimeout(() => reasonRefused(text)); return; } said.dataset.own = '1'; said.textContent = text; } });
+      startAt = 0;
+      played.forEach((c, n) => { c.player = session.cells[n]; c.box.prepend(c.player.el); });
+      for (const c of withCam) {
+        if (c.player) continue;
+        const first = firstOf.get(c.cam.id);
+        if (first.player) { c.same = first; c.player = first.player; c.mirror = mirrorOf(c, first); c.box.prepend(c.mirror.el); } else c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), `Not played: recordings are played for ${playMost} cameras at once, and this view has ${once.length}.`));
+      }
+      line = timeline({ now: () => session.now(), seek: (time, exact) => { session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest() });
+      // A row per camera that is played, in the order of the cells.
+      lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
+      line.cameras(rowsShown());
+      fill(lineBox, line.el);
+      const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
+      frame = requestAnimationFrame(tick);
+    }
+    for (const v of spare.values()) v.destroy();
+    for (const c of withCam) {
+      // While the PTZ layer is open the wheel and the pointer are the camera's own.
+      c.zoom = zoomer(c.box, { picture: () => c.box.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => !c.ptz, onChange: () => sharpen(c) });
+      const was = zoomed.find(([index, id]) => index === c.index && id === c.cam.id);
+      if (was) c.zoom.set(was[2]);
+      const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
+      c.box.append(h('div', { class: 'vw-tools' },
+        tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
+        mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
+        cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
+        shown.kind === 'view' && shown.view.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; autosave(); render(); }) : null,
+        shown.kind === 'xview' && shown.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
+    }
+    if (!cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
+    select(sel, true);
+    paintBar();
+    dress();
+  }
+
+  function select(i, force = false) {
+    if (i === sel && !force) return;
+    sel = i;
+    for (const c of cells) c.box.classList.toggle('sel', c.index === sel && cells.length > 1);
+    const lineOf = selected()?.cam?.playback ? selected().cam.id : cells.find((c) => c.cam?.playback)?.cam.id || null;
+    if (lineCam !== lineOf) marks = { from: null, to: null };
+    lineCam = lineOf;
+    line?.choose(lineOf);
+    paintMarks();
+    // Where its recordings begin is as far as the band goes to the right.
+    if (line && lineOf && cams.get(lineOf)?.sequences !== false) get(`archive/sequence?cameras=${lineOf}&time=86400000&dir=1`).then((found) => { if (Number.isFinite(found?.time) && lineCam === lineOf) line?.choose(lineOf, found.time); }, () => {});
+  }
+
+  // The rows of the timeline: every camera that is played, or only the one that is shown large.
+  let lineRows = [];
+  const rowsShown = () => { const id = big !== null ? cells[big]?.cam?.id : null; const one = id ? lineRows.filter((r) => r.id === id) : []; return one.length ? one : lineRows; };
+  function enlarge(i) {
+    const was = big;
+    big = i;
+    grid.classList.toggle('one-big', big !== null);
+    for (const c of cells) { c.box.classList.toggle('big', c.index === big); const b = c.box.querySelector('.vw-tool.size'); if (b) { b.innerHTML = c.index === big ? I.small : I.large; b.dataset.tip = c.index === big ? 'Back to the grid (double click)' : 'Enlarge (double click)'; b.setAttribute('aria-label', b.dataset.tip); } }
+    // A live cell gets the full picture while it is large, and the small one again after.
+    if (mode === 'live' && cells.length > 1) for (const n of [was, big]) { const c = cells[n]?.same || cells[n]; if (c?.live && c.size !== sizeOf(c)) liveInto(c, sizeOf(c)); }
+    if (big !== null) select(big);
+    if (mode === 'archive' && line) line.cameras(rowsShown());
+    paintFigures();
+  }
+
+  function togglePtz(c, button) {
+    if (c.ptz) { c.ptz.destroy(); c.ptz = null; } else {
+      c.ptz = ptzLayer({ cameraId: c.cam.id, name: c.cam.name, picture: () => c.live?.el.querySelector('canvas'), fills: () => client.fit === 'fill' });
+      c.live.el.append(c.ptz.el);
+      c.zoom.reset(); // the camera is moved by what the whole picture shows
+    }
+    button.setAttribute('aria-pressed', String(!!c.ptz));
+    button.classList.toggle('on', !!c.ptz);
+  }
+
+  // A view of XProtect and a shared view of somebody else are shown as they are: nothing is dropped into them (they can be saved as a view of one's own).
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && !(shown.kind === 'xview' && !shown.canEdit) && !(shown.kind === 'view' && !shown.view.canEdit);
+  function dropInto(i, ids) {
+    const known = ids.filter((id) => cams.has(id));
+    if (!known.length) return;
+    const next = shown.cells.slice(0, cells.length);
+    while (next.length < cells.length) next.push(null);
+    // The first camera goes where it was dropped, the others into the cells after it.
+    known.slice(0, cells.length).forEach((id, n) => { next[(i + n) % cells.length] = id; });
+    if (shown.kind === 'view' && shown.view.canEdit) {
+      // A camera put into a cell that holds one the user may not see takes its place.
+      const unseen = (shown.unseen || []).map((id, n) => (next[n] ? null : id));
+      shown = { ...shown, cells: next, unseen };
+      autosave();
+    } else if (shown.kind === 'xview') {
+      // Into a view of XProtect: what the cells showed before gives way to the cameras put in, and the view is saved (made anew).
+      const touched = (n) => next[n] !== shown.cells[n];
+      shown = { ...shown, cells: next, unseen: shown.unseen.map((id, n) => (touched(n) ? null : id)), other: shown.other.map((o, n) => (touched(n) ? null : o)), from: shown.from.map((f, n) => (touched(n) ? null : f)) };
+      xautosave();
+    }
+    // Anything else is a grid for now: it stays until something else is picked, or it is saved as a view.
+    else shown = { ...shown, key: 'temp', kind: 'temp', title: shown.kind === 'view' || shown.kind === 'xview' ? `${shown.title} (changed, not saved)` : shown.kind === 'temp' ? shown.title : 'Selection', view: null, cells: next, unseen: null, more: 0 };
+    tabs.update(shown);
+    sel = i;
+    render();
+    paintTree();
+  }
+
+  // What is shown and is no view of the user's own can be kept as one.
+  const keepable = () => !!shown && (shown.kind !== 'view' || !shown.view.canEdit) && shown.cells.some(Boolean);
+  const others = () => (shown?.kind === 'view' && !shown.view.canEdit) || (shown?.kind === 'xview' && !shown.canEdit);
+  const keepShown = () => saveAs(shown.cells, shown.kind === 'cams' || shown.kind === 'temp' ? '' : shown.title);
+  /** Under the tree, while a view of somebody else is shown (of XProtect, or shared): whose it is, and that it can be kept as an own one.
+   *  Cameras, a group or a selection have no such line: "Save as view…" is in the menu of their row and in the one of the pictures. */
+  function paintPick() {
+    pickBar.hidden = !(keepable() && others());
+    if (!pickBar.hidden) fill(pickBar, h('span', { class: 'grow' }, shown.kind === 'xview' ? 'A view of XProtect' : `A shared view of ${shown.view.owner}`), h('button', { class: 'pill tiny', type: 'button', onclick: keepShown }, 'Save as view…'));
+  }
+
+  /** Shows what was picked (in the tree, by a link): in the open tab, or in a new one when it is pinned or `fresh` is asked for. A running sequence ends. */
+  function show(next, fresh = false, here = false) {
+    pendingX = null; // something else was picked while the views of XProtect were still read
+    tabs.stop();
+    if (next) tabs.put(next, fresh ? 'new' : here ? 'here' : 'auto');
+    apply(next ? tabs.active?.shown || next : null);
+  }
+  let applied = false; // the grid showed something (or nothing) once: it no longer says it reads the cameras
+  /** Puts a thing into the grid (the open tab's, or nothing). */
+  function apply(next) {
+    applied = true;
+    shown = next;
+    if (next && next.kind !== 'wall') beforeWall = next;
+    for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
+    sel = 0;
+    render();
+    writeHash(); // after render, which decides Live or Archive (Live while a reason is asked)
+    paintTree();
+  }
+
+  // ---------- XVideo-Wall (wall.js): what an entry shows this user, in the one tab of the wall
+  let wallTimer = null;
+  let wallLater = null; // a word that came before the cameras were read
+  let beforeWall = null; // what showed last that is not the wall: cameras into one cell go into its grid
+  const placesOf = (s) => s.rects?.length || (s.grid || gridOf(s.layout, s.cells.length)).cells.length;
+  function wallShown(word) {
+    const s = word.show || {};
+    const base = { key: 'wall', kind: 'wall', title: word.name || 'XVideo-Wall', wall: word.entry, more: 0, unseen: null, other: null, view: null, blank: false };
+    const alone = (text, blank = false) => ({ ...base, layout: '1', cells: [null], other: [text], blank });
+    if (s.kind === 'blank') return alone('', true);
+    if (s.kind === 'view' || s.kind === 'xview') {
+      const r = s.id ? shownOfKey(`${s.kind === 'view' ? 'v' : 'xv'}:${s.id}`) : null;
+      if (!r) return alone(s.kind === 'xview' && xgroups === null ? 'The views of XProtect are still read' : 'A view that is not yours to see, or gone');
+      return { ...r, ...base, cells: [...r.cells], unseen: r.unseen ? [...r.unseen] : null, other: r.other ? [...r.other] : null };
+    }
+    // A camera the user may not see comes as nothing (the service leaves it out): its cell says so.
+    const ids = (s.cameras || []).slice(0, MOST);
+    const seen = ids.map((id) => (id && cams.has(id) ? id : null));
+    const hidden = ids.map((id) => (id && cams.has(id) ? null : id || 'hidden'));
+    const into = beforeWall && s.cell ? beforeWall : null;
+    if (into) {
+      const n = placesOf(into);
+      const cells = Array.from({ length: n }, (_, i) => into.cells[i] ?? null);
+      const unseen = Array.from({ length: n }, (_, i) => into.unseen?.[i] ?? null);
+      const other = Array.from({ length: n }, (_, i) => into.other?.[i] ?? null);
+      const from = Math.min(Math.max(1, s.cell), n) - 1;
+      ids.forEach((_, k) => { const i = from + k; if (i < n) { cells[i] = seen[k]; unseen[i] = hidden[k]; other[i] = null; } });
+      return { ...base, layout: into.layout, grid: into.grid || null, rects: into.rects || null, cells, unseen, other };
+    }
+    return { ...base, layout: 'auto', cells: seen, unseen: hidden };
+  }
+  function wallWord(word) {
+    if (dead) return;
+    if (!applied) { wallLater = word; return; }
+    const s = word.show || {};
+    clearTimeout(wallTimer);
+    wallTimer = null;
+    const ended = () => { wallTimer = null; tabs.unwall(); el.classList.toggle('has-tabs', !tabs.el.hidden); };
+    if (s.kind === 'back') { ended(); return; }
+    // The Archive, a dialog, or a word that waited while the Configuration showed: a tab, and the screen stays as it is.
+    const busy = !!word.waited || mode === 'archive' || wanted === 'archive' || !!document.querySelector('dialog[open], body > [role="menu"]');
+    const open = !busy || tabs.active?.kind === 'wall';
+    const next = wallShown(word);
+    tabs.wall(next, open);
+    if (open) apply(next);
+    else {
+      el.classList.toggle('has-tabs', !tabs.el.hidden);
+      if (!word.waited) toast(`XVideo-Wall “${next.title}” is in a tab of its own`);
+    }
+    if (word.for > 0) wallTimer = setTimeout(ended, word.for * 1000);
+  }
+
+  // ---------- the bar
+
+  let lineCam = null; // the camera the timeline is of
+  // The figures that lie over the pictures (setting "Stream statistics"): what arrives at each cell and what is drawn of it, once a second.
+  // The first rows are the ones that stay when a cell is too small for all of them (app.css cuts whole rows off).
+  const CODEC = { h264: 'H.264', h265: 'H.265', jpeg: 'JPEG' };
+  const about = new Map(); // the recording server, hardware and address of a camera: read once, when they are first to be shown
+  let aboutBusy = false;
+  async function readAbout() {
+    if (aboutBusy || !client.stats || dead) return;
+    const ids = [...new Set(cells.filter((c) => c.cam).map((c) => c.cam.id))].filter((id) => !about.has(id));
+    if (!ids.length) return;
+    aboutBusy = true;
+    await pool(ids, 4, async (id) => { try { about.set(id, await get(`status/devices/${encodeURIComponent(id)}`)); } catch { /* not known yet: asked again with the next reading of the states */ } }, () => {}, () => dead || !client.stats);
+    aboutBusy = false;
+    paintFigures();
+    if (cells.some((c) => c.cam && !ids.includes(c.cam.id) && !about.has(c.cam.id))) readAbout(); // something else was picked meanwhile
+  }
+  function figuresOf(c) {
+    const player = mode === 'archive' ? c.player : (c.same || c).live;
+    const info = mode === 'archive' ? { config: player?.config } : player?.info;
+    const t = player?.stats;
+    if (!t?.got || !info?.config) return [];
+    const clock = session?.clock;
+    const still = mode === 'archive' && !clock?.playing;
+    const m = c.read(t, mode === 'archive' ? `${clock?.playing} ${clock?.speed}` : '');
+    const jpeg = info.config.kind === 'jpeg';
+    const fps = (v) => (v === null || still ? '–' : (v < 9.5 ? String(Number(v.toFixed(1))) : String(Math.round(v))));
+    // A recording has the bit rate it was recorded with, however fast it is played.
+    const rate = mode === 'archive' && !jpeg ? (t.group ? (t.group.bytes * 1000) / t.group.ms : null) : still ? null : m.bytesPerSecond;
+    const r = about.get(c.cam.id);
+    const size = t.width ? `${t.width}×${t.height}` : '';
+    const codec = CODEC[info.config.kind] || String(info.config.kind).toUpperCase();
+    // Few rows: what belongs together shares one.
+    const says = [
+      ['FPS', `Stream ${fps(m.received)} · Rendered ${fps(m.shown)}`],
+      ['Video', [[size, rate === null ? '' : bitrate(rate)].filter(Boolean).join(' @ '), codec].filter(Boolean).join(' · ')],
+      ['Frames', `Dropped ${m.dropped}${jpeg ? '' : ` · Queued ${m.queue}`}`],
+    ];
+    if (mode === 'archive') says.unshift(['Picture of', player.shownAt ? `${dayText(player.shownAt)} ${clockText(player.shownAt)}` : '–']);
+    if (!jpeg) says.push(['GOP', t.group ? `${plural(t.group.pictures, 'frame')} · ${bytes(t.group.bytes)}` : '–']);
+    if (r) says.push(...[['Server', r.recorderName], ['Hardware', r.hardwareName], ['Address', r.address]].filter(([, v]) => v));
+    return says;
+  }
+  function paintFigures() {
+    if (!client.stats || document.hidden) return;
+    for (const c of cells) {
+      if (!c.figures || (big !== null && c.index !== big)) continue;
+      const says = figuresOf(c);
+      const names = says.map(([name]) => name).join();
+      if (names !== c.figures.dataset.rows) {
+        c.figures.dataset.rows = names;
+        fill(c.figures, ...says.map(([name]) => h('div', {}, h('span', {}, name), h('b', {}))));
+      }
+      // Only what changed is written: nothing is laid out for the rest.
+      says.forEach(([, text], i) => { const value = c.figures.children[i].lastChild; if (value.textContent !== text) value.textContent = text; });
+    }
+  }
+  /** Brings the cells in line with the settings of this browser. The players and their connections stay as they are. */
+  function dress() {
+    grid.classList.toggle('fills', client.fit === 'fill');
+    grid.classList.toggle('dots', client.dots);
+    grid.classList.toggle('stats', client.stats);
+    grid.classList.toggle('name-hover', client.name === 'hover');
+    clearInterval(figuresTimer);
+    for (const c of cells) {
+      if (!c.zoom) continue; // a cell without a camera
+      c.zoom.again();
+      sharpen(c);
+      if (client.stats === !!c.figures) continue;
+      if (client.stats) {
+        c.read = meter();
+        c.figures = h('div', { class: 'vw-figures' });
+        c.box.append(h('div', { class: 'vw-over' }, c.figures));
+      } else { c.figures.parentElement.remove(); c.figures = null; }
+    }
+    if (!client.stats) return;
+    paintFigures();
+    figuresTimer = setInterval(paintFigures, 1000);
+    readAbout();
+  }
+  const undress = onClient(dress);
+
+  function paintBar() {
+    const archive = mode === 'archive' && !!session;
+    bar.hidden = !archive;
+    gap.style.width = `${tab.offsetWidth}px`;
+    tabShow(tab.matches(':hover'));
+    modeSeg.toggleAttribute('disabled', !shown && !configure); // with nothing shown only the way to the Configuration is of use
+    el.classList.toggle('is-archive', archive);
+    paintMarks();
+  }
+
+  function paintClock() {
+    const now = line.centre(); // the time in the middle of the timeline: the clock, or where the band is dragged to
+    const playing = session.clock.playing;
+    // Only when it changes: an icon that is built anew under a pressed pointer takes the press with it (no click follows).
+    if (playBtn.dataset.playing !== String(playing)) { playBtn.dataset.playing = String(playing); playBtn.innerHTML = playing ? I.pause : I.play; }
+    playBtn.setAttribute('aria-label', playing ? 'Pause (Space)' : 'Play (Space)');
+    playBtn.dataset.tip = playing ? 'Pause (Space)' : 'Play (Space)';
+    backBtn.classList.toggle('primary', playing && session.clock.speed < 0);
+    playBtn.classList.toggle('primary', playing && session.clock.speed > 0);
+    if (!when.editing) when.set(Math.floor(now / 1000) * 1000);
+    line.paint();
+    const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : line.empty ? 'This camera has no recordings in this part of the timeline.' : '';
+    const text = clockNote || line.error || none;
+    if (said.textContent !== text && !said.dataset.own) said.textContent = text;
+    // The link in the address follows the clock: once a second while it plays.
+    if (performance.now() - hashAt > 1000) writeHash();
+  }
+  let hashAt = 0;
+
+  function onClock(c) {
+    clockNote = c.note || '';
+    if (c.note || !c.playing) writeHash();
+    if (Math.abs(c.speed) !== speed && c.playing) { speed = Math.abs(c.speed); speedBtn.textContent = speedText(speed); }
+    line?.show(c.time);
+    if (!c.playing) paintFigures();
+  }
+
+  const togglePlay = () => { if (!session) return; if (session.clock.playing) session.pause(); else session.play(speed); };
+  const step = (dir) => { const c = selected()?.player ? selected() : cells.find((x) => x.player); if (session && c) session.step(dir, c.player.index); };
+  const setSpeed = (s) => { speed = s; speedBtn.textContent = speedText(s); if (session?.clock.playing) session.play(session.clock.speed < 0 ? -s : s); };
+  async function sequence(dir, from = null) {
+    if (!session) return;
+    const ids = cells.filter((c) => c.cam?.playback && c.cam.sequences !== false).map((c) => c.cam.id);
+    if (!ids.length) { toast('Milestone does not allow you to read where these cameras have recordings.', { kind: 'warn' }); return; }
+    const at = from ?? session.now();
+    try {
+      const found = await get(`archive/sequence?cameras=${ids.join(',')}&time=${Math.round(at)}&dir=${dir}`);
+      if (found.time === null || found.time === undefined || (dir > 0 ? found.time <= at : found.time >= at)) { toast(dir > 0 ? 'There is no later recording.' : 'There is no earlier recording.', { kind: 'warn' }); return; }
+      session?.seek(found.time, true);
+      line?.show(found.time);
+    } catch (e) { toast(e.message, { kind: 'bad' }); }
+  }
+  // ---------- the span for an export
+
+  const exportCam = () => (lineCam && cams.get(lineCam)?.export ? cams.get(lineCam) : null);
+  function paintMarks() {
+    const cam = mode === 'archive' && session ? exportCam() : null;
+    exportBox.hidden = !cam;
+    line?.marks(cam ? marks.from : null, cam ? marks.to : null);
+    const whole = marks.from !== null && marks.to !== null;
+    exportBtn.disabled = !whole;
+    exportBtn.dataset.tip = whole ? `Export ${lengthText(marks.to - marks.from)} of ${cam?.name || 'this camera'}` : 'Set the start and the end of the span first';
+    markIn.classList.toggle('on', marks.from !== null);
+    markOut.classList.toggle('on', marks.to !== null);
+  }
+  function mark(which) {
+    if (!session || !exportCam()) return;
+    const at = Math.round(line ? line.centre() : session.now());
+    marks = { ...marks, [which]: at };
+    // An end before the begin (or a begin after the end) starts the span anew from this mark.
+    if (marks.from !== null && marks.to !== null && marks.to <= marks.from) marks = which === 'from' ? { from: at, to: null } : { from: null, to: at };
+    paintMarks();
+  }
+  async function exportSpan() {
+    const cam = exportCam();
+    if (!cam || marks.from === null || marks.to === null) return;
+    // The cameras shown beside it may go into the same export.
+    if (await exportsOf.ask(cam, marks.from, marks.to, cells.map((c) => c.cam).filter((c) => c?.export))) { marks = { from: null, to: null }; paintMarks(); }
+  }
+
+  const toLatest = () => { if (session) { session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };
+
+  speedBtn.addEventListener('click', () => { const b = speedBtn.getBoundingClientRect(); menuAt(b.left, b.top - 8, SPEEDS.map((s) => ({ label: `${speedText(s)}${s > 4 ? ' (key frames)' : ''}${s === speed ? '  ✓' : ''}`, run: () => setSpeed(s) })), 'Speed'); });
+  latest.addEventListener('click', toLatest);
+  when.addEventListener('change', () => { const at = when.value; if (session && Number.isFinite(at)) { session.seek(Math.min(at, Date.now()), true); line?.show(at); } });
+  modeSeg.addEventListener('change', (e) => { if (e.target !== modeSeg) return; if (e.detail === 'config') configure(); else setMode(e.detail); });
+  // The service refused the Archive for want of a reason: Live, the question, and the Archive again with the answer.
+  //  When no question comes (the session says no reason is asked now) the service's sentence is said, rather than trying again.
+  function reasonRefused(text) {
+    if (dead) return;
+    setMode('live');
+    openArchive({ refused: true }).then((ok) => {
+      if (dead) return;
+      if (ok && heldReason()) setMode('archive');
+      else if (ok) toast(text || 'Give a reason for opening the recordings first.', { kind: 'bad' });
+    });
+  }
+  function setMode(next) {
+    if (next === 'live') { wanted = 'live'; startAt = 0; forgetReason(); } // the reason belongs to one opening of the Archive (and closes its question)
+    if (next === mode || !shown) { modeSeg.value = mode; return; }
+    if (next === 'archive' && !cells.some((c) => c.cam?.playback)) { modeSeg.value = mode; toast(cells.some((c) => c.cam) ? 'Milestone does not allow you to play back the recordings of these cameras.' : 'There is no camera in this view yet.', { kind: 'bad' }); return; }
+    wanted = mode = next;
+    const large = big;
+    render();
+    writeHash(); // after render: while the question of a reason is open the grid is Live, and so is the hash
+    if (large !== null && cells[large]) enlarge(large);
+  }
+  async function snapshot(c) {
+    const of = c?.same || c;
+    const canvas = c?.player?.canvas || of?.live?.el.querySelector('canvas');
+    const has = c?.player ? c.player.shownAt > 0 : of?.live?.info.picture;
+    if (!canvas || !has || canvas.width < 32) { toast('There is no picture of this camera to save right now.', { kind: 'bad' }); return; }
+    const at = c.player ? c.player.shownAt : Date.now();
+    const d = new Date(at);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.92));
+    if (!blob) { toast('The browser could not make a file of this picture.', { kind: 'bad' }); return; }
+    const name = `${c.cam.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'camera'}_${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}_${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}.jpg`;
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name, hidden: true });
+    document.body.append(a);
+    a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
+    toast(`Saved as ${name}`);
+    post('viewing/snapshot', { camera: c.cam.id, ...(c.player ? { time: at } : {}) }).catch(() => {});
+  }
+
+  // ---------- keys
+
+  function onKey(e) {
+    if (dead || el.hidden || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when')) return;
+    if (tabs.key(e)) { e.preventDefault(); return; }
+    if (e.key === 'Escape' && tabs.running) { tabs.stop(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); if (side.hidden) fold(false); if (alarms.inSight) alarms.focus(); else search.querySelector('input')?.focus(); return; }
+    if (e.key === 'Escape' && selected()?.zoom?.z > 1) { selected().zoom.reset(); return; }
+    if (e.key === 'Escape' && big !== null) { enlarge(null); return; }
+    if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { enlarge(big === sel ? null : sel); return; }
+    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
+    if (mode !== 'archive' || !session) return;
+    const acts = {
+      ' ': () => togglePlay(),
+      ArrowLeft: () => (e.ctrlKey ? sequence(-1) : e.shiftKey ? session.seek(session.now() - 10000) : step(-1)),
+      ArrowRight: () => (e.ctrlKey ? sequence(1) : e.shiftKey ? session.seek(Math.min(session.now() + 10000, Date.now())) : step(1)),
+      '+': () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + 1)]),
+      '=': () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + 1)]),
+      '-': () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(speed) - 1)]),
+      i: () => mark('from'),
+      I: () => mark('from'),
+      o: () => mark('to'),
+      O: () => mark('to'),
+      Home: () => sequence(1, 0),
+      End: () => toLatest(),
+    };
+    const act = (e.ctrlKey || e.altKey || e.metaKey) && e.key.length === 1 ? null : acts[e.key];
+    if (!act || (e.key === ' ' && e.target.closest?.('button'))) return;
+    e.preventDefault();
+    act();
+  }
+  document.addEventListener('keydown', onKey);
+
+  // ---------- links
+
+  function writeHash() {
+    if (dead) return;
+    const w = whatOf(shown);
+    const what = typeof w === 'string' ? w : '';
+    const time = mode === 'archive' && what ? `/archive${session ? `/${Math.round(session.now())}` : ''}` : '';
+    const hash = `#viewing${what ? `/${what}` : ''}${time}`;
+    hashAt = performance.now();
+    if (what) keep(lastKey(), what);
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+  }
+
+  function openTarget(text, quiet = false) {
+    const [kind, id, wants, at] = String(text || '').split('/');
+    // An alarm, or the panel of the alarms: beside the grid, which stays as it is, in its mode and with its time.
+    if (kind === 'alarm' || kind === 'alarms') {
+      if (kind === 'alarms') { sideTo('alarms'); alarms.focus(); } else if (id && !quiet) alarms.open(id);
+      if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // a link of an alarm opened the mode: the grid shows its tab
+      return undefined;
+    }
+    mode = wanted = wants === 'archive' ? 'archive' : 'live';
+    if (wanted === 'live') forgetReason();
+    startAt = Number(at) > 0 ? Number(at) : 0;
+    picked = [];
+    if (kind === 'cam') {
+      const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);
+      const mine = asked.filter((x) => cams.has(x));
+      const ids = mine.slice(0, MOST);
+      picked = ids;
+      // What a link names and the grid does not show is said: more cameras than a grid holds, cameras that are gone or not this user's to see.
+      const left = [mine.length > MOST ? `A grid shows at most ${MOST} cameras: ${plural(mine.length - MOST, 'camera')} of this link ${mine.length - MOST === 1 ? 'is' : 'are'} left out.` : '', asked.length > mine.length ? `${plural(asked.length - mine.length, 'camera')} of this link ${asked.length - mine.length === 1 ? 'is' : 'are'} not shown: not yours to see, or gone.` : ''].filter(Boolean).join(' ');
+      if (left && !quiet) toast(left, { kind: 'warn' }); // what the browser kept from last time is no link somebody followed
+      if (ids.length) return show(camsShown(ids, `c:${ids[0]}@all`, Math.max(0, mine.length - MOST)));
+    }
+    if (kind === 'group' && id) return openKey(id === 'all' ? 'all' : `g:${id}`);
+    if (kind === 'view' && views.some((v) => v.id === id)) return openKey(`v:${id}`);
+    // A view that was made elsewhere since the list was read.
+    if (kind === 'view' && id) return loadViews().then(() => (views.some((v) => v.id === id) ? openKey(`v:${id}`) : openTarget('')), () => openTarget(''));
+    if (kind === 'xview' && id) {
+      if (xgroups !== null) return openKey(`xv:${id}`);
+      pendingX = id;
+      if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // not left at "Reading the cameras" until the views of XProtect are read
+      return undefined;
+    }
+    // Nothing (else) to show: the open tab stays as it is.
+    return apply(tabs.active ? tabs.active.shown ?? null : null);
+  }
+  let pendingX = null;
+
+  // ---------- reading
+
+  async function loadViews() {
+    views = (await get('viewing/views')).views.sort((a, b) => NATURAL.compare(a.name, b.name));
+    // The tabs in the back say the names of their views as they are now; the open one is shown anew by who read the list.
+    let renamed = false;
+    for (const t of tabs.all()) if (t !== tabs.active && t.shown?.kind === 'view') { const r = shownOfKey(`v:${t.shown.view.id}`); if (r) { renamed ||= r.title !== t.shown.title; t.shown = r; } }
+    if (renamed) { tabs.paint(); tabs.save(); }
+  }
+  (async () => {
+    fill(grid, h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' }));
+    try {
+      const [c] = await Promise.all([get('viewing/cameras'), loadViews()]);
+      if (dead) return;
+      cams = new Map(c.cameras.map((x) => [x.id, x]));
+      playMost = Number(c.limits?.cells) || playMost;
+      groups = c.groups;
+    } catch (e) {
+      if (!dead) fill(grid, h('ak-empty', { kind: 'error', heading: 'The cameras could not be read', text: e.message }));
+      return;
+    }
+    // The tabs of last time, as far as what they show is still there; a link goes into them as a pick does.
+    if (tabs.restore()) {
+      const gone = [];
+      for (const t of tabs.all()) { const r = resolve(t.what); if (r === null) gone.push(t); else if (r) t.shown = r; }
+      tabs.forget(gone);
+      tabs.paint();
+      if (target) openTarget(target); else apply(tabs.active?.shown ?? null);
+    } else if (/^alarms?(\/|$)/.test(target)) { openTarget(kept(lastKey()) || '', true); openTarget(target); } // the grid shows what it showed last, beside the alarm
+    else openTarget(target || kept(lastKey()) || '', !target);
+    readStates();
+    if (wallLater) { const w = wallLater; wallLater = null; wallWord(w); }
+    const xviewsRead = () => {
+      // Tabs of views of XProtect could be worked out only now.
+      const waiting = tabs.all().filter((t) => !t.shown && typeof t.what === 'string' && t.what.startsWith('xview/'));
+      const gone = waiting.filter((t) => { const r = resolve(t.what); if (r) t.shown = r; return !r; });
+      const was = tabs.active;
+      tabs.forget(gone);
+      if (pendingX) { const next = shownOfKey(`xv:${pendingX}`); pendingX = null; if (next) return show(next); } // a link asked for it
+      // The open tab was worked out, or another one became the open tab: the grid shows it.
+      if (tabs.active !== was || (waiting.includes(was) && was.shown)) return apply(tabs.active?.shown ?? null);
+      return paintTree();
+    };
+    // Only a refusal or "not there" says the views of XProtect are not to be had: else the tabs of them wait, and they are asked for again.
+    let xwait = 15000;
+    const readX = () => get('viewing/xprotect').then((x) => { if (dead) return; xerror = ''; xgroups = x.groups; xviewsRead(); }, (e) => {
+      if (dead) return;
+      if (e.status === 403 || e.status === 404) { xerror = e.status === 403 ? 'Milestone does not let you read the views of XProtect.' : e.message; xgroups = []; xviewsRead(); xgroups = null; return; }
+      xerror = e.message;
+      paintTree();
+      xTimer = setTimeout(readX, xwait);
+      xwait = Math.min(xwait * 2, 300000);
+    });
+    readX();
+  })();
+
+  // ---------- how the cameras are
+  // The Configuration rests while this mode shows, so the tree asks by itself: every 15 s while the tab is in
+  // sight, two small requests that the service answers out of what it collects (no request to Milestone of their
+  // own): whether that is current, and the cameras that are not online. The others of the tree are online, but
+  // for those of a hardware that is switched off (the tree lists every enabled camera, also of such a hardware):
+  // the hardware is read with the first reading and every five minutes, as often as the service reads it itself.
+  const STATES_EVERY = 15000;
+  let statesTimer = null;
+  let statesAt = 0;
+  let statesBusy = false;
+  let notYet = 0; // readings in a row before the service had asked the recording servers
+  let hwOff = new Set(); // the cameras of hardware that is switched off
+  let hwRead = 0; // readings since the hardware was read
+  async function readStates() {
+    clearTimeout(statesTimer);
+    if (dead) return;
+    let wait = STATES_EVERY;
+    if (!document.hidden && !statesBusy && cams.size) {
+      statesBusy = true;
+      statesAt = performance.now();
+      try {
+        const page = (n) => get(`status/devices?state=problem&sort=name&take=200&page=${n}`);
+        const [sys, first] = await Promise.all([get('status/system'), page(0)]);
+        if (dead) return;
+        if (sys.ready && sys.sources?.inventory?.ok) {
+          notYet = 0;
+          const rows = [...first.rows];
+          for (let n = 1; rows.length < first.total && n < 10; n++) rows.push(...(await page(n)).rows);
+          if (dead) return;
+          if (hwRead++ % 20 === 0) hwOff = new Set(((await get('status/hardware')).rows || []).filter((x) => !x.enabled).flatMap((x) => x.cameraIds || []).map((id) => id.toLowerCase()));
+          if (dead) return;
+          const whole = rows.length >= first.total; // else the rest is not known, rather than said to be online
+          const said = new Map(rows.map((r) => [r.id.toLowerCase(), r]));
+          const next = new Map();
+          for (const id of cams.keys()) { const r = said.get(id); if (r) next.set(id, { state: r.state, reason: r.reason || '' }); else if (hwOff.has(id)) next.set(id, { state: 'disabled', reason: 'The hardware is disabled' }); else if (whole) next.set(id, { state: 'online', reason: '' }); }
+          const changed = new Set([...cams.keys()].filter((id) => next.get(id)?.state !== states?.get(id)?.state || next.get(id)?.reason !== states?.get(id)?.reason));
+          states = next;
+          if (changed.size) paintStates(changed);
+        } else if (++notYet <= 5) wait = 3000; // the service begins to ask when somebody looks: soon it knows
+      } catch { /* what was known stays; asked again in a while */ } finally { statesBusy = false; }
+    }
+    readAbout();
+    if (!dead) statesTimer = setTimeout(readStates, wait);
+  }
+  const onVisible = () => { if (!document.hidden && performance.now() - statesAt > 5000) readStates(); };
+  document.addEventListener('visibilitychange', onVisible);
+
+  return {
+    el,
+    open: (text) => { if (cams.size) openTarget(text); else target = text; },
+    wall: wallWord,
+    destroy() {
+      dead = true;
+      clearTimeout(wallTimer);
+      forgetReason(); // the next Viewing mode asks again
+      closeReasonQuestions();
+      clearTimeout(statesTimer);
+      clearTimeout(xTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+      exportsOf.destroy();
+      alarms.destroy();
+      tabs.destroy();
+      document.removeEventListener('keydown', onKey);
+      undress();
+      endCells();
+      el.remove();
+    },
+  };
+}

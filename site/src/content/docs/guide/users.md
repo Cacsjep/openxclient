@@ -1,0 +1,87 @@
+---
+title: Users
+description: Milestone basic users and Windows users in OpenXClient. Create, change password, activate, deactivate, delete, and see their roles and warnings.
+---
+
+**Security › Users** in the tree has:
+
+- **Basic users**: the basic users of Milestone.
+- **Windows users**: Windows accounts OpenXClient knows of.
+- **Not in any group**: users in none of OpenXClient's [user groups](../user-groups/).
+- **User groups**: see [User groups](../user-groups/).
+
+When users have a [warning](#warnings), **Security › Warnings** stands above Users and lists them; the groups and roles they are in do not repeat it.
+
+Somebody who is not an administrator sees the folder as **Users**, with the first two entries, and can read.
+Basic users are Milestone's own: what you change here is changed in Milestone, and Milestone lets only members
+of the Administrators role create and change them.
+
+## The list
+
+A list of users is a directory: a card per user under the first letter of the name, with the letters at the side
+to jump to. A card has the user's state with an icon and a word, and their roles and user groups as chips. The
+search icon among the buttons of the page opens **Search users…**. Press a card for the user's page; **Ctrl** and
+**Shift** choose several, and the right mouse button opens the menu of the chosen users.
+
+## The page of a user
+
+- Whether it is a **Basic user** or a **Windows user**, and its account name.
+- Notes at the top: the user is in an administrator role; **Off shift** or **On shift now** when a
+  [work schedule](../work-schedules/) decides; **Deactivated** when the user cannot sign in to Milestone.
+- **User groups** with **Add to group** and **Remove**.
+- **Roles**: every role of the user, each a link.
+
+## New basic user
+
+**New basic user…**: **User name**, **Description**, **Password** twice, and the user groups to put the user
+into. **Create user** makes the user in Milestone.
+
+What Milestone refuses is said in a sentence: a name that is taken, a password that is too simple.
+
+To give the user permissions, put them into a role: drag the user onto a [role](../roles/) in the tree, or use
+**Members** in the role editor.
+
+## Edit user
+
+**Edit user** on the page of a basic user:
+
+- **Description**
+- **New password** and **Repeat password**. Leave empty to keep the password.
+- **Activated (can sign in to Milestone)**. Switched off, the user is locked in Milestone and cannot sign in
+  with any client.
+- **Delete user** deletes the basic user in Milestone, after a question.
+
+What OpenXClient refuses:
+
+- deactivating **yourself** or the **service account**,
+- switching a user who is on a work schedule: the shifts decide when this user can sign in.
+
+A user cannot be renamed here, and there is no option to make the user change the password at the next sign-in.
+Use Management Client for both.
+
+## Several users at once
+
+In the tree, hold **Ctrl** or **Shift** to choose several users. Drag them onto a role, onto a user group, or
+onto **User groups** to make a new group of them. The menu of the chosen users deletes them all, after one
+question that names them. **Del** takes the chosen users out of the group or role they are shown under; in the
+list of basic users it deletes them, after the same question.
+
+## Warnings
+
+A user in several roles gets a warning: "In N roles: …. Milestone adds up the permissions of all of them." This
+is easy to overlook: a user in a restricted role and in a generous one has the generous permissions.
+
+## Windows users
+
+Windows (Active Directory) accounts are not read from Milestone as a list. A Windows user shows here when it is
+a member of a role or of a user group.
+
+**Add Windows accounts…** (administrators): type the accounts one on a line, as `DOMAIN\user` or `user@domain`,
+choose the group and press **Find and add**. The names are looked up on the computer of the service; names that
+are not found stay in the box.
+
+A Windows user
+
+- can be put into roles and user groups,
+- cannot be activated or deactivated here, and is never deactivated by a work schedule,
+- cannot sign in to OpenXClient: only basic users can.

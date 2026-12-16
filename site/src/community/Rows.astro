@@ -1,0 +1,25 @@
+---
+// Strips of the community look (acapkit rows, as on the MS Community Plugins site): a face per entry that leads to
+// its page, an icon in a disc at the start (optional), the title on the line of the pocket at the end, a sentence
+// below. `two` lays them out in two columns on a wide page. Paths are inside the site unless they name a scheme.
+import { arrow, icon } from './icons.mjs';
+
+interface Item { name: string; href: string; text?: string; icon?: string }
+interface Props { items: Item[]; two?: boolean }
+const { items, two = true } = Astro.props;
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const href = (h: string) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, ''));
+---
+
+<div class:list={['cl-rows', 'not-content', { two }]}>
+	{items.map((it) => (
+		<a class="cl-row" href={href(it.href)}>
+			{it.icon && <span class="cl-cut start"><span class="cl-go accent" set:html={icon(it.icon)} /></span>}
+			<span class="grow">
+				<span class="title">{it.name}</span>
+				{it.text && <span class="sub">{it.text}</span>}
+			</span>
+			<span class="cl-cut"><span class="cl-go" set:html={arrow} /></span>
+		</a>
+	))}
+</div>

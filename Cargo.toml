@@ -1,0 +1,47 @@
+[package]
+name = "openxclient"
+version = "0.1.0"
+edition = "2021"
+description = "Open web client for the administration of Milestone XProtect: users, roles, devices, live view, recordings, status, work schedules and reports."
+license = "MIT"
+repository = "https://github.com/Cacsjep/openxclient"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal", "fs", "rt", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] } # the order of Milestone's settings is the order Management Client shows them in
+rusqlite = { version = "0.44", features = ["bundled"] } # 0.39 or newer: the bundled SQLite without RUSTSEC-2026-0459
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+rust-embed = "8"
+mime_guess = "2"
+futures = "0.3"
+base64 = "0.22"
+rust_xlsxwriter = "0.105.0"
+flate2 = "1.1.11"
+rcgen = "0.14.11"
+windows-service = "0.8.1"
+axum-server = { version = "0.9.2", default-features = false, features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+roxmltree = "0.21"
+bytes = "1"
+tokio-native-tls = "0.3"
+x509-parser = "0.18" # reads the certificate of the page: subject, names, validity
+ring = "0.17" # its SHA-256 fingerprint; rustls uses ring already
+p12-keystore = "0.4" # an own certificate that comes as a PFX/P12 file
+tokio-tungstenite = "0.29" # the events socket of the management server (wall.rs); also the client of the socket tests
+zeroize = "1" # passwords and tokens held in memory are overwritten when their session ends; rustls brings it anyway
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] } # a clock that tests can stop
+
+[build-dependencies]
+winresource = "0.1" # the icon and the version details of openxclient.exe (build.rs); needs rc.exe of the Windows SDK
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true

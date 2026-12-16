@@ -1,0 +1,100 @@
+---
+title: Snapshot and export
+description: Save the picture of a cell as a file, and export a span of recordings of one or more cameras as MP4, Matroska or still images from OpenXClient. Steps, limits and what the files hold.
+---
+
+## Snapshot
+
+The tool **Save this picture as a file** on a cell saves the picture the cell shows right now, live or from the
+archive, as a JPEG file in the download folder of your browser. The file is named after the camera and the
+moment of the picture, `<camera>_<date>_<time>.jpg`.
+
+A snapshot is written to Activity ("Snapshot taken") with your name, the camera and the moment.
+
+## Export recordings
+
+An export writes a span of the recordings of **one or more cameras** into files, in one of three formats:
+
+| Format | What you get | Plays in |
+| --- | --- | --- |
+| **MP4** (`.mp4`) | The camera's own video in H.264 or H.265, exactly as it was recorded | Windows (Films & TV, Media Player), browsers, phones, VLC |
+| **Matroska** (`.mkv`) | The same video in a Matroska file | VLC, Chrome, most players |
+| **Still images** (`.jpg`) | One picture every 1, 5, 10, 30 or 60 seconds, converted to JPEG by the recording server | Any image viewer |
+
+For video nothing is encoded again, so an export is fast and loses nothing. A gap in the recordings stays a gap
+in the time of the file: the player shows the last picture before it until the recordings go on.
+
+One video file is downloaded as it is. **More files come as one ZIP file**: several cameras, a video that was
+split because it passed 2 GB, and still images. The ZIP holds `export.txt` with the cameras, the span, the
+format, who exported it and when, and the SHA-256 checksum of every file in the form `sha256sum -c` reads, so
+a recipient can check that nothing was changed. Each camera has its own file (or its own folder of pictures),
+named after the camera; a camera whose video passed 2 GB has its parts, `<camera> part 1.mp4`, `part 2`, ….
+
+You need the *Export* permission in Milestone for every camera of the export.
+
+![The dialog Export recordings](../../../assets/screens/export.png)
+
+1. In [Archive](../archive/), choose the camera (press its cell) and go to the start of the span.
+2. Press **Start of the export here** (key **I**), go to the end and press **End of the export here**
+   (key **O**). The span is tinted on the timeline.
+3. Press **Export…**. When the view shows more cameras you may export, the dialog lists them under
+   **Cameras**, with the chosen one ticked: tick the others you want in the same export. Choose the
+   **Format** (for still images also the interval). **From**, **To** and the length can be corrected.
+   When a [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, write the
+   **Reason**: it goes into the entry "Export created" and into `export.txt`. **Export** starts it. The dialog remembers the format for the next time.
+4. The export is written by the service, one camera after the other; you can go on working or close the
+   page. A toast says when it is ready.
+5. Open **Exports** (the button with the arrow down in the control row) and press **Download**.
+
+When a camera of several cannot be exported (it has no recordings in the span, its recording server does not
+answer, it has a privacy mask, it records JPEG and video was asked for), the others are exported and the row
+of the export says which camera was left out and why. With one camera the export fails with that sentence.
+
+### The list of your exports
+
+Each row shows the cameras, the span, the format, the codec (or the number of pictures) and the size. An export
+that is being written has a bar and **Stop…**; a finished one **Download** and **Delete…**; a failed one says
+why. Only you see, download and delete your exports.
+
+A download is handed out only while you may still export every camera of it. When the permission was taken
+away, the export stays in your list so you can delete it.
+
+### Limits
+
+| | |
+| --- | --- |
+| Length of one export | 24 hours |
+| Cameras in one export | 16 |
+| Size of one file | 2 GB. A camera's video that is larger is split into parts of at most 2 GB. |
+| Still images in one export | 10,000 |
+| At once | One export per person, two for the whole service |
+| In your list | 10 exports |
+| Kept | Until it is downloaded, for 24 hours at most; then the files are deleted |
+| All exports of everybody together | 20 GB (an administrator can [change it](../../help/limits/#exports)). An export that reaches it ends there and says up to which moment it has the recordings. |
+| Free space on the disk of the service | Nothing is exported while less than 2 GB are free |
+
+When a limit stands in the way, the page says which, for example "An export of yours is being written already.
+Wait until it is done, or stop it."
+
+### What an export cannot hold, and what Milestone's Smart Client offers beside it
+
+- **Audio.** Microphones are not exported.
+- **The XProtect format** (a database with the Smart Client Player, password, re-export prevention and a
+  digital signature): it is written by Milestone's own export libraries, which OpenXClient does not have. Where
+  a proof of origin matters, export with Smart Client. The SHA-256 checksums of `export.txt` show that a file
+  was not changed since the export; they do not prove where it came from.
+- **AVI, timestamps or texts burnt into the picture, a lower frame rate or resolution, several cameras in one
+  picture**: each would mean encoding the video again.
+- A span in which the camera changed its codec: "Export the two parts one by one."
+- Video of cameras that record JPEG pictures: export them as still images.
+- Cameras with a [privacy mask](../live/#privacy-masks).
+
+A time limit for playback that a role has in Milestone is not applied to exports.
+
+### What is written down
+
+Activity has one entry per export with your name, the cameras, the format, the span and the size: "Export
+created", "Export failed" or "Export cancelled", and later "Export downloaded" (it says that the export was
+deleted with it, that it is deleted when another download of it has ended, or that the download stopped before
+the end and the export is kept) or "Export deleted"
+(deleted without a download).

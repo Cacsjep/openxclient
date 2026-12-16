@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The installer of OpenXClient: the program, the Windows service, the firewall rule,
+  the Start menu entries and the entry on the desktop. Build it with installer\build.ps1; the release workflow builds it
+  the same way.
+
+  Settings on the msiexec command line:
+    PORT=5290          the port of the page (HTTPS), a number from 1 to 65535
+    INSTALLFOLDER=...  where the program goes
+    FIREWALLPUBLIC=1   open the port on networks Windows holds for public too (a server that
+                       stands alone, without a domain); without it: Domain and Private only
+    DESKTOPSHORTCUT=0  no "OpenXClient" on the desktop (of all users); without it there is one
+  PORT, FIREWALLPUBLIC and DESKTOPSHORTCUT are remembered in the registry, so an upgrade keeps them; a value on
+  the command line of an installation or an upgrade wins over the remembered one. Running the
+  installer that is installed already once more is a repair, which changes none of them: to change
+  the port of an installed version, remove it and install it again with PORT=... (the data
+  folder stays).
+
+  The documentation is inside the program (web\docs, the offline copy of the website) and is
+  served by the service under /docs/index.html; the Start menu entry for it is there when the
+  build carries it (Docs=1).
+
+  The UpgradeCode came with the name OpenXClient: this product does not upgrade an installed
+  "Milestone Commander" (which was never released). Never change the UpgradeCode again: updates
+  find the installed version by it.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="OpenXClient" Manufacturer="OpenXClient contributors" Version="$(var.Version)" UpgradeCode="b7db7b44-39e1-4c70-99a6-1b977c483d7d" Scope="perMachine" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="Open web client for the administration of Milestone XProtect" />
+    <!-- AllowSameVersionUpgrades: an installer of the same version that was built anew (another
+         product code) replaces the installed one, instead of standing beside it as a second product. -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of OpenXClient is already installed." Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Windows 10, Windows Server 2016 or newer. Windows Installer itself does not say which
+         Windows it runs on (VersionNT stays at 603 from 8.1 on); the registry does, since Windows 10. -->
+    <Property Id="WINDOWSTEN" Secure="yes">
+      <RegistrySearch Id="FindWindowsTen" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" Name="CurrentMajorVersionNumber" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR WINDOWSTEN" Message="OpenXClient needs Windows 10, Windows Server 2016 or newer." />
+
+    <!-- The port is remembered, so an upgrade keeps it. What the command line gives wins over
+         what is remembered: it is put aside before the registry is read (which would overwrite
+         it) and put back after. Then the default. -->
+    <Property Id="PORT" Secure="yes">
+      <RegistrySearch Id="FindPort" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Port" Type="raw" />
+    </Property>
+    <Property Id="CMDPORT" Secure="yes" />
+    <SetProperty Action="KeepPort" Id="CMDPORT" Value="[PORT]" Before="AppSearch" Sequence="both" Condition="PORT" />
+    <SetProperty Action="GivenPort" Id="PORT" Value="[CMDPORT]" After="AppSearch" Sequence="both" Condition="CMDPORT" />
+    <SetProperty Action="DefaultPort" Id="PORT" Value="5290" After="GivenPort" Sequence="both" Condition="NOT PORT" />
+    <!-- A text that is no number compares false with a number. -->
+    <Launch Condition="Installed OR (PORT &gt;= 1 AND PORT &lt;= 65535)" Message="PORT must be a number from 1 to 65535." />
+
+    <!-- Whether the firewall rule holds for public networks too: remembered like the port, so an
+         upgrade does not close what was opened on purpose; FIREWALLPUBLIC=0 on the command line
+         of an upgrade closes it again. -->
+    <Property Id="FIREWALLPUBLIC" Secure="yes">
+      <RegistrySearch Id="FindFirewallPublic" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="raw" />
+    </Property>
+    <Property Id="CMDFIREWALLPUBLIC" Secure="yes" />
+    <SetProperty Action="KeepFirewallPublic" Id="CMDFIREWALLPUBLIC" Value="[FIREWALLPUBLIC]" Before="AppSearch" Sequence="both" Condition="FIREWALLPUBLIC" />
+    <SetProperty Action="GivenFirewallPublic" Id="FIREWALLPUBLIC" Value="[CMDFIREWALLPUBLIC]" After="AppSearch" Sequence="both" Condition="CMDFIREWALLPUBLIC" />
+    <SetProperty Action="DefaultFirewallPublic" Id="FIREWALLPUBLIC" Value="0" After="GivenFirewallPublic" Sequence="both" Condition="NOT FIREWALLPUBLIC" />
+    <Property Id="FWPROFILES" Value="domain,private" />
+    <SetProperty Action="PublicProfile" Id="FWPROFILES" Value="domain,private,public" After="DefaultFirewallPublic" Sequence="both" Condition="FIREWALLPUBLIC=&quot;1&quot;" />
+
+    <!-- "OpenXClient" on the desktop of all users, unless DESKTOPSHORTCUT=0: remembered like the
+         port, so an upgrade does not bring back an entry that was left out on purpose. -->
+    <Property Id="DESKTOPSHORTCUT" Secure="yes">
+      <RegistrySearch Id="FindDesktopShortcut" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="DesktopShortcut" Type="raw" />
+    </Property>
+    <Property Id="CMDDESKTOPSHORTCUT" Secure="yes" />
+    <SetProperty Action="KeepDesktopShortcut" Id="CMDDESKTOPSHORTCUT" Value="[DESKTOPSHORTCUT]" Before="AppSearch" Sequence="both" Condition="DESKTOPSHORTCUT" />
+    <SetProperty Action="GivenDesktopShortcut" Id="DESKTOPSHORTCUT" Value="[CMDDESKTOPSHORTCUT]" After="AppSearch" Sequence="both" Condition="CMDDESKTOPSHORTCUT" />
+    <SetProperty Action="DefaultDesktopShortcut" Id="DESKTOPSHORTCUT" Value="1" After="GivenDesktopShortcut" Sequence="both" Condition="NOT DESKTOPSHORTCUT" />
+
+    <!-- The icon of the product in the list of installed programs. The same file is installed
+         beside the program for the entries in the Start menu and on the desktop, and it is
+         inside openxclient.exe (build.rs). Drawn by installer\icon.ps1. -->
+    <Icon Id="ProductIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)openxclient.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon.ico" />
+
+    <!-- Where netsh runs from: the folder of the program is gone by the time a removal takes the rule away. -->
+    <StandardDirectory Id="System64Folder" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="OpenXClient">
+        <Component Id="Program" Guid="bee87950-a4dd-46bc-851c-a4d63a34dff7">
+          <File Id="Exe" Source="$(var.Exe)" Name="openxclient.exe" KeyPath="yes" />
+          <File Id="Ico" Source="$(sys.SOURCEFILEDIR)openxclient.ico" Name="openxclient.ico" />
+          <!-- The service runs as its own virtual account (no password, made by Windows with the
+               service), not as LocalSystem: it needs nothing of the computer but its data folder. -->
+          <ServiceInstall Id="Service" Name="OpenXClient" DisplayName="OpenXClient" Description="Open web client for the administration of Milestone XProtect: users, roles, devices, live view, recordings, status, work schedules and reports. Serves its page over HTTPS." Type="ownProcess" Start="auto" ErrorControl="normal" Account="NT SERVICE\OpenXClient" Arguments="--service --listen 0.0.0.0:[PORT]">
+            <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="none" RestartServiceDelayInSeconds="30" ResetPeriodInDays="1" />
+          </ServiceInstall>
+          <ServiceControl Id="ServiceControl" Name="OpenXClient" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Port" Type="string" Value="[PORT]" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="FirewallPublic" Type="string" Value="[FIREWALLPUBLIC]" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="DesktopShortcut" Type="string" Value="[DESKTOPSHORTCUT]" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- The data folder holds the database, the key of the certificate and the log: only
+         administrators and the service may read it. It stays when the program is removed.
+         Here the folder gets SYSTEM and the Administrators and nothing inherited; the account of
+         the service is added by DataAclFolder below, once the service (and so the account) exists. -->
+    <StandardDirectory Id="CommonAppDataFolder">
+      <!-- The id has small letters on purpose: such a property cannot be given on the command
+           line, so the rights below are never set on a folder of somebody's choosing. -->
+      <Directory Id="DataFolder" Name="OpenXClient">
+        <Component Id="Data" Guid="9a98dc0d-e700-4ec1-8d47-5256060073e4" Permanent="yes">
+          <CreateFolder>
+            <PermissionEx Id="DataAcl" Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+          </CreateFolder>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MenuFolder" Name="OpenXClient">
+        <Component Id="Menu" Guid="5c2b4f06-910d-4ebe-acd4-a8ab26f0afd1">
+          <util:InternetShortcut Id="OpenPage" Name="OpenXClient" Target="https://localhost:[PORT]/" Type="url" IconFile="[#Ico]" IconIndex="0" />
+          <?if $(var.Docs) = 1 ?>
+          <util:InternetShortcut Id="OpenDocs" Name="OpenXClient documentation" Target="https://localhost:[PORT]/docs/index.html" Type="url" IconFile="[#Ico]" IconIndex="0" />
+          <?endif?>
+          <RemoveFolder Id="RemoveMenu" On="uninstall" />
+          <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- The same entry on the desktop of all users (the installation is for the computer). -->
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="Desktop" Guid="c2cd27d5-d472-40a1-afbd-5a576600dfb1" Condition="DESKTOPSHORTCUT &lt;&gt; &quot;0&quot;">
+        <util:InternetShortcut Id="DesktopPage" Name="OpenXClient" Target="https://localhost:[PORT]/" Type="url" IconFile="[#Ico]" IconIndex="0" />
+        <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- The firewall rule for the port, for the Domain and Private profiles: on a network
+         Windows holds for public the page is not reachable from other computers, unless the
+         installer was started with FIREWALLPUBLIC=1 (FWPROFILES above).
+         The old rule goes first, so an upgrade or a new port leaves one rule. Both run from
+         the folder of Windows: at a removal the folder of the program is gone before them. -->
+    <CustomAction Id="FirewallRemove" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;OpenXClient&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallAdd" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;OpenXClient&quot; dir=in action=allow protocol=TCP localport=[PORT] profile=[FWPROFILES]" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <!-- The data folder for SYSTEM and the Administrators (everything) and the account of the
+         service (modify), by SID where there is one so that it works in every language of Windows.
+         Then everything in it takes its permissions from the folder again: files of an earlier
+         installation keep theirs otherwise. "\." because a path that ends with \" would swallow the quote.
+         After InstallServices, where the account comes to be, and before the service starts.
+         The files with a private key (tls\key.pem, its .bak and what was put aside) do not stay
+         with what the folder gives: after the reset they get SYSTEM, the Administrators and the
+         account of the service and nothing inherited (DataAclKeys), as the service sets it itself
+         on a key it writes. It could not set that on a file of an earlier installation, which it
+         does not own. Without a key yet (a first installation) the action finds nothing: ignored. -->
+    <CustomAction Id="DataAclFolder" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder].&quot; /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F &quot;NT SERVICE\OpenXClient:(OI)(CI)M&quot; /C /Q" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="DataAclChildren" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder]*&quot; /reset /T /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="DataAclKeys" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder]tls\key.pem*&quot; /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F &quot;NT SERVICE\OpenXClient:F&quot; /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="FirewallRemove" After="InstallFiles" />
+      <Custom Action="FirewallAdd" After="FirewallRemove" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="DataAclFolder" After="InstallServices" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="DataAclChildren" After="DataAclFolder" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="DataAclKeys" After="DataAclChildren" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="OpenXClient">
+      <ComponentRef Id="Program" />
+      <ComponentRef Id="Data" />
+      <ComponentRef Id="Menu" />
+      <ComponentRef Id="Desktop" />
+    </Feature>
+  </Package>
+</Wix>

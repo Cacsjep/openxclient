@@ -1,0 +1,47 @@
+---
+title: Milestone logs
+description: Read the audit log and the system log of Milestone XProtect in OpenXClient, with time ranges, search and filters.
+---
+
+**System > Milestone** shows the two logs that XProtect keeps itself:
+
+- **Audit log**: who did what in XProtect.
+- **System log**: what the servers report.
+
+They are read live from the management server with **your** login. You need the permission to read logs in
+Milestone; without it the page says "Milestone does not allow you to read the audit log."
+
+This needs XProtect 2026 R1 or newer with the API Gateway.
+
+## Read a log
+
+![The system log of Milestone](../../../assets/screens/milestone-log.png)
+
+- **Time range**: the last 15 minutes, hour, 6 hours, 24 hours (at first), 7 days or 30 days.
+- **Search… (Enter)**: type and press Enter, or stop typing.
+- **Filter**: opens the list of the fields you can filter by, such as the user name or the event type. The
+  field you choose is added to the bar with its values, each with how often it occurs. The small button
+  beside a filter takes it away again. The fields you added are there the next time; their values are not.
+- **Order**: newest first or oldest first.
+- **Columns**: which columns the table shows. Drag the right edge of a column's head to change its width;
+  a double click gives the width back. Both are remembered in this browser, per log.
+- Press a row to see all its fields.
+
+Field names are always shown in English, whatever language the server writes them in.
+
+### Limits
+
+31 days at most in one request, 500 rows on a page, and two requests at a time.
+
+## Every look is recorded
+
+Milestone writes every request for a log into its own audit log, under your name. So:
+
+- The pages never read again by themselves. They read when you open them and when you change the range, the
+  search, a filter or the order.
+- OpenXClient also writes each look, with range and search, to [Activity](../activity-log/).
+
+## Not built
+
+- Rule-triggered logs.
+- Export of what you see.

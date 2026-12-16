@@ -1,0 +1,155 @@
+/* The design: page, surfaces, notches, pills, groups and rows. Everything sits in the layer
+   "acapkit", so an app's own stylesheet wins without !important. */
+@layer acapkit {
+  html, body { height: 100%; margin: 0; background: var(--bg); }
+  body { font: 15px/1.3 var(--font); letter-spacing: -0.01em; color: var(--text); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
+  button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; }
+  button:disabled { cursor: default; opacity: 0.4; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  svg { flex: none; }
+  .mono { font-family: var(--mono); letter-spacing: 0; }
+  .sec { color: var(--sec); }
+
+  /* Page: a screen holds panes; a pane holds one rounded surface. */
+  .screen { height: 100%; box-sizing: border-box; padding: var(--gap); display: flex; gap: var(--gap); overflow: hidden; position: relative; }
+  .work { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--gap); }
+  .pane { position: relative; min-height: 0; min-width: 0; display: flex; flex-direction: column; flex: 1; }
+  .pane.side { flex: none; width: min(380px, 38vw); }
+  .surface { flex: 1; min-height: 0; background: var(--panel); border-radius: var(--pr); overflow: hidden; position: relative; }
+  .scroll { position: absolute; inset: 0; overflow-y: auto; }
+  .pad { padding: 64px 20px 72px; box-sizing: border-box; }
+  @media (max-width: 760px) {
+    .screen { flex-direction: column; overflow: auto; height: auto; min-height: 100%; }
+    .pane.side { width: auto; }
+  }
+
+  /* Notches: the page colour cut into a surface's edge, with inverted corners where the surface
+     flows around. A notch sits in a pane (or in the screen) and takes a corner. */
+  .notch { position: absolute; z-index: 5; display: flex; align-items: center; gap: 8px; background: var(--bg); }
+  .notch::before, .notch::after { content: ''; position: absolute; width: 14px; height: 14px; pointer-events: none; }
+  .notch.tr { top: 0; right: 0; padding: 0 0 var(--inset) var(--inset); border-bottom-left-radius: calc(var(--pr) + var(--inset)); }
+  .notch.tr::before { top: 0; left: -14px; background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--bg) 14px); }
+  .notch.tr::after { top: 100%; right: 0; background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--bg) 14px); }
+  .notch.tl { top: 0; left: 0; padding: 0 var(--inset) var(--inset) 0; border-bottom-right-radius: calc(var(--pr) + var(--inset)); }
+  .notch.tl::before { top: 0; right: -14px; background: radial-gradient(circle at 100% 100%, transparent 13.5px, var(--bg) 14px); }
+  .notch.tl::after { top: 100%; left: 0; background: radial-gradient(circle at 100% 100%, transparent 13.5px, var(--bg) 14px); }
+  .notch.br { bottom: 0; right: 0; padding: var(--inset) 0 0 var(--inset); border-top-left-radius: calc(var(--pr) + var(--inset)); }
+  .notch.br::before { bottom: 0; left: -14px; background: radial-gradient(circle at 0 0, transparent 13.5px, var(--bg) 14px); }
+  .notch.br::after { bottom: 100%; right: 0; background: radial-gradient(circle at 0 0, transparent 13.5px, var(--bg) 14px); }
+  .notch.bl { bottom: 0; left: 0; padding: var(--inset) var(--inset) 0 0; border-top-right-radius: calc(var(--pr) + var(--inset)); }
+  .notch.bl::before { bottom: 0; right: -14px; background: radial-gradient(circle at 100% 0, transparent 13.5px, var(--bg) 14px); }
+  .notch.bl::after { bottom: 100%; left: 0; background: radial-gradient(circle at 100% 0, transparent 13.5px, var(--bg) 14px); }
+  .notch.bc, .notch.tc { left: 0; right: 0; margin: 0 auto; width: fit-content; }
+  .notch.bc { bottom: 0; padding: var(--inset) var(--inset) 0; border-radius: calc(var(--pr) + var(--inset)) calc(var(--pr) + var(--inset)) 0 0; }
+  .notch.bc::before { bottom: 0; left: -14px; background: radial-gradient(circle at 0 0, transparent 13.5px, var(--bg) 14px); }
+  .notch.bc::after { bottom: 0; right: -14px; background: radial-gradient(circle at 100% 0, transparent 13.5px, var(--bg) 14px); }
+  .notch.tc { top: 0; padding: 0 var(--inset) var(--inset); border-radius: 0 0 calc(var(--pr) + var(--inset)) calc(var(--pr) + var(--inset)); }
+  .notch.tc::before { top: 0; left: -14px; background: radial-gradient(circle at 0 100%, transparent 13.5px, var(--bg) 14px); }
+  .notch.tc::after { top: 0; right: -14px; background: radial-gradient(circle at 100% 100%, transparent 13.5px, var(--bg) 14px); }
+  .notch.xs { --pr: 14px; gap: 5px; }
+
+  /* Pills: the button of the design. */
+  .pill {
+    height: var(--ctl); min-width: var(--ctl); flex: none; box-sizing: border-box; padding: 0 var(--ctl-pad); border-radius: calc(var(--ctl) / 2); background: var(--surface);
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; white-space: nowrap; text-decoration: none; color: var(--text);
+    transition: background var(--t1) var(--ease), color var(--t1) var(--ease), transform var(--t1) var(--ease-spring);
+  }
+  .pill:hover:not(:disabled) { background: var(--surface-hover); }
+  .pill:active:not(:disabled) { transform: scale(0.96); }
+  .pill svg { width: 20px; height: 20px; }
+  .pill.icon { padding: 0; width: var(--ctl); }
+  .pill.lead { padding-left: 14px; }
+  .pill.primary { background: var(--fill); color: var(--on-fill); }
+  .pill.primary:hover:not(:disabled) { background: var(--fill-hover); }
+  .pill.danger, .pill.danger:hover:not(:disabled) { background: var(--danger); color: var(--on-danger); }
+  .pill[aria-pressed='true'] { background: var(--on-bg); color: var(--on-fg); }
+  .pill.small { height: var(--ctl-s); min-width: var(--ctl-s); padding: 0 calc(var(--ctl-pad) - 4px); border-radius: calc(var(--ctl-s) / 2); font-size: 14px; }
+  .pill.small.icon { padding: 0; width: var(--ctl-s); }
+  .pill.tiny { height: var(--ctl-xs); min-width: var(--ctl-xs); padding: 0 12px; border-radius: calc(var(--ctl-xs) / 2); gap: 6px; font-size: 12px; }
+  .pill.tiny.icon { padding: 0; width: var(--ctl-xs); }
+  .pill.tiny svg { width: 16px; height: 16px; }
+
+  /* Strips, pockets and discs: the design's three steps, the same cut as a notch but inside a
+     surface. A row is a strip of its own. What can be changed or pressed sits in a pocket: the
+     surface's colour cut into the strip's end, rounded where it meets the strip. In the pocket
+     lies the control, or a disc with an icon. A value that is only read is plain text on the strip. */
+  .cap { margin: 22px 0 8px 14px; font-size: 13px; font-weight: 500; color: var(--sec); }
+  .cap:first-child { margin-top: 0; }
+  .caprow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 8px 14px; }
+  .caprow:first-child { margin-top: 0; }
+  .caprow .cap { margin: 0; }
+  .group { display: flex; flex-direction: column; gap: 4px; }
+  .row { position: relative; min-height: var(--row); box-sizing: border-box; padding: 0 16px; display: flex; align-items: center; gap: 12px; border-radius: var(--r); overflow: hidden; background: var(--label); color: var(--sec); }
+  /* A label is quieter than a value. A title, a value, and a label with a line under it carry the contrast. */
+  .row .grow { flex: 1; min-width: 0; padding-block: 7px; }
+  .row .title, .row .val, .row b, .row .grow:has(> .sub) { color: var(--text); }
+  .row .title { display: block; font-weight: 600; }
+  .row .sub { display: block; font-size: 12px; font-weight: 400; color: var(--sec); margin-top: 1px; }
+  .row .val { font-variant-numeric: tabular-nums; text-align: right; }
+  /* A strip that is pressed as a whole: a button or a link. */
+  button.row, a.row { width: 100%; text-align: left; background: var(--strip); color: var(--text); text-decoration: none; cursor: pointer; }
+  button.row:hover:not(:disabled), a.row:hover { background: var(--strip-hover); }
+  /* The pocket at the end of a strip, and the cuts at its two ends for a disc. */
+  .pocket, .cut { flex: none; align-self: stretch; display: flex; align-items: center; gap: 5px; padding: 0 5px; background: var(--panel); }
+  .pocket, .cut.end { border-radius: calc(var(--row) / 2) 0 0 calc(var(--row) / 2); }
+  .cut.start { border-radius: 0 calc(var(--row) / 2) calc(var(--row) / 2) 0; }
+  .pocket.fill { flex: 0 1 58%; min-width: 0; }
+  .row:has(> .pocket:last-child, > .cut.end:last-child) { padding-right: 0; }
+  .row:has(> .cut.start:first-child) { padding-left: 0; }
+  /* A disc: an icon that says what the strip is (start), where it leads (end), or a round button. */
+  .go, .round { flex: none; width: calc(var(--row) - 10px); height: calc(var(--row) - 10px); border-radius: 50%; display: grid; place-items: center; background: var(--field); color: var(--sec); transition: background var(--t1) var(--ease), color var(--t1) var(--ease), transform var(--t1) var(--ease-spring); }
+  .go svg, .round svg { width: 20px; height: 20px; }
+  .go.picked { background: var(--on-bg); color: var(--on-fg); }
+  button.row:hover:not(:disabled) .cut.end > .go:not(.picked), a.row:hover .cut.end > .go:not(.picked), .round:hover:not(:disabled) { background: var(--group-hover); color: var(--text); }
+  .round:active:not(:disabled) { transform: scale(0.92); }
+  .caprow > .round { background: var(--group); }
+  /* A button at the end of a strip lies in a pocket too. The pocket is drawn around it. */
+  .row > .pill:last-child { height: calc(var(--row) - 10px); min-width: calc(var(--row) - 10px); margin-right: 5px; border-radius: calc(var(--row) / 2); background: var(--field); font-size: 14px; box-shadow: 0 0 0 5px var(--panel), 32px 0 0 5px var(--panel); }
+  .row > .pill.primary:last-child { background: var(--fill); }
+  .row > .pill.danger:last-child { background: var(--danger); }
+  .row:has(> .pill:last-child) { padding-right: 0; }
+  .pocket > .pill { height: calc(var(--row) - 10px); min-width: calc(var(--row) - 10px); border-radius: calc(var(--row) / 2); background: var(--field); font-size: 14px; }
+  .pocket > .pill.icon { width: calc(var(--row) - 10px); padding: 0; }
+  .pocket > .pill:hover:not(:disabled), .row > .pill:last-child:hover:not(:disabled) { background: var(--group-hover); }
+  .hint { margin: 8px 14px 0; font-size: 12px; color: var(--sec); }
+
+  /* A small status. How things stand is its tone: the tone fills it faintly and colours its
+     words. At the end of a strip it is a pocket of its own in that tone, cut into the strip like
+     the pocket of a control, so a state is read from the strip's end without a mark beside it. */
+  /* A state is a neutral pill with an arc in its tone around the start: the left border, which the
+     round end thins out at the top and the bottom. The other three sides of the border show what
+     lies under the badge (--under), so the pill keeps its size. */
+  .badge { --tone: var(--sec); --under: transparent; height: var(--ctl-xs); padding: 0 10px 0 11px; box-sizing: border-box; border: 2px solid transparent; border-left-color: var(--tone); border-radius: calc(var(--ctl-xs) / 2); display: inline-flex; align-items: center; background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(var(--under), var(--under)) border-box; color: var(--text); font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .badge.on { --tone: var(--green); }
+  .badge.warn { --tone: var(--orange); }
+  .badge.bad { --tone: var(--red); }
+  /* At the end of a strip the badge lies in a pocket: the shadow is the pocket, cut into the strip. */
+  .row > .badge:last-child { --under: var(--panel); --pocket: calc((var(--row) - var(--ctl-xs)) / 2); flex: none; margin-right: var(--pocket); box-shadow: 0 0 0 var(--pocket) var(--panel), 32px 0 0 var(--pocket) var(--panel); }
+  .pocket > .badge { --under: var(--panel); }
+  .row:has(> .badge:last-child) { padding-right: 0; }
+
+  h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  h2 { margin: 28px 0 10px; font-size: 17px; font-weight: 650; }
+  p { margin: 0 0 10px; }
+  code { font-family: var(--mono); font-size: 0.9em; letter-spacing: 0; }
+  pre { margin: 0; padding: 12px 14px; border-radius: var(--r); background: var(--label); overflow: auto; font: 12.5px/1.5 var(--mono); letter-spacing: 0; }
+
+  /* Motion. An animation says where something comes from or where it went; it moves and fades,
+     it never changes a size that pushes other things around.
+     .in: a thing that appears. .stagger: its children appear one after the other. */
+  @keyframes ak-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes ak-pop { from { opacity: 0; transform: scale(0.96); } }
+  @keyframes ak-turn { to { transform: rotate(360deg); } }
+  .in { animation: ak-in var(--t2) var(--ease-out) backwards; }
+  .pop { animation: ak-pop var(--t2) var(--ease-spring) backwards; }
+  .stagger > * { animation: ak-in var(--t3) var(--ease-out) backwards; }
+  .stagger > :nth-child(2) { animation-delay: 30ms; }
+  .stagger > :nth-child(3) { animation-delay: 60ms; }
+  .stagger > :nth-child(4) { animation-delay: 90ms; }
+  .stagger > :nth-child(5) { animation-delay: 120ms; }
+  .stagger > :nth-child(n + 6) { animation-delay: 150ms; }
+  .row { transition: background var(--t2) var(--ease), color var(--t2) var(--ease); }
+  .badge { transition: border-color var(--t2) var(--ease); }
+}

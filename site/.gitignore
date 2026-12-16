@@ -1,0 +1,23 @@
+# build output (dist-offline: the offline copy of the docs that ships inside the product, npm run build:offline)
+dist/
+dist-offline/
+# generated types
+.astro/
+
+# Changelog page, generated from ../CHANGELOG.md by scripts/changelog.mjs (npm prebuild / predev)
+src/content/docs/project/changelog.md
+
+# dependencies
+node_modules/
+
+# logs
+npm-debug.log*
+
+# environment variables
+.env
+.env.production
+
+.DS_Store
+
+# CHANGELOG.md of the repository, copied by scripts/changelog.mjs for the download on the Changelog page
+public/CHANGELOG.md

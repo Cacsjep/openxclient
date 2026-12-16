@@ -1,0 +1,180 @@
+# Releasing OpenXClient
+
+A release is a git tag. Pushing the tag `vX.Y.Z` makes GitHub Actions test, build the installer and publish the
+GitHub release. The website's download button then offers the new installer by itself.
+
+## Versions
+
+- [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`. While the major version is 0, a minor release
+  may change behaviour; say so in the changelog.
+- The version lives in **one place**: `version` in `Cargo.toml`. The program shows it, the installer carries it,
+  and the tag must be the same with a `v` in front (`0.2.0` in `Cargo.toml`, tag `v0.2.0`). The release workflow
+  refuses a tag that differs.
+- A **pre-release** has a part after a hyphen: `v0.2.0-rc.1` (and `0.2.0-rc.1` in `Cargo.toml`). It is published
+  as a pre-release and never becomes "latest", so the website keeps offering the last real release. Its MSI has
+  the version `0.2.0` (an MSI version is numbers only). A later `0.2.0`, or the next `-rc`, installs over it:
+  the installer takes an installed product of the **same** version as one to replace
+  (`AllowSameVersionUpgrades` in `installer/Package.wxs`), as long as it is another build (another product
+  code). The very same MSI run once more is a repair and changes nothing.
+
+## The changelog
+
+`CHANGELOG.md` in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every change a user
+notices gets one short line under `## [Unreleased]` in the pull request that makes it.
+
+For a release, rename that section to `## [X.Y.Z] - YYYY-MM-DD` and put a new empty `## [Unreleased]` above it.
+The release workflow copies the section into the GitHub release, and the website builds its Changelog page from
+the same file. The workflow refuses a tag without its section.
+
+## Steps
+
+1. `main` is green (workflow **ci**) and has everything the release should have.
+2. In one commit:
+   - `Cargo.toml`: the new `version`; run `cargo check` so `Cargo.lock` follows;
+   - `CHANGELOG.md`: the section of the version with today's date;
+   - `site/src/data/features.json`: `basedOn` and `updated`, and every item that changed;
+   - `site/src/assets/screens/*.png`: taken again from a running instance of this build, made anonymous as section 9 of `AGENTS.md` says, and `site/src/data/screens.json` with them.
+3. Commit (`chore: release X.Y.Z`), push to `main`, wait for **ci**.
+4. Tag that commit and push the tag:
+
+   ```powershell
+   git tag vX.Y.Z
+   git push origin vX.Y.Z
+   ```
+
+5. Watch the workflow **release**. When it is done:
+   - the release `vX.Y.Z` exists with `OpenXClient-X.Y.Z-win-x64.msi` and `SHA256SUMS.txt`;
+   - the workflow **pages** runs by itself afterwards, and the Download page and the start page name the new
+     version.
+6. Install the MSI from the release on a test computer over the previous version and sign in once.
+
+## What the workflows do
+
+| Workflow | When | What |
+| --- | --- | --- |
+| `ci.yml` | pull requests, pushes to `main` | only the parts a change feeds: `cargo check` and `cargo test` on Windows, and `tools/check-agents.ps1` (AGENTS.md names every module); `node --check` of every script in `web/`; both builds of the website; the MSI without the docs when `installer/` or the build changes. `ci-success` says whether all that had to run passed |
+| `dependencies.yml` | every day, and pull requests and pushes that change `Cargo.*` or `site/package*.json` | `cargo audit` of `Cargo.lock`, `npm audit` of `site/` |
+| `pages.yml` | pushes to `main` that change `site/` or `CHANGELOG.md`, after every successful release, and by hand | builds `site/` and deploys it to GitHub Pages (`https://cacsjep.github.io/openxclient/`) |
+| `release.yml` | tags `v*.*.*` | the four jobs below |
+
+`release.yml`:
+
+1. **tests**: the tag is the version of `Cargo.toml`, the changelog has its section, `cargo test`.
+2. **docs**: `npm ci --ignore-scripts` and `npm run build:offline` in `site/`: the offline copy of the docs,
+   checked (nothing from another host, no inline script, no broken link).
+3. **installer**: puts the offline docs into `web/docs/`, builds the release program (which carries `web/`
+   inside), builds the MSI with WiX 5 from `installer/Package.wxs`, installs it on the runner, asks the page and
+   `/docs/index.html` once and looks at the firewall rule; builds the MSI a second time (same version, another
+   product code) and installs it over the first with `PORT=5391 FIREWALLPUBLIC=1`: one product, the new port,
+   one rule with the Public profile; `PORT=http` is refused; then removes it and checks that service, product
+   and firewall rule are gone.
+4. **release**: `SHA256SUMS.txt`, then the GitHub release with the section of `CHANGELOG.md` as its text.
+
+Every action is pinned to a commit, every job has only the permissions it needs (only the job **release** may
+write, and only releases), and npm never runs the install scripts of packages. Dependabot (`.github/dependabot.yml`)
+proposes the updates of crates, website packages and actions once a week as one pull request per kind.
+
+## The documentation inside the product
+
+The service serves whatever lies in `web/docs/` under `/docs/index.html` (`/docs` leads there), and the page
+shows **Documentation** in its menu only when that file is there (`docs` in `/api/session`). `web/docs/` is
+build output of `site/` and ignored by git. The order of a build with the documentation:
+
+1. `cd site; npm ci --ignore-scripts; npm run build:offline` makes `site/dist-offline/` and checks it (nothing
+   from another host, no inline script, no broken link).
+2. `npm run install:offline` copies it to `web/docs/`.
+3. `cargo build --release` embeds the whole `web/` folder, the documentation with it.
+4. `wix build` (or `installer\build.ps1`, which does 3 and 4) makes the MSI; with the documentation in place
+   it also adds the Start menu entry "OpenXClient documentation".
+
+A build without step 1 and 2 works (`installer\build.ps1 -NoDocs`): no button, no Start menu entry, `/docs`
+answers 404. `release.yml` always builds with the documentation. Do not loosen the content security policy
+for the documentation: search is left out of the offline copy because it would need `'wasm-unsafe-eval'`.
+
+## Going public
+
+- **Pages.** Switch Pages on (*Settings > Pages*, source **GitHub Actions**) before the first push to the
+  public `main`: `pages.yml` then publishes the website with every push that changes `site/` or
+  `CHANGELOG.md`. Look at `https://cacsjep.github.io/openxclient/` once afterwards (start page, Download,
+  Changelog, a docs page, an address that does not exist for the 404 page).
+- **A fresh history for the public repository.** The private history holds details of a test system and private
+  author addresses. The public repository starts with one commit of the finished tree, authored with the
+  identity that may be public.
+- On GitHub, once public: private vulnerability reporting on, Dependabot alerts and security updates on,
+  code scanning with CodeQL's default set-up on (JavaScript, Rust, Actions; it needs a paid plan while the
+  repository is private), `main` protected with the check **ci / ci-success** required and the review of the code
+  owner (`.github/CODEOWNERS`), the tags `v*` protected, workflow permissions read-only. Build provenance
+  attestations of the MSI (`actions/attest-build-provenance`) can then be added to the job **release**, as in the
+  owner's other project; they too need a public repository or a paid plan.
+
+## If something goes wrong
+
+- **A job failed for a reason outside the code** (a runner, the network): run the failed jobs again from the
+  workflow's page.
+- **The code was wrong:** fix it on `main` and release the next patch version. Do not move a tag that people
+  may have downloaded from.
+- **The tag was wrong and nothing was published yet:** delete the tag (`git push origin :refs/tags/vX.Y.Z`,
+  `git tag -d vX.Y.Z`), fix, tag again.
+- **A release must go:** set it to pre-release or delete it on GitHub; the website falls back to the release
+  that is then the latest at its next build (run **pages** by hand, or push a change of `site/`).
+
+## Not signed yet
+
+The installer and the program are not code-signed, so Windows SmartScreen warns on first download. Until a
+certificate is in place, `SHA256SUMS.txt` is how a download is checked. When signing comes, it belongs into the
+job **installer**, after `cargo build` (the program) and after `wix build` (the MSI), with the key held in a
+protected environment of the repository and never in the repository itself.
+
+## A release by hand
+
+Possible, for testing only: on a Windows computer with Rust, Node.js 22.23.4 or newer and WiX 5,
+
+```powershell
+cd site; npm ci --ignore-scripts; npm run build:offline; npm run install:offline; cd ..
+installer\build.ps1
+```
+
+gives `installer\out\OpenXClient-<version>-win-x64.msi`. Public releases come from the workflow only.
+`installer\build.ps1 -Version 0.1.1` builds the same program as an installer of another version, for trying an
+upgrade over an installed one.
+
+### Install test, by hand, before the first release and after a change of the installer
+
+On a test computer, in an elevated PowerShell (the installer of 0.1.0 was built and its tables were read, but
+it has not been installed by its authors yet: do this once before the first tag):
+
+- `msiexec /i OpenXClient-<version>-win-x64.msi PORT=5391 /l*v install.log`; the service `OpenXClient` runs as
+  `NT SERVICE\OpenXClient` (`sc.exe qc OpenXClient`) and listens on the port.
+- `icacls %ProgramData%\OpenXClient` names SYSTEM, the Administrators and the service only; so does
+  `tls\key.pem`. The firewall rule "OpenXClient" has the profiles Domain and Private.
+- The Start menu folder "OpenXClient" has "OpenXClient" and "OpenXClient documentation", the desktop has
+  "OpenXClient"; all three show the icon of the product and open the page (the documentation) on the port.
+  So do `openxclient.exe` in Explorer and Task Manager, and "OpenXClient" under *Settings > Apps*. Installed
+  with `DESKTOPSHORTCUT=0` there is nothing on the desktop, also after the next upgrade; `DESKTOPSHORTCUT=1`
+  on the command line of an upgrade brings it back.
+- The log (`openxclient.log`) has the start lines and no warning that others may read the data folder.
+- First setup at `https://localhost:<port>` on that computer; the connection survives a restart of the service
+  (the log says `settings milestone=... account=...`, not "(not set up)").
+- Sign in, the tree loads, one live picture, the Log page, a server report, a report into the report folder.
+- `Stop-Service OpenXClient`: the log ends with `stopped clean=true`.
+- The installer of a higher version (or of the same version, built anew) over it keeps port, data, rights
+  and the stored connection; `FIREWALLPUBLIC=1` adds the Public profile and the next upgrade keeps it;
+  `PORT=...` on the command line of an upgrade moves the page to that port (service, firewall rule, Start
+  menu entries and the entry on the desktop), and the upgrade after it keeps that. **The same MSI run again is a repair**: it changes
+  neither port nor profiles. To change them for the installed version: uninstall, then install with
+  `PORT=...`; the data folder stays.
+- `PORT=0`, `PORT=70000` and `PORT=http` are refused with a sentence; so is a Windows before 10 / Server 2016.
+- An upgrade while the service is busy: the service stops within 25 s of being asked (10 s for live, archive
+  and PTZ connections, the rest for requests that are changing something at Milestone; it reports progress
+  to the service manager every second), inside the 30 s Windows Installer waits. What does not end in that
+  time is cut: the log names the requests ("Stopping although …"), and what came of them is looked up in
+  Management Client. **An export that is running is ended by the stop**: its unfinished file is removed at
+  the next start and it is not in the list any more; it has to be started again after the upgrade. Exports
+  that were finished stay (for their 24 hours). Check once that `msiexec` does not end with 1921
+  ("service could not be stopped") while a recording is played in a browser.
+- Uninstall: service, firewall rule (`netsh advfirewall firewall show rule name=OpenXClient` finds none),
+  program folder, Start menu entries and the entry on the desktop are gone; the data folder stays.
+- `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: afterwards
+  `icacls %ProgramData%\OpenXClient\tls\key.pem` still names `NT SERVICE\OpenXClient`, and the service starts.
+- With a folder `%ProgramData%\MilestoneCommander` of a pre-release build on the computer: the first start
+  says in the log whether its data was taken over, and why not (section 2.4 of `AGENTS.md`).

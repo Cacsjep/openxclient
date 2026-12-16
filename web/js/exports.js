@@ -1,0 +1,220 @@
+// Exports in the Viewing mode: a span of the recordings of one or more cameras written by the
+// service (src/export.rs) as MP4 or Matroska files with the cameras' own video, or as still
+// images, and the list of the user's exports with how far each is. An export runs in the
+// service: the list can be closed and the page left while it is written. A finished export waits
+// for its download (one video file as it is, more files as one ZIP): the service deletes it when
+// all of it went out.
+import { h, fill, toast, bytes, dated } from './util.js';
+import { get, post, del } from './api.js';
+import { formDialog, confirmDialog, momentField } from './ui.js';
+import { clockText, dayText } from './archive.js';
+import { whenAsked, reasonOf } from './reasons.js';
+
+const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images']];
+const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
+const everyText = (s) => (s % 60 ? (s === 1 ? 'Every second' : `Every ${s} seconds`) : s === 60 ? 'Every minute' : `Every ${s / 60} minutes`);
+const spanText = (from, to) => `${dayText(from)} ${clockText(from)} to ${dayText(from) === dayText(to) ? '' : `${dayText(to)} `}${clockText(to)}`;
+/** How long a span is: "4 min 10 s". */
+export function lengthText(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}` : `${s} s`;
+}
+
+/** What a row of the list says of an export: span, format, codec or pictures, size. */
+function aboutText(j) {
+  const what = j.format === 'jpeg' ? (j.pictures ? `${j.pictures} pictures` : null) : j.codec || null;
+  return [spanText(j.from, j.to), formatText(j.format) || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
+}
+
+/**
+ * The exports of who is signed in. `button` is the element that opens the list (hidden while
+ * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export.
+ */
+export function exportsCenter() {
+  let list = [];
+  let limits = { minutes: 1440, bytes: 2 * 1024 ** 3, cameras: 16, every: [1, 5, 10, 30, 60], keptHours: 24 };
+  let dead = false;
+  let timer = null;
+  let dialog = null; // the open list: { rows, paint }
+  const fetching = new Map(); // exports whose download was begun here: id → name. The service deletes one when its whole file went out.
+  const count = h('span', { class: 'vw-exp-n', hidden: true });
+  const button = h('button', { class: 'pill icon vw-exp', type: 'button', hidden: true, 'aria-label': 'Exports', 'data-tip': 'Exports', onclick: () => open(),
+    prop: { innerHTML: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>' } });
+  button.append(count);
+
+  function paintButton() {
+    const running = list.filter((j) => j.state === 'running').length;
+    button.hidden = !list.length;
+    button.classList.toggle('busy', running > 0);
+    count.hidden = !list.length;
+    count.textContent = String(list.length);
+    button.dataset.tip = running ? `Exports: ${running} being written` : 'Exports';
+  }
+
+  async function read() {
+    if (dead) return;
+    const before = new Map(list.map((j) => [j.id, j.state]));
+    try {
+      const got = await get('exports');
+      list = got.exports;
+      limits = got.limits || limits;
+    } catch { /* the next reading shows it */ }
+    // What ended while nobody looked at the list is said once.
+    for (const j of list) {
+      if (before.get(j.id) !== 'running' || j.state === 'running' || dialog) continue;
+      if (j.state === 'done') toast(`The export of ${j.name} is ready.`, { kind: 'ok' }); else toast(`The export of ${j.name} failed: ${dated(j.text)}`, { kind: 'bad' });
+    }
+    // A download that was begun here and whose export is gone: the service deleted it with the download. Said once; its row goes by itself.
+    for (const [id, name] of fetching) {
+      if (list.some((j) => j.id === id)) continue;
+      fetching.delete(id);
+      toast(`Downloaded the export of ${name}. It is deleted from the service.`, { kind: 'ok' });
+    }
+    paintButton();
+    dialog?.paint();
+    clearTimeout(timer);
+    // While one is written it is followed closely; the open list is read every few seconds anyway, for what was started or deleted elsewhere.
+    const running = list.some((j) => j.state === 'running');
+    if (!dead && (running || dialog || fetching.size)) timer = setTimeout(read, running ? (dialog ? 700 : 2000) : fetching.size ? 1000 : 3000);
+  }
+
+  function row(j) {
+    // Each of the three is asked about first, done by the button of the question, and said afterwards.
+    const act = (label, question, title, ok, said, only = null) => h('button', { class: 'pill tiny', type: 'button', onclick: async () => {
+      if (await confirmDialog(question, { title, ok, danger: true, run: async () => {
+        // "Stop" was asked of an export that was being written: one that got ready meanwhile is a file now, and stays.
+        if (only) { await read(); const now = list.find((x) => x.id === j.id); if (now && now.state !== only) throw new Error(now.state === 'done' ? 'The export got ready meanwhile: it was not stopped, and its file is kept.' : 'The export ended meanwhile.'); }
+        await del(`exports/${j.id}`);
+        fetching.delete(j.id);
+        await read();
+      } })) toast(said, { kind: 'ok' });
+    } }, label);
+    const what = `the export of ${j.name}`;
+    const stop = () => act('Stop…', 'What was written so far is deleted.', `Stop ${what}?`, 'Stop export', `Stopped ${what}`, 'running');
+    const remove = (label) => act(label, j.state === 'done' ? 'The file is deleted from the service without having been downloaded.' : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
+    // The browser downloads by itself; asked first, so that a refusal (the camera's Export permission was taken away, the file is gone) is a sentence and not a page of the browser.
+    const download = async (e) => {
+      if (e.currentTarget.dataset.ok) { delete e.currentTarget.dataset.ok; return; }
+      e.preventDefault();
+      const a = e.currentTarget;
+      try {
+        const r = await fetch(a.href, { method: 'HEAD', credentials: 'same-origin' });
+        if (!r.ok) { toast(r.status === 403 ? `Milestone does not let you export ${j.name} any more: the file is not handed out.` : r.status === 404 ? 'This export is gone.' : `The file could not be fetched (${r.status}).`, { kind: 'bad' }); read(); return; }
+      } catch { toast('The service did not answer.', { kind: 'bad' }); return; }
+      a.dataset.ok = '1';
+      a.click();
+      // The browser does not say when it has the file: the list does, by the export being gone. Looked at for an hour at most (a download given up leaves the export).
+      fetching.set(j.id, j.name);
+      setTimeout(() => fetching.delete(j.id), 3600000);
+      clearTimeout(timer);
+      timer = setTimeout(read, 500);
+    };
+    const about = aboutText(j);
+    if (j.state === 'running') {
+      return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about),
+        h('ak-progress', { label: `Export of ${j.name}`, value: Math.round(j.progress * 100) })), stop());
+    }
+    if (j.state === 'done') {
+      return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub warn' }, dated(j.text)) : null),
+        remove('Delete…'), h('a', { class: 'pill tiny primary', href: `api/exports/${j.id}/file`, download: j.file, onclick: download }, 'Download'));
+    }
+    return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), h('span', { class: 'sub bad' }, dated(j.text))), remove('Delete…'));
+  }
+
+  function open() {
+    if (dialog) return;
+    const rows = h('div', { class: 'group vw-exports' });
+    const d = h('ak-dialog', { label: 'Exports', class: 'wide' }, rows, h('button', { slot: 'foot', class: 'pill primary', type: 'button', 'data-close': true }, 'Close'));
+    let key = '';
+    const paint = () => {
+      // Only what changed is built anew, so that a button that is being pressed stays under the pointer.
+      const now = list.map((j) => `${j.id}|${j.state}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
+      if (now === key) return;
+      const stays = list.length === rows.children.length && list.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|`));
+      key = now;
+      if (stays) {
+        list.forEach((j, i) => { const bar = rows.children[i].querySelector('ak-progress'); if (bar) { bar.value = Math.round(j.progress * 100); const sub = rows.children[i].querySelector('.sub'); if (sub) sub.textContent = aboutText(j); } });
+        return;
+      }
+      fill(rows, ...(list.length ? list.map(row) : [h('ak-empty', { heading: 'No exports' })]));
+    };
+    dialog = { paint, close: () => d.close() };
+    d.addEventListener('close', (e) => { if (e.target !== d || d.querySelector('dialog')?.open) return; dialog = null; setTimeout(() => d.remove(), 400); });
+    document.body.append(d);
+    paint();
+    d.open();
+    read();
+  }
+
+  /**
+   * Asks what to export and starts it: `camera` is the camera the span was marked on, `others`
+   * the further cameras that may be added (those shown with it). Answers whether one was started.
+   */
+  let asking = false; // a second press while the dialog is on its way (the reason is asked of the service first) opens no second one
+  async function ask(...args) {
+    if (asking || dead) return false;
+    asking = true;
+    try { return await askOnce(...args); } finally { asking = false; }
+  }
+  async function askOnce(camera, from, to, others = []) {
+    const pool = [camera, ...others.filter((c) => c && c.id !== camera.id && c.export !== false)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
+    // The parts of the dialog: each has its element and adds its share to the request (or says what is wrong).
+    // A field every export needs is one more part, in the place it belongs.
+    const picks = pool.length > 1 ? pool.map((c) => h('ak-check', { checked: c.id === camera.id || null, dataset: { id: c.id } }, c.name)) : [];
+    const camerasPart = {
+      el: picks.length ? h('div', { class: 'vw-exp-cams' }, h('span', { class: 'cap' }, 'Cameras'), h('div', { class: 'vw-exp-picks' }, picks)) : null,
+      order: () => {
+        const ids = picks.length ? picks.filter((p) => p.checked).map((p) => p.dataset.id) : [camera.id];
+        if (!ids.length) throw new Error('Choose at least one camera.');
+        if (ids.length > limits.cameras) throw new Error(`One export holds at most ${limits.cameras} cameras.`);
+        return { cameras: ids };
+      },
+    };
+    const kept = localStorage.getItem('oxc.export.format');
+    const format = h('ak-seg', { value: FORMATS.some(([v]) => v === kept) ? kept : 'mp4', label: 'Format' }, FORMATS.map(([v, text]) => h('option', { value: v }, text)));
+    const every = h('ak-select', { value: '10', label: 'Interval' }, (limits.every || [10]).map((s) => h('option', { value: String(s) }, everyText(s))));
+    const everyBox = h('div', { class: 'vw-exp-every' }, every);
+    const formatPart = {
+      el: h('div', { class: 'vw-exp-format' }, h('span', { class: 'cap' }, 'Format'), format, everyBox),
+      order: () => ({ format: format.value, ...(format.value === 'jpeg' ? { every: Number(every.value) } : {}) }),
+    };
+    const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
+    const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
+    const length = h('span', { class: 'sec', role: 'status' });
+    const times = () => [begin.value, end.value];
+    const tell = () => { const [a, b] = times(); length.textContent = Number.isFinite(a) && Number.isFinite(b) && b > a ? lengthText(b - a) : ''; };
+    for (const f of [begin, end]) { f.addEventListener('input', tell); f.addEventListener('change', tell); f.addEventListener('click', tell); }
+    tell();
+    const spanPart = {
+      el: h('div', { class: 'vw-exp-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end), length),
+      order: () => {
+        const [a, b] = times();
+        if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error('Set both times.');
+        if (b <= a) throw new Error('The end of the span must be after its begin.');
+        if (b - a > limits.minutes * 60000) throw new Error(`One export holds at most ${limits.minutes % 60 ? `${limits.minutes} minutes` : `${limits.minutes / 60} hours`}. Choose a shorter span.`);
+        return { from: a, to: b };
+      },
+    };
+    const why = await whenAsked(); // a reason, when one is asked of this user (reasons.js)
+    if (dead) return false; // the Viewing mode was left, or the user signed out, while the service was asked
+    const reasonPart = { el: why, order: () => (why ? { reason: reasonOf(why) } : {}) };
+    const parts = [camerasPart, formatPart, spanPart, reasonPart];
+    // The interval belongs to still images only. No sentence about what comes of it: the choices say it (owner's decision).
+    const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; };
+    format.addEventListener('change', (e) => { if (e.target === format) showEvery(); });
+    showEvery();
+    const body = parts.map((p) => p.el).filter(Boolean);
+    const outcome = await formDialog({ title: 'Export recordings', body, primary: { label: 'Export', run: async () => {
+      const order = Object.assign({}, ...parts.map((p) => p.order()));
+      await post('exports', order);
+      localStorage.setItem('oxc.export.format', order.format);
+      await read();
+    } } });
+    if (outcome !== 'saved') return false;
+    open();
+    return true;
+  }
+
+  read();
+  return { button, ask, open, destroy() { dead = true; clearTimeout(timer); fetching.clear(); try { dialog?.close(); } catch { /* closed already */ } list = []; } };
+}

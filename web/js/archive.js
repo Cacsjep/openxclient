@@ -1,0 +1,863 @@
+// Recordings in the Viewing mode: one WebSocket for all cells of a view (src/archive.rs keeps
+// the clock and sends each picture when it is due), a decoder per cell, and the timeline.
+//
+// A picture on the wire: 16 bytes (kind 1 video / 2 JPEG; flags: 1 key frame, 2 only for the
+// decoder; the cell; the generation of the decoder set-up; the time in ms), then the picture.
+import { heldReason } from './reasons.js';
+import { h, fill, when } from './util.js';
+import { get, report } from './api.js';
+import { lengthPrefixed, decodable } from './live.js';
+import { tally } from './stats.js';
+
+const HAS_CODECS = typeof window !== 'undefined' && 'VideoDecoder' in window && 'EncodedVideoChunk' in window;
+const BEHIND = 45; // pictures a decoder may be behind before it starts afresh at a key frame
+
+/** One cell: a canvas, what it says instead of a picture, and its decoder. */
+function cellPlayer(index, name, send) {
+  const canvas = h('canvas', { class: 'live-pic', width: '16', height: '9' });
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const line = h('span', {});
+  const note = h('div', { class: 'arc-note', hidden: true, dataset: { name } }, line);
+  const tag = h('span', { class: 'live-tag', hidden: true, 'data-tip': 'This browser cannot decode the video: pictures come as JPEG images' }, 'JPEG');
+  const el = h('div', { class: 'live arc', dataset: { shows: 'none' } }, canvas, note, h('div', { class: 'live-marks' }, tag), h('span', { class: 'live-name' }, name));
+  let cfg = null;
+  let cur = null; // { dec, config, prefixed }
+  let setup = 0;
+  let queue = null; // pictures that came while the decoder was being set up
+  let needKey = true;
+  let fails = 0;
+  let serial = 0;
+  let shownAt = 0; // the time of the picture on the canvas
+  let state = '';
+  const stats = tally();
+  const meta = new Map(); // what a picture on its way through the decoder is: [time, hidden]
+  // A decoder keeps the last pictures back until more come (measured with 1080p H.264: a seek
+  // while paused showed nothing). So when nothing follows, it is told to give out what it has.
+  // After that it wants a key frame, so the pictures since the last one are kept and go in again
+  // (not shown) before the next one that is not a key frame.
+  let gop = [];
+  let drained = false;
+  let drainTimer = null;
+  let drainAfter = 60; // short while paused, long while playing: slow play must not look like an end
+  const drain = () => {
+    const d = cur;
+    if (!d || drained || d.dec.state !== 'configured') return;
+    drained = true;
+    d.dec.flush().catch(() => {});
+  };
+
+  const closeDecoder = () => {
+    setup += 1;
+    queue = null;
+    meta.clear();
+    stats.fed(0);
+    clearTimeout(drainTimer);
+    gop = [];
+    drained = false;
+    if (!cur) return;
+    try { if (cur.dec.state !== 'closed') cur.dec.close(); } catch { /* closed already */ }
+    cur = null;
+  };
+  const show = (image, time) => {
+    const w = image.displayWidth || image.width;
+    const ht = image.displayHeight || image.height;
+    if (canvas.width !== w || canvas.height !== ht) { canvas.width = w; canvas.height = ht; }
+    try { ctx.drawImage(image, 0, 0, w, ht); } catch { /* a picture the canvas refuses is skipped */ }
+    image.close();
+    stats.drew(w, ht);
+    shownAt = time;
+    if (state === 'ok' || state === '') { el.dataset.shows = 'pic'; note.hidden = true; }
+  };
+  const askJpeg = () => { closeDecoder(); send({ type: 'mode', cell: index, want: 'jpeg' }); };
+  const failed = () => {
+    fails += 1;
+    closeDecoder();
+    needKey = true;
+    if (fails >= 2) askJpeg(); else open();
+  };
+  async function open() {
+    const mine = ++setup;
+    queue = [];
+    const ways = HAS_CODECS ? await decodable(cfg) : [];
+    if (mine !== setup) return;
+    if (!ways.length) return askJpeg();
+    const way = ways[Math.min(fails, ways.length - 1)];
+    const d = { dec: null, config: way.config, prefixed: way.prefixed };
+    try {
+      d.dec = new VideoDecoder({
+        output: (frame) => {
+          const m = meta.get(frame.timestamp);
+          meta.delete(frame.timestamp);
+          if (cur === d) stats.fed(meta.size);
+          if (cur !== d || !m || m[1]) frame.close(); else show(frame, m[0]);
+        },
+        error: (e) => { if (cur === d) { report('decoder', `Recordings: ${String(e?.message || e)}`); failed(); } },
+      });
+      d.dec.configure(way.config);
+    } catch { return failed(); }
+    cur = d;
+    const waiting = queue;
+    queue = null;
+    for (const p of waiting) feed(p.data, p.key, p.time, p.hidden);
+    return undefined;
+  }
+  function feed(data, key, time, hidden) {
+    if (queue) {
+      if (key) queue.length = 0;
+      else if (!queue.length) return;
+      queue.push({ data, key, time, hidden });
+      return;
+    }
+    if (!cur) return;
+    if (needKey && !key) return;
+    if (key && cur.dec.decodeQueueSize > BEHIND) {
+      stats.dropped += [...meta.values()].filter((m) => !m[1]).length; // what it had not given out yet is gone
+      try { cur.dec.reset(); cur.dec.configure(cur.config); meta.clear(); } catch { failed(); return; }
+    }
+    needKey = false;
+    const put = (p, unseen) => {
+      const stamp = ++serial;
+      meta.set(stamp, [p.time, unseen]);
+      cur.dec.decode(new EncodedVideoChunk({ type: p.key ? 'key' : 'delta', timestamp: stamp, data: cur.prefixed ? lengthPrefixed(p.data) : p.data }));
+      stats.fed(meta.size);
+    };
+    const one = { data, key, time };
+    try {
+      if (key) gop = [];
+      else if (drained) for (const p of gop) put(p, true);
+      drained = false;
+      gop.push(one);
+      put(one, hidden);
+    } catch { failed(); return; }
+    clearTimeout(drainTimer);
+    drainTimer = setTimeout(drain, drainAfter);
+  }
+  return {
+    el, canvas, index, stats,
+    get config() { return cfg; },
+    get shownAt() { return shownAt; },
+    get state() { return state; },
+    // At a pause the pictures the decoder still holds are asked for at once, not after the long wait of playing.
+    playing(on) { drainAfter = on ? 600 : 60; if (!on && cur && !drained) { clearTimeout(drainTimer); drainTimer = setTimeout(drain, 60); } },
+    config_(m) {
+      closeDecoder();
+      stats.begin();
+      cfg = m;
+      needKey = true;
+      tag.hidden = m.kind !== 'jpeg';
+      if (m.kind !== 'jpeg') open();
+    },
+    picture(dv, buffer) {
+      if (!cfg || dv.getUint32(4) !== cfg.generation) return;
+      const flags = dv.getUint8(1);
+      const time = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
+      const data = new Uint8Array(buffer, 16);
+      if (dv.getUint8(0) === 2) {
+        stats.came(data.length, null, 0, !!(flags & 2));
+        const mine = setup;
+        createImageBitmap(new Blob([data], { type: 'image/jpeg' })).then((bitmap) => { if (mine === setup && !(flags & 2)) show(bitmap, time); else bitmap.close(); }, () => {});
+      } else if (cfg.kind !== 'jpeg') {
+        stats.came(data.length, (flags & 1) === 1, time, (flags & 2) === 2);
+        feed(data, (flags & 1) === 1, time, (flags & 2) === 2);
+      }
+    },
+    say(kind, text) {
+      state = kind;
+      const quiet = kind === 'ok';
+      note.hidden = quiet;
+      line.textContent = text || '';
+      note.dataset.kind = kind;
+      el.dataset.shows = quiet && shownAt ? 'pic' : 'none';
+    },
+    destroy() { closeDecoder(); canvas.width = canvas.height = 2; },
+  };
+}
+
+/**
+ * The recordings of the cameras of a view, in step. `cameras` are [{ id, name }]; `onClock`
+ * hears every word about the clock, `onEnd(text, state)` a sentence when the view cannot be shown.
+ * The state 'reason' is a view refused because a reason is owed (the switch of a user group was
+ * turned on, or the page did not know of it): the caller asks for one and opens the view again.
+ */
+export function archiveSession({ cameras, time, play = 0, reason = heldReason(), onClock = () => {}, onEnd = () => {} }) {
+  let ws = null;
+  let dead = false;
+  let wantPlay = play; // the speed to play at as soon as the connection is there: asked for at the start, or what was playing when it broke
+  let failures = 0; // connections in a row that broke: each waits longer before the next, 2 s to 30 s
+  let clock = { time, speed: 1, playing: false, at: performance.now(), epoch: 0 };
+  let again = null;
+  // The service answers every seek with its clock. While answers to seeks are still on their way, the time
+  // of the clock is the one asked for last: an answer to an earlier seek would put the timeline back for a moment.
+  let owed = 0; // seeks sent whose answer has not come
+  let owedSince = 0;
+  const send = (m) => { try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } } catch { /* the close that follows is handled */ } return false; };
+  const cells = cameras.map((c, i) => cellPlayer(i, c.name, send));
+  const now = () => (clock.playing ? clock.time + (performance.now() - clock.at) * clock.speed : clock.time);
+
+  function connect() {
+    const url = new URL(`api/archive?cameras=${cameras.map((c) => c.id).join(',')}&time=${Math.round(now())}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`, document.baseURI);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    ws = socket;
+    let said = false;
+    owed = 0;
+    for (const c of cells) c.say('connecting', 'Connecting…');
+    socket.onopen = () => { if (ws === socket && wantPlay) { send({ type: 'play', speed: wantPlay }); wantPlay = 0; } };
+    socket.onmessage = (e) => {
+      if (ws !== socket) return;
+      failures = 0;
+      if (typeof e.data !== 'string') {
+        if (e.data.byteLength <= 16) return;
+        const dv = new DataView(e.data);
+        cells[dv.getUint16(2)]?.picture(dv, e.data);
+        return;
+      }
+      let m = null;
+      try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type === 'clock') {
+        for (const c of cells) c.playing(m.playing);
+        // Every command the service takes makes the epoch one more: so many answers have come with this one.
+        if (owed && performance.now() - owedSince > 3000) owed = 0; // an answer that never came does not hold the clock for ever
+        if (owed) owed = Math.max(0, owed - Math.max(0, m.epoch - clock.epoch));
+        clock = owed ? { time: now(), speed: m.speed, playing: m.playing, at: performance.now(), epoch: m.epoch }
+          : { time: m.time, speed: m.speed, playing: m.playing, at: performance.now(), epoch: m.epoch };
+        onClock({ ...clock, note: m.note || '' });
+      } else if (m.type === 'cell') cells[m.cell]?.say(m.state, m.text);
+      else if (m.type === 'config') cells[m.cell]?.config_(m);
+      else if (m.type === 'session' && m.state !== 'ok') {
+        said = true;
+        for (const c of cells) c.say('error', m.text);
+        onEnd(m.text, m.state);
+      }
+    };
+    socket.onclose = (e) => {
+      if (ws !== socket || dead) return;
+      ws = null;
+      if (e.code === 1006 && !said) report('socket', 'Recordings: the connection broke');
+      if (clock.playing) wantPlay = clock.speed;
+      clock = { ...clock, time: now(), playing: false, at: performance.now() };
+      onClock({ ...clock, note: '' });
+      if (said) return; // it said why: not tried again by itself
+      // The service stopping, or anything else: tried again, each time after a longer wait. Before that the session is
+      // asked about: when it has ended the sign-in page comes (api.js) and nothing is tried any more.
+      const stopping = e.code === 1001;
+      failures += 1;
+      for (const c of cells) c.say('connecting', stopping ? 'The service is stopping. Connecting again…' : failures > 3 ? 'The recordings cannot be reached right now. Trying again…' : 'The connection was lost. Connecting again…');
+      again = setTimeout(async () => {
+        if (dead) return;
+        try { await get('status'); } catch (err) { if (err.status === 401) return; }
+        if (!dead && !ws) connect();
+      }, Math.min(30000, 2000 * 2 ** (failures - 1)));
+    };
+  }
+  connect();
+
+  return {
+    cells,
+    now,
+    get clock() { return clock; },
+    seek(to, exact = true) { clock = { ...clock, time: to, at: performance.now() }; if (send({ type: 'seek', time: Math.round(to), exact })) { owed += 1; owedSince = performance.now(); } },
+    play(speed) { send({ type: 'play', speed }); },
+    pause() { send({ type: 'pause' }); },
+    step(dir, cell) { send({ type: 'step', dir, cell }); },
+    retry() { if (!ws && !dead) { clearTimeout(again); connect(); } },
+    close() {
+      dead = true;
+      clearTimeout(again);
+      const socket = ws;
+      ws = null;
+      try { socket?.close(); } catch { /* gone already */ }
+      for (const c of cells) c.destroy();
+    },
+  };
+}
+
+// ---------- the timeline
+
+const MIN = 60000;
+const SPAN_LEAST = 10 * MIN;
+const SPAN_MOST = 7 * 24 * 60 * MIN;
+// The distances between two marks of the scale, and what is written at them.
+const STEPS = [MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, 60 * MIN, 120 * MIN, 180 * MIN, 360 * MIN, 720 * MIN, 1440 * MIN];
+export const clockText = (ms) => when(ms, 'time');
+export const dayText = (ms) => when(ms, 'date');
+
+/**
+ * The timeline of recordings: one thin row per camera of the view (its recordings as a bar, motion
+ * as marks on it), the scale beneath. The time of the clock stays in the middle, under a line
+ * through all rows, and the rows move below it: by themselves while playing, and with the pointer
+ * when they are dragged (to the left is later). A press on a point brings it to the middle, a
+ * double press on a recording of the chosen camera goes to where it begins, the wheel zooms round
+ * the middle. `now()` gives the time of the clock; `seek(time, exact)` is called for the user,
+ * `jump(time, dir)` for the begin of the recording at (dir -1) or after (dir 1) a time, `latest()`
+ * when the rows were dragged as far as the present.
+ *
+ * Up to eight cameras have rows of 8 px with their names in a column on the left; more have rows
+ * of 4 px without names (the row under the pointer says its camera), so that sixteen cameras take
+ * no more height than eight. All rows are read with one request (`archive/timelines`).
+ */
+export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
+  const canvas = h('canvas', { class: 'tl-canvas' });
+  const names = h('div', { class: 'tl-names' });
+  const band = h('div', { class: 'tl-band' }, canvas);
+  const el = h('div', { class: 'tline', tabindex: '-1' }, names, band);
+  const ctx = canvas.getContext('2d');
+  let span = 60 * MIN;
+  let left = now() - span / 2; // the time at the left edge, of the last drawing
+  let held = null; // the time in the middle while the rows are dragged
+  let glide = null; // a point on its way to the middle: { from, to, t0 }
+  let first = null; // where the recordings of the chosen camera begin, when known
+  let rows = []; // the cameras, in the order of their cells: [{ id, name, look }]; `look`: its recordings may be looked up
+  let chosen = null; // the camera of the selected cell: jumps, the span of an export and `empty` are of it
+  let data = null; // { begin, interval, of: id → { recorded, motion } }: more than is in sight, kept until newer came
+  let asked = '';
+  let window_ = 0;
+  let loadTimer = null;
+  let raf = 0;
+  let dead = false;
+  let hover = null; // where the pointer is: { x, y }
+  let lastSeek = 0;
+  let pendingSeek = null;
+  let settle = null;
+  let lastPress = null;
+  let empty = false;
+  let span_ = { from: null, to: null }; // the span marked for an export
+  const GLIDE = 220;
+  const SCALE = 20; // the height of the scale beneath the rows
+  const TOP = 5;
+
+  const width = () => band.clientWidth || 1;
+  const x = (t) => ((t - left) / span) * width();
+  const t = (px) => left + (px / width()) * span;
+  const within = (time) => Math.min(Date.now(), Math.max(first ?? 0, time));
+  /** How the rows are laid out: thinner and without names when there are many, or little room. */
+  const shape = () => {
+    const many = rows.length > 8;
+    const bar = many ? 4 : 8;
+    const gap = many ? 2 : 5;
+    return { bar, gap, pitch: bar + gap, named: !many && rows.length > 0 && el.clientWidth >= 700, below: TOP + Math.max(1, rows.length) * (bar + gap) - gap };
+  };
+  /** The row at a height of the canvas, or nothing. */
+  const rowAt = (y) => { const s = shape(); const i = Math.floor((y - TOP + s.gap / 2) / s.pitch); return y <= s.below + s.gap / 2 && rows[i] ? i : -1; };
+  function lay() {
+    const s = shape();
+    el.style.height = `${s.below + 4 + SCALE}px`;
+    el.dataset.names = s.named ? 'yes' : 'no';
+    names.style.paddingTop = `${TOP - s.gap / 2}px`;
+    fill(names, ...(s.named ? rows.map((r) => h('div', { class: r.id === chosen ? 'on' : '', style: `height:${s.pitch}px;line-height:${s.pitch}px` }, r.name)) : []));
+  }
+  /** The time in the middle. */
+  const centre = () => {
+    if (glide) {
+      const k = (performance.now() - glide.t0) / GLIDE;
+      if (k < 1) return glide.from + (glide.to - glide.from) * (1 - (1 - k) ** 3);
+      glide = null;
+    }
+    return held ?? now();
+  };
+
+  async function load(force = false) {
+    const ids = rows.filter((r) => r.look).map((r) => r.id);
+    if (!ids.length || dead) return;
+    // What is in sight and as much again on both sides, in whole widths: dragging a little needs nothing new.
+    const from = Math.floor((left - span) / span) * span;
+    const to = from + 4 * span;
+    const key = `${ids.join(',')}|${from}|${to}`;
+    if (key === asked && !force) return;
+    asked = key;
+    try {
+      // A mark per pixel for a few cameras, one per two pixels for many: the answer holds a line per camera.
+      const count = Math.min(4000, Math.max(200, Math.round(width() * (ids.length > 4 ? 2 : 4))));
+      const got = await get(`archive/timelines?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}&count=${count}`);
+      if (asked !== key || dead) return;
+      data = { begin: got.begin, interval: got.interval, of: new Map(got.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), l])) };
+      delete el.dataset.error;
+    } catch (e) {
+      if (asked !== key) return;
+      el.dataset.error = e.message;
+      setTimeout(() => { if (asked === key) asked = ''; }, 5000); // asked again with the next move, but not at once and for ever
+    }
+    paint();
+  }
+  const loadSoon = () => { clearTimeout(loadTimer); loadTimer = setTimeout(load, 120); };
+  const marksOf = (id) => (id && data ? data.of.get(String(id).toLowerCase()) : null) || null;
+
+  function bars(marks, y, ht, colour) {
+    if (!data || !marks) return;
+    ctx.fillStyle = colour;
+    const w = width();
+    let start = -1;
+    for (let i = 0; i <= marks.length; i++) {
+      const on = i < marks.length && marks.charCodeAt(i) === 49;
+      if (on && start < 0) start = i;
+      if (!on && start >= 0) {
+        const a = Math.max(-4, x(data.begin + start * data.interval));
+        const b = Math.min(w + 4, x(data.begin + i * data.interval));
+        if (b > 0 && a < w) { const bw = Math.max(1.5, b - a); ctx.beginPath(); ctx.roundRect(a, y, bw, ht, Math.min(ht / 2, bw / 2, 3)); ctx.fill(); }
+        start = -1;
+      }
+    }
+  }
+  /** Whether a recording of the chosen camera is at a time (-1), or begins within some pixels after it (1); 0 when neither. */
+  function recordingAt(time, px = 12) {
+    const mine = marksOf(chosen);
+    if (!mine) return 0;
+    const i = Math.floor((time - data.begin) / data.interval);
+    if (mine.recorded[i] === '1') return -1;
+    const reach = Math.ceil(((px / width()) * span) / data.interval);
+    for (let n = 1; n <= reach; n++) if (mine.recorded[i + n] === '1') return 1;
+    return 0;
+  }
+
+  function draw() {
+    raf = 0;
+    if (dead) return;
+    const s = shape();
+    const w = width();
+    const ht = band.clientHeight || s.below + 4 + SCALE;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const css = getComputedStyle(el);
+    const colour = (name) => css.getPropertyValue(name).trim();
+    const middle = centre();
+    left = middle - span / 2;
+    const part = Math.floor((left - span) / span) + span; // another part of the rows, or another zoom: read
+    if (part !== window_) { window_ = part; loadSoon(); }
+    ctx.clearRect(0, 0, w, ht);
+    const rowsEnd = s.below + 2; // where the scale begins
+    // A row per camera: its track as far as the present (what has not happened yet has no track), the recordings on it, motion on those.
+    const present = Math.min(w, x(Date.now()));
+    const [lane, laneOn, rec, motion] = ['--tl-lane', '--tl-lane-on', '--tl-rec', '--tl-motion'].map(colour);
+    rows.forEach((r, i) => {
+      if (present <= 0) return;
+      const y = TOP + i * s.pitch;
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, y, present, s.bar, s.bar / 2);
+      ctx.fillStyle = r.id === chosen && rows.length > 1 && !s.named ? laneOn : lane;
+      ctx.fill();
+      ctx.clip();
+      const mine = marksOf(r.id);
+      bars(mine?.recorded, y, s.bar, rec);
+      // Motion is a thinner stripe inside the bar of the recording, so a camera that records on motion only still shows both.
+      bars(mine?.motion, y + s.bar / 4, s.bar / 2, motion);
+      ctx.restore();
+    });
+    // The span marked for an export: tinted over all rows, with a bracket at each end.
+    if (span_.from !== null || span_.to !== null) {
+      const [a, b] = [span_.from, span_.to].map((time) => (time === null ? null : Math.round(x(time))));
+      if (a !== null && b !== null && b > 0 && a < w) { ctx.fillStyle = colour('--tl-span'); ctx.fillRect(Math.max(0, a), 0, Math.min(w, b) - Math.max(0, a), rowsEnd); }
+      ctx.fillStyle = colour('--tl-mark');
+      for (const [px, dir] of [[a, 1], [b, -1]]) {
+        if (px === null || px < -8 || px > w + 8) continue;
+        ctx.fillRect(px - 1, 0, 2, rowsEnd);
+        ctx.fillRect(dir > 0 ? px : px - 6, 0, 6, 2);
+        ctx.fillRect(dir > 0 ? px : px - 6, rowsEnd - 2, 6, 2);
+      }
+    }
+    // The scale beneath the rows: a mark at every step, the day where it changes.
+    const step = STEPS.find((st) => (st / span) * w >= 76) || STEPS[STEPS.length - 1];
+    const zone = new Date(left).getTimezoneOffset() * MIN;
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    // The time in the middle stands over the scale: a label of the scale that would stick out
+    // from under it, or past the right edge, is left out (its mark stays).
+    const cx = Math.round(w / 2);
+    const text = span > 2 * 1440 * MIN ? `${when(middle, 'day')} ${clockText(middle)}` : clockText(middle);
+    const tw = ctx.measureText(text).width + 12;
+    const labelY = rowsEnd + 2 + (SCALE - 2) / 2;
+    for (let wall = Math.ceil((left - zone) / step) * step; ; wall += step) {
+      // A mark stands at a round time of the clock on the wall: where summer time begins or ends inside the span, the marks after it move with it.
+      let at = wall + zone;
+      const zoneThere = new Date(at).getTimezoneOffset() * MIN;
+      if (zoneThere !== zone) at = wall + zoneThere;
+      if (at >= left + span) break;
+      const px = Math.round(x(at)) + 0.5;
+      const d = new Date(at);
+      const midnight = d.getHours() === 0 && d.getMinutes() === 0;
+      ctx.strokeStyle = colour('--tl-tick');
+      ctx.beginPath(); ctx.moveTo(px, midnight ? 0 : rowsEnd); ctx.lineTo(px, midnight ? ht : rowsEnd + 5); ctx.stroke();
+      const label = midnight || step >= 1440 * MIN ? when(at, 'day') : when(at, 'minute');
+      const lw = ctx.measureText(label).width;
+      if (px + 4 + lw > cx - tw / 2 - 6 && px + 4 < cx + tw / 2 + 6) continue;
+      if (px + 4 + lw > w - 2) continue; // it would be cut at the right edge: the mark stays
+      ctx.fillStyle = colour(midnight ? '--tl-text' : '--tl-sec');
+      ctx.fillText(label, px + 4, labelY);
+    }
+    // Under the pointer: a thin line, and what the row there is (its camera where no names stand, "Motion" on a mark of it).
+    if (hover && !drag) {
+      ctx.fillStyle = colour('--tl-sec');
+      ctx.fillRect(Math.round(hover.x), 0, 1, rowsEnd);
+      const i = rowAt(hover.y);
+      if (i >= 0) {
+        const mine = marksOf(rows[i].id);
+        const moved = mine && mine.motion[Math.floor((t(hover.x) - data.begin) / data.interval)] === '1';
+        const tip = [s.named ? '' : rows[i].name, moved ? 'Motion' : ''].filter(Boolean).join(' · ');
+        if (tip) {
+          const lw = Math.min(w - 8, ctx.measureText(tip).width + 12);
+          const lx = Math.max(4, Math.min(w - lw - 4, hover.x + 10));
+          const ly = Math.max(1, Math.min(ht - 19, TOP + i * s.pitch + s.bar + 3));
+          ctx.fillStyle = colour('--tl-tip');
+          ctx.beginPath(); ctx.roundRect(lx, ly, lw, 18, 5); ctx.fill();
+          ctx.fillStyle = colour('--tl-text');
+          ctx.fillText(tip, lx + 6, ly + 9.5, lw - 12);
+        }
+      }
+    }
+    // The line in the middle through all rows, with the time under it.
+    ctx.fillStyle = colour('--tl-cursor');
+    ctx.fillRect(cx - 1, 0, 2, ht - 18);
+    ctx.beginPath(); ctx.roundRect(cx - tw / 2, ht - 18, tw, 18, 5); ctx.fill();
+    ctx.fillStyle = colour('--tl-on-cursor');
+    ctx.fillText(text, cx - tw / 2 + 6, ht - 8.5);
+    const mine = marksOf(chosen);
+    empty = !!mine && !mine.recorded.includes('1');
+    if (glide) paint();
+  }
+  const paint = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
+
+  // A seek while the rows move: at most ten a second, and the last one always goes out.
+  function seekSoon(to, exact) {
+    const nowAt = performance.now();
+    clearTimeout(pendingSeek);
+    if (exact || nowAt - lastSeek >= 100) { lastSeek = nowAt; seek(to, exact); } else pendingSeek = setTimeout(() => { lastSeek = performance.now(); seek(to, false); }, 100 - (nowAt - lastSeek));
+  }
+
+  let drag = null; // { x, centre, moved }
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const px = e.clientX - canvas.getBoundingClientRect().left;
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture */ }
+    drag = { x: px, centre: centre(), moved: false };
+    glide = null;
+    paint();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const box = canvas.getBoundingClientRect();
+    const px = e.clientX - box.left;
+    hover = { x: px, y: e.clientY - box.top };
+    if (drag && (drag.moved || Math.abs(px - drag.x) > 3)) {
+      drag.moved = true;
+      el.classList.add('panning');
+      held = within(drag.centre - ((px - drag.x) / width()) * span);
+      seekSoon(held, false);
+    }
+    paint();
+  });
+  const up = (e) => {
+    if (!drag) return;
+    const was = drag;
+    drag = null;
+    el.classList.remove('panning');
+    if (was.moved) {
+      const to = held ?? was.centre;
+      held = null;
+      // As far as the present is the newest recordings, not a time without pictures.
+      if (to >= Date.now() - 1500) latest(); else seekSoon(to, true);
+    } else if (e.type === 'pointerup') {
+      const at = within(t(e.clientX - canvas.getBoundingClientRect().left));
+      const again = lastPress && performance.now() - lastPress.at < 400 ? lastPress : null;
+      lastPress = again ? null : { at: performance.now(), time: at };
+      const to = again ? again.time : at;
+      const dir = again ? recordingAt(to) : 0;
+      glide = { from: centre(), to, t0: performance.now() };
+      if (dir) jump(to + (dir < 0 ? 2500 : 0), dir); else seekSoon(to, true);
+    }
+    paint();
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('pointerleave', () => { hover = null; paint(); });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      // Sideways the rows move: key frames while they do, the exact picture when they rest.
+      const to = within(centre() + ((e.deltaX || e.deltaY) / width()) * span);
+      glide = null;
+      seekSoon(to, false);
+      clearTimeout(settle);
+      settle = setTimeout(() => seekSoon(now(), true), 250);
+    } else span = Math.min(SPAN_MOST, Math.max(SPAN_LEAST, span * (e.deltaY > 0 ? 1.25 : 0.8)));
+    paint();
+  }, { passive: false });
+  let named = null;
+  const sized = 'ResizeObserver' in window ? new ResizeObserver(() => { if (shape().named !== named) { named = shape().named; lay(); } loadSoon(); paint(); }) : null;
+  sized?.observe(el);
+  // What was recorded since: read again now and then while the present is in sight.
+  const fresh = setInterval(() => { if (left + span > Date.now() - 5 * MIN) load(true); }, 30000);
+  lay();
+
+  return {
+    el,
+    paint,
+    get span() { return span; },
+    set span(value) { span = Math.min(SPAN_MOST, Math.max(SPAN_LEAST, value)); paint(); },
+    /** The time in the middle: what the clock says, or where the rows are being dragged to. */
+    centre,
+    /** The cameras that have a row, in the order of their cells: [{ id, name, look }]. One whose recordings may not be looked up (`look` false) has its row, and nothing is asked about it. */
+    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; asked = ''; empty = false; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
+    /** The camera of the selected cell; `begins` is where its recordings start, when known: no further back than that. */
+    choose(id, begins = null) { if (id !== chosen) { chosen = id; first = begins; lay(); } else if (begins !== null) first = begins; paint(); },
+    /** After a word about the clock: the rows are drawn anew. While they are dragged they stay where the pointer holds them
+     *  (the answer of the service to a seek on the way must not take them out of the hand: the release would then
+     *  seek back to where the drag began). */
+    show() { if (!drag) held = null; paint(); },
+    /** Whether the chosen camera has no recordings in the part that was read. */
+    get empty() { return empty; },
+    /** Why the recordings could not be read for the timeline, or nothing. */
+    get error() { return el.dataset.error || ''; },
+    /** The span marked for an export: its begin and its end, each null while it is not set. */
+    marks(from, to) { span_ = { from, to }; paint(); },
+    destroy() { dead = true; clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(pendingSeek); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+  };
+}
+
+/**
+ * A short timeline round one moment (an alarm): at first a minute before it to two minutes after. A thin row per camera
+ * (recordings and motion as in `timeline`), the moment as a mark (at the edge, dimmed, while it is out of sight), the time
+ * of the clock as a line. A press goes to that time; dragging the band moves the time in sight, dragging the line of the
+ * clock scrubs (key frames while it moves, the exact picture when let go); the wheel and two fingers zoom towards the
+ * pointer (20 s to 6 h in sight); the arrow keys go 5 s (Shift: 30 s). When the clock plays out of sight the band follows
+ * it. `now()` is the time of the clock, `seek(time, exact)` goes there; `home()` shows the span round the moment again.
+ * The rows of what is in sight and as much on both sides are read with one request (`archive/timelines`), once the
+ * band has rested 120 ms.
+ */
+export function momentTimeline({ moment, cameras, now, seek, before = MIN, after = 2 * MIN }) {
+  const canvas = h('canvas', { class: 'tl-canvas' });
+  const el = h('div', { class: 'tline mtl', tabindex: '0', role: 'slider', 'aria-label': 'Time of the recordings' }, h('div', { class: 'tl-band' }, canvas));
+  const ctx = canvas.getContext('2d');
+  const rows = cameras.map((c) => ({ id: String(c.id), name: c.name }));
+  const BAR = rows.length > 2 ? 4 : 6;
+  const GAP = 3;
+  const TOP = 6;
+  const SCALE = 16;
+  const LEAST = 20000;
+  const MOST = 6 * 60 * MIN;
+  const below = TOP + rows.length * (BAR + GAP) - GAP;
+  el.style.height = `${below + 4 + SCALE}px`;
+  let span = before + after;
+  let begin = moment - before;
+  let data = null;
+  let got = null; // { from, to, span } of the rows that were read
+  let asking = '';
+  let loadTimer = 0;
+  let raf = 0;
+  let dead = false;
+  let hover = null;
+  let wasIn = true; // the clock was in sight at the last drawing: when it plays out of sight, the band follows
+  let lastSeek = 0;
+  let pending = null;
+  const fingers = new Map(); // pointer id → x
+  let hold = null; // { kind: 'pan' | 'scrub' | 'pinch', x, begin, moved, gap, span, at }
+  const width = () => canvas.clientWidth || 1;
+  const x = (time) => ((time - begin) / span) * width();
+  const t = (px) => begin + (px / width()) * span;
+  const notAhead = (time) => Math.min(Date.now(), time);
+
+  async function load() {
+    if (dead) return;
+    // Read again only when what is in sight is not covered, or the zoom changed much (the marks would be too coarse or too fine).
+    if (got && begin >= got.from && begin + span <= got.to && span / got.span < 1.5 && got.span / span < 1.5) return;
+    const from = Math.round(begin - span);
+    const to = Math.round(begin + 2 * span);
+    const key = `${from}|${to}`;
+    if (key === asking) return;
+    asking = key;
+    try {
+      const count = Math.min(4000, Math.max(200, Math.round(width() * 3)));
+      const r = await get(`archive/timelines?cameras=${rows.map((row) => encodeURIComponent(row.id)).join(',')}&from=${from}&to=${to}&count=${count}`);
+      if (asking !== key || dead) return;
+      data = { begin: r.begin, interval: r.interval, of: new Map(r.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), l])) };
+      got = { from, to, span };
+    } catch { /* tried again with the next move, or by the 30 s reading */ }
+    if (asking === key) asking = '';
+    paint();
+  }
+  const loadSoon = () => { clearTimeout(loadTimer); loadTimer = setTimeout(load, 120); };
+  // Moved by the user: the band follows the clock again only once the clock is in sight.
+  const moved = () => { const c = now(); wasIn = c >= begin && c <= begin + span; loadSoon(); paint(); };
+
+  function bars(marks, y, ht, colour) {
+    if (!data || !marks) return;
+    ctx.fillStyle = colour;
+    const w = width();
+    let start = -1;
+    for (let i = 0; i <= marks.length; i++) {
+      const on = i < marks.length && marks.charCodeAt(i) === 49;
+      if (on && start < 0) start = i;
+      if (!on && start >= 0) {
+        const a = Math.max(-4, x(data.begin + start * data.interval));
+        const b = Math.min(w + 4, x(data.begin + i * data.interval));
+        if (b > 0 && a < w) { const bw = Math.max(1.5, b - a); ctx.beginPath(); ctx.roundRect(a, y, bw, ht, Math.min(ht / 2, bw / 2, 3)); ctx.fill(); }
+        start = -1;
+      }
+    }
+  }
+  function draw() {
+    raf = 0;
+    if (dead) return;
+    const w = width();
+    const ht = canvas.clientHeight || below + 4 + SCALE;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(ht * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(ht * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const css = getComputedStyle(el);
+    const colour = (name) => css.getPropertyValue(name).trim();
+    const clock = now();
+    const inSight = clock >= begin && clock <= begin + span;
+    // Played out of sight (or a jump to the next recording): the band follows, the clock a third in.
+    if (!inSight && wasIn && !hold) { begin = clock - span / 3; loadSoon(); }
+    wasIn = clock >= begin && clock <= begin + span;
+    ctx.clearRect(0, 0, w, ht);
+    const present = Math.min(w, x(Date.now()));
+    rows.forEach((r, i) => {
+      if (present <= 0) return;
+      const y = TOP + i * (BAR + GAP);
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(0, y, present, BAR, BAR / 2);
+      ctx.fillStyle = colour('--tl-lane');
+      ctx.fill();
+      ctx.clip();
+      const mine = data?.of.get(r.id.toLowerCase());
+      bars(mine?.recorded, y, BAR, colour('--tl-rec'));
+      bars(mine?.motion, y + BAR / 4, BAR / 2, colour('--tl-motion'));
+      ctx.restore();
+    });
+    // The scale: a mark at every step, the time at every second mark.
+    const step = STEPS_SHORT.find((st) => (st / span) * w >= 38) || STEPS_SHORT[STEPS_SHORT.length - 1];
+    const zone = new Date(begin).getTimezoneOffset() * MIN;
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    const labelY = below + 4 + SCALE / 2;
+    let right = -Infinity;
+    for (let wall = Math.ceil((begin - zone) / step) * step; wall + zone <= begin + span; wall += step) {
+      const at = wall + zone;
+      const px = Math.round(x(at)) + 0.5;
+      const big = (wall / step) % 2 === 0;
+      ctx.strokeStyle = colour('--tl-tick');
+      ctx.beginPath(); ctx.moveTo(px, below + 2); ctx.lineTo(px, below + (big ? 7 : 4)); ctx.stroke();
+      if (!big) continue;
+      const label = step < MIN ? when(at, 'time') : step >= 1440 * MIN ? when(at, 'day') : when(at, 'minute');
+      const lw = ctx.measureText(label).width;
+      const lx = Math.max(0, Math.min(w - lw, px - lw / 2));
+      if (lx < right + 8) continue;
+      right = lx + lw;
+      ctx.fillStyle = colour('--tl-sec');
+      ctx.fillText(label, lx, labelY);
+    }
+    // The moment: a mark through the rows with a small flag above; out of sight, its flag stands dimmed at the edge it lies beyond.
+    const mx = Math.round(x(moment));
+    ctx.fillStyle = colour('--mtl-moment');
+    if (mx >= 0 && mx <= w) {
+      ctx.fillRect(mx - 1, 0, 2, below + 3);
+      ctx.beginPath(); ctx.moveTo(mx - 5, 0); ctx.lineTo(mx + 5, 0); ctx.lineTo(mx, 5); ctx.closePath(); ctx.fill();
+    } else {
+      const ex = mx < 0 ? 1 : w - 1;
+      const dir = mx < 0 ? -1 : 1;
+      ctx.globalAlpha = 0.6;
+      const my = below / 2 + 2;
+      ctx.beginPath(); ctx.moveTo(ex - dir * 7, my - 7); ctx.lineTo(ex - dir * 7, my + 7); ctx.lineTo(ex, my); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    if (hover !== null && !hold) { ctx.fillStyle = colour('--tl-sec'); ctx.fillRect(Math.round(hover), 0, 1, below + 3); }
+    // The time of the clock.
+    const cx = Math.round(x(clock));
+    if (cx >= -2 && cx <= w + 2) {
+      ctx.fillStyle = colour('--tl-cursor');
+      ctx.fillRect(cx - 1, 0, 2, below + 3);
+      ctx.beginPath(); ctx.arc(cx, below + 3, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+    el.setAttribute('aria-valuetext', when(clock, 'stamp'));
+    canvas.style.cursor = hold?.kind === 'pan' && hold.moved ? 'grabbing' : hover !== null && Math.abs(hover - cx) <= 6 ? 'ew-resize' : '';
+  }
+  const paint = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
+  function seekSoon(to, exact) {
+    const at = performance.now();
+    clearTimeout(pending);
+    if (exact || at - lastSeek >= 100) { lastSeek = at; seek(to, exact); } else pending = setTimeout(() => { lastSeek = performance.now(); seek(to, false); }, 100 - (at - lastSeek));
+    paint();
+  }
+  /** Zooms so that the time at `px` stays under it. */
+  function zoom(factor, px) {
+    const at = t(px);
+    const next = Math.min(MOST, Math.max(LEAST, span * factor));
+    if (next === span) return;
+    span = next;
+    begin = at - (px / width()) * span;
+    moved();
+  }
+  const pxOf = (e) => e.clientX - canvas.getBoundingClientRect().left;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture */ }
+    const px = pxOf(e);
+    fingers.set(e.pointerId, px);
+    if (fingers.size === 2) {
+      const [a, b] = [...fingers.values()];
+      hold = { kind: 'pinch', gap: Math.max(20, Math.abs(a - b)), span, at: t((a + b) / 2), moved: true };
+      return;
+    }
+    const onLine = Math.abs(px - x(now())) <= 6;
+    hold = { kind: onLine ? 'scrub' : 'pan', x: px, begin, moved: false };
+    if (onLine) el.classList.add('panning');
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const px = pxOf(e);
+    hover = e.pointerType === 'mouse' ? px : null;
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, px);
+    if (hold?.kind === 'pinch' && fingers.size === 2) {
+      const [a, b] = [...fingers.values()];
+      const mid = (a + b) / 2;
+      span = Math.min(MOST, Math.max(LEAST, hold.span * (hold.gap / Math.max(20, Math.abs(a - b)))));
+      begin = hold.at - (mid / width()) * span;
+      moved();
+      return;
+    }
+    if (hold && !hold.moved && Math.abs(px - hold.x) > 3) hold.moved = true;
+    if (hold?.moved && hold.kind === 'pan') { begin = hold.begin - ((px - hold.x) / width()) * span; moved(); return; }
+    if (hold?.moved && hold.kind === 'scrub') { seekSoon(notAhead(t(px)), false); return; }
+    paint();
+  });
+  const up = (e) => {
+    fingers.delete(e.pointerId);
+    if (!hold) return;
+    const was = hold;
+    if (was.kind === 'pinch') { if (!fingers.size) hold = null; else { const [id, px] = [...fingers.entries()][0]; fingers.set(id, px); hold = { kind: 'pan', x: px, begin, moved: true }; } return; }
+    hold = null;
+    el.classList.remove('panning');
+    if (e.type !== 'pointerup') { paint(); return; }
+    // A press without a move goes to its time; a scrub ends on the exact picture.
+    if (!was.moved || was.kind === 'scrub') seekSoon(notAhead(t(pxOf(e))), true);
+    wasIn = now() >= begin && now() <= begin + span;
+    paint();
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('pointerleave', () => { hover = null; paint(); });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { begin += ((e.deltaX || e.deltaY) / width()) * span; moved(); return; }
+    zoom(e.deltaY > 0 ? 1.25 : 0.8, pxOf(e));
+  }, { passive: false });
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    seekSoon(notAhead(now() + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 30000 : 5000)), true);
+  });
+  const sized = 'ResizeObserver' in window ? new ResizeObserver(() => { loadSoon(); paint(); }) : null;
+  sized?.observe(el);
+  const ticking = setInterval(paint, 250);
+  const fresh = setInterval(() => { if (begin + span > Date.now() - 5 * MIN) { got = null; load(); } }, 30000);
+  load();
+  return {
+    el,
+    paint,
+    /** The span round the moment, as at the start. */
+    home() { span = before + after; begin = moment - before; moved(); wasIn = true; },
+    destroy() { dead = true; clearInterval(ticking); clearInterval(fresh); clearTimeout(pending); clearTimeout(loadTimer); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+  };
+}
+// The distances between two marks of the short timeline.
+const STEPS_SHORT = [1000, 2000, 5000, 10000, 15000, 30000, MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, 60 * MIN, 120 * MIN];

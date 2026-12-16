@@ -1,0 +1,51 @@
+---
+// One status or effort of the feature completeness sheet: an icon of its own shape and its word, so it never rests on
+// colour alone.
+interface Props { kind: string; label: string }
+const { kind, label } = Astro.props;
+const paths: Record<string, string> = {
+	built: '<circle cx="8" cy="8" r="6.5"/><path d="M5 8.2l2 2 4-4.4"/>',
+	differ: '<path d="M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5"/>',
+	untried: '<circle cx="8" cy="8" r="6.5"/><path d="M8 1.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/>',
+	missing: '<circle cx="8" cy="8" r="6.5" stroke-dasharray="2.2 2"/>',
+	planned: '<circle cx="8" cy="8" r="6.5" stroke-dasharray="2.2 2"/><path d="M8 4.8V8l2.2 1.5"/>',
+	low: '<path d="M3 13V11"/><path d="M8 13V8" opacity=".3"/><path d="M13 13V4" opacity=".3"/>',
+	medium: '<path d="M3 13V11M8 13V8"/><path d="M13 13V4" opacity=".3"/>',
+	high: '<path d="M3 13V11M8 13V8M13 13V4"/>',
+	extreme: '<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z"/>',
+	impossible: '<circle cx="8" cy="8" r="6.5"/><path d="M3.4 12.6l9.2-9.2"/>',
+	unknown: '<circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4M8 11.6v.1"/>',
+};
+---
+
+<span class={`mark mark-${kind}`}><svg viewBox="0 0 16 16" aria-hidden="true" set:html={paths[kind] ?? paths.missing} /><span>{label}</span></span>
+
+<style>
+	.mark {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		white-space: nowrap;
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+		color: var(--sl-color-gray-2);
+	}
+	.mark svg {
+		width: 1rem;
+		height: 1rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.mark-built { color: var(--oxc-ok, #1f8a3b); }
+	.mark-differ { color: var(--oxc-info, #1f5fbf); }
+	.mark-untried { color: var(--oxc-warn, #b25e00); }
+	.mark-missing, .mark-planned { color: var(--sl-color-gray-2); }
+	.mark-low, .mark-medium, .mark-high, .mark-unknown { color: var(--sl-color-gray-2); font-weight: 500; }
+	.mark-high svg, .mark-low svg, .mark-medium svg { stroke-width: 2.4; }
+	.mark-extreme { color: var(--oxc-warn, #b25e00); }
+	.mark-impossible { color: var(--sl-color-gray-3); }
+</style>

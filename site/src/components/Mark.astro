@@ -1,0 +1,32 @@
+---
+// The OpenXClient mark: an X of boxes, 5 by 5, one stroke in the accent colour, the other in the ink
+// (the text colour). The same drawing as the product's login. `motion`: "intro" lets the boxes pop in from
+// the middle outwards and then ripple slowly, "idle" only ripples, "none" stands still.
+interface Props {
+	size?: number;
+	motion?: 'intro' | 'idle' | 'none';
+	class?: string;
+}
+const { size, motion = 'none', class: cls = '' } = Astro.props;
+
+const s = 48 / 5;
+const g = s * 0.16;
+const boxes = [];
+for (let r = 0; r < 5; r++) {
+	for (let c = 0; c < 5; c++) {
+		if (r !== c && r + c !== 4) continue;
+		boxes.push({
+			ink: r !== c,
+			style: `--c:${c};--n:${r === c ? r : 5 + r};--d:${Math.max(Math.abs(r - 2), Math.abs(c - 2))}`,
+			x: (c * s + g / 2).toFixed(2),
+			y: (r * s + g / 2).toFixed(2),
+			w: (s - g).toFixed(2),
+			rx: ((s - g) * 0.14).toFixed(2),
+		});
+	}
+}
+---
+
+<svg viewBox="0 0 48 48" class:list={['oxc-mark', motion !== 'none' && `oxc-mark-${motion}`, cls]} width={size} height={size} aria-hidden="true" focusable="false">
+	{boxes.map((b) => <rect class:list={[b.ink && 'ink']} style={b.style} x={b.x} y={b.y} width={b.w} height={b.w} rx={b.rx} />)}
+</svg>

@@ -1,0 +1,58 @@
+---
+// The footer of the community look (as on the MS Community Plugins site). On the start page the whole footer: the
+// columns (src/community.config.mjs "columns"), the brand row with GitHub, the legal row (copyright, licence) and
+// the trademark line ("note"). Under a docs page Starlight's own footer (edit link), the legal row and the trademark
+// line only. Offline (the copy inside the product) nothing that leads to the internet.
+import Default from '@astrojs/starlight/components/Footer.astro';
+import Mark from '../components/Mark.astro';
+import site from '../community.config.mjs';
+import { offline } from '../site.mjs';
+import { github } from './icons.mjs';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const href = (h) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, ''));
+const landing = Boolean(Astro.locals.starlightRoute?.entry?.data?.hero);
+const columns = (site.columns ?? [])
+	.map((c) => ({ ...c, links: c.links.filter((l) => !offline || !/^[a-z]+:/i.test(l.href)) }))
+	.filter((c) => c.links.length > 0);
+const year = new Date().getFullYear();
+---
+
+{!landing && <Default><slot /></Default>}
+<footer class:list={['cl-footer', 'not-content', { compact: !landing }]}>
+	{landing && columns.length > 0 && (
+		<div class="cl-container cl-top">
+			<div class="cl-cols">
+				{columns.map((c) => (
+					<div>
+						<div class="cl-col-title">{c.title}</div>
+						<ul>{c.links.map((l) => <li><a class="cl-flink" href={href(l.href)}>{l.label}</a></li>)}</ul>
+					</div>
+				))}
+			</div>
+		</div>
+	)}
+	<div class="cl-bottom">
+		<div class="cl-container">
+			{landing && (
+				<div class="cl-brand-row">
+					<div>
+						<span class="cl-brand-name"><Mark size={26} /><span class="oxc-wordmark" translate="no"><span class="lt">Open</span><span class="x">X</span>Client</span></span>
+						{site.about && <p class="cl-about">{site.about}</p>}
+					</div>
+					<div class="cl-links">
+						{site.github && <a class="cl-flink" href={site.github}><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={github} /></svg>GitHub</a>}
+					</div>
+				</div>
+			)}
+			<div class="cl-legal">
+				<span class="cl-powered">© {year} OpenXClient contributors · an open source project</span>
+				<div class="cl-links">
+					{!landing && site.github && <a class="cl-flink small" href={site.github}>GitHub</a>}
+					<a class="cl-flink small" href={href('/project/license/')}>{site.license} licence</a>
+				</div>
+			</div>
+			{site.note && <p class="cl-tm">{site.note}</p>}
+		</div>
+	</div>
+</footer>

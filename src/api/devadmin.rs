@@ -1,0 +1,1458 @@
+//! Device groups, adding a hardware to a recording server and removing one. Measured on 2026 R2:
+//! a scan, an add and a removal are tasks that are followed until they end, and every finished
+//! task is cleaned up, because Milestone keeps the password of the device readable in its record.
+//! Everything here goes to Milestone with the login of who is signed in; only the cleaning up of
+//! task records is done with the login of the service.
+
+use std::collections::HashSet;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, Query, State};
+use axum::http::Method;
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+
+use super::{bad, done, fail, gone, not_found, refused, ApiError, App, Me, Who, R};
+use crate::milestone::{secret_values, without_secrets, Milestone, MsError};
+use crate::store::{OpenTask, Store};
+use axum::http::StatusCode;
+
+/// The kinds of devices as the service calls them, with the resource of their groups and of the
+/// devices themselves.
+const KINDS: &[(&str, &str, &str, &str)] = &[
+    ("cameras", "cameraGroups", "cameras", "camera"),
+    ("microphones", "microphoneGroups", "microphones", "microphone"),
+    ("speakers", "speakerGroups", "speakers", "speaker"),
+    ("metadata", "metadataGroups", "metadata", "metadata device"),
+    ("inputs", "inputEventGroups", "inputEvents", "input"),
+    ("outputs", "outputGroups", "outputs", "output"),
+];
+
+fn kind(name: &str) -> Result<(&'static str, &'static str, &'static str), ApiError> {
+    KINDS.iter().find(|k| k.0 == name).map(|k| (k.1, k.2, k.3)).ok_or_else(|| not_found("This kind of device"))
+}
+
+/// Whether a text has the shape of an id of Milestone: 8-4-4-4-12 hexadecimal digits.
+pub(super) fn is_guid(id: &str) -> bool {
+    id.len() == 36 && id.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
+/// An id of Milestone and nothing that could change the request: the one check for every id
+/// that goes into an address at Milestone. What is no id cannot exist: 404 with `what`.
+pub(super) fn guid(id: &str, what: &str) -> Result<String, ApiError> {
+    if is_guid(id) { Ok(id.to_lowercase()) } else { Err(not_found(what)) }
+}
+
+/// The longest name of a hardware or a device: Milestone cuts a longer one off without a word
+/// (measured on 2026 R2). A device group takes 200 (measured).
+pub(super) const NAME_AT_MOST: usize = 256;
+/// The longest list a request may carry (devices for a group, drivers for a scan).
+const LIST_AT_MOST: usize = 500;
+/// A scan tries the drivers it is given one after the other: a hundred take minutes already.
+const DRIVERS_AT_MOST: usize = 100;
+/// Milestone's express scan takes three logins.
+const LOGINS_AT_MOST: usize = 3;
+
+/// A list in a request has an end, said before anything is asked of Milestone.
+fn at_most(listed: usize, most: usize, what: &str) -> Result<(), ApiError> {
+    if listed > most { Err(bad(format!("At most {most} {what} at once."))) } else { Ok(()) }
+}
+const GROUP_NAME_AT_MOST: usize = 200;
+
+fn name_of(text: Option<&str>, what: &str, most: usize) -> Result<String, ApiError> {
+    let name = text.unwrap_or("").trim();
+    if name.is_empty() || name.chars().count() > most || name.chars().any(char::is_control) { Err(bad(format!("{what} needs a name of up to {most} characters."))) } else { Ok(name.to_string()) }
+}
+
+// ---------- device groups
+
+/// A group with its groups and its devices, as the tree shows it.
+fn group_view(g: &Value, groups: &str, devices: &str) -> Value {
+    let mut members: Vec<Value> = g[devices].as_array().map(|a| a.iter().map(|d| json!({ "id": d["id"], "name": d["name"], "enabled": d["enabled"] })).collect()).unwrap_or_default();
+    members.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
+    let mut inner: Vec<Value> = g[groups].as_array().map(|a| a.iter().map(|c| group_view(c, groups, devices)).collect()).unwrap_or_default();
+    inner.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
+    json!({ "id": g["id"], "name": g["name"], "description": g["description"], "builtIn": g["builtIn"].as_bool().unwrap_or(false), "groups": inner, "devices": members })
+}
+
+/// All groups of one kind of device with their members, in one request to Milestone. Of a member
+/// only what the tree shows is asked for.
+pub async fn groups(Extension(me): Extension<Me>, Path(k): Path<String>) -> R {
+    let (groups, devices, _) = kind(&k)?;
+    let node = me.client.call(Method::GET, &format!("{groups}?includeChildren={groups},{devices}(id,name,enabled)&disabled"), None).await?;
+    let mut top: Vec<Value> = node["array"].as_array().map(|a| a.iter().map(|g| group_view(g, groups, devices)).collect()).unwrap_or_default();
+    top.sort_by_key(|d| d["name"].as_str().unwrap_or("").to_lowercase());
+    Ok(Json(json!({ "groups": top })))
+}
+
+#[derive(Deserialize)]
+pub struct GroupAsked {
+    name: Option<String>,
+    description: Option<String>,
+    parent: Option<String>,
+}
+
+pub async fn create_group(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(k): Path<String>, Json(req): Json<GroupAsked>) -> R {
+    let (groups, _, word) = kind(&k)?;
+    let name = name_of(req.name.as_deref(), "A group", GROUP_NAME_AT_MOST)?;
+    let path = match req.parent.as_deref().filter(|p| !p.is_empty()) {
+        Some(parent) => format!("{groups}/{}/{groups}", guid(parent, "The group above")?),
+        None => groups.to_string(),
+    };
+    let result = me.client.call(Method::POST, &path, Some(json!({ "name": name, "description": req.description.unwrap_or_default() }))).await;
+    app.store.audit(&who, "Device group created", &format!("{name} ({word} group)"), result.is_ok());
+    let made = result.map_err(|e| if e.status == Some(404) { not_found("The group above") } else { refused(e) })?;
+    let id = made["result"]["id"].as_str().or(made["result"]["path"]["id"].as_str()).unwrap_or("").to_string();
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+pub async fn update_group(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id)): Path<(String, String)>, Json(req): Json<GroupAsked>) -> R {
+    let (groups, _, word) = kind(&k)?;
+    let id = guid(&id, "This group")?;
+    let mut changes = Map::new();
+    if req.name.is_some() {
+        changes.insert("name".into(), json!(name_of(req.name.as_deref(), "A group", GROUP_NAME_AT_MOST)?));
+    }
+    if let Some(d) = req.description {
+        changes.insert("description".into(), json!(d));
+    }
+    if changes.is_empty() {
+        return done();
+    }
+    let client = me.client.clone();
+    let before = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
+    let result = client.call(Method::PATCH, &format!("{groups}/{id}"), Some(Value::Object(changes.clone()))).await;
+    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {v}", before["data"][key])).collect();
+    app.store.audit(&who, "Device group changed", &format!("{} ({word} group): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), result.is_ok());
+    result.map_err(lost("This group"))?;
+    done()
+}
+
+/// Removes a group. With `contents=1` also the groups in it; the devices themselves always stay.
+pub async fn delete_group(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id)): Path<(String, String)>, Query(q): Query<HashMap<String, String>>) -> R {
+    let (groups, _, word) = kind(&k)?;
+    let id = guid(&id, "This group")?;
+    let client = me.client.clone();
+    let before = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
+    let name = before["data"]["name"].as_str().unwrap_or(&id).to_string();
+    if before["data"]["builtIn"].as_bool() == Some(true) {
+        return Err(bad("This group belongs to Milestone and cannot be removed."));
+    }
+    let all = q.get("contents").is_some_and(|v| v == "1");
+    let result = client.call(Method::DELETE, &format!("{groups}/{id}{}", if all { "?removeMembers=true" } else { "" }), None).await;
+    app.store.audit(&who, "Device group removed", &format!("{name} ({word} group){}", if all { " with what was in it" } else { "" }), result.is_ok());
+    match result {
+        Ok(_) => {
+            // Its devices lose what roles had on the group: who sees what is read anew.
+            app.conn.invalidate();
+            done()
+        }
+        Err(e) if !all && not_empty(&e) => Err(fail(StatusCode::CONFLICT, "The group is not empty.")),
+        Err(e) if e.status == Some(404) => Err(not_found("This group")),
+        Err(e) => Err(refused(e)),
+    }
+}
+
+/// Whether Milestone refused to remove a group because something is in it (VMO60187 on 2026 R2).
+/// Every other refusal is said as it is.
+fn not_empty(e: &MsError) -> bool {
+    let said = e.message.to_lowercase();
+    e.status == Some(400) && (said.contains("vmo60187") || said.contains("not empty"))
+}
+
+#[derive(Deserialize)]
+pub struct Ids {
+    ids: Vec<String>,
+}
+
+/// Puts devices into a group. One that is already in it counts as done.
+pub async fn add_members(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id)): Path<(String, String)>, Json(req): Json<Ids>) -> R {
+    let (groups, devices, word) = kind(&k)?;
+    let id = guid(&id, "This group")?;
+    if req.ids.is_empty() {
+        return Err(bad("Name at least one device."));
+    }
+    at_most(req.ids.len(), LIST_AT_MOST, "devices")?;
+    let ids: Vec<String> = req.ids.iter().map(|d| guid(d, "This device")).collect::<Result<_, _>>()?;
+    let client = me.client.clone();
+    let group = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
+    let name = group["data"]["name"].as_str().unwrap_or(&id).to_string();
+    let mut added = 0;
+    for device in &ids {
+        // Tried again after a fault of Milestone: a device that got in the first time "already exists".
+        match client.call_again(Method::POST, &format!("{groups}/{id}/{devices}"), Some(json!({ "itemSelection": { "type": devices, "id": device } }))).await {
+            Ok(_) => added += 1,
+            Err(e) if e.message.contains("already exists") => {}
+            Err(e) => {
+                app.conn.invalidate(); // the ones added before this one are in the group
+                app.store.audit(&who, "Device group members added", &format!("{name}: {added} of {} {word}s, then: {}", ids.len(), super::said(&e)), false);
+                return Err(if e.status == Some(404) { not_found("This device") } else { refused(e) });
+            }
+        }
+    }
+    // A device in a group gets what roles may on the group: who sees what is read anew.
+    app.conn.invalidate();
+    app.store.audit(&who, "Device group members added", &format!("{name}: {}", crate::models::counted(added, word)), true);
+    Ok(Json(json!({ "ok": true, "added": added })))
+}
+
+pub async fn remove_member(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id, device)): Path<(String, String, String)>) -> R {
+    let (groups, devices, word) = kind(&k)?;
+    let (id, device) = (guid(&id, "This group")?, guid(&device, "This device")?);
+    let client = me.client.clone();
+    let group = client.call(Method::GET, &format!("{groups}/{id}"), None).await.map_err(gone("This group"))?;
+    let result = client.call_again(Method::DELETE, &format!("{groups}/{id}/{devices}/{device}"), None).await;
+    app.store.audit(&who, "Device group member removed", &format!("{}: one {word}", group["data"]["name"].as_str().unwrap_or(&id)), result.is_ok());
+    result.map_err(|e| if e.status == Some(404) { not_found("This device") } else { refused(e) })?;
+    app.conn.invalidate();
+    done()
+}
+
+#[derive(Deserialize)]
+pub struct ClearAsked {
+    role: String,
+    /// Also the devices in the groups below, and what is set for the role on those groups.
+    #[serde(default)]
+    below: bool,
+    /// The numbers Milestone gave in its preview. Without them this is the preview: nothing is changed.
+    devices: Option<u64>,
+    groups: Option<u64>,
+}
+
+/// Takes away what one role was given directly on the devices of a group (and, with `below`, of
+/// the groups under it, with what is set for the role on those groups). Asked twice: first
+/// without numbers, which changes nothing and says how many devices and groups Milestone would
+/// clear; then with these numbers, which clears. Milestone refuses numbers that are no longer
+/// right (409 here, with the numbers as they are now). Who may do this Milestone decides.
+pub async fn clear_permissions(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id)): Path<(String, String)>, Json(req): Json<ClearAsked>) -> R {
+    let (groups, _, word) = kind(&k)?;
+    let id = guid(&id, "This group")?;
+    let role = guid(&req.role, "This role")?;
+    let task = if req.below { "ClearHierarchyMembersPermissions" } else { "ClearDeviceMemberPermissions" };
+    let client = me.client.clone();
+    // The tasks were measured on camera groups: for every kind Milestone is asked whether it has them.
+    let group = client.call(Method::GET, &format!("{groups}/{id}?tasks"), None).await.map_err(gone("This group"))?;
+    let name = group["data"]["name"].as_str().unwrap_or(&id).to_string();
+    if !group["tasks"].as_array().is_some_and(|all| all.iter().any(|t| t["id"] == task)) {
+        return Err(bad(format!("Milestone does not offer this for {word} groups.")));
+    }
+    let role_name = client.role(&role).await.map_err(gone("This role"))?.name;
+    let counts = req.devices.map(|devices| (devices, req.groups.unwrap_or(0)));
+    let result = client.clear_group_permissions(groups, &id, req.below, &role, counts).await;
+    let Some((devices, below)) = counts else {
+        let preview = result.map_err(lost("This group"))?;
+        return Ok(Json(json!({ "devices": preview.devices, "groups": preview.groups })));
+    };
+    // The kind of the group in the words "Group permissions changed" uses: "cameras", "inputs".
+    let kinds = crate::catalog::DEVICE_KINDS.iter().find(|x| x.2 == groups).map(|x| x.1.to_lowercase()).unwrap_or_else(|| word.to_string());
+    let about = format!("{role_name}: group “{name}” ({kinds}): what was set directly on {}{}", crate::models::counted(devices, "device"), if req.below { format!(" in it and below and on {} below", crate::models::counted(below, "group")) } else { " in it".into() });
+    match result {
+        Ok(cleared) if cleared.done => {
+            app.store.audit(&who, "Group permissions cleared", &about, true);
+            super::forget_group_values(&role, None);
+            app.conn.invalidate();
+            Ok(Json(json!({ "ok": true, "devices": devices, "groups": below })))
+        }
+        // Nothing was cleared: the numbers are no longer what Milestone counts.
+        Ok(now) => Err(ApiError(StatusCode::CONFLICT, json!({ "error": "Milestone now counts differently, so nothing was cleared.", "preview": { "devices": now.devices, "groups": now.groups } }))),
+        Err(e) => {
+            app.store.audit(&who, "Group permissions cleared", &format!("{about}: {}", super::said(&e)), false);
+            Err(lost("This group")(e))
+        }
+    }
+}
+
+/// All devices of one kind, the disabled ones too, each with the hardware it is on: what can be put into a group.
+pub async fn devices(Extension(me): Extension<Me>, Path(k): Path<String>) -> R {
+    let (_, devices, _) = kind(&k)?;
+    let node = me.client.call(Method::GET, &format!("{devices}?disabled"), None).await?;
+    let list: Vec<Value> = node["array"].as_array().map(|a| a.iter().map(|d| json!({ "id": d["id"], "name": d["name"], "enabled": d["enabled"], "hardwareId": d["relations"]["parent"]["id"] })).collect()).unwrap_or_default();
+    Ok(Json(json!({ "devices": list })))
+}
+
+// ---------- tasks
+
+// Every request that changes something runs to its end, also when the browser has gone (see
+// `to_the_end` in api.rs): a task is followed up to the entry in Activity and to its cleaning up.
+
+/// The tasks that are being followed right now: the timer leaves those alone.
+static FOLLOWED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// What the timer warned about already: said once per task, not every five minutes.
+static WARNED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn first_time(about: String) -> bool {
+    WARNED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(about)
+}
+
+struct Followed(String);
+
+impl Followed {
+    fn new(task: &str) -> Followed {
+        FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(task.to_string());
+        Followed(task.to_string())
+    }
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        if let Some(all) = FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            all.remove(&self.0);
+        }
+    }
+}
+
+fn went_well(state: Option<&str>) -> bool {
+    state.is_some_and(|s| s.eq_ignore_ascii_case("Success") || s.eq_ignore_ascii_case("Completed"))
+}
+
+fn still_running(state: Option<&str>) -> bool {
+    matches!(state, Some("Idle") | Some("InProgress"))
+}
+
+fn reason(ended: &Value) -> &str {
+    ended["errorText"].as_str().filter(|t| !t.is_empty()).unwrap_or("Milestone gave no reason")
+}
+
+/// A task is asked about often while it is young and once a second after ten seconds.
+fn poll_pause(since: Duration) -> Duration {
+    Duration::from_millis(if since < Duration::from_secs(10) { 400 } else { 1000 })
+}
+
+/// Nobody knows how the task ended: not a failure. `outcome` is "running" when the time was up
+/// and "unknown" when its record is gone.
+fn unknown(sentence: String, outcome: &str) -> ApiError {
+    ApiError(StatusCode::GATEWAY_TIMEOUT, json!({ "error": sentence, "outcome": outcome }))
+}
+
+/// What Activity says after the detail when nobody knows how a task ended; else nothing.
+pub(super) fn unknown_note<T>(result: &Result<T, ApiError>) -> String {
+    match result {
+        Err(e) if e.1["outcome"].is_string() => format!(" - {}", e.1["error"].as_str().unwrap_or("The outcome is unknown.")),
+        _ => String::new(),
+    }
+}
+
+/// Whether the time was up while Milestone was still at the task.
+pub(super) fn still_at_it<T>(result: &Result<T, ApiError>) -> bool {
+    matches!(result, Err(e) if e.1["outcome"] == "running")
+}
+
+/// Follows a task Milestone started until it ended, and cleans its record up whatever came of it.
+/// Gives what the task ended with; a task that failed is an error with what Milestone said, and
+/// one that did not end in time is an error that says the outcome is unknown (see `unknown_note`).
+/// `by` is who asked for it and what it is about (a name, an address, never a secret): what
+/// Activity says should the task end after the wait for it was over.
+/// The task was started with the login of who asked for it (`client`), and is asked about with
+/// it; its record is cleaned up with the login of the service (`service`), as the timer does for
+/// the tasks that were left. Without a connection of the service the record waits for the timer.
+pub(super) async fn follow(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str)) -> Result<Value, ApiError> {
+    let mut ended = follow_whole(store, client, service, started, limit, what, by).await?;
+    without_secrets(&mut ended);
+    Ok(ended)
+}
+
+/// As `follow`, but with the login the task names still in it: only for what stays inside the service.
+/// The task is written down before it is followed and crossed out when its record was cleaned
+/// up; what is left (time up, service stopped) the timer cleans up, see `clean_left_tasks`.
+async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str)) -> Result<Value, ApiError> {
+    let first = if started["result"].is_object() { &started["result"] } else { started };
+    let Some(task) = first["path"]["id"].as_str().filter(|id| first["path"]["type"] == "tasks" && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) else {
+        // Milestone answered at once, without a task: also then it may have refused.
+        return match first["state"].as_str() {
+            None => Ok(first.clone()),
+            state if went_well(state) => Ok(first.clone()),
+            _ => Err(bad(format!("{what} failed: {}", reason(first)))),
+        };
+    };
+    // Marked as followed first: the timer must not find it written down and nobody following it.
+    let _followed = Followed::new(task);
+    store.task_opened(task, what, client.base(), by.0, by.1);
+    let began = Instant::now();
+    let mut warned = false;
+    let ended = loop {
+        tokio::time::sleep(poll_pause(began.elapsed())).await;
+        match client.poll(&format!("tasks/{task}")).await {
+            Ok(now) if !still_running(now["data"]["state"].as_str()) => break now["data"].clone(),
+            Ok(_) => {}
+            Err(e) if e.status == Some(404) => {
+                store.task_closed(task);
+                return Err(unknown(format!("{what}: Milestone no longer has the record of this task, so the outcome is unknown. Look in Management Client before trying again."), "unknown"));
+            }
+            // One answer that did not come says nothing about the task: asked again until the time is up.
+            Err(e) if !warned => {
+                crate::warn!("task {task} ({what}) could not be asked about, trying on: {}", e.message);
+                warned = true;
+            }
+            Err(_) => {}
+        }
+        if began.elapsed() > limit {
+            crate::warn!("task {task} ({what}) did not end in {} seconds; its record is cleaned up when it has", limit.as_secs());
+            return Err(unknown(format!("{what} did not end in {} seconds: the outcome is unknown. Look in Management Client before trying again.", limit.as_secs()), "running"));
+        }
+    };
+    // How it ended is said by whoever waited for it (the entry of the request in Activity). Noted
+    // before the cleaning up: a record that does not let itself be cleaned up now is left to the
+    // timer, which must not say "Task ended" a second time.
+    store.task_told(task);
+    match service {
+        Some(service) => drop(clean_up(store, service, task).await),
+        None => crate::warn!("the record of task {task} ({what}) is cleaned up when the service is connected again"),
+    }
+    match went_well(ended["state"].as_str()) {
+        true => Ok(ended),
+        false => Err(bad(format!("{what} failed: {}", reason(&ended)))),
+    }
+}
+
+/// Cleans up the record of a task that ended and crosses it out. One that could not be cleaned
+/// up stays written down for the timer.
+async fn clean_up(store: &Store, client: &Milestone, task: &str) -> bool {
+    let cleaned = match client.call(Method::POST, &format!("tasks/{task}?task=TaskCleanup"), Some(json!({}))).await {
+        Ok(said) => {
+            let state = said["result"]["state"].as_str();
+            if state.is_none() || went_well(state) { Ok(()) } else { Err(format!("state {}", state.unwrap_or(""))) }
+        }
+        Err(e) if e.status == Some(404) => Ok(()), // gone already
+        Err(e) => Err(e.message),
+    };
+    match &cleaned {
+        Ok(()) => store.task_closed(task),
+        Err(why) => crate::warn!("the record of task {task} could not be cleaned up, trying again later: {why}"),
+    }
+    cleaned.is_ok()
+}
+
+/// How long a task that never ends, or never lets itself be cleaned up, is tried.
+const TASK_GIVEN_UP: chrono::Duration = chrono::Duration::days(7);
+
+/// How a task ended that nobody waited for any more, for Activity: said once, under the name of
+/// who asked for it, before its record is cleaned up. What Milestone says about a failure may
+/// repeat a login the record holds: never written down.
+fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>) {
+    let about = if task.about.is_empty() { task.what.clone() } else { format!("{} ({})", task.what, task.about) };
+    let (said, fine) = match ended {
+        None => ("Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false),
+        Some(e) if went_well(e["state"].as_str()) => ("went well in the end".to_string(), true),
+        Some(e) => {
+            let mut why = reason(e).to_string();
+            secret_values(e).iter().for_each(|secret| why = why.replace(secret.as_str(), "***"));
+            (format!("failed in the end ({}): {why}", e["state"].as_str().unwrap_or("no state")), false)
+        }
+    };
+    store.audit(&task.user, "Task ended", &format!("{about}: {said}"), fine);
+    store.task_told(&task.id);
+}
+
+/// Cleans up the records of the tasks that were left: the time was up before they ended, or the
+/// service was stopped while one ran. Called when the service starts and every few minutes, with
+/// the time it is. A task that has not ended yet, or that Milestone is away for, stays for the
+/// next round; how one ended goes into Activity before its record is cleaned up. The record of a
+/// task is at the management server that ran it: after the connection was changed to another
+/// one, the tasks of the old server are not asked about. They stay written down for a week, in
+/// case the connection goes back to that server, and are given up then like any other: from
+/// here nothing can clean them up, and the list must not grow for ever.
+pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chrono::DateTime<chrono::Utc>) {
+    for task in store.open_tasks() {
+        let id = task.id.as_str();
+        if FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|all| all.contains(id)) {
+            continue;
+        }
+        if task.server.is_empty() {
+            store.task_server(id, client.base()); // written down by an earlier version
+        } else if !task.server.eq_ignore_ascii_case(client.base()) {
+            if at - task.since > TASK_GIVEN_UP {
+                crate::warn!("the record of task {id} ({}) is at {}, which has not been the server of the connection for a week: given up here. That server still holds the record, with any login of a device in it, until its tasks are cleaned up in Management Client.", task.what, task.server);
+                store.task_closed(id);
+            } else if first_time(format!("server {id}")) {
+                crate::warn!("the record of task {id} ({}) is at {}, not at the server of the connection now: it stays there with any login it holds. Clean up the tasks of that server, or connect to it again.", task.what, task.server);
+            }
+            continue;
+        }
+        let cleaned = match client.poll(&format!("tasks/{id}")).await {
+            Err(e) if e.status == Some(404) => {
+                if !task.told {
+                    tell_ended(store, &task, None);
+                }
+                store.task_closed(id);
+                continue;
+            }
+            Err(e) if e.status.is_none_or(|status| status >= 500) => continue, // Milestone is away
+            // A refusal (400, 403) does not go away by itself: tried until the task is given up.
+            Err(e) => {
+                if first_time(format!("asked {id}")) {
+                    crate::warn!("Milestone does not say how task {id} ({}) is, trying on for a week: {}", task.what, e.message);
+                }
+                false
+            }
+            Ok(now) if still_running(now["data"]["state"].as_str()) => false,
+            Ok(now) => {
+                if !task.told {
+                    tell_ended(store, &task, Some(&now["data"]));
+                }
+                clean_up(store, client, id).await
+            }
+        };
+        if cleaned {
+            crate::info!("cleaned up the record of task {id} ({}) that was left", task.what);
+        } else if at - task.since > TASK_GIVEN_UP {
+            crate::warn!("the record of task {id} ({}) could not be cleaned up in a week and is left alone now: look at the tasks in Management Client", task.what);
+            store.task_closed(id);
+        }
+    }
+}
+
+/// How many records of deleted users one round cleans up at most, and the pause between two.
+const USER_RECORDS_A_ROUND: usize = 40;
+pub(super) const USER_RECORD_PAUSE: Duration = Duration::from_millis(300);
+
+/// With every basic user that is deleted Milestone runs a task of its own ("DeleteIdpUser",
+/// "Delete user in Identity Provider") and leaves its record in the list of tasks, whoever
+/// deleted the user and with whatever client (measured on 2026 R2). The timer cleans those up
+/// with the login of the service: only records of exactly this type that ended well, one after
+/// the other with a pause, one line each. Nothing else in the list is touched: a record of
+/// another type may be somebody's work in Management Client. When the list cannot be read, or a
+/// record does not let itself be cleaned up, the round ends. Gives how many were cleaned up.
+pub(super) async fn clean_left_user_records(store: &Store, client: &Milestone, pause: Duration) -> usize {
+    let records = match client.task_records().await {
+        Ok(records) => records,
+        Err(e) => {
+            if e.retry_in().is_none() {
+                crate::log::trouble("api", "task records", &format!("the records of tasks at Milestone could not be listed, so none is cleaned up: {}", e.message));
+            }
+            return 0;
+        }
+    };
+    crate::log::recovered("api", "task records", "the records of tasks at Milestone are listed again");
+    let ours: HashSet<String> = store.open_tasks().into_iter().map(|t| t.id).collect();
+    let mut cleaned = 0;
+    for (id, kind, state, done) in records {
+        let followed = ours.contains(&id) || FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|all| all.contains(&id));
+        if kind != "DeleteIdpUser" || state != "Success" || done || followed || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            continue;
+        }
+        if cleaned == USER_RECORDS_A_ROUND {
+            break;
+        }
+        if cleaned > 0 {
+            tokio::time::sleep(pause).await;
+        }
+        match client.call(Method::POST, &format!("tasks/{id}?task=TaskCleanup"), Some(json!({}))).await {
+            Ok(_) => {
+                cleaned += 1;
+                crate::info!("cleaned up the record of task {id} (DeleteIdpUser) that a deleted user left");
+            }
+            Err(e) if e.status == Some(404) => {} // gone already
+            Err(e) => {
+                crate::log::trouble("api", "task records", &format!("the record of task {id} (DeleteIdpUser) could not be cleaned up, leaving the others for the next round: {}", e.message));
+                break;
+            }
+        }
+    }
+    cleaned
+}
+
+/// As `refused`, for a request about one thing: Milestone's 404 says that `what` is gone.
+pub(super) fn lost(what: &'static str) -> impl Fn(MsError) -> ApiError {
+    move |e| if e.status == Some(404) { not_found(what) } else { refused(e) }
+}
+
+/// What Milestone said, without the password should it have repeated it.
+pub(super) fn hush(e: MsError, password: &str) -> ApiError {
+    let mut e = e;
+    if !password.is_empty() {
+        e.message = e.message.replace(password, "***");
+    }
+    refused(e)
+}
+
+/// The same for what a task ended with: Milestone repeats what it was given in its `errorText` too.
+pub(super) fn hushed(e: ApiError, password: &str) -> ApiError {
+    match e.1["error"].as_str() {
+        Some(said) if !password.is_empty() && said.contains(password) => {
+            let mut body = e.1.clone();
+            body["error"] = json!(said.replace(password, "***"));
+            ApiError(e.0, body)
+        }
+        _ => e,
+    }
+}
+
+// ---------- adding and removing hardware
+
+/// A factory login a scan found, and the addresses it is for: the one that was asked for and the
+/// one Milestone made of it.
+struct Factory {
+    recorder: String,
+    addresses: Vec<String>,
+    user: String,
+    password: String,
+    at: Instant,
+}
+
+/// The factory logins scans found. They stay here for half an hour at most (a timer throws them
+/// out, see `purge_factory`) and until they were used, so that the hardware can be added with
+/// one without the page ever seeing it. Never more than 500: then the oldest go.
+static FACTORY: Mutex<Vec<Factory>> = Mutex::new(Vec::new());
+/// Half an hour less the half minute between two rounds of the timer.
+const FACTORY_KEPT: Duration = Duration::from_secs(1770);
+const FACTORY_MOST: usize = 500;
+
+/// An address as it is compared: scheme, host and port, the usual port written out, without the
+/// "/" at the end. "http://CAM", "http://cam/" and "http://cam:80/" are one address.
+fn address_key(address: &str) -> String {
+    match reqwest::Url::parse(address.trim()) {
+        Ok(url) if url.host_str().is_some() => format!("{}://{}:{}{}", url.scheme(), url.host_str().unwrap_or("").to_lowercase(), url.port_or_known_default().unwrap_or(0), url.path().trim_end_matches('/')),
+        _ => address.trim().trim_end_matches('/').to_lowercase(),
+    }
+}
+
+fn keep_factory(recorder: &str, addresses: &[&str], user: &str, password: &str) {
+    let mut keys: Vec<String> = addresses.iter().filter(|a| !a.trim().is_empty()).map(|a| address_key(a)).collect();
+    keys.dedup();
+    let mut kept = FACTORY.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| k.at.elapsed() < FACTORY_KEPT && !(k.recorder == recorder && k.addresses.iter().any(|a| keys.contains(a))));
+    kept.push(Factory { recorder: recorder.into(), addresses: keys, user: user.into(), password: password.into(), at: Instant::now() });
+    let over = kept.len().saturating_sub(FACTORY_MOST);
+    kept.drain(..over);
+}
+
+/// The factory login kept for an address, which is forgotten with this: it is used once.
+fn take_factory(recorder: &str, address: &str) -> Option<(String, String)> {
+    let key = address_key(address);
+    let mut kept = FACTORY.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|k| k.at.elapsed() < FACTORY_KEPT);
+    let at = kept.iter().position(|k| k.recorder == recorder && k.addresses.contains(&key))?;
+    let found = kept.remove(at);
+    Some((found.user, found.password))
+}
+
+/// Throws out the factory logins that were kept long enough at the time `now`. Called by the timer.
+pub(super) fn purge_factory(now: Instant) {
+    FACTORY.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| now.saturating_duration_since(k.at) < FACTORY_KEPT);
+}
+
+pub async fn drivers(Extension(me): Extension<Me>, Path(recorder): Path<String>) -> R {
+    let recorder = guid(&recorder, "This recording server")?;
+    let node = me.client.call(Method::GET, &format!("recordingServers/{recorder}/hardwareDrivers"), None).await.map_err(gone("This recording server"))?;
+    let mut list: Vec<Value> = node["array"].as_array().map(|a| a.iter().map(|d| json!({ "id": d["id"], "name": d["name"], "group": d["groupName"], "number": d["number"], "inUse": d["useCount"] })).collect()).unwrap_or_default();
+    if list.is_empty() {
+        // Milestone answers with an empty list for a recording server it does not have: asked to be sure.
+        me.client.call(Method::GET, &format!("recordingServers/{recorder}"), None).await.map_err(gone("This recording server"))?;
+    }
+    list.sort_by_key(|d| (d["group"].as_str().unwrap_or("").to_lowercase(), d["name"].as_str().unwrap_or("").to_lowercase()));
+    Ok(Json(json!({ "drivers": list })))
+}
+
+/// Whether a host is a name, or an IPv4 address written out in full: four numbers up to 255.
+/// "999.1.1.1" and "10.1" are neither.
+fn host_ok(host: &str) -> bool {
+    let numbers = host.split('.').next_back().is_some_and(|last| !last.is_empty() && last.bytes().all(|c| c.is_ascii_digit()));
+    !host.is_empty() && (!numbers || host.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
+/// "192.0.2.20", "192.0.2.20:8080" or a whole http(s) address, as the address Milestone wants. A
+/// port is 1 to 65535.
+fn hardware_address(text: &str, https: bool) -> Option<String> {
+    let t = text.trim();
+    let full = if t.contains("://") { t.to_string() } else { format!("{}://{t}", if https { "https" } else { "http" }) };
+    let url = reqwest::Url::parse(&full).ok()?; // refuses a port past 65535
+    // The host as it was typed: the parser would make 192.0.2.1 of "10.1".
+    let typed = full.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or("")).unwrap_or("");
+    let (typed_host, typed_port) = match typed.strip_prefix('[') {
+        Some(v6) => ("[", v6.split_once(']').map(|(_, after)| after).unwrap_or("x").strip_prefix(':')),
+        None => typed.rsplit_once(':').map(|(host, port)| (host, Some(port))).unwrap_or((typed, None)),
+    };
+    let ok = typed_port.is_none_or(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit())) && matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none() && url.port() != Some(0)
+        && (typed_host == "[" || host_ok(typed_host)) && t.len() <= 300 && !t.chars().any(|c| c.is_whitespace() || c.is_control());
+    ok.then(|| full.trim_end_matches('/').to_string())
+}
+
+/// How Milestone says that nothing it knows answered at an address.
+fn nothing_there(said: &str) -> bool {
+    said.contains("VMO60638") || said.to_lowercase().contains("no driver for hardware found")
+}
+
+/// What a scan came to, for the page and for Activity: "found" (a device and a login that fits),
+/// "answered" (a device answers with a driver, but the login was refused) or "nothing".
+fn scan_state(found: &Value) -> &'static str {
+    if found["hardwareScanValidated"].as_bool().unwrap_or(false) {
+        "found"
+    } else if found["hardwareDriverPath"]["id"].as_str().is_some_and(|id| !id.is_empty()) {
+        "answered"
+    } else {
+        "nothing"
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanAsked {
+    address: String,
+    #[serde(default)]
+    https: bool,
+    /// The numbers of the drivers to try; none means all (slow).
+    #[serde(default)]
+    drivers: Vec<u32>,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    factory_login: bool,
+    /// The page tries several logins and lots of drivers at one address: all but the last say
+    /// `false`, so that one scan of an address is one entry in Activity.
+    #[serde(default = "yes")]
+    last: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Asks the recording server what is at an address and which driver fits. Changes nothing.
+/// Activity gets one entry per address with what came of it, never with a login.
+pub async fn scan(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(recorder): Path<String>, Json(req): Json<ScanAsked>) -> R {
+    let recorder = guid(&recorder, "This recording server")?;
+    let address = hardware_address(&req.address, req.https).ok_or_else(|| bad("The address must be a host name or an IP address, with a port if it is not the usual one."))?;
+    at_most(req.drivers.len(), DRIVERS_AT_MOST, "drivers")?;
+    // Milestone answers "The argument cannot be null. Parameter name: userName" to a scan without any login.
+    if req.user_name.trim().is_empty() && !req.factory_login {
+        return Err(bad("Type a user name, or let the factory default login be tried."));
+    }
+    let client = me.client.clone();
+    let ids = req.drivers.iter().map(u32::to_string).collect::<Vec<_>>().join(";");
+    let body = json!({ "hardwareAddress": address, "hardwareDriverIds": ids, "userName": req.user_name, "password": req.password, "useDefaultCredentials": req.factory_login });
+    // Trying every driver takes minutes; a few take seconds.
+    let limit = Duration::from_secs(if req.drivers.is_empty() { 600 } else { 120 });
+    let found = match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=HardwareScan"), body).await {
+        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, limit, "The scan", (&who, &address)).await.map_err(|e| hushed(e, &req.password)),
+        Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
+        Err(e) => Err(hush(e, &req.password)),
+    };
+    crate::info!("hardware scan address={address} recorder={recorder} {} outcome=\"{}\"", crate::log::kv("user", &who), if found.is_ok() { "answered" } else if unknown_note(&found).is_empty() { "failed" } else { "outcome unknown" });
+    // The factory login fitted, but Milestone does not say which it was: nothing to add the
+    // hardware with (never with an empty login), so it counts as a device whose login is not known.
+    let nameless = |f: &Value| req.factory_login && scan_state(f) == "found" && f["userName"].as_str().is_none_or(str::is_empty);
+    // What ends the scan of an address is written down: a find, a failure, or the last try.
+    let (said, ends, fine) = match &found {
+        Ok(f) if nameless(f) => ("a device answers to its factory login, but Milestone did not say which that is".to_string(), req.last, true),
+        Ok(f) => match scan_state(f) {
+            "found" => (format!("found{}", f["macAddress"].as_str().filter(|m| !m.is_empty()).map(|m| format!(" (MAC address {m})")).unwrap_or_default()), true, true),
+            "answered" => ("a device answers, but the login was refused".to_string(), req.last, true),
+            _ => ("nothing found".to_string(), req.last, true),
+        },
+        Err(e) if nothing_there(e.1["error"].as_str().unwrap_or("")) => ("nothing found".to_string(), req.last, true),
+        Err(e) => (e.1["error"].as_str().unwrap_or("failed").to_string(), true, false),
+    };
+    if ends {
+        app.store.audit(&who, "Hardware scanned", &format!("{address}: {said}"), fine);
+    }
+    let found = found?;
+    // A factory login that fitted stays in the service; the page only learns that there is one.
+    let state = if nameless(&found) { "answered" } else { scan_state(&found) };
+    let factory = req.factory_login && state == "found";
+    if factory {
+        // Under the address that was asked for and under the one Milestone made of it: the page may send either.
+        keep_factory(&recorder, &[&address, found["hardwareAddress"].as_str().unwrap_or("")], found["userName"].as_str().unwrap_or(""), found["password"].as_str().unwrap_or(""));
+    }
+    Ok(Json(json!({
+        "userName": found["userName"].as_str().unwrap_or(""),
+        "factoryLogin": factory,
+        "address": found["hardwareAddress"].as_str().unwrap_or(&address),
+        "found": state == "found",
+        // A device answers here and names its driver, but took none of the logins.
+        "answered": state == "answered",
+        "note": if nameless(&found) { json!("The factory login fits, but Milestone did not say which it is. Type the login of the device and scan again.") } else { Value::Null },
+        "driverId": found["hardwareDriverPath"]["id"],
+        "mac": found["macAddress"],
+        "onThisRecorder": found["macAddressExistsLocal"].as_bool().unwrap_or(false),
+        "onAnotherRecorder": found["macAddressExistsGlobal"].as_bool().unwrap_or(false) && !found["macAddressExistsLocal"].as_bool().unwrap_or(false),
+    })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Login {
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    password: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpressAsked {
+    /// Up to three logins, tried in this order at whatever answers.
+    #[serde(default)]
+    logins: Vec<Login>,
+    #[serde(default)]
+    factory_login: bool,
+    #[serde(default)]
+    https: bool,
+}
+
+/// The rows of an express scan: the record of the task lists them under "task", one per device
+/// that answered (measured on 2026 R2). Each is shaped as what a scan of one address ends with.
+fn express_rows(ended: &Value) -> Vec<&Value> {
+    ended["task"].as_array().map(|a| a.iter().filter(|r| r["hardwareAddress"].as_str().is_some_and(|a| !a.is_empty())).collect()).unwrap_or_default()
+}
+
+/// One row of an express scan for the page: as a scan of one address answers, never with a
+/// password. `typed` are the logins that were asked with: a row found with another user name was
+/// found with the factory login.
+fn express_row(recorder: &str, found: &Value, typed: &[&Login]) -> Value {
+    let (address, user, password) = (found["hardwareAddress"].as_str().unwrap_or(""), found["userName"].as_str().unwrap_or(""), found["password"].as_str().unwrap_or(""));
+    let state = scan_state(found);
+    // Whatever login fitted stays in the service, as after a scan with the factory login: the
+    // hardware is added with it (`factoryLogin` of the add) without the page ever holding it.
+    let own = typed.iter().any(|l| l.user_name == user);
+    let kept = state == "found" && !user.is_empty();
+    if kept {
+        keep_factory(recorder, &[address], user, password);
+    }
+    let nameless = state == "found" && !own && user.is_empty();
+    json!({
+        "address": address,
+        "userName": user,
+        "factoryLogin": kept && !own,
+        "kept": kept,
+        "found": state == "found" && !nameless,
+        "answered": state == "answered" || nameless,
+        "note": if nameless { json!("A login fits, but Milestone did not say which it is. Type the login of the device and scan again.") } else { Value::Null },
+        "driverId": found["hardwareDriverPath"]["id"],
+        "mac": found["macAddress"],
+        "onThisRecorder": found["macAddressExistsLocal"].as_bool().unwrap_or(false),
+        "onAnotherRecorder": found["macAddressExistsGlobal"].as_bool().unwrap_or(false) && !found["macAddressExistsLocal"].as_bool().unwrap_or(false),
+    })
+}
+
+/// "Express" as Management Client has it: the recording server looks on its own network for
+/// hardware and says which driver fits each (the task "Detect hardware"). Changes nothing. One
+/// entry in Activity, with how many were found and never with a login.
+pub async fn scan_express(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(recorder): Path<String>, Json(req): Json<ExpressAsked>) -> R {
+    let recorder = guid(&recorder, "This recording server")?;
+    // More than Milestone takes is refused, not dropped without a word.
+    at_most(req.logins.len(), LOGINS_AT_MOST, "logins")?;
+    let typed: Vec<&Login> = req.logins.iter().filter(|l| !l.user_name.trim().is_empty()).collect();
+    if typed.is_empty() && !req.factory_login {
+        return Err(bad("Type a user name, or let the factory default login be tried."));
+    }
+    let of = |n: usize| typed.get(n).map(|l| (l.user_name.as_str(), l.password.as_str())).unwrap_or(("", ""));
+    let body = json!({ "primaryUserName": of(0).0, "primaryPassword": of(0).1, "secondaryUserName": of(1).0, "secondaryPassword": of(1).1, "tertiaryUserName": of(2).0, "tertiaryPassword": of(2).1,
+        "useDefaultCredentials": req.factory_login, "useSecurePort": req.https });
+    let quiet = |mut e: ApiError| { for l in &typed { e = hushed(e, &l.password); } e };
+    let client = me.client.clone();
+    let about = if req.https { "the network of the recording server, HTTPS" } else { "the network of the recording server" };
+    let found = match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=HardwareScanExpress"), body).await {
+        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Detecting hardware", (&who, about)).await.map_err(quiet),
+        Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
+        Err(mut e) => { for l in &typed { if !l.password.is_empty() { e.message = e.message.replace(&l.password, "***"); } } Err(refused(e)) }
+    };
+    let list: Vec<Value> = found.as_ref().map(|ended| express_rows(ended).into_iter().map(|r| express_row(&recorder, r, &typed)).collect()).unwrap_or_default();
+    let said = match &found {
+        Ok(_) => format!("{} found", list.iter().filter(|r| r["found"] == true).count()) + &match list.iter().filter(|r| r["answered"] == true).count() { 0 => String::new(), n => format!(", {n} more answered and refused the login") },
+        Err(e) => e.1["error"].as_str().unwrap_or("failed").to_string(),
+    };
+    crate::info!("hardware detection recorder={recorder} {} outcome=\"{}\"", crate::log::kv("user", &who), if found.is_ok() { "answered" } else if unknown_note(&found).is_empty() { "failed" } else { "outcome unknown" });
+    app.store.audit(&who, "Hardware detected", &format!("{about}: {said}"), found.is_ok());
+    found?;
+    Ok(Json(json!({ "rows": list })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddAsked {
+    address: String,
+    #[serde(default)]
+    https: bool,
+    driver_id: String,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    password: String,
+    /// Use the factory login the scan of this address found, which only the service knows.
+    #[serde(default)]
+    factory_login: bool,
+}
+
+/// The devices of a hardware by kind, out of the hardware read with its children. A kind the
+/// hardware has none of is missing in Milestone's answer: an empty list here.
+fn devices_view(hardware: &Value) -> Value {
+    let mut out = Map::new();
+    for (k, _, resource, _) in KINDS {
+        let rows: Vec<Value> = hardware[*resource].as_array().map(|a| a.iter().map(|d| json!({ "id": d["id"], "name": d["name"], "enabled": d["enabled"], "channel": d["channel"] })).collect()).unwrap_or_default();
+        out.insert((*k).into(), Value::Array(rows));
+    }
+    Value::Object(out)
+}
+
+/// One hardware with the devices on it, the disabled ones too (a new hardware has only those):
+/// one request (75 ms on 2026 R2) where there were six, one per kind.
+async fn hardware_with_devices(client: &Milestone, hardware: &str) -> Result<Value, MsError> {
+    let children: Vec<String> = KINDS.iter().map(|k| format!("{}(id,name,enabled,channel)", k.2)).collect();
+    let read = client.call(Method::GET, &format!("hardware/{hardware}?includeChildren={}&disabled", children.join(",")), None).await?;
+    Ok(read.get("data").cloned().unwrap_or(read))
+}
+
+/// Adds one hardware. Milestone creates it and its devices switched off; the answer names them so
+/// that they can be named, switched on and put into groups. Never sent twice.
+pub async fn add_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(recorder): Path<String>, Json(req): Json<AddAsked>) -> R {
+    let recorder = guid(&recorder, "This recording server")?;
+    let driver = guid(&req.driver_id, "This driver")?;
+    let address = hardware_address(&req.address, req.https).ok_or_else(|| bad("The address must be a host name or an IP address, with a port if it is not the usual one."))?;
+    let client = me.client.clone();
+    let mut req = req;
+    if req.factory_login {
+        (req.user_name, req.password) = take_factory(&recorder, &address).ok_or_else(|| bad("The factory login the scan found is no longer kept. Scan the address again."))?;
+    }
+    let body = json!({ "hardwareAddress": address, "hardwareDriverPath": { "type": "hardwareDrivers", "id": driver }, "userName": req.user_name, "password": req.password });
+    // Whatever Milestone says about it, never with the password: also not the factory one.
+    let result = match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=AddHardware"), body).await {
+        Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Adding the hardware", (&who, &address)).await.map_err(|e| hushed(e, &req.password)),
+        Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
+        Err(e) => Err(hush(e, &req.password)),
+    };
+    let id = result.as_ref().ok().and_then(|r| r["path"]["id"].as_str().filter(|_| r["path"]["type"] == "hardware")).and_then(|id| guid(id, "").ok());
+    app.store.audit(&who, "Hardware added", &format!("{address} as {}{}", if req.user_name.is_empty() { "nobody" } else { &req.user_name }, unknown_note(&result)), id.is_some());
+    app.conn.invalidate();
+    result?;
+    let id = id.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "Milestone did not say which hardware it created. Look in Management Client."))?;
+    // The hardware is there; should it not let itself be read now, the page gets it without devices.
+    let hw = hardware_with_devices(&client, &id).await.unwrap_or(Value::Null);
+    Ok(Json(json!({ "ok": true, "id": id, "name": hw["name"], "devices": devices_view(&hw) })))
+}
+
+pub async fn hardware_devices(Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "This hardware")?;
+    let client = me.client.clone();
+    let hw = hardware_with_devices(&client, &id).await.map_err(gone("This hardware"))?;
+    Ok(Json(json!({ "devices": devices_view(&hw) })))
+}
+
+#[derive(Deserialize)]
+pub struct DeviceAsked {
+    name: Option<String>,
+    enabled: Option<bool>,
+}
+
+/// The name of a device of any kind and whether it is on: what the last step of adding a hardware sets.
+pub async fn update_device(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id)): Path<(String, String)>, Json(req): Json<DeviceAsked>) -> R {
+    let (_, devices, word) = kind(&k)?;
+    let id = guid(&id, "This device")?;
+    let mut changes = Map::new();
+    if req.name.is_some() {
+        changes.insert("name".into(), json!(name_of(req.name.as_deref(), "A device", NAME_AT_MOST)?));
+    }
+    if let Some(on) = req.enabled {
+        changes.insert("enabled".into(), json!(on));
+    }
+    if changes.is_empty() {
+        return done();
+    }
+    let client = me.client.clone();
+    let before = client.call(Method::GET, &format!("{devices}/{id}"), None).await.map_err(gone("This device"))?;
+    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {v}", before["data"][key])).collect();
+    let result = client.call(Method::PATCH, &format!("{devices}/{id}"), Some(Value::Object(changes))).await;
+    app.store.audit(&who, "Device changed", &format!("{} ({word}): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), result.is_ok());
+    result.map_err(|e| if e.status == Some(404) { not_found("This device") } else { refused(e) })?;
+    app.conn.invalidate();
+    done()
+}
+
+/// Removes a hardware with all its devices. Their recordings can no longer be reached. The page
+/// asks before it sends this, naming the hardware and what goes with it.
+pub async fn remove_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "This hardware")?;
+    let client = me.client.clone();
+    let before = client.call(Method::GET, &format!("hardware/{id}"), None).await.map_err(|e| if e.status == Some(404) { not_found("This hardware") } else { e.into() })?;
+    let name = before["data"]["name"].as_str().unwrap_or(&id).to_string();
+    // A removal is sent once: a second one would find nothing and call the first a failure.
+    let result = match client.call(Method::DELETE, &format!("hardware/{id}"), None).await {
+        Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Removing the hardware", (&who, &name)).await.map(|_| ()),
+        Err(e) => Err(lost("This hardware")(e)),
+    };
+    app.store.audit(&who, "Hardware removed", &format!("{name} ({}){}", before["data"]["address"].as_str().unwrap_or(""), unknown_note(&result)), result.is_ok());
+    app.conn.invalidate();
+    result?;
+    done()
+}
+
+// ---------- what Management Client's menu of a hardware has beyond name, enabled and removing
+
+/// Which of the tasks Milestone offers for this hardware: not every hardware can be updated.
+pub async fn hardware_actions(Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "This hardware")?;
+    let node = me.client.call(Method::GET, &format!("hardware/{id}?tasks"), None).await.map_err(|e| if e.status == Some(404) { not_found("This hardware") } else { e.into() })?;
+    let has = |task: &str| node["tasks"].as_array().is_some_and(|a| a.iter().any(|t| t["id"] == task));
+    Ok(Json(json!({ "update": has("UpdateHardware"), "move": has("MoveHardware"), "replace": has("ReplaceHardware") })))
+}
+
+/// The name of a hardware for the record of what was done to it.
+async fn hardware_name(client: &Milestone, id: &str) -> Result<String, ApiError> {
+    let before = client.call(Method::GET, &format!("hardware/{id}"), None).await.map_err(|e| if e.status == Some(404) { not_found("This hardware") } else { e.into() })?;
+    Ok(before["data"]["name"].as_str().unwrap_or(id).to_string())
+}
+
+/// "Update hardware": Milestone reads the device again and brings its devices and settings in line.
+pub async fn update_hardware_data(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "This hardware")?;
+    let client = me.client.clone();
+    let name = hardware_name(&client, &id).await?;
+    let result = match client.call_once(Method::POST, &format!("hardware/{id}?task=UpdateHardware"), json!({})).await {
+        Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Updating the hardware", (&who, &name)).await.map(|_| ()),
+        Err(e) => Err(lost("This hardware")(e)),
+    };
+    app.store.audit(&who, "Hardware updated", &format!("{name}{}", unknown_note(&result)), result.is_ok());
+    app.conn.invalidate();
+    result?;
+    done()
+}
+
+#[derive(Deserialize)]
+pub struct MoveAsked {
+    recorder: String,
+}
+
+/// Moves a hardware to another recording server. What it recorded stays on the old one.
+///
+/// UNTESTED: this could not be tried, the test system has one recording server. How Milestone
+/// wants the destination named ("destinationRecordingServer": "RecordingServer[ID]") is a guess
+/// from its configuration API. Whatever it answers, a refusal is never written down as done:
+/// `follow` takes only "Success" or "Completed" for it, in a task and in an answer without one.
+pub async fn move_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(req): Json<MoveAsked>) -> R {
+    let id = guid(&id, "This hardware")?;
+    let to = guid(&req.recorder, "This recording server")?;
+    let client = me.client.clone();
+    let name = hardware_name(&client, &id).await?;
+    let target = client.call(Method::GET, &format!("recordingServers/{to}"), None).await.map_err(|e| if e.status == Some(404) { not_found("This recording server") } else { e.into() })?;
+    // Milestone names the destination as its configuration does (not measured: this needs two recording servers).
+    let result = match client.call_once(Method::POST, &format!("hardware/{id}?task=MoveHardware"), json!({ "destinationRecordingServer": format!("RecordingServer[{}]", to.to_uppercase()) })).await {
+        Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Moving the hardware", (&who, &name)).await.map(|_| ()),
+        Err(e) => Err(lost("This hardware")(e)),
+    };
+    app.store.audit(&who, "Hardware moved", &format!("{name} to {}{}", target["data"]["name"].as_str().unwrap_or(&to), unknown_note(&result)), result.is_ok());
+    app.conn.invalidate();
+    result?;
+    done()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceAsked {
+    /// The host alone: an IP address or a name.
+    address: String,
+    port: u16,
+    #[serde(default)]
+    use_https: bool,
+    #[serde(default = "https_port")]
+    https_port: u16,
+    #[serde(default)]
+    user_name: String,
+    #[serde(default)]
+    password: String,
+    /// The number of the driver.
+    driver: u32,
+    #[serde(default)]
+    allow_deleting_disabled_devices: bool,
+}
+
+fn https_port() -> u16 {
+    443
+}
+
+/// A host name or an IP address and nothing else.
+fn host(text: &str) -> Option<String> {
+    let t = text.trim();
+    let ok = !t.is_empty() && t.len() <= 253 && t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')) && (t.contains(':') || host_ok(t));
+    ok.then(|| t.to_string())
+}
+
+/// "Replace hardware": another device, or the same one with another driver, takes the place of
+/// this hardware and keeps its devices and their recordings. Devices the new one has no channel for go.
+pub async fn replace_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(req): Json<ReplaceAsked>) -> R {
+    let id = guid(&id, "This hardware")?;
+    let address = host(&req.address).ok_or_else(|| bad("The address must be a host name or an IP address, without http:// and without a port."))?;
+    if req.port == 0 || req.https_port == 0 {
+        return Err(bad("A port is a number from 1 to 65535."));
+    }
+    // Milestone sets the replacement up with this login and gives the old password to nobody.
+    if req.password.is_empty() {
+        return Err(bad("Type the password of the device: Milestone does not give out the one it has, and the replacement is set up with it."));
+    }
+    let client = me.client.clone();
+    let name = hardware_name(&client, &id).await?;
+    let body = json!({ "address": address, "port": req.port, "useHttps": req.use_https, "httpsPort": req.https_port, "userName": req.user_name, "password": req.password,
+        "driver": req.driver.to_string(), "customDriverData": "", "allowDeletingDisabledDevices": req.allow_deleting_disabled_devices });
+    let result = match client.call_once(Method::POST, &format!("hardware/{id}?task=ReplaceHardware"), body).await {
+        Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Replacing the hardware", (&who, &name)).await.map(|_| ()).map_err(|e| hushed(e, &req.password)),
+        Err(e) if e.status == Some(404) => Err(not_found("This hardware")),
+        Err(e) => Err(hush(e, &req.password)),
+    };
+    app.store.audit(&who, "Hardware replaced", &format!("{name}: now {address} port {}, driver {}, as {}{}", if req.use_https { req.https_port } else { req.port }, req.driver, if req.user_name.is_empty() { "nobody" } else { &req.user_name }, unknown_note(&result)), result.is_ok());
+    app.conn.invalidate();
+    result?;
+    done()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_devices_of_a_hardware_come_out_of_one_answer_and_a_missing_kind_is_empty() {
+        // As 2026 R2 answers "hardware/{id}?includeChildren=cameras(id,name,enabled,channel),…&disabled".
+        let hw = json!({ "id": "h", "name": "Door", "userName": "root",
+            "cameras": [{ "enabled": false, "id": "c1", "name": "Door - Camera 1", "channel": 0 }, { "enabled": true, "id": "c2", "name": "Door - Camera 2", "channel": 1, "more": 1 }],
+            "inputEvents": [{ "enabled": false, "id": "i1", "name": "Door - Input 1", "channel": 0 }], "outputs": [] });
+        let view = devices_view(&hw);
+        assert_eq!(view.as_object().unwrap().keys().collect::<Vec<_>>(), ["cameras", "microphones", "speakers", "metadata", "inputs", "outputs"]);
+        assert_eq!(view["cameras"], json!([{ "id": "c1", "name": "Door - Camera 1", "enabled": false, "channel": 0 }, { "id": "c2", "name": "Door - Camera 2", "enabled": true, "channel": 1 }]));
+        assert_eq!(view["inputs"][0]["id"], "i1");
+        assert_eq!((view["microphones"].clone(), view["outputs"].clone()), (json!([]), json!([])));
+        // A hardware that could not be read: every kind empty.
+        assert!(devices_view(&Value::Null).as_object().unwrap().values().all(|list| list == &json!([])));
+    }
+
+    #[test]
+    fn an_address_is_a_host_with_or_without_scheme_and_never_carries_a_login() {
+        assert_eq!(hardware_address("192.0.2.20", false).as_deref(), Some("http://192.0.2.20"));
+        assert_eq!(hardware_address(" 192.0.2.20:8080 ", true).as_deref(), Some("https://192.0.2.20:8080"));
+        assert_eq!(hardware_address("https://cam.example/", false).as_deref(), Some("https://cam.example"));
+        assert_eq!(hardware_address("192.0.2.200:65535", false).as_deref(), Some("http://192.0.2.200:65535"));
+        assert_eq!(hardware_address("camera-7.example:8080", false).as_deref(), Some("http://camera-7.example:8080"));
+        assert_eq!(hardware_address("[fe80::1]:8080", false).as_deref(), Some("http://[fe80::1]:8080"));
+        for no in ["", "ftp://x", "http://user:pw@192.0.2.1", "http://192.0.2.1/?a=1", "192.0.2.1 x",
+            // A port is 1 to 65535, and an address of numbers is four of them up to 255.
+            "192.0.2.200:99999", "192.0.2.200:65536", "192.0.2.200:0", "192.0.2.200:", "192.0.2.200:80a", "999.1.1.1", "192.0.2.256", "10.0.0", "10.1", "1.2.3.4.5", "http://300.1.1.1:80/", "192.0.2.1#x"] {
+            assert_eq!(hardware_address(no, false), None, "{no}");
+        }
+        assert!(host_ok("cam1") && host_ok("cam-1.example") && host_ok("192.0.2.20") && host_ok("10cams.example") && !host_ok("") && !host_ok("999.1.1.1") && !host_ok("cam.5"));
+    }
+
+    #[test]
+    fn a_scan_tells_a_device_that_refused_the_login_from_nothing() {
+        let driver = json!({ "type": "hardwareDrivers", "id": "6f7ca4f1-0a1c-4b6f-b0a9-7b1b6a0d3f11" });
+        assert_eq!(scan_state(&json!({ "hardwareScanValidated": true, "hardwareDriverPath": driver })), "found");
+        assert_eq!(scan_state(&json!({ "hardwareScanValidated": false, "hardwareDriverPath": driver })), "answered");
+        assert_eq!(scan_state(&json!({ "hardwareScanValidated": false, "hardwareDriverPath": { "type": "hardwareDrivers", "id": "" } })), "nothing");
+        assert_eq!(scan_state(&json!({ "hardwareScanValidated": false })), "nothing");
+        assert_eq!(scan_state(&json!({})), "nothing");
+        assert!(nothing_there("The scan failed: VMO60638: No driver for hardware found") && nothing_there("no driver for hardware found.") && !nothing_there("The scan failed: timeout"));
+        // A scan without a field `last` is the last one: a plain call of the API is written down.
+        let asked: ScanAsked = serde_json::from_value(json!({ "address": "192.0.2.1", "userName": "u" })).unwrap();
+        assert!(asked.last && !asked.factory_login);
+        assert!(!serde_json::from_value::<ScanAsked>(json!({ "address": "192.0.2.1", "last": false })).unwrap().last);
+    }
+
+    #[test]
+    fn an_express_scan_gives_its_rows_without_a_password_and_keeps_the_login_that_fitted() {
+        let driver = json!({ "type": "hardwareDrivers", "id": "6f7ca4f1-0a1c-4b6f-b0a9-7b1b6a0d3f11" });
+        // Constructed after the fields a record of the task had on 2026 R2.
+        let ended = json!({ "state": "Success", "task": [
+            { "hardwareAddress": "http://198.51.100.71:80/", "userName": "admin", "password": "typed-pw", "hardwareScanValidated": true, "macAddress": "AABBCC000001", "macAddressExistsLocal": false, "macAddressExistsGlobal": true, "hardwareDriverPath": driver },
+            { "hardwareAddress": "http://198.51.100.72:80/", "userName": "root", "password": "factory-pw", "hardwareScanValidated": true, "macAddress": "AABBCC000002", "macAddressExistsLocal": true, "macAddressExistsGlobal": true, "hardwareDriverPath": driver },
+            { "hardwareAddress": "http://198.51.100.73:80/", "userName": "root", "password": "", "hardwareScanValidated": false, "macAddress": "", "hardwareDriverPath": driver },
+            { "hardwareAddress": "", "userName": "x" } ] });
+        let typed = Login { user_name: "admin".into(), password: "typed-pw".into() };
+        let rows: Vec<Value> = express_rows(&ended).into_iter().map(|r| express_row("rx", r, &[&typed])).collect();
+        assert_eq!(rows.len(), 3, "a row without an address is none");
+        assert!(!rows.iter().any(|r| r.to_string().contains("-pw") || r.get("password").is_some()), "never a password: {rows:?}");
+        assert_eq!((&rows[0]["found"], &rows[0]["factoryLogin"], &rows[0]["kept"], &rows[0]["onAnotherRecorder"], &rows[0]["mac"]), (&json!(true), &json!(false), &json!(true), &json!(true), &json!("AABBCC000001")));
+        assert_eq!((&rows[1]["found"], &rows[1]["factoryLogin"], &rows[1]["onThisRecorder"], &rows[1]["onAnotherRecorder"]), (&json!(true), &json!(true), &json!(true), &json!(false)));
+        assert_eq!((&rows[2]["found"], &rows[2]["answered"], &rows[2]["kept"]), (&json!(false), &json!(true), &json!(false)), "a device that refused the login is not to be added");
+        // The login that fitted waits in the service for the add, under the address Milestone gave, and is used once.
+        assert_eq!(take_factory("rx", "http://198.51.100.71"), Some(("admin".into(), "typed-pw".into())));
+        assert_eq!(take_factory("rx", "http://198.51.100.72:80"), Some(("root".into(), "factory-pw".into())));
+        assert_eq!(take_factory("rx", "http://198.51.100.73"), None);
+        assert!(express_rows(&json!({ "state": "Success" })).is_empty());
+        // Up to three logins, a factory login or both; the body of the request names none that was not typed.
+        let asked: ExpressAsked = serde_json::from_value(json!({ "logins": [{ "userName": "a", "password": "b" }], "factoryLogin": true })).unwrap();
+        assert!(asked.factory_login && !asked.https && asked.logins[0].user_name == "a");
+    }
+
+    #[test]
+    fn a_group_is_shown_with_its_groups_and_devices_by_name() {
+        let g = json!({ "id": "g", "name": "A", "builtIn": false, "cameraGroups": [{ "id": "c2", "name": "b" }, { "id": "c1", "name": "A1" }], "cameras": [{ "id": "2", "name": "Z", "enabled": true }, { "id": "1", "name": "a", "enabled": false }] });
+        let v = group_view(&g, "cameraGroups", "cameras");
+        assert_eq!(v["groups"][0]["name"], "A1");
+        assert_eq!(v["devices"][0]["name"], "a");
+        assert_eq!(v["devices"][0]["enabled"], false);
+    }
+
+    #[test]
+    fn a_factory_login_is_kept_for_its_address_until_it_was_used() {
+        keep_factory("r1", &["http://198.51.100.99"], "root", "first");
+        keep_factory("r1", &["http://198.51.100.99", "http://198.51.100.99:80/"], "root", "second");
+        assert_eq!(take_factory("r2", "http://198.51.100.99"), None);
+        assert_eq!(take_factory("r1", "http://198.51.100.99"), Some(("root".into(), "second".into())));
+        assert_eq!(take_factory("r1", "http://198.51.100.99"), None, "used once");
+        // Found under the address that was asked for and under the one Milestone made of it, however written.
+        keep_factory("r1", &["http://Cam-7.example:8080", "http://198.51.100.97:8080/"], "admin", "pw");
+        assert_eq!(take_factory("r1", "HTTP://198.51.100.97:8080"), Some(("admin".into(), "pw".into())));
+        keep_factory("r1", &["https://198.51.100.98", ""], "admin", "pw");
+        assert_eq!(take_factory("r1", "http://198.51.100.98"), None, "another scheme is another address");
+        assert_eq!(take_factory("r1", "https://198.51.100.98:443/"), Some(("admin".into(), "pw".into())));
+        assert_eq!((address_key("http://CAM"), address_key("http://cam:80/"), address_key("https://cam/")), ("http://cam:80".into(), "http://cam:80".into(), "https://cam:443".into()));
+        // Never more than the cap, and nothing that is too old.
+        for n in 0..FACTORY_MOST + 20 {
+            keep_factory("cap", &[&format!("http://10.8.{}.{}", n / 250, n % 250 + 1)], "u", "p");
+        }
+        assert!(FACTORY.lock().unwrap().len() <= FACTORY_MOST);
+        assert_eq!(take_factory("cap", "http://10.8.0.1"), None, "the oldest went");
+        assert!(FACTORY.lock().unwrap().iter().any(|k| k.recorder == "cap" && k.addresses.contains(&address_key(&format!("http://10.8.{}.{}", (FACTORY_MOST + 19) / 250, (FACTORY_MOST + 19) % 250 + 1)))), "the newest is there");
+        // The timer, at a time of its own: just before the half hour is over they stay, after it they go.
+        let kept = || FACTORY.lock().unwrap().iter().filter(|k| k.recorder == "cap").count();
+        let before = kept();
+        assert!(before > 0);
+        purge_factory(Instant::now() + FACTORY_KEPT - Duration::from_secs(60));
+        assert_eq!(kept(), before);
+        purge_factory(Instant::now() + FACTORY_KEPT + Duration::from_secs(1));
+        assert_eq!(kept(), 0);
+    }
+
+    #[test]
+    fn the_address_of_a_replacement_is_a_host_alone() {
+        assert_eq!(host(" 192.0.2.20 ").as_deref(), Some("192.0.2.20"));
+        assert_eq!(host("cam-1.example").as_deref(), Some("cam-1.example"));
+        for no in ["", "http://192.0.2.1", "192.0.2.1/x", "a b", "x?y=1", "999.1.1.1", "10.0.0"] {
+            assert_eq!(host(no), None, "{no}");
+        }
+    }
+
+    use crate::models::ConnectionSettings;
+    use crate::recorders::tests::{stand_in, temp_store};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn client(base: &str) -> Milestone {
+        Milestone::new(&ConnectionSettings { server_url: base.into(), username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap()
+    }
+
+    fn said<T>(result: &Result<T, ApiError>) -> String {
+        result.as_ref().err().map(|e| e.1["error"].as_str().unwrap_or("").to_string()).unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_a_task_is_done_only_when_it_says_so() {
+        // Nothing is asked: an answer without a task is all there is.
+        let (store, nobody) = (temp_store("direct"), client("http://127.0.0.1:9"));
+        let limit = Duration::from_secs(1);
+        let by = ("admin", "Door north");
+        let refused = follow(&store, &nobody, Some(&nobody), &json!({ "result": { "state": "Error", "errorText": "The recording server is not known" } }), limit, "Moving the hardware", by).await;
+        assert_eq!((refused.as_ref().err().map(|e| e.0), said(&refused).as_str()), (Some(StatusCode::BAD_REQUEST), "Moving the hardware failed: The recording server is not known"));
+        assert_eq!(unknown_note(&refused), "", "a refusal is a failure, not an unknown outcome");
+        assert_eq!(said(&follow(&store, &nobody, Some(&nobody), &json!({ "state": "Failed" }), limit, "The scan", by).await), "The scan failed: Milestone gave no reason");
+        // A task whose id could change the request is not followed, and so not done either.
+        assert!(follow(&store, &nobody, Some(&nobody), &json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "1/../../roles" } } }), limit, "x", by).await.is_err());
+        for fine in [json!({}), json!({ "result": { "state": "Success", "password": "pw", "path": { "type": "hardware", "id": "h" } } }), json!({ "result": { "state": "Completed" } })] {
+            let done = follow(&store, &nobody, Some(&nobody), &fine, limit, "x", by).await;
+            assert!(done.as_ref().is_ok_and(|v| v.get("password").is_none()), "{fine}");
+        }
+        assert!(store.open_tasks().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_task_is_followed_over_an_answer_that_did_not_come_and_cleaned_up() {
+        let (polls, cleaned) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (p, c) = (polls.clone(), cleaned.clone());
+        let base = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into())
+            } else if line.starts_with("POST /api/rest/v1/tasks/t-1?task=TaskCleanup") {
+                c.fetch_add(1, Ordering::SeqCst);
+                (200, "{\"result\":{\"state\":\"Success\"}}".into())
+            } else if line.starts_with("GET /api/rest/v1/tasks/t-1 ") {
+                match p.fetch_add(1, Ordering::SeqCst) {
+                    0 => (400, "not now".into()),
+                    1 => (200, "{\"data\":{\"state\":\"InProgress\"}}".into()),
+                    _ => (200, "{\"data\":{\"state\":\"Success\",\"userName\":\"root\",\"password\":\"factory\",\"path\":{\"type\":\"hardware\",\"id\":\"h\"}}}".into()),
+                }
+            } else {
+                (404, String::new())
+            }
+        });
+        let (store, client) = (temp_store("follow"), client(&base));
+        let started = json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "t-1" } } });
+        let ended = follow(&store, &client, Some(&client), &started, Duration::from_secs(20), "Adding the hardware", ("admin", "http://192.0.2.5")).await.ok().expect("one answer that did not come is not the end");
+        assert_eq!(ended, json!({ "state": "Success", "userName": "root", "path": { "type": "hardware", "id": "h" } }), "and never with the password");
+        assert_eq!((polls.load(Ordering::SeqCst), cleaned.load(Ordering::SeqCst)), (3, 1));
+        assert!(store.open_tasks().is_empty(), "cleaned up and crossed out");
+        // Inside the service the login stays in it, and a task that failed says why.
+        polls.store(2, Ordering::SeqCst);
+        assert_eq!(follow_whole(&store, &client, Some(&client), &started, Duration::from_secs(20), "x", ("", "")).await.ok().unwrap()["password"], "factory");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_does_not_end_in_time_has_an_unknown_outcome_and_is_cleaned_up_later() {
+        let (ended, cleaned) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (e, c) = (ended.clone(), cleaned.clone());
+        let base = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into())
+            } else if line.starts_with("POST /api/rest/v1/tasks/t-2?task=TaskCleanup") {
+                c.fetch_add(1, Ordering::SeqCst);
+                (200, "{\"result\":{\"state\":\"Success\"}}".into())
+            } else if line.starts_with("GET /api/rest/v1/tasks/t-2 ") {
+                (200, if e.load(Ordering::SeqCst) == 0 { "{\"data\":{\"state\":\"InProgress\"}}".into() } else { "{\"data\":{\"state\":\"Error\",\"password\":\"s3cret!\",\"errorText\":\"The device refused root with s3cret!\"}}".into() })
+            } else {
+                (404, String::new()) // also every task nobody knows
+            }
+        });
+        let (store, client) = (temp_store("timeout"), client(&base));
+        let result = follow(&store, &client, Some(&client), &json!({ "result": { "path": { "type": "tasks", "id": "t-2" } } }), Duration::from_secs(1), "Replacing the hardware", ("admin", "Door north")).await;
+        assert_eq!(result.as_ref().err().map(|e| e.0), Some(StatusCode::GATEWAY_TIMEOUT));
+        assert_eq!(said(&result), "Replacing the hardware did not end in 1 seconds: the outcome is unknown. Look in Management Client before trying again.");
+        assert_eq!(unknown_note(&result), format!(" - {}", said(&result)));
+        assert!(still_at_it(&result) && !said(&result).contains("failed"));
+        assert_eq!(store.open_tasks().iter().map(|t| (t.id.as_str(), t.what.as_str(), t.server == base, t.user.as_str(), t.about.as_str())).collect::<Vec<_>>(), [("t-2", "Replacing the hardware", true, "admin", "Door north")], "written down for the timer");
+        assert_eq!(cleaned.load(Ordering::SeqCst), 0, "a task that still runs is not cleaned up");
+        let activity = || store.audit_page("Task ended", 0, 50).0.into_iter().rev().map(|a| (a.user, a.detail, a.success)).collect::<Vec<_>>();
+        // The timer: one that still runs stays, one that ended is cleaned up, one Milestone no longer has is crossed out.
+        store.task_opened("gone", "The scan", &base, "eve", "http://192.0.2.9");
+        clean_left_tasks(&store, &client, chrono::Utc::now()).await;
+        assert_eq!((store.open_tasks().len(), cleaned.load(Ordering::SeqCst)), (1, 0));
+        assert_eq!(activity(), [("eve".to_string(), "The scan (http://192.0.2.9): Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false)]);
+        ended.store(1, Ordering::SeqCst);
+        {
+            let _someone = Followed::new("t-2");
+            clean_left_tasks(&store, &client, chrono::Utc::now()).await;
+            assert_eq!(store.open_tasks().len(), 1, "not while someone follows it");
+        }
+        // How it ended goes into Activity before the record is cleaned up, without the login the record holds.
+        clean_left_tasks(&store, &client, chrono::Utc::now()).await;
+        assert_eq!((store.open_tasks().len(), cleaned.load(Ordering::SeqCst)), (0, 1));
+        assert_eq!(activity()[1], ("admin".to_string(), "Replacing the hardware (Door north): failed in the end (Error): The device refused root with ***".to_string(), false));
+        assert_eq!(activity().len(), 2);
+        // A record that is gone while it is followed: unknown as well, and nothing left to clean up.
+        let gone = follow(&store, &client, Some(&client), &json!({ "result": { "path": { "type": "tasks", "id": "t-3" } } }), Duration::from_secs(5), "The scan", ("admin", "x")).await;
+        assert!(!unknown_note(&gone).is_empty() && !still_at_it(&gone) && store.open_tasks().is_empty(), "{}", said(&gone));
+    }
+
+    #[tokio::test]
+    async fn the_timer_tells_how_a_left_task_ended_and_keeps_what_it_cannot_settle() {
+        let (polls, cleanups) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (p, c) = (polls.clone(), cleanups.clone());
+        let base = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            if line.contains("t-elsewhere") {
+                p.fetch_add(1, Ordering::SeqCst);
+            }
+            match line.as_str() {
+                l if l.starts_with("GET /api/rest/v1/tasks/t-ok ") => (200, "{\"data\":{\"state\":\"Success\",\"password\":\"pw\"}}".into()),
+                l if l.starts_with("POST /api/rest/v1/tasks/t-ok?task=TaskCleanup") => {
+                    // The record cannot be cleaned up the first time: the task stays, and is not told twice.
+                    if c.fetch_add(1, Ordering::SeqCst) == 0 { (200, "{\"result\":{\"state\":\"Error\"}}".into()) } else { (200, "{\"result\":{\"state\":\"Success\"}}".into()) }
+                }
+                l if l.starts_with("GET /api/rest/v1/tasks/t-refused ") => (403, "{\"error\":{\"details\":[{\"errorText\":\"Forbidden\"}]}}".into()),
+                l if l.starts_with("GET /api/rest/v1/tasks/t-away ") => (503, "down".into()),
+                _ => (404, String::new()),
+            }
+        });
+        let (store, client) = (temp_store("timer"), client(&base));
+        let ids = || store.open_tasks().into_iter().map(|t| t.id).collect::<Vec<_>>();
+        let now = chrono::Utc::now();
+        let later = now + TASK_GIVEN_UP + chrono::Duration::hours(1);
+        store.task_opened("t-ok", "Changing the storage", &base.to_uppercase(), "admin", "Gate: storage: A -> B, recordings moved too");
+        store.task_opened("t-refused", "Updating the hardware", &base, "admin", "Door");
+        // A task of another management server: its record is not here. Not asked about, and kept for a week.
+        store.task_opened("t-elsewhere", "Changing the password", "https://old-server", "admin", "Door");
+        // A task written down by an earlier version, without its server, belongs to the server of the connection.
+        store.task_opened("t-old", "The scan", "", "", "");
+        clean_left_tasks(&store, &client, now).await;
+        assert_eq!(ids(), ["t-ok", "t-refused", "t-elsewhere"], "only the one Milestone no longer has is settled in the first round");
+        let told = || store.audit_page("Task ended", 0, 50).0.into_iter().rev().map(|a| (a.user, a.detail, a.success)).collect::<Vec<_>>();
+        assert_eq!(told(), [("admin".to_string(), "Changing the storage (Gate: storage: A -> B, recordings moved too): went well in the end".to_string(), true),
+            (String::new(), "The scan: Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false)]);
+        assert_eq!((cleanups.load(Ordering::SeqCst), store.open_tasks()[0].told), (1, true));
+        // The next round cleans up what ended, without a second entry.
+        clean_left_tasks(&store, &client, now).await;
+        assert_eq!((ids(), told().len(), cleanups.load(Ordering::SeqCst)), (vec!["t-refused".to_string(), "t-elsewhere".to_string()], 2, 2));
+        // A week later: a refusal that never went away is given up, and so is the task of the other server,
+        // which nothing here can clean up; a Milestone that is away is waited for however old the task is.
+        store.task_opened("t-away", "Adding the hardware", &base, "admin", "http://192.0.2.5");
+        clean_left_tasks(&store, &client, later).await;
+        assert_eq!(ids(), ["t-away"]);
+        assert!(crate::log::seen().iter().any(|l| l.contains("the record of task t-elsewhere") && l.contains("That server still holds the record")), "given up with a word on what stays behind");
+        assert_eq!(polls.load(Ordering::SeqCst), 0, "the other server's task is never asked about here");
+        assert!(!first_time("server t-elsewhere".into()) && !first_time("asked t-refused".into()), "warned about once, not every round");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_ended_while_it_was_followed_is_never_told_again_by_the_timer() {
+        let cleanups = Arc::new(AtomicUsize::new(0));
+        let c = cleanups.clone();
+        let base = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into())
+            } else if line.starts_with("POST /api/rest/v1/tasks/t-once?task=TaskCleanup") {
+                // The record does not let itself be cleaned up the first time.
+                if c.fetch_add(1, Ordering::SeqCst) == 0 { (200, "{\"result\":{\"state\":\"Error\"}}".into()) } else { (200, "{\"result\":{\"state\":\"Success\"}}".into()) }
+            } else if line.starts_with("GET /api/rest/v1/tasks/t-once ") {
+                (200, "{\"data\":{\"state\":\"Error\",\"errorText\":\"The device did not answer\"}}".into())
+            } else {
+                (404, String::new())
+            }
+        });
+        let (store, client) = (temp_store("told-once"), client(&base));
+        let result = follow(&store, &client, Some(&client), &json!({ "result": { "path": { "type": "tasks", "id": "t-once" } } }), Duration::from_secs(20), "Adding the hardware", ("admin", "http://192.0.2.6")).await;
+        assert_eq!(said(&result), "Adding the hardware failed: The device did not answer", "whoever waited knows how it ended, and writes it down");
+        assert_eq!(store.open_tasks().iter().map(|t| (t.id.as_str(), t.told)).collect::<Vec<_>>(), [("t-once", true)], "left for the timer, as told");
+        clean_left_tasks(&store, &client, chrono::Utc::now()).await;
+        assert_eq!((store.open_tasks().len(), cleanups.load(Ordering::SeqCst)), (0, 2));
+        assert!(store.audit_page("Task ended", 0, 50).0.is_empty(), "no second entry in Activity for the same end");
+    }
+
+    #[test]
+    fn a_list_in_a_request_has_an_end() {
+        let said = |listed, most, what| at_most(listed, most, what).err().map(|e| (e.0, e.1["error"].as_str().unwrap_or("").to_string()));
+        assert_eq!((said(0, LIST_AT_MOST, "devices"), said(500, LIST_AT_MOST, "devices")), (None, None));
+        assert_eq!(said(501, LIST_AT_MOST, "devices"), Some((StatusCode::BAD_REQUEST, "At most 500 devices at once.".into())));
+        assert_eq!((said(100, DRIVERS_AT_MOST, "drivers"), said(101, DRIVERS_AT_MOST, "drivers").map(|e| e.1)), (None, Some("At most 100 drivers at once.".into())));
+        assert_eq!((said(3, LOGINS_AT_MOST, "logins"), said(4, LOGINS_AT_MOST, "logins").map(|e| e.1)), (None, Some("At most 3 logins at once.".into())));
+    }
+
+    #[test]
+    fn what_milestone_said_never_repeats_the_password_and_only_a_full_group_is_called_full() {
+        let refusal = |message: &str, status| MsError { message: message.into(), status: Some(status), bad_login: false };
+        let quiet = hush(refusal("POST x failed (400): Property: Password - 's3cret!' is too short", 400), "s3cret!");
+        assert_eq!(quiet.1["error"], "Milestone did not accept this: password - '***' is too short");
+        let task = hushed(bad("Adding the hardware failed: could not log in as root with s3cret!"), "s3cret!");
+        assert_eq!((task.0, &task.1["error"]), (StatusCode::BAD_REQUEST, &json!("Adding the hardware failed: could not log in as root with ***")));
+        assert_eq!(hushed(bad("Adding the hardware failed: no"), "").1["error"], "Adding the hardware failed: no");
+        assert_eq!(hushed(unknown("x did not end".into(), "running"), "end").1["outcome"], "running", "what else the answer says stays");
+        assert!(not_empty(&refusal("DELETE cameraGroups/1 failed (400): VMO60187: The device group is not empty.", 400)));
+        assert!(not_empty(&refusal("DELETE cameraGroups/1 failed (400): Group not empty", 400)));
+        assert!(!not_empty(&refusal("DELETE cameraGroups/1 failed (400): The group is used by a rule", 400)));
+        assert!(!not_empty(&refusal("DELETE cameraGroups/1 failed (500): not empty", 500)));
+        assert_eq!((poll_pause(Duration::from_secs(1)), poll_pause(Duration::from_secs(11))), (Duration::from_millis(400), Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn only_ids_and_known_kinds_reach_a_request() {
+        assert!(guid("555eee55-55e5-eE5e-e555-e5e5e55E5555", "x").is_ok());
+        assert!(guid("555eee55-55e5-ee5e-e555-e5e5e55e5555/../roles", "x").is_err());
+        // What "%3F" and "%23" in an address become before the id is looked at.
+        for wrong in ["555eee55-55e5-ee5e-e555-e5e5e55e5555?task=TaskCleanup", "904bfb48-43b8-fc5d-b356-b4d6b51c02?9", "904bfb48-43b8-fc5d-b356-b4d6b51c02#a", "../../../904bfb48-43b8-fc5d-b356-b4d6b5", "", "555eee55-55e5-ee5e-e555-e5e5e55e5555 "] {
+            assert!(guid(wrong, "x").is_err(), "{wrong:?}");
+        }
+        // The shape of an id, not only its length and its characters.
+        for wrong in ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "------------------------------------", "904bfb484-3b8-fc5d-b356-b4d6b51c0293", "904bfb48-43b8-fc5d-b356-b4d6b51c029g", "23f0c0fb-f80b-c76e-086d_b4d6b51c0293", "{04bfb48-43b8-fc5d-b356-b4d6b51c029}", "904bfb4843b8-fc5d-b356-b4d6b51c0293-"] {
+            assert!(!is_guid(wrong) && guid(wrong, "x").is_err(), "{wrong:?}");
+        }
+        assert!(is_guid("00000000-0000-0000-0000-000000000000"));
+        assert_eq!(guid(&"a".repeat(36), "This group").err().map(|e| (e.0, e.1["error"].clone())), Some((StatusCode::NOT_FOUND, json!("This group no longer exists"))));
+        assert!(name_of(Some(&"n".repeat(256)), "A device", NAME_AT_MOST).is_ok() && name_of(Some(&"n".repeat(257)), "A device", NAME_AT_MOST).is_err());
+        assert!(name_of(Some(&"n".repeat(200)), "A group", GROUP_NAME_AT_MOST).is_ok() && name_of(Some(&"n".repeat(201)), "A group", GROUP_NAME_AT_MOST).is_err() && name_of(Some(" "), "A group", GROUP_NAME_AT_MOST).is_err());
+        assert!(kind("cameras").is_ok());
+        assert!(kind("roles").is_err());
+    }
+}

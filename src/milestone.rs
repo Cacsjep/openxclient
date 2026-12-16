@@ -1,0 +1,2609 @@
+//! A thin client for the XProtect configuration REST API (/api/rest/v1) with a token of the
+//! identity server. At most six calls run at once, for the whole service (its own login and the
+//! logins of everyone who is signed in together): a burst of hundreds exhausts the management
+//! server's SQL connection pool (seen on 2025 R3).
+
+use std::collections::{BTreeMap, HashMap};
+use std::error::Error as _;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use reqwest::Method;
+use serde_json::{json, Map, Value};
+use tokio::sync::{Mutex, Semaphore};
+
+use crate::catalog::{ALWAYS_TIME_PROFILE, NO_TIME_PROFILE};
+use crate::models::*;
+
+const CLIENT_ID: &str = "GrantValidatorClient";
+/// The parts of a hardware that are read with their definitions, and the kinds of devices on it.
+const HARDWARE_PARTS: [&str; 3] = ["hardwareDriverSettings", "hardwarePtzSettings", "hardwareDeviceEvents"];
+const HARDWARE_DEVICES: [&str; 6] = ["cameras", "microphones", "speakers", "metadata", "inputEvents", "outputs"];
+const MAX_PARALLEL: usize = 6;
+/// The slots for requests to Milestone. One line for all clients: every signed-in user has a
+/// client of their own, and together with the service they get no more than one client got before.
+static SLOTS: Semaphore = Semaphore::const_new(MAX_PARALLEL);
+/// No login holds more of the slots than this at once: the page of one user (or the service's own
+/// background reading) cannot keep every slot busy while the others wait.
+const PER_LOGIN: usize = 4;
+/// So many permission tasks of one login may wait for their turn (one a second: ten minutes of
+/// them). One more is refused at once instead of joining a line everyone else stands in too.
+const PACED_WAITING_AT_MOST: u64 = 600;
+
+/// What one login has under way, shared by every client of it (a user has one per session).
+struct Share {
+    slots: Semaphore,
+    paced_waiting: AtomicU64,
+}
+
+static SHARES: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::sync::Arc<Share>>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// The share of the login `key`; the shares nobody holds any more go.
+fn share_of(key: &str) -> std::sync::Arc<Share> {
+    let mut all = SHARES.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, share| std::sync::Arc::strong_count(share) > 1);
+    all.entry(key.to_lowercase()).or_insert_with(|| std::sync::Arc::new(Share { slots: Semaphore::new(PER_LOGIN), paced_waiting: AtomicU64::new(0) })).clone()
+}
+
+/// A slot for a request that goes to the management server by another way than this client
+/// (the SOAP login for the recorder token): it counts among the six like every other.
+pub(crate) async fn slot() -> Option<tokio::sync::SemaphorePermit<'static>> {
+    SLOTS.acquire().await.ok()
+}
+
+/// The HTTP clients, one per way of checking certificates, shared by every login: a sign-in
+/// builds none of its own. None follows a redirect: a 307 from the address of the token would
+/// send the password on to wherever it points.
+static HTTP: std::sync::LazyLock<std::sync::Mutex<[Option<reqwest::Client>; 2]>> = std::sync::LazyLock::new(|| std::sync::Mutex::new([None, None]));
+
+fn http_client(accept_invalid_certificates: bool) -> Res<reqwest::Client> {
+    let mut kept = HTTP.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(client) = &kept[usize::from(accept_invalid_certificates)] {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(accept_invalid_certificates)
+        .danger_accept_invalid_hostnames(accept_invalid_certificates)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| MsError::new(format!("Could not set up the connection: {e}")))?;
+    kept[usize::from(accept_invalid_certificates)] = Some(client.clone());
+    Ok(client)
+}
+
+/// Why a server was not reached, as `unreachable` puts it in brackets into its sentence and the
+/// Connection page tells the administrator (`why_not` in api.rs).
+pub const NO_SUCH_NAME: &str = "its name does not resolve";
+pub const CONNECTION_REFUSED: &str = "the connection was refused";
+pub const NOT_IN_TIME: &str = "no answer in time";
+pub const UNTRUSTED: &str = "its certificate is not trusted";
+
+/// What Windows (Schannel) answers for a certificate it does not take, whatever language its
+/// sentence is in: the root is not trusted, the chain does not lead to one, the name is another,
+/// it has run out, its signature is wrong, it was revoked or that cannot be asked, it is not
+/// for this use. An error carries the number signed ("os error -2146762487") or in hex.
+const NOT_TRUSTED: [u32; 14] = [0x800B_0109, 0x800B_010A, 0x800B_010F, 0x800B_0114, 0x800B_0101, 0x800B_010C, 0x800B_0110, 0x8009_6004, 0x8009_0325, 0x8009_0328, 0x8009_0322, 0x8009_2010, 0x8009_2012, 0x8009_2013];
+
+/// The cause of a request that got no answer, from everything its error says (`chain`). Told by
+/// the numbers of Windows where there are some: its sentences come in the language of the system.
+fn cause_of(timed_out: bool, chain: &str) -> Option<&'static str> {
+    let low = chain.to_lowercase();
+    let os = |numbers: &[u32]| numbers.iter().any(|n| low.contains(&format!("os error {n})")));
+    if low.contains("dns error") || low.contains("failed to lookup address") || os(&[11001, 11002, 11003, 11004]) {
+        Some(NO_SUCH_NAME)
+    } else if os(&[10061]) || low.contains("connection refused") || low.contains("actively refused") {
+        Some(CONNECTION_REFUSED)
+    } else if low.contains("certificate") || low.contains("trust") || NOT_TRUSTED.iter().any(|code| low.contains(&format!("os error {})", *code as i32)) || low.contains(&format!("{code:#010x}"))) {
+        Some(UNTRUSTED)
+    } else if timed_out || os(&[10060]) || low.contains("timed out") {
+        Some(NOT_IN_TIME)
+    } else {
+        None
+    }
+}
+
+/// What a server that answers a request with a redirect is to be told as: "This address sends on
+/// to https://other.example. Type that address." Of `location` only scheme, host, port and path,
+/// never a query; the part of the path that is this service's own request (`asked`) is left off.
+/// The requests themselves never follow a redirect (a password would go where it points).
+pub(crate) fn sends_on(from: &reqwest::Url, location: &str, asked: &str) -> Option<String> {
+    let to = from.join(location.trim()).ok().filter(|to| matches!(to.scheme(), "http" | "https"))?;
+    let path = to.path().trim_end_matches('/');
+    let path = if path.len() >= asked.len() && path.is_char_boundary(path.len() - asked.len()) && path[path.len() - asked.len()..].eq_ignore_ascii_case(asked) { &path[..path.len() - asked.len()] } else { path };
+    let shown: String = format!("{}://{}{}{path}", to.scheme(), to.host_str()?, to.port().map(|p| format!(":{p}")).unwrap_or_default()).chars().filter(|c| !c.is_control()).take(200).collect();
+    Some(format!("This address sends on to {shown}. Type that address."))
+}
+
+/// What a client of a signed-in user says once Milestone refused its login.
+/// What a login is told whose permission tasks already fill the line.
+pub const TOO_MANY_PACED: &str = "Too many permission changes of this login are waiting for their turn at Milestone (one a second). Wait until they are through.";
+pub const LOGIN_OVER: &str = "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in again.";
+
+/// What one login may read, by id in small letters: asked with its own token.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Visible {
+    pub cameras: std::collections::HashSet<String>,
+    /// The cameras it may watch live.
+    pub live: std::collections::HashSet<String>,
+    /// The cameras whose recordings it may play back, whose sequences it may read, whose
+    /// recordings it may export, which it may move (PTZ) and send to a preset.
+    pub playback: std::collections::HashSet<String>,
+    pub sequences: std::collections::HashSet<String>,
+    pub export: std::collections::HashSet<String>,
+    pub ptz: std::collections::HashSet<String>,
+    pub preset: std::collections::HashSet<String>,
+    pub hardware: std::collections::HashSet<String>,
+    pub recorders: std::collections::HashSet<String>,
+}
+
+/// Reading or writing the permissions of a device (the task ChangeSecurityPermissions) keeps a
+/// SQL connection of the management server busy for about a minute after the answer. Measured
+/// on 2026 R2: 100 of them one after the other empty its pool of 100 and it answers nobody; one
+/// a second holds, two a second do not. So these go out one at a time, a second apart, for the
+/// whole service: whoever asks, in whatever tab.
+/// Milestone's answer to this (forum, 2026): the task is not meant for reading. What a role can
+/// do on all devices of a kind is read with "effectivePermissions" (below), one quick request
+/// that is not held back. The task still reads what is set on the one device about to be
+/// changed, and writes it.
+/// Reading the overall security of a role (ChangeOverallSecurityPermissions without values) was
+/// measured too and does not do this: 900 in three minutes, five a second, all answered within
+/// 0.25 s. It is not held back. Writing it was not measured, so that waits for its turn as well.
+const PERMISSION_EVERY: Duration = Duration::from_millis(1000);
+static PERMISSION_LAST: std::sync::LazyLock<Mutex<Option<tokio::time::Instant>>> = std::sync::LazyLock::new(|| Mutex::new(None));
+
+fn is_permission_task(path: &str, reading: bool) -> bool {
+    // The two Clear tasks work on the same tables, for a whole group at once, and their preview
+    // counts through them: not measured by themselves, so they wait for their turn as well.
+    path.contains("task=ChangeSecurityPermissions") || path.contains("task=ClearDeviceMemberPermissions") || path.contains("task=ClearHierarchyMembersPermissions") || (path.contains("task=ChangeOverallSecurityPermissions") && !reading)
+}
+
+// ---------- what the requests to Milestone add up to, for the server report
+
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// Counted for the whole service since it started.
+#[derive(Default)]
+struct Stats {
+    calls: AtomicU64,
+    failed: AtomicU64,
+    retries: AtomicU64,
+    /// Requests that are at Milestone now, and requests that wait for a free slot.
+    in_flight: AtomicU64,
+    in_flight_most: AtomicU64,
+    queued: AtomicU64,
+    queued_most: AtomicU64,
+    wait_ms: AtomicU64,
+    wait_ms_most: AtomicU64,
+    /// Permission tasks: sent, waiting for their turn now, and how long they waited.
+    paced: AtomicU64,
+    pace_queued: AtomicU64,
+    pace_queued_most: AtomicU64,
+    pace_ms: AtomicU64,
+    pace_ms_most: AtomicU64,
+    /// Requests that were not sent because Milestone was not answering.
+    held_back: AtomicU64,
+}
+
+static STATS: std::sync::LazyLock<Stats> = std::sync::LazyLock::new(Stats::default);
+
+/// One more in a line, with the longest the line ever was; dropped, one less.
+struct InLine<'a>(&'a AtomicU64);
+
+impl<'a> InLine<'a> {
+    fn new(now: &'a AtomicU64, most: &AtomicU64) -> InLine<'a> {
+        most.fetch_max(now.fetch_add(1, Relaxed) + 1, Relaxed);
+        InLine(now)
+    }
+}
+
+impl Drop for InLine<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+/// The last failure of every kind of request ("GET cameras/{id}/streams"), at most a hundred kinds.
+static LAST_ERRORS: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, (u64, String, Option<u16>, String)>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+/// A request without what is particular to it: ids are "{id}", the values of a query are left out
+/// except the name of a task.
+pub(crate) fn endpoint(method: &Method, path: &str) -> String {
+    let (way, query) = path.split_once('?').unwrap_or((path, ""));
+    let id = |part: &str| (part.len() >= 8 && part.bytes().any(|c| c.is_ascii_digit()) && part.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')) || (!part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()));
+    let way: Vec<&str> = way.split('/').map(|part| if id(part) { "{id}" } else { part }).collect();
+    let query: Vec<&str> = query.split('&').filter(|q| !q.is_empty()).map(|q| if q.starts_with("task=") { q } else { q.split('=').next().unwrap_or("") }).collect();
+    format!("{method} {}{}", way.join("/"), if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) })
+}
+
+fn note_failure(method: &Method, path: &str, e: &MsError) {
+    let mut all = LAST_ERRORS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = endpoint(method, path);
+    if all.len() >= 100 && !all.contains_key(&key) {
+        return;
+    }
+    let entry = all.entry(key).or_insert((0, String::new(), None, String::new()));
+    *entry = (entry.0 + 1, chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false), e.status, cut(&e.message));
+}
+
+/// The figures of the requests to Milestone: slots, lines, waits, the pacing of the permission
+/// tasks, whether Milestone is being left alone, and the last failure per kind of request.
+pub fn stats() -> Value {
+    let n = |a: &AtomicU64| a.load(Relaxed);
+    let calls = n(&STATS.calls).max(1);
+    let paced = n(&STATS.paced).max(1);
+    let breakers: Vec<Value> = BREAKERS.lock().unwrap_or_else(|e| e.into_inner()).values().map(|b| b.state()).collect();
+    let errors: Vec<Value> = LAST_ERRORS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, (count, at, status, said))| json!({ "request": k, "count": count, "last": at, "status": status, "said": said })).collect();
+    json!({
+        "slots": { "atMost": MAX_PARALLEL, "inUse": n(&STATS.in_flight), "inUseMost": n(&STATS.in_flight_most), "waiting": n(&STATS.queued), "waitingMost": n(&STATS.queued_most), "waitMsAverage": n(&STATS.wait_ms) / calls, "waitMsMost": n(&STATS.wait_ms_most) },
+        "requests": { "sent": n(&STATS.calls), "failed": n(&STATS.failed), "triedAgain": n(&STATS.retries), "heldBack": n(&STATS.held_back) },
+        "permissionTasks": { "everyMs": PERMISSION_EVERY.as_millis() as u64, "sent": n(&STATS.paced), "waiting": n(&STATS.pace_queued), "waitingMost": n(&STATS.pace_queued_most), "waitMsAverage": n(&STATS.pace_ms) / paced, "waitMsMost": n(&STATS.pace_ms_most) },
+        "breakers": breakers,
+        "lastErrors": errors,
+    })
+}
+
+// ---------- leaving a Milestone alone that does not answer
+
+/// After this many failures in a row (no answer, a fault of the server, no SQL connection) nothing
+/// is sent for a while.
+const TRIP_AFTER: u32 = 5;
+/// How long nothing is sent: longer every time the one request that tries again fails too.
+const HOLD: [u64; 5] = [5, 10, 20, 40, 60];
+/// What everyone is told meanwhile. The page shows it with the seconds counting down.
+pub const NOT_ANSWERING: &str = "Milestone is not answering, trying again in ";
+
+#[derive(Default)]
+struct Trip {
+    fails: u32,
+    step: usize,
+    open_until: Option<Instant>,
+    /// The one request that tries again is under way since then.
+    probing: Option<Instant>,
+    why: String,
+    opened: u64,
+    last_opened: String,
+}
+
+/// The circuit breaker of one management server, shared by the login of the service and the
+/// logins of everyone who is signed in: a server that is out of breath is not asked by all of
+/// them again and again (each request would wait a minute and be tried three more times), but by
+/// one request after 5, 10, 20, 40 and then every 60 seconds, until it answers.
+pub struct Breaker {
+    base: String,
+    trip: std::sync::Mutex<Trip>,
+}
+
+static BREAKERS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, std::sync::Arc<Breaker>>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// The breaker of the server at `base`.
+pub fn breaker(base: &str) -> std::sync::Arc<Breaker> {
+    BREAKERS.lock().unwrap_or_else(|e| e.into_inner()).entry(base.to_lowercase()).or_insert_with(|| std::sync::Arc::new(Breaker { base: base.to_string(), trip: Default::default() })).clone()
+}
+
+impl Breaker {
+    fn held(seconds: u64) -> MsError {
+        MsError { message: format!("{NOT_ANSWERING}{} s.", seconds.max(1)), status: Some(503), bad_login: false }
+    }
+
+    /// The seconds until the next request goes out, while nothing is sent.
+    pub fn wait(&self) -> Option<u64> {
+        let trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
+        let left = trip.open_until?.saturating_duration_since(Instant::now());
+        (!left.is_zero()).then(|| left.as_secs_f64().ceil().max(1.0) as u64)
+    }
+
+    /// Before a request goes out. An error while nothing is sent; once the time is over, one
+    /// request passes and the others wait for how it ends.
+    pub(crate) fn enter(&self) -> Res<()> {
+        let mut trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(until) = trip.open_until else { return Ok(()) };
+        let now = Instant::now();
+        if now < until {
+            STATS.held_back.fetch_add(1, Relaxed);
+            return Err(Breaker::held(until.saturating_duration_since(now).as_secs_f64().ceil() as u64));
+        }
+        // A request that was given up (its tab closed) must not keep the door shut for good.
+        if trip.probing.is_some_and(|since| since.elapsed() < Duration::from_secs(90)) {
+            STATS.held_back.fetch_add(1, Relaxed);
+            return Err(Breaker::held(2));
+        }
+        trip.probing = Some(now);
+        Ok(())
+    }
+
+    /// How a request ended: `failed` is why Milestone could not be said to have answered.
+    pub(crate) fn leave(&self, failed: Option<&str>) {
+        let mut trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
+        match failed {
+            None => {
+                let was_open = trip.open_until.is_some();
+                *trip = Trip { opened: trip.opened, last_opened: std::mem::take(&mut trip.last_opened), ..Trip::default() };
+                drop(trip);
+                if was_open {
+                    crate::log::recovered("milestone", &format!("breaker {}", self.base), &format!("{} answers again: sending requests", self.base));
+                }
+            }
+            Some(why) => {
+                trip.fails += 1;
+                trip.why = cut(why);
+                if trip.probing.take().is_some() || (trip.fails >= TRIP_AFTER && trip.open_until.is_none()) {
+                    let hold = HOLD[trip.step.min(HOLD.len() - 1)];
+                    trip.step += 1;
+                    trip.open_until = Some(Instant::now() + Duration::from_secs(hold));
+                    trip.opened += 1;
+                    trip.last_opened = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+                    let (fails, why) = (trip.fails, trip.why.clone());
+                    drop(trip);
+                    crate::log::trouble("milestone", &format!("breaker {}", self.base), &format!("{} is not answering: nothing is sent for hold_s={hold} failures={fails} {}", self.base, crate::log::kv("said", &why)));
+                }
+            }
+        }
+    }
+
+    pub fn state(&self) -> Value {
+        let trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
+        json!({ "server": self.base, "open": trip.open_until.is_some(), "retryInSeconds": trip.open_until.map(|u| u.saturating_duration_since(Instant::now()).as_secs()), "failuresInARow": trip.fails, "lastReason": trip.why, "timesOpened": trip.opened, "lastOpened": trip.last_opened })
+    }
+}
+
+/// Whether what Milestone said is no answer at all: a fault of the server, or its database gave
+/// it no connection (which it says with any status).
+fn no_answer(status: u16, text: &str) -> bool {
+    status >= 500 || text.contains("connection from the pool") || text.contains("error occurred while establishing a connection to SQL Server")
+}
+
+/// Waits for the turn of one permission request. Whoever gives up while waiting (a closed tab)
+/// just leaves the line: the turn is only taken at the moment the request goes out.
+async fn permission_turn() {
+    // The tests speak to stand-ins, all at once: their line is tested by itself (`turn`).
+    if cfg!(test) {
+        return;
+    }
+    turn(&PERMISSION_LAST, PERMISSION_EVERY).await
+}
+
+/// One turn in a line whose turns are `every` apart; `last` is when the turn before was taken.
+pub(crate) async fn turn(last: &Mutex<Option<tokio::time::Instant>>, every: Duration) {
+    let mut last = last.lock().await;
+    if let Some(at) = *last {
+        tokio::time::sleep_until(at + every).await;
+    }
+    *last = Some(tokio::time::Instant::now());
+}
+
+/// How long the permission requests waiting now will take, for a page that wants to say so.
+pub fn permission_seconds(requests: usize) -> u64 {
+    (requests as u64 * PERMISSION_EVERY.as_millis() as u64).div_ceil(1000)
+}
+
+/// A kind of thing permissions are given on (cameras, outputs, …) as Milestone describes it
+/// under "securitynamespaces": its actions, and the bits of each in a permission mask.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecurityNamespace {
+    pub id: String,
+    /// The REST resource it is about ("cameras"). Empty for the many that have none.
+    pub resource_type: String,
+    pub actions: Vec<(String, u64)>,
+    /// The actions Milestone marks as not shown ("visible": false).
+    pub hidden: Vec<String>,
+}
+
+impl SecurityNamespace {
+    /// A mask in the shape the task read gives: every action by name, and whether it is granted.
+    /// A grant has every bit of the action.
+    #[cfg(test)]
+    pub fn granted(&self, mask: u64) -> BTreeMap<String, bool> {
+        self.actions.iter().map(|(name, bits)| (name.clone(), mask & bits == *bits)).collect()
+    }
+
+    /// The same for the permissions that can be set on a device, which only the task knows
+    /// (`settable`: its keys, as read once for this kind of device). The namespace has actions
+    /// the task does not take (ADMIN_SECURITY, DELETE_RECORDINGS: they would be columns nobody
+    /// can change), and the task spells one of them in other letters ("ptz_CONTROL"): the
+    /// spelling of the task is the one that is written. As long as the task was not read, the
+    /// actions Milestone hides are left out.
+    pub fn granted_of(&self, mask: u64, settable: Option<&[String]>) -> BTreeMap<String, bool> {
+        self.actions.iter().filter_map(|(name, bits)| {
+            let key = match settable {
+                Some(keys) => keys.iter().find(|k| k.eq_ignore_ascii_case(name))?.clone(),
+                None if self.hidden.contains(name) => return None,
+                None => name.clone(),
+            };
+            Some((key, mask & bits == *bits))
+        }).collect()
+    }
+}
+
+/// A view group of XProtect as far as deleting an empty one needs it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ViewGroup {
+    pub id: String,
+    pub name: String,
+    /// At the top level: it is in no other group. Milestone makes one there with every role.
+    /// Measured on 2026 R2: a group at the top has no `relations.parent`, in the list and read
+    /// by its id alike; a group inside another names that one there, in both too.
+    pub top: bool,
+    /// The private group of a user ("[BASIC]\\anna"), which Milestone shows as "Private".
+    pub private: bool,
+    /// The groups directly in it, and the views in it and in those.
+    pub groups: usize,
+    pub views: usize,
+}
+
+impl ViewGroup {
+    pub fn empty(&self) -> bool {
+        self.groups == 0 && self.views == 0
+    }
+}
+
+fn view_group(g: &Value) -> ViewGroup {
+    fn views(g: &Value) -> usize {
+        g["views"].as_array().map_or(0, Vec::len) + g["viewGroups"].as_array().map_or(0, |inner| inner.iter().map(views).sum())
+    }
+    let name = s(g, "name");
+    ViewGroup { id: s(g, "id").to_lowercase(), top: g["relations"]["parent"]["id"].as_str().is_none_or(str::is_empty), private: name.starts_with('[') && name.contains("]\\"), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name }
+}
+
+/// A device group in the list of all groups of its kind.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupNode {
+    pub id: String,
+    pub name: String,
+    /// With the groups above it: "Building A / Floor 1".
+    pub path: String,
+    /// The group it is in; empty at the top.
+    pub parent: String,
+    pub depth: usize,
+    /// The ids of the devices that are in the group itself, in small letters.
+    pub devices: Vec<String>,
+}
+
+/// What a Clear task said: whether it cleared, and how many devices and groups it is about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cleared {
+    pub done: bool,
+    pub devices: u64,
+    pub groups: u64,
+}
+
+/// The groups of the answer to "groups with their groups and devices", flat, parents first.
+fn group_nodes(answer: &Value, group_resource: &str, device_resource: &str) -> Vec<GroupNode> {
+    fn walk(list: &[Value], parent: &GroupNode, kinds: (&str, &str), out: &mut Vec<GroupNode>) {
+        let mut list: Vec<&Value> = list.iter().collect();
+        list.sort_by_key(|g| s(g, "name").to_lowercase());
+        for g in list {
+            let name = s(g, "name");
+            let node = GroupNode {
+                id: s(g, "id").to_lowercase(),
+                path: if parent.path.is_empty() { name.clone() } else { format!("{} / {name}", parent.path) },
+                name,
+                parent: parent.id.clone(),
+                depth: if parent.id.is_empty() { 0 } else { parent.depth + 1 },
+                devices: g[kinds.1].as_array().map(|a| a.iter().map(|d| s(d, "id").to_lowercase()).filter(|id| !id.is_empty()).collect()).unwrap_or_default(),
+            };
+            out.push(node.clone());
+            walk(g[kinds.0].as_array().map(|a| a.as_slice()).unwrap_or(&[]), &node, kinds, out);
+        }
+    }
+    let mut out = vec![];
+    walk(list(answer), &GroupNode::default(), (group_resource, device_resource), &mut out);
+    out
+}
+
+/// A mask as Milestone writes it: a number up to 2^31 (ADMIN_SECURITY of a camera). Should it
+/// ever come as a negative 32-bit number, the same bits are meant.
+fn mask_of(v: &Value) -> u64 {
+    v.as_u64().or_else(|| v.as_i64().map(|n| u64::from(n as u32))).unwrap_or(0)
+}
+
+fn namespaces_of(answer: &Value) -> Vec<SecurityNamespace> {
+    let actions = |n: &Value| n["securityActions"].as_array().map(|a| a.iter().map(|x| (s(x, "name"), mask_of(&x["securityMask"]))).filter(|(name, bits)| !name.is_empty() && *bits != 0).collect()).unwrap_or_default();
+    let hidden = |n: &Value| n["securityActions"].as_array().map(|a| a.iter().filter(|x| x["visible"].as_bool() == Some(false)).map(|x| s(x, "name")).collect()).unwrap_or_default();
+    list(answer).iter().map(|n| SecurityNamespace { id: s(n, "id").to_lowercase(), resource_type: s(n, "resourceType"), actions: actions(n), hidden: hidden(n) }).collect()
+}
+
+/// The answer of "effectivePermissions": id in small letters (Milestone mixes the case) to mask.
+fn masks_of(answer: &Value) -> HashMap<String, u64> {
+    let data = answer.get("data").unwrap_or(answer);
+    data["objectPermissions"].as_array().map(|a| a.iter().map(|o| (s(o, "id").to_lowercase(), mask_of(&o["mask"]))).collect()).unwrap_or_default()
+}
+
+/// The mask of each of `devices`, in their order; 0 for a device the answer does not name. The
+/// answer also lists what is no device (the namespace itself, device groups): that is left out.
+pub fn masks_for<'a>(devices: impl IntoIterator<Item = &'a str>, masks: &HashMap<String, u64>) -> Vec<u64> {
+    devices.into_iter().map(|id| masks.get(&id.to_lowercase()).copied().unwrap_or(0)).collect()
+}
+
+/// A failed call. `message` is a sentence that can be shown; `status` is the HTTP status when there was one.
+#[derive(Debug, Clone)]
+pub struct MsError {
+    pub message: String,
+    pub status: Option<u16>,
+    /// The identity server refused the user name or the password.
+    pub bad_login: bool,
+}
+
+impl MsError {
+    pub(crate) fn new(message: impl Into<String>) -> MsError {
+        MsError { message: message.into(), status: None, bad_login: false }
+    }
+
+    /// The seconds until Milestone is asked again, when this is the word of the breaker
+    /// (`NOT_ANSWERING`) and not an answer of Milestone.
+    pub fn retry_in(&self) -> Option<u64> {
+        if self.status != Some(503) {
+            return None;
+        }
+        self.message.strip_prefix(NOT_ANSWERING)?.split(' ').next()?.parse().ok()
+    }
+}
+
+impl MsError {
+    /// When Milestone understood the request and refused a value (400): what it said about it,
+    /// as it goes on after "Milestone did not accept this: ": without the request line, without
+    /// its word "Property:", without a code or a full stop at its end, and starting with a small
+    /// letter. None for every other failure.
+    pub fn refusal(&self) -> Option<String> {
+        if self.status != Some(400) {
+            return None;
+        }
+        let said = self.message.split_once("failed (400): ").map(|(_, said)| said)?;
+        let said: Vec<String> = said.split("; ").map(reason).filter(|one| !one.is_empty()).collect();
+        (!said.is_empty()).then(|| said.join("; "))
+    }
+
+    /// Whether this is the refusal of something that was to be made or changed (not of a reading).
+    pub fn refused_write(&self) -> bool {
+        self.status == Some(400) && ["POST ", "PATCH ", "PUT ", "DELETE "].iter().any(|method| self.message.starts_with(method))
+    }
+}
+
+/// One reason of Milestone inside a sentence of this service: "Password not complex enough
+/// (VMO61014)." is "password not complex enough". A first word in capitals ("PTZ") stays.
+fn reason(one: &str) -> String {
+    let mut one = one.trim().trim_start_matches("Property:").trim().trim_end_matches('.').trim_end();
+    if let Some((before, last)) = one.rsplit_once(' ') {
+        let code = last.trim_matches(['(', ')', '[', ']']);
+        let letters = code.bytes().take_while(u8::is_ascii_uppercase).count();
+        if (2..=4).contains(&letters) && code.len() >= letters + 3 && code.bytes().skip(letters).all(|c| c.is_ascii_digit()) {
+            one = before.trim_end().trim_end_matches(['.', ':', ',']).trim_end();
+        }
+    }
+    let mut chars = one.chars();
+    match (chars.next(), chars.clone().next()) {
+        (Some(first), Some(second)) if first.is_uppercase() && (second.is_lowercase() || second == ' ') => first.to_lowercase().chain(chars).collect(),
+        _ => one.to_string(),
+    }
+}
+
+/// Whether a name says that its value is a secret: a password, a credential, the key of some
+/// service. Only when the password was last changed is none.
+pub fn secret_name(key: &str) -> bool {
+    let k = key.to_lowercase();
+    k != "passwordlastmodified" && ["password", "credential", "passphrase", "secret", "token", "community", "apikey", "api_key", "accesskey", "privatekey", "private_key"].iter().any(|word| k.contains(word))
+}
+
+/// Takes out everything named like a secret, however deep: nothing about the login of a device
+/// leaves the service.
+pub fn without_secrets(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            o.retain(|k, _| !secret_name(k));
+            o.values_mut().for_each(without_secrets);
+        }
+        Value::Array(a) => a.iter_mut().for_each(without_secrets),
+        _ => {}
+    }
+}
+
+/// Whether `changes` (in the shape of a part) names anything `without_secrets` would take out.
+pub fn names_a_secret(changes: &Value) -> bool {
+    let mut clean = changes.clone();
+    without_secrets(&mut clean);
+    clean != *changes
+}
+
+impl std::fmt::Display for MsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+type Res<T> = Result<T, MsError>;
+
+pub struct Milestone {
+    http: reqwest::Client,
+    base: String,
+    username: String,
+    /// Overwritten when the client goes (the session ended and its last request is through).
+    password: zeroize::Zeroizing<String>,
+    /// What this login has under way, with every other client of the same login.
+    share: std::sync::Arc<Share>,
+    /// The login of a signed-in user, kept in memory for the session: named in the log, and its
+    /// password is tried once more at most (`gave_up`).
+    session: bool,
+    /// Milestone refused the login of this session: it is not sent again, so a password that was
+    /// changed meanwhile cannot lock the account.
+    gave_up: std::sync::atomic::AtomicBool,
+    /// Shared with every other client of the same server.
+    breaker: std::sync::Arc<Breaker>,
+    /// The token, until when it is used, and when it runs out.
+    token: Mutex<Option<(String, Instant, Instant)>>,
+    /// Read once per connection: they change with a new version of Milestone, if at all.
+    namespaces: tokio::sync::OnceCell<Vec<SecurityNamespace>>,
+    /// Per kind of device ("cameras") the permissions the task takes: every one a reading named so far.
+    settable: std::sync::Mutex<HashMap<String, Vec<String>>>,
+}
+
+fn s(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or("").to_string()
+}
+
+fn list(v: &Value) -> &[Value] {
+    v["array"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
+}
+
+fn cut(text: &str) -> String {
+    if text.chars().count() > 300 { format!("{}…", text.chars().take(300).collect::<String>()) } else { text.to_string() }
+}
+
+/// What Milestone said about a failure: its own sentences when it gave some. Otherwise the start
+/// of the answer without the values of the request it may repeat (`params`) and without anything
+/// named like a secret; for a request that may carry a login (`quiet`) only how long it was.
+fn error_text(body: &str, quiet: bool) -> String {
+    let said = serde_json::from_str::<Value>(body).ok();
+    if let Some(details) = said.as_ref().and_then(|v| v["error"]["details"].as_array()) {
+        return details.iter().filter_map(|d| d["errorText"].as_str()).collect::<Vec<_>>().join("; ");
+    }
+    match said {
+        _ if quiet && body.trim().is_empty() => String::new(),
+        _ if quiet => format!("an answer of {} bytes without a reason", body.len()),
+        // A refusal of the web framework of the newer APIs (alarms, measured on 2026 R2):
+        // `{"errors":{"field":["sentence"]}}` or the fields at the top, `{"field":["sentence"]}`.
+        Some(v) if validation(&v).is_some() => validation(&v).unwrap_or_default(),
+        Some(mut v) if v.is_object() || v.is_array() => {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("params");
+            }
+            without_secrets(&mut v);
+            cut(&v.to_string())
+        }
+        // An error page of the web server in front of Milestone (its own timeouts come like this): its title says it.
+        _ if body.trim_start().get(..15).is_some_and(|start| start.to_ascii_lowercase().starts_with("<!doctype html") || start.to_ascii_lowercase().starts_with("<html")) => {
+            let low = body.to_ascii_lowercase();
+            let title = low.find("<title>").and_then(|from| low[from..].find("</title>").map(|to| body[from + 7..from + to].trim().trim_end_matches('.').to_string())).filter(|t| !t.is_empty());
+            title.map_or_else(|| "the server answered with an error page".to_string(), |t| format!("the server answered with an error page: {}", cut(&t)))
+        }
+        _ => cut(body),
+    }
+}
+
+/// The sentences of a refusal by field, "field: sentence; …", when the answer is nothing but that.
+fn validation(v: &Value) -> Option<String> {
+    let fields = v.get("errors").filter(|e| e.is_object()).unwrap_or(v).as_object()?;
+    // A field named like a secret is not said: its sentence may repeat what was sent.
+    let said: Vec<String> = fields.iter().filter(|(field, _)| !secret_name(field)).map(|(field, list)| {
+        let sentences: Vec<&str> = list.as_array()?.iter().map(|s| s.as_str()).collect::<Option<_>>()?;
+        (!sentences.is_empty()).then(|| format!("{}: {}", field.trim_start_matches("$."), sentences.join(" ")))
+    }).collect::<Option<_>>()?;
+    (!said.is_empty()).then(|| cut(&said.join("; ")))
+}
+
+/// The values of everything in a request that is named like a secret, the longest first.
+pub(crate) fn secret_values(body: &Value) -> Vec<String> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => o.iter().for_each(|(k, v)| match v.as_str() {
+                Some(text) if secret_name(k) && !text.is_empty() => out.push(text.to_string()),
+                _ => walk(v, out),
+            }),
+            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    walk(body, &mut out);
+    out.sort_by_key(|text| std::cmp::Reverse(text.len()));
+    out
+}
+
+/// A path as this service builds them: nothing that climbs out of its place, cuts the address
+/// short or starts a second query. The last check before a request goes out.
+fn path_ok(path: &str) -> bool {
+    !path.contains("..") && path.matches('?').count() <= 1 && !path.chars().any(|c| c == '#' || c == '\\' || c.is_control() || c.is_whitespace())
+}
+
+/// Whether a request may go out again after Milestone answered with a fault (5xx, no SQL
+/// connection): reading and changing values may, and the tasks that set values or tidy up.
+/// Creating, deleting and every other task may not: done twice they make two things, or the
+/// second try fails on what the first one did.
+fn may_repeat(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::GET | Method::PATCH => true,
+        Method::POST => ["task=ChangeSecurityPermissions", "task=ChangeOverallSecurityPermissions", "task=TaskCleanup"].iter().any(|task| path.ends_with(task)),
+        _ => false,
+    }
+}
+
+/// How a request goes out. `params`: a 400 with values is the answer (a task read). `again`: a
+/// fault of Milestone is tried again. `quiet`: it may carry a login. `silent`: polled, detail in the log.
+#[derive(Clone, Copy)]
+struct How {
+    params: bool,
+    again: bool,
+    quiet: bool,
+    silent: bool,
+    /// A 400 that carries `params` is the answer: the template of a rule or of an alarm definition.
+    draft: bool,
+    /// A 404 is an answer the caller expects ("not known"): detail in the log, not a warning.
+    missing_ok: bool,
+}
+
+fn ensure_success(result: &Value, what: &str) -> Res<()> {
+    match result["result"]["state"].as_str() {
+        Some(state) if !state.eq_ignore_ascii_case("Success") => Err(MsError::new(format!("{what}: state {state} {}", result["result"]["errorText"].as_str().unwrap_or("")))),
+        _ => Ok(()),
+    }
+}
+
+/// The token goes as the password does (`Zeroizing`): overwritten, not just given back.
+impl Drop for Milestone {
+    fn drop(&mut self) {
+        if let Some((token, ..)) = self.token.get_mut() {
+            zeroize::Zeroize::zeroize(token);
+        }
+    }
+}
+
+impl Milestone {
+    /// A client with the login of a signed-in user. It has its own token, never that of the service.
+    pub fn for_user(settings: &ConnectionSettings) -> Res<Milestone> {
+        let mut client = Milestone::new(settings)?;
+        client.session = true;
+        client.share = share_of(&format!("user {}", settings.username.trim()));
+        Ok(client)
+    }
+
+    /// Whether Milestone refused the login of this session: the session is over.
+    pub fn gave_up(&self) -> bool {
+        self.gave_up.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whose login a request goes out with, for the log: "as=service" or "as=<user name>".
+    pub(crate) fn tag(&self) -> String {
+        if self.session { crate::log::kv("as", &self.username) } else { "as=service".to_string() }
+    }
+
+    /// The breaker of this client's server.
+    pub fn breaker(&self) -> &Breaker {
+        &self.breaker
+    }
+
+    pub fn new(settings: &ConnectionSettings) -> Res<Milestone> {
+        let base = settings.server_url.trim().trim_end_matches('/').to_string();
+        if !base.starts_with("https://") && !base.starts_with("http://") {
+            return Err(MsError::new("The server address must start with https:// or http://"));
+        }
+        let http = http_client(settings.accept_invalid_certificates)?;
+        Ok(Milestone {
+            http,
+            base,
+            username: settings.username.clone(),
+            password: zeroize::Zeroizing::new(settings.password.clone().unwrap_or_default()),
+            share: share_of("service"),
+            session: false,
+            gave_up: std::sync::atomic::AtomicBool::new(false),
+            breaker: breaker(settings.server_url.trim().trim_end_matches('/')),
+            token: Mutex::new(None),
+            namespaces: tokio::sync::OnceCell::new(),
+            settable: std::sync::Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// What this client holds that must never be written anywhere: the password of its login and
+    /// its token, for the last look over a server report before it leaves the service.
+    pub(crate) fn secrets(&self) -> Vec<String> {
+        let token = self.token.try_lock().ok().and_then(|kept| kept.as_ref().map(|t| t.0.clone()));
+        [Some(self.password.to_string()), token].into_iter().flatten().filter(|s| s.len() >= 4).collect()
+    }
+
+    /// What the reading of Milestone's own logs (mslogs.rs) works with: the address and the HTTP client.
+    pub(crate) fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// Why a request did not reach the server, as a sentence.
+    pub(crate) fn unreachable(&self, e: &reqwest::Error) -> MsError {
+        let mut why = vec![];
+        let mut source = e.source();
+        while let Some(inner) = source {
+            why.push(inner.to_string());
+            source = inner.source();
+        }
+        let cause = cause_of(e.is_timeout(), &why.join(" | "));
+        let why = why.last().cloned().unwrap_or_else(|| e.to_string());
+        let hint = if cause == Some(UNTRUSTED) { " Its certificate is not trusted by this computer: accept untrusted certificates to connect anyway." } else { "" };
+        MsError::new(format!("{} did not answer{}: {}.{hint}", self.base, cause.map(|c| format!(" ({c})")).unwrap_or_default(), why.trim_end_matches('.')))
+    }
+
+    // ---------- login
+
+    pub(crate) async fn token(&self, force: bool) -> Res<String> {
+        Ok(self.token_expiring(force).await?.0)
+    }
+
+    /// The token with the moment it runs out, for what has to be renewed along with it
+    /// (the token for the recording servers, recorders.rs).
+    pub(crate) async fn token_expiring(&self, force: bool) -> Res<(String, Instant)> {
+        self.token_for(force, false).await
+    }
+
+    /// `entered`: the request this is for has passed the breaker already.
+    async fn token_for(&self, force: bool, entered: bool) -> Res<(String, Instant)> {
+        let mut kept = self.token.lock().await;
+        if self.gave_up() {
+            return Err(MsError { message: LOGIN_OVER.into(), status: Some(401), bad_login: true });
+        }
+        if !force {
+            if let Some((token, until, expires)) = kept.as_ref() {
+                if Instant::now() < *until {
+                    return Ok((token.clone(), *expires));
+                }
+            }
+        }
+        if !entered {
+            self.breaker.enter()?;
+        }
+        let started = Instant::now();
+        let form = [("grant_type", "password"), ("client_id", CLIENT_ID), ("username", self.username.as_str()), ("password", self.password.as_str())];
+        let resp = match self.http.post(format!("{}/API/IDP/connect/token", self.base)).form(&form).send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                let e = self.unreachable(&e);
+                if !entered {
+                    self.breaker.leave(Some(&e.message));
+                }
+                crate::warn!("token not renewed {} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", &e.message));
+                return Err(e);
+            }
+        };
+        let status = resp.status().as_u16();
+        // http://… that answers "go to https://…": said as that, to whoever sets the address.
+        let elsewhere = resp.status().is_redirection().then(|| resp.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).and_then(|l| sends_on(resp.url(), l, "/API/IDP/connect/token"))).flatten();
+        let body = resp.text().await.unwrap_or_default();
+        if !entered {
+            self.breaker.leave(no_answer(status, &body).then_some("the identity server answered with a fault"));
+        }
+        if !(200..300).contains(&status) {
+            let said: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let bad_login = said["error"] == "invalid_grant";
+            if bad_login && self.session {
+                *kept = None;
+                self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            // The answer of the identity server names no password; an error page is told by its title.
+            let message = if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, false))) };
+            crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
+            return Err(MsError { message, status: Some(status), bad_login });
+        }
+        let json: Value = serde_json::from_str(&body).map_err(|_| MsError::new("The identity server gave an answer that is not JSON. Is this a Milestone management server?"))?;
+        let token = json["access_token"].as_str().ok_or_else(|| MsError::new("The identity server gave no token"))?.to_string();
+        let expires = json["expires_in"].as_u64().unwrap_or(3600);
+        let now = Instant::now();
+        *kept = Some((token.clone(), now + Duration::from_secs(expires.saturating_sub(120).max(30)), now + Duration::from_secs(expires)));
+        crate::debug!("token renewed {} ms={} expires_in_s={expires}", self.tag(), started.elapsed().as_millis());
+        Ok((token, now + Duration::from_secs(expires)))
+    }
+
+    /// Logs in and says who this is: (name, SID). The SID is the `sub` of the token.
+    pub async fn who_am_i(&self) -> Res<(String, String)> {
+        let token = self.token(true).await?;
+        let claims = token
+            .split('.')
+            .nth(1)
+            .and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or(Value::Null);
+        let name = claims["name"].as_str().unwrap_or(&self.username).to_string();
+        Ok((name, s(&claims, "sub").to_uppercase()))
+    }
+
+    /// Whether the user of this client is a built-in administrator, asked with that user's own
+    /// token. Milestone says so itself with the user's own effective permissions (measured on
+    /// 2026 R2: "isAdministrator", also for someone who is in the role through a Windows group);
+    /// where it does not, the members of the built-in administrative roles are looked through.
+    /// A user who may not even read the roles is not one.
+    pub async fn is_administrator(&self, sid: &str) -> Res<bool> {
+        if let Ok(own) = self.get(&format!("effectivePermissions/{}", crate::catalog::MANAGEMENT_SERVER)).await {
+            if own.get("data").unwrap_or(&own)["isAdministrator"] == true {
+                return Ok(true);
+            }
+        }
+        if sid.trim().is_empty() {
+            return Ok(false);
+        }
+        let roles = match self.roles().await {
+            Ok(r) => r,
+            Err(e) if matches!(e.status, Some(401 | 403)) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        // A role whose members Milestone does not let this login read is not one it is in charge
+        // of; a reading that got no answer is not "no": it is the error, unless another role says yes.
+        let mut unread = None;
+        for role in roles.iter().filter(|r| r.role_type != "UserDefined") {
+            match self.role_members(&role.id).await {
+                Ok(members) if members.iter().any(|m| m.sid.eq_ignore_ascii_case(sid)) => return Ok(true),
+                Err(e) if !matches!(e.status, Some(400..=499)) => unread = Some(e),
+                _ => {}
+            }
+        }
+        unread.map_or(Ok(false), Err)
+    }
+
+    /// Whether this login is a built-in administrator now, for a session that asks again: what
+    /// Milestone says itself. A refusal (401, 403) is "no": who may not even ask is none. No
+    /// answer at all (nothing, a 5xx) is an error, never "no": a moment without an answer must
+    /// not take an administrator's rights away. A Milestone that does not say (no such field,
+    /// no such address) is asked the long way.
+    pub async fn administrator_now(&self, sid: &str) -> Res<bool> {
+        match self.get(&format!("effectivePermissions/{}", crate::catalog::MANAGEMENT_SERVER)).await {
+            Ok(own) => match own.get("data").unwrap_or(&own)["isAdministrator"].as_bool() {
+                Some(said) => Ok(said),
+                None => self.is_administrator(sid).await,
+            },
+            Err(e) if matches!(e.status, Some(401 | 403)) => Ok(false),
+            Err(e) if matches!(e.status, Some(400..=499)) && !no_answer(e.status.unwrap_or(0), &e.message) => self.is_administrator(sid).await,
+            Err(e) => Err(e),
+        }
+    }
+
+    // ---------- transport
+
+    /// Every call is one line in the log: what was asked, with whose login, how it ended, how long
+    /// it waited (for its turn as a permission task, for a free slot), how long Milestone took and
+    /// how often it was tried again, under the id of the request of the page that caused it.
+    async fn send(&self, method: Method, path: &str, body: Option<Value>, accept_params: bool) -> Res<Value> {
+        let again = may_repeat(&method, path);
+        self.go(method, path, body, How { params: accept_params, again, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+    }
+
+    async fn go(&self, method: Method, path: &str, body: Option<Value>, how: How, note: &str) -> Res<Value> {
+        // A Milestone that does not answer is not asked by everyone at once: said before any waiting.
+        if let Some(seconds) = self.breaker.wait() {
+            STATS.held_back.fetch_add(1, Relaxed);
+            crate::debug!("{method} {path} not sent: Milestone is not answering retry_in_s={seconds} {}", self.tag());
+            return Err(Breaker::held(seconds));
+        }
+        // Waited for before a slot is taken, so that a line of these does not hold up everything else.
+        let asked = Instant::now();
+        let paced = is_permission_task(path, how.params);
+        if paced {
+            if self.share.paced_waiting.load(Relaxed) >= PACED_WAITING_AT_MOST {
+                return Err(MsError { message: TOO_MANY_PACED.into(), status: Some(429), bad_login: false });
+            }
+            self.share.paced_waiting.fetch_add(1, Relaxed);
+            let (_mine, _line) = (InLine(&self.share.paced_waiting), InLine::new(&STATS.pace_queued, &STATS.pace_queued_most));
+            permission_turn().await;
+        }
+        let pace_ms = asked.elapsed().as_millis() as u64;
+        if paced {
+            STATS.paced.fetch_add(1, Relaxed);
+            STATS.pace_ms.fetch_add(pace_ms, Relaxed);
+            STATS.pace_ms_most.fetch_max(pace_ms, Relaxed);
+        }
+        let lined_up = Instant::now();
+        // The login's own share first: its fifth request waits there, not in a slot of all.
+        let (mut own, mut slot) = {
+            let _line = InLine::new(&STATS.queued, &STATS.queued_most);
+            let own = self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?;
+            (Some(own), Some(SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?))
+        };
+        let waited = lined_up.elapsed().as_millis() as u64;
+        STATS.calls.fetch_add(1, Relaxed);
+        STATS.wait_ms.fetch_add(waited, Relaxed);
+        STATS.wait_ms_most.fetch_max(waited, Relaxed);
+        // What a request with a login may bring back in an error: taken out before anything is said.
+        let secrets = if how.quiet { body.as_ref().map(secret_values).unwrap_or_default() } else { vec![] };
+        let started = Instant::now();
+        let (mut tries, mut status) = (0u32, None);
+        let result = {
+            let _flying = InLine::new(&STATS.in_flight, &STATS.in_flight_most);
+            match self.breaker.enter() {
+                Ok(()) => self.send_now(method.clone(), path, body, how, &mut tries, &mut status, (&mut own, &mut slot)).await,
+                Err(e) => Err(e),
+            }
+        }
+        .map_err(|mut e| {
+            secrets.iter().for_each(|secret| e.message = e.message.replace(secret.as_str(), "***"));
+            e
+        });
+        drop((own, slot));
+        let ms = started.elapsed().as_millis();
+        if tries > 0 {
+            STATS.retries.fetch_add(u64::from(tries), Relaxed);
+        }
+        let line = format!("{method} {path} status={} ms={ms} wait_ms={waited}{} retries={tries} {}{note}", status.or(result.as_ref().err().and_then(|e| e.status)).map_or("-".to_string(), |s| s.to_string()), if paced { format!(" turn_ms={pace_ms}") } else { String::new() }, self.tag());
+        // What the service asks by itself again and again: its first failure and when it works again, not every repeat.
+        let background = crate::log::rid().is_empty();
+        let again = endpoint(&method, path);
+        if result.is_ok() {
+            crate::log::recovered("milestone", &again, &again);
+        }
+        match &result {
+            Ok(_) if ms >= 3000 => crate::warn!("{line} slow=true"),
+            // What is polled, and what the service reads by itself in the background, is detail.
+            Ok(_) if how.silent || (method == Method::GET && crate::log::rid().is_empty()) => crate::debug!("{line}"),
+            Ok(_) => crate::info!("{line}"),
+            Err(e) => {
+                STATS.failed.fetch_add(1, Relaxed);
+                note_failure(&method, path, e);
+                // Its own sentence without the request line, which the line has already.
+                let said = crate::log::kv("said", e.message.split_once("): ").map_or(e.message.as_str(), |(_, said)| said));
+                match e.status {
+                    _ if e.retry_in().is_some() => crate::debug!("{line} {said}"),
+                    Some(404) if how.missing_ok => crate::debug!("{line} {said}"),
+                    // What Milestone does not have (any more), does not allow or does not take is an answer, not a fault.
+                    Some(400..=499) if !no_answer(400, &e.message) => crate::warn!("{line} {said}"),
+                    _ if background => crate::log::trouble("milestone", &again, &format!("{line} {said}")),
+                    _ => crate::error!("{line} {said}"),
+                }
+            }
+        }
+        result
+    }
+
+    /// `how.again`: whether a fault of Milestone is tried again (a token that ran out always is).
+    /// `how.quiet`: the request may carry a login, so nothing of a raw answer gets into the error.
+    /// Counts in `tries` how often it was sent again and leaves the last status in `last`. Every
+    /// answer and every lack of one is told to the breaker; the caller has entered it.
+    /// `slots`: the login's own share and the slot of the request, both given back while it waits
+    /// to be tried again: four requests of one login that wait would hold up all its others.
+    async fn send_now<'a>(&'a self, method: Method, path: &str, body: Option<Value>, how: How, tries: &mut u32, last: &mut Option<u16>, slots: (&mut Option<tokio::sync::SemaphorePermit<'a>>, &mut Option<tokio::sync::SemaphorePermit<'static>>)) -> Res<Value> {
+        let (own, slot) = slots;
+        if !path_ok(path) {
+            self.breaker.leave(None);
+            return Err(MsError::new("The address of this request is not one OpenXClient sends, so it was not sent."));
+        }
+        let url = format!("{}/api/rest/v1/{}", self.base, path.trim_start_matches('/'));
+        let mut fresh_token = false;
+        let mut attempt = 0u32;
+        loop {
+            let token = match self.token_for(fresh_token, true).await {
+                Ok((token, _)) => token,
+                Err(e) => {
+                    // No answer of the identity server, or a fault of it (5xx, no SQL connection), counts like
+                    // no answer of the server; a refused login does not. Else a server that is out of
+                    // breath while the token has run out would close the breaker with every request.
+                    self.breaker.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                    return Err(e);
+                }
+            };
+            let mut request = self.http.request(method.clone(), &url).bearer_auth(token);
+            if let Some(b) = &body {
+                request = request.json(b);
+            }
+            let resp = match request.send().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    let e = self.unreachable(&e);
+                    self.breaker.leave(Some(&e.message));
+                    return Err(e);
+                }
+            };
+            let status = resp.status().as_u16();
+            *last = Some(status);
+            let text = match resp.text().await {
+                Ok(text) => text,
+                // Milestone did it, and what it said about it is lost: not the same as an empty answer.
+                Err(_) if (200..300).contains(&status) => {
+                    self.breaker.leave(None);
+                    return Err(MsError::new(format!("{method} {path}: Milestone answered {status}, but the answer could not be read. Look in Management Client for what came of it.")));
+                }
+                Err(_) => String::new(),
+            };
+            let faulty = no_answer(status, &text);
+            self.breaker.leave(faulty.then(|| format!("{status} {}", error_text(&text, true))).as_deref());
+            if (200..300).contains(&status) {
+                return if text.trim().is_empty() { Ok(json!({})) } else { serde_json::from_str(&text).map_err(|_| MsError::new(format!("{method} {path}: the answer is not JSON"))) };
+            }
+            fresh_token = status == 401;
+            let transient = status == 401 || faulty;
+            if transient && attempt < 3 && (how.again || status == 401) {
+                crate::warn!("{method} {path} status={status} trying again attempt={} of=3 {}", attempt + 1, self.tag());
+                // Waiting is done without a slot: six requests that wait for another try (and, as
+                // permission tasks, for their turn) would hold up every other request meanwhile.
+                slot.take();
+                own.take();
+                tokio::time::sleep(Duration::from_millis(500 * 2u64.pow(attempt))).await;
+                attempt += 1;
+                *tries = attempt;
+                if is_permission_task(path, how.params) {
+                    permission_turn().await;
+                }
+                *own = Some(self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
+                *slot = Some(SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
+                // Not once more when Milestone was given up on meanwhile.
+                self.breaker.enter()?;
+                continue;
+            }
+            if how.draft && status == 400 {
+                if let Ok(answer) = serde_json::from_str::<Value>(&text) {
+                    if answer["params"].is_object() {
+                        return Ok(answer);
+                    }
+                }
+            }
+            if how.params && status == 400 {
+                if let Ok(bad) = serde_json::from_str::<Value>(&text) {
+                    // A Clear task that was sent other numbers than Milestone counts names a property
+                    // and still gives the numbers as they are now.
+                    if bad["params"].is_object() && (bad["error"]["details"][0]["property"].is_null() || bad["params"]["clearedDeviceCount"].is_number() || bad["params"]["clearedDeviceCount"].is_string()) {
+                        return Ok(bad);
+                    }
+                }
+            }
+            return Err(MsError { message: format!("{method} {path} failed ({status}): {}", error_text(&text, how.quiet)), status: Some(status), bad_login: false });
+        }
+    }
+
+    /// Any request of the configuration API, for the parts of the service that speak to further
+    /// resources (device groups, tasks of a recording server).
+    pub(crate) async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
+        self.send(method, path, body, false).await
+    }
+
+    /// As `call`, for a request that does no harm when it goes out twice (a device into a group,
+    /// or out of it): tried again after a fault of Milestone, like reading is.
+    pub(crate) async fn call_again(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
+        self.go(method, path, body, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+    }
+
+    /// A request that must not go out twice (adding a hardware): sent once, and again only when the
+    /// token had run out. It may hold the password of a device, so its body is never logged, what
+    /// Milestone said about it only as far as it is its own sentence, and the error it gives (and
+    /// the line in the log) has every secret of the body taken out, should Milestone have repeated one.
+    pub(crate) async fn call_once(&self, method: Method, path: &str, body: Value) -> Res<Value> {
+        self.go(method, path, Some(body), How { params: false, again: false, quiet: true, silent: false, draft: false, missing_ok: false }, "").await
+    }
+
+    /// A change that must not go out twice (a comment on an alarm would stand twice in its
+    /// history), and that carries no login: sent once, and again only when the token had run out.
+    pub(crate) async fn change_once(&self, method: Method, path: &str, body: Value) -> Res<Value> {
+        self.go(method, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+    }
+
+    /// A request to Milestone's template of a rule or an alarm definition (`POST rules?definitions`):
+    /// its 400 with `params` (what it still asks for, with `definitions` and an `error`) is the
+    /// answer, as is a 201 when the body was complete. Sent once: it may create.
+    pub(crate) async fn template(&self, path: &str, body: Value) -> Res<Value> {
+        self.go(Method::POST, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: true, missing_ok: false }, "").await
+    }
+
+    /// Reads how far a task is while it is followed, several times a second: detail in the log.
+    /// Whoever follows the task says what went wrong.
+    pub(crate) async fn poll(&self, path: &str) -> Res<Value> {
+        self.go(Method::GET, path, None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await
+    }
+
+    /// Reads something that may well not exist (the name of an event type a rule names): a 404
+    /// is detail in the log, as the caller takes it for "not known".
+    pub(crate) async fn look_up(&self, path: &str) -> Res<Value> {
+        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: true }, "").await
+    }
+
+    async fn get(&self, path: &str) -> Res<Value> {
+        self.send(Method::GET, path, None, false).await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Res<Value> {
+        self.send(Method::POST, path, Some(body), false).await
+    }
+
+    /// Permission tasks are read by calling them without values: the server answers 400
+    /// "parameters missing" together with the current values in `params`.
+    async fn task_params(&self, path: &str, body: Value) -> Res<Map<String, Value>> {
+        let node = self.send(Method::POST, path, Some(body), true).await?;
+        node["params"].as_object().cloned().ok_or_else(|| MsError::new(format!("{path}: no values returned")))
+    }
+
+    // ---------- site, roles, users
+
+    pub async fn site(&self) -> Res<(String, String)> {
+        let sites = self.get("sites").await?;
+        let site = list(&sites).first().cloned().unwrap_or(Value::Null);
+        Ok((s(&site, "name"), s(&site, "version")))
+    }
+
+    /// The recording servers as Milestone lists them, one request. What the fields mean is
+    /// read in recorders.rs.
+    pub async fn recording_servers(&self) -> Res<Vec<Value>> {
+        Ok(list(&self.get("recordingServers").await?).to_vec())
+    }
+
+    /// Every camera as Milestone lists it, one request. Read in sysstatus.rs, as are the next two.
+    /// Without "?disabled" Milestone leaves out what is switched off (measured on 2026 R2).
+    pub async fn cameras_all(&self) -> Res<Vec<Value>> {
+        Ok(list(&self.get("cameras?disabled").await?).to_vec())
+    }
+
+    /// Every hardware (the device a camera belongs to), one request.
+    pub async fn hardware_all(&self) -> Res<Vec<Value>> {
+        Ok(list(&self.get("hardware?disabled").await?).to_vec())
+    }
+
+    /// One item ("cameras", "hardware") as Milestone gives it, without anything named like a password.
+    pub async fn item(&self, resource: &str, id: &str) -> Res<Value> {
+        let got = self.get(&format!("{resource}/{id}")).await?;
+        let mut item = got.get("data").cloned().unwrap_or(got);
+        without_secrets(&mut item);
+        Ok(item)
+    }
+
+    /// One part of an item as it is now, for writing down what a value was before it is changed:
+    /// one small request. Nothing when it cannot be read, and never anything named like a secret.
+    pub async fn part(&self, resource: &str, id: &str, part: &str) -> Option<Value> {
+        let off = if matches!(part, "motionDetections" | "privacyProtections") { "?disabled" } else { "" };
+        let read = self.get(&format!("{resource}/{id}/{part}{off}")).await.ok()?;
+        let mut now = list(&read).first().cloned()?;
+        without_secrets(&mut now);
+        Some(now)
+    }
+
+    /// One camera as Milestone configures it, with its hardware, its storage and its parts: thirteen
+    /// small requests. The camera first, then the rest four at a time (170 ms one after the other
+    /// on 2026 R2, about half of that so). The parts that cannot be read are null; only the camera
+    /// itself must be there. Its own definitions (which of its properties can be set) are under
+    /// `definitions.camera`.
+    pub async fn camera_details(&self, id: &str) -> Res<Value> {
+        let one = |v: Value| v.get("data").cloned().unwrap_or(v);
+        let parent = |v: &Value, kind: &str| (v["relations"]["parent"]["type"] == kind).then(|| v["relations"]["parent"]["id"].as_str().unwrap_or("").to_string()).filter(|id| !id.is_empty());
+        let read = self.get(&format!("cameras/{id}?definitions")).await?;
+        let own = read.get("definitions").cloned().unwrap_or(Value::Null);
+        let camera = one(read);
+        // What Management Client shows on the other tabs of a camera. Each is one small request; a
+        // part this Milestone does not have, or does not let the service read, is null.
+        // With "?definitions" Milestone also says of every value whether it can be set, of which kind it
+        // is and which values it may take (measured on 2026 R2): the page builds its fields from that.
+        // Not asked for: "fisheyeLenses" (2026 R2 answers 404, unknown resource) and "ptzPresets" (400
+        // on every camera without PTZ presets). The page shows neither, and both filled the log with errors.
+        const PARTS: [&str; 6] = ["streams", "settings", "motionDetections", "privacyProtections", "clientSettings", "hardwareDeviceEvents"];
+        // The devices a camera can be related to (its Client tab), with their names: three lists.
+        const RELATED: [&str; 3] = ["microphones", "speakers", "metadata"];
+        let mut paths: Vec<(&'static str, String)> = vec![];
+        if let Some(h) = parent(&camera, "hardware") {
+            paths.push(("hardware", format!("hardware/{h}")));
+        }
+        if let Some(s) = camera["recordingStorage"]["id"].as_str().filter(|s| !s.is_empty()) {
+            paths.push(("storage", format!("storages/{s}")));
+        }
+        for part in PARTS {
+            // Motion detection and privacy masking that are switched off are left out of the list
+            // unless "disabled" is asked for too (measured on 2026 R2).
+            let off = if matches!(part, "motionDetections" | "privacyProtections") { "disabled&" } else { "" };
+            paths.push((part, format!("cameras/{id}/{part}?{off}definitions")));
+        }
+        for kind in RELATED {
+            paths.push((kind, format!("{kind}?disabled")));
+        }
+        // The storages of the recording server need the hardware first: its request is the first
+        // in the line, and theirs goes out when it is back, within the same four at a time.
+        let four = Semaphore::new(4);
+        let reads = futures::future::join_all(paths.iter().map(|(what, path)| async {
+            let what = *what;
+            let _turn = four.acquire().await;
+            let read = self.get(path).await;
+            let storages = match (what, &read) {
+                ("hardware", Ok(v)) => match parent(&one(v.clone()), "recordingServers") {
+                    // The ones the camera could record to instead.
+                    Some(r) => self.recorder_storages(&r).await.map(|all| all.iter().map(|x| json!({ "id": x["id"], "name": x["name"], "diskPath": x["diskPath"], "isDefault": x["isDefault"] })).collect::<Value>()).unwrap_or(Value::Null),
+                    None => Value::Null,
+                },
+                _ => Value::Null,
+            };
+            (what, read, storages)
+        }))
+        .await;
+        let mut out = json!({ "camera": camera, "hardware": null, "storage": null, "storages": null });
+        let mut definitions = json!({ "camera": own });
+        let mut related = json!({});
+        for (what, read, storages) in reads {
+            match what {
+                "hardware" => {
+                    out["hardware"] = read.map(one).unwrap_or(Value::Null);
+                    out["storages"] = storages;
+                }
+                "storage" => out["storage"] = read.map(one).unwrap_or(Value::Null),
+                kind if RELATED.contains(&kind) => {
+                    related[kind] = match read {
+                        Ok(v) => list(&v).iter().map(|d| json!({ "id": d["id"], "name": d["name"], "enabled": d["enabled"], "hardware": d["relations"]["parent"]["id"] })).collect(),
+                        Err(_) => Value::Null,
+                    }
+                }
+                part => match read {
+                    Ok(v) => {
+                        out[part] = Value::Array(list(&v).to_vec());
+                        definitions[part] = v.get("definitions").cloned().unwrap_or(Value::Null);
+                    }
+                    Err(_) => out[part] = Value::Null,
+                },
+            }
+        }
+        out["definitions"] = definitions;
+        out["related"] = related;
+        without_secrets(&mut out); // nothing about a login leaves the service, wherever Milestone put it
+        Ok(out)
+    }
+
+    /// The streams of a camera: the ones in use, in their order, and every stream the camera
+    /// offers as (reference, name).
+    pub async fn camera_streams(&self, id: &str) -> Res<(Vec<Value>, Vec<(String, String)>)> {
+        let read = self.get(&format!("cameras/{id}/streams?definitions")).await?;
+        let used = list(&read).first().and_then(|p| p["stream"].as_array()).cloned().unwrap_or_default();
+        let offered = read["definitions"][0]["stream"][0]["streamReferenceId"]["options"].as_array().map(|o| o.iter().map(|x| (s(x, "value"), s(x, "displayName"))).collect()).unwrap_or_default();
+        Ok((used, offered))
+    }
+
+    /// A task on the streams of a camera, sent once. Measured on 2026 R2: "AddStream" takes no
+    /// values (what is sent is ignored), adds the first stream of the camera that is not in use and
+    /// answers with its "streamReferenceId" and the new list; "RemoveStream" wants the reference
+    /// as "itemSelection" and refuses the last stream ("You cannot remove the last stream"). It
+    /// does not refuse the default live stream: it makes another one the default and sets that to
+    /// "Always", so the service asks for another default first.
+    async fn stream_task(&self, id: &str, task: &str, body: Value) -> Res<Value> {
+        let done = self.call_once(Method::POST, &format!("cameras/{id}/streams/{id}?task={task}"), body).await?;
+        ensure_success(&done, task)?;
+        Ok(done["result"].clone())
+    }
+
+    /// Puts the stream `reference` of the camera in use, called `name`. Milestone picks the stream
+    /// itself; when it picked another one, the new entry is pointed at the one that was asked for
+    /// (the reference and the name of an entry can be changed, measured). If that fails the entry
+    /// is taken out again.
+    pub async fn add_stream(&self, id: &str, reference: &str, name: &str) -> Res<()> {
+        let done = self.stream_task(id, "AddStream", json!({})).await?;
+        let picked = s(&done, "streamReferenceId");
+        if picked.eq_ignore_ascii_case(reference) {
+            return Ok(());
+        }
+        let streams = done["stream"].as_array().cloned().unwrap_or_default();
+        let place = streams.iter().position(|x| s(x, "streamReferenceId").eq_ignore_ascii_case(&picked)).ok_or_else(|| MsError::new("Milestone added a stream but did not say which"))?;
+        let mut entries = vec![json!({}); place];
+        entries.push(json!({ "streamReferenceId": reference, "name": name }));
+        if let Err(e) = self.update_part("cameras", id, "streams", json!({ "stream": entries })).await {
+            let _ = self.stream_task(id, "RemoveStream", json!({ "itemSelection": picked })).await;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Starts the task that lets a camera record to another storage of its recording server.
+    /// Measured on 2026 R2: the task is "ChangeDeviceRecordingStorage" (the list of tasks calls it
+    /// "ChangeRecordingStorage", which answers "Task not found"), it wants the storage as the path
+    /// "storages/{id}" in "itemSelection" and "moveData" (whether what was recorded so far is moved),
+    /// and answers with a task to follow. Only a change to the storage in use could be measured:
+    /// the test system has one storage.
+    pub async fn change_recording_storage(&self, id: &str, storage: &str, move_data: bool) -> Res<Value> {
+        self.call_once(Method::POST, &format!("cameras/{id}?task=ChangeDeviceRecordingStorage"), json!({ "itemSelection": format!("storages/{storage}"), "moveData": move_data })).await
+    }
+
+    pub async fn remove_stream(&self, id: &str, reference: &str) -> Res<()> {
+        self.stream_task(id, "RemoveStream", json!({ "itemSelection": reference })).await.map(|_| ())
+    }
+
+    /// One hardware as Milestone configures it, with its recording server, its driver, its parts
+    /// (with "?definitions", as for a camera) and the devices on it: twelve small requests, six at a
+    /// time. What cannot be read is null; only the hardware itself must be there. On 2026 R2 the
+    /// parts are called hardwareDriverSettings (Management Client's "Settings"), hardwarePtzSettings
+    /// and hardwareDeviceEvents; "hardware/{id}/settings" does not exist.
+    pub async fn hardware_details(&self, id: &str) -> Res<Value> {
+        let one = |v: Value| v.get("data").cloned().unwrap_or(v);
+        let read = self.get(&format!("hardware/{id}?definitions")).await?;
+        let own = read.get("definitions").cloned().unwrap_or(Value::Null);
+        let hardware = one(read);
+        let recorder_id = if hardware["relations"]["parent"]["type"] == "recordingServers" { s(&hardware["relations"]["parent"], "id") } else { String::new() };
+        let driver_id = s(&hardware["hardwareDriverPath"], "id");
+        let recorder = async {
+            match recorder_id.is_empty() {
+                true => Value::Null,
+                false => self.get(&format!("recordingServers/{recorder_id}")).await.map(|v| json!({ "id": recorder_id, "name": s(&one(v), "name") })).unwrap_or_else(|_| json!({ "id": recorder_id })),
+            }
+        };
+        let driver = async {
+            match recorder_id.is_empty() || driver_id.is_empty() {
+                true => Value::Null,
+                false => self.get(&format!("recordingServers/{recorder_id}/hardwareDrivers/{driver_id}")).await.map(one).unwrap_or(Value::Null),
+            }
+        };
+        let parts = futures::future::join_all(HARDWARE_PARTS.map(|part| async move { (part, self.get(&format!("hardware/{id}/{part}?definitions")).await) }));
+        let devices = futures::future::join_all(HARDWARE_DEVICES.map(|kind| async move { (kind, self.get(&format!("hardware/{id}/{kind}?disabled")).await) }));
+        let (recorder, driver, parts, devices) = tokio::join!(recorder, driver, parts, devices);
+        let mut out = json!({ "hardware": hardware, "recorder": recorder, "driver": driver });
+        let mut definitions = json!({ "hardware": own });
+        for (part, read) in parts {
+            match read {
+                Ok(v) => {
+                    out[part] = Value::Array(list(&v).to_vec());
+                    definitions[part] = v.get("definitions").cloned().unwrap_or(Value::Null);
+                }
+                Err(_) => out[part] = Value::Null,
+            }
+        }
+        out["definitions"] = definitions;
+        // Of the devices only what a list needs: the page of a camera reads the rest itself.
+        let mut all = json!({});
+        for (kind, read) in devices {
+            all[kind] = match read {
+                Ok(v) => list(&v).iter().map(|d| json!({ "id": d["id"], "name": d["name"], "enabled": d["enabled"], "channel": d["channel"] })).collect(),
+                Err(_) => Value::Null,
+            };
+        }
+        out["devices"] = all;
+        without_secrets(&mut out);
+        Ok(out)
+    }
+
+    /// Changes the given properties of one item ("cameras", "hardware") and nothing else.
+    pub async fn update_item(&self, resource: &str, id: &str, changes: Value) -> Res<()> {
+        self.send(Method::PATCH, &format!("{resource}/{id}"), Some(changes), false).await.map(|_| ())
+    }
+
+    /// Changes values in one part of a camera or a hardware (its settings, streams, …). `changes`
+    /// has the shape of the part itself with only the values to change; in a list the place counts,
+    /// so the third stream is the third entry and the ones before it are empty objects (measured on
+    /// 2026 R2: a stream cannot be named in the request; entries past the end are ignored without a
+    /// word). Milestone checks every value and says which is wrong. The part of an item has the id
+    /// of the item.
+    pub async fn update_part(&self, resource: &str, id: &str, part: &str, changes: Value) -> Res<()> {
+        self.send(Method::PATCH, &format!("{resource}/{id}/{part}/{id}"), Some(changes), false).await.map(|_| ())
+    }
+
+    /// The storages one recording server is configured with, one request.
+    pub async fn recorder_storages(&self, recorder_id: &str) -> Res<Vec<Value>> {
+        Ok(list(&self.get(&format!("recordingServers/{recorder_id}/storages")).await?).to_vec())
+    }
+
+    pub async fn roles(&self) -> Res<Vec<MilestoneRole>> {
+        Ok(list(&self.get("roles").await?).iter().map(|r| MilestoneRole { id: s(r, "id"), name: s(r, "name"), description: s(r, "description"), role_type: s(r, "roleType") }).collect())
+    }
+
+    pub async fn basic_users(&self) -> Res<Vec<UserRef>> {
+        let mut users: Vec<UserRef> = list(&self.get("basicUsers").await?)
+            .iter()
+            .map(|u| UserRef { sid: s(u, "sid").to_uppercase(), display_name: s(u, "displayName"), account: s(u, "name"), kind: MemberKind::Basic })
+            .collect();
+        users.sort_by_key(|u| u.display_name.to_lowercase());
+        Ok(users)
+    }
+
+    pub async fn role_members(&self, role_id: &str) -> Res<Vec<RoleMember>> {
+        Ok(list(&self.get(&format!("roles/{role_id}/users")).await?)
+            .iter()
+            .map(|u| RoleMember {
+                id: u["relations"]["self"]["id"].as_str().unwrap_or("").to_string(),
+                sid: s(u, "sid"),
+                display_name: s(u, "displayName"),
+                account: s(u, "name"),
+                identity_type: s(u, "identityType"),
+            })
+            .collect())
+    }
+
+    /// Every role with its members in one request (measured on 2026 R2: 109 roles with 514
+    /// members in 0.35 s, the same members with the same ids as role by role; a role without
+    /// members comes without the list). What the page read with one request per role before.
+    pub async fn roles_with_members(&self) -> Res<Vec<(MilestoneRole, Vec<RoleMember>)>> {
+        let member = |u: &Value| RoleMember { id: u["relations"]["self"]["id"].as_str().unwrap_or("").to_string(), sid: s(u, "sid"), display_name: s(u, "displayName"), account: s(u, "name"), identity_type: s(u, "identityType") };
+        Ok(list(&self.get("roles?includeChildren=users").await?)
+            .iter()
+            .map(|r| (MilestoneRole { id: s(r, "id"), name: s(r, "name"), description: s(r, "description"), role_type: s(r, "roleType") }, r["users"].as_array().map(|users| users.iter().map(member).collect()).unwrap_or_default()))
+            .collect())
+    }
+
+    pub async fn add_role_member(&self, role_id: &str, sid: &str) -> Res<()> {
+        ensure_success(&self.post(&format!("roles/{role_id}/users?task=AddRoleMember"), json!({ "sid": sid })).await?, "AddRoleMember")
+    }
+
+    pub async fn remove_role_member(&self, role_id: &str, member_id: &str) -> Res<()> {
+        ensure_success(&self.post(&format!("roles/{role_id}/users?task=RemoveRoleMember"), json!({ "itemSelection": format!("users/{member_id}") })).await?, "RemoveRoleMember")
+    }
+
+    // ---------- basic users. The resource id of a basic user is its SID in small letters.
+
+    /// The password goes out as that of a device does: once, never logged, never repeated in an error.
+    pub async fn create_basic_user(&self, name: &str, description: &str, password: &str) -> Res<UserRef> {
+        let r = self.call_once(Method::POST, "basicUsers", json!({ "name": name, "description": description, "password": password })).await?;
+        let r = &r["result"];
+        let shown = s(r, "displayName");
+        Ok(UserRef { sid: s(r, "sid").to_uppercase(), display_name: if shown.is_empty() { name.to_string() } else { shown }, account: s(r, "name"), kind: MemberKind::Basic })
+    }
+
+    /// Every basic user: SID in capitals, with its name and whether it can log in.
+    pub async fn basic_user_states(&self) -> Res<HashMap<String, (String, bool)>> {
+        Ok(list(&self.get("basicUsers").await?).iter().map(|u| (s(u, "sid").to_uppercase(), (s(u, "name"), s(u, "status") == "Enabled"))).collect())
+    }
+
+    /// Lets a basic user log in, or locks it out (the "locked out by administrator" of Milestone).
+    pub async fn set_basic_user_enabled(&self, sid: &str, enabled: bool) -> Res<()> {
+        let status = if enabled { "Enabled" } else { "LockedOutByAdmin" };
+        self.send(Method::PATCH, &format!("basicUsers/{}", sid.to_lowercase()), Some(json!({ "status": status })), false).await.map(|_| ())
+    }
+
+    pub async fn update_basic_user(&self, sid: &str, description: &str) -> Res<()> {
+        self.send(Method::PATCH, &format!("basicUsers/{}", sid.to_lowercase()), Some(json!({ "description": description })), false).await.map(|_| ())
+    }
+
+    pub async fn set_basic_user_password(&self, sid: &str, password: &str) -> Res<()> {
+        let done = self.call_once(Method::POST, &format!("basicUsers/{}?task=ChangePasswordBasicUser", sid.to_lowercase()), json!({ "password": password })).await?;
+        // What the task says about a failure may repeat the password too.
+        ensure_success(&done, "ChangePasswordBasicUser").map_err(|mut e| {
+            e.message = e.message.replace(password, "***");
+            e
+        })
+    }
+
+    /// Gives what Milestone answered: should it name a task, the caller follows it.
+    pub async fn delete_basic_user(&self, sid: &str) -> Res<Value> {
+        self.send(Method::DELETE, &format!("basicUsers/{}", sid.to_lowercase()), None, false).await
+    }
+
+    pub async fn basic_user_description(&self, sid: &str) -> Res<String> {
+        Ok(s(&self.get(&format!("basicUsers/{}", sid.to_lowercase())).await?["data"], "description"))
+    }
+
+    // ---------- roles: create, copy, edit, delete
+
+    /// Copies a role with its device and overall permissions and its client profile (not the login time profile).
+    pub async fn copy_role(&self, source_role_id: &str, name: &str, description: &str) -> Res<String> {
+        let r = self.post("roles?task=CopyRole", json!({ "itemSelection": format!("roles/{source_role_id}"), "name": name, "description": description })).await?;
+        r["result"]["id"].as_str().or(r["result"]["path"]["id"].as_str()).map(String::from).ok_or_else(|| MsError::new("CopyRole returned no id"))
+    }
+
+    pub async fn create_role(&self, name: &str, description: &str) -> Res<String> {
+        let r = self.post("roles", json!({ "name": name, "description": description })).await?;
+        r["result"]["id"].as_str().map(String::from).ok_or_else(|| MsError::new("Create role returned no id"))
+    }
+
+    pub async fn delete_role(&self, role_id: &str) -> Res<()> {
+        self.send(Method::DELETE, &format!("roles/{role_id}"), None, false).await.map(|_| ())
+    }
+
+    pub async fn role(&self, role_id: &str) -> Res<RoleDetails> {
+        let got = self.get(&format!("roles/{role_id}")).await?;
+        let d = &got["data"];
+        let rel = |key: &str| d[key]["id"].as_str().unwrap_or("").to_string();
+        let flag = |key: &str| d[key].as_bool().unwrap_or(false);
+        let role_type = s(d, "roleType");
+        Ok(RoleDetails {
+            id: s(d, "id"),
+            name: s(d, "name"),
+            description: s(d, "description"),
+            is_administrators: role_type != "UserDefined",
+            role_type,
+            allow_smart_client_log_on: flag("allowSmartClientLogOn"),
+            allow_web_client_log_on: flag("allowWebClientLogOn"),
+            allow_mobile_client_log_on: flag("allowMobileClientLogOn"),
+            dual_authorization_required: flag("dualAuthorizationRequired"),
+            make_users_anonymous_during_ptz_session: flag("makeUsersAnonymousDuringPTZSession"),
+            client_profile_id: rel("clientProfile"),
+            log_on_time_profile_id: rel("roleClientLogOnTimeProfile"),
+            default_time_profile_id: rel("roleDefaultTimeProfile"),
+        })
+    }
+
+    /// Writes the properties, then the client profile and the login time profile (those two are tasks).
+    pub async fn update_role(&self, r: &RoleDetails, before: Option<&RoleDetails>) -> Res<()> {
+        let default_profile = if r.default_time_profile_id.is_empty() { ALWAYS_TIME_PROFILE } else { &r.default_time_profile_id };
+        let body = json!({
+            "name": r.name, "description": r.description,
+            "allowSmartClientLogOn": r.allow_smart_client_log_on, "allowWebClientLogOn": r.allow_web_client_log_on,
+            "allowMobileClientLogOn": r.allow_mobile_client_log_on, "dualAuthorizationRequired": r.dual_authorization_required,
+            "makeUsersAnonymousDuringPTZSession": r.make_users_anonymous_during_ptz_session,
+            "roleDefaultTimeProfile": { "type": "timeProfiles", "id": default_profile },
+        });
+        self.send(Method::PATCH, &format!("roles/{}", r.id), Some(body), false).await?;
+        if !r.client_profile_id.is_empty() && Some(&r.client_profile_id) != before.map(|b| &b.client_profile_id) {
+            ensure_success(&self.post(&format!("roles/{}?task=SetClientProfile", r.id), json!({ "itemSelection": format!("clientProfiles/{}", r.client_profile_id) })).await?, "SetClientProfile")?;
+        }
+        // For the login time Milestone keeps "always" as no profile; the task takes the word "Always"
+        // and the plain id of a profile, not "timeProfiles/<id>".
+        let norm = |id: &str| if id.is_empty() || id == ALWAYS_TIME_PROFILE { NO_TIME_PROFILE.to_string() } else { id.to_string() };
+        let wanted = norm(&r.log_on_time_profile_id);
+        if wanted != norm(before.map(|b| b.log_on_time_profile_id.as_str()).unwrap_or("")) {
+            let selection = if wanted == NO_TIME_PROFILE { "Always".to_string() } else { wanted };
+            ensure_success(&self.post(&format!("roles/{}?task=SetClientTimeProfile", r.id), json!({ "itemSelection": selection })).await?, "SetClientTimeProfile")?;
+        }
+        Ok(())
+    }
+
+    pub async fn named(&self, resource: &str) -> Res<Vec<NamedRef>> {
+        let mut items: Vec<NamedRef> = list(&self.get(resource).await?).iter().map(|x| NamedRef { id: s(x, "id"), name: s(x, "name") }).collect();
+        items.sort_by_key(|x| x.name.to_lowercase());
+        Ok(items)
+    }
+
+    // ---------- permissions
+
+    /// None when the role has no overall security (Administrators) or the area does not exist.
+    pub async fn overall(&self, role_id: &str, namespace: &str) -> Option<BTreeMap<String, String>> {
+        let params = self.task_params(&format!("roles/{role_id}?task=ChangeOverallSecurityPermissions"), json!({ "securityNamespace": namespace })).await.ok()?;
+        Some(params.into_iter().filter(|(k, _)| k != "securityNamespace").map(|(k, v)| (k, v.as_str().unwrap_or("None").to_string())).collect())
+    }
+
+    /// The same, read in the background for the Areas of the Roles page (api/overall.rs): its lines
+    /// are detail, and what went wrong comes back whole (a 403 is not the same as no answer).
+    /// None: Milestone answered without values (no overall security for this role or area).
+    pub async fn overall_quietly(&self, role_id: &str, namespace: &str) -> Res<Option<BTreeMap<String, String>>> {
+        let how = How { params: true, again: true, quiet: false, silent: true, draft: false, missing_ok: false };
+        let node = self.go(Method::POST, &format!("roles/{role_id}?task=ChangeOverallSecurityPermissions"), Some(json!({ "securityNamespace": namespace })), how, "").await?;
+        Ok(node["params"].as_object().map(|p| p.iter().filter(|(k, _)| *k != "securityNamespace").map(|(k, v)| (k.clone(), v.as_str().unwrap_or("None").to_string())).collect()))
+    }
+
+    /// Whose login this is at which management server: what one login has read is kept under it.
+    pub(crate) fn login_key(&self) -> String {
+        format!("{}|{}", self.base.to_lowercase(), self.username.to_lowercase())
+    }
+
+    /// The names an overall-security write may carry for one area: what the task itself named
+    /// when it was read, and the actions Milestone lists for the namespace. Nothing when neither
+    /// could be read: then nothing is written.
+    pub async fn overall_keys(&self, role_id: &str, namespace: &str) -> Vec<String> {
+        let mut keys: Vec<String> = self.overall(role_id, namespace).await.map(|now| now.into_keys().collect()).unwrap_or_default();
+        if let Ok(all) = self.security_namespaces().await {
+            keys.extend(all.iter().filter(|n| n.id.eq_ignore_ascii_case(namespace)).flat_map(|n| n.actions.iter().map(|a| a.0.clone())));
+        }
+        keys
+    }
+
+    pub async fn set_overall(&self, role_id: &str, namespace: &str, values: &BTreeMap<String, String>) -> Res<()> {
+        let mut body = Map::new();
+        body.insert("securityNamespace".into(), namespace.into());
+        for (k, v) in values {
+            body.insert(k.clone(), v.clone().into());
+        }
+        self.post(&format!("roles/{role_id}?task=ChangeOverallSecurityPermissions"), Value::Object(body)).await.map(|_| ())
+    }
+
+    /// Every device group of one kind with the ids of its devices, the groups above before the
+    /// groups in them, each level by name: one request, whatever their number (measured on
+    /// 2026 R2; the walk group by group took fifteen). The devices that are switched off are
+    /// members too, so that a group is whole here.
+    pub async fn group_tree(&self, group_resource: &str, device_resource: &str) -> Res<Vec<GroupNode>> {
+        Ok(group_nodes(&self.get(&format!("{group_resource}?includeChildren={group_resource},{device_resource}(id)&disabled")).await?, group_resource, device_resource))
+    }
+
+    /// Device id to the paths of its groups ("Building A / Floor 1"), through nested device groups.
+    pub async fn device_groups(&self, group_resource: &str, device_resource: &str) -> HashMap<String, Vec<String>> {
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
+        for group in self.group_tree(group_resource, device_resource).await.unwrap_or_default() {
+            for device in &group.devices {
+                map.entry(device.clone()).or_default().push(group.path.clone());
+            }
+        }
+        map
+    }
+
+    /// One of the two tasks that take away what a role was given directly on the devices of a
+    /// group: on its own members ("ClearDeviceMemberPermissions") or, with `below`, on every
+    /// device in it and under it and on the groups under it ("ClearHierarchyMembersPermissions").
+    /// Measured on 2026 R2: without numbers Milestone answers 400 with how many devices (and
+    /// groups) it would clear and changes nothing; with these numbers and "confirm" it clears and
+    /// answers 200; with other numbers it refuses and gives the numbers as they are now. It
+    /// answers at once and keeps no task record. Sent once, never again after a fault.
+    pub async fn clear_group_permissions(&self, group_resource: &str, group_id: &str, below: bool, role_id: &str, counts: Option<(u64, u64)>) -> Res<Cleared> {
+        let task = if below { "ClearHierarchyMembersPermissions" } else { "ClearDeviceMemberPermissions" };
+        let mut body = json!({ "userPath": { "type": "roles", "id": role_id } });
+        if let Some((devices, groups)) = counts {
+            body["clearedDeviceCount"] = devices.into();
+            if below {
+                body["clearedGroupCount"] = groups.into();
+            }
+            body["confirm"] = true.into();
+        }
+        let path = format!("{group_resource}/{group_id}?task={task}");
+        let answer = self.go(Method::POST, &path, Some(body), How { params: true, again: false, quiet: false, silent: false, draft: false, missing_ok: false }, if counts.is_some() { " clear=confirmed" } else { " clear=preview" }).await;
+        let answer = answer?;
+        let number = |key: &str| answer["params"][key].as_u64().or_else(|| answer["params"][key].as_str().and_then(|n| n.parse().ok())).unwrap_or(0);
+        Ok(Cleared { done: !answer["params"].is_object(), devices: number("clearedDeviceCount"), groups: number("clearedGroupCount") })
+    }
+
+    // ---------- view groups
+
+    /// The view groups at the top level with what is in them, one request (measured on 2026 R2:
+    /// `viewGroups?includeChildren=viewGroups,views` lists the top level, each group with its
+    /// groups and those with their views; a group without any comes without the lists).
+    pub async fn view_groups(&self) -> Res<Vec<ViewGroup>> {
+        Ok(list(&self.get("viewGroups?includeChildren=viewGroups,views").await?).iter().map(view_group).collect())
+    }
+
+    /// One view group with what is in it, asked now.
+    pub async fn view_group(&self, id: &str) -> Res<ViewGroup> {
+        Ok(view_group(&self.get(&format!("viewGroups/{id}?includeChildren=viewGroups,views")).await?["data"]))
+    }
+
+    /// Deletes one view group. Sent once; what Milestone answers (it may start a task) is given back.
+    pub async fn delete_view_group(&self, id: &str) -> Res<Value> {
+        self.send(Method::DELETE, &format!("viewGroups/{id}"), None, false).await
+    }
+
+    // ---------- the records of tasks
+
+    /// The records of tasks Milestone lists to this login: (id, type, state, cleaned up already).
+    /// Measured on 2026 R2: `GET tasks` answers them all in one list, the id under `relations.self`.
+    pub async fn task_records(&self) -> Res<Vec<(String, String, String, bool)>> {
+        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
+        Ok(list(&all).iter().map(|t| (t["relations"]["self"]["id"].as_str().unwrap_or("").to_string(), s(t, "taskType"), s(t, "state"), t["alreadyCleaned"].as_bool().unwrap_or(false))).filter(|t| !t.0.is_empty()).collect())
+    }
+
+    /// Whether this login may edit anything of each kind: cameras, hardware, recording servers
+    /// and the management server. Asked with its own effective permissions, one request per kind.
+    /// `Some(true)`: at least one object has every bit of the Edit action (`GENERIC_WRITE`, by
+    /// the bits the namespace itself names: they differ from kind to kind). `Some(false)`:
+    /// Milestone listed objects and none has them. `None`: not known (an empty list, a reading
+    /// that failed, a namespace without such an action), and then nothing is taken from the page.
+    /// `addHardware` is what Milestone asks of who adds hardware to a recording server: Read and
+    /// "Manage hardware" (`ADMIN_HARDWARE`, measured on 2026 R2: mask 8 of the namespace of the
+    /// recording servers) of at least one of them. Edit of the recording server is not needed.
+    pub async fn may_edit(&self) -> [(&'static str, Option<bool>); 9] {
+        let all = self.security_namespaces().await.ok();
+        let one = |name: &'static str, resource: &'static str, id: &'static str, actions: &'static [&'static str]| async move {
+            let ns = all?.iter().find(|n| if id.is_empty() { n.resource_type == resource } else { n.id.eq_ignore_ascii_case(id) })?;
+            let bits = actions.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits))?;
+            let masks = masks_of(&self.go(Method::GET, &format!("effectivePermissions/{}", ns.id), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false }, "").await.map_err(|e| crate::debug!("what {} may edit of the {name} is not known: {}", self.username, e.message)).ok()?);
+            (!masks.is_empty()).then(|| masks.values().any(|mask| mask & bits == bits))
+        };
+        const EDIT: &[&str] = &["GENERIC_WRITE"];
+        let (cameras, hardware, recorders, management, add) = tokio::join!(one("cameras", "cameras", "", EDIT), one("hardware", "hardware", "", EDIT), one("recorders", "recordingServers", "", EDIT), one("management", "", crate::catalog::MANAGEMENT_SERVER, EDIT), one("recorders for adding hardware", "recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]));
+        use crate::catalog::{ALARM_DEFINITIONS_NS, RULES_NS, USER_EVENTS_NS};
+        let (rules, alarm_definitions, user_events, trigger) = tokio::join!(one("rules", "", RULES_NS, EDIT), one("alarm definitions", "", ALARM_DEFINITIONS_NS, EDIT), one("user-defined events", "", USER_EVENTS_NS, EDIT), one("user-defined events to trigger", "", USER_EVENTS_NS, &["TRIGGER"]));
+        [("cameras", cameras), ("hardware", hardware), ("recorders", recorders), ("management", management), ("addHardware", add), ("rules", rules), ("alarmDefinitions", alarm_definitions), ("userEvents", user_events), ("trigger", trigger)]
+    }
+
+    /// Removes a rule through the SOAP Configuration API, the one way that worked for a rule that
+    /// Milestone stores but can no longer read (measured on 2026 R2: every REST reading of `rules`
+    /// and a REST `DELETE` of it answered 400 "Value cannot be null. Parameter name: source").
+    /// `GetItem /RuleFolder`, `InvokeMethod RemoveRule` gives a form whose `RemoveRulePath` is set to
+    /// `Rule[<id>]`, and the form sent back with `InvokeMethod RemoveRule` answers `State` `Success`.
+    /// Its requests take the slots and pass the breaker as every other; whoever calls it reads
+    /// `rules?disabled` afterwards to see whether Milestone can read its rules again.
+    pub(crate) async fn remove_rule(&self, id: &str) -> Res<()> {
+        const NS: &str = "http://VideoOS.Net/ConfigurationService";
+        const ITEM: &str = r#"xmlns:a="http://schemas.datacontract.org/2004/07/VideoOS.ConfigurationAPI" xmlns:i="http://www.w3.org/2001/XMLSchema-instance""#;
+        let id = uuid::Uuid::parse_str(id).map_err(|_| MsError::new("This is not the id of a rule"))?.to_string();
+        let url = format!("{}/ManagementServer/ConfigurationApiServiceOAuth.svc", self.base);
+        let inner = |xml: &str, tag: &str| -> Option<String> {
+            let from = xml.find(&format!("<{tag}"))?;
+            let open = from + xml[from..].find('>')? + 1;
+            let close = xml.rfind(&format!("</{tag}>"))?;
+            (close >= open).then(|| xml[open..close].to_string())
+        };
+        // Each SOAP request goes the way every REST request goes: the breaker first, then a slot of
+        // the login's share and one of all, the breaker told how it ended, one log line.
+        let call = |op: &'static str, body: String| {
+            let url = url.clone();
+            async move {
+                if let Some(seconds) = self.breaker.wait() {
+                    STATS.held_back.fetch_add(1, Relaxed);
+                    return Err(Breaker::held(seconds));
+                }
+                let lined_up = Instant::now();
+                let (_own, _slot) = {
+                    let _line = InLine::new(&STATS.queued, &STATS.queued_most);
+                    let own = self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?;
+                    (own, SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?)
+                };
+                let waited = lined_up.elapsed().as_millis() as u64;
+                STATS.calls.fetch_add(1, Relaxed);
+                STATS.wait_ms.fetch_add(waited, Relaxed);
+                STATS.wait_ms_most.fetch_max(waited, Relaxed);
+                let _flying = InLine::new(&STATS.in_flight, &STATS.in_flight_most);
+                self.breaker.enter()?;
+                let started = Instant::now();
+                let result = async {
+                    let token = match self.token_for(false, true).await {
+                        Ok((token, _)) => token,
+                        Err(e) => {
+                            self.breaker.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                            return Err(e);
+                        }
+                    };
+                    let envelope = format!(r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><{op} xmlns="{NS}">{body}</{op}></s:Body></s:Envelope>"#);
+                    let resp = match self.http.post(&url).bearer_auth(token).header("Content-Type", "text/xml; charset=utf-8").header("SOAPAction", format!("{NS}/IConfigurationService/{op}")).body(envelope).send().await {
+                        Ok(resp) => resp,
+                        Err(e) => {
+                            let e = self.unreachable(&e);
+                            self.breaker.leave(Some(&e.message));
+                            return Err(e);
+                        }
+                    };
+                    let status = resp.status().as_u16();
+                    let text = resp.text().await.unwrap_or_default();
+                    self.breaker.leave(no_answer(status, &text).then(|| format!("{status} SOAP ConfigurationApi {op}")).as_deref());
+                    if status != 200 {
+                        // Milestone's sentence only: never markup (a fault may repeat the request) and never a secret.
+                        let fault = inner(&text, "faultstring").map(|f| f.split('<').next().unwrap_or("").split("&lt;").next().unwrap_or("").trim().to_string()).filter(|f| !f.is_empty()).map(|f| cut(&crate::log::scrub(&f))).unwrap_or_else(|| format!("answered {status}"));
+                        return Err(MsError { message: format!("{op} failed ({status}): {fault}"), status: Some(status), bad_login: false });
+                    }
+                    Ok(text)
+                }
+                .await;
+                let line = format!("SOAP ConfigurationApi {op} status={} ms={} wait_ms={waited} {}", match &result { Ok(_) => "200".to_string(), Err(e) => e.status.map_or("-".to_string(), |s| s.to_string()) }, started.elapsed().as_millis(), self.tag());
+                match &result {
+                    Ok(_) => crate::info!("{line}"),
+                    Err(e) => {
+                        STATS.failed.fetch_add(1, Relaxed);
+                        note_failure(&Method::POST, &format!("ConfigurationApi/{op}"), e);
+                        crate::error!("{line} {}", crate::log::kv("said", &e.message));
+                    }
+                }
+                result
+            }
+        };
+        let folder = call("GetItem", "<path>/RuleFolder</path>".into()).await?;
+        let folder = inner(&folder, "GetItemResult").ok_or_else(|| MsError::new("Milestone did not give the folder of the rules"))?;
+        let form = call("InvokeMethod", format!("<item {ITEM}>{folder}</item><method>RemoveRule</method>")).await?;
+        let form = inner(&form, "InvokeMethodResult").ok_or_else(|| MsError::new("Milestone did not give the form to remove a rule"))?;
+        let key = form.find("<a:Key>RemoveRulePath</a:Key>").ok_or_else(|| MsError::new("Milestone's form to remove a rule has no place for the rule"))?;
+        let empty = form[key..].find("<a:Value/>").map(|at| key + at).ok_or_else(|| MsError::new("Milestone's form to remove a rule is not as expected"))?;
+        let filled = format!("{}<a:Value>Rule[{id}]</a:Value>{}", &form[..empty], &form[empty + "<a:Value/>".len()..]);
+        let done = call("InvokeMethod", format!("<item {ITEM}>{filled}</item><method>RemoveRule</method>")).await?;
+        let state = done.find("<a:Key>State</a:Key>").and_then(|at| {
+            let from = at + done[at..].find("<a:Value>")? + "<a:Value>".len();
+            Some(done[from..from + done[from..].find("</a:Value>")?].to_string())
+        });
+        match state.as_deref() {
+            Some(s) if s.starts_with("Success") => Ok(()),
+            other => Err(MsError::new(format!("Milestone did not remove the rule: {}", other.unwrap_or("it said nothing about it")))),
+        }
+    }
+
+    /// Every security namespace of this Milestone, one quick request, kept for the life of the connection.
+    pub async fn security_namespaces(&self) -> Res<&[SecurityNamespace]> {
+        self.namespaces.get_or_try_init(|| async { Ok(namespaces_of(&self.get("securitynamespaces").await?)) }).await.map(|all| all.as_slice())
+    }
+
+    /// What a role can do on everything of one namespace: id in small letters to mask. One request
+    /// (about 10 ms on 2026 R2) and, unlike the task below, harmless in any number. These are the
+    /// effective permissions: what is set on the device itself and what the role's overall
+    /// security grants. A device that is not named has none; the built-in Administrators role
+    /// gets an empty list though it may do everything.
+    pub async fn effective_permissions(&self, namespace_id: &str, role_id: &str) -> Res<HashMap<String, u64>> {
+        Ok(masks_of(&self.get(&format!("effectivePermissions/{namespace_id}?roleId={role_id}")).await?))
+    }
+
+    /// What the user of this client may read of recording servers, hardware and cameras, and which
+    /// cameras it may watch live: its own effective permissions, one quick request each (9 ms
+    /// on 2026 R2). Without "roleId" Milestone answers for whoever asks; with one it answers only
+    /// administrators (measured: 400 "Only administrators can query effective permissions for
+    /// other users or roles"). Not for an administrator: Milestone gives those an empty list.
+    pub async fn visible(&self) -> Res<Visible> {
+        let all = self.security_namespaces().await?;
+        let masks = |resource: &'static str| async move {
+            match all.iter().find(|n| n.resource_type == resource) {
+                Some(ns) => Ok::<_, MsError>((Some(ns), masks_of(&self.get(&format!("effectivePermissions/{}", ns.id)).await?))),
+                None => Ok((None, HashMap::new())),
+            }
+        };
+        let (cameras, hardware, recorders) = tokio::join!(masks("cameras"), masks("hardware"), masks("recordingServers"));
+        // Every id whose mask has all bits of the action; none when Milestone names no such action.
+        let with = |(ns, masks): &(Option<&SecurityNamespace>, HashMap<String, u64>), action: &str| -> std::collections::HashSet<String> {
+            let Some(bits) = ns.and_then(|ns| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action))).map(|a| a.1) else { return Default::default() };
+            masks.iter().filter(|(_, mask)| *mask & bits == bits).map(|(id, _)| id.clone()).collect()
+        };
+        let (cameras, hardware, recorders) = (cameras?, hardware?, recorders?);
+        let read = with(&cameras, "GENERIC_READ");
+        // Watching needs reading too, as everything on a device does.
+        let also = |action: &str| -> std::collections::HashSet<String> { with(&cameras, action).into_iter().filter(|id| read.contains(id)).collect() };
+        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ") })
+    }
+
+    /// The effective permissions of a role on every device of one kind ("cameras"), with the
+    /// namespace that names the bits. A Milestone that cannot say (before 2025 R3) answers 404,
+    /// which is the error here: this service is made for XProtect 2026.
+    pub async fn effective_device_permissions(&self, resource: &str, role_id: &str) -> Res<(SecurityNamespace, HashMap<String, u64>)> {
+        let ns = self.security_namespaces().await?.iter().find(|n| n.resource_type == resource).ok_or_else(|| MsError::new(format!("Milestone names no permissions for {resource}.")))?;
+        Ok((ns.clone(), self.effective_permissions(&ns.id, role_id).await?))
+    }
+
+    /// What is set for a role on one device itself (not what its groups or its overall security
+    /// add), read with the paced task: for the one device that is about to be changed, never for
+    /// a list. A device group is read the same way, with the resource of the groups: what is set
+    /// on a group counts for every device in it and under it (measured on 2026 R2).
+    pub async fn device_permissions(&self, resource: &str, device_id: &str, role_id: &str) -> Res<BTreeMap<String, bool>> {
+        let params = self.task_params(&format!("{resource}/{device_id}?task=ChangeSecurityPermissions"), json!({ "userPath": { "type": "roles", "id": role_id } })).await?;
+        let read: BTreeMap<String, bool> = params.into_iter().filter(|(k, _)| k != "userPath").filter_map(|(k, v)| v.as_bool().map(|b| (k, b))).collect();
+        // Devices of one kind may take different permissions: the columns are all that were seen.
+        let mut all = self.settable.lock().unwrap_or_else(|e| e.into_inner());
+        let known = all.entry(resource.to_string()).or_default();
+        for key in read.keys().filter(|k| !known.iter().any(|x| x.eq_ignore_ascii_case(k))).cloned().collect::<Vec<_>>() {
+            known.push(key);
+        }
+        drop(all);
+        Ok(read)
+    }
+
+    /// The permissions that can be set on a device of this kind, once the task was read for one.
+    pub fn settable(&self, resource: &str) -> Option<Vec<String>> {
+        self.settable.lock().unwrap_or_else(|e| e.into_inner()).get(resource).filter(|keys| !keys.is_empty()).cloned()
+    }
+
+    /// Writes the given permissions of one device or one device group (`resource` is then the
+    /// resource of the groups) and leaves every other one as it is: Milestone merges (measured on
+    /// 2026 R2). So only what was changed is sent, see `permission_changes` in api.rs.
+    pub async fn set_device_permissions(&self, resource: &str, device_id: &str, role_id: &str, values: &BTreeMap<String, bool>) -> Res<()> {
+        let mut body = Map::new();
+        body.insert("userPath".into(), json!({ "type": "roles", "id": role_id }));
+        for (k, v) in values {
+            body.insert(k.clone(), (*v).into());
+        }
+        crate::info!("permissions sent {resource}/{device_id} role={role_id} {} {}", crate::log::kv("values", &values.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(",")), self.tag());
+        self.post(&format!("{resource}/{device_id}?task=ChangeSecurityPermissions"), Value::Object(body)).await.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_value_is_a_sentence_and_secrets_stay_inside() {
+        let refused = |message: &str, status| MsError { message: message.into(), status, bad_login: false };
+        assert_eq!(refused("PATCH cameras/1/settings/1 failed (400): Property: Codec - invalid value", Some(400)).refusal().as_deref(), Some("codec - invalid value"));
+        assert_eq!(refused("PATCH hardware/1 failed (400): The Name property is not set.; Property: FPS - invalid value", Some(400)).refusal().as_deref(), Some("the Name property is not set; FPS - invalid value"));
+        // Its code and its full stop are not part of a sentence of ours; a word in capitals stays as it is.
+        assert_eq!(refused("POST basicUsers failed (400): Password not complex enough (VMO61014).", Some(400)).refusal().as_deref(), Some("password not complex enough"));
+        assert_eq!(refused("POST x failed (400): PTZ is not enabled. VMO60182", Some(400)).refusal().as_deref(), Some("PTZ is not enabled"));
+        assert_eq!(refused("POST x failed (400): A value of H264 or MJPEG", Some(400)).refusal().as_deref(), Some("a value of H264 or MJPEG"));
+        assert!(refused("POST x failed (400): no", Some(400)).refused_write() && !refused("GET x failed (400): no", Some(400)).refused_write() && !refused("POST x failed (500): no", Some(500)).refused_write());
+        assert_eq!(refused("PATCH hardware/1 failed (403): Forbidden", Some(403)).refusal(), None);
+        assert_eq!(refused("PATCH hardware/1 failed (400): ", Some(400)).refusal(), None);
+        assert_eq!(refused("https://x did not answer", None).refusal(), None);
+
+        let mut v = json!({ "hardware": { "name": "Door", "userName": "root", "password": "x", "passwordLastModified": "2026-01-01" },
+            "hardwareDriverSettings": [{ "hardwareDriverSettings": { "serverPort": 8083, "tlsCertificatePassword": "x", "recorderCredentials": "y", "PasswordChangeSupported": "Yes" } }],
+            "definitions": { "hardwareDriverSettings": [{ "hardwareDriverSettings": { "tlsCertificatePassword": { "canSet": true } } }] } });
+        without_secrets(&mut v);
+        assert_eq!(v, json!({ "hardware": { "name": "Door", "userName": "root", "passwordLastModified": "2026-01-01" },
+            "hardwareDriverSettings": [{ "hardwareDriverSettings": { "serverPort": 8083 } }], "definitions": { "hardwareDriverSettings": [{ "hardwareDriverSettings": {} }] } }));
+        assert!(names_a_secret(&json!({ "hardwareDriverSettings": { "tlsCertificatePassword": "new" } })));
+        assert!(names_a_secret(&json!({ "a": [{}, { "Password": "" }] })));
+        assert!(!names_a_secret(&json!({ "hardwareDriverSettings": { "serverPort": 1 }, "list": [{}, { "ptzEnabled": true }] })));
+    }
+
+    #[test]
+    fn what_is_named_like_a_secret_and_what_an_error_may_say() {
+        for name in ["password", "tlsCertificatePassword", "recorderCredentials", "keyPassphrase", "clientSecret", "accessToken", "snmpCommunity", "apiKey", "API_KEY"] {
+            assert!(secret_name(name), "{name}");
+        }
+        for name in ["passwordLastModified", "userName", "serverPort", "streamReferenceId", "keyFrameMode"] {
+            assert!(!secret_name(name), "{name}");
+        }
+        assert!(names_a_secret(&json!({ "settings": [{ "snmpCommunity": "public" }] })));
+        // Milestone's own sentences are taken as they are; anything else never with the values it was sent.
+        assert_eq!(error_text(r#"{"error":{"details":[{"errorText":"A"},{"errorText":"B"}]}}"#, false), "A; B");
+        assert_eq!(error_text(r#"{"error":{"details":[{"errorText":"A"}]}}"#, true), "A");
+        let echo = r#"{"state":"Error","params":{"password":"hunter2","userName":"root"},"devicePassword":"hunter2","why":"no"}"#;
+        assert_eq!(error_text(echo, false), r#"{"state":"Error","why":"no"}"#);
+        assert_eq!(error_text(r#"{"errors":{"$.comment":["The comment field is required."]},"title":"One or more validation errors occurred."}"#, false), "comment: The comment field is required.");
+        assert_eq!(error_text(r#"{"lastUpdatedTime":["The input was not valid."]}"#, false), "lastUpdatedTime: The input was not valid.");
+        // A field named like a secret is never said, nor what Milestone says about it.
+        assert_eq!(error_text(r#"{"errors":{"$.password":["'Val-Pw-5531' is too short."],"$.name":["The name is required."]}}"#, false), "name: The name is required.");
+        let alone = error_text(r#"{"apiKey":["Val-Pw-5532 is not valid."]}"#, false);
+        assert!(!alone.contains("Val-Pw-5532") && !alone.contains("apiKey"), "{alone}");
+        assert_eq!(error_text(echo, true), format!("an answer of {} bytes without a reason", echo.len()));
+        assert_eq!(error_text("<html>password=hunter2</html>", true), "an answer of 29 bytes without a reason");
+        // An error page says what its title says, not its markup.
+        assert_eq!(error_text("<html>Bad Gateway</html>", false), "the server answered with an error page");
+        assert_eq!(error_text("<!DOCTYPE html>\n<html>\n    <head>\n        <title>Timeout expired.  The timeout period elapsed prior to obtaining a connection from the pool.</title>\n<style>body { }</style></head><body><h1>Server Error</h1></body></html>", false), "the server answered with an error page: Timeout expired.  The timeout period elapsed prior to obtaining a connection from the pool");
+        assert_eq!(error_text("plain words", false), "plain words");
+        assert_eq!(error_text(" ", true), "");
+        assert_eq!(secret_values(&json!({ "password": "ab", "userName": "root", "deep": [{ "apiKey": "abcdef", "token": "" }] })), ["abcdef", "ab"]);
+    }
+
+    #[test]
+    fn a_path_is_sent_only_as_this_service_builds_them() {
+        for fine in ["roles", "cameras/c11c11cc-111c-cccc-1111-11c111111111?task=ChangeSecurityPermissions", "cameraGroups?includeChildren=cameraGroups,cameras&disabled", "hardware/1/cameras?disabled"] {
+            assert!(path_ok(fine), "{fine}");
+        }
+        for wrong in ["roles/../basicUsers", "roles/1?task=A?task=B", "basicUsers/1?x#y", "roles/1#", "roles\\1", "roles/1 ", "roles/1\tx", "roles/1\n", "roles/1\u{0}"] {
+            assert!(!path_ok(wrong), "{wrong:?}");
+        }
+        // Reading and setting values may go out again; creating, deleting and the other tasks may not.
+        assert!(may_repeat(&Method::GET, "roles") && may_repeat(&Method::PATCH, "cameras/1"));
+        assert!(may_repeat(&Method::POST, "cameras/1?task=ChangeSecurityPermissions") && may_repeat(&Method::POST, "roles/1?task=ChangeOverallSecurityPermissions") && may_repeat(&Method::POST, "tasks/1?task=TaskCleanup"));
+        for once in [(Method::POST, "cameraGroups"), (Method::POST, "basicUsers"), (Method::POST, "roles?task=CopyRole"), (Method::POST, "roles/1/users?task=AddRoleMember"), (Method::DELETE, "hardware/1"), (Method::DELETE, "roles/1")] {
+            assert!(!may_repeat(&once.0, once.1), "{once:?}");
+        }
+    }
+
+    /// A stand-in for Milestone that gives a token and answers everything else with `answer`
+    /// (which gets the number of the request, from 1). Gives the client and the count of requests.
+    fn stand_in_milestone(answer: impl Fn(usize, &str) -> (u16, String) + Send + 'static) -> (Milestone, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            answer(count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, &line)
+        });
+        (Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap(), asked)
+    }
+
+    #[tokio::test]
+    async fn a_path_that_is_not_one_of_ours_never_goes_out() {
+        let (client, asked) = stand_in_milestone(|_, _| (200, "{}".into()));
+        for wrong in ["roles/../basicUsers", "basicUsers/x#y", "roles/1?task=A?task=B"] {
+            let e = client.call(Method::GET, wrong, None).await.unwrap_err();
+            assert!(e.message.contains("was not sent"), "{}", e.message);
+            assert!(client.call_once(Method::POST, wrong, json!({})).await.is_err() && client.poll(wrong).await.is_err());
+        }
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn what_must_not_go_out_twice_is_sent_once_and_again_only_for_a_new_token() {
+        use std::sync::atomic::Ordering::SeqCst;
+        // A fault of Milestone: once.
+        let (client, asked) = stand_in_milestone(|_, _| (500, "boom".into()));
+        let e = client.call_once(Method::POST, "recordingServers/1?task=AddHardware", json!({ "password": "pw" })).await.unwrap_err();
+        assert_eq!((e.status, asked.load(SeqCst)), (Some(500), 1));
+        // Also through `call`: a creation and a removal are not sent again.
+        assert!(client.call(Method::POST, "cameraGroups", Some(json!({ "name": "A" }))).await.is_err());
+        assert!(client.call(Method::DELETE, "hardware/1", None).await.is_err());
+        assert_eq!(asked.load(SeqCst), 3);
+        // No SQL connection at the management server: once as well.
+        let (client, asked) = stand_in_milestone(|_, _| (400, "Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool.".into()));
+        assert!(client.call_once(Method::POST, "hardware/1?task=UpdateHardware", json!({})).await.is_err());
+        assert_eq!(asked.load(SeqCst), 1);
+        // A token that ran out: asked again with a new one.
+        let (client, asked) = stand_in_milestone(|n, _| if n == 1 { (401, String::new()) } else { (200, "{\"result\":{\"state\":\"Success\"}}".into()) });
+        assert_eq!(client.call_once(Method::POST, "hardware/1?task=UpdateHardware", json!({})).await.unwrap()["result"]["state"], "Success");
+        assert_eq!(asked.load(SeqCst), 2);
+        // Reading is tried again after a fault.
+        let (client, asked) = stand_in_milestone(|n, _| if n == 1 { (500, "boom".into()) } else { (200, "{\"array\":[]}".into()) });
+        assert!(client.call(Method::GET, "roles", None).await.is_ok());
+        assert_eq!(asked.load(SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn the_error_of_a_request_with_a_login_never_repeats_it() {
+        let (client, _) = stand_in_milestone(|n, _| match n {
+            1 => (400, json!({ "error": { "details": [{ "errorText": "The password 'hunter2-secret' was refused for root" }] } }).to_string()),
+            _ => (400, "{\"params\":{\"password\":\"hunter2-secret\"}}".into()),
+        });
+        let body = json!({ "userName": "root", "password": "hunter2-secret" });
+        let said = client.call_once(Method::POST, "hardware/1?task=ChangePasswordHardware", body.clone()).await.unwrap_err();
+        assert_eq!(said.message, "POST hardware/1?task=ChangePasswordHardware failed (400): The password '***' was refused for root");
+        let raw = client.call_once(Method::POST, "hardware/1?task=ChangePasswordHardware", body).await.unwrap_err();
+        assert!(!raw.message.contains("hunter2") && raw.message.contains("without a reason"), "{}", raw.message);
+    }
+
+    fn camera_namespace() -> SecurityNamespace {
+        let answer = json!({ "array": [
+            { "id": "623D03F8-c5d5-46bc-a2f4-4c03562d4f85", "name": "Camera", "resourceType": "cameras", "securityActions": [
+                { "name": "GENERIC_READ", "displayName": "Read", "visible": true, "securityMask": 1 }, { "name": "VIEW_LIVE", "securityMask": 4 },
+                { "name": "PLAYBACK", "securityMask": 16 }, { "name": "ADMIN_SECURITY", "visible": false, "securityMask": 2147483648u64 },
+                { "name": "NOTHING", "securityMask": 0 }, { "securityMask": 8 }] },
+            { "id": "e9914e39-a67a-496c-a3c1-5b4aaab28f15", "name": "Management Server", "securityActions": [{ "name": "CONNECT", "securityMask": 1 }] }] });
+        let all = namespaces_of(&answer);
+        assert_eq!((all.len(), all[1].resource_type.as_str(), all[1].actions.len()), (2, "", 1));
+        all[0].clone()
+    }
+
+    #[test]
+    fn a_mask_says_which_actions_are_granted() {
+        let ns = camera_namespace();
+        // The id in small letters; an action without a name or without bits is none.
+        assert_eq!(ns.id, "623d03f8-c5d5-46bc-a2f4-4c03562d4f85");
+        assert_eq!(ns.actions.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), ["GENERIC_READ", "VIEW_LIVE", "PLAYBACK", "ADMIN_SECURITY"]);
+        let on = |mask: u64| ns.granted(mask).into_iter().filter(|(_, on)| *on).map(|(k, _)| k).collect::<Vec<_>>();
+        assert_eq!(ns.granted(0).len(), 4);
+        assert!(on(0).is_empty());
+        assert_eq!(on(5), ["GENERIC_READ", "VIEW_LIVE"]);
+        assert_eq!(on(2 | 8), Vec::<String>::new()); // bits of actions this namespace does not name
+        // The highest bit of a camera does not fit a signed 32-bit number.
+        assert_eq!(on(2147483648), ["ADMIN_SECURITY"]);
+        assert_eq!(on(2147483648 + 17), ["ADMIN_SECURITY", "GENERIC_READ", "PLAYBACK"]);
+        assert_eq!(on(4294967295), ["ADMIN_SECURITY", "GENERIC_READ", "PLAYBACK", "VIEW_LIVE"]);
+        assert_eq!((mask_of(&json!(2147483648u64)), mask_of(&json!(-2147483648i64)), mask_of(&json!("5")), mask_of(&Value::Null)), (2147483648, 2147483648, 0, 0));
+        // An action of several bits needs all of them.
+        // What can be set per device: hidden actions are no columns, unless the task takes them, in its spelling.
+        let ns = camera_namespace();
+        assert_eq!(ns.hidden, vec!["ADMIN_SECURITY".to_string()]);
+        assert_eq!(ns.granted_of(u64::MAX, None).keys().map(String::as_str).collect::<Vec<_>>(), ["GENERIC_READ", "PLAYBACK", "VIEW_LIVE"]);
+        let task = ["generic_READ".to_string(), "ADMIN_SECURITY".to_string(), "DEVICEPTZPRIORITY".to_string()];
+        assert_eq!(ns.granted_of(1, Some(&task)), BTreeMap::from([("generic_READ".to_string(), true), ("ADMIN_SECURITY".to_string(), false)]));
+        let wide = SecurityNamespace { id: String::new(), resource_type: String::new(), actions: vec![("BOTH".into(), 6)], hidden: vec![] };
+        assert_eq!((wide.granted(2)["BOTH"], wide.granted(4)["BOTH"], wide.granted(7)["BOTH"]), (false, false, true));
+    }
+
+    #[test]
+    fn effective_masks_are_matched_to_devices_whatever_the_case_and_the_rest_is_left_out() {
+        let answer = json!({ "data": { "id": "623D03F8-C5D5-46BC-A2F4-4C03562D4F85", "isAdministrator": false, "objectPermissions": [
+            { "id": "623d03f8-c5d5-46bc-a2f4-4c03562d4f85", "mask": 1 }, // the namespace itself
+            { "id": "00D7A895-b3cb-4da9-b178-A7EAC385C346", "mask": 5 },
+            { "id": "11111111-aaaa-4bbb-8ccc-222222222222", "mask": 2965 }, // a device group
+            { "id": "33f3f3ff-333f-ff33-33f3-33f3f333333f", "mask": 2147483649u64 }] } });
+        let masks = masks_of(&answer);
+        assert_eq!(masks.len(), 4);
+        let devices = ["33F3F3Ff-333f-ff33-33f3-33f3f333333F", "00d7a895-b3cb-4da9-b178-a7eac385c346", "deadbeef-0000-4000-8000-000000000000"];
+        assert_eq!(masks_for(devices, &masks), [2147483649, 5, 0]);
+        // A role without anything, and an answer without the wrapper.
+        assert!(masks_of(&json!({ "data": { "objectPermissions": [] } })).is_empty() && masks_of(&json!({})).is_empty());
+        assert_eq!(masks_of(&json!({ "objectPermissions": [{ "id": "AB", "mask": 4 }] })).get("ab"), Some(&4));
+        assert_eq!(masks_for(["x"], &HashMap::new()), [0]);
+    }
+
+    #[tokio::test]
+    async fn effective_permissions_take_one_request_and_the_namespaces_are_read_once() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (client, asked) = stand_in_milestone(|_, line| match line {
+            l if l.contains("/securitynamespaces ") => (200, json!({ "array": [{ "id": "NS-1", "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "VIEW_LIVE", "securityMask": 4 }] }] }).to_string()),
+            l if l.contains("/effectivePermissions/ns-1?roleId=role-1 ") => (200, json!({ "data": { "objectPermissions": [{ "id": "CAM-1", "mask": 5 }, { "id": "ns-1", "mask": 1 }] } }).to_string()),
+            l if l.contains("/effectivePermissions/ns-1?roleId=role-2 ") => (200, json!({ "data": { "objectPermissions": [] } }).to_string()),
+            _ => (500, "not expected".into()),
+        });
+        let (ns, masks) = client.effective_device_permissions("cameras", "role-1").await.unwrap();
+        assert_eq!(ns.granted(masks_for(["cam-1"], &masks)[0]), BTreeMap::from([("GENERIC_READ".to_string(), true), ("VIEW_LIVE".to_string(), true)]));
+        assert_eq!(asked.load(SeqCst), 2);
+        // The next role costs one request; a kind without a namespace costs none.
+        assert!(client.effective_device_permissions("cameras", "role-2").await.unwrap().1.is_empty());
+        assert_eq!(client.effective_device_permissions("outputs", "role-1").await.unwrap_err().message, "Milestone names no permissions for outputs.");
+        assert_eq!(asked.load(SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn the_columns_of_a_kind_are_every_permission_a_reading_named() {
+        let (client, _) = stand_in_milestone(|_, line| match line {
+            l if l.contains("/cameras/cam-1?task=") => (400, json!({ "params": { "userPath": {}, "GENERIC_READ": true, "ptz_CONTROL": false } }).to_string()),
+            l if l.contains("/cameras/cam-2?task=") => (400, json!({ "params": { "userPath": {}, "generic_read": false, "EDGE_RETRIEVAL": true } }).to_string()),
+            _ => (500, "not expected".into()),
+        });
+        assert_eq!(client.settable("cameras"), None);
+        assert_eq!(client.device_permissions("cameras", "cam-1", "role-1").await.unwrap().len(), 2);
+        assert_eq!(client.settable("cameras").unwrap(), ["GENERIC_READ", "ptz_CONTROL"]);
+        // A second device with another permission adds its column; one spelled in other letters does not.
+        assert_eq!(client.device_permissions("cameras", "cam-2", "role-1").await.unwrap().get("EDGE_RETRIEVAL"), Some(&true));
+        assert_eq!(client.settable("cameras").unwrap(), ["GENERIC_READ", "ptz_CONTROL", "EDGE_RETRIEVAL"]);
+        assert_eq!(client.settable("outputs"), None);
+    }
+
+    #[tokio::test]
+    async fn a_password_of_a_basic_user_goes_out_once_and_is_never_repeated() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (client, asked) = stand_in_milestone(|_, line| match line {
+            l if l.starts_with("POST ") && l.contains("/basicUsers ") => (500, json!({ "error": { "details": [{ "errorText": "Password 'Hunter2-secret!' is not complex enough" }] } }).to_string()),
+            l if l.contains("task=ChangePasswordBasicUser") => (200, json!({ "result": { "state": "Error", "errorText": "Hunter2-secret! was used before" } }).to_string()),
+            _ => (500, "not expected".into()),
+        });
+        let made = client.create_basic_user("guard", "", "Hunter2-secret!").await.unwrap_err();
+        assert_eq!((made.status, asked.load(SeqCst)), (Some(500), 1), "a fault is not tried again");
+        assert!(made.message.ends_with("Password '***' is not complex enough"), "{}", made.message);
+        let changed = client.set_basic_user_password("S-1-5-21-1", "Hunter2-secret!").await.unwrap_err();
+        assert!(changed.message.contains("*** was used before") && !changed.message.contains("Hunter2"), "{}", changed.message);
+    }
+
+    #[tokio::test]
+    async fn what_does_no_harm_twice_is_tried_again_after_a_fault() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let pool = "Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool.";
+        let (client, asked) = stand_in_milestone(move |n, _| if n == 1 { (400, pool.into()) } else { (200, "{}".into()) });
+        assert!(client.call_again(Method::POST, "cameraGroups/g/cameras", Some(json!({ "itemSelection": { "type": "cameras", "id": "c" } }))).await.is_ok());
+        assert_eq!(asked.load(SeqCst), 2);
+        // The same request through `call` is sent once.
+        let (client, asked) = stand_in_milestone(move |_, _| (400, pool.into()));
+        assert!(client.call(Method::POST, "cameraGroups/g/cameras", Some(json!({}))).await.is_err());
+        assert_eq!(asked.load(SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_milestone_without_effective_permissions_is_an_error_and_nothing_is_read_device_by_device() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let namespaces = || json!({ "array": [{ "id": "ns-1", "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] }] }).to_string();
+        // Before 2025 R3: 404, told as it is. Nothing is remembered: the next one asks again.
+        let (client, asked) = stand_in_milestone(move |_, line| if line.contains("/securitynamespaces ") { (200, namespaces()) } else { (404, json!({ "error": { "httpCode": 404, "details": [{ "errorText": "Unknown resource: effectivePermissions" }] } }).to_string()) });
+        assert_eq!(client.effective_device_permissions("cameras", "role-1").await.unwrap_err().status, Some(404));
+        assert_eq!(asked.load(SeqCst), 2);
+        assert_eq!(client.effective_device_permissions("cameras", "role-2").await.unwrap_err().status, Some(404));
+        assert_eq!(asked.load(SeqCst), 3);
+        // Not even the namespaces, and a refusal: errors as well.
+        let (client, _) = stand_in_milestone(|_, _| (404, "{}".into()));
+        assert_eq!(client.effective_device_permissions("cameras", "role-1").await.unwrap_err().status, Some(404));
+        let (client, _) = stand_in_milestone(move |_, line| if line.contains("/securitynamespaces ") { (200, namespaces()) } else { (403, "{}".into()) });
+        assert_eq!(client.effective_device_permissions("cameras", "role-1").await.unwrap_err().status, Some(403));
+    }
+
+    #[test]
+    fn only_permission_tasks_wait_for_a_turn() {
+        assert!(is_permission_task("cameras/1?task=ChangeSecurityPermissions", true));
+        assert!(is_permission_task("cameras/1?task=ChangeSecurityPermissions", false));
+        // Reading the overall security was measured to be harmless; writing it was not measured.
+        assert!(!is_permission_task("roles/1?task=ChangeOverallSecurityPermissions", true));
+        assert!(is_permission_task("roles/1?task=ChangeOverallSecurityPermissions", false));
+        // Taking a role's permissions off a device or a group asks the same of Milestone, preview and all.
+        assert!(is_permission_task("cameras/1?task=ClearDeviceMemberPermissions", false) && is_permission_task("cameraGroups/1?task=ClearHierarchyMembersPermissions", true));
+        assert!(!is_permission_task("roles/1/users?task=AddRoleMember", false));
+        assert!(!is_permission_task("basicUsers", false));
+        assert!(!is_permission_task("effectivePermissions/623d03f8-c5d5-46bc-a2f4-4c03562d4f85?roleId=1", false) && !is_permission_task("securitynamespaces", false));
+        assert_eq!(permission_seconds(66), 66);
+    }
+
+    /// With a line of its own and a clock that only moves when everyone waits (no other test and
+    /// no busy computer can stretch it): three turns are two pauses to the millisecond.
+    #[tokio::test(start_paused = true)]
+    async fn permission_requests_go_out_a_second_apart_and_a_quitter_takes_no_turn() {
+        let line = Mutex::new(None);
+        let started = tokio::time::Instant::now();
+        turn(&line, PERMISSION_EVERY).await;
+        // Someone who gives up while waiting must not cost the others a second.
+        assert!(tokio::time::timeout(Duration::from_millis(100), turn(&line, PERMISSION_EVERY)).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(100), turn(&line, PERMISSION_EVERY)).await.is_err());
+        turn(&line, PERMISSION_EVERY).await;
+        turn(&line, PERMISSION_EVERY).await;
+        let took = started.elapsed();
+        assert!(took >= PERMISSION_EVERY * 2 && took < PERMISSION_EVERY * 2 + Duration::from_millis(10), "three turns took {took:?}");
+    }
+
+    #[test]
+    fn the_groups_of_one_answer_are_listed_with_their_paths_and_members() {
+        let answer = json!({ "array": [
+            { "id": "G-2", "name": "Yard", "cameras": [{ "id": "CAM-3" }] },
+            { "id": "G-1", "name": "building", "cameras": [{ "id": "CAM-1" }, { "id": "" }], "cameraGroups": [
+                { "id": "G-12", "name": "Floor 2", "cameras": [{ "id": "CAM-2" }, { "id": "CAM-1" }], "cameraGroups": [{ "id": "G-121", "name": "Lab" }] },
+                { "id": "G-11", "name": "Floor 1" }] }] });
+        let nodes = group_nodes(&answer, "cameraGroups", "cameras");
+        assert_eq!(nodes.iter().map(|g| (g.path.as_str(), g.parent.as_str(), g.depth, g.devices.len())).collect::<Vec<_>>(), [
+            ("building", "", 0, 1), ("building / Floor 1", "g-1", 1, 0), ("building / Floor 2", "g-1", 1, 2), ("building / Floor 2 / Lab", "g-12", 2, 0), ("Yard", "", 0, 1)]);
+        assert_eq!(nodes[2].devices, ["cam-2", "cam-1"]);
+        assert!(group_nodes(&json!({}), "cameraGroups", "cameras").is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_groups_cost_one_request_and_a_clear_is_a_preview_until_it_has_the_numbers() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (client, asked) = stand_in_milestone(|_, line| match line {
+            l if l.contains("/cameraGroups?includeChildren=cameraGroups,cameras(id)&disabled ") => (200, json!({ "array": [{ "id": "G1", "name": "A", "cameras": [{ "id": "C1" }], "cameraGroups": [{ "id": "G2", "name": "B", "cameras": [{ "id": "C1" }, { "id": "C2" }] }] }] }).to_string()),
+            _ => (500, "not expected".into()),
+        });
+        let map = client.device_groups("cameraGroups", "cameras").await;
+        assert_eq!((map["c1"].clone(), map["c2"].clone(), asked.load(SeqCst)), (vec!["A".to_string(), "A / B".to_string()], vec!["A / B".to_string()], 1));
+
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let seen = bodies.clone();
+        let base = crate::recorders::tests::stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            let said: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            seen.lock().unwrap().push(said.clone());
+            let below = line.contains("task=ClearHierarchyMembersPermissions");
+            assert!(below || line.contains("task=ClearDeviceMemberPermissions"), "{line}");
+            let preview = |why: Value| (400, json!({ "error": { "details": [why] }, "params": { "userPath": said["userPath"], "clearedDeviceCount": 3, "clearedGroupCount": if below { json!(2) } else { Value::Null }, "confirm": false } }).to_string());
+            match (said["confirm"] == true, said["clearedDeviceCount"] == 3) {
+                (false, _) => preview(json!({ "errorText": "Parameters missing" })),
+                (true, true) => (200, json!({ "result": { "clearedDeviceCount": 3 } }).to_string()),
+                (true, false) => preview(json!({ "errorText": "Property cannot be changed", "property": "clearedDeviceCount" })),
+            }
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        assert_eq!(client.clear_group_permissions("cameraGroups", "g1", true, "r1", None).await.unwrap(), Cleared { done: false, devices: 3, groups: 2 });
+        assert_eq!(client.clear_group_permissions("cameraGroups", "g1", false, "r1", None).await.unwrap(), Cleared { done: false, devices: 3, groups: 0 });
+        // Numbers that are no longer right: nothing is cleared, the numbers of now come back.
+        assert_eq!(client.clear_group_permissions("cameraGroups", "g1", true, "r1", Some((1, 2))).await.unwrap(), Cleared { done: false, devices: 3, groups: 2 });
+        assert_eq!(client.clear_group_permissions("cameraGroups", "g1", true, "r1", Some((3, 2))).await.unwrap(), Cleared { done: true, devices: 0, groups: 0 });
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies[0], json!({ "userPath": { "type": "roles", "id": "r1" } }));
+        assert_eq!(bodies[3], json!({ "userPath": { "type": "roles", "id": "r1" }, "clearedDeviceCount": 3, "clearedGroupCount": 2, "confirm": true }));
+        assert_eq!(bodies.len(), 4, "never sent twice");
+    }
+
+    const POOL: &str = "{\"error\":{\"httpCode\":500,\"details\":[{\"errorText\":\"Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool.\"}]}}";
+
+    #[tokio::test]
+    async fn a_milestone_that_does_not_answer_is_left_alone_by_everyone_until_one_request_gets_through() {
+        let (client, asked) = stand_in_milestone(|n, _| if n <= 5 { (500, POOL.into()) } else { (200, "{\"array\":[]}".into()) });
+        let sent = || asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(client.breaker().wait(), None);
+        for _ in 0..5 {
+            let e = client.call_once(Method::POST, "basicUsers", json!({})).await.unwrap_err();
+            assert!(e.status == Some(500) && e.retry_in().is_none(), "{e:?}");
+        }
+        // Five in a row: nothing is sent for five seconds, and who asks is told so at once.
+        assert!(client.breaker().wait().is_some_and(|s| (1..=5).contains(&s)));
+        let started = Instant::now();
+        let held = client.call(Method::GET, "sites", None).await.unwrap_err();
+        assert!(held.status == Some(503) && held.message.starts_with(NOT_ANSWERING) && held.retry_in().is_some_and(|s| (1..=5).contains(&s)), "{held:?}");
+        assert!(started.elapsed() < Duration::from_millis(400), "it did not wait or try again: {:?}", started.elapsed());
+        // The login of someone who is signed in goes to the same server: held back just the same.
+        let other = Milestone::new(&ConnectionSettings { server_url: client.base.clone(), username: "boss".into(), password: Some("y".into()), ..Default::default() }).unwrap();
+        assert_eq!(other.call(Method::GET, "roles", None).await.unwrap_err().status, Some(503));
+        assert_eq!(sent(), 5, "nothing went out meanwhile");
+        let state = client.breaker().state();
+        assert_eq!((&state["open"], &state["failuresInARow"]), (&json!(true), &json!(5)), "{state}");
+        // The time is over: one request goes out, and with its answer everything is as before.
+        client.breaker.trip.lock().unwrap().open_until = Some(Instant::now());
+        assert!(client.call(Method::GET, "sites", None).await.is_ok());
+        assert_eq!((sent(), client.breaker().wait(), other.breaker().state()["open"].clone()), (6, None, json!(false)));
+        assert!(other.call(Method::GET, "roles", None).await.is_ok());
+    }
+
+    #[test]
+    fn the_door_opens_for_one_request_and_stays_shut_longer_each_time_it_fails() {
+        let door = breaker("http://breaker.test.invalid:1");
+        let wait = |d: &Breaker| d.wait().unwrap_or(0);
+        for n in 1..=4 {
+            door.leave(Some("500"));
+            assert_eq!((door.wait(), door.enter().is_ok()), (None, true), "after {n}");
+        }
+        door.leave(Some("500"));
+        assert!((1..=5).contains(&wait(&door)) && door.enter().unwrap_err().status == Some(503));
+        // Its time is over: one may try, the others wait for how that ends.
+        let over = |d: &Breaker| d.trip.lock().unwrap().open_until = Some(Instant::now());
+        over(&door);
+        assert!(door.enter().is_ok());
+        assert!(door.enter().unwrap_err().message.starts_with(NOT_ANSWERING));
+        // It failed: shut again, for twice as long; and again, up to a minute.
+        door.leave(Some("no answer"));
+        assert!((6..=10).contains(&wait(&door)), "{}", wait(&door));
+        for at_most in [20, 40, 60, 60] {
+            over(&door);
+            assert!(door.enter().is_ok());
+            door.leave(Some("no answer"));
+            assert!((at_most / 2 + 1..=at_most).contains(&wait(&door)), "{} of {at_most}", wait(&door));
+        }
+        // An answer: open, and the next trouble starts with five seconds again.
+        over(&door);
+        assert!(door.enter().is_ok());
+        door.leave(None);
+        assert_eq!((door.wait(), door.enter().is_ok(), door.state()["timesOpened"].as_u64().is_some_and(|n| n >= 6)), (None, true, true), "{}", door.state());
+        (0..5).for_each(|_| door.leave(Some("500")));
+        assert!((1..=5).contains(&wait(&door)));
+        // A single answer between failures starts the count again.
+        let calm = breaker("http://breaker-calm.test.invalid:1");
+        for _ in 0..10 {
+            (0..4).for_each(|_| calm.leave(Some("500")));
+            calm.leave(None);
+        }
+        assert_eq!(calm.wait(), None);
+    }
+
+    #[tokio::test]
+    async fn what_milestone_refuses_or_does_not_have_is_an_answer_and_only_no_answer_counts() {
+        let (client, _) = stand_in_milestone(|_, line| if line.contains("basicUsers") { (404, String::new()) } else { (403, "{\"error\":{\"httpCode\":403,\"details\":[{\"errorText\":\"You do not have sufficient permissions\"}]}}".into()) });
+        for _ in 0..8 {
+            assert_eq!(client.call_once(Method::POST, "basicUsers", json!({})).await.unwrap_err().status, Some(404));
+            assert_eq!(client.call_once(Method::POST, "roles", json!({})).await.unwrap_err().status, Some(403));
+        }
+        assert_eq!(client.breaker().wait(), None);
+        // The database of Milestone being away comes as a 400: that is no answer either.
+        assert!(no_answer(400, "A network-related or instance-specific error occurred while establishing a connection to SQL Server") && no_answer(502, "") && !no_answer(400, "The name is taken") && !no_answer(404, ""));
+        let (down, _) = stand_in_milestone(|_, _| (400, "{\"error\":{\"httpCode\":400,\"details\":[{\"errorText\":\"A network-related or instance-specific error occurred while establishing a connection to SQL Server.\"}]}}".into()));
+        for _ in 0..5 {
+            assert_eq!(down.call_once(Method::POST, "basicUsers", json!({})).await.unwrap_err().status, Some(400));
+        }
+        assert!(down.breaker().wait().is_some());
+        assert_eq!(down.call_once(Method::POST, "basicUsers", json!({})).await.unwrap_err().status, Some(503));
+    }
+
+    #[tokio::test]
+    async fn every_role_comes_with_its_members_in_one_request() {
+        let (client, asked) = stand_in_milestone(|_, line| {
+            assert!(line.starts_with("GET /api/rest/v1/roles?includeChildren=users "), "{line}");
+            (200, json!({ "array": [
+                { "id": "r1", "name": "Administrators", "roleType": "Adminstrative", "users": [{ "sid": "S-1", "name": "anna", "displayName": "Anna", "identityType": "BasicUser", "relations": { "self": { "type": "users", "id": "m1" } } }, { "sid": "S-2", "name": "DOMAIN\\ben", "displayName": "Ben", "identityType": "WindowsUser", "relations": { "self": { "id": "m2" } } }] },
+                // A role nobody is in comes without the list.
+                { "id": "r2", "name": "Guards", "description": "night", "roleType": "UserDefined" }] }).to_string())
+        });
+        let roles = client.roles_with_members().await.unwrap();
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(roles.iter().map(|(r, m)| (r.id.as_str(), r.name.as_str(), m.len())).collect::<Vec<_>>(), [("r1", "Administrators", 2), ("r2", "Guards", 0)]);
+        let ben = &roles[0].1[1];
+        assert_eq!((ben.id.as_str(), ben.sid.as_str(), ben.account.as_str(), ben.display_name.as_str(), ben.identity_type.as_str()), ("m2", "S-2", "DOMAIN\\ben", "Ben", "WindowsUser"));
+    }
+
+    #[tokio::test]
+    async fn a_request_is_one_line_with_whose_login_it_went_how_long_it_took_and_never_what_it_carried() {
+        let (client, _) = stand_in_milestone(|_, line| if line.starts_with("POST ") { (400, "{\"error\":{\"httpCode\":400,\"details\":[{\"errorText\":\"Could not create the user with password Line-Secret-4411\"}]}}".into()) } else { (200, "{\"array\":[]}".into()) });
+        let rid = "ms1line00aa11".to_string();
+        crate::log::with(rid.clone(), async {
+            client.call(Method::GET, "cameras?disabled", None).await.unwrap();
+            let e = client.call_once(Method::POST, "basicUsers", json!({ "name": "x", "password": "Line-Secret-4411" })).await.unwrap_err();
+            assert!(!e.message.contains("Line-Secret-4411"), "{}", e.message);
+        })
+        .await;
+        let lines: Vec<String> = crate::log::seen().into_iter().filter(|l| l.contains(&format!("rid={rid} "))).collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let (time, level, part, id, text) = crate::log::fields(&lines[0]).unwrap();
+        assert!(time.len() == 29 && level == "INFO" && part == "milestone" && id == rid, "{}", lines[0]);
+        assert!(text.starts_with("GET cameras?disabled status=200 ms=") && text.contains(" wait_ms=") && text.contains(" retries=0 ") && text.trim_end().ends_with("as=service"), "{text}");
+        let (_, level, _, _, text) = crate::log::fields(&lines[1]).unwrap();
+        assert!(level == "WARN" && text.starts_with("POST basicUsers status=400 ms=") && text.contains("as=service said=\"Could not create the user with password ***\""), "{text}");
+        assert!(!crate::log::seen().iter().any(|l| l.contains("Line-Secret-4411")));
+        // What the service reads by itself in the background is detail: no line at the usual level.
+        client.call(Method::GET, "cameras?marker-of-the-background-read", None).await.unwrap();
+        assert!(!crate::log::seen().iter().any(|l| l.contains("marker-of-the-background-read")));
+        let figures = stats();
+        assert!(figures["requests"]["sent"].as_u64() >= Some(3) && figures["slots"]["atMost"] == json!(6) && figures["lastErrors"].as_array().is_some_and(|all| all.iter().any(|e| e["request"] == json!("POST basicUsers"))), "{figures}");
+    }
+
+    #[tokio::test]
+    async fn an_identity_server_that_answers_with_a_fault_opens_the_breaker_like_a_server_that_does() {
+        // The token has run out and the server is out of breath: every request ends at the token.
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let base = crate::recorders::tests::stand_in(move |_, _| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (500, format!("<html><head><title>{POOL}</title></head></html>"))
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        for _ in 0..5 {
+            let e = client.call(Method::GET, "sites", None).await.unwrap_err();
+            assert!(e.status == Some(500) && e.retry_in().is_none() && !e.bad_login, "{e:?}");
+        }
+        assert!(client.breaker().wait().is_some(), "{}", client.breaker().state());
+        assert_eq!(client.call(Method::GET, "sites", None).await.unwrap_err().status, Some(503));
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 5, "nothing went out once it was open");
+        // A login that is refused is an answer: it never opens the breaker.
+        let refusing = crate::recorders::tests::stand_in(|_, _| (400, "{\"error\":\"invalid_grant\"}".into()));
+        let client = Milestone::new(&ConnectionSettings { server_url: refusing, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        for _ in 0..7 {
+            assert!(client.call(Method::GET, "sites", None).await.unwrap_err().bad_login);
+        }
+        assert_eq!(client.breaker().wait(), None);
+    }
+
+    #[tokio::test]
+    async fn no_login_holds_every_slot_or_fills_the_line_of_the_permission_tasks() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        // How many requests of each login are at Milestone at the same moment, at the most.
+        let now: std::sync::Arc<std::sync::Mutex<HashMap<String, (usize, usize)>>> = Default::default();
+        let (seen, sent) = (now.clone(), std::sync::Arc::new(AtomicUsize::new(0)));
+        let count = sent.clone();
+        let base = crate::recorders::tests::stand_in(move |head, body| {
+            if head.contains("/API/IDP/connect/token") {
+                let user = body.split('&').find_map(|pair| pair.strip_prefix("username=")).unwrap_or("").to_string();
+                return (200, json!({ "access_token": user, "expires_in": 3600 }).to_string());
+            }
+            count.fetch_add(1, SeqCst);
+            let user = head.lines().find_map(|l| l.to_lowercase().strip_prefix("authorization: bearer ").map(|t| t.trim().to_string())).unwrap_or_default();
+            {
+                let mut all = seen.lock().unwrap();
+                let entry = all.entry(user.clone()).or_insert((0, 0));
+                entry.0 += 1;
+                entry.1 = entry.1.max(entry.0);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            seen.lock().unwrap().get_mut(&user).unwrap().0 -= 1;
+            (200, "{\"array\":[]}".into())
+        });
+        let login = |name: &str| Milestone::for_user(&ConnectionSettings { server_url: base.clone(), username: name.into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        // Two sessions of one user are one login; another user is another.
+        let (greedy, greedy_too, other) = (login("caps-greedy"), login("Caps-Greedy"), login("caps-other"));
+        let many = futures::future::join_all((0..12).map(|n| if n % 2 == 0 { greedy.call(Method::GET, "roles", None) } else { greedy_too.call(Method::GET, "roles", None) }));
+        let (all, one) = tokio::join!(many, other.call(Method::GET, "roles", None));
+        assert!(all.iter().all(Result::is_ok) && one.is_ok());
+        let most = now.lock().unwrap().clone();
+        assert!((1..=PER_LOGIN).contains(&most["caps-greedy"].1) && PER_LOGIN < MAX_PARALLEL, "{most:?}");
+        // The line of the permission tasks: a login whose tasks fill it is told so, and nothing is sent.
+        let before = sent.load(SeqCst);
+        greedy.share.paced_waiting.store(PACED_WAITING_AT_MOST, Relaxed);
+        let e = greedy_too.device_permissions("cameras", "c1", "r1").await.unwrap_err();
+        assert_eq!((e.status, e.message.as_str(), sent.load(SeqCst)), (Some(429), TOO_MANY_PACED, before));
+        assert!(other.call(Method::POST, "cameras/c1?task=ChangeSecurityPermissions", Some(json!({}))).await.is_ok(), "the others go on");
+        greedy.share.paced_waiting.store(0, Relaxed);
+    }
+
+    #[tokio::test]
+    async fn a_request_that_waits_to_be_tried_again_holds_none_of_its_login() {
+        // Reading the roles fails every time (and is tried again after a wait); the sites answer.
+        let base = crate::recorders::tests::stand_in(|head, _| {
+            if head.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into())
+            } else if head.contains("/roles ") {
+                (500, "boom".into())
+            } else {
+                (200, "{\"array\":[]}".into())
+            }
+        });
+        let client = Milestone::for_user(&ConnectionSettings { server_url: base, username: "waits-for-its-turn".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        // As many as one login may have under way at once, all waiting for their next try: one more gets through meanwhile.
+        let stuck = futures::future::join_all((0..PER_LOGIN).map(|_| client.call(Method::GET, "roles", None)));
+        let one_more = async {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            client.call(Method::GET, "sites", None).await
+        };
+        tokio::select! {
+            _ = stuck => panic!("the fifth request waited until the four had given up"),
+            answered = one_more => assert!(answered.is_ok(), "{:?}", answered.err().map(|e| e.message)),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_no_answer_leaves_open_whether_a_login_is_an_administrator() {
+        let mode = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let now = mode.clone();
+        let (client, _) = stand_in_milestone(move |_, line| match (now.load(std::sync::atomic::Ordering::SeqCst), line) {
+            (0, l) if l.contains("/effectivePermissions/") => (200, json!({ "data": { "isAdministrator": true } }).to_string()),
+            (1, l) if l.contains("/effectivePermissions/") => (200, json!({ "data": { "isAdministrator": false } }).to_string()),
+            // Milestone refuses the question: an answer.
+            (2, l) if l.contains("/effectivePermissions/") => (403, "{\"error\":{\"httpCode\":403,\"details\":[{\"errorText\":\"no\"}]}}".into()),
+            // It does not say itself, and the members of the administrative role cannot be read: not known.
+            (3, l) if l.contains("/effectivePermissions/") => (200, "{\"data\":{}}".into()),
+            (3 | 4, l) if l.contains("/roles ") => (200, json!({ "array": [{ "id": "r-admins", "name": "Administrators", "roleType": "Adminstrative" }] }).to_string()),
+            (3, l) if l.contains("/roles/r-admins/users") => (500, "boom".into()),
+            // No such address (an older Milestone): the long way, which says no here.
+            (4, l) if l.contains("/effectivePermissions/") => (404, "{\"error\":{\"httpCode\":404,\"details\":[{\"errorText\":\"Path not found\"}]}}".into()),
+            (4, l) if l.contains("/roles/r-admins/users") => (200, "{\"array\":[]}".into()),
+            _ => (404, String::new()),
+        });
+        let mut said = vec![];
+        for n in 0..5 {
+            mode.store(n, std::sync::atomic::Ordering::SeqCst);
+            said.push(client.administrator_now("S-1").await.map_err(|e| e.status));
+        }
+        assert_eq!(said, [Ok(true), Ok(false), Ok(false), Err(Some(500)), Ok(false)]);
+    }
+
+    #[tokio::test]
+    async fn adding_hardware_asks_for_read_and_manage_hardware_of_one_recording_server_not_for_edit() {
+        let namespaces = |actions: Value| json!({ "array": [{ "id": "ns-rec", "resourceType": "recordingServers", "securityActions": actions }] }).to_string();
+        let all = json!([{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2 }, { "name": "ADMIN_HARDWARE", "securityMask": 8 }]);
+        for (actions, masks, expected) in [
+            (all.clone(), json!([{ "id": "r1", "mask": 9 }]), Some(true)),
+            (all.clone(), json!([{ "id": "r1", "mask": 1 }, { "id": "r2", "mask": 8 }]), Some(false)),
+            (all.clone(), json!([{ "id": "r1", "mask": 3 }]), Some(false)),
+            // Not known: Milestone lists nothing, or names no such action. The page then hides nothing.
+            (all.clone(), json!([]), None),
+            (json!([{ "name": "GENERIC_READ", "securityMask": 1 }]), json!([{ "id": "r1", "mask": 1 }]), None),
+        ] {
+            let (ns, list) = (namespaces(actions), json!({ "data": { "objectPermissions": masks } }).to_string());
+            let (client, _) = stand_in_milestone(move |_, line| if line.contains("/securitynamespaces ") { (200, ns.clone()) } else if line.contains("/effectivePermissions/ns-rec ") { (200, list.clone()) } else { (404, String::new()) });
+            let may = client.may_edit().await;
+            assert_eq!(may.iter().find(|(kind, _)| *kind == "addHardware").map(|(_, may)| *may), Some(expected), "{may:?}");
+        }
+    }
+
+    #[test]
+    fn why_a_server_was_not_reached_is_told_by_what_the_error_says() {
+        assert_eq!(cause_of(false, "error sending request | client error (Connect) | dns error | No such host is known. (os error 11001)"), Some(NO_SUCH_NAME));
+        assert_eq!(cause_of(false, "client error (Connect) | dns error: Der angegebene Host ist unbekannt. (os error 11001)"), Some(NO_SUCH_NAME));
+        assert_eq!(cause_of(false, "client error (Connect) | tcp connect error | Es konnte keine Verbindung hergestellt werden, da der Zielcomputer die Verbindung verweigerte. (os error 10061)"), Some(CONNECTION_REFUSED));
+        assert_eq!(cause_of(false, "tcp connect error: Connection refused (os error 111)"), Some(CONNECTION_REFUSED));
+        assert_eq!((cause_of(true, "operation timed out"), cause_of(false, "tcp connect error | (os error 10060)")), (Some(NOT_IN_TIME), Some(NOT_IN_TIME)));
+        assert_eq!(cause_of(false, "client error (Connect) | The certificate chain was issued by an authority that is not trusted"), Some(UNTRUSTED));
+        // In the language of the system only the number of Windows says it: untrusted root, another name, run out.
+        assert_eq!(cause_of(false, "client error (Connect) | Eine Zertifikatkette wurde zwar verarbeitet, endete jedoch mit einem Stammzertifikat, das beim Vertrauensanbieter nicht als vertrauensw\u{fc}rdig gilt. (os error -2146762487)"), Some(UNTRUSTED));
+        assert_eq!(cause_of(false, "client error (Connect) | Der CN-Name des Zertifikats stimmt nicht mit dem \u{fc}bergebenen Wert \u{fc}berein. (os error -2146762481)"), Some(UNTRUSTED));
+        assert_eq!((cause_of(false, "connect | (os error -2146762495)"), cause_of(false, "connect | SEC_E_UNTRUSTED_ROOT 0x80090325"), cause_of(true, "connect | HRESULT 0x800B0109")), (Some(UNTRUSTED), Some(UNTRUSTED), Some(UNTRUSTED)));
+        assert_eq!(cause_of(false, "connect | (os error -2146762400)"), None, "another number of that family is no certificate");
+        assert_eq!(cause_of(false, "connection closed before message completed"), None);
+        // A server that sends the request elsewhere: where to, without anything behind a "?", and
+        // without the part of the address that is this service's own request.
+        let from = reqwest::Url::parse("http://vms.example/API/IDP/connect/token").unwrap();
+        let on = |location: &str| sends_on(&from, location, "/API/IDP/connect/token");
+        assert_eq!(on("https://vms.example/API/IDP/connect/token?x=secret").as_deref(), Some("This address sends on to https://vms.example. Type that address."));
+        assert_eq!(on("https://Other.example:8443/sub/api/idp/connect/token").as_deref(), Some("This address sends on to https://other.example:8443/sub. Type that address."));
+        assert_eq!(on("/elsewhere/login?next=secret#part").as_deref(), Some("This address sends on to http://vms.example/elsewhere/login. Type that address."));
+        assert_eq!((on("javascript:alert(1)"), on("ftp://vms.example/x")), (None, None));
+    }
+
+    #[test]
+    fn a_view_group_is_at_the_top_when_it_names_no_group_it_is_in() {
+        // As Milestone answers them (2026 R2), in the list and by id: only a group inside another has a parent.
+        let top = json!({ "id": "AAAAAAAA-0000-4000-8000-000000000001", "name": "Guards", "relations": { "self": { "type": "viewGroups", "id": "aaaaaaaa-0000-4000-8000-000000000001" } }, "viewGroups": [] });
+        let inner = json!({ "id": "aaaaaaaa-0000-4000-8000-000000000002", "name": "Guards", "views": [{ "id": "v" }], "relations": { "self": { "type": "viewGroups", "id": "aaaaaaaa-0000-4000-8000-000000000002" }, "parent": { "type": "viewGroups", "id": "aaaaaaaa-0000-4000-8000-000000000001" } } });
+        let (top, inner) = (view_group(&top), view_group(&inner));
+        assert_eq!((top.top, top.id.as_str(), top.empty(), top.private), (true, "aaaaaaaa-0000-4000-8000-000000000001", true, false));
+        assert_eq!((inner.top, inner.views, inner.empty()), (false, 1, false));
+        assert!(view_group(&json!({ "id": "x", "name": "[BASIC]\\anna" })).private);
+    }
+}

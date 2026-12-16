@@ -1,0 +1,92 @@
+---
+title: Archive
+description: Recordings in the Viewing mode of OpenXClient. The timeline, the control row, speeds, the keyboard, and what playback needs.
+---
+
+**Archive** plays the recordings of the cameras that are shown, all on one clock. Switch with **Live | Archive**
+at the bottom edge or with the key **L**. In Archive the switch stays in the middle of the control row.
+
+![Archive with a timeline row per camera and a marked span](../../../assets/screens/archive.png)
+
+You need *Playback* on a camera in Milestone. For the timeline and for previous / next recording you also need
+*Read sequences*; without it the pictures are played and the row of the camera on the timeline stays empty.
+
+## The timeline
+
+Every camera that is played has a thin row of its own, in the order of the cells: a bar where it has
+**recordings**, and a stripe in a second colour inside the bar where it saw **motion**. The moment that is shown
+stays in the middle, under a line through all rows with its time; the rows move under it. A row ends at the
+present, and the scale of the time stands beneath the rows.
+
+Up to eight cameras have their names to the left of their rows. With more, the rows are thinner and have no
+names: the row under the pointer says its camera. On a stripe the pointer says "Motion". While one camera is
+enlarged, the timeline shows the row of that camera alone.
+
+| | |
+| --- | --- |
+| Drag the rows | Move through time |
+| Press a place on the rows | Go there |
+| Double press on a recording of the selected camera | Go to its start |
+| Mouse wheel | Zoom, from 10 minutes to 7 days across the rows |
+| Shift + wheel | Move through time |
+
+The mouse wheel on a picture is the [digital zoom](../live/#digital-zoom), as in Live; a zoom stays when you
+switch between Live and Archive.
+
+## The control row
+
+From left to right:
+
+- the **date and time** shown; type another one to go there. The fields have the order, and 24 or 12 hours, of
+  your browser's language.
+- **Previous recording**, **One picture back**, **Play backwards**,
+- the switch **Live | Archive**,
+- **Play** / **Pause**, **One picture on**, **Next recording**,
+- the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
+- **Latest**: the newest recordings,
+- the two marks and **Export…** for an [export](../export/), and the list of your exports.
+
+Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in
+steps of about a second.
+
+A gap in the recordings is skipped. At the newest recording, **Next recording** says "There is no later
+recording."
+
+## Keyboard
+
+| Key | |
+| --- | --- |
+| **L** | Live or Archive |
+| **Space** | Play or pause |
+| **←** / **→** | One picture back or on |
+| **Shift + ←** / **→** | 10 seconds back or on |
+| **Ctrl + ←** / **→** | Previous or next recording |
+| **+** / **−** | Faster or slower |
+| **Home** / **End** | The first recording, or the newest |
+| **I** / **O** | Start and end of an export span |
+| **Enter** / **Esc** | Enlarge a cell, back to the grid; with a [zoomed picture](../live/#digital-zoom) **Esc** first shows the whole picture |
+| **Ctrl+F** | Search in the tree |
+| **Ctrl+K** | The [smart bar](../../start/smart-bar/); its command **Go to a time…** jumps to a date and time |
+
+## How many cameras
+
+Recordings are played for 16 cameras at once (an administrator can set 1 to 64, see
+[Limits](../../help/limits/#video)). A view with more cells plays the first ones; the others say "Not played:
+recordings are played for N cameras at once, and this view has M."
+
+The service plays recordings for 8 sessions at once and 2 per person. A session is one browser tab in Archive.
+
+## What is written down
+
+Opening Archive and what was watched are written to Activity with your name: "Archive opened" and, when you
+leave, "Archive viewed" with camera and span.
+
+A [user group](../../guide/user-groups/#ask-for-a-reason) can ask its members for a reason before Archive opens:
+"Why do you open the recordings?". **Cancel** stays in Live; the reason is written into "Archive opened".
+
+## Not enforced
+
+A time limit for playback that a role has in Milestone (for example "the last 24 hours only") is not applied
+here.
+
+Cameras with a [privacy mask](../live/#privacy-masks) are not played.

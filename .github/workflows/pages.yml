@@ -1,0 +1,79 @@
+name: pages
+
+# Builds the website (site/, Astro Starlight) and publishes it to GitHub Pages:
+# https://<owner>.github.io/openxclient/ (or the custom domain set in the repository's Pages settings).
+# Also after every successful release: the download button reads the latest release when the site is built.
+# The offline copy of the docs is built and checked here too (not published): release.yml puts it into the product.
+#
+# Runs on every push to main that changes the site or the changelog, after every successful release (so the download
+# button and the start page offer the new installer), and by hand.
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'CHANGELOG.md', '.github/workflows/pages.yml']
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build website
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      # Origin and base path of the Pages site, also right with a custom domain.
+      - id: pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      # Never plain "npm install": the lockfile decides, and no package runs a script of its own.
+      - run: npm ci --ignore-scripts
+        working-directory: site
+      - run: npm run build
+        working-directory: site
+        env:
+          OXC_REPO_OWNER: ${{ github.repository_owner }}
+          OXC_SITE: ${{ steps.pages.outputs.origin }}
+          OXC_BASE: ${{ steps.pages.outputs.base_path }}
+          # Read-only token of this run: only raises the limit for reading the latest release.
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: npm run build:offline
+        working-directory: site
+        env:
+          OXC_REPO_OWNER: ${{ github.repository_owner }}
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/dist
+
+  deploy:
+    name: deploy
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

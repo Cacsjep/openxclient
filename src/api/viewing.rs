@@ -1,0 +1,1264 @@
+//! The Viewing mode: the cameras a user may look at with their groups, saved views, the views
+//! of XProtect (made, saved and deleted in Milestone), recordings (archive.rs), the timeline and PTZ (ptz.rs).
+//! Lists are read from Milestone with the login of who is signed in, so they hold what that
+//! user may read; what may be done with each camera comes from `Me::sees`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use super::{bad, conflict, cookie, done, fail, not_found, ApiError, App, Me, Who, NO_PLAYBACK, R};
+use crate::milestone::Visible;
+use crate::models::{Grid, SavedView, LAYOUTS};
+use crate::report::natural;
+
+const VIEW_NAME_AT_MOST: usize = 80;
+/// A timeline is asked for in at most this many marks.
+const MARKS_AT_MOST: u32 = 4000;
+/// The most cells a layout has (`Grid::check`), and so the most cameras of a view or of one request.
+const CELLS_AT_MOST: usize = 64;
+/// How often a user asks for a timeline and for the next recording in a minute, at most. The
+/// page asks for a timeline when the camera, the zoom or the part in sight changes and every 30 s,
+/// and for a recording with a press of a button: it stays far below both.
+const TIMELINES_A_MINUTE: u32 = 120;
+const SEQUENCES_A_MINUTE: u32 = 60;
+/// Recordings are not asked for before 2000-01-01, nor for more than a day ahead of now.
+const EARLIEST_MS: i64 = 946_684_800_000;
+const AHEAD_MS: i64 = 86_400_000;
+
+pub(crate) const NO_SEQUENCES: &str = "Milestone does not allow you to read the sequences of this camera's recordings";
+pub(crate) const EXPORT_NO_LONGER: &str = "Milestone no longer allows you to export the recordings of this camera, so this export cannot be downloaded";
+
+/// What a user may do with a camera. An administrator may all of it.
+fn may(seen: &Option<Arc<Visible>>, id: &str, of: fn(&Visible) -> &HashSet<String>) -> bool {
+    seen.as_ref().is_none_or(|s| of(s).contains(&id.to_lowercase()))
+}
+
+/// Whose recordings a user may look up on the timeline and search for: Playback and Read
+/// sequences, as Milestone asks for both.
+fn may_look_up(seen: &Option<Arc<Visible>>, id: &str) -> bool {
+    may(seen, id, |s| &s.playback) && may(seen, id, |s| &s.sequences)
+}
+
+/// The time a view of recordings begins at: a minute ago when none is asked for.
+fn begin_time(asked: Option<&str>, now: i64) -> Result<i64, ApiError> {
+    let Some(asked) = asked else { return Ok(now - 60_000) };
+    asked.trim().parse::<f64>().ok().filter(|t| t.is_finite() && *t >= EARLIEST_MS as f64 && *t <= (now + AHEAD_MS) as f64).map(|t| t as i64).ok_or_else(|| bad("This is not a time recordings can be of"))
+}
+
+/// A camera the user may not read, or that Milestone does not have (any more), is "no longer
+/// exists". An administrator has no list of cameras here, so Milestone is asked where the camera
+/// is (kept for a while by `Live::place`). Anything else that keeps it from saying is told by
+/// what follows, not here.
+async fn there(app: &App, seen: &Option<Arc<Visible>>, id: &str) -> Result<(), ApiError> {
+    if !may(seen, id, |s| &s.cameras) {
+        return Err(not_found("This camera"));
+    }
+    match app.live.place(id).await {
+        Err((_, said)) if said == crate::live::NO_SUCH_CAMERA => Err(not_found("This camera")),
+        _ => Ok(()),
+    }
+}
+
+fn camera_id(id: &str) -> Result<String, ApiError> {
+    Uuid::parse_str(id.trim()).map(|id| id.to_string()).map_err(|_| bad("This is not the id of a camera"))
+}
+
+/// A group with the ids of its cameras; groups that hold no camera the user sees are left out.
+fn group_out(g: &Value, known: &HashSet<String>) -> Option<Value> {
+    let mut inner: Vec<Value> = g["cameraGroups"].as_array().map(|a| a.iter().filter_map(|c| group_out(c, known)).collect()).unwrap_or_default();
+    inner.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+    let mut cameras: Vec<(&str, String)> = g["cameras"].as_array().map(|a| a.iter().filter_map(|c| Some((c["name"].as_str().unwrap_or(""), c["id"].as_str()?.to_lowercase()))).filter(|(_, id)| known.contains(id)).collect()).unwrap_or_default();
+    cameras.sort_by(|a, b| natural(a.0, b.0));
+    (!inner.is_empty() || !cameras.is_empty()).then(|| json!({ "id": g["id"], "name": g["name"], "groups": inner, "cameras": cameras.into_iter().map(|c| c.1).collect::<Vec<_>>() }))
+}
+
+/// `GET /api/viewing/cameras`: the enabled cameras the user may read, what the user may do
+/// with each, and the camera groups of Milestone. Two requests to Milestone.
+pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    let (all, groups, seen) = tokio::join!(me.client.cameras_all(), me.client.call(Method::GET, "cameraGroups?includeChildren=cameraGroups,cameras(id,name)", None), me.sees(&app, false));
+    let mut cameras: Vec<Value> = all?
+        .iter()
+        .filter(|c| c["enabled"].as_bool().unwrap_or(false))
+        .filter_map(|c| {
+            let id = c["id"].as_str()?.to_lowercase();
+            if !may(&seen, &id, |s| &s.cameras) {
+                return None;
+            }
+            let ptz = c["ptzEnabled"].as_bool().unwrap_or(false);
+            Some(json!({ "id": id, "name": c["name"].as_str().or(c["displayName"].as_str()).unwrap_or(""), "ptz": ptz,
+                "live": may(&seen, &id, |s| &s.live), "playback": may(&seen, &id, |s| &s.playback), "sequences": may(&seen, &id, |s| &s.sequences), "export": may(&seen, &id, |s| &s.export),
+                "move": ptz && may(&seen, &id, |s| &s.ptz), "preset": ptz && may(&seen, &id, |s| &s.preset) }))
+        })
+        .collect();
+    cameras.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+    let known: HashSet<String> = cameras.iter().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+    // The groups are an extra: without them there is still the list of all cameras.
+    let mut tree: Vec<Value> = groups.ok().and_then(|g| g["array"].as_array().map(|a| a.iter().filter_map(|g| group_out(g, &known)).collect())).unwrap_or_default();
+    tree.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+    Ok(Json(json!({ "cameras": cameras, "groups": tree, "limits": { "cells": app.archive.limits.max_cells, "exportMinutes": app.exports.limits.span_ms / 60_000 } })))
+}
+
+// ---------- saved views
+
+fn view_out(v: &SavedView, me: &Me) -> Value {
+    let mine = v.owner.eq_ignore_ascii_case(&me.user);
+    json!({ "id": v.id, "name": v.name, "layout": v.layout, "grid": v.grid, "cells": v.cells, "shared": v.shared, "owner": v.owner, "mine": mine, "canEdit": mine || (v.shared && me.admin) })
+}
+
+/// `GET /api/viewing/views`: the user's own views and those shared with everyone.
+pub async fn views(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    let mut all: Vec<SavedView> = app.store.views().into_iter().filter(|v| v.shared || v.owner.eq_ignore_ascii_case(&me.user)).collect();
+    all.sort_by(|a, b| natural(&a.name, &b.name));
+    Ok(Json(json!({ "views": all.iter().map(|v| view_out(v, &me)).collect::<Vec<_>>(), "layouts": LAYOUTS.iter().map(|l| l.0).collect::<Vec<_>>() })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewAsked {
+    name: Option<String>,
+    layout: Option<String>,
+    grid: Option<Grid>,
+    cells: Option<Vec<Option<String>>>,
+    shared: Option<bool>,
+}
+
+/// Puts what was asked into a view, or says what is wrong with it.
+pub(crate) fn fill(view: &mut SavedView, ask: ViewAsked, admin: bool, others: &[SavedView]) -> Result<(), ApiError> {
+    if let Some(name) = ask.name {
+        let name = name.trim().to_string();
+        if name.is_empty() || name.chars().count() > VIEW_NAME_AT_MOST {
+            return Err(bad(format!("A view needs a name of at most {VIEW_NAME_AT_MOST} characters")));
+        }
+        view.name = name;
+    }
+    if view.name.is_empty() {
+        return Err(bad("A view needs a name"));
+    }
+    if let Some(layout) = ask.layout {
+        if !LAYOUTS.iter().any(|l| l.0 == layout) {
+            return Err(bad("This layout is not known"));
+        }
+        view.layout = layout;
+        view.grid = None;
+    }
+    // A layout of one's own comes as its squares and cells, and is kept only when it is whole.
+    if let Some(grid) = ask.grid {
+        grid.check().map_err(bad)?;
+        view.layout = "custom".into();
+        view.grid = Some(grid);
+    }
+    let count = view.grid.as_ref().map(|g| g.cells.len()).unwrap_or_else(|| LAYOUTS.iter().find(|l| l.0 == view.layout).map_or(4, |l| l.1));
+    if let Some(cells) = ask.cells {
+        if cells.len() > CELLS_AT_MOST {
+            return Err(bad(format!("A view has at most {CELLS_AT_MOST} cells")));
+        }
+        view.cells = cells.into_iter().map(|c| c.filter(|id| !id.trim().is_empty()).map(|id| camera_id(&id)).transpose()).collect::<Result<_, _>>()?;
+    }
+    view.cells.resize(count, None);
+    if let Some(shared) = ask.shared {
+        if shared != view.shared && !admin {
+            return Err(fail(StatusCode::FORBIDDEN, "Only administrators can share a view with everyone, or stop sharing it"));
+        }
+        view.shared = shared;
+    }
+    // Two views with one name in the same list could not be told apart.
+    if others.iter().any(|o| o.id != view.id && o.name.eq_ignore_ascii_case(&view.name) && ((o.shared && view.shared) || (!o.shared && !view.shared && o.owner.eq_ignore_ascii_case(&view.owner)))) {
+        return Err(conflict(format!("There is a view named {} already", view.name)));
+    }
+    Ok(())
+}
+
+pub async fn create_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(ask): Json<ViewAsked>) -> R {
+    let mut view = SavedView { owner: me.user.clone(), ..SavedView::default() };
+    fill(&mut view, ask, me.admin, &app.store.views())?;
+    super::kept(app.store.try_save_view(&mut view))?;
+    app.store.audit(&who, "View saved", &format!("{}{}", view.name, if view.shared { " (shared with everyone)" } else { "" }), true);
+    Ok(Json(json!({ "ok": true, "view": view_out(&view, &me) })))
+}
+
+/// A view the user may change: their own, or a shared one for an administrator.
+fn editable(app: &App, me: &Me, id: &str) -> Result<SavedView, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| not_found("This view"))?;
+    let view = app.store.views().into_iter().find(|v| v.id == id).filter(|v| v.shared || v.owner.eq_ignore_ascii_case(&me.user)).ok_or_else(|| not_found("This view"))?;
+    if !(view.owner.eq_ignore_ascii_case(&me.user) || (view.shared && me.admin)) {
+        return Err(fail(StatusCode::FORBIDDEN, "A view that is shared with everyone can only be changed by administrators"));
+    }
+    Ok(view)
+}
+
+pub async fn update_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<ViewAsked>) -> R {
+    let mut view = editable(&app, &me, &id)?;
+    fill(&mut view, ask, me.admin, &app.store.views())?;
+    super::kept(app.store.try_save_view(&mut view))?;
+    app.store.audit(&who, "View saved", &format!("{}{}", view.name, if view.shared { " (shared with everyone)" } else { "" }), true);
+    Ok(Json(json!({ "ok": true, "view": view_out(&view, &me) })))
+}
+
+pub async fn delete_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let view = editable(&app, &me, &id)?;
+    super::kept(app.store.try_delete_view(view.id))?;
+    app.store.audit(&who, "View deleted", &view.name, true);
+    done()
+}
+
+// ---------- the views of XProtect
+
+/// The number of a tag like `<X>250</X>` inside a piece of XML.
+fn tag_number(xml: &str, tag: &str) -> f64 {
+    xml.split(&format!("<{tag}>")).nth(1).and_then(|rest| rest.split('<').next()).and_then(|n| n.trim().parse().ok()).unwrap_or(0.0)
+}
+
+/// The value of an attribute (`cameraid="…"`) inside a piece of XML.
+fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    xml.split(&format!(" {name}=\"")).nth(1).and_then(|rest| rest.split('"').next())
+}
+
+/// The kind of a view item: the class of its `type` without namespace and assembly ("CameraViewItem").
+fn item_kind(xml: &str) -> &str {
+    attribute(xml, "type").and_then(|t| t.split(',').next()).and_then(|t| t.rsplit('.').next()).unwrap_or("")
+}
+
+/// The camera a view item shows, when it is a camera item.
+fn item_camera(xml: &str) -> Option<String> {
+    attribute(xml, "cameraid").and_then(|id| Uuid::parse_str(id).ok()).filter(|id| !id.is_nil()).map(|id| id.to_string())
+}
+
+/// A view of XProtect as the page shows it: the place of each cell in thousandths of the area,
+/// the camera in it when it shows a camera, and the name of what else it shows (a map, a page of
+/// a plug-in) as `other`. `modified` is Milestone's time of its last change.
+pub(crate) fn xprotect_view(v: &Value) -> Value {
+    let places: Vec<Value> = v["layoutViewItems"].as_str().unwrap_or("").split("<ViewItem>").skip(1).map(|item| json!({ "x": tag_number(item, "X"), "y": tag_number(item, "Y"), "w": tag_number(item, "Width"), "h": tag_number(item, "Height") })).collect();
+    let mut cells = places;
+    for item in v["viewItem"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let Some(cell) = item["viewItemPosition"].as_u64().and_then(|at| cells.get_mut(at as usize)) else { continue };
+        let xml = item["viewItemDefinitionXml"].as_str().unwrap_or("");
+        let camera = item_camera(xml);
+        if camera.is_none() && !matches!(item_kind(xml), "EmptyViewItem" | "" | "CameraViewItem") {
+            cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(unescape).unwrap_or_else(|| item_kind(xml).to_string()));
+        }
+        cell["camera"] = json!(camera);
+    }
+    json!({ "id": v["id"].as_str().map(str::to_lowercase), "name": v["name"].as_str().or(v["displayName"].as_str()).unwrap_or(""), "modified": v["lastModified"], "cells": cells })
+}
+
+fn xprotect_group(g: &Value) -> Option<Value> {
+    let mut groups: Vec<Value> = g["viewGroups"].as_array().map(|a| a.iter().filter_map(xprotect_group).collect()).unwrap_or_default();
+    groups.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+    let mut views: Vec<Value> = g["views"].as_array().map(|a| a.iter().map(xprotect_view).filter(|v| v["cells"].as_array().is_some_and(|c| !c.is_empty())).collect()).unwrap_or_default();
+    views.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
+    // The user's private group is shown as Milestone's clients show it, also while it is empty: a new view goes there.
+    let name = g["name"].as_str().unwrap_or("");
+    let private = name.starts_with('[') && name.contains("]\\");
+    (private || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private" } else { g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("") }, "private": private, "groups": groups, "views": views }))
+}
+
+/// `GET /api/viewing/xprotect`: the view groups of XProtect the user may read, with their
+/// views, in one request (two with views in the private group).
+pub async fn xprotect(Extension(me): Extension<Me>) -> R {
+    let mut node = me.client.call(Method::GET, "viewGroups?includeChildren=viewGroups,views,viewItems", None).await?;
+    // Measured on 2026 R2: the list gives the views of the groups inside a top group, never the
+    // views directly in a top group (read by its id neither). Those of the user's private group,
+    // where a new view may go, are asked for by themselves: one request more.
+    for g in node["array"].as_array_mut().into_iter().flatten() {
+        let name = g["name"].as_str().unwrap_or("");
+        if name.starts_with('[') && name.contains("]\\") {
+            let Some(id) = g["id"].as_str().map(str::to_string) else { continue };
+            if let Ok(own) = me.client.call(Method::GET, &format!("viewGroups/{id}/views"), None).await {
+                g["views"] = own["array"].clone();
+            }
+        }
+    }
+    let mut groups: Vec<Value> = node["array"].as_array().map(|a| a.iter().filter_map(xprotect_group).collect()).unwrap_or_default();
+    // The private group first, as in the Smart Client.
+    groups.sort_by(|a, b| b["private"].as_bool().cmp(&a["private"].as_bool()).then_with(|| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""))));
+    Ok(Json(json!({ "groups": groups })))
+}
+
+// ---------- changing the views of XProtect
+//
+// Measured on 2026 R2: a view is `{name, viewLayoutType, layoutCustomId, layoutIcon,
+// layoutViewItems, clientId, shortcut, viewItem: [{viewItemDefinitionXml}]}`, the places of its
+// cells in thousandths in `layoutViewItems`, one item per place in that order (`viewItemPosition`
+// is read only). Milestone does not take another layout in place (the owner's word), so a save
+// that changes more than the name makes the view anew in its group and deletes the old one
+// after: a failure never loses the view, at worst both are there.
+
+/// How often a user changes views of XProtect in a minute, at most (new, saved, deleted).
+const XVIEW_CHANGES_A_MINUTE: u32 = 30;
+const CUSTOM_LAYOUT: &str = "VideoOS.RemoteClient.Application.Data.ViewLayouts.ViewLayoutCustom, VideoOS.RemoteClient.Application";
+const CAMERA_ITEM: &str = "VideoOS.RemoteClient.Application.Data.ContentTypes.CameraContentType.CameraViewItem, VideoOS.RemoteClient.Application";
+const EMPTY_ITEM: &str = "VideoOS.RemoteClient.Application.Data.Configuration.EmptyViewItem, VideoOS.RemoteClient.Application";
+const NO_STREAM: &str = "00000000-0000-0000-0000-000000000000";
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// The item of a cell that shows a camera, as the Smart Client writes one (measured on 2026 R2).
+fn camera_item(id: &str, camera: &str, name: &str, client: &str) -> String {
+    let name = escape(name);
+    format!("<viewitem id=\"{id}\" displayname=\"Camera ViewItem\" shortcut=\"\" type=\"{CAMERA_ITEM}\" smartClientId=\"{client}\"><iteminfo cameraid=\"{camera}\" lastknowncameradisplayname=\"{name}\" livestreamid=\"{NO_STREAM}\" maintainimageaspectratio=\"True\" usedefaultdisplaysettings=\"True\" showtitlebar=\"True\" updateonmotiononly=\"False\" soundonmotion=\"0\" soundonevent=\"0\" smartsearchgridwidth=\"0\" smartsearchgridheight=\"0\" smartsearchgridmask=\"\" pointandclickmode=\"0\" usingproperties=\"True\" /><properties><property name=\"cameraid\" value=\"{camera}\" /><property name=\"lastknowncameradisplayname\" value=\"{name}\" /></properties></viewitem>")
+}
+
+fn empty_item(id: &str, client: &str) -> String {
+    format!("<viewitem id=\"{id}\" displayname=\"Empty ViewItem\" shortcut=\"\" type=\"{EMPTY_ITEM}\" smartClientId=\"{client}\"><properties /></viewitem>")
+}
+
+/// An item of the old view in the new one: as it was, with an id of its own (Milestone takes the
+/// id of an item from its XML: both views stand side by side for a moment).
+fn kept_item(xml: &str, id: &str) -> String {
+    match xml.find(" id=\"").and_then(|at| xml[at + 5..].find('"').map(|len| (at + 5, at + 5 + len))) {
+        Some((from, to)) => format!("{}{id}{}", &xml[..from], &xml[to..]),
+        None => xml.to_string(),
+    }
+}
+
+/// The places of the cells of a drawn layout, in thousandths, as `layoutViewItems` has them.
+fn layout_xml(grid: &Grid) -> String {
+    let at = |n: u32, of: u32| n * 1000 / of;
+    let items: String = grid.cells.iter().map(|c| {
+        let (x, y) = (at(c.x, grid.cols), at(c.y, grid.rows));
+        format!("<ViewItem><Position><X>{x}</X><Y>{y}</Y></Position><Size><Width>{}</Width><Height>{}</Height></Size></ViewItem>", at(c.x + c.w, grid.cols) - x, at(c.y + c.h, grid.rows) - y)
+    }).collect();
+    format!("<ViewItems>{items}</ViewItems>")
+}
+
+/// The icon of a drawn layout, as the Smart Client shows it in its list of layouts: a PNG of
+/// 16 × 16 pixels, the cells framed, base 64.
+fn layout_icon(grid: &Grid) -> String {
+    use base64::Engine;
+    use std::io::Write;
+    const SIDE: u32 = 16;
+    let mut lit = vec![[false; SIDE as usize]; SIDE as usize];
+    let edge = |n: u32, of: u32| (n * (SIDE - 1) / of) as usize;
+    for c in &grid.cells {
+        let (x0, x1, y0, y1) = (edge(c.x, grid.cols), edge(c.x + c.w, grid.cols), edge(c.y, grid.rows), edge(c.y + c.h, grid.rows));
+        for x in x0..=x1 {
+            lit[y0][x] = true;
+            lit[y1][x] = true;
+        }
+        for row in lit.iter_mut().take(y1 + 1).skip(y0) {
+            row[x0] = true;
+            row[x1] = true;
+        }
+    }
+    let mut raw = Vec::new();
+    for row in &lit {
+        raw.push(0u8);
+        for &on in row {
+            raw.extend_from_slice(if on { &[0x40, 0x40, 0x40, 0xff] } else { &[0, 0, 0, 0] });
+        }
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    let _ = z.write_all(&raw);
+    let data = z.finish().unwrap_or_default();
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8], body: &[u8]| {
+        png.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        let mut crc = flate2::Crc::new();
+        crc.update(kind);
+        crc.update(body);
+        png.extend_from_slice(kind);
+        png.extend_from_slice(body);
+        png.extend_from_slice(&crc.sum().to_be_bytes());
+    };
+    let mut head = Vec::new();
+    head.extend_from_slice(&SIDE.to_be_bytes());
+    head.extend_from_slice(&SIDE.to_be_bytes());
+    head.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &head);
+    chunk(b"IDAT", &data);
+    chunk(b"IEND", &[]);
+    base64::engine::general_purpose::STANDARD.encode(png)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XViewAsked {
+    name: Option<String>,
+    grid: Option<Grid>,
+    /// One per cell: a camera's id, null for an empty cell, or `{"keep": n}` for what the cell n of
+    /// the view showed before (a map, a camera with its settings, one the user may not see).
+    cells: Option<Vec<Value>>,
+    /// Milestone's time of the last change of the view as the page had it: another change since is a conflict.
+    seen: Option<String>,
+}
+
+/// What a cell is to show.
+#[derive(Debug, PartialEq)]
+enum Cell {
+    Empty,
+    Camera(String),
+    Keep(usize),
+}
+
+fn cells_asked(cells: Vec<Value>, count: usize, before: usize) -> Result<Vec<Cell>, ApiError> {
+    if cells.len() != count {
+        return Err(bad(format!("This layout has {count} cells, and {} were sent", cells.len())));
+    }
+    cells.into_iter().map(|c| match c {
+        Value::Null => Ok(Cell::Empty),
+        Value::String(id) if id.trim().is_empty() => Ok(Cell::Empty),
+        Value::String(id) => camera_id(&id).map(Cell::Camera),
+        Value::Object(o) => match o.get("keep").and_then(Value::as_u64) {
+            Some(n) if (n as usize) < before && o.len() == 1 => Ok(Cell::Keep(n as usize)),
+            _ => Err(bad("A cell keeps only what a cell of the view showed before")),
+        },
+        _ => Err(bad("A cell holds a camera, nothing, or what it showed before")),
+    }).collect()
+}
+
+fn xview_name(name: &str) -> Result<String, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > VIEW_NAME_AT_MOST || name.chars().any(char::is_control) {
+        return Err(bad(format!("A view needs a name of at most {VIEW_NAME_AT_MOST} characters")));
+    }
+    Ok(name.to_string())
+}
+
+/// The items of the cells, in their order. Cameras must be ones the user may see; their names go
+/// into the item, as the Smart Client keeps the last known name of a camera there.
+async fn items_of(app: &App, me: &Me, cells: &[Cell], before: &[Value], client: &str) -> Result<Vec<Value>, ApiError> {
+    let wanted: HashSet<&str> = cells.iter().filter_map(|c| if let Cell::Camera(id) = c { Some(id.as_str()) } else { None }).collect();
+    let mut names: HashMap<String, String> = HashMap::new();
+    if !wanted.is_empty() {
+        let (all, seen) = tokio::join!(me.client.cameras_all(), me.sees(app, false));
+        for c in all? {
+            let Some(id) = c["id"].as_str().map(str::to_lowercase) else { continue };
+            if wanted.contains(id.as_str()) && may(&seen, &id, |s| &s.cameras) {
+                names.insert(id, c["name"].as_str().or(c["displayName"].as_str()).unwrap_or("").to_string());
+            }
+        }
+    }
+    cells.iter().map(|c| {
+        let id = Uuid::new_v4().to_string();
+        let xml = match c {
+            Cell::Empty => empty_item(&id, client),
+            Cell::Camera(camera) => camera_item(&id, camera, names.get(camera).ok_or_else(|| not_found("A camera of this view"))?, client),
+            Cell::Keep(n) => before.iter().find(|i| i["viewItemPosition"].as_u64() == Some(*n as u64)).and_then(|i| i["viewItemDefinitionXml"].as_str()).map(|xml| kept_item(xml, &id)).unwrap_or_else(|| empty_item(&id, client)),
+        };
+        Ok(json!({ "viewItemDefinitionXml": xml }))
+    }).collect()
+}
+
+/// The names of the other views of a group, to keep two of one name out of it.
+async fn names_in(me: &Me, group: &str) -> Result<Vec<(String, String)>, ApiError> {
+    let list = me.client.call(Method::GET, &format!("viewGroups/{group}/views"), None).await.map_err(super::gone("This view group"))?;
+    Ok(list["array"].as_array().map(|a| a.iter().map(|v| (v["id"].as_str().unwrap_or("").to_lowercase(), v["name"].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default())
+}
+
+fn named_twice(names: &[(String, String)], name: &str, not: &str) -> Result<(), ApiError> {
+    if names.iter().any(|(id, n)| id != not && n.eq_ignore_ascii_case(name)) {
+        return Err(conflict(format!("There is a view named {name} in this view group already")));
+    }
+    Ok(())
+}
+
+/// One view read now, by the user's own login.
+async fn xview_now(me: &Me, id: &str) -> Result<Value, ApiError> {
+    let read = me.client.call(Method::GET, &format!("views/{id}"), None).await.map_err(super::gone("This view"))?;
+    Ok(read["data"].clone())
+}
+
+/// What a group is called, for Activity: "Private" for the user's own.
+async fn group_name(me: &Me, id: &str) -> String {
+    match me.client.view_group(id).await {
+        Ok(g) if g.private => "Private".into(),
+        Ok(g) => g.name,
+        Err(_) => id.to_string(),
+    }
+}
+
+/// Whether a group is the private group of `user`: "[BASIC]\\<user>".
+fn own_private(g: &crate::milestone::ViewGroup, user: &str) -> bool {
+    g.private && g.name.rsplit_once('\\').is_some_and(|(_, who)| who.eq_ignore_ascii_case(user.trim()))
+}
+
+/// Makes a view in a group and reads it back: the view as the page shows it, and its id.
+async fn make_xview(me: &Me, group: &str, body: Value) -> Result<(String, Value), ApiError> {
+    let name = body["name"].as_str().unwrap_or("").to_string();
+    let made = me.client.change_once(Method::POST, &format!("viewGroups/{group}/views"), body).await?;
+    let said = made["result"]["id"].as_str().or(made["result"]["relations"]["self"]["id"].as_str()).map(str::to_lowercase);
+    // No id in the answer: the view stands all the same, and a group holds one view of a name.
+    let id = match said {
+        Some(id) => id,
+        None => names_in(me, group).await.ok().and_then(|views| views.into_iter().find(|(_, n)| n == &name).map(|(id, _)| id)).filter(|id| !id.is_empty())
+            .ok_or_else(|| fail(StatusCode::BAD_GATEWAY, format!("Milestone made the view “{name}” but did not say which one it is, and it was not found in its group")))?,
+    };
+    let back = xview_now(me, &id).await.map(|v| xprotect_view(&v)).unwrap_or_else(|_| json!({ "id": id }));
+    Ok((id, back))
+}
+
+/// Deletes a view; Milestone may follow up with a task, which is followed to its end.
+async fn drop_xview(app: &App, me: &Me, who: &str, id: &str, name: &str) -> Result<(), ApiError> {
+    match me.client.call(Method::DELETE, &format!("views/{id}"), None).await {
+        Ok(started) => super::devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, std::time::Duration::from_secs(60), "Deleting the view", (who, name)).await.map(|_| ()),
+        Err(e) if e.status == Some(404) => Err(not_found("This view")),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn what_it_holds(cells: &[Cell]) -> String {
+    let cameras = cells.iter().filter(|c| matches!(c, Cell::Camera(_))).count();
+    let kept = cells.iter().filter(|c| matches!(c, Cell::Keep(_))).count();
+    let some = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    format!("{}, {} put in{}", some(cells.len(), "cell"), some(cameras, "camera"), if kept > 0 { format!(", {kept} kept") } else { String::new() })
+}
+
+/// `POST /api/viewing/xprotect/groups/{id}/views`: a new view of XProtect in a group. Milestone
+/// decides whether the user may write there.
+pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(group): Path<String>, Json(ask): Json<XViewAsked>) -> R {
+    let group = super::devadmin::guid(group.trim(), "This view group")?;
+    let name = xview_name(ask.name.as_deref().unwrap_or(""))?;
+    let grid = ask.grid.ok_or_else(|| bad("A view needs a layout"))?;
+    grid.check().map_err(bad)?;
+    let cells = cells_asked(ask.cells.unwrap_or_else(|| vec![Value::Null; grid.cells.len()]), grid.cells.len(), 0)?;
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    // As the Smart Client keeps them: in the user's own private group or in a group inside a top
+    // group, never directly in a top group (a role's group, or another user's private one).
+    let target = me.client.view_group(&group).await.map_err(super::gone("This view group"))?;
+    let where_ = if target.private { "Private".to_string() } else { target.name.clone() };
+    // A refusal after the group is known is an entry too: somebody tried to make a view there.
+    let refused = |e: ApiError| { app.store.audit(&who, "XProtect view created", &format!("{where_} / {name}: {} - {}", what_it_holds(&cells), e.1["error"].as_str().unwrap_or("")), false); e };
+    if target.top && !own_private(&target, &me.user) {
+        return Err(refused(bad("Views are made in the private group or in a group inside a top group.")));
+    }
+    named_twice(&names_in(&me, &group).await.map_err(&refused)?, &name, "").map_err(&refused)?;
+    let client = Uuid::new_v4().to_string();
+    let items = items_of(&app, &me, &cells, &[], &client).await?;
+    let body = json!({ "name": name, "shortcut": "", "viewLayoutType": CUSTOM_LAYOUT, "layoutCustomId": Uuid::new_v4().to_string(), "layoutIcon": layout_icon(&grid), "layoutViewItems": layout_xml(&grid), "clientId": client, "viewItem": items });
+    let result = make_xview(&me, &group, body).await;
+    app.store.audit(&who, "XProtect view created", &format!("{where_} / {name}: {}{}", what_it_holds(&cells), result.as_ref().err().map(|e| format!(" - {}", e.1["error"].as_str().unwrap_or(""))).unwrap_or_default()), result.is_ok());
+    let (_, view) = result?;
+    Ok(Json(json!({ "ok": true, "view": view, "group": group })))
+}
+
+/// `PUT /api/viewing/xprotect/views/{id}`: a view of XProtect saved. Only another name is changed
+/// in place; another layout or other cells make the view anew under a new id, the old one is
+/// deleted after. When that delete fails both are there, and the answer and Activity say so.
+pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<XViewAsked>) -> R {
+    let id = super::devadmin::guid(id.trim(), "This view")?;
+    let name = ask.name.as_deref().map(xview_name).transpose()?;
+    if let Some(grid) = &ask.grid {
+        grid.check().map_err(bad)?;
+        if ask.cells.is_none() {
+            return Err(bad("Another layout comes with what its cells show"));
+        }
+    }
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    let old = xview_now(&me, &id).await?;
+    let old_name = old["name"].as_str().unwrap_or("").to_string();
+    let group = old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
+    let where_ = group_name(&me, &group).await;
+    let refused = |e: ApiError| { app.store.audit(&who, "XProtect view saved", &format!("{where_} / {old_name} - {}", e.1["error"].as_str().unwrap_or("")), false); e };
+    if ask.seen.as_deref().is_some_and(|seen| old["lastModified"].as_str() != Some(seen)) {
+        return Err(refused(conflict("This view was changed by somebody else meanwhile. It is shown as it is now; make the change again.")));
+    }
+    let new_name = name.unwrap_or_else(|| old_name.clone());
+    let renamed = new_name != old_name;
+    if renamed {
+        named_twice(&names_in(&me, &group).await.map_err(&refused)?, &new_name, &id).map_err(&refused)?;
+    }
+    let named = if renamed { format!("{where_} / {old_name}: name: \"{old_name}\" -> \"{new_name}\"") } else { format!("{where_} / {old_name}") };
+    // Another name alone: changed in place, the view keeps its id.
+    let Some(cells) = ask.cells else {
+        if !renamed {
+            return Ok(Json(json!({ "ok": true, "view": xprotect_view(&old), "group": group })));
+        }
+        let result = me.client.change_once(Method::PATCH, &format!("views/{id}"), json!({ "name": new_name })).await.map_err(super::gone("This view"));
+        app.store.audit(&who, "XProtect view saved", &format!("{named}{}", result.as_ref().err().map(|e| format!(" - {}", e.1["error"].as_str().unwrap_or(""))).unwrap_or_default()), result.is_ok());
+        result?;
+        let now = xview_now(&me, &id).await.map(|v| xprotect_view(&v)).unwrap_or_else(|_| json!({ "id": id, "name": new_name }));
+        return Ok(Json(json!({ "ok": true, "view": now, "group": group })));
+    };
+    let before = old["viewItem"].as_array().cloned().unwrap_or_default();
+    let places = old["layoutViewItems"].as_str().unwrap_or("").matches("<ViewItem>").count();
+    let count = ask.grid.as_ref().map_or(places, |g| g.cells.len());
+    let cells = cells_asked(cells, count, before.len())?;
+    let client = Uuid::new_v4().to_string();
+    let items = items_of(&app, &me, &cells, &before, &client).await?;
+    let mut body = json!({ "name": new_name, "shortcut": old["shortcut"].as_str().unwrap_or(""), "clientId": client, "viewItem": items });
+    match &ask.grid {
+        Some(grid) => {
+            body["viewLayoutType"] = json!(CUSTOM_LAYOUT);
+            body["layoutCustomId"] = json!(Uuid::new_v4().to_string());
+            body["layoutIcon"] = json!(layout_icon(grid));
+            body["layoutViewItems"] = json!(layout_xml(grid));
+        }
+        None => for key in ["viewLayoutType", "layoutCustomId", "layoutIcon", "layoutViewItems"] {
+            body[key] = old[key].clone();
+        },
+    }
+    // Measured on 2026 R2: a group does not take a second view of the same name ("View name
+    // already exists"). So the new one is made under a name of its time, and given its own once
+    // the old one is gone.
+    let interim = if new_name.eq_ignore_ascii_case(&old_name) { format!("{new_name} (saving {})", &Uuid::new_v4().simple().to_string()[..8]) } else { new_name.clone() };
+    body["name"] = json!(interim);
+    let holds = what_it_holds(&cells);
+    let (new_id, view) = match make_xview(&me, &group, body).await {
+        Ok(made) => made,
+        Err(e) => {
+            app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds} - {}", e.1["error"].as_str().unwrap_or("")), false);
+            return Err(e);
+        }
+    };
+    let failed = |e: &ApiError| e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
+    // The new one stands: the old one goes. When it does not, both are there, and that is said.
+    if let Err(e) = drop_xview(&app, &me, &who, &id, &old_name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
+        let why = failed(&e);
+        let sentence = format!("The view was made anew as “{interim}”, but the old one could not be deleted: {why}. Both are there now; delete the one that is not wanted.");
+        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew as \"{interim}\", but the old view could not be deleted, both are there - {why}"), false);
+        return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": sentence, "made": { "id": new_id, "name": interim, "group": group }, "view": view })));
+    }
+    if interim == new_name {
+        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew"), true);
+        return Ok(Json(json!({ "ok": true, "view": view, "group": group, "replaced": id })));
+    }
+    // Its own name again: the old view, which had it, is gone.
+    if let Err(e) = me.client.change_once(Method::PATCH, &format!("views/{new_id}"), json!({ "name": new_name })).await.map_err(ApiError::from) {
+        let why = failed(&e);
+        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew and the old view deleted, but the new one is still called \"{interim}\" - {why}"), false);
+        return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The view was made anew and the old one deleted, but the new one could not be given its name back and is called “{interim}”: {why}. Rename it."), "made": { "id": new_id, "name": interim, "group": group }, "view": view })));
+    }
+    app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew"), true);
+    let view = xview_now(&me, &new_id).await.map(|v| xprotect_view(&v)).unwrap_or_else(|_| { let mut v = view; v["name"] = json!(new_name); v });
+    Ok(Json(json!({ "ok": true, "view": view, "group": group, "replaced": id })))
+}
+
+/// `DELETE /api/viewing/xprotect/views/{id}`: a view of XProtect deleted, by the user's own login.
+pub async fn delete_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = super::devadmin::guid(id.trim(), "This view")?;
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    let old = xview_now(&me, &id).await?;
+    let name = old["name"].as_str().unwrap_or("").to_string();
+    let where_ = group_name(&me, &old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase()).await;
+    let result = drop_xview(&app, &me, &who, &id, &name).await;
+    app.store.audit(&who, "XProtect view deleted", &format!("{where_} / {name}{}{}", super::devadmin::unknown_note(&result), result.as_ref().err().filter(|e| !e.1["outcome"].is_string()).map(|e| format!(" - {}", e.1["error"].as_str().unwrap_or(""))).unwrap_or_default()), result.is_ok());
+    result?;
+    done()
+}
+
+// ---------- the view groups of XProtect, as far as an administrator tidies them
+
+/// What a view group holds, as a person says it: "2 view groups and 5 views".
+fn holds(g: &crate::milestone::ViewGroup) -> String {
+    let some = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (g.groups, g.views) {
+        (groups, 0) => some(groups, "view group"),
+        (0, views) => some(views, "view"),
+        (groups, views) => format!("{} and {}", some(groups, "view group"), some(views, "view")),
+    }
+}
+
+/// `GET /api/viewing/viewgroups`: the view groups at the top level with how many views and
+/// groups each holds, for administrators. The private groups of users are not among them.
+pub async fn view_groups(Extension(me): Extension<Me>) -> R {
+    let mut groups: Vec<crate::milestone::ViewGroup> = me.client.view_groups().await?.into_iter().filter(|g| g.top && !g.private).collect();
+    groups.sort_by(|a, b| natural(&a.name, &b.name));
+    Ok(Json(json!({ "groups": groups.iter().map(|g| json!({ "id": g.id, "name": g.name, "views": g.views, "groups": g.groups })).collect::<Vec<_>>() })))
+}
+
+/// Deletes a view group that was just seen to be at the top level and empty, and writes it to Activity.
+async fn delete_seen_view_group(app: &App, me: &Me, who: &str, group: &crate::milestone::ViewGroup) -> Result<(), ApiError> {
+    let result = match me.client.delete_view_group(&group.id).await {
+        Ok(started) => super::devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, std::time::Duration::from_secs(60), "Deleting the view group", (who, &group.name)).await.map(|_| ()),
+        Err(e) if e.status == Some(404) => Err(not_found("This view group")),
+        Err(e) => Err(e.into()),
+    };
+    app.store.audit(who, "View group deleted", &format!("{}{}", group.name, super::devadmin::unknown_note(&result)), result.is_ok());
+    result
+}
+
+/// `DELETE /api/viewing/viewgroups/{id}`: deletes one view group of XProtect, for
+/// administrators, and only an empty one at the top level: what holds views is somebody's work.
+pub async fn delete_view_group(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = super::devadmin::guid(id.trim(), "This view group")?;
+    let group = me.client.view_group(&id).await.map_err(super::gone("This view group"))?;
+    if group.id != id {
+        return Err(not_found("This view group"));
+    }
+    if !group.top {
+        return Err(conflict("This view group is inside another one. Only an empty view group at the top level is deleted here."));
+    }
+    if group.private {
+        return Err(conflict("This is the private view group of a user. It is not deleted here."));
+    }
+    if !group.empty() {
+        return Err(conflict(format!("This view group is not empty: it holds {}. Delete or move them in the Smart Client first.", holds(&group))));
+    }
+    delete_seen_view_group(&app, &me, &who, &group).await?;
+    done()
+}
+
+/// After a role was deleted: the view group Milestone made with it goes too, when it is safe to
+/// say which one that is and that nothing is lost. Nothing links the two but the name (measured
+/// on 2026 R2), so: exactly one group at the top level with exactly the name of the role, and
+/// nothing in it. Gives "deleted", "kept" with the reason as a sentence, or "none".
+pub(super) async fn delete_view_group_of(app: &App, me: &Me, who: &str, role: &str) -> (&'static str, Option<String>) {
+    let all = match me.client.view_groups().await {
+        Ok(all) => all,
+        Err(e) => return ("kept", Some(format!("The view groups could not be read, so a view group of this role was not looked for: {}", super::said(&e)))),
+    };
+    let named: Vec<&crate::milestone::ViewGroup> = all.iter().filter(|g| g.top && !g.private && g.name == role).collect();
+    match named.as_slice() {
+        [] => ("none", None),
+        [one] if !one.empty() => ("kept", Some(format!("The view group “{role}” was kept: it holds {}.", holds(one)))),
+        // The list is a moment old and names the group by its name only: read again by its id
+        // right before it goes, and still the same empty group at the top, or it stays.
+        [one] => match me.client.view_group(&one.id).await {
+            Err(e) if e.status == Some(404) => ("none", None),
+            Err(e) => ("kept", Some(format!("The view group “{role}” was kept: it could not be read again before deleting it: {}", super::said(&e)))),
+            Ok(now) if now.id != one.id || now.name != role || now.private || !now.top => ("kept", Some(format!("The view group “{role}” was kept: it changed while the role was deleted."))),
+            Ok(now) if !now.empty() => ("kept", Some(format!("The view group “{role}” was kept: it has {}.", holds(&now)))),
+            Ok(now) => match delete_seen_view_group(app, me, who, &now).await {
+                Ok(()) => ("deleted", None),
+                Err(e) => ("kept", Some(format!("The view group “{role}” could not be deleted: {}", e.1["error"].as_str().unwrap_or("Milestone gave no reason")))),
+            },
+        },
+        more => ("kept", Some(format!("{} view groups are called “{role}”, so none of them was deleted.", more.len()))),
+    }
+}
+
+// ---------- recordings
+
+/// The cameras of a request (`id,id`): ids of cameras, and no more of them than a layout has cells.
+fn cameras_asked(list: &str) -> Result<Vec<String>, ApiError> {
+    let ids: Vec<&str> = list.split(',').map(str::trim).filter(|id| !id.is_empty()).take(CELLS_AT_MOST + 1).collect();
+    if ids.len() > CELLS_AT_MOST {
+        return Err(bad(format!("At most {CELLS_AT_MOST} cameras can be asked for at once")));
+    }
+    ids.into_iter().map(camera_id).collect()
+}
+
+/// `GET /api/archive?cameras=id,id&time=ms`: the WebSocket with the recordings of a view. A
+/// camera the user may not play back keeps its cell and says so there.
+pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let time = match begin_time(q.get("time").map(String::as_str), chrono::Utc::now().timestamp_millis()) {
+        Ok(time) => time,
+        Err(refused) => return refused.into_response(),
+    };
+    let ids = match cameras_asked(q.get("cameras").map_or("", String::as_str)) {
+        Ok(ids) => ids,
+        Err(refused) => return refused.into_response(),
+    };
+    // Who is to give a reason before recordings are opened gives it with the socket (a switch of a
+    // user group). Without one no recording is sent: the socket says so, and the page asks.
+    let reason = super::reasons::given(q.get("reason").map(String::as_str));
+    if reason.is_none() && super::reasons::asked(&app, &me) {
+        return crate::archive::refuse_without_reason(who, super::reasons::ARCHIVE_FIRST, &headers, app.secure, ws);
+    }
+    let seen = me.sees(&app, false).await;
+    let cameras: Vec<crate::archive::Asked> = ids.iter().map(|id| crate::archive::Asked { camera: id.clone(), allowed: may(&seen, id, |s| &s.playback) }).collect();
+    let token = cookie(&headers);
+    let app_of = app.clone();
+    let allowed: crate::live::Allowed = Arc::new(move || {
+        let (app, me, ids, token, seen) = (app_of.clone(), me.clone(), ids.clone(), token.clone(), seen.clone());
+        Box::pin(async move {
+            let signed_in = me.still_signed_in(&app, token.as_deref());
+            // The view ends when a camera that was shown may no longer be played back.
+            signed_in && me.sees(&app, false).await.is_none_or(|now| ids.iter().all(|id| !seen.as_ref().is_some_and(|then| then.playback.contains(id)) || now.playback.contains(id)))
+        })
+    });
+    crate::archive::upgrade(app.archive.clone(), who, cameras, time, reason, &headers, app.secure, allowed, ws)
+}
+
+/// `GET /api/archive/timelines?cameras=id,id&from=ms&to=ms&count=n`: where each of these cameras
+/// has recordings and motion between two times, as `count` marks per camera: the rows of the
+/// timeline of a view, in one request (it counts once for the limit of a minute, however many
+/// cameras it names; at most 64). A camera whose recordings the user may not look up (Playback
+/// and Read sequences), that is gone, or whose recording server did not answer has its line all
+/// the same, with `said` in place of the marks: one row stays empty, the others are drawn.
+/// The recording servers are asked for four cameras at a time.
+pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    use futures::StreamExt;
+    let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
+    if ids.is_empty() {
+        return Err(bad("A timeline needs the cameras it is of"));
+    }
+    super::not_too_often(&me.user, "timeline", TIMELINES_A_MINUTE)?;
+    let seen = me.sees(&app, false).await;
+    let number = |key: &str| q.get(key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
+    let (Some(from), Some(to)) = (number("from"), number("to")) else { return Err(bad("A timeline needs the times it is from and to")) };
+    let count = (number("count").unwrap_or(600.0) as u32).clamp(1, MARKS_AT_MOST);
+    if to <= from || to - from > 400.0 * 86_400_000.0 {
+        return Err(bad("These are not the times of a timeline"));
+    }
+    let interval = (((to - from) / count as f64).ceil() as i64).max(1);
+    let lines: Vec<Value> = futures::stream::iter(ids.into_iter().map(|id| {
+        let (app, seen) = (app.clone(), seen.clone());
+        async move {
+            let marks = async {
+                if !may(&seen, &id, |s| &s.playback) {
+                    return Err(NO_PLAYBACK.to_string());
+                }
+                if !may_look_up(&seen, &id) {
+                    return Err(NO_SEQUENCES.to_string());
+                }
+                let place = app.live.place(&id).await.map_err(|(_, text)| if text == crate::live::NO_SUCH_CAMERA { "This camera no longer exists".to_string() } else { text })?;
+                app.recorders.timeline(&place.recorder, &id, from as i64, interval, count).await
+            };
+            match marks.await {
+                Ok(line) => json!({ "camera": id, "recorded": line.recorded, "motion": line.motion }),
+                Err(said) => json!({ "camera": id, "said": crate::log::without_os_error(&said) }),
+            }
+        }
+    }))
+    .buffered(4)
+    .collect()
+    .await;
+    Ok(Json(json!({ "begin": from as i64, "interval": interval, "lines": lines })))
+}
+
+/// Where the sequence before or after a time begins, of sequences given as (begin, end) by begin.
+/// Back from inside a sequence goes to its begin first, unless the time is (nearly) there.
+pub(crate) fn neighbour(sequences: &[(i64, i64)], time: i64, forward: bool) -> Option<i64> {
+    if forward { sequences.iter().map(|s| s.0).find(|begin| *begin > time) } else { sequences.iter().map(|s| s.0).rfind(|begin| *begin < time - 2000) }
+}
+
+/// `GET /api/archive/sequence?cameras=id,id&time=ms&dir=1|-1`: the begin of the next (or the
+/// one before) recording of any of these cameras.
+/// Cameras whose sequences the user may not read are left out; when that leaves none, it is said.
+pub async fn sequence(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    super::not_too_often(&me.user, "sequence", SEQUENCES_A_MINUTE)?;
+    let asked = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
+    let seen = me.sees(&app, false).await;
+    let time = q.get("time").and_then(|t| t.parse::<f64>().ok()).filter(|t| t.is_finite() && *t >= 0.0).ok_or_else(|| bad("The time is missing"))? as i64;
+    let forward = q.get("dir").is_none_or(|d| !d.starts_with('-'));
+    let ids: Vec<String> = asked.iter().filter(|id| may_look_up(&seen, id)).take(app.archive.limits.max_cells).cloned().collect();
+    if ids.is_empty() && !asked.is_empty() {
+        return Err(fail(StatusCode::FORBIDDEN, if asked.iter().any(|id| may(&seen, id, |s| &s.playback)) { NO_SEQUENCES } else { NO_PLAYBACK }));
+    }
+    let found = futures::future::join_all(ids.iter().map(|id| {
+        let app = app.clone();
+        async move {
+            let place = app.live.place(id).await.ok()?;
+            let all = app.recorders.sequences_around(&place.recorder, id, time, 3, 3).await.ok()?;
+            neighbour(&all, time, forward)
+        }
+    }))
+    .await;
+    let to = if forward { found.into_iter().flatten().min() } else { found.into_iter().flatten().max() };
+    Ok(Json(json!({ "time": to })))
+}
+
+#[derive(Deserialize)]
+pub struct SnapshotAsked {
+    camera: String,
+    /// The time of the picture when it is of a recording; without it the picture is live.
+    time: Option<f64>,
+}
+
+/// `POST /api/viewing/snapshot`: the page saved a picture of a camera; written to Activity.
+pub async fn snapshot(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(ask): Json<SnapshotAsked>) -> R {
+    let id = camera_id(&ask.camera)?;
+    let seen = me.sees(&app, false).await;
+    there(&app, &seen, &id).await?;
+    let name = app.live.name(&id).await;
+    let of = match ask.time.filter(|t| t.is_finite() && *t > 0.0).and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64)) {
+        Some(at) => format!("recording of {}", crate::models::moment(at.timestamp_millis())),
+        None => "live picture".to_string(),
+    };
+    app.store.audit(&who, "Snapshot taken", &format!("{name}: {of}"), true);
+    done()
+}
+
+// ---------- exports
+
+#[derive(Deserialize)]
+pub struct ExportAsked {
+    /// One camera (as an earlier page sends it), or `cameras`.
+    #[serde(default)]
+    camera: Option<String>,
+    #[serde(default)]
+    cameras: Vec<String>,
+    from: f64,
+    to: f64,
+    /// Why the recordings are exported: asked of the members of a user group with the switch on.
+    #[serde(default)]
+    reason: Option<String>,
+    /// "mp4" (when not given), "mkv" or "jpeg".
+    #[serde(default)]
+    format: Option<String>,
+    /// For "jpeg": the seconds between two still images.
+    #[serde(default)]
+    every: Option<f64>,
+}
+
+pub(crate) const NO_EXPORT: &str = "Milestone does not allow you to export the recordings of this camera";
+
+/// `GET /api/exports`: the user's own exports, running and finished, and what an export may hold.
+pub async fn exports(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    let l = &app.exports.limits;
+    Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600 } })))
+}
+
+/// `POST /api/exports` `{cameras, from, to, format, every}`: writes the recordings of the cameras
+/// in this span to files, for who may export every one of these cameras in Milestone. Answers at
+/// once; the list tells how far it is.
+pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, Json(ask): Json<ExportAsked>) -> R {
+    let reason = super::reasons::given(ask.reason.as_deref());
+    if reason.is_none() && super::reasons::asked(&app, &me) {
+        return Err(fail(StatusCode::FORBIDDEN, super::reasons::EXPORT_FIRST));
+    }
+    // More cameras than an export holds are refused before anything is looked at, not cut.
+    if ask.camera.iter().count() + ask.cameras.len() > app.exports.limits.cameras {
+        return Err(bad(format!("One export holds at most {} cameras", app.exports.limits.cameras)));
+    }
+    let mut ids: Vec<String> = vec![];
+    for asked in ask.camera.iter().chain(&ask.cameras) {
+        let id = camera_id(asked)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err(bad("Choose at least one camera"));
+    }
+    let format = crate::export::Format::parse(ask.format.as_deref().unwrap_or("mp4"), ask.every).map_err(bad)?;
+    if !(ask.from.is_finite() && ask.to.is_finite() && ask.from > 0.0 && ask.to < 1e14) {
+        return Err(bad("These are not the times of a span"));
+    }
+    let seen = me.sees(&app, false).await;
+    let mut cameras = vec![];
+    for id in ids {
+        if !may(&seen, &id, |s| &s.cameras) {
+            return Err(not_found("This camera"));
+        }
+        let name = app.live.name(&id).await;
+        if !may(&seen, &id, |s| &s.export) {
+            return Err(fail(StatusCode::FORBIDDEN, if cameras.is_empty() && ask.cameras.len() <= 1 { NO_EXPORT.to_string() } else { format!("Milestone does not allow you to export the recordings of {name}") }));
+        }
+        there(&app, &seen, &id).await?;
+        cameras.push((id, name));
+    }
+    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason };
+    let job = app.exports.start(&me.user, order).map_err(|r| if r.conflict { conflict(r.sentence) } else { bad(r.sentence) })?;
+    Ok(Json(json!({ "ok": true, "export": job.json() })))
+}
+
+/// `DELETE /api/exports/{id}`: stops an export that runs, or deletes a finished one with its files.
+pub async fn remove_export(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let (job, running) = app.exports.remove(&me.user, &id).await.ok_or_else(|| not_found("This export"))?;
+    app.store.audit(&who, if running { "Export cancelled" } else { "Export deleted" }, &job.name, true);
+    done()
+}
+
+/// `GET /api/exports/{id}/file`: a finished export of the user, as a download: its one video
+/// file as it is, or a ZIP of its files (several cameras, parts, still images) with `export.txt`.
+/// It is sent piece by piece: an export can be larger than what the service should hold at once.
+/// **The download that took everything deletes the export** (`export::Reading`: when the
+/// answer is dropped, with the one entry "Export downloaded"); one that stopped before the end
+/// leaves it. The download is always sent whole: a `Range` is not looked at, so no part of it
+/// counts as a download.
+/// A HEAD is the page asking whether the download would be handed out: answered the same way, without the files and without an entry.
+pub async fn export_file(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, method: axum::http::Method, Path(id): Path<String>) -> Result<Response, ApiError> {
+    let job = app.exports.file(&me.user, &id).ok_or_else(|| not_found("This export"))?;
+    // The files wait for their download for up to a day, the permission may be gone before: asked
+    // again with every download, for every camera whose recordings are in it (not for one that was
+    // asked for but not exported).
+    let seen = me.sees(&app, false).await;
+    let exported = job.exported();
+    if let Some((_, name)) = exported.iter().find(|(camera, _)| !may(&seen, camera, |s| &s.export)) {
+        return Err(fail(StatusCode::FORBIDDEN, if exported.len() == 1 { EXPORT_NO_LONGER.to_string() } else { format!("Milestone no longer allows you to export the recordings of {name}, so this export cannot be downloaded") }));
+    }
+    if method == axum::http::Method::HEAD {
+        let package = app.exports.package(&job).await.ok_or_else(|| not_found("This export"))?;
+        return Ok(([(axum::http::header::CONTENT_TYPE, package.kind.to_string()), (axum::http::header::CONTENT_LENGTH, package.length.to_string())], ()).into_response());
+    }
+    let reading = app.exports.read(&who, &job).await.ok_or_else(|| not_found("This export"))?;
+    let (length, kind, name) = (reading.length(), reading.kind(), reading.name().to_string());
+    // The name in ASCII for old readers of the header, and as it is (UTF-8) for all others.
+    let plain: String = name.chars().map(|c| if c.is_ascii() && c != '"' && c != '\\' { c } else { '_' }).collect();
+    let coded: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let headers = [(axum::http::header::CONTENT_TYPE, kind.to_string()), (axum::http::header::CONTENT_LENGTH, length.to_string()), (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{coded}"))];
+    Ok((headers, axum::body::Body::from_stream(reading.pieces())).into_response())
+}
+
+// ---------- PTZ
+
+/// Looks for a key anywhere in what Milestone answered, and whether its value says yes.
+fn says_yes(v: &Value, key: &str) -> Option<bool> {
+    match v {
+        Value::Object(map) => {
+            if let Some(found) = map.get(key) {
+                return Some(found.as_bool().unwrap_or_else(|| found.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"))));
+            }
+            // A setting can also be an entry { "key": name, "value": … } of a list.
+            if map.get("key").and_then(Value::as_str).is_some_and(|k| k.eq_ignore_ascii_case(key)) {
+                let value = &map["value"];
+                return Some(value.as_bool().unwrap_or_else(|| value.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"))));
+            }
+            map.values().find_map(|inner| says_yes(inner, key))
+        }
+        Value::Array(list) => list.iter().find_map(|inner| says_yes(inner, key)),
+        _ => None,
+    }
+}
+
+/// `GET /api/ptz/{camera}/capabilities`: what the camera's driver says it can do, and what
+/// the user may do with it.
+pub async fn ptz_capabilities(State(app): State<App>, Extension(me): Extension<Me>, Path(camera): Path<String>) -> R {
+    let id = camera_id(&camera)?;
+    let seen = me.sees(&app, false).await;
+    if !may(&seen, &id, |s| &s.cameras) {
+        return Err(not_found("This camera"));
+    }
+    let (one, its_settings) = (format!("cameras/{id}"), format!("cameras/{id}/settings"));
+    let (camera, settings) = tokio::join!(me.client.call(Method::GET, &one, None), me.client.call(Method::GET, &its_settings, None));
+    let camera = camera.map_err(super::gone("This camera"))?;
+    let ptz = camera["data"]["ptzEnabled"].as_bool().or(camera["ptzEnabled"].as_bool()).unwrap_or(false);
+    let settings = settings.unwrap_or(Value::Null);
+    let can = |key: &str, otherwise: bool| says_yes(&settings, key).unwrap_or(otherwise);
+    Ok(Json(json!({ "ptz": ptz, "move": ptz && may(&seen, &id, |s| &s.ptz), "preset": ptz && may(&seen, &id, |s| &s.preset),
+        "center": can("ptzCenterOnPositionInView", false), "home": can("ptzHomeSupport", false), "diagonal": can("ptzDiagonalSupport", true) })))
+}
+
+/// `GET /api/ptz/{camera}`: the WebSocket a PTZ camera is moved through, for who may move it.
+pub async fn ptz(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(camera): Path<String>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let id = camera.trim().to_lowercase();
+    if !may(&me.sees(&app, false).await, &id, |s| &s.ptz) {
+        return fail(StatusCode::FORBIDDEN, crate::ptz::NO_PTZ).into_response();
+    }
+    let session = cookie(&headers);
+    let (app_of, me_of, id_of) = (app.clone(), me.clone(), id.clone());
+    let rights: crate::ptz::Rights = Arc::new(move || {
+        let (app, me, id, session) = (app_of.clone(), me_of.clone(), id_of.clone(), session.clone());
+        Box::pin(async move {
+            let signed_in = me.still_signed_in(&app, session.as_deref());
+            let seen = me.sees(&app, false).await;
+            (signed_in && may(&seen, &id, |s| &s.ptz), may(&seen, &id, |s| &s.preset))
+        })
+    });
+    let token: crate::ptz::UserToken = Arc::new(move |fresh| {
+        let me = me.clone();
+        Box::pin(async move { me.vms_token(fresh).await })
+    });
+    crate::ptz::upgrade(app.ptz.clone(), who, &id, &headers, app.secure, token, rights, ws)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(name: Option<&str>, layout: Option<&str>, cells: Option<Vec<Option<&str>>>, shared: Option<bool>) -> ViewAsked {
+        ViewAsked { name: name.map(str::to_string), layout: layout.map(str::to_string), grid: None, cells: cells.map(|c| c.into_iter().map(|id| id.map(str::to_string)).collect()), shared }
+    }
+
+    const CAM: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn a_layout_of_ones_own_is_whole_or_refused() {
+        use crate::models::{Grid, GridCell};
+        let cell = |x, y, w, h| GridCell { x, y, w, h };
+        let grid = |cols, rows, cells: Vec<GridCell>| Grid { cols, rows, cells };
+        // One large cell of 3 × 3 with seven small ones round it.
+        let mut cells = vec![cell(0, 0, 3, 3)];
+        cells.extend((0..3).map(|y| cell(3, y, 1, 1)));
+        cells.extend((0..4).map(|x| cell(x, 3, 1, 1)));
+        let good = grid(4, 4, cells.clone());
+        assert_eq!(good.check(), Ok(()));
+        assert_eq!(grid(1, 1, vec![cell(0, 0, 1, 1)]).check(), Ok(()));
+        assert_eq!(grid(8, 8, (0..64).map(|i| cell(i % 8, i / 8, 1, 1)).collect()).check(), Ok(()));
+        assert_eq!(grid(9, 1, vec![cell(0, 0, 9, 1)]).check(), Err("A layout has 1 to 8 columns and 1 to 8 rows"));
+        assert_eq!(grid(0, 2, vec![]).check(), Err("A layout has 1 to 8 columns and 1 to 8 rows"));
+        assert_eq!(grid(2, 2, vec![]).check(), Err("A layout has 1 to 64 cells"));
+        assert_eq!(grid(2, 2, vec![cell(0, 0, 2, 2), cell(1, 1, 1, 1)]).check(), Err("Two cells of the layout overlap"));
+        assert_eq!(grid(2, 2, vec![cell(0, 0, 2, 1)]).check(), Err("The cells of the layout leave a part of it empty"));
+        for outside in [cell(1, 0, 2, 1), cell(0, 2, 1, 1), cell(0, 0, 0, 1), cell(0, 0, 1, u32::MAX), cell(u32::MAX, 0, 2, 1)] {
+            assert_eq!(grid(2, 2, vec![outside]).check(), Err("A cell of the layout is outside of it"));
+        }
+        // In a view: the cells follow the layout, cameras stay by the order of the cells.
+        let mut view = SavedView { owner: "guard".into(), ..SavedView::default() };
+        fill(&mut view, ViewAsked { grid: Some(good.clone()), ..asked(Some("Yard"), None, Some(vec![Some(CAM)]), None) }, false, &[]).unwrap();
+        assert_eq!((view.layout.as_str(), view.cells.len(), view.cells[0].as_deref(), view.grid.as_ref()), ("custom", 8, Some(CAM), Some(&good)));
+        assert_eq!(fill(&mut view.clone(), ViewAsked { grid: Some(grid(2, 2, vec![cell(0, 0, 2, 1)])), ..asked(None, None, None, None) }, false, &[]).unwrap_err().0, StatusCode::BAD_REQUEST);
+        // A known layout after it takes the drawn one away.
+        fill(&mut view, asked(None, Some("2x2"), None, None), false, &[]).unwrap();
+        assert_eq!((view.layout.as_str(), view.cells.len(), &view.grid), ("2x2", 4, &None));
+    }
+
+    #[test]
+    fn a_view_is_checked_before_it_is_kept() {
+        let mut view = SavedView { owner: "guard".into(), ..SavedView::default() };
+        // A name, a known layout, cameras that are ids; the cells are filled up to the layout.
+        fill(&mut view, asked(Some("  Gates "), Some("1+5"), Some(vec![Some(&CAM.to_uppercase()), None, Some("")]), None), false, &[]).unwrap();
+        assert_eq!((view.name.as_str(), view.layout.as_str(), view.cells.len(), view.cells[0].as_deref(), &view.cells[1], &view.cells[2], view.shared), ("Gates", "1+5", 6, Some(CAM), &None, &None, false));
+        // A smaller layout cuts the cells; only what was asked is changed.
+        fill(&mut view, asked(None, Some("1"), None, None), false, &[]).unwrap();
+        assert_eq!((view.name.as_str(), view.cells.clone()), ("Gates", vec![Some(CAM.to_string())]));
+        let status = |r: Result<(), ApiError>| r.unwrap_err().0;
+        assert_eq!(status(fill(&mut view.clone(), asked(Some(" "), None, None, None), false, &[])), StatusCode::BAD_REQUEST);
+        assert_eq!(status(fill(&mut view.clone(), asked(Some(&"x".repeat(81)), None, None, None), false, &[])), StatusCode::BAD_REQUEST);
+        assert_eq!(status(fill(&mut view.clone(), asked(None, Some("5x5"), None, None), false, &[])), StatusCode::BAD_REQUEST);
+        assert_eq!(status(fill(&mut view.clone(), asked(None, None, Some(vec![Some("not-an-id")]), None), false, &[])), StatusCode::BAD_REQUEST);
+        assert_eq!(status(fill(&mut SavedView::default(), asked(None, None, None, None), false, &[])), StatusCode::BAD_REQUEST);
+        // Sharing is for administrators, and so is taking it back.
+        assert_eq!(status(fill(&mut view.clone(), asked(None, None, None, Some(true)), false, &[])), StatusCode::FORBIDDEN);
+        let mut shared = view.clone();
+        fill(&mut shared, asked(None, None, None, Some(true)), true, &[]).unwrap();
+        assert!(shared.shared);
+        assert_eq!(status(fill(&mut shared.clone(), asked(None, None, None, Some(false)), false, &[])), StatusCode::FORBIDDEN);
+        fill(&mut shared.clone(), asked(Some("Gates 2"), None, None, Some(true)), false, &[]).unwrap();
+        // One name once per list: the user's own views, and the shared ones.
+        let other = SavedView { name: "gates".into(), owner: "GUARD".into(), ..SavedView::default() };
+        assert_eq!(status(fill(&mut view.clone(), asked(None, None, None, None), false, &[other.clone()])), StatusCode::CONFLICT);
+        fill(&mut view.clone(), asked(None, None, None, None), false, &[SavedView { owner: "someone else".into(), ..other.clone() }, SavedView { shared: true, ..other }]).unwrap();
+        fill(&mut view.clone(), asked(None, None, None, None), false, &[view.clone()]).unwrap();
+    }
+
+    #[test]
+    fn views_are_kept_per_user_and_shared_ones_are_for_everyone() {
+        let store = crate::store::Store::open(&std::env::temp_dir().join(format!("oxc-views-{}.db", Uuid::new_v4().simple()))).unwrap();
+        let mut mine = SavedView { name: "Mine".into(), owner: "guard".into(), layout: "1+7".into(), cells: vec![Some(CAM.into()), None], ..SavedView::default() };
+        let mut theirs = SavedView { name: "Theirs".into(), owner: "boss".into(), ..SavedView::default() };
+        let mut common = SavedView { name: "Common".into(), owner: "boss".into(), shared: true, ..SavedView::default() };
+        for v in [&mut mine, &mut theirs, &mut common] {
+            store.save_view(v);
+        }
+        let all = store.views();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all.iter().find(|v| v.id == mine.id).unwrap(), &mine);
+        let seen_by = |user: &str| { let mut names: Vec<String> = all.iter().filter(|v| v.shared || v.owner.eq_ignore_ascii_case(user)).map(|v| v.name.clone()).collect(); names.sort(); names };
+        assert_eq!((seen_by("Guard"), seen_by("boss"), seen_by("visitor")), (vec!["Common".to_string(), "Mine".into()], vec!["Common".to_string(), "Theirs".into()], vec!["Common".to_string()]));
+        // Saved again it is changed, not doubled; deleted it is gone.
+        mine.name = "Mine 2".into();
+        store.save_view(&mut mine);
+        assert_eq!((store.views().len(), store.views().iter().find(|v| v.id == mine.id).unwrap().name.as_str()), (3, "Mine 2"));
+        store.delete_view(theirs.id);
+        assert_eq!(store.views().len(), 2);
+    }
+
+    #[test]
+    fn what_a_user_may_do_with_a_camera_comes_from_their_rights() {
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        let seen = Some(Arc::new(Visible { cameras: set(&[CAM, "b"]), live: set(&[CAM]), playback: set(&["b"]), ptz: set(&[CAM]), ..Default::default() }));
+        assert!(may(&seen, &CAM.to_uppercase(), |s| &s.live) && !may(&seen, CAM, |s| &s.playback) && may(&seen, "b", |s| &s.playback) && !may(&seen, "b", |s| &s.ptz) && !may(&seen, "c", |s| &s.cameras));
+        assert!(!may(&seen, CAM, |s| &s.export) && !may(&seen, CAM, |s| &s.preset));
+        // An administrator is not filtered.
+        assert!(may(&None, "anything", |s| &s.ptz));
+        // Groups keep only the cameras the user sees, and a group without any is left out.
+        let tree = json!({ "id": "g", "name": "Site", "cameraGroups": [{ "id": "g1", "name": "Empty", "cameras": [{ "id": "zzz", "name": "Hidden" }] }, { "id": "g2", "name": "Yard", "cameras": [{ "id": "B", "name": "Cam 10" }, { "id": CAM, "name": "Cam 2" }, { "id": "zzz", "name": "Hidden" }] }], "cameras": [] });
+        assert_eq!(group_out(&tree, &set(&[CAM, "b"])).unwrap(), json!({ "id": "g", "name": "Site", "groups": [{ "id": "g2", "name": "Yard", "groups": [], "cameras": [CAM, "b"] }], "cameras": [] }));
+        assert_eq!(group_out(&tree, &set(&[])), None);
+    }
+
+    #[test]
+    fn a_view_of_xprotect_gives_the_place_and_the_camera_of_each_cell() {
+        // The shape is that of a real 2026 R2 answer; ids and names replaced.
+        let view = json!({ "id": "v1", "name": "Entrance", "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>500</Height></Size></ViewItem><ViewItem><Position><X>0</X><Y>500</Y></Position><Size><Width>500</Width><Height>500</Height></Size></ViewItem><ViewItem><Position><X>500</X><Y>500</Y></Position><Size><Width>500</Width><Height>500</Height></Size></ViewItem></ViewItems>",
+            "viewItem": [
+                { "viewItemPosition": 1, "viewItemDefinitionXml": format!("<viewitem id=\"a\" displayname=\"Camera\" type=\"VideoOS.RemoteClient.Application.Data.ContentTypes.CameraContentType.CameraViewItem, VideoOS.RemoteClient.Application\"><iteminfo cameraid=\"{}\" lastknowncameradisplayname=\"Door\" livestreamid=\"00000000-0000-0000-0000-000000000000\" /><properties /></viewitem>", CAM.to_uppercase()) },
+                { "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"b\" displayname=\"Map\" type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, VideoOS.RemoteClient.Plugin.Map\"><iteminfo mapguid=\"2f0c7f3a-1111-4158-8e58-dad2be964757\" /><properties /></viewitem>" },
+                { "viewItemPosition": 9, "viewItemDefinitionXml": "<viewitem />" } ] });
+        assert_eq!(xprotect_view(&view), json!({ "id": "v1", "name": "Entrance", "modified": null, "cells": [{ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 500.0, "camera": null, "other": "Map" }, { "x": 0.0, "y": 500.0, "w": 500.0, "h": 500.0, "camera": CAM }, { "x": 500.0, "y": 500.0, "w": 500.0, "h": 500.0 }] }));
+        // Groups without a view in them are not shown, but for the user's private group, which is called so.
+        let groups = json!({ "id": "g", "name": "Top", "viewGroups": [{ "id": "e", "name": "Nothing here", "views": [] }, { "id": "p", "name": "Gates", "views": [view] }] });
+        let out = xprotect_group(&groups).unwrap();
+        assert_eq!((out["groups"].as_array().unwrap().len(), &out["groups"][0]["name"], &out["groups"][0]["views"][0]["name"], &out["private"]), (1, &json!("Gates"), &json!("Entrance"), &json!(false)));
+        let mine = xprotect_group(&json!({ "id": "P", "name": "[BASIC]\\anna", "displayName": "Private" })).unwrap();
+        assert_eq!(mine, json!({ "id": "p", "name": "Private", "private": true, "groups": [], "views": [] }));
+    }
+
+    #[test]
+    fn a_drawn_layout_becomes_the_places_and_the_icon_milestone_keeps() {
+        let grid: Grid = serde_json::from_value(json!({ "cols": 3, "rows": 2, "cells": [{ "x": 0, "y": 0, "w": 2, "h": 2 }, { "x": 2, "y": 0, "w": 1, "h": 1 }, { "x": 2, "y": 1, "w": 1, "h": 1 }] })).unwrap();
+        let xml = layout_xml(&grid);
+        assert_eq!(xml, "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>666</Width><Height>1000</Height></Size></ViewItem><ViewItem><Position><X>666</X><Y>0</Y></Position><Size><Width>334</Width><Height>500</Height></Size></ViewItem><ViewItem><Position><X>666</X><Y>500</Y></Position><Size><Width>334</Width><Height>500</Height></Size></ViewItem></ViewItems>");
+        // Read back as the page reads a view of XProtect: the same places.
+        let back = xprotect_view(&json!({ "id": "v", "name": "n", "layoutViewItems": xml }));
+        assert_eq!(back["cells"].as_array().unwrap().iter().map(|c| (c["x"].as_f64().unwrap() as u32, c["w"].as_f64().unwrap() as u32)).collect::<Vec<_>>(), [(0, 666), (666, 334), (666, 334)]);
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, layout_icon(&grid)).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n") && png[12..16] == *b"IHDR" && png[16..24] == [0, 0, 0, 16, 0, 0, 0, 16] && png.ends_with(&[0xae, 0x42, 0x60, 0x82]));
+    }
+
+    #[test]
+    fn a_cell_of_a_view_of_xprotect_is_a_camera_nothing_or_what_it_showed() {
+        let cells = cells_asked(vec![json!(CAM.to_uppercase()), Value::Null, json!({ "keep": 1 }), json!("")], 4, 2).unwrap();
+        assert_eq!(cells, [Cell::Camera(CAM.into()), Cell::Empty, Cell::Keep(1), Cell::Empty]);
+        assert_eq!(cells_asked(vec![Value::Null], 2, 0).unwrap_err().1["error"], "This layout has 2 cells, and 1 were sent");
+        assert!(cells_asked(vec![json!({ "keep": 2 })], 1, 2).is_err() && cells_asked(vec![json!({ "keep": 0, "xml": "<x/>" })], 1, 2).is_err() && cells_asked(vec![json!("no camera")], 1, 0).is_err() && cells_asked(vec![json!(5)], 1, 0).is_err());
+        // A camera's item as the Smart Client writes it, its name made safe for the XML; what is kept gets an id of its own.
+        let item = camera_item("i1", CAM, "Gate \"North\" <1> & 2", "c1");
+        assert!(item.contains(&format!("cameraid=\"{CAM}\"")) && item.contains("lastknowncameradisplayname=\"Gate &quot;North&quot; &lt;1&gt; &amp; 2\"") && item.contains("smartClientId=\"c1\""));
+        assert_eq!(item_camera(&item).as_deref(), Some(CAM));
+        assert_eq!(kept_item("<viewitem id=\"old\" displayname=\"Map\"><iteminfo id=\"inner\" /></viewitem>", "new"), "<viewitem id=\"new\" displayname=\"Map\"><iteminfo id=\"inner\" /></viewitem>");
+        assert_eq!(item_kind(&empty_item("e", "c")), "EmptyViewItem");
+        assert!(xview_name("  ").is_err() && xview_name(&"x".repeat(81)).is_err() && xview_name("a\nb").is_err() && xview_name(" Gate ").unwrap() == "Gate");
+    }
+
+    #[test]
+    fn the_sequence_before_and_after_a_time_is_found() {
+        let all = [(1_000, 5_000), (20_000, 30_000), (60_000, 61_000)];
+        assert_eq!((neighbour(&all, 2_000, true), neighbour(&all, 20_000, true), neighbour(&all, 60_000, true)), (Some(20_000), Some(60_000), None));
+        // Back from the middle of a sequence: its begin. From (nearly) its begin: the one before.
+        assert_eq!((neighbour(&all, 25_000, false), neighbour(&all, 21_500, false), neighbour(&all, 1_500, false)), (Some(20_000), Some(1_000), None));
+    }
+
+    #[test]
+    fn a_setting_is_found_wherever_milestone_puts_it() {
+        let nested = json!({ "data": { "ptz": [{ "displayName": "PTZ", "ptzHomeSupport": "True", "ptzCenterOnPositionInView": false }] } });
+        assert_eq!((says_yes(&nested, "ptzHomeSupport"), says_yes(&nested, "ptzCenterOnPositionInView"), says_yes(&nested, "ptzDiagonalSupport")), (Some(true), Some(false), None));
+        let listed = json!({ "array": [{ "key": "PtzHomeSupport", "value": "true" }] });
+        assert_eq!(says_yes(&listed, "ptzHomeSupport"), Some(true));
+    }
+
+    #[test]
+    fn the_time_a_view_of_recordings_begins_at_is_one_recordings_can_be_of() {
+        let now = 1_796_900_000_000;
+        assert_eq!(begin_time(None, now).unwrap(), now - 60_000);
+        assert_eq!((begin_time(Some("1796800000000"), now).unwrap(), begin_time(Some("946684800000.4"), now).unwrap(), begin_time(Some(&(now + AHEAD_MS).to_string()), now).unwrap()), (1_796_800_000_000, EARLIEST_MS, now + AHEAD_MS));
+        for wrong in ["0", "-5", "946684799999", "99999999999999", "1e300", "NaN", "inf", "soon", "", &(now + AHEAD_MS + 1).to_string()] {
+            let refused = begin_time(Some(wrong), now).unwrap_err();
+            assert_eq!((refused.0, refused.1["error"].as_str()), (StatusCode::BAD_REQUEST, Some("This is not a time recordings can be of")), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_request_names_cameras_by_their_ids_and_no_more_than_a_layout_has_cells() {
+        let other = "AAAAAAAA-2222-4333-8444-555555555555";
+        assert_eq!(cameras_asked(&format!(" {CAM}, ,{other},")).unwrap(), [CAM.to_string(), other.to_lowercase()]);
+        assert!(cameras_asked("").unwrap().is_empty());
+        assert_eq!(cameras_asked(&format!("{CAM},../roles")).unwrap_err().0, StatusCode::BAD_REQUEST);
+        assert_eq!(cameras_asked(&vec![CAM; 64].join(",")).unwrap().len(), 64);
+        assert_eq!(cameras_asked(&vec![CAM; 65].join(",")).unwrap_err().0, StatusCode::BAD_REQUEST);
+        // A view takes no more cells than a layout can have either.
+        let mut view = SavedView { owner: "guard".into(), ..SavedView::default() };
+        assert_eq!(fill(&mut view, asked(Some("Many"), None, Some(vec![Some(CAM); 65]), None), false, &[]).unwrap_err().0, StatusCode::BAD_REQUEST);
+        fill(&mut view, asked(Some("Many"), None, Some(vec![Some(CAM); 64]), None), false, &[]).unwrap();
+    }
+
+    #[test]
+    fn the_timeline_and_the_search_for_recordings_need_playback_and_read_sequences() {
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        let seen = Some(Arc::new(Visible { cameras: set(&[CAM, "b", "c"]), playback: set(&[CAM, "b"]), sequences: set(&[CAM, "c"]), ..Default::default() }));
+        assert!(may_look_up(&seen, CAM) && may_look_up(&seen, &CAM.to_uppercase()));
+        // Playback alone is not enough, and neither is Read sequences alone.
+        assert!(!may_look_up(&seen, "b") && !may_look_up(&seen, "c") && !may_look_up(&seen, "d"));
+        // An administrator is not filtered.
+        assert!(may_look_up(&None, "anything"));
+    }
+
+    #[test]
+    fn an_export_is_downloaded_only_while_the_camera_may_still_be_exported() {
+        // What `export_file` asks with every download: the rights as they are now, not as they
+        // were when the export was made.
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        let then = Some(Arc::new(Visible { cameras: set(&[CAM]), export: set(&[CAM]), ..Default::default() }));
+        let now = Some(Arc::new(Visible { cameras: set(&[CAM]), ..Default::default() }));
+        assert!(may(&then, CAM, |s| &s.export) && !may(&now, CAM, |s| &s.export) && may(&None, CAM, |s| &s.export));
+        assert!(EXPORT_NO_LONGER.starts_with("Milestone no longer allows you to export"));
+    }
+}

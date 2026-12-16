@@ -1,0 +1,70 @@
+name: dependencies
+
+# Daily: is anything OpenXClient uses known to be vulnerable? The crates of Cargo.lock (also the transitive ones)
+# against the RustSec advisory database, and the website's npm packages (site/package-lock.json) against the GitHub
+# advisory database. Also for every pull request and push to main that changes what is depended on, so a
+# vulnerable version is caught before it lands. Fails on any finding. Only lock files are read: nothing is built
+# and no package script runs.
+on:
+  schedule:
+    - cron: '47 4 * * *' # every day 04:47 UTC
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'site/package.json'
+      - 'site/package-lock.json'
+      - '.github/workflows/dependencies.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'site/package.json'
+      - 'site/package-lock.json'
+      - '.github/workflows/dependencies.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo:
+    name: crates (cargo audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Warnings (a crate marked unmaintained, for example) are printed but do not fail the job; a vulnerability does.
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
+  npm:
+    name: website packages (npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # npm audit reads package-lock.json only; nothing is installed.
+      - name: npm audit (site)
+        run: npm audit --audit-level=low

@@ -1,0 +1,689 @@
+// Pieces several views share: a dialog with a form, a menu at the pointer, tables that are comfortable to read.
+import { openPopup } from '../kit/kit.js';
+import { h, fill, ic, toast, byName } from './util.js';
+import { isAdminUser, ADMIN_WHY } from './state.js';
+
+/** "AB" of "Anna Berg", "AN" of "anna": the initials a face shows. */
+export const initials = (name) => { const w = String(name).replace(/^.*\\/, '').split(/[\s._-]+/).filter((x) => /^\p{L}/u.test(x)); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
+/** People as a row of overlapping initials, "+N" for the rest; all names are its label and its tip. */
+export function faces(names, most = 7) {
+  const all = [...names].sort(byName);
+  return h('span', { class: 'faces', role: 'img', 'aria-label': all.join(', '), 'data-tip': all.join('\n') },
+    all.slice(0, most).map((n) => h('span', { class: 'face' }, initials(n))), all.length > most ? h('span', { class: 'face more' }, `+${all.length - most}`) : null);
+}
+
+/** Runs a job and says what went wrong, if anything did. Answers whether it went well. */
+export async function run(job, said) {
+  try {
+    await job();
+    if (said) toast(typeof said === 'function' ? said() : said, { kind: 'ok' });
+    return true;
+  } catch (e) {
+    toast(e.message, { kind: 'bad' });
+    return false;
+  }
+}
+
+/**
+ * A dialog with a form. `primary.run({ say })` saves: when it throws, the sentence is shown and the
+ * dialog stays; `remove.run()` is a red button on the left that must be pressed twice.
+ * Resolves to "saved", "removed" or "" when it was closed. `ready({ save })` is given the saving
+ * button once it is there, for a dialog that enables it only when something was typed.
+ * While a job runs its button turns and the dialog cannot be closed: what was sent is not taken
+ * for cancelled, and nothing is started twice. A job ends when Milestone has answered and the page
+ * shows it; `say(text)` tells under the form how far it is. `enter: false` leaves saving to the
+ * button alone. Passwords typed into it go when it closes.
+ */
+export function formDialog({ title, wide = false, body, primary, remove = null, ready = null, enter = true, cancel: cancelText = 'Cancel' }) {
+  return new Promise((resolve) => {
+    const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
+    const far = h('p', { class: 'form-busy', hidden: true, role: 'status' });
+    const save = h('button', { slot: 'foot', class: `pill ${primary.danger ? 'danger' : 'primary'}`, type: 'button' }, primary.label);
+    const cancel = h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, cancelText);
+    const gone = remove && h('button', { slot: 'foot', class: 'pill danger at-start', type: 'button', 'data-confirm': 'Press again to confirm' }, remove.label);
+    const d = h('ak-dialog', { label: title, class: wide ? 'wide' : '' }, body, far, error, gone, cancel, save);
+    let result = '';
+    let busy = false;
+    const say = (text) => { far.textContent = text || ''; far.hidden = !text; };
+    const act = async (job, outcome, button) => {
+      if (busy) return;
+      busy = true;
+      error.hidden = true;
+      const buttons = [save, cancel, gone].filter(Boolean).map((b) => [b, b.disabled]);
+      for (const [b] of buttons) b.disabled = true;
+      button.classList.add('busy');
+      d.toggleAttribute('fixed', true); // no close button, not by Escape, not by a press beside it
+      try {
+        if ((await job({ say, label: (text) => { save.textContent = text; } })) === false) return;
+        result = outcome;
+        busy = false;
+        d.close();
+      } catch (e) {
+        error.textContent = e.message;
+        error.hidden = false;
+      } finally {
+        busy = false;
+        say('');
+        button.classList.remove('busy');
+        d.toggleAttribute('fixed', false);
+        for (const [b, off] of buttons) b.disabled = off;
+      }
+    };
+    save.addEventListener('click', () => act(primary.run, 'saved', save));
+    gone?.addEventListener('click', () => act(remove.run, 'removed', gone));
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && busy) { e.preventDefault(); return; }
+      if (enter && e.key === 'Enter' && !e.shiftKey && !e.target.closest('textarea, button, [role="listbox"], [aria-haspopup], [role="searchbox"], [type="search"]') && e.target.type !== 'search' && e.target.closest('input')) {
+        e.preventDefault();
+        save.click();
+      }
+    });
+    d.addEventListener('close', (e) => {
+      // A select inside that closes its list makes the kit's dialog say "close" too: only a real closing counts.
+      if (e.target !== d || d.querySelector('dialog')?.open) return;
+      if (busy && !d.dataset.gone) { d.open(); return; } // the browser closed it all the same (Escape twice): it stays until the job is over
+      resolve(result);
+      // After the caller has read them: nothing of a password outlives its dialog.
+      setTimeout(() => { for (const f of d.querySelectorAll('ak-field[type="password"]')) f.value = ''; }, 0);
+      setTimeout(() => d.remove(), 400);
+    });
+    // What was typed is not lost to a press beside the dialog: from then on it closes by its buttons and Escape only.
+    const typed = () => { d.dataset.typed = '1'; };
+    d.addEventListener('input', typed);
+    d.addEventListener('change', typed);
+    d.addEventListener('click', (e) => { if (d.dataset.typed && e.target === d.querySelector('dialog')) e.stopPropagation(); }, true); // before the kit's own listener, which closes on it
+    document.body.append(d);
+    ready?.({ save });
+    d.open();
+    setTimeout(() => (d.querySelector('.ak-body input:not([type=checkbox])') || (primary.danger ? cancel : save)).focus(), 50);
+  });
+}
+
+/**
+ * A question before something is done. Resolves to whether it was confirmed. With `run` the
+ * confirming button does the work itself: it turns while Milestone is at it, the dialog stays
+ * until `run` is over (the page shows the new state by then), and stays open with the sentence
+ * should it fail. `body` are more things to show under the question, `danger` paints the button red.
+ */
+export async function confirmDialog(question, { title = 'Are you sure?', ok = 'OK', cancel = 'Cancel', danger = false, run = null, body = null, wide = false } = {}) {
+  return (await formDialog({ title, wide, cancel, enter: false, body: [question ? h('p', { class: 'ak-ask' }, question) : null, body], primary: { label: ok, danger, run: run || (() => {}) } })) === 'saved';
+}
+
+/** Closes every dialog and menu, whatever it is doing: nobody is signed in any more, or the shell is built again. */
+export function closeDialogs() {
+  shut?.();
+  for (const d of document.querySelectorAll('ak-dialog')) {
+    d.dataset.gone = '1';
+    d.removeAttribute('fixed');
+    try { d.close(); } catch { /* not open */ }
+    setTimeout(() => d.remove(), 0);
+  }
+  atWork.clear();
+}
+
+const atWork = new Set(); // what `working` is doing right now, by key
+/**
+ * Something that was started without a dialog (a menu, a drop, a key): nothing else can be
+ * started while it runs, a small dialog says what is being done once it takes a moment, and it
+ * stays open with the sentence should it fail. `job` ends when the page shows the new state;
+ * `said` is the message when it went well. Answers whether it did. `key` names what it works on:
+ * a second start on the same thing while the first runs does nothing.
+ */
+export async function working(text, job, said = '', key = text) {
+  if (atWork.has(key)) return false;
+  atWork.add(key);
+  const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
+  const line = h('p', { class: 'form-busy', role: 'status' }, text);
+  const close = h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true, hidden: true }, 'Close');
+  const d = h('ak-dialog', { label: text.replace(/…$/, ''), fixed: true, class: 'working' }, line, error, close);
+  let closed = false;
+  d.addEventListener('close', (e) => { if (e.target === d && !d.querySelector('dialog')?.open) { closed = true; setTimeout(() => d.remove(), 400); } });
+  // While it works it does not close: a second Escape would close a dialog that refused the first.
+  d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && d.hasAttribute('fixed')) e.preventDefault(); });
+  let shown = false;
+  const show = () => { if (shown) return; shown = true; document.body.append(d); d.open(); };
+  const late = setTimeout(show, 350); // what is over at once shows no dialog
+  try {
+    await job();
+    clearTimeout(late);
+    if (shown) d.close();
+    if (said) toast(typeof said === 'function' ? said() : said, { kind: 'ok' });
+    return true;
+  } catch (e) {
+    clearTimeout(late);
+    if (d.dataset.gone) return false; // signed out meanwhile
+    if (closed) { toast(e.message, { kind: 'bad' }); return false; } // its dialog is gone: said all the same
+    show();
+    line.hidden = true;
+    error.textContent = e.message;
+    error.hidden = false;
+    close.hidden = false;
+    d.toggleAttribute('fixed', false);
+    return false;
+  } finally { atWork.delete(key); }
+}
+
+/**
+ * Does the same to several things, one after another, and shows how far it is ("3 of 7 · name").
+ * `items` with `name(item)` and `job(item)`; `after()` runs once at the end (reading the tree
+ * again) while the dialog still stands. It can be stopped: what is in work is finished, the rest
+ * is left. What failed is listed, and then the dialog stays until it is closed. Resolves to
+ * { done, failed: [{ item, error }], left } when it closes.
+ */
+export function progressDialog({ title, items, name, job, after = null, doing = '' }) {
+  return new Promise((resolve) => {
+    const done = [];
+    const failed = [];
+    let stopped = false;
+    let over = false;
+    const bar = h('ak-progress', { label: title, value: 0 });
+    const line = h('p', { class: 'form-busy', role: 'status' });
+    const list = h('div', { class: 'group progress-failed', hidden: true });
+    const sum = h('p', { class: 'sec', hidden: true });
+    const stop = h('button', { slot: 'foot', class: 'pill', type: 'button' }, 'Stop');
+    const close = h('button', { slot: 'foot', class: 'pill primary', type: 'button', 'data-close': true, hidden: true }, 'Close');
+    const d = h('ak-dialog', { label: title, fixed: true, class: 'wide working' }, bar, line, sum, list, stop, close);
+    stop.addEventListener('click', () => { stopped = true; stop.disabled = true; stop.textContent = 'Stopping…'; });
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !over) e.preventDefault(); });
+    d.addEventListener('close', (e) => {
+      if (e.target !== d) return;
+      if (!over && !d.dataset.gone) { d.open(); return; }
+      stopped = true;
+      resolve({ done, failed, left: items.length - done.length - failed.length });
+      setTimeout(() => d.remove(), 400);
+    });
+    document.body.append(d);
+    d.open();
+    (async () => {
+      for (let i = 0; i < items.length && !stopped; i++) {
+        line.textContent = `${i + 1} of ${items.length} · ${doing ? `${doing} ` : ''}${name(items[i])}`;
+        try { await job(items[i]); done.push(items[i]); } catch (e) {
+          failed.push({ item: items[i], error: e.message });
+          list.hidden = false;
+          list.append(h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, name(items[i])), h('span', { class: 'sub bad' }, e.message))));
+        }
+        bar.value = Math.round(((i + 1) / items.length) * 100);
+      }
+      stop.hidden = true;
+      if (after) { line.textContent = 'Reading the result…'; try { await after({ done, failed }); } catch { /* the next reading shows it */ } }
+      over = true;
+      const left = items.length - done.length - failed.length;
+      if (!failed.length && !left) { d.close(); return; }
+      // Something failed or was left: it stays open and says so.
+      line.hidden = true;
+      bar.hidden = true;
+      sum.hidden = false;
+      sum.textContent = [`${done.length} of ${items.length} done`, failed.length ? `${failed.length} failed` : null, left ? `${left} not started` : null].filter(Boolean).join(' · ');
+      close.hidden = false;
+      d.toggleAttribute('fixed', false);
+    })();
+  });
+}
+
+/**
+ * Asked before a page with unsaved changes is left. Resolves to "save", "discard" or "" (stay).
+ * Without `canSave` (a page that cannot save from here) only "Discard" and "Stay" are offered.
+ */
+export function unsavedDialog(canSave) {
+  return new Promise((resolve) => {
+    let result = '';
+    const button = (text, cls, outcome) => h('button', { slot: 'foot', class: `pill ${cls}`, type: 'button', onclick: () => { result = outcome; d.close(); } }, text);
+    const d = h('ak-dialog', { label: 'Unsaved changes' }, h('p', {}, canSave ? 'The changes on this page are not saved. Save them before leaving?' : 'The changes on this page are not saved.'),
+      button('Stay', '', ''), button('Discard', 'danger', 'discard'), canSave ? button('Save', 'primary', 'save') : null);
+    d.addEventListener('close', (e) => {
+      if (e.target !== d || d.querySelector('dialog')?.open) return;
+      resolve(result);
+      setTimeout(() => d.remove(), 400);
+    });
+    document.body.append(d);
+    d.open();
+  });
+}
+
+/** A field with its caption above, for a dialog. */
+export function field(label, props = {}) {
+  return h('ak-field', { label, ...props });
+}
+
+let shut = null;
+/**
+ * A short list of things to do, opened at the pointer. `items`: { label, icon, danger, disabled, key, run } or null for nothing,
+ * { sep: true } for a line between groups; `key` is the key that does the same where the menu was opened (shown, not bound).
+ * An entry with `items` instead of `run` opens them beside it (under the mouse, at a press, by → or Enter; ← goes back).
+ * No line above the entries says what they act on (the user knows what was pressed): `title` only names the menu for a screen reader.
+ */
+export function menuAt(x, y, items, title = '') {
+  shut?.();
+  const anchor = h('div', { class: 'menu-anchor' });
+  anchor.style.left = `${x}px`;
+  anchor.style.top = `${y}px`;
+  const from = document.activeElement;
+  let panel = null;
+  const clean = () => { panel?.closeSub(); anchor.remove(); panel?.remove(); shut = null; if (panel?.contains(document.activeElement) || document.activeElement === document.body) from?.focus?.(); };
+  panel = menuPanel(items, title, () => shut?.());
+  if (!panel) return;
+  document.body.append(anchor, panel);
+  const close = openPopup(panel, anchor, { gap: 2, onClose: clean });
+  shut = () => { close(); clean(); };
+  setTimeout(() => { if (panel.isConnected) panel.mark(0); }, 0);
+}
+
+/** The panel of a menu with its keys; a further panel of an entry lies inside it, so a press there is no press outside. */
+function menuPanel(items, title, end, back = null) {
+  // What deletes or removes stands apart below a line. Lines only between entries: none at either end and never two together.
+  const given = items.filter(Boolean);
+  const bad = given.findIndex((x) => x.danger);
+  if (bad > 0) given.splice(bad, 0, { sep: true });
+  const list = [];
+  for (const x of given) if (!x.sep || (list.length && !list[list.length - 1].sep)) list.push(x);
+  if (list[list.length - 1]?.sep) list.pop();
+  if (!list.some((x) => !x.sep)) return null;
+  // The column of icons is there only when an entry has one.
+  const icons = list.some((x) => x.icon);
+  const panel = h('div', { class: `ak-list menu${icons ? ' ak-icons' : ''}`, role: 'menu', 'aria-label': title || null }, list.map((item, i) => item.sep ? h('div', { class: 'menu-sep', role: 'separator' }) : h('div', { class: `ak-opt${item.danger ? ' danger' : ''}${item.items ? ' has-sub' : ''}`, role: 'menuitem', tabindex: '-1', 'aria-disabled': item.disabled ? 'true' : null, 'aria-haspopup': item.items ? 'menu' : null, 'aria-keyshortcuts': item.key || null, dataset: { at: i }, prop: { innerHTML: `${icons ? (item.icon ? ic(item.icon) : '<i></i>') : ''}<span></span>${item.key ? '<kbd class="menu-key"></kbd>' : ''}${item.items ? ic('chevron', 'sub') : ''}` } })));
+  const all = [...panel.querySelectorAll(':scope > .ak-opt')];
+  all.forEach((o) => { const item = list[Number(o.dataset.at)]; o.querySelector('span').textContent = item.label; if (item.key) o.querySelector('.menu-key').textContent = item.key; });
+  // The keys pass over what cannot be chosen.
+  const opts = all.filter((o) => o.getAttribute('aria-disabled') !== 'true');
+  const mine = (e) => e.target.closest?.('[role="menu"]') === panel;
+  let sub = null; // { o, close }
+  let timer = null;
+  const subClose = () => { clearTimeout(timer); if (!sub) return; const s = sub; sub = null; s.panel.closeSub(); s.close(); s.o.setAttribute('aria-expanded', 'false'); };
+  const subOpen = (o, focus) => {
+    clearTimeout(timer);
+    if (sub?.o === o) { if (focus) sub.panel.mark(0); return; }
+    subClose();
+    const r = o.getBoundingClientRect();
+    const at = h('div', { class: 'menu-anchor' });
+    at.style.left = `${r.right + 2}px`;
+    at.style.top = `${r.top - 4}px`;
+    const inner = menuPanel(list[Number(o.dataset.at)].items, '', end, () => { subClose(); mark(o); });
+    if (!inner) return;
+    panel.append(at, inner);
+    const close = openPopup(inner, at, { gap: 0 });
+    // No room on the right: it opens on the left of the entry.
+    const w = inner.getBoundingClientRect().width;
+    if (r.right + 2 + w > innerWidth - 8 && r.left - 2 - w >= 8) inner.style.left = `${Math.round(r.left - 2 - w)}px`;
+    sub = { o, panel: inner, close: () => { close(); at.remove(); inner.remove(); } };
+    o.setAttribute('aria-expanded', 'true');
+    if (focus) inner.mark(0);
+  };
+  const mark = (o) => { if (!o) return; panel.querySelector(':scope > .ak-opt.on')?.classList.remove('on'); o.classList.add('on'); o.focus(); };
+  panel.mark = (i) => { if (opts[i]) mark(opts[i]); };
+  panel.closeSub = subClose;
+  panel.addEventListener('pointerover', (e) => {
+    // The pointer reached the open submenu (crossing another entry on its way): it stays open, its entry marked.
+    if (sub && sub.panel.contains(e.target)) { clearTimeout(timer); if (!sub.o.classList.contains('on')) { panel.querySelector(':scope > .ak-opt.on')?.classList.remove('on'); sub.o.classList.add('on'); } return; }
+    if (!mine(e)) return;
+    const o = opts.includes(e.target.closest('.ak-opt')) ? e.target.closest('.ak-opt') : null;
+    panel.querySelector(':scope > .ak-opt.on')?.classList.remove('on');
+    o?.classList.add('on');
+    clearTimeout(timer);
+    if (o?.classList.contains('has-sub')) timer = setTimeout(() => subOpen(o, false), 180);
+    else if (o && sub) timer = setTimeout(subClose, 250);
+  });
+  // By keyboard: arrows move, Enter chooses, Escape closes.
+  panel.addEventListener('keydown', (e) => {
+    if (!mine(e)) return;
+    const at = opts.indexOf(panel.querySelector(':scope > .ak-opt.on'));
+    const o = opts[at];
+    if (e.key === 'ArrowDown') { e.preventDefault(); mark(opts[(at + 1) % opts.length]); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); mark(opts[(at - 1 + opts.length) % opts.length]); }
+    else if (e.key === 'Home') { e.preventDefault(); mark(opts[0]); }
+    else if (e.key === 'End') { e.preventDefault(); mark(opts[opts.length - 1]); }
+    else if (e.key === 'ArrowRight' && o?.classList.contains('has-sub')) { e.preventDefault(); subOpen(o, true); }
+    else if (e.key === 'ArrowLeft' && back) { e.preventDefault(); back(); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); o?.click(); }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); end(); }
+    else return;
+    e.stopPropagation();
+  });
+  panel.addEventListener('click', (e) => {
+    if (!mine(e)) return;
+    const o = e.target.closest('.ak-opt');
+    if (!o || !opts.includes(o)) return;
+    const item = list[Number(o.dataset.at)];
+    if (item.items) { subOpen(o, !e.detail); return; }
+    end();
+    item.run();
+  });
+  return panel;
+}
+
+/** A chip that is on or off. */
+export function chip(label, on, change) {
+  const b = h('button', { class: 'pill tiny chip', type: 'button', 'aria-pressed': String(!!on) }, label);
+  b.addEventListener('click', () => {
+    const next = b.getAttribute('aria-pressed') !== 'true';
+    b.setAttribute('aria-pressed', String(next));
+    change(next);
+  });
+  return b;
+}
+
+/** For a user picker: administrators cannot be ticked. One that is ticked already can still be unticked. */
+export function adminsLocked(users, picked) {
+  return new Map(users.filter((u) => isAdminUser(u.sid) && !picked.has(u.sid.toUpperCase())).map((u) => [u.sid.toUpperCase(), ADMIN_WHY]));
+}
+
+/** What a save would change: "+2 / −1", or nothing. */
+export function delta(now, before) {
+  const added = [...now].filter((x) => !before.has(x)).length;
+  const removed = [...before].filter((x) => !now.has(x)).length;
+  return added || removed ? `+${added} / −${removed}` : '';
+}
+
+/** A place that says something is being read, with how far it is when that is known. */
+export function loading(text) {
+  const bar = h('ak-progress', { label: text });
+  const line = h('p', { class: 'hint center' }, text);
+  const why = h('p', { class: 'hint center' });
+  const el = h('div', { class: 'loading' }, bar, line, why);
+  return {
+    el,
+    step(done, total, unit) {
+      bar.value = total ? Math.round((done / total) * 100) : null;
+      line.textContent = `${text} · ${done} / ${total} ${unit}`;
+    },
+    /** A second line: why it takes this long, and a way out. */
+    note(text, cancel) {
+      fill(why, text, cancel ? [' ', h('button', { class: 'pill tiny', type: 'button', onclick: cancel }, 'Cancel')] : null);
+    },
+  };
+}
+
+/** "about 40 seconds", "about 8 minutes". */
+export function about(seconds) {
+  if (seconds < 90) return `about ${Math.max(1, Math.round(seconds))} seconds`;
+  return `about ${Math.round(seconds / 60)} minutes`;
+}
+
+/**
+ * "‹ 101–200 of 2,340 ›": moves through pages that the service cuts. `go(page)` is called with the new page, from 0.
+ * `names` says what the two buttons are called: a list by time has "Newer" and "Older".
+ */
+export function pager(go, names = ['Previous page', 'Next page']) {
+  const text = h('span', { class: 'pager-text' });
+  const back = h('button', { class: 'pill icon small', type: 'button', 'aria-label': names[0], 'data-tip': names[0], prop: { innerHTML: ic('back') } });
+  const next = h('button', { class: 'pill icon small', type: 'button', 'aria-label': names[1], 'data-tip': names[1], prop: { innerHTML: ic('next') } });
+  const el = h('div', { class: 'pager' }, back, text, next);
+  let at = 0;
+  back.addEventListener('click', () => go(at - 1));
+  next.addEventListener('click', () => go(at + 1));
+  return {
+    el,
+    set({ page, take, total }) {
+      at = page;
+      const first = total ? page * take + 1 : 0;
+      text.textContent = `${first.toLocaleString()}–${Math.min(total, (page + 1) * take).toLocaleString()} of ${total.toLocaleString()}`;
+      back.disabled = page <= 0;
+      next.disabled = (page + 1) * take >= total;
+      el.hidden = total <= take && page === 0;
+    },
+  };
+}
+
+const kept = (key, none) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? none; } catch { return none; } };
+const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a browser that keeps nothing */ } };
+
+/**
+ * Comfort for a table with many columns or long lines: it scrolls inside itself both ways with its
+ * head in place (the class `comfy`), "Columns" chooses which columns are shown, and the width of a
+ * column is dragged at the right edge of its head (a double click gives it back to the table).
+ * The choice and the widths are kept in this browser under the keys `hidden` and `widths`.
+ * `show(columns)` is how the page gives the table its columns from then on; `button` goes into its bar.
+ * `fixed`: keys of columns that are always shown.
+ * `message`: the key of the column that holds the message of a row. While the table is narrower
+ * than 1000 px (a container query in app.css) every row puts it on a second line across the whole
+ * width; the other columns share the first line by their widths, and the message's own width is not used.
+ */
+export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixed = [], message = null }) {
+  table.classList.add('comfy');
+  let all = []; // every column the page has, in its order
+  const list = kept(hiddenKey, []);
+  let hidden = new Set(Array.isArray(list) ? list : []);
+  const stored = kept(widthsKey, {});
+  const widths = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  const shown = () => all.filter((c) => !hidden.has(c.key));
+  const setColumn = (i, px) => { for (const tr of table.querySelectorAll('tr')) { const c = tr.children[i]; if (c && c.colSpan === 1) { c.style.boxSizing = 'border-box'; c.style.minWidth = px ? `${px}px` : ''; c.style.maxWidth = px ? `${px}px` : ''; } } };
+  const fit = () => {
+    // A head is known by what it says (the table may have a column of its own).
+    const byLabel = new Map(shown().map((c) => [c.label || c.key, c.key]));
+    [...table.querySelectorAll('thead th')].forEach((th, i) => {
+      const key = byLabel.get((th.firstChild?.textContent || '').trim());
+      if (!key) return;
+      if (!th.querySelector('.col-grip')) {
+        const grip = h('span', { class: 'col-grip', 'aria-hidden': 'true' });
+        grip.addEventListener('click', (e) => e.stopPropagation());
+        grip.addEventListener('dblclick', (e) => { e.stopPropagation(); delete widths[key]; keep(widthsKey, widths); setColumn(i, 0); lay(); });
+        grip.addEventListener('pointerdown', (e) => {
+          e.preventDefault(); e.stopPropagation();
+          grip.setPointerCapture(e.pointerId);
+          const from = e.clientX;
+          const was = th.getBoundingClientRect().width;
+          const move = (m) => { widths[key] = Math.round(Math.max(48, was + m.clientX - from)); setColumn(i, widths[key]); lay(); };
+          const up = () => { grip.removeEventListener('pointermove', move); keep(widthsKey, widths); };
+          grip.addEventListener('pointermove', move);
+          grip.addEventListener('pointerup', up, { once: true });
+          grip.addEventListener('pointercancel', up, { once: true });
+        });
+        th.append(grip);
+      }
+      if (widths[key] && th.style.maxWidth !== `${widths[key]}px`) setColumn(i, widths[key]);
+      else if (widths[key]) for (const tr of table.querySelectorAll('tbody tr')) { const c = tr.children[i]; if (c && c.colSpan === 1 && !c.style.maxWidth) { setColumn(i, widths[key]); break; } }
+    });
+  };
+  // The message cells are marked and the first line laid out as soon as the table is painted (a
+  // mutation is told before the next frame), so a narrow table never shows one row of the wide form.
+  const lay = () => {
+    const named = message && shown().find((c) => c.key === message);
+    const heads = [...table.querySelectorAll('thead th')];
+    const at = named ? heads.findIndex((th) => (th.firstChild?.textContent || '').trim() === (named.label || named.key)) : -1;
+    const byLabel = new Map(shown().map((c) => [c.label || c.key, c]));
+    // Each column shares the first line by its width; a column that is always shown keeps all of
+    // it, the others at least a little, and the first line scrolls sideways when even that is too much.
+    let least = 0;
+    const tracks = heads.map((th, i) => {
+      th.classList.toggle('comfy-msg', i === at);
+      if (i === at) return '';
+      if (th.classList.contains('ak-tcut')) return 'var(--row)';
+      const c = byLabel.get((th.firstChild?.textContent || '').trim());
+      const w = widths[c?.key] || parseInt(c?.width, 10) || 160;
+      const floor = fixed.includes(c?.key) ? w : Math.min(w, 88);
+      least += floor;
+      return `minmax(${floor}px, ${w}fr)`;
+    }).filter(Boolean);
+    table.style.setProperty('--comfy-cols', tracks.join(' ') || '1fr');
+    table.style.setProperty('--comfy-least', `calc(${least}px + ${heads.filter((th) => th.classList.contains('ak-tcut')).length} * var(--row))`);
+    for (const tr of table.querySelectorAll('tbody tr')) [...tr.children].forEach((td, i) => td.classList.toggle('comfy-msg', i === at && td.colSpan === 1));
+  };
+  // How wide the table is in sight, without its scroll bar: a message is no wider while its first line scrolls sideways.
+  // Set a frame later, as a message that wraps anew changes the height of the table.
+  new ResizeObserver(() => requestAnimationFrame(() => table.style.setProperty('--comfy-seen', `${table.clientWidth}px`))).observe(table);
+  let fitting = 0;
+  new MutationObserver(() => { lay(); clearTimeout(fitting); fitting = setTimeout(fit, 30); }).observe(table, { childList: true, subtree: true });
+  const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'dialog' }, 'Columns');
+  button.addEventListener('click', async () => {
+    const free = all.filter((c) => !fixed.includes(c.key));
+    if (!free.length) return;
+    const ticks = free.map((c) => h('ak-check', { checked: !hidden.has(c.key), dataset: { key: c.key } }, c.label || c.key));
+    await formDialog({ title: 'Columns', body: [h('div', { class: 'picklist table-cols', role: 'group' }, ticks)], primary: { label: 'Show', run() {
+      // A column that this reading does not have keeps its choice.
+      hidden = new Set([...[...hidden].filter((key) => !free.some((c) => c.key === key)), ...ticks.filter((t) => !t.checked).map((t) => t.dataset.key)]);
+      keep(hiddenKey, [...hidden]);
+      const rows = table.rows;
+      table.columns = shown();
+      table.rows = rows;
+    } } });
+  });
+  return { button, show(columns) { all = columns; table.columns = shown(); } };
+}
+
+/**
+ * Filters that are added from a menu, so a bar holds only those somebody wants. `button` ("Filter")
+ * opens the menu of the fields that `offer()` names ({ key, label }) and that are not in the bar;
+ * `el` holds the added ones, each made by `build(key)` (null: nothing to show now) with a button
+ * that takes it away, which tells `removed(key)`. Which fields were added (not their values) is kept
+ * in this browser under `store`. `add(key)` puts one there from the page; `paint()` builds them again.
+ */
+export function filterMenu({ store, offer, label, build, removed }) {
+  const was = kept(store, []);
+  let added = Array.isArray(was) ? was.filter((key) => typeof key === 'string').slice(0, 40) : [];
+  const el = h('div', { class: 'filters' });
+  const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu' }, h('span', { class: 'i', prop: { innerHTML: ic('filter') } }), 'Filter');
+  const left = () => offer().filter((f) => !added.includes(f.key));
+  const paint = () => {
+    fill(el, added.map((key) => {
+      const control = build(key);
+      if (!control) return null;
+      const name = label(key);
+      return h('span', { class: 'filter-one', dataset: { key } }, control,
+        h('button', { class: 'pill icon tiny filter-x', type: 'button', 'aria-label': `Remove the filter ${name}`, 'data-tip': 'Remove', prop: { innerHTML: ic('close') }, onclick: () => { added = added.filter((k) => k !== key); keep(store, added); removed(key); paint(); button.focus(); } }));
+    }));
+    button.disabled = !left().length;
+  };
+  /** Puts the field into the bar, with its list open or the cursor in it. `quiet`: only there, nothing opened. */
+  const add = (key, quiet = false) => {
+    if (!added.includes(key)) { added.push(key); keep(store, added); paint(); }
+    if (quiet) return;
+    const control = [...el.children].find((c) => c.dataset.key === key)?.firstElementChild;
+    setTimeout(() => { if (!control?.isConnected) return; if (typeof control.open === 'function') { control.querySelector('button')?.focus(); control.open(); } else (control.querySelector('input') || control).focus(); }, 0);
+  };
+  button.addEventListener('click', () => {
+    const r = button.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4, left().map((f) => ({ label: f.label, run: () => add(f.key) })));
+  });
+  paint();
+  return { el, button, add, paint, has: (key) => added.includes(key) };
+}
+
+/**
+ * A date and a time to type, written like every other moment of the page (`when`): the order of
+ * day and month and 24 hours or a.m. and p.m. are those of the browser's language, which a
+ * native date field does not follow. One small field per part: digits go on to the next part,
+ * ↑ and ↓ count, ← and → change the part, Enter takes it and Escape puts it back. `value` is the
+ * moment in milliseconds (NaN while what is typed is no moment), `set(ms)` shows one, `editing`
+ * says whether somebody is in it, and "change" comes when a moment was taken. `date` leaves the
+ * time out: the moment is midnight of the day typed.
+ */
+export function momentField({ label, value = null, date = false }) {
+  const D2 = '2-digit';
+  const form = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: D2, day: D2, ...(date ? {} : { hour: D2, minute: D2, second: D2 }), calendar: 'gregory', numberingSystem: 'latn' });
+  const NAMES = { day: 'Day', month: 'Month', year: 'Year', hour: 'Hour', minute: 'Minute', second: 'Second' };
+  const STEP = { second: 1000, minute: 60000, hour: 3600000, day: 86400000 };
+  const period = (hour) => form.formatToParts(new Date(2026, 0, 1, hour)).find((p) => p.type === 'dayPeriod')?.value || '';
+  const [AM, PM] = [period(1), period(13)];
+  const at = {};
+  let shown = NaN;
+  const el = h('span', { class: 'vw-when', role: 'group', 'aria-label': label });
+  for (const part of form.formatToParts(new Date(2026, 10, 22, 13, 44, 55))) {
+    if (NAMES[part.type]) at[part.type] = el.appendChild(h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: part.type === 'year' ? 4 : 2, class: part.type === 'year' ? 'y' : '', 'aria-label': NAMES[part.type], dataset: { part: part.type } }));
+    else if (part.type === 'dayPeriod') at.period = el.appendChild(h('button', { type: 'button', class: 'ap', 'aria-label': 'a.m. or p.m.', dataset: { part: 'period' } }));
+    else if (part.type === 'literal') el.append(h('span', { 'aria-hidden': 'true' }, part.value.replace(/\s+/g, ' ')));
+  }
+  const fields = [...el.querySelectorAll('input, button')];
+  const read = () => {
+    const n = (name) => (!at[name] ? 0 : /^\d+$/.test(at[name].value.trim()) ? Number(at[name].value) : NaN);
+    const [y, mo, d, mi, s] = [n('year'), n('month'), n('day'), n('minute'), n('second')];
+    let hr = n('hour');
+    if (at.period) { if (!(hr >= 0 && hr <= 12)) return NaN; hr = (hr % 12) + (at.period.textContent === PM ? 12 : 0); }
+    return moment(y, mo, d, hr, mi, s);
+  };
+  const moment = (y, mo, d, hr, mi, s) => {
+    const made = new Date(y, mo - 1, d, hr, mi, s);
+    // 31.02. and 25:00 are no moment: a Date would count on from them.
+    return y >= 1971 && made.getFullYear() === y && made.getMonth() === mo - 1 && made.getDate() === d && made.getHours() === hr && made.getMinutes() === mi && made.getSeconds() === s ? made.getTime() : NaN;
+  };
+  const show = (ms) => {
+    shown = ms;
+    el.classList.remove('bad');
+    for (const part of form.formatToParts(new Date(ms))) {
+      if (part.type === 'dayPeriod' && at.period) at.period.textContent = part.value;
+      else if (at[part.type] && at[part.type].value !== part.value) at[part.type].value = part.value;
+    }
+  };
+  const take = () => {
+    const ms = read();
+    el.classList.toggle('bad', Number.isNaN(ms));
+    if (Number.isNaN(ms) || ms === shown) return;
+    show(ms);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const go = (from, by) => { const next = fields[fields.indexOf(from) + by]; if (next) { next.focus(); next.select?.(); } return !!next; };
+  el.addEventListener('focusin', (e) => e.target.select?.());
+  el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget)) take(); });
+  // Only a moment that was taken is a "change" of the field: that of one part stays inside.
+  el.addEventListener('change', (e) => { if (e.target !== el) e.stopPropagation(); }, true);
+  // A whole moment pasted ("2026-12-24 18:30:00", or as this field writes it) is taken as one; digits that fit the part go into it; anything else is left out.
+  el.addEventListener('paste', (e) => {
+    const i = e.target;
+    const text = (e.clipboardData?.getData('text') || '').trim();
+    e.preventDefault();
+    if (i.tagName === 'INPUT' && /^\d+$/.test(text) && text.length <= i.maxLength) { i.value = text; i.dispatchEvent(new Event('input', { bubbles: true })); return; }
+    const n = (text.match(/\d+/g) || []).map(Number);
+    if (n.length < (date ? 3 : 5)) return;
+    let ms = NaN;
+    if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(text)) ms = /T/.test(text) ? Date.parse(text) : moment(n[0], n[1], n[2], n[3], n[4], n[5] || 0);
+    else {
+      const got = {};
+      fields.map((f) => f.dataset.part).filter((p) => p !== 'period').forEach((p, k) => { got[p] = n[k] ?? 0; });
+      const half = [[PM, 12], [AM, 0]].find(([t]) => t && text.toLowerCase().includes(t.toLowerCase())) || (/\bp\.?\s?m\b/i.test(text) ? [PM, 12] : /\ba\.?\s?m\b/i.test(text) ? [AM, 0] : null);
+      ms = moment(got.year, got.month, got.day, half ? (got.hour % 12) + half[1] : got.hour, got.minute, got.second);
+    }
+    if (!(ms >= Date.UTC(1971, 0, 2))) return;
+    ms = Math.floor(ms / 1000) * 1000;
+    const same = ms === shown;
+    show(ms);
+    el.dispatchEvent(new Event(same ? 'input' : 'change', { bubbles: true }));
+  });
+  el.addEventListener('input', (e) => {
+    const i = e.target;
+    if (i === el) return; // said by the field itself (Escape, a paste)
+    i.value = i.value.replace(/\D/g, '');
+    el.classList.toggle('bad', Number.isNaN(read()));
+    if (i.value.length >= i.maxLength && i.selectionStart === i.value.length) go(i, 1);
+  });
+  at.period?.addEventListener('click', () => { at.period.textContent = at.period.textContent === PM ? AM : PM; take(); });
+  el.addEventListener('keydown', (e) => {
+    const i = e.target;
+    const part = i.dataset?.part;
+    if (!part || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); take(); return; }
+    if (e.key === 'Escape' && (el.classList.contains('bad') || read() !== shown) && !Number.isNaN(shown)) { e.preventDefault(); e.stopPropagation(); show(shown); i.select?.(); el.dispatchEvent(new Event('input', { bubbles: true })); return; }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      let now = read();
+      const by = e.key === 'ArrowUp' ? 1 : -1;
+      if (Number.isNaN(now)) return;
+      // The hour that comes twice when the clocks go back: what is typed reads as the first of the two, so counting goes on from the one that is shown.
+      if (Number.isFinite(shown) && form.format(new Date(shown)) === form.format(new Date(now))) now = shown;
+      const d = new Date(now);
+      if (part === 'month' || part === 'year') {
+        // The 31st stays in the month that is counted to (its last day), and no year before the first one the field takes.
+        const [y, m] = part === 'year' ? [d.getFullYear() + by, d.getMonth()] : [d.getFullYear(), d.getMonth() + by];
+        const day = d.getDate();
+        d.setDate(1);
+        d.setFullYear(y, m);
+        d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+      } else if (part === 'day') d.setDate(d.getDate() + by); // a calendar day, also the day the clocks go back
+      else d.setTime(now + by * (part === 'period' ? 12 * STEP.hour : STEP[part]));
+      if (d.getFullYear() < 1971) return;
+      show(d.getTime());
+      i.select?.();
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    const edge = (end) => i.tagName !== 'INPUT' || (i.selectionStart === i.selectionEnd ? i.selectionStart === (end ? i.value.length : 0) : true);
+    if ((e.key === 'ArrowRight' && edge(true)) || (e.key === 'ArrowLeft' && edge(false))) { e.stopPropagation(); if (go(i, e.key === 'ArrowRight' ? 1 : -1)) e.preventDefault(); return; }
+    if (e.key.startsWith('Arrow')) { e.stopPropagation(); return; }
+    // The sign between two parts goes on to the next one, as in a native field.
+    if (i.tagName === 'INPUT' && e.key.length === 1 && /[^\d]/.test(e.key)) { e.preventDefault(); if (i.value) go(i, 1); }
+    if (part === 'period' && e.key.length === 1) { const want = [AM, PM].find((t) => t.toLowerCase().startsWith(e.key.toLowerCase())); if (want) { at.period.textContent = want; take(); } }
+  });
+  Object.defineProperty(el, 'value', { get: read });
+  Object.defineProperty(el, 'editing', { get: () => el.contains(document.activeElement) });
+  el.set = (ms) => { if (ms !== shown || el.classList.contains('bad')) show(ms); };
+  if (value !== null) show(value);
+  return el;
+}

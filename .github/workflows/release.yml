@@ -1,0 +1,304 @@
+name: release
+
+# Runs only for release tags (v0.1.0, v1.2.0, v1.3.0-rc.1, ...). See RELEASING.md.
+#   1. tests      cargo test on Windows; the tag must be the version of Cargo.toml and have a CHANGELOG.md section
+#   2. docs       the offline copy of the docs (site/, npm run build:offline), checked
+#   3. installer  the release program with the offline docs inside (web/docs/), the MSI with WiX 5:
+#                 OpenXClient-<version>-win-x64.msi
+#   4. release    the GitHub release of the tag with the MSI and SHA256SUMS.txt, its text from CHANGELOG.md.
+#                 A tag with a pre-release part (v1.2.0-rc.1) is a pre-release and never the latest.
+# The installer is not signed; the checksums are published instead. The job release needs all others, so a
+# release exists only when everything passed. Only that job may write to the repository.
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    name: tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is the version of Cargo.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::The tag says $version, Cargo.toml says $cargo_version. Set the version in Cargo.toml (and Cargo.lock) first."
+            exit 1
+          fi
+          grep -q "^## \[$version\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section [$version]."; exit 1; }
+      # (pwsh goes on after a program that failed: each line is asked how it ended.)
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-ci-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-ci-${{ runner.os }}-
+      - run: cargo test --locked
+
+  docs:
+    name: offline docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: site
+      - run: npm run build:offline
+        working-directory: site
+        env:
+          OXC_REPO_OWNER: ${{ github.repository_owner }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-offline
+          path: site/dist-offline/
+          if-no-files-found: error
+          retention-days: 7
+
+  installer:
+    name: installer win-x64
+    needs: docs
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The offline docs go into web/docs/: a release build carries the whole web/ folder inside the program,
+      # so the service serves them under /docs/index.html.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-offline
+          path: web/docs
+      - name: The docs are there
+        shell: bash
+        run: test -f web/docs/index.html && test -f web/docs/start/introduction/index.html
+      # (pwsh goes on after a program that failed: each line is asked how it ended.)
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-release-${{ runner.os }}-
+      - run: cargo build --release --locked
+      - name: WiX 5
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add -g WixToolset.Util.wixext/5.0.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The MSI: same sources as installer\build.ps1 on a developer's computer. An MSI version is numbers only,
+      # so a pre-release part (-rc.1) is left out of it; the file name carries the whole version.
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $msiVersion = ($version -split '-')[0]
+          $exe = Join-Path $PWD 'target\release\openxclient.exe'
+          if (-not (Test-Path $exe)) { throw "$exe missing: is the package named openxclient in Cargo.toml?" }
+          New-Item -ItemType Directory -Force installer\out | Out-Null
+          $msi = "installer\out\OpenXClient-$version-win-x64.msi"
+          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$msiVersion" -d "Exe=$exe" -d "Docs=1" -o $msi
+          if ($LASTEXITCODE -ne 0) { throw 'The installer did not build.' }
+          Get-Item $msi | Format-List Name, Length
+      # Installed for real on the runner, asked once, removed again: the service starts, the page and the docs
+      # answer, the firewall rule is there with the two profiles and gone after the removal. Then a second MSI
+      # of the same version (built anew, so another product code) with another port: it replaces the first
+      # instead of standing beside it, and the port of its command line wins over the remembered one.
+      - name: Install, check, install the same version again, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem installer\out\*.msi).FullName
+          function Install($file, $more, $log) {
+            $p = Start-Process msiexec -ArgumentList (@('/i', "`"$file`"", '/qn', '/norestart', '/l*v', $log) + $more) -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "msiexec /i ended with $($p.ExitCode)" }
+          }
+          function Answers($port) {
+            $service = Get-Service OpenXClient
+            if ($service.Status -ne 'Running') { throw "The service is $($service.Status)" }
+            foreach ($try in 1..20) {
+              try {
+                $code = curl.exe -k -s -o NUL -w '%{http_code}' "https://localhost:$port/"
+                $docs = curl.exe -k -s -o NUL -w '%{http_code}' "https://localhost:$port/docs/index.html"
+                if ($code -eq '200' -and $docs -eq '200') { return }
+              } catch { }
+              Start-Sleep -Seconds 1
+            }
+            throw "The page or the docs did not answer on $port (page $code, docs $docs)"
+          }
+          function Rule { (netsh advfirewall firewall show rule name=OpenXClient | Out-String) }
+          # The entries in the Start menu and on the desktop of all users, as the .url files they are.
+          function Shortcuts {
+            $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient'
+            @((Join-Path $menu 'OpenXClient.url'), (Join-Path $menu 'OpenXClient documentation.url'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'OpenXClient.url'))
+          }
+          function ShortcutsOpen($port) {
+            $ico = Join-Path $env:ProgramFiles 'OpenXClient\openxclient.ico'
+            if (-not (Test-Path $ico)) { throw "$ico is missing" }
+            foreach ($file in Shortcuts) {
+              if (-not (Test-Path $file)) { throw "$file is missing" }
+              $text = Get-Content $file -Raw
+              if ($text -notmatch [regex]::Escape("URL=https://localhost:$port/") -or $text -notmatch [regex]::Escape("IconFile=$ico")) { throw "$file is not as expected: $text" }
+            }
+          }
+          function Products { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'OpenXClient' }) }
+
+          Install $msi @() 'install.log'
+          Answers 5290
+          ShortcutsOpen 5290
+          $rule = Rule
+          if ($LASTEXITCODE -ne 0 -or $rule -notmatch 'LocalPort:\s+5290' -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
+
+          # The same version once more, as another product, with another port and the Public profile.
+          $version = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $again = Join-Path $PWD 'again.msi'
+          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $again
+          if ($LASTEXITCODE -ne 0) { throw 'The second installer did not build.' }
+          Install $again @('PORT=5391', 'FIREWALLPUBLIC=1', 'DESKTOPSHORTCUT=0') 'again.log'
+          if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the same version was installed again" }
+          Answers 5391
+          $desktop = (Shortcuts)[2]
+          if (Test-Path $desktop) { throw "$desktop is there after an installation with DESKTOPSHORTCUT=0" }
+          # Once more as a third product without the property: the choice is remembered, and it comes back when asked for.
+          $third = Join-Path $PWD 'third.msi'
+          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $third
+          if ($LASTEXITCODE -ne 0) { throw 'The third installer did not build.' }
+          Install $third @() 'third.log'
+          if (Test-Path $desktop) { throw "$desktop came back with an upgrade although DESKTOPSHORTCUT=0 was given before" }
+          Install $again @('DESKTOPSHORTCUT=1') 'again2.log'
+          if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the upgrades" }
+          Answers 5391
+          ShortcutsOpen 5391
+          $rule = Rule
+          if ($rule -notmatch 'LocalPort:\s+5391' -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the second installation: $rule" }
+          # A port that is none is refused before anything is changed.
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'PORT=http' -Wait -PassThru
+          if ($p.ExitCode -eq 0) { throw 'An installation with PORT=http was taken' }
+          Answers 5391
+
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$again`"", '/qn', '/norestart', '/l*v', 'remove.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content remove.log -Tail 60; throw "msiexec /x ended with $($p.ExitCode)" }
+          if (Get-Service OpenXClient -ErrorAction SilentlyContinue) { throw 'The service is still there after the uninstall' }
+          $rule = Rule
+          if ($rule -match 'Rule Name:') { throw "The firewall rule is still there after the uninstall: $rule" }
+          if ((Products).Count -ne 0) { throw 'The product is still listed after the uninstall' }
+          foreach ($file in Shortcuts) { if (Test-Path $file) { throw "$file is still there after the uninstall" } }
+          if (Test-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient')) { throw 'The Start menu folder is still there after the uninstall' }
+          Remove-Item $again, $third, ([IO.Path]::ChangeExtension($again, 'wixpdb')), ([IO.Path]::ChangeExtension($third, 'wixpdb')) -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-win-x64
+          path: installer/out/*.msi
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: GitHub release
+    needs: [tests, docs, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # creates the release of this tag and uploads its files; nothing else writes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-win-x64
+          path: installers
+
+      # The release text is the section "## [X.Y.Z]" of CHANGELOG.md (up to the next "## [" heading).
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && index($0, "## [") == 1 { exit }
+            found && substr($0, 1, 1) == "[" && index($0, "]: ") > 0 { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if grep -q '[^[:space:]]' release-notes.md; then
+            cat release-notes.md
+          else
+            echo "CHANGELOG.md has no text for $version: GitHub's generated notes are used."
+            rm -f release-notes.md
+          fi
+
+      - name: Checksums
+        working-directory: installers
+        run: |
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          ls -l installers
+          if [ -f release-notes.md ]; then notes=(--notes-file release-notes.md); else notes=(--generate-notes); fi
+          # A pre-release (v1.3.0-rc.1) never becomes the latest release: the website's download button stays on
+          # the last real release.
+          case "$version" in *-*) kind=(--prerelease --latest=false) ;; *) kind=(--latest) ;; esac
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # A re-run of the same tag: the release holds exactly the files of this run.
+            built=$(cd installers && ls -1)
+            gh release view "$tag" --json assets --jq '.assets[].name' | while IFS= read -r asset; do
+              if ! printf '%s\n' "$built" | grep -Fxq -- "$asset"; then gh release delete-asset "$tag" "$asset" --yes; fi
+            done
+            gh release upload "$tag" installers/* --clobber
+            gh release edit "$tag" "${kind[@]}"
+            if [ -f release-notes.md ]; then gh release edit "$tag" --notes-file release-notes.md; fi
+          else
+            gh release create "$tag" installers/* --title "OpenXClient $version" "${notes[@]}" "${kind[@]}" --verify-tag
+          fi

@@ -1,0 +1,298 @@
+// The dialogs: user group, basic user, Windows accounts, new role, deleting a role, members of a role,
+// new work schedule, the shift of a day.
+import { h, plural, toast, when } from './util.js';
+import { get, post, put, del } from './api.js';
+import { S, groupsOf, membersOf, isAdminRole, isAdminUser, isDisabled, isControlled, withoutAdmins, reloadAll, reloadLocal, sameId } from './state.js';
+import { formDialog, confirmDialog, field, chip, adminsLocked, delta } from './ui.js';
+import { userPicker } from './picker.js';
+import { go } from './nav.js';
+
+const stop = (sentence) => { throw new Error(sentence); };
+
+// ---------- user group
+
+export function userGroup({ existing = null, users = [] }) {
+  const dropped = withoutAdmins(users);
+  if (dropped.admins.length) toast(`${dropped.admins.map((u) => u.displayName).join(', ')}: administrators cannot be in a user group.`, { kind: 'warn' });
+  users = dropped.ok;
+  const before = new Set((existing?.members || []).map((m) => m.sid.toUpperCase()));
+  const picked = new Set(existing ? before : users.map((u) => u.sid.toUpperCase()));
+  const name = field('Name', { value: existing?.name || '' });
+  const about = field('Description', { value: existing?.description || '' });
+  // Its members give a reason before they open recordings or export them (reasons.js; the service decides).
+  const askReason = h('ak-switch', { checked: !!existing?.askReason }, 'Ask for a reason before playback and export');
+  const count = h('span', { class: 'sec' });
+  const paintCount = () => { count.textContent = delta(picked, existing ? before : picked); };
+  // Members of the group that Milestone does not list (a Windows account in no role) stay choosable.
+  const known = new Map(S.data.users.map((u) => [u.sid.toUpperCase(), u]));
+  for (const m of existing?.members || []) if (!known.has(m.sid.toUpperCase())) known.set(m.sid.toUpperCase(), m);
+  const picker = userPicker({ users: [...known.values()], picked, locked: adminsLocked([...known.values()], picked), change: paintCount });
+  paintCount();
+
+  return formDialog({
+    title: existing ? `Edit group “${existing.name}”` : 'New user group',
+    wide: true,
+    body: [name, about, askReason, h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Members'), count), picker.el],
+    primary: {
+      label: existing ? 'Save' : 'Create group',
+      async run() {
+        if (!name.value.trim()) stop('Give the group a name.');
+        const members = [...picked].map((sid) => known.get(sid)).filter(Boolean);
+        const saved = await post('groups', { ...(existing ? { id: existing.id } : {}), name: name.value.trim(), description: about.value.trim(), members, askReason: !!askReason.checked });
+        await reloadLocal();
+        toast(existing ? `“${saved.name}” saved` : `Created “${saved.name}” with ${plural(members.length, 'user')}`, { kind: 'ok' });
+      },
+    },
+    remove: existing && {
+      label: 'Delete group',
+      async run() {
+        await del(`groups/${existing.id}`);
+        await reloadLocal();
+        toast(`Deleted user group “${existing.name}”. It is off the work schedules it was on.`, { kind: 'ok' });
+      },
+    },
+  });
+}
+
+// ---------- basic user (or the groups of a Windows user)
+
+export async function basicUser({ existing = null }) {
+  const basic = !existing || existing.kind !== 'Windows';
+  const name = field('User name', { placeholder: 'contractor.meier' });
+  const about = field('Description');
+  const pass = field(existing ? 'New password' : 'Password', { type: 'password', placeholder: existing ? 'Leave empty to keep' : '' });
+  const again = field('Repeat password', { type: 'password' });
+  const mine = new Set(existing ? groupsOf(existing.sid).map((g) => g.id) : []);
+  const now = new Set(mine);
+  // An administrator cannot be added to a group; the ones it is in can still be left.
+  const admin = !!existing && isAdminUser(existing.sid);
+  const offered = S.admin ? S.data.groups.filter((g) => !admin || mine.has(g.id)) : []; // user groups are changed by administrators only
+  const groupChips = h('div', { class: 'chips', 'data-tip': admin ? 'In an administrator role: cannot be added to further user groups' : null }, offered.map((g) => chip(g.name, now.has(g.id), (on) => (on ? now.add(g.id) : now.delete(g.id)))));
+  // Whether the user can log in to Milestone. On a work schedule the shifts decide, so it is only shown.
+  const couldLogIn = !!existing && !isDisabled(existing.sid);
+  const byShifts = !!existing && isControlled(existing.sid) && !admin;
+  const canLogIn = existing && basic && Array.isArray(S.data.disabled) ? h('ak-switch', { checked: couldLogIn, disabled: byShifts, 'data-tip': byShifts ? 'On a work schedule: its shifts decide when this user can sign in' : null }, 'Activated (can sign in to Milestone)') : null;
+  let described = '';
+  let made = null; // the user this dialog created: a second press after something later failed does not create it again
+  if (existing && basic) {
+    try { described = (await get(`basicusers/${existing.sid}`)).description || ''; } catch { /* shown empty */ }
+    about.setAttribute('value', described);
+  }
+
+  return formDialog({
+    title: existing ? `Edit ${existing.displayName}` : 'New basic user',
+    body: [existing ? null : name, basic ? [about, pass, again] : null, canLogIn, offered.length ? [h('div', { class: 'cap' }, 'User groups'), groupChips] : null],
+    primary: {
+      label: existing ? 'Save' : 'Create user',
+      async run({ label }) {
+        if (!made && basic && pass.value !== again.value) stop('The passwords do not match.');
+        if (!existing && !made && !name.value.trim()) stop('Give the user a name.');
+        if (!existing && !made && !pass.value) stop('A basic user needs a password.');
+        let who = existing;
+        if (!existing && !made) {
+          made = await post('basicusers', { name: name.value.trim(), description: about.value.trim(), password: pass.value });
+          // The user exists from here on: what is typed above is no longer what a further press sends.
+          for (const f of [name, about, pass, again]) f.disabled = true;
+          label('Add to groups');
+        }
+        if (!existing) who = made;
+        else if (basic && (about.value !== described || pass.value)) await put(`basicusers/${existing.sid}`, { description: about.value, password: pass.value || null });
+        if (canLogIn && !byShifts && canLogIn.checked !== couldLogIn) await put(`basicusers/${existing.sid}/enabled`, { enabled: canLogIn.checked });
+        try {
+          for (const g of offered) {
+            if (now.has(g.id) && !mine.has(g.id)) { await post(`groups/${g.id}/members`, { members: [who] }); mine.add(g.id); }
+            if (!now.has(g.id) && mine.has(g.id)) { await post(`groups/${g.id}/members/remove`, { sids: [who.sid] }); mine.delete(g.id); }
+          }
+        } catch (e) {
+          if (made) { await reloadAll(true).catch(() => {}); stop(`The user “${made.displayName}” was created. ${e.message}`); }
+          throw e;
+        }
+        await reloadAll(true);
+        go(`users:${who.kind === 'Windows' ? 'windows' : 'basic'}/user:${who.sid}`);
+        toast(existing ? `Saved ${who.displayName}` : `Created basic user “${who.displayName}”`, { kind: 'ok' });
+      },
+    },
+    remove: existing && basic && {
+      label: 'Delete user',
+      async run() {
+        await del(`basicusers/${existing.sid}`);
+        await reloadAll(true);
+        go('users:basic');
+        toast(`Deleted basic user “${existing.displayName}”`, { kind: 'ok' });
+      },
+    },
+  });
+}
+
+// ---------- Windows accounts
+
+export function windowsAccounts() {
+  const accounts = field('Accounts', { rows: 5, placeholder: 'DOMAIN\\user or user@domain, one per line' });
+  const into = h('ak-select', { label: 'Add to group', value: S.data.groups[0]?.id }, S.data.groups.map((g) => h('option', { value: g.id }, g.name)));
+  return formDialog({
+    title: 'Add Windows accounts',
+    body: [accounts, into],
+    primary: {
+      label: 'Find and add',
+      async run() {
+        const typed = accounts.value.split(/[\n,;]/).map((s) => s.trim()).filter(Boolean);
+        if (!typed.length) stop('Type at least one account, like CONTOSO\\anna');
+        const target = S.data.groups.find((g) => g.id === into.value) || stop('Pick the group the accounts go into.');
+        const { found, errors } = await post('windows/resolve', typed);
+        if (found.length) await post(`groups/${target.id}/members`, { members: found });
+        await reloadAll(true);
+        if (errors.length) {
+          const failed = errors.map((e) => e.split(':')[0]);
+          accounts.value = failed.join('\n');
+          stop(`Added ${found.length}. Not found (still listed above): ${failed.join(', ')}`);
+        }
+        toast(`Added ${plural(found.length, 'Windows account')} to “${target.name}”`, { kind: 'ok' });
+      },
+    },
+  });
+}
+
+// ---------- new role
+
+export async function newRole() {
+  let lookups = { templates: [] };
+  try { lookups = await get('roleeditor/lookups'); } catch { /* the plain choices still work */ }
+  const name = field('Name');
+  const about = field('Description');
+  const starts = [
+    { id: 'empty', name: 'Start empty', description: 'No permissions. Set everything yourself in the tabs.' },
+    ...lookups.templates.map((t) => ({ ...t, template: true })),
+    { id: 'copy', name: 'Copy an existing role', description: 'Same permissions and Smart Client profile as the role you pick.' },
+  ];
+  const start = h('ak-radio', { value: 'empty', label: 'Start with' }, starts.map((s) => h('option', { value: s.id }, `${s.name}: ${s.description}`)));
+  const copyable = S.data.roles.filter((r) => !isAdminRole(r));
+  const source = h('ak-select', { label: 'Role to copy', placeholder: 'Role', hidden: true }, copyable.map((r) => h('option', { value: r.id }, r.name)));
+  start.addEventListener('change', (e) => { if (e.target === start) source.hidden = start.value !== 'copy'; });
+
+  return formDialog({
+    title: 'New role',
+    body: [name, about, h('div', { class: 'cap' }, 'Start with'), start, source],
+    primary: {
+      label: 'Create role',
+      async run() {
+        if (!name.value.trim()) stop('Give the role a name.');
+        const how = starts.find((s) => s.id === start.value);
+        if (how.id === 'copy' && !source.value) stop('Pick the role to copy.');
+        const made = await post('roleeditor/roles', { name: name.value.trim(), description: about.value.trim(), copyFromRoleId: how.id === 'copy' ? source.value : null, templateId: how.template ? how.id : null });
+        await reloadAll(true);
+        go(`role:${made.id}`, { tab: how.id === 'empty' ? 'general' : 'overall' });
+        toast(how.id === 'copy' ? `Created “${made.name}” as a copy of “${copyable.find((r) => r.id === source.value)?.name}”` : how.template ? `Created “${made.name}” from “${how.name}”. Check it under Overall security.` : `Created role “${made.name}”. Set its permissions in the tabs.`, { kind: 'ok' });
+      },
+    },
+  });
+}
+
+// ---------- deleting a role
+
+/**
+ * Asks, deletes and says so. Milestone makes a view group of the same name with every role and leaves it
+ * behind: the service deletes it too when it is empty, and says when it kept it. `open()` tells
+ * whether the page of the role is on the screen, which then gives way to the list of roles.
+ */
+export async function deleteRole(r, open = () => false) {
+  let answer = null;
+  if (!(await confirmDialog('The role is deleted in Milestone, with its permissions and members. The view group Milestone made for it is deleted too when it is empty.', { title: `Delete role “${r.name}”?`, ok: 'Delete role', danger: true,
+    run: async () => { answer = await del(`roleeditor/roles/${r.id}`); await reloadAll(true); if (open()) go('roles'); } }))) return false;
+  toast(`Deleted role “${r.name}”${answer?.viewGroup === 'deleted' ? ' and its view group' : ''}`, { kind: 'ok' });
+  if (answer?.viewGroup === 'kept') toast(answer.viewGroupNote || `The view group “${r.name}” was kept.`, { kind: 'warn' });
+  return true;
+}
+
+// ---------- members of a role
+
+export function roleMembers(role) {
+  const live = membersOf(role.id);
+  const before = new Set(live.map((m) => m.sid.toUpperCase()));
+  const picked = new Set(before);
+  const count = h('span', { class: 'sec' });
+  const paintCount = () => { count.textContent = delta(picked, before); };
+  const picker = userPicker({ users: S.data.users, picked, onlyPickedFirst: true, change: paintCount });
+  paintCount();
+  return formDialog({
+    title: `Members of “${role.name}”`,
+    wide: true,
+    body: [h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Members'), count), picker.el],
+    primary: {
+      label: 'Save',
+      async run() {
+        const added = [...picked].filter((sid) => !before.has(sid));
+        const removed = [...before].filter((sid) => !picked.has(sid));
+        if (!added.length && !removed.length) return;
+        // Whatever went through is shown, also when one of them failed: the tree and the next opening of this dialog have what Milestone has.
+        try {
+          if (added.length) await post(`roles/${role.id}/members`, { sids: added });
+          for (const sid of removed) await del(`roles/${role.id}/members/${sid}`);
+        } catch (e) {
+          await reloadAll().catch(() => {});
+          const has = new Set(membersOf(role.id).map((m) => m.sid.toUpperCase()));
+          before.clear();
+          for (const sid of has) before.add(sid);
+          paintCount();
+          throw e;
+        }
+        await reloadAll();
+        const said = [added.length ? `${plural(added.length, 'user')} added` : '', removed.length ? `${plural(removed.length, 'user')} removed` : ''].filter(Boolean).join(', ');
+        toast(`Members of “${role.name}”: ${said}`, { kind: 'ok' });
+      },
+    },
+  });
+}
+
+// ---------- work schedules
+
+export function newWorkSchedule() {
+  const name = field('Name', { placeholder: 'Guards December' });
+  const start = h('ak-date', { type: 'time', value: '07:00', label: 'Shift from' });
+  const end = h('ak-date', { type: 'time', value: '07:00', label: 'to' });
+  return formDialog({
+    title: 'New work schedule',
+    body: [name, h('div', { class: 'sched-row' }, start, h('span', { class: 'sec' }, '→'), end)],
+    primary: {
+      label: 'Create',
+      async run() {
+        if (!name.value.trim()) stop('Give the work schedule a name.');
+        const { id } = await post('workschedules', { name: name.value.trim(), start: start.value || '07:00', end: end.value || '07:00', enabled: true, days: {} });
+        await reloadLocal();
+        toast(`Created work schedule “${name.value.trim()}”`, { kind: 'ok' });
+        go(`work:${id}`);
+      },
+    },
+  });
+}
+
+/** Who is on shift on one day, and its own times if they differ. Resolves to the day, or null when closed. */
+export function shiftDay({ ws, date, day }) {
+  const groupIds = new Set(day.groupIds);
+  const sids = new Set(day.users.map((u) => u.sid.toUpperCase()));
+  const known = new Map(S.data.users.map((u) => [u.sid.toUpperCase(), u]));
+  for (const u of day.users) if (!known.has(u.sid.toUpperCase())) known.set(u.sid.toUpperCase(), u);
+  let own = !!(day.start || day.end);
+  const start = h('ak-date', { type: 'time', value: day.start || ws.start, label: 'Shift from' });
+  const end = h('ak-date', { type: 'time', value: day.end || ws.end, label: 'to' });
+  const times = h('div', { class: 'sched-row', hidden: !own }, start, h('span', { class: 'sec' }, '→'), end);
+  const picker = userPicker({ users: [...known.values()], picked: sids, locked: adminsLocked([...known.values()], sids), onlyPickedFirst: true, placeholder: 'Search users…' });
+  const d = new Date(`${date}T00:00`);
+  let result = null;
+  return formDialog({
+    title: when(d, 'weekday'),
+    wide: true,
+    body: [
+      S.data.groups.length ? [h('div', { class: 'cap' }, 'User groups'), h('div', { class: 'chips' }, S.data.groups.map((g) => chip(`${g.name} · ${g.members.length}`, groupIds.has(g.id), (on) => (on ? groupIds.add(g.id) : groupIds.delete(g.id)))))] : null,
+      h('div', { class: 'cap' }, 'Users'), picker.el,
+      h('div', { class: 'chips' }, chip('Other times on this day', own, (on) => { own = on; times.hidden = !on; })), times,
+    ],
+    primary: {
+      label: 'Apply',
+      run() {
+        result = { groupIds: [...groupIds], users: [...sids].map((sid) => known.get(sid)).filter(Boolean).map((u) => ({ sid: u.sid, displayName: u.displayName, account: u.account, kind: u.kind })), start: own ? start.value || null : null, end: own ? end.value || null : null };
+      },
+    },
+  }).then(() => result);
+}
+
+export { sameId };

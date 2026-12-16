@@ -1,0 +1,343 @@
+//! The connection to Milestone with its short-lived copy of users and roles, and the loop that
+//! applies the work schedules in time: users are deactivated and activated as their shifts end and start.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use chrono::{Local, NaiveDateTime};
+use futures::future::join_all;
+use tokio::sync::{Mutex, Notify};
+
+use crate::milestone::{Milestone, MsError};
+use crate::models::*;
+use crate::store::Store;
+
+const CACHE_FOR: Duration = Duration::from_secs(300);
+
+fn not_connected() -> MsError {
+    MsError { message: "Not connected to Milestone.".into(), status: None, bad_login: false }
+}
+
+// ---------- the connection
+
+#[derive(Default)]
+struct Cache {
+    roles: Vec<MilestoneRole>,
+    users: Vec<UserRef>,
+    members: Vec<(MilestoneRole, Vec<RoleMember>)>,
+    at: Option<Instant>,
+    /// The count of `Conn::changes` it was read at: another count means something was changed since.
+    of: u64,
+}
+
+/// Roles, users and role members as one login may read them, kept for five minutes or until
+/// something is changed through the service. The service has one for its own login, and every
+/// signed-in user has one: what a user is shown was read with that user's token.
+#[derive(Default)]
+pub struct Directory {
+    cache: Mutex<Cache>,
+}
+
+impl Directory {
+    async fn fresh(&self, client: &Milestone, changes: u64) -> Result<tokio::sync::MutexGuard<'_, Cache>, MsError> {
+        let mut cache = self.cache.lock().await;
+        if cache.at.is_some_and(|at| at.elapsed() <= CACHE_FOR) && cache.of == changes {
+            return Ok(cache);
+        }
+        cache.at = None; // if reading fails half way, the next one reads again
+        let started = Instant::now();
+        let mut users: HashMap<String, UserRef> = client.basic_users().await?.into_iter().map(|u| (u.sid.clone(), u)).collect();
+        // The roles with their members in one request. A Milestone that does not answer that way
+        // is asked role by role, as before (six at a time).
+        let read = match client.roles_with_members().await {
+            Ok(read) => read,
+            Err(e) if e.retry_in().is_some() => return Err(e),
+            Err(e) => {
+                crate::log::trouble("sync", "roles with members", &format!("the roles could not be read with their members in one request, reading role by role {}", crate::log::kv("said", &e.message)));
+                let roles = client.roles().await?;
+                let lists = join_all(roles.iter().map(|r| client.role_members(&r.id))).await;
+                roles.into_iter().zip(lists).map(|(role, list)| list.map(|list| (role, list))).collect::<Result<Vec<_>, _>>()?
+            }
+        };
+        let mut roles: Vec<MilestoneRole> = read.iter().map(|(role, _)| role.clone()).collect();
+        let mut members = vec![];
+        for (role, list) in read.iter().map(|(role, list)| (role, list.clone())) {
+            for m in list.iter().filter(|m| m.identity_type != "BasicUser" && !m.sid.is_empty()) {
+                let sid = m.sid.to_uppercase();
+                users.entry(sid.clone()).or_insert_with(|| UserRef { sid, display_name: m.display_name.clone(), account: m.account.clone(), kind: MemberKind::Windows });
+            }
+            members.push((role.clone(), list));
+        }
+        roles.sort_by_key(|r| r.name.to_lowercase());
+        crate::debug!("roles, users and role members read roles={} users={} ms={}", roles.len(), users.len(), started.elapsed().as_millis());
+        *cache = Cache { roles, users: users.into_values().collect(), members, at: Some(Instant::now()), of: changes };
+        Ok(cache)
+    }
+
+    pub async fn roles(&self, client: &Milestone, changes: u64) -> Result<Vec<MilestoneRole>, MsError> {
+        Ok(self.fresh(client, changes).await?.roles.clone())
+    }
+
+    /// Basic users, plus every Windows account known from a role or from a group.
+    pub async fn users(&self, client: &Milestone, changes: u64, store: &Store) -> Result<Vec<UserRef>, MsError> {
+        let mut known: HashMap<String, UserRef> = self.fresh(client, changes).await?.users.iter().map(|u| (u.sid.to_uppercase(), u.clone())).collect();
+        for m in store.groups().into_iter().flat_map(|g| g.members) {
+            known.entry(m.sid.to_uppercase()).or_insert(m);
+        }
+        let mut all: Vec<UserRef> = known.into_values().collect();
+        all.sort_by_key(|u| u.display_name.to_lowercase());
+        Ok(all)
+    }
+
+    /// Every live role membership.
+    pub async fn memberships(&self, client: &Milestone, changes: u64) -> Result<Vec<RoleMembership>, MsError> {
+        let cache = self.fresh(client, changes).await?;
+        Ok(cache
+            .members
+            .iter()
+            .flat_map(|(role, list)| list.iter().filter(|m| !m.sid.is_empty()).map(move |m| RoleMembership { sid: m.sid.to_uppercase(), role_id: role.id.clone(), role_name: role.name.clone() }))
+            .collect())
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct ConnState {
+    pub server: Option<String>,
+    pub version: Option<String>,
+    pub last_error: Option<String>,
+}
+
+/// The Milestone client of the service (its own login, for what runs in the background and for
+/// what all users share) and what was read through it a moment ago.
+pub struct Conn {
+    store: Arc<Store>,
+    client: RwLock<Option<Arc<Milestone>>>,
+    /// The settings in use: the login of the service.
+    settings: RwLock<Option<ConnectionSettings>>,
+    state: RwLock<ConnState>,
+    directory: Directory,
+    /// The recording servers with their addresses. Not part of `cache`: that is read again on
+    /// every reload of the page, and these only when something asks for them.
+    recorders: Mutex<Option<(Vec<crate::recorders::Recorder>, Instant)>>,
+    recorders_stale: AtomicBool,
+    /// Counts every `invalidate`, for what keeps a copy of its own (the system status).
+    changes: std::sync::atomic::AtomicU64,
+}
+
+impl Conn {
+    pub fn new(store: Arc<Store>) -> Conn {
+        Conn { store, client: RwLock::new(None), settings: RwLock::new(None), state: RwLock::new(ConnState::default()), directory: Directory::default(), recorders: Mutex::new(None), recorders_stale: AtomicBool::new(true), changes: std::sync::atomic::AtomicU64::new(0) }
+    }
+
+    pub fn client(&self) -> Option<Arc<Milestone>> {
+        self.client.read().unwrap().clone()
+    }
+
+    pub fn need(&self) -> Result<Arc<Milestone>, MsError> {
+        self.client().ok_or_else(not_connected)
+    }
+
+    pub fn settings(&self) -> Option<ConnectionSettings> {
+        self.settings.read().unwrap().clone()
+    }
+
+    pub fn state(&self) -> ConnState {
+        self.state.read().unwrap().clone()
+    }
+
+    pub fn connected(&self) -> bool {
+        self.client().is_some() && self.state().last_error.is_none()
+    }
+
+    pub fn report_error(&self, error: Option<String>) {
+        self.state.write().unwrap().last_error = error;
+    }
+
+    pub fn invalidate(&self) {
+        self.recorders_stale.store(true, Ordering::Relaxed);
+        self.changes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Goes up with every `invalidate`: a copy read at another number is stale.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Relaxed)
+    }
+
+    /// Connects with the stored settings, if there are any.
+    pub async fn connect_stored(&self) -> bool {
+        match self.store.connection() {
+            Some(settings) => self.connect(settings).await.is_ok(),
+            None => {
+                if self.settings().is_none() {
+                    self.report_error(Some("No connection configured.".into()));
+                }
+                false
+            }
+        }
+    }
+
+    /// Tries these settings and, when the server answers, uses them from now on.
+    pub async fn connect(&self, settings: ConnectionSettings) -> Result<(), MsError> {
+        let attempt = async {
+            let client = Milestone::new(&settings)?;
+            let (name, version) = client.site().await?;
+            Ok::<_, MsError>((client, name, version))
+        };
+        match attempt.await {
+            Ok((client, name, version)) => {
+                let (settings_url, account) = (settings.server_url.clone(), settings.username.clone());
+                *self.client.write().unwrap() = Some(Arc::new(client));
+                *self.settings.write().unwrap() = Some(settings);
+                *self.state.write().unwrap() = ConnState { server: Some(name.clone()), version: Some(version.clone()), last_error: None };
+                self.invalidate();
+                crate::log::recovered("sync", "connect", "the connection to Milestone");
+                crate::info!("connected to Milestone {} {} {} {}", crate::log::kv("site", &name), crate::log::kv("version", &version), crate::log::kv("server", &settings_url), crate::log::kv("account", &account));
+                Ok(())
+            }
+            Err(e) => {
+                // A connection that works is kept; only without one do the failed settings count,
+                // so the login keeps pointing at the configured server while it is down.
+                if self.client().is_none() {
+                    if self.settings().is_none() {
+                        *self.settings.write().unwrap() = Some(settings);
+                    }
+                    self.report_error(Some(e.message.clone()));
+                }
+                crate::log::trouble("sync", "connect", &format!("connecting to Milestone failed {}", crate::log::kv("said", &e.message)));
+                Err(e)
+            }
+        }
+    }
+
+    fn own(&self) -> Result<Arc<Milestone>, MsError> {
+        self.client().ok_or_else(|| MsError { message: self.state().last_error.unwrap_or_else(|| "Not connected to Milestone.".into()), status: None, bad_login: false })
+    }
+
+    /// The recording servers, read with one request when asked for and kept as long as the
+    /// users and roles are: until `invalidate`, a new connection, or five minutes.
+    pub async fn recorders(&self) -> Result<Vec<crate::recorders::Recorder>, MsError> {
+        let mut kept = self.recorders.lock().await;
+        let stale = self.recorders_stale.swap(false, Ordering::Relaxed);
+        if let Some((list, at)) = kept.as_ref() {
+            if !stale && at.elapsed() <= CACHE_FOR {
+                return Ok(list.clone());
+            }
+        }
+        *kept = None; // if reading fails, the next one reads again
+        let list = crate::recorders::directory(&self.need()?.recording_servers().await?);
+        *kept = Some((list.clone(), Instant::now()));
+        Ok(list)
+    }
+
+    pub async fn roles(&self) -> Result<Vec<MilestoneRole>, MsError> {
+        self.directory.roles(&*self.own()?, self.changes()).await
+    }
+
+    /// Whether `name` is the account of a user the service read lately. Asks nothing.
+    pub async fn knows_account(&self, name: &str) -> bool {
+        // Not waited for: while the users are being read again the answer is no.
+        self.directory.cache.try_lock().is_ok_and(|cache| cache.users.iter().any(|u| u.account.eq_ignore_ascii_case(name.trim())))
+    }
+
+    pub async fn memberships(&self) -> Result<Vec<RoleMembership>, MsError> {
+        self.directory.memberships(&*self.own()?, self.changes()).await
+    }
+}
+
+// ---------- the loop
+
+#[derive(Default)]
+pub struct Worker {
+    signal: Notify,
+    pub last_run: RwLock<Option<chrono::DateTime<Local>>>,
+    pub next_change: RwLock<Option<NaiveDateTime>>,
+}
+
+impl Worker {
+    /// Asks for a run soon: called after every edit.
+    pub fn trigger(&self) {
+        self.signal.notify_one();
+    }
+
+    /// Runs on an interval, exactly at the next start or end of a shift, and shortly after an edit.
+    pub async fn run(self: Arc<Self>, store: Arc<Store>, conn: Arc<Conn>) {
+        loop {
+            if conn.client().is_none() {
+                conn.connect_stored().await;
+            }
+            // A user that could not be activated must not wait a whole interval for the next try.
+            let mut retry = false;
+            // The moment the round is for: what it does and the next edge are told from the same one.
+            let now = Local::now().naive_local();
+            if let Some(client) = conn.client() {
+                // Asking for the site first tells whether Milestone answers, also when no work schedule needs it.
+                let applied = match client.site().await {
+                    Ok(_) => crate::shifts::apply(&store, &conn, now).await,
+                    Err(e) => Err(e),
+                };
+                match applied {
+                    Ok((changed, failed)) => {
+                        crate::log::recovered("sync", "tick", "the worker");
+                        *self.last_run.write().unwrap() = Some(Local::now());
+                        if changed > 0 {
+                            CHANGES.fetch_add(1, Ordering::Relaxed);
+                        }
+                        retry = failed > 0;
+                        conn.report_error(retry.then(|| format!("{} could not be activated or deactivated. See Activity; it is tried again shortly.", crate::models::counted(failed, "user"))));
+                    }
+                    Err(e) => {
+                        // Every tick fails the same way while Milestone is away: said once.
+                        crate::log::trouble("sync", "tick", &format!("the worker could not do its round {}", crate::log::kv("said", &e.message)));
+                        conn.report_error(Some(e.message));
+                    }
+                }
+            }
+
+            store.trim_audit();
+
+            let next = crate::shifts::duty(&store.work_schedules(), &store.groups(), now).next_change;
+            *self.next_change.write().unwrap() = next;
+            let seconds = conn.settings().or_else(|| store.connection()).map_or(60, |c| c.reconcile_interval_seconds).clamp(10, 3600);
+            let usual = Duration::from_secs(if conn.client().is_none() { 30 } else if retry { 30.min(seconds as u64) } else { seconds as u64 });
+            let wait = wait_for(next, Local::now().naive_local(), usual);
+            tokio::select! {
+                _ = self.signal.notified() => tokio::time::sleep(Duration::from_millis(1500)).await, // edits come in bursts
+                _ = tokio::time::sleep(wait) => {}
+            }
+        }
+    }
+}
+
+/// How long to wait for the next round: the usual time, or less when a shift starts or ends
+/// before that. `next` is the first edge after the moment the round was for and `clock` the time
+/// now, which is later: an edge that passed while a slow round ran is due at once, not after a
+/// whole interval.
+fn wait_for(next: Option<NaiveDateTime>, clock: NaiveDateTime, usual: Duration) -> Duration {
+    next.map_or(usual, |next| usual.min((next - clock + chrono::Duration::seconds(1)).to_std().unwrap_or(Duration::ZERO)))
+}
+
+/// Counts the times the service changed something in Milestone by itself, so pages know when to read again.
+pub static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edge_that_passed_during_a_slow_round_is_due_at_once() {
+        let at = |h, m, s| chrono::NaiveDate::from_ymd_opt(2026, 12, 7).unwrap().and_hms_opt(h, m, s).unwrap();
+        let usual = Duration::from_secs(60);
+        // The round was for 06:59:58 and took five seconds: the shift that started at 07:00 does not wait a minute.
+        let mut ws = crate::shifts::WorkSchedule { name: "Guards".into(), ..Default::default() };
+        ws.days.insert("2026-12-07".into(), crate::shifts::ShiftDay { users: vec![UserRef { sid: "A".into(), ..Default::default() }], ..Default::default() });
+        let next = crate::shifts::duty(&[ws], &[], at(6, 59, 58)).next_change;
+        assert_eq!(next, Some(at(7, 0, 0)));
+        assert_eq!(wait_for(next, at(7, 0, 3), usual), Duration::ZERO);
+        // Told from the clock after the round, the edge would not be seen at all.
+        assert_eq!(wait_for(next, at(6, 59, 59), usual), Duration::from_secs(2));
+        assert_eq!(wait_for(next, at(6, 0, 0), usual), usual);
+        assert_eq!(wait_for(None, at(7, 0, 3), usual), usual);
+    }
+}

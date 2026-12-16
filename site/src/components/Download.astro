@@ -1,0 +1,55 @@
+---
+// The download card of the Download page (a flat face of the community look, as on the MS Community Plugins
+// site): the installer of the latest GitHub release, its version and size, and the checksums. The release is read
+// from GitHub when the site is built and again in the visitor's browser, so a new release shows without a rebuild.
+// Without either the button opens the release page. (With the start page's facts, the only requests this site makes
+// to another host: api.github.com, for the releases. No cookies, no tracking.)
+import { latestRelease } from '../lib/release';
+import { checksumsName, installerPattern, ownerKnown, releasePage, repo } from '../site.mjs';
+
+const { assets, version } = await latestRelease();
+const file = assets.find((a) => new RegExp(installerPattern).test(a.name));
+const sums = assets.find((a) => a.name === checksumsName);
+const size = (bytes?: number) => (bytes ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : '');
+---
+
+<div class="download-card oxc-download" data-repo={ownerKnown ? repo : ''} data-pattern={installerPattern} data-sums={checksumsName}>
+	<h3>Installer for Windows <span class="ms-badge added dl-version" hidden={!version}>{version}</span></h3>
+	<small>One MSI: the Windows service, its firewall rule and the shortcuts. 64-bit Windows 10 or Windows Server 2016 and newer.</small>
+	<a class="pill primary dl-main" href={file?.browser_download_url ?? releasePage}>
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3" /><path d="m7 10 5 5 5-5" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></svg>
+		<span class="dl-file">{file ? file.name : 'OpenXClient-<version>-win-x64.msi'}</span>
+	</a>
+	<small><span class="dl-size" hidden={!file?.size}>{size(file?.size)} · </span><a class="dl-sums" href={sums?.browser_download_url ?? releasePage}>{checksumsName}</a> of the same release</small>
+</div>
+
+<script>
+	const root = document.querySelector<HTMLElement>('.oxc-download');
+	const repo = root?.dataset.repo;
+	if (root && repo) {
+		// no-store: never a cached answer, so a new release shows on the next page load.
+		fetch(`https://api.github.com/repos/${repo}/releases/latest`, { cache: 'no-store' })
+			.then((r) => (r.ok ? r.json() : null))
+			.then((release) => {
+				if (!release) return;
+				const assets: { name: string; size: number; browser_download_url: string }[] = release.assets ?? [];
+				const version = root.querySelector<HTMLElement>('.dl-version')!;
+				if (release.tag_name) {
+					version.textContent = release.tag_name;
+					version.hidden = false;
+				}
+				const pattern = new RegExp(root.dataset.pattern ?? '^$');
+				const file = assets.find((a) => pattern.test(a.name));
+				if (file) {
+					root.querySelector<HTMLAnchorElement>('.dl-main')!.href = file.browser_download_url;
+					root.querySelector<HTMLElement>('.dl-file')!.textContent = file.name;
+					const size = root.querySelector<HTMLElement>('.dl-size')!;
+					size.textContent = `${(file.size / (1024 * 1024)).toFixed(1)} MB · `;
+					size.hidden = false;
+				}
+				const sums = assets.find((a) => a.name === root.dataset.sums);
+				if (sums) root.querySelector<HTMLAnchorElement>('.dl-sums')!.href = sums.browser_download_url;
+			})
+			.catch(() => {});
+	}
+</script>

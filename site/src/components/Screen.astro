@@ -1,0 +1,26 @@
+---
+// One screenshot by its file name in src/assets/screens/. While the file is not there, a framed placeholder
+// with the name and what the picture must show stands in its place (src/data/screens.json): nothing is made up.
+// Put the PNG into src/assets/screens/ under exactly that name and build again.
+import { Image } from 'astro:assets';
+import screens from '../data/screens.json';
+
+interface Props {
+	file: string;
+	alt?: string;
+}
+const { file, alt } = Astro.props;
+const found = import.meta.glob<{ default: ImageMetadata }>('../assets/screens/*.{png,jpg,jpeg,webp}', { eager: true });
+const image = found[`../assets/screens/${file}`]?.default;
+const entry = screens.find((s) => s.file === file);
+---
+
+{image ? (
+	<Image class="oxc-screen" src={image} alt={alt ?? entry?.title ?? ''} widths={[640, 960, 1280, image.width]} sizes="(min-width: 72rem) 68rem, 96vw" />
+) : (
+	<div class="oxc-screen oxc-screen-missing" role="img" aria-label={`Screenshot to come: ${entry?.title ?? file}`}>
+		<span class="oxc-screen-name">{file}</span>
+		<span class="oxc-screen-title">{entry?.title ?? 'Screenshot'}</span>
+		<span class="oxc-screen-note">Screenshot to come</span>
+	</div>
+)}

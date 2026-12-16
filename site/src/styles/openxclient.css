@@ -1,0 +1,344 @@
+/* OpenXClient's own parts, on top of the community look (src/community/community.css: colours, type, the frame,
+   the header, the start page, the strips and the footer; OpenXClient's yellow #ffcc33 as its primary colour).
+   Here: the mark and the wordmark, screenshots, the status chips and tables of the feature completeness page, the
+   download cards, badges and the changelog. Nothing is loaded from another host. */
+:root {
+	/* The product's names for the primary colour and the states, kept for the pages and components that use them. */
+	--oxc-fill: var(--fill);
+	--oxc-fill-hover: var(--fill-hover);
+	--oxc-on-fill: var(--on-fill);
+	--oxc-ok: var(--green);
+	--oxc-warn: var(--orange);
+	--oxc-info: #64a8ff;
+}
+:root[data-theme='light'] {
+	--oxc-info: #1f5fbf;
+}
+
+/* The wordmark: "Open" light, "X" in the accent colour, "Client". */
+.oxc-wordmark {
+	font-weight: 650;
+	letter-spacing: -0.03em;
+}
+.oxc-wordmark .lt {
+	font-weight: 300;
+}
+.oxc-wordmark .x {
+	color: var(--oxc-fill);
+}
+:root[data-theme='light'] .oxc-wordmark .x {
+	/* The yellow needs an edge on white. */
+	color: #e0a800;
+}
+
+/* The mark: the X of boxes. One stroke in the accent colour, the other in the ink. At rest a slow ripple runs
+   down one stroke, then the other; on arrival the boxes pop in from the middle outwards. */
+.oxc-mark {
+	display: block;
+	flex: none;
+}
+.oxc-mark rect {
+	fill: var(--oxc-fill);
+	transform-box: fill-box;
+	transform-origin: center;
+}
+.oxc-mark rect.ink {
+	fill: currentColor;
+}
+.oxc-mark-idle rect {
+	animation: oxc-idle 4.2s cubic-bezier(0.2, 0, 0, 1) infinite;
+	animation-delay: calc(var(--n) * 170ms);
+}
+.oxc-mark-intro rect {
+	animation: oxc-pop 320ms cubic-bezier(0.34, 1.4, 0.64, 1) both, oxc-idle 4.2s cubic-bezier(0.2, 0, 0, 1) infinite;
+	animation-delay: calc(240ms + var(--d) * 70ms), calc(1600ms + var(--n) * 170ms);
+}
+@keyframes oxc-idle {
+	0%, 22%, 100% { transform: none; opacity: 1; }
+	11% { transform: scale(0.62); opacity: 0.5; }
+}
+@keyframes oxc-pop {
+	from { transform: scale(0) rotate(-90deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.oxc-mark rect { animation: none !important; }
+}
+
+/* Buttons of the landing page: pills, as in the product. */
+.oxc-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	height: 2.6rem;
+	padding: 0 1.3rem;
+	border-radius: 1.3rem;
+	border: 1px solid var(--sl-color-gray-5);
+	background: color-mix(in srgb, var(--sl-color-gray-6) 80%, transparent);
+	color: var(--sl-color-white);
+	font-size: var(--sl-text-sm);
+	font-weight: 600;
+	text-decoration: none;
+	transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+.oxc-btn:hover {
+	border-color: var(--sl-color-gray-4);
+	transform: translateY(-1px);
+}
+.oxc-btn-main {
+	border-color: transparent;
+	background: var(--oxc-fill);
+	color: var(--oxc-on-fill);
+}
+.oxc-btn-main:hover {
+	background: var(--oxc-fill-hover);
+	border-color: transparent;
+}
+
+
+/* Screenshots: rounded, framed. A missing one is a placeholder with its file name. */
+.oxc-screen {
+	display: block;
+	width: 100%;
+	height: auto;
+	border-radius: 14px;
+	border: 1px solid var(--sl-color-gray-5);
+	box-shadow: 0 16px 50px rgb(0 0 0 / 0.35);
+}
+.oxc-screen-missing {
+	aspect-ratio: 16 / 10;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 0.3rem;
+	border-style: dashed;
+	background:
+		linear-gradient(color-mix(in srgb, var(--sl-color-gray-5) 45%, transparent) 1px, transparent 1px) 0 0 / 34px 34px,
+		linear-gradient(90deg, color-mix(in srgb, var(--sl-color-gray-5) 45%, transparent) 1px, transparent 1px) 0 0 / 34px 34px,
+		color-mix(in srgb, var(--sl-color-gray-6) 80%, transparent);
+	box-shadow: none;
+	color: var(--sl-color-gray-3);
+}
+.oxc-screen-name {
+	font-family: var(--sl-font-mono);
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-text-accent);
+}
+.oxc-screen-title {
+	font-size: var(--sl-text-lg);
+	color: var(--sl-color-white);
+}
+.oxc-screen-note {
+	font-size: var(--sl-text-xs);
+}
+.oxc-shots {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+	gap: 1rem;
+	margin-top: 1rem;
+}
+.oxc-shots figure,
+.oxc-shot-main {
+	margin: 0;
+}
+.oxc-shot-main {
+	margin-top: 2rem;
+}
+.oxc-shots figcaption,
+.oxc-shot-main figcaption {
+	margin-top: 0.5rem;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-xs);
+}
+
+/* Status chips of the feature completeness page and the landing page. */
+.oxc-chip {
+	display: inline-flex;
+	align-items: center;
+	height: 1.45rem;
+	padding: 0 0.6rem;
+	border-radius: 0.75rem;
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	white-space: nowrap;
+	border: 1px solid currentColor;
+}
+.oxc-chip-done { color: var(--oxc-ok); background: color-mix(in srgb, var(--oxc-ok) 14%, transparent); }
+.oxc-chip-partly { color: var(--oxc-warn); background: color-mix(in srgb, var(--oxc-warn) 14%, transparent); }
+.oxc-chip-planned { color: var(--oxc-info); background: color-mix(in srgb, var(--oxc-info) 14%, transparent); }
+.oxc-chip-none { color: var(--sl-color-gray-3); background: color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent); }
+
+.oxc-status-as-of {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}
+.oxc-status-counts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.6rem 1.4rem;
+	padding: 0;
+	margin: 1rem 0;
+	list-style: none;
+}
+.oxc-status-counts li {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+.oxc-status-counts strong {
+	font-size: var(--sl-text-xl);
+	font-variant-numeric: tabular-nums;
+	color: var(--sl-color-white);
+}
+.oxc-status-legend {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 0.45rem 0.9rem;
+	margin: 1rem 0 0;
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-2);
+}
+.oxc-status-legend dd {
+	margin: 0;
+}
+.oxc-status-table {
+	overflow-x: auto;
+	margin-top: 1rem;
+}
+.oxc-status-table table {
+	width: 100%;
+	min-width: 44rem;
+	border-collapse: collapse;
+	font-size: var(--sl-text-sm);
+	line-height: 1.45;
+}
+.oxc-status-table th,
+.oxc-status-table td {
+	padding: 0.6rem 0.75rem;
+	border-bottom: 1px solid var(--sl-color-gray-5);
+	text-align: left;
+	vertical-align: top;
+}
+.oxc-status-table thead th {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+.oxc-status-table tbody th {
+	width: 24%;
+	font-weight: 600;
+	color: var(--sl-color-white);
+}
+.oxc-status-table td:nth-child(2) {
+	width: 1%;
+}
+.oxc-status-table td {
+	color: var(--sl-color-gray-2);
+}
+.oxc-status-table a {
+	color: var(--sl-color-text-accent);
+}
+
+.oxc-summary {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.4rem;
+	max-width: 46rem;
+	margin: 2rem auto 0;
+}
+.oxc-summary p {
+	margin: 0 0 0.8rem;
+	color: var(--sl-color-gray-2);
+	font-size: var(--sl-text-sm);
+	line-height: 1.55;
+}
+.oxc-summary .oxc-status-counts {
+	justify-content: center;
+}
+.oxc-summary-bar {
+	display: flex;
+	gap: 3px;
+	width: 100%;
+	height: 0.7rem;
+}
+.oxc-summary-bar span {
+	border-radius: 3px;
+}
+.oxc-bar-done { background: var(--oxc-ok); }
+.oxc-bar-partly { background: var(--oxc-warn); }
+.oxc-bar-planned { background: var(--oxc-info); }
+.oxc-bar-none { background: var(--sl-color-gray-4); }
+
+/* A planned thing inside a docs page. */
+.oxc-planned {
+	display: inline-flex;
+	align-items: center;
+	height: 1.35rem;
+	padding: 0 0.55rem;
+	border: 1px solid currentColor;
+	border-radius: 0.7rem;
+	color: var(--oxc-info);
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	vertical-align: middle;
+}
+
+
+/* The lead of the start page carries the whole idea of the project: a little wider than the community look's. */
+.cl-lead { max-width: 760px; }
+/* The trademark line under the facts of the start page (AGENTS.md 1: always in sight). */
+.cl-landing .cl-note { margin-top: 14px; max-width: 760px; font-size: 0.8rem; line-height: 1.5; color: var(--bh-text-2); }
+/* The main screenshot under the head, and the grid of more. */
+.cl-section.cl-shot { padding-top: 0; }
+.cl-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+@media (max-width: 760px) { .cl-shots { grid-template-columns: 1fr; } }
+.cl-shots figure { margin: 0; }
+.cl-shots figcaption { margin-top: 8px; font-size: 0.9rem; color: var(--bh-text-2); }
+.cl-landing .oxc-screen, .sl-markdown-content .oxc-screen { border: 0; border-radius: var(--pr); box-shadow: none; background: var(--face); }
+
+/* Strips inside a docs page (the docs overview). */
+.sl-markdown-content .cl-rows { margin-block: 0.75rem 2rem; }
+.sl-markdown-content .cl-rows * { margin-top: 0; }
+.sl-markdown-content .cl-rows a { text-decoration: none; }
+
+/* Badges (acapkit, as on the MS Community Plugins site): a neutral pill with an arc in its tone around its start. */
+.ms-badge {
+	--tone: var(--sec);
+	display: inline-flex; align-items: center; flex: none; height: 26px; box-sizing: border-box; padding: 0 10px 0 11px;
+	border: 2px solid transparent; border-left-color: var(--tone); border-radius: 13px;
+	background: linear-gradient(var(--chip), var(--chip)) padding-box, linear-gradient(transparent, transparent) border-box;
+	color: var(--text); font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; vertical-align: middle;
+}
+.ms-badge[hidden] { display: none; }
+.ms-badge.added { --tone: var(--green); }
+.ms-badge.improved, .ms-badge.accent { --tone: var(--accent); }
+.ms-badge.fixed { --tone: var(--red); }
+.ms-badge.security { --tone: var(--orange); }
+
+/* Download page: the cards as flat faces, two side by side. */
+.download-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--gap); margin-bottom: 1.5rem; }
+@media (max-width: 700px) { .download-grid { grid-template-columns: minmax(0, 1fr); } }
+/* A long file name wraps inside its button on a narrow screen. */
+.sl-markdown-content .download-card a.pill { max-width: 100%; height: auto; min-height: 44px; padding-block: 8px; white-space: normal; }
+.download-card .dl-file { overflow-wrap: anywhere; }
+.sl-markdown-content .download-card { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 0; padding: 28px 26px; border-radius: var(--pr); background: var(--face); }
+.sl-markdown-content .download-card > * { margin: 0 !important; }
+.sl-markdown-content .download-card h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sl-markdown-content .download-card small { display: block; font-size: 14px; color: var(--sec); }
+.sl-markdown-content .download-card a.pill { color: var(--text); text-decoration: none; font-size: var(--sl-text-sm); }
+.sl-markdown-content .download-card a.pill.primary { color: var(--on-fill); }
+.sl-markdown-content .download-card a.pill svg { width: 1.1rem; height: 1.1rem; flex: none; }
+.download-card .dl-file { font-family: var(--sl-font-mono); font-size: 13px; }
+:root[data-theme='light'] .download-card .pill:not(.primary) { background: var(--chip); }
+:root[data-theme='light'] .download-card .pill:not(.primary):hover { background: var(--chip-hover); }
+
+/* Changelog (made by scripts/changelog.mjs): the version as a heading with its date beside, a kind as a badge, then
+   the changes as plain rows. */
+.sl-markdown-content .changelog-get a.pill { color: var(--text); text-decoration: none; }
+:root[data-theme='light'] .changelog-get .pill { background: var(--chip); }
+.sl-markdown-content .changelog-date { margin-top: 0.2rem !important; color: var(--sec); font-size: var(--sl-text-sm); }
+.sl-markdown-content .changelog-kind { margin-top: 1.4rem !important; }

@@ -1,0 +1,49 @@
+---
+title: Download
+description: Download the OpenXClient installer for Windows from the GitHub releases, check it against its SHA-256 sum, and install it. The installer is not signed.
+template: splash
+tableOfContents: false
+---
+
+import Download from '../../components/Download.astro';
+import { repoUrl } from '../../site.mjs';
+
+<div class="download-grid">
+<Download />
+<div class="download-card">
+	<h3>All releases</h3>
+	<small>Every version with its release notes, its installer and its checksums, on GitHub. The newest is on top; a pre-release is marked as one and never offered above.</small>
+	<a class="pill" href={`${repoUrl}/releases`}>Releases on GitHub</a>
+	<small>What changed in each version is also on the <a href="../project/changelog/">Changelog</a> page.</small>
+</div>
+</div>
+
+:::caution[The installer is not signed]
+No certificate vouches for the MSI, so Windows says so: after a download it may show "Windows protected your PC"
+(press **More info**, then **Run anyway**), and the question of the User Account Control names the publisher as
+**Unknown**. Check the file against `SHA256SUMS.txt` of the same release before you run it:
+
+```powershell
+Get-FileHash .\OpenXClient-<version>-win-x64.msi -Algorithm SHA256
+```
+
+The value must be the one in `SHA256SUMS.txt`.
+:::
+
+## What you need
+
+- **Milestone XProtect 2026** (R1 or R2) with the API Gateway, which the management server installs. Older
+  versions are not supported.
+- **A Windows computer for the service**: Windows 10 or Windows Server 2016 or newer, 64-bit, often the
+  management server itself. It needs a network path to the management server and to every recording server
+  (port 7563).
+- **A service account**: one Milestone basic user in the Administrators role, for what runs by itself.
+- **A browser** on any system, Windows, Linux or macOS: tried with current Chrome and Edge; Firefox and Safari are
+  not tried yet. Video in H.264 and H.265 is decoded with WebCodecs; without it OpenXClient shows JPEG pictures.
+
+## Next
+
+Run the MSI on the computer of the service, then follow the [installation guide](../start/installation/): the
+first setup on that computer, your own certificate, firewall and port, update and removal.
+
+The source of every release is on <a href={repoUrl}>GitHub</a> under the MIT licence.

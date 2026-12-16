@@ -1,0 +1,247 @@
+name: ci
+
+# Checks every pull request and every push to main, each part only when something that feeds it changed:
+#   service    cargo check and test, on Windows (it is a Windows service); AGENTS.md against the tree
+#   web        the syntax of every script of the UI
+#   site       both builds of the website
+#   installer  the release program and the MSI (without the docs), when the installer or the build changes; the
+#              MSI is kept one day for a look. release.yml builds and installs it for every release anyway.
+#   ci-success one stable check that says whether all of the above that had to run passed: the one to require in
+#              branch protection, as the set of jobs that run differs from change to change.
+# A change of only prose (README.md, SECURITY.md, issue templates, ...) runs nothing but ci-success.
+# The dependencies (cargo audit, npm audit) are checked by dependencies.yml.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      service: ${{ steps.which.outputs.service }}
+      web: ${{ steps.which.outputs.web }}
+      site: ${{ steps.which.outputs.site }}
+      installer: ${{ steps.which.outputs.installer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the base commit must be there for the diff
+      # Plain git, no third-party action. When the base cannot be told (started by hand, a new branch, a base that
+      # is not there), everything runs.
+      - id: which
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=''
+          if [ "$EVENT" = pull_request ]; then base="$PR_BASE"
+          elif [ "$EVENT" = push ] && [ -n "$BEFORE" ] && ! printf '%s' "$BEFORE" | grep -qE '^0+$'; then base="$BEFORE"
+          fi
+          if [ -n "$base" ] && files="$(git diff --name-only "$base" HEAD)"; then
+            printf 'Changed files:\n%s\n' "$files"
+            ci='|\.github/workflows/ci\.yml$'
+            want() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
+            # web/ is in the program (rust-embed) and installer/openxclient.ico in its resources (build.rs).
+            echo "service=$(want "^(src/|web/|installer/|build\.rs$|Cargo\.(toml|lock)$|AGENTS\.md$|CLAUDE\.md$|tools/check-agents\.ps1\$$ci)")" >> "$GITHUB_OUTPUT"
+            echo "web=$(want "^(web/$ci)")" >> "$GITHUB_OUTPUT"
+            # The website builds its Changelog page from CHANGELOG.md.
+            echo "site=$(want "^(site/|CHANGELOG\.md\$$ci)")" >> "$GITHUB_OUTPUT"
+            echo "installer=$(want "^(installer/|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
+          else
+            echo 'The base of this change cannot be told: everything runs.'
+            for part in service web site installer; do echo "$part=true" >> "$GITHUB_OUTPUT"; done
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  service:
+    name: service (cargo check, test)
+    needs: changes
+    if: needs.changes.outputs.service == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner has rustup. No third-party action.
+      # (pwsh goes on after a program that failed: each line is asked how it ended.)
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: cargo-ci-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-ci-${{ runner.os }}-
+      # --locked: Cargo.lock decides the versions, as on the developer's computer.
+      - run: cargo check --locked --all-targets
+      - run: cargo test --locked
+      # AGENTS.md names every module, CLAUDE.md is only its import, and neither holds an address.
+      - name: AGENTS.md is current
+        shell: pwsh
+        run: ./tools/check-agents.ps1
+
+  web:
+    name: web UI (node --check)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The UI is plain ES modules with no build step. Each file is checked as a module (a copy named .mjs,
+      # so Node does not have to guess).
+      - name: Syntax of every script
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          fail=0
+          while IFS= read -r -d '' f; do
+            copy="$tmp/$(echo "$f" | tr '/' '_' | sed 's/\.js$/.mjs/')"
+            cp "$f" "$copy"
+            if ! node --check "$copy"; then echo "::error file=$f::syntax error"; fail=1; fi
+          done < <(find web -name '*.js' -not -path 'web/docs/*' -print0)
+          exit $fail
+
+  site:
+    name: website (both builds)
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      # Never plain "npm install": the lockfile decides, and no package runs a script of its own.
+      - run: npm ci --ignore-scripts
+        working-directory: site
+      - run: npm run build
+        working-directory: site
+      # The offline copy with its checks: nothing from another host, no inline script, no broken link.
+      - run: npm run build:offline
+        working-directory: site
+
+  installer:
+    name: installer win-x64 (no docs)
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # (pwsh goes on after a program that failed: each line is asked how it ended.)
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-release-${{ runner.os }}-
+      - name: WiX 5
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add -g WixToolset.Util.wixext/5.0.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The same script as on a developer's computer: cargo build --release --locked, then wix build.
+      - name: Build the MSI
+        shell: pwsh
+        run: ./installer/build.ps1 -NoDocs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-win-x64-nodocs
+          path: installer/out/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  ci-success:
+    name: ci-success
+    if: always()
+    needs: [changes, service, web, site, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # A job passes when it succeeded, or when it was skipped because nothing that feeds it changed. Any other
+      # skip (its "needs" failed) or a failure or a cancel fails this check.
+      - name: Every part that had to run passed
+        shell: bash
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SERVICE: ${{ needs.service.result }}
+          WEB: ${{ needs.web.result }}
+          SITE: ${{ needs.site.result }}
+          INSTALLER: ${{ needs.installer.result }}
+          WANT_SERVICE: ${{ needs.changes.outputs.service }}
+          WANT_WEB: ${{ needs.changes.outputs.web }}
+          WANT_SITE: ${{ needs.changes.outputs.site }}
+          WANT_INSTALLER: ${{ needs.changes.outputs.installer }}
+        run: |
+          set -u
+          if [ "$CHANGES" != success ]; then echo "::error::what changed could not be told: $CHANGES"; exit 1; fi
+          fail=0
+          check() { # name, wanted, result
+            if [ "$2" = true ]; then
+              if [ "$3" = success ]; then echo "$1: passed"; else echo "::error::$1: $3"; fail=1; fi
+            else
+              echo "$1: not needed ($3)"
+            fi
+          }
+          check service "$WANT_SERVICE" "$SERVICE"
+          check web "$WANT_WEB" "$WEB"
+          check site "$WANT_SITE" "$SITE"
+          check installer "$WANT_INSTALLER" "$INSTALLER"
+          exit $fail

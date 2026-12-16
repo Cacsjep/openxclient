@@ -1,0 +1,47 @@
+---
+title: Documentation
+description: "Overview of the OpenXClient documentation: getting started, the Viewing mode, the Configuration, help and the project."
+template: splash
+tableOfContents: false
+---
+
+import Rows from '../../community/Rows.astro';
+
+### Get started
+
+<Rows items={[
+	{ name: 'What OpenXClient is', href: '/start/introduction/', icon: 'book', text: 'One front end for XProtect 2026 in the browser, and what it leaves to Milestone’s own clients.' },
+	{ name: 'Installation', href: '/start/installation/', icon: 'download', text: 'The installer, the service account, certificate, port, update and removal.' },
+	{ name: 'Signing in', href: '/start/signing-in/', icon: 'lock', text: 'Your own Milestone user; what an administrator and a sub-administrator see.' },
+	{ name: 'Smart bar and app', href: '/start/smart-bar/', icon: 'bolt', text: 'Ctrl+K finds cameras, views, pages and commands in both modes.' },
+]} />
+
+### Viewing
+
+<Rows items={[
+	{ name: 'Viewing mode and views', href: '/viewing/views/', icon: 'monitor', text: 'Cameras, groups, own and XProtect views, tabs and the layout editor.' },
+	{ name: 'Live and Archive', href: '/viewing/archive/', icon: 'video', text: 'Live pictures, recordings on one clock, the timeline.' },
+	{ name: 'Snapshot and export', href: '/viewing/export/', icon: 'download', text: 'MP4, Matroska or still images of up to 16 cameras.' },
+	{ name: 'PTZ and alarms', href: '/viewing/alarms/', icon: 'bolt', text: 'Move cameras; handle the alarms you may see.' },
+]} />
+
+### Configuration
+
+<Rows items={[
+	{ name: 'Overview and servers', href: '/guide/overview/', icon: 'server', text: 'System status, recording servers, storages, failover, licences.' },
+	{ name: 'Rules and events', href: '/guide/rules-events/', icon: 'bolt', text: 'Rules, alarm definitions, events, time and notification profiles, XVideo-Wall.' },
+	{ name: 'Devices and hardware', href: '/guide/devices/', icon: 'video', text: 'Device groups, adding hardware, camera settings, live pictures.' },
+	{ name: 'Users and permissions', href: '/guide/roles/', icon: 'users', text: 'Roles, users, user groups and work schedules.' },
+	{ name: 'Reports and logs', href: '/guide/reports/', icon: 'file', text: 'Reports, Activity, the log, the server report and Milestone’s logs.' },
+]} />
+
+### Help and project
+
+<Rows items={[
+	{ name: 'Troubleshooting and FAQ', href: '/help/troubleshooting/', icon: 'help', text: 'What a message means and what to do about it.' },
+	{ name: 'Security', href: '/help/security/', icon: 'shield', text: 'Who signs in with which login, what is stored, what is logged.' },
+	{ name: 'Limits and settings', href: '/help/limits/', icon: 'list', text: 'Every limit of the service in one place.' },
+	{ name: 'Feature completeness', href: '/project/feature-status/', icon: 'list', text: 'What is built, built differently, missing or not possible, with the effort, and what only OpenXClient does.' },
+	{ name: 'Changelog', href: '/project/changelog/', icon: 'history', text: 'What changed in every release.' },
+	{ name: 'Licence and trademarks', href: '/project/license/', icon: 'file', text: 'MIT licence; Milestone and XProtect are trademarks of Milestone Systems A/S.' },
+]} />

@@ -1,0 +1,8 @@
+---
+// Starlight's page frame, plus the panel frame that paints the black page around the rounded panel (the community
+// look, as on the MS Community Plugins site).
+import Default from '@astrojs/starlight/components/PageFrame.astro';
+---
+
+<Default><slot name="header" slot="header" /><slot name="sidebar" slot="sidebar" /><slot /></Default>
+<div class="cl-frame" aria-hidden="true"></div>

@@ -1,0 +1,257 @@
+---
+// The feature completeness sheet, drawn from src/data/features.json: the percentage and its rule, the counts, then a
+// table per area of what Milestone's clients offer, then what only OpenXClient has. Change the data file, not this.
+import StatusMark from './StatusMark.astro';
+import { data, rows, counted, percent, rule, kinds, efforts, type Row } from '../lib/features';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const status = (s: string) => data.statuses[s as keyof typeof data.statuses]?.label ?? s;
+const effort = (e: string) => data.efforts[e as keyof typeof data.efforts]?.label ?? e;
+const client = (c: string) => data.clients[c as keyof typeof data.clients] ?? c;
+const plan = (p?: string) => (p ? data.plans[p as keyof typeof data.plans] ?? p : '');
+const source = (s?: string) => (s ?? '').split(';').map((x) => x.trim()).filter(Boolean)
+	.map((x) => data.sources[x as keyof typeof data.sources] ?? x).join('; ');
+const link = (docs?: string) => (docs ? `${base}${docs}` : '');
+---
+
+<div class="fs not-content">
+	<div class="fs-figure">
+		<p class="fs-percent"><strong>{percent} %</strong> feature complete</p>
+		<div class="fs-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent} aria-label={`${percent} % feature complete`}>
+			<span style={`width:${percent}%`}></span>
+		</div>
+		<p class="fs-rule">{rule()}</p>
+	</div>
+
+	<ul class="fs-counts" aria-label="Rows by status">
+		{kinds.map((k) => <li><StatusMark kind={k.key} label={k.label} /><strong>{k.n}</strong></li>)}
+	</ul>
+	<ul class="fs-counts fs-efforts" aria-label="Missing rows by effort">
+		<li class="fs-counts-head">Missing rows by effort</li>
+		{efforts.map((e) => <li><StatusMark kind={e.key} label={e.label} /><strong>{e.n}</strong></li>)}
+	</ul>
+	<p class="fs-as-of">Version {data.basedOn}, checked on {data.updated} against XProtect 2026. {rows.length} rows compared with Management Client, Smart Client and the Web and Mobile Client.</p>
+
+	<details class="fs-legend">
+		<summary>What the words mean</summary>
+		<dl>
+			{Object.entries(data.statuses).map(([k, v]) => <><dt><StatusMark kind={k} label={v.label} /></dt><dd>{v.meaning}</dd></>)}
+			{Object.entries(data.efforts).map(([k, v]) => <><dt><StatusMark kind={k} label={`Effort: ${v.label}`} /></dt><dd>{v.meaning}</dd></>)}
+			<dt>Planned, Not planned, Left out on purpose</dt><dd>Whether a missing row is on the list of things to come, nobody works on it (that can change), or it was decided against.</dd>
+		</dl>
+	</details>
+</div>
+
+{data.areas.map((area) => (
+	<>
+		<h2 id={slug(area.title)}>{area.title}</h2>
+		<div class="fs-table not-content">
+			<table>
+				<thead>
+					<tr><th scope="col">In Milestone</th><th scope="col">Status</th><th scope="col">Effort</th><th scope="col">OpenXClient</th></tr>
+				</thead>
+				<tbody>
+					{(area.items as Row[]).map((r) => (
+						<tr>
+							<th scope="row">
+								{r.docs ? <a href={link(r.docs)}>{r.name}</a> : r.name}
+								<span class="fs-client">{client(r.client)}</span>
+							</th>
+							<td class="fs-st">
+								<StatusMark kind={r.status === 'missing' && r.plan === 'planned' ? 'planned' : r.status} label={status(r.status)} />
+								{r.plan && <span class="fs-plan">{plan(r.plan)}</span>}
+							</td>
+							<td class="fs-st">{r.effort ? <StatusMark kind={r.effort} label={effort(r.effort)} /> : <span class="fs-none" aria-label="Not applicable">–</span>}</td>
+							<td>
+								{r.text}
+								{r.where && <span class="fs-where"><code>{r.where}</code></span>}
+								{r.source && <span class="fs-source">Source: {source(r.source)}</span>}
+							</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</>
+))}
+
+<h2 id="only-in-openxclient">Only in OpenXClient</h2>
+<p>{data.extras.intro}</p>
+<div class="fs-table not-content">
+	<table>
+		<thead>
+			<tr><th scope="col">OpenXClient</th><th scope="col">Status</th><th scope="col">What it is</th><th scope="col">In Milestone</th></tr>
+		</thead>
+		<tbody>
+			{data.extras.items.map((r: { name: string; status: string; text: string; milestone?: string; where?: string; docs?: string }) => (
+				<tr>
+					<th scope="row">{r.docs ? <a href={link(r.docs)}>{r.name}</a> : r.name}</th>
+					<td class="fs-st"><StatusMark kind={r.status} label={status(r.status)} /></td>
+					<td>{r.text}{r.where && <span class="fs-where"><code>{r.where}</code></span>}</td>
+					<td>{r.milestone || 'Nothing comparable out of the box.'}</td>
+				</tr>
+			))}
+		</tbody>
+	</table>
+</div>
+
+<h2 id="the-service">The service</h2>
+<p>{data.service.intro}</p>
+<div class="fs-table not-content">
+	<table>
+		<thead>
+			<tr><th scope="col">OpenXClient</th><th scope="col">Status</th><th scope="col">What it is</th></tr>
+		</thead>
+		<tbody>
+			{data.service.items.map((r: { name: string; status: string; text: string; plan?: string; docs?: string }) => (
+				<tr>
+					<th scope="row">{r.docs ? <a href={link(r.docs)}>{r.name}</a> : r.name}</th>
+					<td class="fs-st">
+						<StatusMark kind={r.status === 'missing' && r.plan === 'planned' ? 'planned' : r.status} label={status(r.status)} />
+						{r.plan && <span class="fs-plan">{plan(r.plan)}</span>}
+					</td>
+					<td>{r.text}</td>
+				</tr>
+			))}
+		</tbody>
+	</table>
+</div>
+
+<h2 id="known-limitations">Known limitations</h2>
+<ul>
+	{data.limitations.map((text) => <li>{text}</li>)}
+</ul>
+
+<style>
+	.fs-figure {
+		margin: 1.5rem 0 1rem;
+	}
+	.fs-percent {
+		margin: 0;
+		font-size: var(--sl-text-lg);
+		color: var(--sl-color-gray-2);
+	}
+	.fs-percent strong {
+		font-size: var(--sl-text-4xl);
+		font-variant-numeric: tabular-nums;
+		color: var(--sl-color-white);
+		margin-right: 0.4rem;
+	}
+	.fs-meter {
+		height: 0.4rem;
+		margin: 0.6rem 0 0.8rem;
+		border-radius: 0.2rem;
+		background: var(--sl-color-gray-5);
+		overflow: hidden;
+	}
+	.fs-meter span {
+		display: block;
+		height: 100%;
+		background: var(--sl-color-text-accent);
+	}
+	.fs-rule, .fs-as-of {
+		margin: 0;
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-sm);
+		line-height: 1.5;
+	}
+	.fs-counts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 1.4rem;
+		padding: 0;
+		margin: 1rem 0 0;
+		list-style: none;
+	}
+	.fs-counts li {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+	}
+	.fs-counts strong {
+		font-size: var(--sl-text-lg);
+		font-variant-numeric: tabular-nums;
+		color: var(--sl-color-white);
+	}
+	.fs-counts .fs-counts-head {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+	}
+	.fs-efforts {
+		margin-bottom: 1rem;
+	}
+	.fs-legend {
+		margin-top: 1rem;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-2);
+	}
+	.fs-legend summary {
+		cursor: pointer;
+		color: var(--sl-color-text-accent);
+	}
+	.fs-legend dl {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: 0.45rem 0.9rem;
+		margin: 0.8rem 0 0;
+	}
+	.fs-legend dd {
+		margin: 0;
+	}
+	.fs-table {
+		overflow-x: auto;
+		margin-top: 1rem;
+	}
+	.fs-table table {
+		width: 100%;
+		min-width: 38rem;
+		border-collapse: collapse;
+		font-size: var(--sl-text-sm);
+		line-height: 1.45;
+	}
+	.fs-table th, .fs-table td {
+		padding: 0.6rem 0.75rem;
+		border-bottom: 1px solid var(--sl-color-gray-5);
+		text-align: left;
+		vertical-align: top;
+	}
+	.fs-table thead th {
+		color: var(--sl-color-gray-3);
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
+	}
+	.fs-table tbody th {
+		width: 24%;
+		font-weight: 600;
+		color: var(--sl-color-white);
+	}
+	.fs-table td {
+		color: var(--sl-color-gray-2);
+	}
+	.fs-table td.fs-st {
+		width: 1%;
+		white-space: nowrap;
+	}
+	.fs-table a {
+		color: var(--sl-color-text-accent);
+	}
+	.fs-client, .fs-plan, .fs-where, .fs-source {
+		display: block;
+		margin-top: 0.2rem;
+		font-size: var(--sl-text-xs);
+		font-weight: 400;
+		color: var(--sl-color-gray-3);
+	}
+	.fs-where code {
+		font-size: inherit;
+		background: none;
+		padding: 0;
+		overflow-wrap: anywhere;
+	}
+	.fs-none {
+		color: var(--sl-color-gray-4);
+	}
+</style>

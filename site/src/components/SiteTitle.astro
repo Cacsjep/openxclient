@@ -1,0 +1,29 @@
+---
+// The header's title on every page: the mark and the wordmark "Open" (light) + "X" (accent) + "Client"
+// (replaces Starlight's SiteTitle). Online it leads to the landing page, offline to the first docs page.
+import Mark from './Mark.astro';
+import { offline } from '../site.mjs';
+import { offlineStart } from '../offline.mjs';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const home = offline ? `${base}${offlineStart}` : base;
+---
+
+<a href={home} class="site-title oxc-title" aria-label="OpenXClient">
+	<Mark size={26} motion="idle" />
+	<span class="oxc-wordmark" translate="no"><span class="lt">Open</span><span class="x">X</span>Client</span>
+</a>
+
+<style>
+	.oxc-title {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.6rem;
+		color: var(--sl-color-white);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.oxc-wordmark {
+		font-size: 16px;
+	}
+</style>

@@ -1,0 +1,60 @@
+version: 2
+
+# Weekly version updates for the three things OpenXClient depends on: the crates of the service (Cargo.toml and
+# Cargo.lock), the packages of the website (site/package.json and site/package-lock.json) and the actions of the
+# workflows (pinned to a commit; Dependabot moves the pin and its version comment together).
+# Minor and patch updates of one ecosystem come as one grouped pull request. Major updates are left out: they are
+# taken deliberately, by hand. Security updates (Dependabot alerts, switched on in the repository's settings) are
+# not version updates and are not held back by the "ignore" below.
+# Dependabot installs npm packages without running their scripts, as site/.npmrc asks.
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00" # UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      cargo-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00" # UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      site-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00" # UTC
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      actions-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

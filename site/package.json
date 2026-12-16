@@ -1,0 +1,23 @@
+{
+  "name": "openxclient-site",
+  "type": "module",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/changelog.mjs && astro dev",
+    "build": "node scripts/changelog.mjs && astro build",
+    "build:offline": "node scripts/build-offline.mjs",
+    "check:offline": "node scripts/build-offline.mjs --check",
+    "install:offline": "node scripts/install-offline.mjs",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "@fontsource-variable/inter": "5.3.0",
+    "astro": "7.5.0",
+    "sharp": "0.35.6"
+  },
+  "overrides": {
+    "css-what": "8.1.0"
+  }
+}

@@ -1,0 +1,104 @@
+---
+title: Servers
+description: Recording servers with their settings and storages, failover servers and groups, and mobile servers in OpenXClient.
+---
+
+**Servers** in the tree has three folders: **Recording servers**, **Failover servers** and **Mobile servers**.
+What you may change here Milestone decides by your role; a non-administrator needs the matching permissions
+under overall security.
+
+## Recording servers
+
+The folder **Recording servers** shows a strip per server: its state (**Connected**, **Not connected** or
+**Disabled**), its cameras by state, every storage with how full it is and how long it keeps recordings, its
+version and, for a server that is not connected, why. Press a strip to open the server.
+
+Press a recording server. On the left are its cameras, on the right its settings in tabs.
+
+![A recording server with its cameras and the Storage tab](../../../assets/screens/recording-server.png)
+
+### The cameras
+
+As [live tiles](../live-view/) (4, 9, 16, 25 or 36 on a page) or as a **List** with state, the reason for a
+problem, codec, resolution, bitrate and recording. Above them: the filter **All / Online / Problems** and,
+behind the search icon, **Search cameras…**. Your choice of tiles and view is remembered in this browser.
+
+**Add hardware** opens the [Add hardware](../hardware/#add-hardware) dialog for this server.
+
+### Info
+
+**Name** and **Description**; to read: host name, address, version, time zone and when it was last changed.
+
+### Storage
+
+- **Stop the recording server if a recording storage is unavailable.**
+- **Recording storages**: each with its path, how full it is, how long it keeps recordings and how many devices
+  record to it. Archives of a storage are shown and not changed here.
+- **Add storage…** asks for a name, the **path on the recording server**, the **largest size** and the
+  **retention time**.
+- The menu of a storage (**⋯**): **Edit…**, **Make default…**, **Remove…**.
+
+:::caution[A smaller size or a shorter retention deletes recordings]
+When you reduce the largest size or the retention time of a storage, the recording server at once archives or
+deletes what no longer fits. OpenXClient asks first ("Reduce … ?") and saves only after **Reduce and delete what
+no longer fits**. It also asks when it cannot tell whether the new value is smaller.
+:::
+
+- **Make default**: devices added from now on record to it; the others stay where they are.
+- **Remove** is offered only for a storage that is not the default and has no devices. Milestone forgets the
+  storage; its folder stays on the disk of the recording server.
+
+Which storage a single camera records to is chosen on the camera's [Record tab](../camera-settings/#record).
+
+### Failover
+
+**None**, **Failover groups** (a primary and a secondary group) or **Hot standby** (one server), and the
+**failover service communication port**. A new port is used only after the recording server was restarted; the
+page says so before you save. **Per device** sets what a device does during failover: Full support, Live only
+or Disabled.
+
+### Multicast and Network
+
+**Multicast**: on or off, the address range, the port range, MTU and TTL, the source address.
+**Network**: public access on or off, the public address and port.
+
+### Check the connection
+
+**System > OpenXClient > Connection** (administrators) lists the recording servers with a **Check** button. It
+tries the direct connection from the service to each recording server and says **Connected**, **Failed** or
+**Disabled**. Status, live pictures, recordings and PTZ need this connection.
+
+## Failover servers
+
+The folder shows a lane per failover group with its servers in their order (numbered), and a lane **Not in a
+group**. Press a server or the name of a group to open it.
+
+- **New failover group** asks for a name and a description.
+- The arrows on a server in a lane, or **Move up…** and **Move down…** in its menu, move it one place; a question
+  ("Move … to place N in “…”?") comes first, as recording servers that use the group try its failover servers in
+  this order. The page of a group changes the order too.
+- **Move to another group…** on a failover server: it becomes the last server of that group.
+- **Delete group…** works for an empty group: move its servers to another group first. Recording servers that
+  have it as their failover group are left without it.
+- A failover server has the tabs **Info**, **Network** and **Multicast**.
+
+## Mobile servers
+
+The page of a mobile server has its settings in the tabs **General**, **Connectivity**, **Performance**,
+**Investigations**, **Video Push**, **Notifications** and **Two-step verification**. Passwords of the mobile
+server are never shown and not changed here.
+
+**Video Push** has the switch and shows the number of channels. Channels are added, changed and removed in
+Management Client.
+
+## Not built, on purpose
+
+Use Management Client for these; a mistake costs recordings or a server:
+
+- moving, truncating and encrypting a storage, and changing archives,
+- disabling, removing or installing a recording server or a failover server.
+
+:::note
+Hot standby, failover with more than one failover server and the mobile server settings could be tried on a
+small test system only. Look at the result in Management Client when it matters.
+:::

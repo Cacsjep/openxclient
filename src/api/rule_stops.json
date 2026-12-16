@@ -1,0 +1,529 @@
+{
+ "StopRecording": {
+  "display": "Stop recording",
+  "params": {
+   "stop.StopRecording.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "PtzMoveToDefault": {
+  "display": "Move to default preset on <devices> with PTZ <priority>",
+  "params": {
+   "stop.PtzMoveToDefault.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   },
+   "stop.PtzMoveToDefault.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "cameras",
+      "cameraGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   },
+   "stop.PtzMoveToDefault.Priority": {
+    "def": {
+     "canSet": true,
+     "MinValue": "1",
+     "MaxValue": "32000",
+     "valueType": "int"
+    },
+    "default": null
+   }
+  }
+ },
+ "PtzMoveToPreset": {
+  "display": "Move <device> to <preset> position with PTZ <priority>",
+  "params": {
+   "stop.PtzMoveToPreset.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   },
+   "stop.PtzMoveToPreset.DeviceId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "cameras",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "cameras",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.PtzMoveToPreset.Priority": {
+    "def": {
+     "canSet": true,
+     "MinValue": "1",
+     "MaxValue": "32000",
+     "valueType": "int"
+    },
+    "default": null
+   },
+   "stop.PtzMoveToPreset.PresetId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "ptzPresets",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "ptzPresets",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   }
+  }
+ },
+ "SetDeviceOutputState": {
+  "display": "Set device output to <state>",
+  "params": {
+   "stop.SetDeviceOutputState.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   },
+   "stop.SetDeviceOutputState.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "outputs",
+      "outputGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   },
+   "stop.SetDeviceOutputState.State": {
+    "def": {
+     "canSet": true,
+     "On": "On",
+     "Off": "Off",
+     "valueType": "string"
+    },
+    "default": ""
+   }
+  }
+ },
+ "StopSetFramerate": {
+  "display": "Restore default live frame rate",
+  "params": {
+   "stop.StopSetFramerate.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "StopSetRecordingFramerate": {
+  "display": "Reset recording framerate to default",
+  "params": {
+   "stop.StopSetRecordingFramerate.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "StopFeed": {
+  "display": "Stop feed",
+  "params": {
+   "stop.StopFeed.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "StopRecordAllFrames": {
+  "display": "Restore default recording frame rate of keyframes for MPEG-4/H.264/H.265",
+  "params": {
+   "stop.StopRecordAllFrames.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "VideoWallSetToCameras": {
+  "display": "Set <video wall> <monitor> to show <cameras>",
+  "params": {
+   "stop.VideoWallSetToCameras.VideoWallId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "videoWalls",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "videoWalls",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToCameras.MonitorId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "monitors",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "monitors",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToCameras.LayoutId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "layouts",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "layouts",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToCameras.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "cameras",
+      "cameraGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   },
+   "stop.VideoWallSetToCameras.Position": {
+    "def": {
+     "canSet": true,
+     "MinValue": "0",
+     "MaxValue": "998",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "VideoWallSetToText": {
+  "display": "Set <video wall> <monitor> to show text '<message>'",
+  "params": {
+   "stop.VideoWallSetToText.VideoWallId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "videoWalls",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "videoWalls",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToText.MonitorId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "monitors",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "monitors",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToText.LayoutId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "layouts",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "layouts",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToText.Text": {
+    "def": {
+     "canSet": true,
+     "valueType": "string"
+    },
+    "default": ""
+   },
+   "stop.VideoWallSetToText.Position": {
+    "def": {
+     "canSet": true,
+     "MinValue": "0",
+     "MaxValue": "998",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "VideoWallSetToPreset": {
+  "display": "Set <video wall> to <preset>",
+  "params": {
+   "stop.VideoWallSetToPreset.VideoWallId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "videoWalls",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "videoWalls",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallSetToPreset.PresetId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "videoWallPresets",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "videoWallPresets",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   }
+  }
+ },
+ "VideoWallRemoveCameras": {
+  "display": "Remove <cameras> from <video wall> <monitor>",
+  "params": {
+   "stop.VideoWallRemoveCameras.VideoWallId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "videoWalls",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "videoWalls",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallRemoveCameras.MonitorId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "monitors",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "monitors",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   },
+   "stop.VideoWallRemoveCameras.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "cameras",
+      "cameraGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   }
+  }
+ },
+ "DeviceChangeSettings": {
+  "display": "Apply new settings on <devices>",
+  "params": {
+   "stop.DeviceChangeSettings.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "cameras",
+      "microphones",
+      "speakers",
+      "metadata",
+      "inputEvents",
+      "outputs",
+      "cameraGroups",
+      "microphoneGroups",
+      "speakerGroups",
+      "metadataGroups",
+      "inputEventGroups",
+      "outputGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   },
+   "stop.DeviceChangeSettings.Settings": {
+    "def": {
+     "canSet": true,
+     "valueType": "string"
+    },
+    "default": ""
+   }
+  }
+ },
+ "StopPatrolling": {
+  "display": "Stop patrolling on <device>",
+  "params": {
+   "stop.StopPatrolling.Delay": {
+    "def": {
+     "canSet": true,
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "ResumePatrolling": {
+  "display": "Resume patrolling",
+  "params": {
+   "stop.ResumePatrolling.Delay": {
+    "def": {
+     "canSet": true,
+     "MinValue": "-2147482800",
+     "MaxValue": "2147482800",
+     "valueType": "int"
+    },
+    "default": 0
+   }
+  }
+ },
+ "StartPluginOnDevices": {
+  "display": "Start plug-in on <devices>",
+  "params": {
+   "stop.StartPluginOnDevices.PluginIds": {
+    "def": {
+     "canSet": true,
+     "options": [],
+     "valueType": "separator"
+    },
+    "default": ""
+   },
+   "stop.StartPluginOnDevices.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "cameras",
+      "speakers",
+      "microphones",
+      "metadata",
+      "cameraGroups",
+      "speakerGroups",
+      "microphoneGroups",
+      "metadataGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   }
+  }
+ },
+ "StopPluginOnDevices": {
+  "display": "Stop plug-in on <devices>",
+  "params": {
+   "stop.StopPluginOnDevices.PluginIds": {
+    "def": {
+     "canSet": true,
+     "options": [],
+     "valueType": "separator"
+    },
+    "default": ""
+   },
+   "stop.StopPluginOnDevices.DeviceIds": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": [
+      "cameras",
+      "speakers",
+      "microphones",
+      "metadata",
+      "cameraGroups",
+      "speakerGroups",
+      "microphoneGroups",
+      "metadataGroups"
+     ],
+     "valueType": "pathList"
+    },
+    "default": []
+   }
+  }
+ },
+ "TriggerEventOnRemoteSite": {
+  "display": "On <site> trigger <user-defined event>",
+  "params": {
+   "stop.TriggerEventOnRemoteSite.SiteId": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "childSites",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "childSites",
+     "id": "04b1f131-290a-4f92-a586-9644156fa439"
+    }
+   },
+   "stop.TriggerEventOnRemoteSite.UserDefinedEvent": {
+    "def": {
+     "canSet": true,
+     "link": true,
+     "type": "userDefinedEvents",
+     "valueType": "path"
+    },
+    "default": {
+     "type": "userDefinedEvents",
+     "id": "00000000-0000-0000-0000-000000000000"
+    }
+   }
+  }
+ }
+}

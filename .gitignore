@@ -1,0 +1,42 @@
+/target/
+/installer/out/
+*.wixpdb
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.pfx
+*.p12
+*.key
+*.log
+.env
+
+# Exports, server reports and installers: never part of the tree, wherever they were put
+*.mkv
+*.zip
+*.msi
+
+# The offline copy of the docs inside the product: build output of site/ (npm run install:offline)
+/web/docs/
+
+# The website's own build output and packages (site/.gitignore names them too)
+/site/node_modules/
+/site/dist/
+/site/dist-offline/
+/site/.astro/
+
+# Results of the tools\ scripts: they name the system they ran against
+/tools/*-result.txt
+
+# The owner's own notes and drafts: not part of the product (prod\ describes the owner's computer)
+/todo.md
+/prod/
+/tools/forum-post.md
+/draft*.html
+
+# Windows PowerShell transcripts, scratch files, cookie jars
+*.transcript.txt
+/scratch/
+*.tmp
+*.cookies
+cookies.txt

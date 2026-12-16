@@ -1,0 +1,1246 @@
+//! Rules of Milestone, read and written with the signed-in user's own login, and what a link of
+//! a rule, an alarm definition or a time profile may name (`things`).
+//!
+//! A rule is never sent a part of its structure (measured on 2026 R2: one PATCH that gave a rule a
+//! stop type without a stop action made every reading of `rules` fail, AGENTS.md section 7). So:
+//! a look-ahead (`POST rules?definitions`) never carries a stop type, and Milestone cannot take it
+//! as complete; a rule is written whole after it was checked here: the start part against a
+//! look-ahead of it (every key Milestone asks, every value by its definition, no empty text, which
+//! Milestone takes for missing), the stop part against the stop types Milestone offers for that
+//! start and against the measured table of stop actions (`rule_stops.json`), or, for an action of a
+//! plug-in, against what the look-ahead names for it as a start action. Name, description and
+//! the switch alone may be written by themselves. Every write is followed by a reading of the rule.
+//! A rule that is to be off is made held back by conditions that are never true, switched off,
+//! and only then given its own conditions: it is never live.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{Method, StatusCode};
+use axum::{Extension, Json};
+use serde_json::{json, Map, Value};
+
+use super::events::{guid, value_ok, NAME_AT_MOST};
+use super::{bad, conflict, fail, not_found, refused, said, shown, ApiError, App, Me, R};
+use crate::milestone::MsError;
+
+/// What a picker may list, and where Milestone lists it. `{of}` is the camera or video wall the
+/// thing belongs to. Only these are asked: a kind that is not here is not listed.
+const LISTED: &[(&str, &str)] = &[
+    ("cameras", "cameras?disabled"),
+    ("microphones", "microphones?disabled"),
+    ("speakers", "speakers?disabled"),
+    ("metadata", "metadata?disabled"),
+    ("inputEvents", "inputEvents?disabled"),
+    ("outputs", "outputs?disabled"),
+    ("hardware", "hardware?disabled"),
+    ("recordingServers", "recordingServers"),
+    ("timeProfiles", "timeProfiles"),
+    ("userDefinedEvents", "userDefinedEvents"),
+    ("genericEvents", "genericEvents?disabled"),
+    ("analyticsEvents", "analyticsEvents"),
+    ("mailNotificationProfiles", "mailNotificationProfiles"),
+    ("videoWalls", "videoWalls"),
+    ("childSites", "childSites"),
+    ("ptzPresets", "cameras/{of}/ptzPresets"),
+    ("patrollingProfiles", "cameras/{of}/patrollingProfiles"),
+    ("monitors", "videoWalls/{of}/monitors"),
+    ("videoWallPresets", "videoWalls/{of}/videoWallPresets"),
+];
+
+/// Device groups are a tree: listed flat, each with the groups above it.
+const GROUPS: &[&str] = &["cameraGroups", "microphoneGroups", "speakerGroups", "metadataGroups", "inputEventGroups", "outputGroups"];
+
+fn flatten(list: &[Value], kind: &str, above: &str, out: &mut Vec<Value>) {
+    for g in list {
+        let name = g["name"].as_str().unwrap_or("").to_string();
+        out.push(json!({ "id": g["id"], "name": name, "sub": above }));
+        let inside = if above.is_empty() { name.clone() } else { format!("{above} › {name}") };
+        flatten(g[kind].as_array().map(Vec::as_slice).unwrap_or(&[]), kind, &inside, out);
+    }
+}
+
+/// `GET /api/rules/things/{type}?of=cameras/<id>`: id and name of everything of one kind, with
+/// the user's own login (Milestone lists what they may read).
+pub async fn things(Extension(me): Extension<Me>, Path(kind): Path<String>, Query(q): Query<HashMap<String, String>>) -> R {
+    super::not_too_often(&me.user, "rule picker lists", LISTS_A_MINUTE)?;
+    let mut out = vec![];
+    // The sources of an external event (a user-defined one) are one thing, "external", offered by the page itself.
+    if kind == "externals" {
+        return Ok(Json(json!({ "items": [] })));
+    }
+    if GROUPS.contains(&kind.as_str()) {
+        let tree = me.client.call(Method::GET, &format!("{kind}?includeChildren={kind}"), None).await?;
+        flatten(tree["array"].as_array().map(Vec::as_slice).unwrap_or(&[]), &kind, "", &mut out);
+        return Ok(Json(json!({ "items": out })));
+    }
+    // Plug-in items and kinds: Milestone does not say of which kind a link of a plug-in's action
+    // must be, so every item is offered, under the kind and plug-in it belongs to.
+    if kind == "mipItems" || kind == "mipKinds" {
+        let things = plugin_things(&me).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "Milestone did not list its plug-in items."))?;
+        let kinds = &things["kinds"];
+        let words = |k: &Value| match (k["name"].as_str(), k["plugin"].as_str()) {
+            (Some(n), Some(p)) if n != p => format!("{p} › {n}"),
+            (Some(n), _) => n.to_string(),
+            _ => String::new(),
+        };
+        let list = if kind == "mipItems" { &things["items"] } else { kinds };
+        for x in list.as_object().into_iter().flatten().map(|(_, x)| x) {
+            let sub = if kind == "mipItems" { x["kind"].as_str().map(|k| words(&kinds[k])).unwrap_or_default() } else { x["plugin"].as_str().unwrap_or("").to_string() };
+            out.push(json!({ "id": x["id"], "name": x["name"], "sub": sub, "off": false }));
+        }
+        return Ok(Json(json!({ "items": out })));
+    }
+    let (_, path) = LISTED.iter().find(|(k, _)| *k == kind).ok_or_else(|| bad("Milestone's list of these is not read here"))?;
+    let path = if path.contains("{of}") {
+        let of = q.get("of").map(String::as_str).unwrap_or("");
+        let (owner, id) = of.split_once('/').ok_or_else(|| bad("Choose what it belongs to first"))?;
+        let id = super::events::guid(id, "a camera or a video wall")?;
+        if !(owner == "cameras" && path.starts_with("cameras/") || owner == "videoWalls" && path.starts_with("videoWalls/")) {
+            return Err(bad("Choose what it belongs to first"));
+        }
+        path.replace("{of}", &id)
+    } else {
+        path.to_string()
+    };
+    let read = me.client.call(Method::GET, &path, None).await?;
+    for x in read["array"].as_array().into_iter().flatten() {
+        let name = x["name"].as_str().or(x["displayName"].as_str()).unwrap_or("").to_string();
+        let sub = x["hostName"].as_str().or(x["address"].as_str()).unwrap_or("");
+        // `off`: switched off in Milestone; the picker hides it until asked to show it.
+        out.push(json!({ "id": x["id"], "name": name, "sub": sub, "off": x["enabled"] == json!(false) }));
+    }
+    Ok(Json(json!({ "items": out })))
+}
+
+
+/// Where the things a link may name are listed, for their names: the same lists as `things`
+/// without those that belong to a camera or a video wall.
+fn list_of(kind: &str) -> Option<&'static str> {
+    LISTED.iter().find(|(k, p)| *k == kind && !p.contains("{of}")).map(|(_, p)| *p)
+}
+
+/// Ids that mean something of their own wherever a rule names them (the page names them itself):
+/// the device of the event, the devices of the metadata, "external" and the built-in "All …" groups.
+const BUILT_IN: &[&str] = &["00000000-0000-0000-0000-000000000000", "11111111-1111-1111-1111-111111111111", "e8bd6cee-1119-4296-ba91-e3803e2c591e",
+    "0e1b0ad3-f67c-4d5f-b792-4bd6c3cf52f8", "76d123cb-1e0e-4a2a-bdd5-e4b4b2894614", "d92e5c68-f712-49d7-a99d-f88256645d5a", "875b442c-9e07-4359-8a70-4b64f21e356e"];
+
+/// One thing of a kind, as a sentence says it: "camera", "camera group".
+fn one_of(kind: &str) -> &'static str {
+    match kind {
+        "cameras" => "camera", "microphones" => "microphone", "speakers" => "speaker", "metadata" => "metadata device", "inputEvents" => "input", "outputs" => "output",
+        "hardware" => "hardware", "recordingServers" => "recording server", "timeProfiles" => "time profile", "userDefinedEvents" => "user-defined event",
+        "genericEvents" => "generic event", "analyticsEvents" => "analytics event", "mailNotificationProfiles" => "notification profile", "videoWalls" => "video wall",
+        "childSites" => "site", "cameraGroups" => "camera group", "microphoneGroups" => "microphone group", "speakerGroups" => "speaker group",
+        "metadataGroups" => "metadata group", "inputEventGroups" => "input group", "outputGroups" => "output group", "mipKinds" => "plug-in kind",
+        "unknown" => "source", _ => "item",
+    }
+}
+
+/// The names of what links name, by id in small letters: each kind that appears is read once;
+/// device groups come with the groups above them. And `why` for what has no name: by id in small letters, the sentence that says why
+/// Milestone cannot name it. Said only where the list that would name it was read whole, so a
+/// failed reading is never taken for a deleted thing. Plug-in items and kinds (`mipItems`,
+/// `mipKinds`, and the sources Milestone calls `unknown`) are named from `plugin_things`.
+pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Value>, Map<String, Value>) {
+    let mut kinds: Vec<String> = links.iter().filter_map(|l| l["type"].as_str().map(String::from)).filter(|k| !matches!(k.as_str(), "mipItems" | "mipKinds" | "unknown")).collect();
+    kinds.sort();
+    kinds.dedup();
+    let reads = kinds.iter().map(|kind| async move {
+        if GROUPS.contains(&kind.as_str()) {
+            let tree = me.client.call(Method::GET, &format!("{kind}?includeChildren={kind}"), None).await.ok()?;
+            let mut out = vec![];
+            flatten(tree["array"].as_array().map(Vec::as_slice).unwrap_or(&[]), kind, "", &mut out);
+            return Some((kind.clone(), out));
+        }
+        let read = me.client.call(Method::GET, list_of(kind)?, None).await.ok()?;
+        Some((kind.clone(), read["array"].as_array().cloned().unwrap_or_default()))
+    });
+    let plugins = links.iter().any(|l| matches!(l["type"].as_str(), Some("mipItems" | "mipKinds" | "unknown")));
+    let (lists, things) = tokio::join!(futures::future::join_all(reads), async { if plugins { plugin_things(me).await } else { None } });
+    let mut names = Map::new();
+    let mut read_whole: Vec<String> = vec![];
+    for (kind, list) in lists.into_iter().flatten() {
+        read_whole.push(kind);
+        for x in list {
+            if let (Some(id), Some(name)) = (x["id"].as_str(), x["name"].as_str().or(x["displayName"].as_str())) {
+                names.insert(id.to_lowercase(), json!(name));
+            }
+        }
+    }
+    if let Some(t) = &things {
+        for l in links.iter().filter(|l| matches!(l["type"].as_str(), Some("mipItems" | "mipKinds" | "unknown"))) {
+            if let Some(id) = l["id"].as_str().map(str::to_lowercase) {
+                if let Some(name) = plugin_name(t, &id) {
+                    names.insert(id, json!(name));
+                }
+            }
+        }
+    }
+    let mut why = Map::new();
+    for l in links {
+        let (Some(kind), Some(id)) = (l["type"].as_str(), l["id"].as_str().map(str::to_lowercase)) else { continue };
+        if names.contains_key(&id) || BUILT_IN.contains(&id.as_str()) || why.contains_key(&id) {
+            continue;
+        }
+        // Links of another type naming the same id name it there (measured: "All cameras" as `unknown`).
+        if links.iter().any(|o| o["type"] != kind && o["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&id))) {
+            continue;
+        }
+        let plugin = matches!(kind, "mipItems" | "mipKinds" | "unknown");
+        if plugin && things.is_none() || !plugin && !read_whole.iter().any(|k| k == kind) {
+            continue;
+        }
+        let what = one_of(kind);
+        names.insert(id.clone(), json!(format!("Unknown {what}")));
+        why.insert(id, json!(match kind {
+            "unknown" => "Milestone does not say what this source is, and has nothing of this id: it was deleted, or you may not see it.".to_string(),
+            "mipItems" => "Milestone has nothing of this id: it was deleted, or you may not see it.".to_string(),
+            _ => format!("Milestone has no {what} of this id: it was deleted, or you may not see it."),
+        }));
+    }
+    (names, why)
+}
+
+/// The plug-in items and kinds of Milestone (`mipItems`, `mipKinds`), each read whole once with
+/// the user's own login and kept five minutes: `{items: {id: {id, name, kind}}, kinds: {id: {id, name,
+/// plugin}}}`, ids in small letters. Measured on 2026 R2: `GET mipItems` lists the items of every
+/// kind (84, 123 KB, 0.2 to 0.4 s) and `GET mipKinds` every kind (123, 14 ms); only ids and names are kept.
+pub(crate) async fn plugin_things(me: &Me) -> Option<Value> {
+    kept(&me.client, "pluginThings", async {
+        let (items, kinds) = tokio::join!(me.client.call(Method::GET, "mipItems?disabled", None), me.client.call(Method::GET, "mipKinds", None));
+        let (items, kinds) = (items.ok()?, kinds.ok()?);
+        let text = |v: &Value, keys: &[&str]| keys.iter().find_map(|k| v[*k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+        let mut out_items = Map::new();
+        for x in items["array"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(name)) = (text(x, &["Id", "id"]), text(x, &["displayName", "Name", "name"])) {
+                out_items.insert(id.to_lowercase(), json!({ "id": id, "name": name, "kind": x["FQID"]["Kind"].as_str().map(str::to_lowercase) }));
+            }
+        }
+        let mut out_kinds = Map::new();
+        for x in kinds["array"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(name)) = (text(x, &["id"]), text(x, &["displayName", "name"])) {
+                out_kinds.insert(id.to_lowercase(), json!({ "id": id, "name": name, "plugin": text(x, &["pluginName"]) }));
+            }
+        }
+        Some(json!({ "items": out_items, "kinds": out_kinds }))
+    }).await
+}
+
+/// The name of a plug-in item, or of a plug-in kind with its plug-in ("Subscriber (Commend)").
+fn plugin_name(things: &Value, id: &str) -> Option<String> {
+    if let Some(name) = things["items"][id]["name"].as_str() {
+        return Some(name.to_string());
+    }
+    let kind = &things["kinds"][id];
+    let name = kind["name"].as_str()?;
+    Some(match kind["plugin"].as_str().filter(|p| *p != name) {
+        Some(plugin) => format!("{name} ({plugin})"),
+        None => name.to_string(),
+    })
+}
+
+/// The plug-in a link names, or the plug-in of the kind of the item it names.
+pub(crate) fn plugin_of(things: &Value, id: &str) -> Option<String> {
+    let id = id.to_lowercase();
+    let kind = things["items"][&id]["kind"].as_str().map(String::from).unwrap_or(id);
+    things["kinds"][&kind]["plugin"].as_str().map(String::from)
+}
+
+/// Why an event has no name: the plug-in of its sources, when they belong to one, does not offer it.
+pub(crate) fn why_no_event(things: Option<&Value>, sources: &Value) -> String {
+    let plugin = things.and_then(|t| sources.as_array().into_iter().flatten().chain(std::iter::once(sources)).find_map(|l| l["id"].as_str().and_then(|id| plugin_of(t, id))));
+    match plugin {
+        Some(p) => format!("Milestone does not list the events of the plug-in “{p}”, so it cannot name this one."),
+        None => "Milestone lists no event of this id: it was deleted, or it belongs to a plug-in that does not offer its events.".into(),
+    }
+}
+
+/// What an id that Milestone writes back as `mipItems` really is. Measured on 2026 R2: an alarm
+/// definition made with `{"type":"userDefinedEvents",…}` reads its lists back as `mipItems`, and
+/// refuses every PATCH ("… is out of range") until they are sent again with the real kind.
+pub(crate) async fn kinds_of_items(me: &Me) -> HashMap<String, &'static str> {
+    items_known(me).await.0
+}
+
+/// The kinds whose items an alarm definition may name as `mipItems`, and where they are listed.
+pub(crate) const ITEM_KINDS: &[(&str, &str)] = &[("userDefinedEvents", "userDefinedEvents"), ("inputEvents", "inputEvents?disabled"), ("outputs", "outputs?disabled"), ("genericEvents", "genericEvents?disabled"), ("analyticsEvents", "analyticsEvents")];
+
+/// `kinds_of_items` with the names of the same items, by id (and `shadowId`, by which alarm
+/// definitions name a generic event) in small letters: one reading of each kind for both.
+pub(crate) async fn items_known(me: &Me) -> (HashMap<String, &'static str>, Map<String, Value>) {
+    let reads = ITEM_KINDS.iter().map(|(kind, path)| async move { (*kind, me.client.call(Method::GET, path, None).await.ok()) });
+    let (mut kinds, mut names) = (HashMap::new(), Map::new());
+    for (kind, read) in futures::future::join_all(reads).await {
+        for x in read.as_ref().and_then(|r| r["array"].as_array()).into_iter().flatten() {
+            let name = x["name"].as_str().or(x["displayName"].as_str());
+            for key in ["id", "shadowId"] {
+                if let Some(id) = x[key].as_str() {
+                    kinds.insert(id.to_lowercase(), kind);
+                    if let Some(name) = name {
+                        names.insert(id.to_lowercase(), json!(name));
+                    }
+                }
+            }
+        }
+    }
+    (kinds, names)
+}
+
+/// Links of `mipItems` with their real kind, where it is known.
+pub(crate) fn real_kinds(list: &Value, kinds: &HashMap<String, &'static str>) -> Value {
+    match list {
+        Value::Array(links) => Value::Array(links.iter().map(|l| match (l["type"].as_str(), l["id"].as_str()) {
+            (Some("mipItems"), Some(id)) => match kinds.get(&id.to_lowercase()) {
+                Some(kind) => json!({ "type": kind, "id": id }),
+                None => l.clone(),
+            },
+            _ => l.clone(),
+        }).collect()),
+        other => other.clone(),
+    }
+}
+
+// ---------- the rules
+
+/// The conditions of a rule; each may have keys of its own below it ("timeOfDayBetween.StartTime").
+const CONDITIONS: &[&str] = &["always", "withinTimeProfile", "outsideTimeProfile", "timeOfDayBetween", "daysOfWeek", "withinWindow", "failoverActive", "failoverInactive"];
+const START: &[&str] = &["name", "description", "startRuleType", "startEventGroup", "startEventType", "startEventSources", "startActions"];
+const STOP: &[&str] = &["stopRuleType", "stopEventGroup", "stopEventType", "stopEventSources", "timerTime", "stopActions"];
+/// Measured on 2026 R2: what Milestone answers for any reading of `rules` once one rule is stored
+/// in a shape it cannot read back.
+const UNREADABLE: &str = "Parameter name: source";
+const STORED: &str = "rules.unreadable";
+const ZERO: &str = "00000000-0000-0000-0000-000000000000";
+
+fn word_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 80 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':' || b == b'-' || b == b'_')
+}
+fn is_condition(key: &str) -> bool {
+    match key.split_once('.') {
+        None => CONDITIONS.contains(&key),
+        Some((parent, sub)) => CONDITIONS.contains(&parent) && word_ok(sub),
+    }
+}
+/// "start.SetBookmark.Header" → ("SetBookmark", "Header").
+fn action_key<'a>(key: &'a str, side: &str) -> Option<(&'a str, &'a str)> {
+    let rest = key.strip_prefix(side)?.strip_prefix('.')?;
+    let (action, param) = rest.rsplit_once('.')?;
+    (word_ok(action) && word_ok(param)).then_some((action, param))
+}
+fn is_start(key: &str) -> bool {
+    START.contains(&key) || is_condition(key) || action_key(key, "start").is_some() || key.strip_prefix("schedule.").is_some_and(|s| s.split('.').all(word_ok))
+}
+fn is_stop(key: &str) -> bool {
+    STOP.contains(&key) || action_key(key, "stop").is_some()
+}
+
+/// The stop actions as measured: `{action: {display, params: {key: {def, default}}}}`.
+fn stops() -> &'static Value {
+    static TABLE: OnceLock<Value> = OnceLock::new();
+    TABLE.get_or_init(|| serde_json::from_str(include_str!("rule_stops.json")).unwrap_or(Value::Null))
+}
+
+fn data(v: &Value) -> Value {
+    let mut d = v.get("data").cloned().unwrap_or(Value::Null);
+    if let Some(o) = d.as_object_mut() {
+        o.remove("relations");
+    }
+    d
+}
+
+fn is_unreadable(e: &MsError) -> bool {
+    e.message.contains(UNREADABLE)
+}
+
+/// The rules this service wrote and Milestone could then not read: `[{id, name}]`.
+fn remembered(app: &App) -> Vec<Value> {
+    app.store.setting(STORED).and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok()).unwrap_or_default()
+}
+fn remember(app: &App, id: &str, name: &str, keep: bool) {
+    let mut list: Vec<Value> = remembered(app).into_iter().filter(|x| x["id"].as_str() != Some(id)).collect();
+    if keep {
+        list.push(json!({ "id": id, "name": name }));
+    }
+    app.store.set_setting(STORED, &Value::Array(list).to_string());
+}
+
+fn unreadable_error(app: &App, name: &str) -> ApiError {
+    ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("Milestone cannot read its rules since the rule “{name}” was written. An administrator can remove that rule here."), "unreadable": remembered(app) }))
+}
+
+/// Milestone cannot read its rules, found by a reading that is no write's: no rule is blamed (any
+/// one of them may be the cause), only those this service knows to be unreadable are named.
+fn cannot_read(app: &App) -> ApiError {
+    ApiError(StatusCode::BAD_GATEWAY, json!({ "error": "Milestone cannot read its rules: one of them is stored in a shape it cannot read back.", "unreadable": remembered(app) }))
+}
+
+/// A rule read before it is changed, copied or deleted.
+async fn read_rule(app: &App, me: &Me, id: &str) -> Result<Value, ApiError> {
+    match me.client.call(Method::GET, &format!("rules/{id}"), None).await {
+        Ok(v) => Ok(data(&v)),
+        Err(e) if is_unreadable(&e) => Err(cannot_read(app)),
+        Err(e) if e.status == Some(404) => Err(not_found("This rule")),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Whether Milestone can read its rules now, before a new one is made: a rule that cannot be read
+/// right after it was written is then known to be the cause.
+async fn rules_readable(app: &App, me: &Me) -> Result<Vec<Value>, ApiError> {
+    match me.client.call(Method::GET, "rules?disabled", None).await {
+        Ok(read) => Ok(read["array"].as_array().cloned().unwrap_or_default()),
+        Err(e) if is_unreadable(&e) => Err(cannot_read(app)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The reading that follows every write; the rules could be read right before it. A rule Milestone
+/// cannot read back is said loudly: one ERROR line, one Activity entry, remembered so that an
+/// administrator can remove it.
+async fn read_back(app: &App, me: &Me, id: &str, name: &str) -> Result<Value, ApiError> {
+    match me.client.call(Method::GET, &format!("rules/{id}"), None).await {
+        Ok(v) => Ok(data(&v)),
+        Err(e) if is_unreadable(&e) => {
+            crate::error!("rule unreadable at Milestone after a write: every reading of the rules fails now {} {}", crate::log::kv("rule", name), crate::log::kv("id", id));
+            app.store.audit(&me.user, "Rule unreadable at Milestone", &format!("{name}: Milestone cannot read its rules since this write ({})", said(&e)), false);
+            remember(app, id, name, true);
+            Err(unreadable_error(app, name))
+        }
+        Err(e) if e.status == Some(404) => Err(not_found("This rule")),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// An error after a new rule was made: the sentence says what exists now, and `made` lets the page
+/// open it, so that nobody makes it once more.
+fn after_made(e: ApiError, id: &str, name: &str, now: &str) -> ApiError {
+    let ApiError(status, mut body) = e;
+    let said = body["error"].as_str().unwrap_or("").trim().to_string();
+    body["error"] = json!(format!("{said} The rule “{name}” exists now: {now}."));
+    body["made"] = json!({ "id": id, "name": name, "now": now });
+    ApiError(status, body)
+}
+
+/// Removes a rule Milestone made of a look-ahead (it should not: a look-ahead is never whole). A
+/// REST `DELETE`, and the SOAP `RemoveRule` when Milestone cannot read it. One ERROR line, one
+/// Activity entry; the sentence for the page. The SOAP way is otherwise for administrators only
+/// (`remove_unreadable`); here it runs for whoever asked the look-ahead, with their own login,
+/// because it removes only the id Milestone has just answered for that very look-ahead: nothing
+/// else can be named this way (AGENTS.md section 6.17).
+async fn undo_look_ahead(app: &App, me: &Me, made: &Value, name: &str) -> String {
+    crate::error!("a look-ahead of a rule was taken as complete by Milestone {}", crate::log::kv("answer", &made.to_string()));
+    let Some(id) = made["id"].as_str().and_then(|id| guid(id, "a rule").ok()) else {
+        app.store.audit(&me.user, "Rule deleted", &format!("{name}: Milestone made a rule of a look-ahead and did not say which"), false);
+        return "Milestone made a rule of a look-ahead and did not say which. Look at the list of rules.".into();
+    };
+    let gone = match me.client.call(Method::DELETE, &format!("rules/{id}"), None).await {
+        Err(e) if is_unreadable(&e) => me.client.remove_rule(&id).await.map(|_| Value::Null),
+        other => other,
+    };
+    audit(app, me, "Rule deleted", &format!("{name} ({id}): Milestone made it of a look-ahead"), &gone);
+    match gone {
+        Ok(_) => "Milestone made a rule of a look-ahead; it was deleted again.".into(),
+        Err(e) => format!("Milestone made a rule “{name}” of a look-ahead, and it could not be deleted: {}. Delete it in the list of rules.", said(&e)),
+    }
+}
+
+/// A look-ahead: Milestone's template for the start part. Never a stop key; without a name the
+/// template asks nothing further, so one stands in for it.
+async fn look_ahead(app: &App, me: &Me, start: &Map<String, Value>) -> Result<Value, ApiError> {
+    let mut body = Map::new();
+    for (k, v) in start {
+        if !is_start(k) {
+            return Err(bad(format!("{k} cannot be asked about here.")));
+        }
+        body.insert(k.clone(), v.clone());
+    }
+    if body.get("name").and_then(Value::as_str).is_none_or(|n| n.trim().is_empty()) {
+        body.insert("name".into(), json!("look-ahead"));
+    }
+    let name = body["name"].as_str().unwrap_or("").to_string();
+    let answer = me.client.template("rules?definitions", Value::Object(body)).await?;
+    if let Some(made) = answer.get("result") {
+        let sentence = undo_look_ahead(app, me, made, &name).await;
+        return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, sentence));
+    }
+    Ok(answer)
+}
+
+/// The look-aheads of the page (each a POST to Milestone), per user and minute.
+const LOOK_AHEADS_A_MINUTE: u32 = 120;
+/// The lists of the pickers, per user and minute.
+const LISTS_A_MINUTE: u32 = 120;
+/// New, changed, made anew and copied rules, per user and minute: each sends look-aheads and
+/// readings besides its write.
+const WRITES_A_MINUTE: u32 = 30;
+
+/// `POST /api/rules/draft {values}`: what Milestone asks next for this start part, with the
+/// definitions of everything so far. Values are not checked here: nothing is written.
+pub async fn draft(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<Value>) -> R {
+    super::not_too_often(&me.user, "rule look-aheads", LOOK_AHEADS_A_MINUTE)?;
+    let values = asked["values"].as_object().cloned().ok_or_else(|| bad("The values are missing"))?;
+    if values.len() > 400 {
+        return Err(bad("Too many values"));
+    }
+    let answer = look_ahead(&app, &me, &values).await?;
+    let asks: Vec<&String> = answer["params"].as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| !values.contains_key(*k)).collect();
+    Ok(Json(json!({ "params": answer["params"], "definitions": answer["definitions"], "asks": asks, "said": answer["error"]["details"][0]["errorText"] })))
+}
+
+/// `GET /api/rules/stops`: the stop actions as measured, by action.
+pub async fn stop_table() -> R {
+    Ok(Json(stops().clone()))
+}
+
+/// An action of a plug-in ("MIPAction:<id>", "MIPAction2:<id>"): its id is that of one system, so it is not in the table.
+fn of_a_plugin(action: &str) -> bool {
+    action.starts_with("MIPAction") && word_ok(action)
+}
+
+/// A stop action of a plug-in, as the table holds one: `{display, plugin, params: {key: {def, default}}}`. Measured on 2026 R2
+/// for every plug-in action of the test system: Milestone offers the same plug-in actions at the start and at the stop and
+/// names the same parameters for both (`start.<action>.Items` / `stop.<action>.Items`, the same definitions). So its keys
+/// are those the look-ahead of this start names for it as a start action, and only an action that this start offers is
+/// taken. The look-ahead carries no stop, as every look-ahead.
+async fn plugin_stop(app: &App, me: &Me, start: &Map<String, Value>, action: &str) -> Result<Value, ApiError> {
+    if !of_a_plugin(action) {
+        return Err(bad(format!("{action} cannot be done when a rule stops here.")));
+    }
+    let mut probe: Map<String, Value> = start.iter().filter(|(k, _)| action_key(k, "start").is_none()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    probe.insert("startActions".into(), json!(action));
+    let answer = look_ahead(app, me, &probe).await?;
+    let offered = answer["definitions"]["startActions"]["options"].as_array().and_then(|o| o.iter().find(|x| x["value"] == action)).cloned();
+    let Some(option) = offered.filter(|_| answer["params"].get("startActions").is_some()) else {
+        return Err(bad(format!("{action} cannot be done when a rule stops here.")));
+    };
+    let prefix = format!("start.{action}.");
+    let mut params = Map::new();
+    for (k, default) in answer["params"].as_object().into_iter().flatten() {
+        if let Some(param) = k.strip_prefix(&prefix) {
+            params.insert(format!("stop.{action}.{param}"), json!({ "def": answer["definitions"][k.as_str()], "default": default }));
+        }
+    }
+    Ok(json!({ "display": option["displayName"].as_str().unwrap_or(action), "plugin": true, "params": params }))
+}
+
+const NO_PLUGINS: &str = "Milestone names no plug-in that this rule can start or stop on devices.";
+
+/// The plug-ins a stop action may start or stop on devices (`stop.<action>.PluginIds`). Measured on 2026 R2: the table of
+/// the stop actions has no choices for them (a separator without options would take any text). They are the choices the
+/// look-ahead of this start gives for the same action as a start action, or for its counterpart; none is refused.
+async fn plugin_choices(app: &App, me: &Me, start: &Map<String, Value>, action: &str) -> Result<Value, ApiError> {
+    let other = match action {
+        "StartPluginOnDevices" => "StopPluginOnDevices",
+        "StopPluginOnDevices" => "StartPluginOnDevices",
+        _ => return Err(bad(NO_PLUGINS)),
+    };
+    let mut probe: Map<String, Value> = start.iter().filter(|(k, _)| action_key(k, "start").is_none()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    for a in [action, other] {
+        probe.insert("startActions".into(), json!(a));
+        let answer = look_ahead(app, me, &probe).await?;
+        let options = &answer["definitions"][format!("start.{a}.PluginIds").as_str()]["options"];
+        if options.as_array().is_some_and(|o| !o.is_empty()) {
+            return Ok(json!({ "canSet": true, "valueType": "separator", "options": options }));
+        }
+    }
+    Err(bad(NO_PLUGINS))
+}
+
+/// `POST /api/rules/draft/stop {values, action}`: a stop action of a plug-in for this start part, with its keys and
+/// their definitions. Nothing is written.
+pub async fn draft_stop(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<Value>) -> R {
+    super::not_too_often(&me.user, "rule look-aheads", LOOK_AHEADS_A_MINUTE)?;
+    let values = asked["values"].as_object().cloned().ok_or_else(|| bad("The values are missing"))?;
+    if values.len() > 400 {
+        return Err(bad("Too many values"));
+    }
+    let action = asked["action"].as_str().unwrap_or("");
+    Ok(Json(plugin_stop(&app, &me, &values, action).await?))
+}
+
+fn empty(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        Value::Array(a) => a.is_empty(),
+        // The zero id of a camera is "the device of the event" (the default rules use it).
+        Value::Object(o) => o.get("id").and_then(Value::as_str).is_none_or(|id| id == ZERO && o.get("type").and_then(Value::as_str) != Some("cameras")),
+        _ => false,
+    }
+}
+
+/// The rule, checked as a whole, as it is to be written (without `enabled`).
+async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result<Map<String, Value>, ApiError> {
+    let (mut start, mut stop) = (Map::new(), Map::new());
+    for (k, v) in values {
+        if is_start(k) {
+            start.insert(k.clone(), v.clone());
+        } else if is_stop(k) {
+            stop.insert(k.clone(), v.clone());
+        } else {
+            return Err(bad(format!("{k} cannot be written to a rule here.")));
+        }
+    }
+    let name = start.get("name").and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
+    if name.is_empty() {
+        return Err(bad("A name is needed."));
+    }
+    if name.chars().count() > NAME_AT_MOST {
+        return Err(bad(format!("The name is too long: at most {NAME_AT_MOST} characters are taken.")));
+    }
+    start.insert("name".into(), json!(name));
+    // The start part: every key as Milestone asks it, every value by its definition.
+    let answer = look_ahead(app, me, &start).await?;
+    let (params, defs) = (&answer["params"], &answer["definitions"]);
+    for (k, v) in &start {
+        if params.get(k).is_none() {
+            return Err(bad(format!("Milestone does not ask for {k} in this rule.")));
+        }
+        if k != "name" {
+            value_ok(k, &defs[k.as_str()], v).map_err(bad)?;
+        }
+        // A separator without choices takes any text: plug-ins are only those Milestone names.
+        if k.ends_with(".PluginIds") && defs[k.as_str()]["options"].as_array().is_none_or(Vec::is_empty) {
+            return Err(bad(NO_PLUGINS));
+        }
+        // "Every 0 days" would never come.
+        if k.ends_with(".Every") && v.as_i64().is_none_or(|n| n < 1) {
+            return Err(bad(format!("{k} must be 1 or more.")));
+        }
+    }
+    let missing: Vec<&String> = params.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| !start.contains_key(*k) && *k != "description" && *k != "stopRuleType").collect();
+    if let Some(k) = missing.first() {
+        return Err(bad(format!("Milestone needs {k} too.")));
+    }
+    for (k, v) in &start {
+        if action_key(k, "start").is_some() && empty(v) && defs[k.as_str()]["valueType"] != "bool" && !k.ends_with(".Delay") {
+            return Err(bad(format!("{k} needs a value: Milestone takes an empty one for missing.")));
+        }
+    }
+    let offered: Vec<&str> = defs["stopRuleType"]["options"].as_array().into_iter().flatten().filter_map(|o| o["value"].as_str()).collect();
+    if offered.is_empty() || params.get("stopRuleType").is_none() {
+        return Err(bad("The start of the rule is not complete."));
+    }
+    // The stop part.
+    let kind = stop.get("stopRuleType").and_then(Value::as_str).unwrap_or("").to_string();
+    if !offered.contains(&kind.as_str()) {
+        return Err(bad(format!("The rule cannot end this way: {}.", if kind.is_empty() { "no way is chosen" } else { kind.as_str() })));
+    }
+    let allowed: &[&str] = match kind.as_str() {
+        "None" => &["stopRuleType"],
+        "Timer" => &["stopRuleType", "timerTime", "stopActions"],
+        "Event" => &["stopRuleType", "stopEventGroup", "stopEventType", "stopEventSources", "stopActions"],
+        _ => &["stopRuleType", "stopActions"],
+    };
+    for k in stop.keys() {
+        if !allowed.contains(&k.as_str()) && (kind == "None" || action_key(k, "stop").is_none()) {
+            return Err(bad(format!("{k} does not belong to a rule that ends this way.")));
+        }
+    }
+    if kind == "Timer" {
+        let s = stop.get("timerTime").and_then(Value::as_i64).unwrap_or(0);
+        if !(1..=86_400).contains(&s) {
+            return Err(bad("The time after which the rule stops must be 1 to 86400 seconds."));
+        }
+    }
+    if kind == "Event" {
+        // The stop event is checked as Milestone checks a start event, one key after the other.
+        let mut event = Map::new();
+        event.insert("name".into(), json!(name));
+        event.insert("startRuleType".into(), json!("Event"));
+        for (s, k) in [("stopEventGroup", "startEventGroup"), ("stopEventType", "startEventType"), ("stopEventSources", "startEventSources")] {
+            let v = stop.get(s).cloned().filter(|v| !empty(v)).ok_or_else(|| bad("Choose the event that ends the rule and its sources."))?;
+            let seen = look_ahead(app, me, &event).await?;
+            if seen["params"].get(k).is_none() {
+                return Err(bad("This event cannot end the rule."));
+            }
+            value_ok(s, &seen["definitions"][k], &v).map_err(bad)?;
+            event.insert(k.into(), v);
+        }
+    }
+    if kind != "None" {
+        let acts = stop.get("stopActions").and_then(Value::as_str).unwrap_or("").to_string();
+        if acts.is_empty() {
+            return Err(bad("Choose what is done when the rule stops."));
+        }
+        let table = stops();
+        let mut wanted = Map::new();
+        for a in acts.split(';') {
+            let entry = match table.get(a) {
+                Some(entry) => entry.clone(),
+                None => plugin_stop(app, me, &start, a).await?,
+            };
+            for (k, p) in entry["params"].as_object().into_iter().flatten() {
+                wanted.insert(k.clone(), p.clone());
+            }
+        }
+        for k in stop.keys().filter(|k| action_key(k, "stop").is_some()) {
+            if !wanted.contains_key(k) {
+                return Err(bad(format!("{k} does not belong to what is done when the rule stops.")));
+            }
+        }
+        for (k, p) in &wanted {
+            let v = stop.get(k).cloned().unwrap_or_else(|| p["default"].clone());
+            // The plug-ins of a system are not in the table: the stop's choice is the start's.
+            let def = match k.strip_prefix("stop.").and_then(|rest| rest.strip_suffix(".PluginIds")) {
+                Some(action) => plugin_choices(app, me, &start, action).await?,
+                None => p["def"].clone(),
+            };
+            value_ok(k, &def, &v).map_err(bad)?;
+            if empty(&v) && def["valueType"] != "bool" && !k.ends_with(".Delay") {
+                return Err(bad(format!("{k} needs a value: Milestone takes an empty one for missing.")));
+            }
+            stop.insert(k.clone(), v);
+        }
+    }
+    let mut body = start;
+    body.extend(stop);
+    Ok(body)
+}
+
+/// The conditions of a body: every condition and every key below one.
+fn conditions_of(body: &Map<String, Value>) -> Map<String, Value> {
+    body.iter().filter(|(k, _)| is_condition(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// Conditions that are never true, so that a rule made to be off is never live while it is made:
+/// failover active and inactive at once; for a recurring rule, within and outside one time
+/// profile (it has no other conditions).
+async fn held_back(me: &Me, body: &Map<String, Value>) -> Result<Map<String, Value>, ApiError> {
+    let mut guard = Map::new();
+    for c in CONDITIONS {
+        if body.contains_key(*c) {
+            guard.insert((*c).into(), json!(false));
+        }
+    }
+    if body.get("startRuleType").and_then(Value::as_str) == Some("RecurringTime") {
+        let profiles = me.client.call(Method::GET, "timeProfiles", None).await?;
+        let profile = profiles["array"].as_array().and_then(|a| a.first()).and_then(|p| p["id"].as_str()).map(String::from)
+            .ok_or_else(|| bad("A recurring rule that is off is held back by a time profile while it is made, and there is none. Switch it on, or make a time profile first."))?;
+        let link = json!({ "type": "timeProfiles", "id": profile });
+        guard.insert("withinTimeProfile".into(), json!(true));
+        guard.insert("withinTimeProfile.TimeProfile".into(), link.clone());
+        guard.insert("outsideTimeProfile".into(), json!(true));
+        guard.insert("outsideTimeProfile.TimeProfile".into(), link);
+    } else {
+        guard.insert("failoverActive".into(), json!(true));
+        guard.insert("failoverInactive".into(), json!(true));
+    }
+    Ok(guard)
+}
+
+fn audit(app: &App, me: &Me, action: &str, detail: &str, result: &Result<Value, MsError>) {
+    app.store.audit(&me.user, action, &match result {
+        Ok(_) => detail.to_string(),
+        Err(e) => format!("{detail} ({})", said(e)),
+    }, result.is_ok());
+}
+
+/// A 400 "parameters missing" to a whole rule means Milestone asked for more: a fault of these
+/// checks, said as such and never sent again.
+fn asked_more(e: &MsError) -> bool {
+    e.status == Some(400) && e.message.contains("parameters missing")
+}
+
+/// Makes a rule from a checked body; off means made held back, switched off, then given its own
+/// conditions. Answers the new id. Each write is read back. A rule made off is one Activity entry
+/// (`action`, saying it was created switched off); its steps are log lines. A step that fails is an
+/// entry of its own, and the entry of the creation then says where the rule was left. Every error
+/// after the POST says what exists now (`after_made`). The caller has read the rules right before.
+async fn make(app: &App, me: &Me, body: &Map<String, Value>, on: bool, action: &str, detail: &str) -> Result<String, ApiError> {
+    let name = body["name"].as_str().unwrap_or("").to_string();
+    let mut first = body.clone();
+    if !on {
+        first.extend(held_back(me, body).await?);
+    }
+    let result = me.client.change_once(Method::POST, "rules", Value::Object(first)).await;
+    let made = match result {
+        Ok(made) => made,
+        Err(e) => {
+            audit(app, me, action, &format!("{detail}{}", if on { "" } else { "; to be created switched off" }), &Err(e.clone()));
+            return Err(if asked_more(&e) { fail(StatusCode::INTERNAL_SERVER_ERROR, "Milestone asked for more than the service checked. Nothing was made.") } else { refused(e) });
+        }
+    };
+    let Some(id) = made["result"]["id"].as_str().and_then(|id| guid(id, "a rule").ok()) else {
+        app.store.audit(&me.user, action, &format!("{detail}: Milestone made it and did not say which rule it made"), false);
+        return Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone made the rule “{name}” and did not say which rule it made. Look at the list of rules before you make it again.")));
+    };
+    if on {
+        app.store.audit(&me.user, action, detail, true);
+        read_back(app, me, &id, &name).await.map_err(|e| after_made(e, &id, &name, "switched on"))?;
+        return Ok(id);
+    }
+    crate::info!("rule created held back by conditions that are never true {} {}", crate::log::kv("rule", &name), crate::log::kv("id", &id));
+    match finish_off(app, me, &id, &name, body).await {
+        Ok(()) => {
+            app.store.audit(&me.user, action, &format!("{detail}; created switched off"), true);
+            Ok(id)
+        }
+        Err((left, e)) => {
+            app.store.audit(&me.user, action, &format!("{detail}; {left}"), true);
+            Err(after_made(e, &id, &name, left))
+        }
+    }
+}
+
+/// The steps after a rule was made held back: switched off, then its own conditions, each read back
+/// and a log line. On failure: where the rule was left, and the error.
+async fn finish_off(app: &App, me: &Me, id: &str, name: &str, body: &Map<String, Value>) -> Result<(), (&'static str, ApiError)> {
+    const ON_HELD: &str = "created switched on, held back by conditions that are never true";
+    const OFF_HELD: &str = "created switched off, held back by conditions that are never true";
+    read_back(app, me, id, name).await.map_err(|e| (ON_HELD, e))?;
+    let off = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(json!({ "enabled": false }))).await;
+    if let Err(e) = off {
+        audit(app, me, "Rule changed", &format!("{name}: switched off"), &Err(e.clone()));
+        return Err((ON_HELD, refused(e)));
+    }
+    crate::info!("rule switched off {} {}", crate::log::kv("rule", name), crate::log::kv("id", id));
+    read_back(app, me, id, name).await.map_err(|e| (OFF_HELD, e))?;
+    let put = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(conditions_of(body)))).await;
+    if let Err(e) = put {
+        audit(app, me, "Rule changed", &format!("{name}: its own conditions, after it was made held back"), &Err(e.clone()));
+        return Err((OFF_HELD, fail(StatusCode::BAD_GATEWAY, format!("Milestone did not take the rule's own conditions: {}.", said(&e)))));
+    }
+    crate::info!("rule given its own conditions {} {}", crate::log::kv("rule", name), crate::log::kv("id", id));
+    read_back(app, me, id, name).await.map_err(|e| ("created switched off", e))?;
+    Ok(())
+}
+
+/// The links an item names: values that are a link, and the links in a list.
+pub(crate) fn links_of(item: &Value) -> Vec<Value> {
+    let mut links = vec![];
+    for v in item.as_object().into_iter().flatten().map(|(_, v)| v) {
+        match v {
+            Value::Object(o) if o.contains_key("type") && o.contains_key("id") => links.push(v.clone()),
+            Value::Array(a) => links.extend(a.iter().filter(|x| x.get("type").is_some()).cloned()),
+            _ => {}
+        }
+    }
+    links
+}
+
+/// Links of the type `unknown` (a source Milestone does not place, measured on 2026 R2 in rules
+/// made in the Management Client) are named "Unknown source", unless a link of another type names
+/// the same id (measured: the id of "All cameras" and of "external" stand as `unknown` in such rules).
+fn name_unknown(names: &mut Map<String, Value>, links: &[Value]) {
+    let placed: Vec<String> = links.iter().filter(|l| l["type"] != "unknown").filter_map(|l| l["id"].as_str().map(str::to_lowercase)).collect();
+    for link in links.iter().filter(|l| l["id"].as_str().is_some_and(|id| !placed.contains(&id.to_lowercase()))) {
+        if let (Some("unknown"), Some(id)) = (link["type"].as_str(), link["id"].as_str()) {
+            names.entry(id.to_lowercase()).or_insert_with(|| json!("Unknown source"));
+        }
+    }
+}
+
+/// The lists of rules and of alarm definitions read, per user and minute: each reads the lists
+/// of what the items name besides.
+pub(crate) const LIST_READS_A_MINUTE: u32 = 60;
+
+/// `GET /api/rules`: every rule as stored (without `relations` and keys named like a secret), with
+/// `names` (what the rules link to, from one reading of each kind for all rules) and `events` (the
+/// start and stop event types by id in small letters, from the one kept reading of `eventTypes`;
+/// one it does not list is "Unknown event"). When Milestone cannot read its rules, `error` says so
+/// and `unreadable` names the rules this service knows to be the cause.
+pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    super::not_too_often(&me.user, "rule lists", LIST_READS_A_MINUTE)?;
+    let read = match me.client.call(Method::GET, "rules?disabled", None).await {
+        Ok(read) => read,
+        Err(e) if is_unreadable(&e) => return Ok(Json(json!({ "items": [], "error": "Milestone cannot read its rules: one of them is stored in a shape it cannot read back.", "unreadable": remembered(&app) }))),
+        Err(e) => return Err(e.into()),
+    };
+    let mut items = vec![];
+    let mut links = vec![];
+    for r in read["array"].as_array().into_iter().flatten() {
+        let mut item = r.clone();
+        if let Some(o) = item.as_object_mut() {
+            o.remove("relations");
+        }
+        super::events::without_hidden(&mut item);
+        links.extend(links_of(&item));
+        items.push(item);
+    }
+    // Each event with the sources that go with it, for why it has no name.
+    let wanted: Vec<(String, Value)> = items.iter().flat_map(|item| ["start", "stop"].map(|side| item[format!("{side}EventType")].as_str().filter(|e| uuid::Uuid::parse_str(e).is_ok()).map(|e| (e.to_lowercase(), item[format!("{side}EventSources")].clone())))).flatten().collect();
+    let ((mut names, mut why), types) = tokio::join!(names_and_why(&me, &links), async {
+        if wanted.is_empty() { None } else { event_types(&app, &me).await }
+    });
+    let mut events = Map::new();
+    if let Some(types) = types {
+        let things = if wanted.iter().any(|(e, _)| !types.contains_key(e)) { plugin_things(&me).await } else { None };
+        for (event, sources) in wanted {
+            match types.get(&event) {
+                Some(name) => { events.insert(event, name.clone()); }
+                None => {
+                    events.insert(event.clone(), json!("Unknown event"));
+                    why.entry(event).or_insert_with(|| json!(why_no_event(things.as_ref(), &sources)));
+                }
+            }
+        }
+    }
+    name_unknown(&mut names, &links);
+    Ok(Json(json!({ "items": items, "names": names, "events": events, "why": why })))
+}
+
+/// The client that reads what is the same for everybody (the event types, the event groups of
+/// alarm definitions and their events): the service account, or the user's own login while the
+/// service is not connected (as the alarm book, AGENTS.md 5.2). What it read is kept under its
+/// login, so a reading of one user's login is never handed to another.
+pub(crate) fn shared(app: &App, me: &Me) -> std::sync::Arc<crate::milestone::Milestone> {
+    app.conn.client().unwrap_or_else(|| me.client.clone())
+}
+
+/// What is read once for many lists (the names of event types, the event groups of alarm
+/// definitions), by the login that read it (`login_key`: management server and user) and what it
+/// is, kept `EVENT_NAME_FOR`. A reading that failed is not kept here (see `failed_lately`).
+static KEPT: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (std::time::Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
+/// Readings that failed, by login and what, with their moment: not asked again for `FAILED_FOR`.
+static FAILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+const FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// One look into the kept value, inside the lock: `pick` takes what is wanted of it.
+fn kept_with<T>(client: &crate::milestone::Milestone, what: &str, pick: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+    let kept = KEPT.lock().unwrap();
+    kept.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < EVENT_NAME_FOR).and_then(|(_, v)| pick(v))
+}
+
+pub(crate) fn kept_now(client: &crate::milestone::Milestone, what: &str) -> Option<Value> {
+    kept_with(client, what, |v| Some(v.clone()))
+}
+
+pub(crate) fn keep(client: &crate::milestone::Milestone, what: &str, v: &Value) {
+    let mut kept = KEPT.lock().unwrap();
+    kept.retain(|_, (at, _)| at.elapsed() < EVENT_NAME_FOR);
+    kept.insert((client.login_key(), what.to_string()), (std::time::Instant::now(), v.clone()));
+}
+
+/// Whether a reading of `what` failed less than `FAILED_FOR` ago.
+pub(crate) fn failed_lately(client: &crate::milestone::Milestone, what: &str) -> bool {
+    FAILED.lock().unwrap().get(&(client.login_key(), what.to_string())).is_some_and(|at| at.elapsed() < FAILED_FOR)
+}
+
+pub(crate) fn note_failed(client: &crate::milestone::Milestone, what: &str) {
+    let mut failed = FAILED.lock().unwrap();
+    failed.retain(|_, at| at.elapsed() < FAILED_FOR);
+    failed.insert((client.login_key(), what.to_string()), std::time::Instant::now());
+}
+
+/// Whether a login of the management server at `base` keeps something here that is still fresh.
+pub(crate) fn keeps_anything(base: &str) -> bool {
+    let of = format!("{}|", base.to_lowercase());
+    KEPT.lock().unwrap().iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < EVENT_NAME_FOR)
+        || EVENT_NAMES.lock().unwrap().iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < EVENT_NAME_FOR)
+}
+
+/// Forgets everything kept of the management server at `base`, for every login: Milestone said
+/// that its configuration changed (`changes.rs`).
+pub(crate) fn forget_kept_of(base: &str) {
+    let of = format!("{}|", base.to_lowercase());
+    KEPT.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
+    FAILED.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
+    EVENT_NAMES.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
+}
+
+/// The kept value, or a new reading of it.
+pub(crate) async fn kept<F: std::future::Future<Output = Option<Value>>>(client: &crate::milestone::Milestone, what: &str, read: F) -> Option<Value> {
+    if let Some(v) = kept_now(client, what) {
+        return Some(v);
+    }
+    let v = read.await?;
+    keep(client, what, &v);
+    Some(v)
+}
+
+/// The names of all event types, by id in small letters: one reading of `eventTypes` (516 on the
+/// test system, about 400 KB, 0.3 s) with the service account, kept five minutes.
+pub(crate) async fn event_types(app: &App, me: &Me) -> Option<Map<String, Value>> {
+    let client = shared(app, me);
+    let read = kept(&client, "eventTypes", async {
+        let read = client.call(Method::GET, "eventTypes", None).await.ok()?;
+        let mut out = Map::new();
+        for x in read["array"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(name)) = (x["id"].as_str(), x["displayName"].as_str().or(x["name"].as_str()).filter(|n| !n.trim().is_empty())) {
+                out.insert(id.to_lowercase(), json!(name));
+            }
+        }
+        Some(Value::Object(out))
+    }).await?;
+    read.as_object().cloned()
+}
+
+/// How long the name of an event type (or that it is not known) is kept.
+const EVENT_NAME_FOR: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Names of event types by login (`login_key`) and id, as `eventTypes/{id}` answered (None: 404).
+static EVENT_NAMES: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (std::time::Instant, Option<String>)>>> = std::sync::LazyLock::new(Default::default);
+
+/// The name of an event type that the definitions of a rule do not offer, read with the service
+/// account (`shared`) and kept five minutes, so a rule opened again does not ask again. A 404 is
+/// kept too (it means "not known", and its line is detail); any other failure is not kept, and
+/// asked the next time.
+pub(crate) async fn event_name(app: &App, me: &Me, event: &str) -> Option<String> {
+    let client = shared(app, me);
+    // The kept reading of all event types names most of them.
+    if let Some(name) = kept_with(&client, "eventTypes", |all| all[event].as_str().map(String::from)) {
+        return Some(name);
+    }
+    let key = (client.login_key(), event.to_string());
+    if let Some((at, name)) = EVENT_NAMES.lock().unwrap().get(&key) {
+        if at.elapsed() < EVENT_NAME_FOR {
+            return name.clone();
+        }
+    }
+    let name = match client.look_up(&format!("eventTypes/{event}")).await {
+        Ok(v) => v["data"]["displayName"].as_str().or(v["data"]["name"].as_str()).filter(|n| !n.trim().is_empty()).map(String::from),
+        Err(e) if e.status == Some(404) => None,
+        Err(_) => return None,
+    };
+    let mut kept = EVENT_NAMES.lock().unwrap();
+    kept.retain(|_, (at, _)| at.elapsed() < EVENT_NAME_FOR);
+    kept.insert(key, (std::time::Instant::now(), name.clone()));
+    name
+}
+
+/// `GET /api/rules/{id}`: the rule, its definitions and the names of what it names. `events`
+/// names the start and stop event types the definitions do not offer, by their id in small
+/// letters: `{"<id>": "<name>" | "Unknown event"}`.
+pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "a rule")?;
+    let read = match me.client.call(Method::GET, &format!("rules/{id}?definitions"), None).await {
+        Ok(v) => v,
+        // Any stored rule may be the cause: the one opened is not blamed.
+        Err(e) if is_unreadable(&e) => return Err(cannot_read(&app)),
+        Err(e) if e.status == Some(404) => return Err(not_found("This rule")),
+        Err(e) => return Err(e.into()),
+    };
+    let item = data(&read);
+    let links = links_of(&item);
+    let (mut names, mut why) = names_and_why(&me, &links).await;
+    // Measured on 2026 R2: a rule made in the Management Client can be stored with an empty event
+    // group, an event that `eventTypes` does not list (so no option of the definitions names it)
+    // and its source as `{"type":"unknown"}`. The event is looked up by its id; what is still not
+    // named is said to be unknown rather than left empty.
+    let mut events = Map::new();
+    for side in ["start", "stop"] {
+        let Some(event) = item[format!("{side}EventType")].as_str().filter(|e| uuid::Uuid::parse_str(e).is_ok()).map(str::to_lowercase) else { continue };
+        let offered = read["definitions"][format!("{side}EventType")]["options"].as_array().is_some_and(|o| o.iter().any(|x| x["value"].as_str().is_some_and(|v| v.eq_ignore_ascii_case(&event))));
+        if offered || events.contains_key(&event) {
+            continue;
+        }
+        match event_name(&app, &me, &event).await {
+            Some(name) => { events.insert(event, json!(name)); }
+            None => {
+                let things = plugin_things(&me).await;
+                why.insert(event.clone(), json!(why_no_event(things.as_ref(), &item[format!("{side}EventSources")])));
+                events.insert(event, json!("Unknown event"));
+            }
+        }
+    }
+    name_unknown(&mut names, &links);
+    Ok(Json(json!({ "item": item, "definitions": read["definitions"], "names": names, "events": events, "why": why })))
+}
+
+/// `POST /api/rules {values, enabled}`
+pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<Value>) -> R {
+    super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
+    let values = asked["values"].as_object().cloned().ok_or_else(|| bad("The values are missing"))?;
+    let on = asked["enabled"].as_bool().unwrap_or(false);
+    let body = checked_rule(&app, &me, &values).await?;
+    let name = body["name"].as_str().unwrap_or("").to_string();
+    rules_readable(&app, &me).await?;
+    let id = make(&app, &me, &body, on, "Rule created", &name).await?;
+    Ok(Json(json!({ "ok": true, "id": id, "name": name })))
+}
+
+const GENERAL: &[&str] = &["name", "description", "enabled"];
+
+/// `PUT /api/rules/{id}` with `{changes}` for name, description and the switch alone, or with
+/// `{rule}`: the whole rule, checked and written in one PATCH. A rule that is given an action with
+/// devices it did not have answers 409 `replace` (measured: Milestone refuses that PATCH with
+/// "Element group not found"); it can be made anew instead.
+pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(asked): Json<Value>) -> R {
+    let id = guid(&id, "a rule")?;
+    super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
+    let before = read_rule(&app, &me, &id).await?;
+    let name = before["name"].as_str().unwrap_or(&id).to_string();
+    if let Some(changes) = asked["changes"].as_object() {
+        let mut send = Map::new();
+        for (k, v) in changes {
+            if !GENERAL.contains(&k.as_str()) {
+                return Err(bad(format!("{k} is changed with the whole rule.")));
+            }
+            let def = if k == "enabled" { json!({ "canSet": true, "valueType": "bool" }) } else { json!({ "canSet": true, "valueType": "string" }) };
+            value_ok(k, &def, v).map_err(bad)?;
+            if k == "name" && v.as_str().is_none_or(|n| n.trim().is_empty()) {
+                return Err(bad("A name is needed."));
+            }
+            let v = if k == "name" { json!(v.as_str().unwrap_or("").trim()) } else { v.clone() };
+            if before.get(k) != Some(&v) {
+                send.insert(k.clone(), v);
+            }
+        }
+        if send.is_empty() {
+            return Ok(Json(json!({ "ok": true })));
+        }
+        let what: Vec<String> = send.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(&before[k.as_str()]), shown(v))).collect();
+        let action = if send.len() == 1 && send.contains_key("name") { "Rule renamed" } else { "Rule changed" };
+        let result = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(send))).await;
+        audit(&app, &me, action, &format!("{name}: {}", what.join(", ")), &result);
+        result.map_err(refused)?;
+        read_back(&app, &me, &id, &name).await?;
+        return Ok(Json(json!({ "ok": true })));
+    }
+    let rule = asked["rule"].as_object().cloned().ok_or_else(|| bad("The rule is missing"))?;
+    let body = checked_rule(&app, &me, &rule).await?;
+    let changed: Vec<String> = body.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, v)| format!("{k}: {} -> {}", shown(before.get(k).unwrap_or(&Value::Null)), shown(v))).collect();
+    if changed.is_empty() {
+        return Ok(Json(json!({ "ok": true })));
+    }
+    let result = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(body))).await;
+    audit(&app, &me, "Rule changed", &format!("{name}: {}", changed.join(", ")), &result);
+    match result {
+        Ok(_) => {}
+        Err(e) if e.status == Some(404) && e.message.contains("Element group not found") => {
+            return Err(ApiError(StatusCode::CONFLICT, json!({ "error": "Milestone does not add an action with devices to a rule that does not have it. The rule can be made anew with the changes: it gets a new id.", "replace": true })));
+        }
+        Err(e) => return Err(refused(e)),
+    }
+    read_back(&app, &me, &id, &name).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `POST /api/rules/{id}/replace {rule}`: the rule made anew with the changes (checked as a new
+/// one): made switched off and held back, the old one deleted, then switched on as the old one was.
+/// A failure after the new rule stands says what exists now, the old rule included, and `made`.
+pub async fn replace(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(asked): Json<Value>) -> R {
+    let id = guid(&id, "a rule")?;
+    super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
+    let before = read_rule(&app, &me, &id).await?;
+    let name = before["name"].as_str().unwrap_or(&id).to_string();
+    let rule = asked["rule"].as_object().cloned().ok_or_else(|| bad("The rule is missing"))?;
+    let body = checked_rule(&app, &me, &rule).await?;
+    let new_name = body["name"].as_str().unwrap_or("").to_string();
+    let on = before["enabled"] != false;
+    let new = make(&app, &me, &body, false, "Rule made anew", &format!("{name} (was {id})")).await.map_err(|ApiError(status, mut said)| {
+        if let Some(now) = said["error"].as_str().filter(|_| said.get("made").is_some()).map(String::from) {
+            said["error"] = json!(format!("{now} The old rule “{name}” is as it was."));
+        }
+        ApiError(status, said)
+    })?;
+    let gone = me.client.call(Method::DELETE, &format!("rules/{id}"), None).await;
+    match &gone {
+        Ok(_) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: replaced by the rule made anew"), true),
+        Err(e) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: to be replaced by the rule made anew ({}); both are there, the new one “{new_name}” switched off", said(e)), false),
+    }
+    if let Err(e) = gone {
+        return Err(after_made(fail(StatusCode::BAD_GATEWAY, format!("Milestone did not delete the old rule “{name}”: {}.", said(&e))), &new, &new_name, "switched off, beside the old rule, which is as it was"));
+    }
+    if on {
+        let result = me.client.call(Method::PATCH, &format!("rules/{new}"), Some(json!({ "enabled": true }))).await;
+        match &result {
+            Ok(_) => app.store.audit(&me.user, "Rule changed", &format!("{new_name}: switched on, as the rule it replaced"), true),
+            Err(e) => app.store.audit(&me.user, "Rule changed", &format!("{new_name}: switched on, as the rule it replaced ({}); it stays switched off, and the old rule is deleted", said(e)), false),
+        }
+        if let Err(e) = result {
+            return Err(after_made(refused(e), &new, &new_name, "switched off, and the old rule is deleted"));
+        }
+        read_back(&app, &me, &new, &new_name).await.map_err(|e| after_made(e, &new, &new_name, "switched on, and the old rule is deleted"))?;
+    }
+    Ok(Json(json!({ "ok": true, "id": new, "name": new_name })))
+}
+
+/// `POST /api/rules/{id}/copy {name}`: the same rule under another name, made switched off.
+pub async fn copy(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(asked): Json<Value>) -> R {
+    let id = guid(&id, "a rule")?;
+    super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
+    let before = read_rule(&app, &me, &id).await?;
+    let from = before["name"].as_str().unwrap_or("").to_string();
+    let name = asked["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| format!("{from} (copy)"));
+    let mut values = Map::new();
+    for (k, v) in before.as_object().into_iter().flatten() {
+        if !(is_start(k) || is_stop(k)) {
+            continue;
+        }
+        // What Milestone keeps of a condition that is off (its time, its days) is not asked again.
+        if let Some((parent, _)) = k.split_once('.').filter(|_| is_condition(k)) {
+            if before[parent] != true {
+                continue;
+            }
+        }
+        values.insert(k.clone(), v.clone());
+    }
+    values.insert("name".into(), json!(name));
+    let body = checked_rule(&app, &me, &values).await.map_err(|e| ApiError(e.0, json!({ "error": format!("This rule cannot be copied as it is: {}", e.1["error"].as_str().unwrap_or("")) })))?;
+    let new = make(&app, &me, &body, false, "Rule copied", &format!("{from} → {name}")).await?;
+    Ok(Json(json!({ "ok": true, "id": new, "name": name })))
+}
+
+/// `DELETE /api/rules/{id}`
+pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "a rule")?;
+    let before = read_rule(&app, &me, &id).await?;
+    let name = before["name"].as_str().unwrap_or(&id).to_string();
+    let result = me.client.call(Method::DELETE, &format!("rules/{id}"), None).await;
+    audit(&app, &me, "Rule deleted", &name, &result);
+    result.map_err(|e| if e.status == Some(404) { not_found("This rule") } else { refused(e) })?;
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+/// `POST /api/rules/{id}/remove-unreadable`: administrators remove a rule that Milestone cannot
+/// read back, through the SOAP Configuration API (the one way that worked, measured on 2026 R2).
+/// Only a rule this service wrote and could then not read is taken (Milestone cannot say which of
+/// its rules is the cause, and this way removes any). It is forgotten once the rules can be read.
+pub async fn remove_unreadable(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let id = guid(&id, "a rule")?;
+    if !me.admin {
+        return Err(fail(StatusCode::FORBIDDEN, "Only members of the Administrators role in Milestone may do this"));
+    }
+    let Some(known) = remembered(&app).into_iter().find(|x| x["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&id))) else {
+        return Err(conflict("This rule is not one the service wrote and Milestone could then not read, so it is not removed this way."));
+    };
+    let name = known["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a rule").to_string();
+    let detail = format!("{name} ({id})");
+    if let Err(e) = me.client.remove_rule(&id).await {
+        audit(&app, &me, "Unreadable rule removed", &detail, &Err(e.clone()));
+        return Err(refused(e));
+    }
+    match me.client.call(Method::GET, "rules?disabled", None).await {
+        Ok(read) => {
+            remember(&app, &id, &name, false);
+            let still = read["array"].as_array().into_iter().flatten().any(|r| r["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&id)));
+            if still {
+                app.store.audit(&me.user, "Unreadable rule removed", &format!("{detail}: Milestone said it was removed, and it still lists the rule; its rules can be read again"), false);
+                return Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone said the rule “{name}” was removed, and it still lists it. Its rules can be read again.")));
+            }
+            app.store.audit(&me.user, "Unreadable rule removed", &format!("{detail}; Milestone can read its rules again"), true);
+            Ok(Json(json!({ "ok": true })))
+        }
+        Err(e) if is_unreadable(&e) => {
+            app.store.audit(&me.user, "Unreadable rule removed", &format!("{detail}: removed, and Milestone still cannot read its rules"), false);
+            Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("Milestone removed the rule “{name}”, and it still cannot read its rules: another rule is stored in a shape it cannot read back."), "unreadable": remembered(&app) })))
+        }
+        Err(e) => {
+            app.store.audit(&me.user, "Unreadable rule removed", &format!("{detail}: removed; whether Milestone can read its rules again is not known ({})", said(&e)), true);
+            Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone removed the rule “{name}”, and its rules could not be read again to see it: {}.", said(&e))))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_belongs_to_the_start_or_the_stop_of_a_rule_or_to_neither() {
+        for k in ["name", "startEventSources", "timeOfDayBetween.StartTime", "start.SetBookmark.DeviceIds", "schedule.Weekly.Days", "start.MIPAction2:3232f964-5297-4b73-a8fb-3bd2f380d211.Items2"] {
+            assert!(is_start(k) && !is_stop(k), "{k}");
+        }
+        for k in ["stopRuleType", "timerTime", "stop.StopRecording.Delay", "stopEventSources"] {
+            assert!(is_stop(k) && !is_start(k), "{k}");
+        }
+        for k in ["enabled", "id", "start.Set Bookmark.x", "stop..Delay", "relations", "nothing.always", "start.x", "schedule."] {
+            assert!(!is_start(k) && !is_stop(k), "{k}");
+        }
+        assert!(stops()["StopRecording"]["params"]["stop.StopRecording.Delay"]["def"]["valueType"] == "int");
+    }
+}

@@ -1,0 +1,150 @@
+---
+title: Signing in
+description: Sign in to OpenXClient with your own Milestone login, what administrators and others see and may do, how long a session lasts and why a sign-in is refused.
+---
+
+You sign in with **your own Milestone basic user**: the user name and password you also use in Management Client
+or Smart Client. OpenXClient has no users of its own.
+
+Open `https://<computer of the service>:5290`, type your user name and password and press **Sign in**.
+
+![The sign-in card](../../../assets/screens/sign-in.png)
+
+:::note
+Only Milestone **basic users** can sign in. Signing in with a Windows (Active Directory) account is planned,
+not built.
+:::
+
+## Who may sign in
+
+Whoever may read the configuration of the management server. Your user needs a role with these permissions under
+**Overall security > Management Server**:
+
+- **Connect**
+- **Read**
+
+Members of the **Administrators** role have both. Without them OpenXClient says: "You cannot sign in here: your
+Milestone account may not read the configuration. It needs a role that allows Read under Management Server."
+
+## What you may do
+
+What you open is read with your login, and what you change is sent to Milestone with your login. Milestone
+decides. When it refuses, you read "Milestone does not allow you to do this: …". Milestone's audit log shows your
+name for everything you do.
+
+### Administrators
+
+Members of the Administrators role see and change everything. Only they see and use what is OpenXClient's own
+and not Milestone's:
+
+- [user groups](../../guide/user-groups/) and [work schedules](../../guide/work-schedules/),
+- [reports](../../guide/reports/),
+- **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and Connection (service account,
+  certificate, logging, server report),
+- sharing a [view](../../viewing/views/) with everybody.
+
+Milestone lets only administrators change users and roles, so the buttons for that (new, edit, delete, members,
+copy) are theirs too.
+
+### Everyone else
+
+Somebody who is not an administrator sees what their role lets them read, and no more:
+
+- The **Viewing** mode with the cameras they may see.
+- In **Configuration**: the Overview, servers, devices, users, roles and **System > Milestone** (audit log,
+  system log, licence information), each cut down to their permissions. A role opens read-only.
+- **Not shown at all**: user groups, work schedules and the whole section **System > OpenXClient**. The service
+  refuses these to non-administrators, reading included, whatever a page asks for.
+- A button for something Milestone would refuse anyway is hidden where OpenXClient knows it. Where it does not
+  know, the button is there and Milestone's refusal is said in a sentence.
+
+What a role needs, measured on XProtect 2026 R2:
+
+| To do this | The role needs |
+| --- | --- |
+| Sign in; see users, roles and their members | Management Server: *Connect* and *Read* |
+| See cameras in the trees, the Overview and on their pages | Cameras: *Read* (overall, or on single cameras or device groups) |
+| Watch live pictures | Cameras: *View live* |
+| Watch recordings | Cameras: *Playback*; for the timeline and previous / next recording also *Read sequences* |
+| Move a PTZ camera, go to a preset | The PTZ permissions of the camera, with the role's PTZ priority |
+| Export recordings | Cameras: *Export* |
+| Change a camera (name, description, settings, streams) | Cameras: *Edit*, set under overall security. Milestone does not take it for a single camera. |
+| Create and change device groups | Management Server: *Edit* |
+| Add hardware | Recording Servers: *Read* and *Manage hardware* |
+| Create or change basic users, roles, role members, permissions | The Administrators role |
+| Audit log and system log of Milestone | The permission to read logs in Milestone |
+
+### When your rights change
+
+Whether you are in the Administrators role is asked from Milestone again while you are signed in, at the latest
+every five minutes of use. When it changed:
+
+- it takes effect at once in the service, without signing in again, and is written to Activity ("Rights
+  changed"),
+- the page follows within a minute and says "You are in the Administrators role of Milestone now." or "You are
+  no longer in the Administrators role of Milestone.",
+- while you have changes that are not saved or a dialog open, the page waits: "Your rights changed; the page
+  updates when you are done".
+
+While Milestone does not answer the question at all, the last answer counts, for 15 minutes at most. After that
+nobody counts as an administrator until Milestone answers again.
+
+## The tour at the first start
+
+The first person who signs in after OpenXClient was installed sees a short tour of five pages: what OpenXClient
+is, the two modes and the smart bar, two pages for their work, and what stays in Milestone's clients.
+Administrators get pages about user groups, work schedules and roles; everybody else gets pages about the archive,
+exports and alarms. Skip, Escape or × close it at any page.
+
+The tour is shown **once per installation**: when it has been shown, nobody sees it again, and there is no way to
+open it later. When the page was opened from a link to a camera, group, view or alarm, the tour waits for the next sign-in
+or start of the page.
+
+## Remember me
+
+- **Not ticked:** you stay signed in for 12 hours from the last use and 24 hours at most.
+- **Ticked:** you stay signed in on this browser for 30 days from the last use and 90 days at most, and your
+  user name is filled in next time.
+
+Only your user name is kept in the browser, never your password. One user has at most 10 sessions; with an
+eleventh the one used longest ago ends.
+
+## When you are signed out
+
+- **You pressed Sign out** (in the menu of the round button at the top right).
+- **The session ran out** (see above): "Your session has ended. Sign in again."
+- **The service was restarted**, for example by an update: "The OpenXClient service was restarted. Your password
+  is kept in memory only, so sign in again." This also applies with **Remember me**.
+- **Milestone no longer takes your login**, because your password was changed or your account was deactivated:
+  "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in
+  again." OpenXClient does not try the old password again, so it never locks your account.
+
+After a sign-out nothing of the person before stays in the page: lists, open dialogs, exports and what was
+selected are gone before the next person signs in.
+
+## When a sign-in is refused
+
+| The page says | |
+| --- | --- |
+| "Wrong user name or password" | Try the same login in Management Client. Only basic users can sign in, not Windows accounts. Every wrong password takes a moment longer to answer. |
+| "Too many wrong attempts. Wait a minute" | Too many wrong passwords in a minute: 5 for one user name from one address, 20 from one address, or 100 from everywhere together. A right password never counts. Wait a minute. |
+| "You cannot sign in here: …" | Your role needs *Connect* and *Read* under Management Server. |
+| "The service account is not set up yet. …" | Do the [first setup](../installation/#first-setup) on the computer of the service. |
+| "The Milestone management server did not answer. The log of the service says more." | The management server is down, busy or not reachable. The sign-in gives up after 20 seconds. An administrator finds the cause in the [log](../../guide/activity-log/#log). |
+
+A user who is **off shift** on a [work schedule](../../guide/work-schedules/) is deactivated in Milestone and
+cannot sign in anywhere until the shift starts.
+
+## The service account
+
+What runs when nobody is signed in needs a login of its own: the service account. It is stored once at the
+[first setup](../installation/#first-setup) and used for
+
+- work schedules (activating and deactivating users),
+- the reports,
+- cleaning up records of finished tasks at Milestone,
+- what is read once for everybody and then cut down to what each user may see: the tree of recording servers,
+  hardware and cameras, the status, and the connection to the recording servers for video.
+
+Nobody is signed in by the service account, and nothing you change is sent with it. It must be a basic user in
+the Administrators role. See [Security](../../help/security/) for how it is stored.
