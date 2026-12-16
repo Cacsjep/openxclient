@@ -9,6 +9,7 @@ import { get, post, del } from './api.js';
 import { formDialog, confirmDialog, momentField } from './ui.js';
 import { clockText, dayText } from './archive.js';
 import { whenAsked, reasonOf } from './reasons.js';
+import { keep, kept } from './client.js';
 
 const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images']];
 const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
@@ -56,6 +57,7 @@ export function exportsCenter() {
     const before = new Map(list.map((j) => [j.id, j.state]));
     try {
       const got = await get('exports');
+      if (dead) return; // signed out or left meanwhile: nothing is said any more
       list = got.exports;
       limits = got.limits || limits;
     } catch { /* the next reading shows it */ }
@@ -170,8 +172,8 @@ export function exportsCenter() {
         return { cameras: ids };
       },
     };
-    const kept = localStorage.getItem('oxc.export.format');
-    const format = h('ak-seg', { value: FORMATS.some(([v]) => v === kept) ? kept : 'mp4', label: 'Format' }, FORMATS.map(([v, text]) => h('option', { value: v }, text)));
+    const last = kept('oxc.export.format');
+    const format = h('ak-seg', { value: FORMATS.some(([v]) => v === last) ? last : 'mp4', label: 'Format' }, FORMATS.map(([v, text]) => h('option', { value: v }, text)));
     const every = h('ak-select', { value: '10', label: 'Interval' }, (limits.every || [10]).map((s) => h('option', { value: String(s) }, everyText(s))));
     const everyBox = h('div', { class: 'vw-exp-every' }, every);
     const formatPart = {
@@ -207,7 +209,7 @@ export function exportsCenter() {
     const outcome = await formDialog({ title: 'Export recordings', body, primary: { label: 'Export', run: async () => {
       const order = Object.assign({}, ...parts.map((p) => p.order()));
       await post('exports', order);
-      localStorage.setItem('oxc.export.format', order.format);
+      keep('oxc.export.format', order.format);
       await read();
     } } });
     if (outcome !== 'saved') return false;
