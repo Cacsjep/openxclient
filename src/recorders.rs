@@ -1403,7 +1403,9 @@ pub(crate) mod tests {
                     }
                 };
                 let (status, text) = answer(&head, &body);
-                let _ = stream.write_all(format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).as_bytes());
+                // Of a 302 the text is where it leads.
+                let to = if status == 302 { format!("Location: {text}\r\n") } else { String::new() };
+                let _ = stream.write_all(format!("HTTP/1.1 {status} X\r\n{to}Content-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).as_bytes());
             }
         });
         base

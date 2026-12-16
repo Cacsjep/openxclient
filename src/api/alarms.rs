@@ -603,7 +603,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
     let def = definition_of(a).and_then(|d| book.definitions.get(&d));
     let mut detail = object.clone();
     if asked.act == Act::Assign {
-        detail.push_str(&format!(" to {}", assignee(&me.user)));
+        detail.push_str(&format!(" to {}", assignee(me.client.milestone_name())));
     }
     if let Some(reason) = &asked.reason {
         detail.push_str(&format!(": reason “{}”", cut(reason, 200)));
@@ -625,7 +625,7 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
             return Err(Box::new((json!(name), bad(missing))));
         }
     }
-    let patch = match body(asked, book, &me.user, a) {
+    let patch = match body(asked, book, me.client.milestone_name(), a) {
         Ok(patch) => patch,
         Err(said) => {
             app.store.audit(&me.user, asked.act.audit(), &format!("{detail} ({said})"), false);

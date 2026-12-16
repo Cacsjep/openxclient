@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog;
-use crate::milestone::{Milestone, MsError, Visible, LOGIN_OVER, NEW_PASSWORD_FIRST};
+use crate::milestone::{Milestone, MsError, Visible, NEW_PASSWORD_FIRST};
 use crate::models::*;
 use crate::store::Store;
 use crate::sync::{Conn, Directory, Worker};
@@ -36,11 +36,13 @@ mod archives;
 mod certificate;
 mod devadmin;
 mod alarmdefs;
+pub(crate) mod external;
 mod events;
 mod timeprofiles;
 mod roles;
 mod rules;
 mod licenses;
+mod loginproviders;
 mod logcsv;
 mod overall;
 mod presets;
@@ -362,6 +364,8 @@ pub struct AppState {
     pub sessions: Mutex<HashMap<String, Session>>,
     /// The sign-ins that were tried lately, and how many may ask Milestone at once.
     pub signins: SignIns,
+    /// The sign-ins through an external identity provider that are on their way.
+    pub external: external::Flows,
     /// Served over HTTPS: the session cookie is then only sent encrypted.
     pub secure: bool,
     /// The certificate of the page, when it is served over HTTPS.
@@ -600,9 +604,12 @@ fn now() -> chrono::NaiveDateTime {
 // ---------- sessions
 
 fn cookie(headers: &HeaderMap) -> Option<String> {
+    cookie_named(headers, &cookie_name(SECURE_COOKIE.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+fn cookie_named(headers: &HeaderMap, wanted: &str) -> Option<String> {
     // Over HTTP/2 a browser may send every cookie as a header of its own (Chrome does): all of
     // them are read, or ours is missed whenever the browser has another cookie for this host.
-    let wanted = cookie_name(SECURE_COOKIE.load(std::sync::atomic::Ordering::Relaxed));
     headers.get_all(header::COOKIE).iter().filter_map(|all| all.to_str().ok()).flat_map(|all| all.split(';')).filter_map(|part| part.trim().split_once('=')).find(|(name, _)| *name == wanted).map(|(_, value)| value.to_string())
 }
 
@@ -679,7 +686,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "viewing/viewgroups"].into_iter().any(under)
+    unreadable_rule || ["settings", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "viewing/viewgroups", "loginproviders"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -908,7 +915,7 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
         if let Some(user) = &me {
             request.extensions_mut().insert(Who(user.user.clone()));
         }
-    } else if !matches!(path, "/api/session" | "/api/login" | "/api/logout" | "/api/setup") {
+    } else if !matches!(path, "/api/session" | "/api/login" | "/api/logout" | "/api/setup" | "/api/signin/providers" | "/api/signin/start" | "/api/signin/finish") {
         match session_me(app, request.headers()) {
             Some(user) => {
                 // Asked before the refusal below: who was made an administrator and asks only for
@@ -930,7 +937,7 @@ async fn admit(app: &App, mut request: Request, next: Next, path: &str, method: 
     // the account deactivated): the session ends here, with the sentence. Nothing is tried again.
     if let Some(gone) = me.as_ref().filter(|m| m.client.gave_up()) {
         end_session(app, &headers, gone);
-        response = fail(StatusCode::UNAUTHORIZED, LOGIN_OVER).into_response();
+        response = fail(StatusCode::UNAUTHORIZED, gone.client.over_because()).into_response();
     }
     (response, me)
 }
@@ -1089,6 +1096,7 @@ pub async fn keep_tidy(app: Arc<AppState>) {
         devadmin::purge_factory(Instant::now());
         drop_expired(&app);
         app.signins.forget_old(Instant::now());
+        app.external.tidy(Instant::now());
         app.exports.tidy(chrono::Utc::now()).await;
         support::tidy(&app);
         // Once an hour: a self-signed certificate that ends within a month is made anew, without a restart.
@@ -1570,17 +1578,25 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool, set: &
     // The password was right: whatever comes now, this was no wrong attempt.
     drop(tried);
     client.signed_in_as(&name);
+    let server = settings.server_url.clone();
+    zeroize::Zeroize::zeroize(&mut { settings }.password);
+    begin_session(&app, client, name, sid, &server, req.remember).await
+}
+
+/// What every sign-in ends with, once Milestone said who it is, whichever way: the user may read
+/// the configuration, is a built-in administrator or not, and gets a session. The answer carries
+/// its cookie. `server`: the management server that was asked.
+async fn begin_session(app: &App, client: Milestone, name: String, sid: String, server: &str, remember: bool) -> Result<Response, ApiError> {
     match client.roles().await {
         Ok(_) => {}
         Err(e) if matches!(e.status, Some(401 | 403)) => {
             app.store.audit(&name, "Sign-in refused", "May not read the configuration of Milestone", false);
             return refused_login(StatusCode::FORBIDDEN, NO_CONFIGURATION).await;
         }
-        Err(e) => return Err(no_milestone(&settings.server_url)(e)),
+        Err(e) => return Err(no_milestone(server)(e)),
     }
-    let admin = client.is_administrator(&sid).await.map_err(no_milestone(&settings.server_url))?;
-    let server = settings.server_url.clone();
-    zeroize::Zeroize::zeroize(&mut { settings }.password);
+    let admin = client.is_administrator(&sid).await.map_err(no_milestone(server))?;
+    let external = client.is_external();
 
     let token = format!("{}{}{}", RUN.as_str(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let me = Me::new(name.clone(), sid, admin, Arc::new(client));
@@ -1588,7 +1604,7 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool, set: &
         let mut sessions = app.sessions.lock().unwrap();
         // Another server was set meanwhile (`put_connection`, which ends every session after it):
         // what the server before said about this user counts for nothing there.
-        if !known_server(&app).is_some_and(|k| k.server_url.eq_ignore_ascii_case(&server)) {
+        if !known_server(app).is_some_and(|k| k.server_url.eq_ignore_ascii_case(server)) {
             return Err(conflict("The service was connected to another management server meanwhile. Sign in again."));
         }
         // Remembered sessions live long: one user has only so many, the one used longest ago goes.
@@ -1599,11 +1615,12 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool, set: &
             sessions.remove(t);
             crate::info!("session ended {} reason=\"the user has too many sessions: the one used longest ago went\"", crate::log::kv("user", &name));
         });
-        sessions.insert(token.clone(), Session::new(me.clone(), req.remember));
+        sessions.insert(token.clone(), Session::new(me.clone(), remember));
     }
     let may = me.may().await;
-    app.store.audit(&name, "Signed in", if admin { "" } else { "Not an administrator: Milestone decides what this login may see and change" }, true);
-    Ok(([(header::SET_COOKIE, session_cookie(&app, &token, req.remember))], Json(json!({ "user": name, "admin": admin, "may": may, "reason": reasons::asked(&app, &me), "tour": tour_owed(&app) }))).into_response())
+    let detail = [if external { "Through an external identity provider" } else { "" }, if admin { "" } else { "Not an administrator: Milestone decides what this login may see and change" }];
+    app.store.audit(&name, "Signed in", &detail.into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join(". "), true);
+    Ok(([(header::SET_COOKIE, session_cookie(app, &token, remember))], Json(json!({ "user": name, "admin": admin, "may": may, "reason": reasons::asked(app, &me), "tour": tour_owed(app) }))).into_response())
 }
 
 /// The setting that says the first-start tour was shown: when and to whom.
@@ -1729,6 +1746,7 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     app.conn.connect(cs.clone()).await.map_err(why_not(&cs.server_url))?;
     // The service is at the new server from here on, also when the settings cannot be kept.
     if moved {
+        app.external.forget();
         app.sessions.lock().unwrap().clear();
     }
     app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -3178,8 +3196,16 @@ pub fn routes() -> Router<App> {
         .route("/api/session", get(session))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/signin/providers", get(external::providers))
+        .route("/api/signin/start", post(external::start))
+        .route("/api/signin/finish", post(external::finish))
         .route("/api/setup", post(setup))
         .route("/api/status", get(status))
+        .route("/api/loginproviders", get(loginproviders::list).post(loginproviders::create))
+        .route("/api/loginproviders/address", post(loginproviders::address))
+        .route("/api/loginproviders/{id}", put(loginproviders::change).delete(loginproviders::remove))
+        .route("/api/loginproviders/{id}/claims", post(loginproviders::add_claim))
+        .route("/api/loginproviders/{id}/claims/{claim}", delete(loginproviders::remove_claim))
         .route("/api/settings/connection", get(get_connection).put(put_connection))
         .route("/api/settings/certificate", get(certificate::get).post(certificate::post))
         .route("/api/settings/certificate/self-signed", post(certificate::self_signed))
@@ -3197,6 +3223,8 @@ pub fn routes() -> Router<App> {
         .route("/api/groups/{id}/members/remove", post(remove_group_members))
         .route("/api/roleeditor/lookups", get(roles::lookups))
         .route("/api/roleeditor/roles", post(roles::create_role))
+        .route("/api/roleeditor/roles/{id}/claims", get(loginproviders::role_claims).post(loginproviders::add_role_claim))
+        .route("/api/roleeditor/roles/{id}/claims/remove", post(loginproviders::remove_role_claim))
         .route("/api/roleeditor/roles/{id}", get(roles::get_role).put(roles::update_role).delete(roles::delete_role))
         .route("/api/roleeditor/roles/{id}/overall", put(roles::put_overall))
         .route("/api/roleeditor/roles/{id}/overall/{ns}", get(roles::get_overall))
@@ -3585,6 +3613,7 @@ mod tests {
             sysstatus: crate::sysstatus::SysStatus::default(),
             sessions: Mutex::new(HashMap::new()),
             signins: Default::default(),
+            external: Default::default(),
             secure: false,
             tls: None,
             place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), "127.0.0.1:0"),
@@ -3732,7 +3761,7 @@ mod tests {
         sign_in(&app, "plain", "plain user", false, "http://127.0.0.1:9");
         let routes = every_route();
         assert!(routes.len() > 120 && routes.contains(&("DELETE".into(), "/api/exports/c11c11cc-111c-cccc-1111-11c111111111".into())) && routes.contains(&("PUT".into(), "/api/log/settings".into())), "{} routes read", routes.len());
-        let open = ["/api/session", "/api/login", "/api/logout", "/api/setup", "/api/clientlog"];
+        let open = ["/api/session", "/api/login", "/api/logout", "/api/setup", "/api/clientlog", "/api/signin/providers", "/api/signin/start", "/api/signin/finish"];
         let json = ("Content-Type", "application/json");
         for (method, path) in &routes {
             // From the page of another site, with the session of an administrator: never.
@@ -3744,7 +3773,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/viewing/viewgroups"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/viewing/viewgroups", "/api/loginproviders"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -4227,6 +4256,157 @@ mod tests {
         (status, answer, set.split(';').next().unwrap_or("").to_string(), set)
     }
 
+    /// A stand-in for Milestone with an identity provider: signs "EXT-1" in for the code
+    /// "right-code", once. `state.nonce` is what the ID token carries; `used` what was sent to the
+    /// token endpoint; `refresh`: the refresh tokens that are still good.
+    struct Identity {
+        base: String,
+        nonce: Arc<Mutex<String>>,
+        sent: Arc<Mutex<Vec<String>>>,
+        refresh: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn identity_milestone() -> Identity {
+        let (nonce, sent, refresh) = (Arc::new(Mutex::new(String::new())), Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
+        let (n, s, r) = (nonce.clone(), sent.clone(), refresh.clone());
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            let token = |user: &str, idp: &str| format!("h.{}.Access-Secret-8831-{user}", base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({ "sub": user, "name": if user == "EXT-1" { "CORP\\boss" } else { user }, "idp": idp }).to_string()));
+            let given = |idp: &str| {
+                let next = format!("Refresh-Secret-8832-{}", s.lock().unwrap().len());
+                r.lock().unwrap().push(next.clone());
+                let claims = json!({ "iss": "http://vms/IDP", "aud": "VmsWebClient", "sub": "ext-1", "nonce": *n.lock().unwrap(), "exp": Utc::now().timestamp() + 300 });
+                json!({ "access_token": token("EXT-1", idp), "expires_in": 3600, "refresh_token": next, "id_token": external::tests::signed(json!({ "alg": "RS256", "kid": "one" }), &claims) }).to_string()
+            };
+            let field = |name: &str| body.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).unwrap_or("").to_string();
+            match path.as_str() {
+                "/API/IDP/connect/token" => (200, json!({ "access_token": token("service", "local"), "expires_in": 3600 }).to_string()),
+                "/idp/.well-known/openid-configuration" => (200, json!({ "issuer": "http://vms/IDP" }).to_string()),
+                "/idp/.well-known/openid-configuration/jwks" => (200, json!({ "keys": external::tests::keys() }).to_string()),
+                "/idp/.well-known/openid-configuration/externalproviders" => (200, json!([{ "loginProviderId": "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10", "displayName": "Entra ID" }]).to_string()),
+                p if p.starts_with("/idp/connect/authorize?") => (302, if p.contains("oxc.example") { "/idp/Identity/Account/Login?ReturnUrl=x".into() } else { "/idp/Error?errorId=1".into() }),
+                "/idp/connect/token" => {
+                    s.lock().unwrap().push(body.to_string());
+                    let old = field("refresh_token");
+                    let good = if field("grant_type") == "refresh_token" { let mut all = r.lock().unwrap(); let had = all.len(); all.retain(|t| *t != old); all.len() < had } else { field("code") == "right-code" };
+                    if good { (200, given("0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10")) } else { (400, "{\"error\":\"invalid_grant\"}".into()) }
+                }
+                p if p.starts_with("/api/rest/v1/effectivePermissions") => (200, json!({ "data": { "isAdministrator": !head.contains("8831-EXT"), "objectPermissions": [] } }).to_string()),
+                "/api/rest/v1/sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                // "Sign-in over": the token is no longer taken.
+                "/api/rest/v1/cameraGroups" => (401, String::new()),
+                _ => (200, "{\"array\":[]}".into()),
+            }
+        });
+        Identity { base, nonce, sent, refresh }
+    }
+
+    /// The way through Milestone's pages: starts a sign-in, and gives (the cookie, the state) of it.
+    async fn begin_external(at: std::net::SocketAddr, fake: &Identity) -> (String, String) {
+        let own = [("Host", "oxc.example"), ("Origin", "https://oxc.example"), ("Content-Type", "application/json")];
+        let (_, offered, _) = ask_cookie(at, "GET", "/api/signin/providers", &[], "").await;
+        assert_eq!(offered[0]["name"], "Entra ID");
+        assert!(!offered.to_string().contains("0d7c3a52"), "the id of the provider is not said: {offered}");
+        let (status, answer, set) = ask_cookie(at, "POST", "/api/signin/start", &own, &json!({ "choice": offered[0]["choice"] }).to_string()).await;
+        assert_eq!(status, 200, "{answer}");
+        let set = set.unwrap();
+        assert!(set.contains("HttpOnly; SameSite=Strict; Max-Age=600"), "{set}");
+        let go = reqwest::Url::parse(answer["go"].as_str().unwrap()).unwrap();
+        let of = |name: &str| go.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.to_string()).unwrap_or_default();
+        assert_eq!((go.path(), of("client_id"), of("redirect_uri"), of("response_type"), of("code_challenge_method"), of("prompt"), of("acr_values")), ("/idp/connect/authorize", "VmsWebClient".into(), "https://oxc.example/index.html".into(), "code".into(), "S256".into(), "login".into(), "idp:0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10".into()));
+        *fake.nonce.lock().unwrap() = of("nonce");
+        (set.split(';').next().unwrap().to_string(), of("state"))
+    }
+
+    async fn finish_external(at: std::net::SocketAddr, cookie: &str, body: Value) -> (u16, Value, Vec<String>) {
+        let (head, text) = {
+            let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
+            stream.write_all(wire(at, "POST", "/api/signin/finish", &[("Content-Type", "application/json"), ("Cookie", cookie)], &body.to_string()).as_bytes()).await.unwrap();
+            let mut all = String::new();
+            stream.read_to_string(&mut all).await.unwrap();
+            let (head, text) = all.split_once("\r\n\r\n").unwrap();
+            (head.to_string(), text.to_string())
+        };
+        let set = head.lines().filter(|l| l.to_lowercase().starts_with("set-cookie:")).map(|l| l[11..].trim().to_string()).collect();
+        (head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(&text).unwrap_or(Value::Null), set)
+    }
+
+    #[tokio::test]
+    async fn who_signs_in_through_an_identity_provider_gets_a_session_and_no_token() {
+        let fake = identity_milestone();
+        let (app, at) = served("external", Some(&fake.base), true).await;
+        app.sessions.lock().unwrap().clear();
+        let (cookie, state) = begin_external(at, &fake).await;
+        // Another browser cannot finish it, and does not use it up.
+        let (status, said, _) = finish_external(at, "oxc_signin=other", json!({ "code": "right-code", "state": state })).await;
+        assert_eq!((status, said["error"].as_str().unwrap().starts_with("This sign-in is not known here")), (401, true), "{said}");
+        assert!(fake.sent.lock().unwrap().is_empty(), "the code went nowhere");
+        let (status, answer, set) = finish_external(at, &cookie, json!({ "code": "right-code", "state": state })).await;
+        // What is theirs here goes by the name: one who calls himself like a Windows administrator is another.
+        assert_eq!((status, answer["user"].as_str(), answer["admin"].as_bool()), (200, Some("CORP\\boss (external)"), Some(false)), "{answer}");
+        assert!(set.iter().any(|c| c.starts_with("oxc_session=")) && set.iter().any(|c| c.starts_with("oxc_signin=;") && c.contains("Max-Age=0")), "{set:?}");
+        assert!(!answer.to_string().contains("Secret"));
+        let sent = fake.sent.lock().unwrap()[0].clone();
+        assert!(sent.contains("grant_type=authorization_code") && sent.contains("code_verifier=") && sent.contains("redirect_uri=https%3A%2F%2Foxc.example%2Findex.html") && !sent.contains("password"), "{sent}");
+        assert_eq!(app.store.audit_page("Signed in", 0, 5).0[0].detail, "Through an external identity provider. Not an administrator: Milestone decides what this login may see and change");
+        // The same once more: the state is used up.
+        assert_eq!(finish_external(at, &cookie, json!({ "code": "right-code", "state": state })).await.0, 401);
+        // The token is renewed with the refresh token, each good once; one that is refused ends the session with its own sentence.
+        let session = set.iter().find(|c| c.starts_with("oxc_session=")).unwrap().split(';').next().unwrap().to_string();
+        let client = app.sessions.lock().unwrap().values().find(|s| s.me.user.starts_with("CORP")).unwrap().me.client.clone();
+        assert_eq!((client.milestone_name(), client.login_key().ends_with("|corp\\boss (external)")), ("CORP\\boss", true));
+        client.token(true).await.unwrap();
+        client.token(true).await.unwrap();
+        assert_eq!(fake.sent.lock().unwrap().iter().filter(|s| s.contains("grant_type=refresh_token")).count(), 2);
+        assert_eq!(fake.refresh.lock().unwrap().len(), 1, "each one was used up");
+        assert!(client.secrets().iter().any(|s| s.starts_with("Refresh-Secret")), "the server report looks for it");
+        fake.refresh.lock().unwrap().clear();
+        assert_eq!(client.token(true).await.unwrap_err().message, crate::milestone::EXTERNAL_LOGIN_OVER);
+        let (status, said) = ask(at, "GET", "/api/data", &[("Cookie", &session)], "").await;
+        assert_eq!(status, 401, "{said}");
+        let asked = fake.sent.lock().unwrap().len();
+        assert!(client.token(true).await.is_err() && fake.sent.lock().unwrap().len() == asked, "it is not asked again");
+        let log = crate::log::seen().join("");
+        let activity = format!("{:?}", app.store.audit_page("", 0, 100).0.iter().map(|a| format!("{} {}", a.action, a.detail)).collect::<Vec<_>>());
+        for secret in ["Access-Secret-8831", "Refresh-Secret-8832", "right-code", state.as_str(), cookie.split_once('=').unwrap().1] {
+            assert!(!log.contains(secret) && !activity.contains(secret), "{secret} was written down");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_external_sign_in_that_does_not_hold_signs_nobody_in() {
+        let fake = identity_milestone();
+        let (app, at) = served("external-no", Some(&fake.base), true).await;
+        app.sessions.lock().unwrap().clear();
+        let json = ("Content-Type", "application/json");
+        // A page Milestone sends nobody back to: the sentence names the address, nothing is begun.
+        let choice = ask_cookie(at, "GET", "/api/signin/providers", &[], "").await.1[0]["choice"].as_str().unwrap().to_string();
+        let (status, said) = ask(at, "POST", "/api/signin/start", &[("Host", "other.example"), ("Origin", "https://other.example"), json], &json!({ "choice": choice }).to_string()).await;
+        assert!(status == 409 && said.contains("https://other.example/index.html"), "{status} {said}");
+        assert_eq!(ask(at, "POST", "/api/signin/start", &[("Host", "oxc.example"), ("Origin", "http://oxc.example"), json], &json!({ "choice": choice }).to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", "/api/signin/start", &[("Host", "oxc.example"), ("Origin", "https://oxc.example"), json], "{\"choice\":\"0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10\"}").await.0, 404);
+        // The nonce of another sign-in in the ID token.
+        let (cookie, state) = begin_external(at, &fake).await;
+        *fake.nonce.lock().unwrap() = "another".into();
+        let (status, said, _) = finish_external(at, &cookie, json!({ "code": "right-code", "state": state })).await;
+        assert!(status == 502 && said["error"].as_str().unwrap().contains("could not be checked"), "{said}");
+        // Cancelled there, and with words of somebody in the address.
+        let (cookie, state) = begin_external(at, &fake).await;
+        assert_eq!(finish_external(at, &cookie, json!({ "error": "access_denied", "state": state })).await.1["error"], "The sign-in through Entra ID was cancelled.");
+        let (cookie, state) = begin_external(at, &fake).await;
+        let (_, said, _) = finish_external(at, &cookie, json!({ "error": "<b>Call 555-0100</b>", "state": state })).await;
+        assert!(!said.to_string().contains("555"), "{said}");
+        // A wrong code is a wrong attempt: after five the address waits, right code or not.
+        for _ in 0..5 {
+            let (cookie, state) = begin_external(at, &fake).await;
+            assert_eq!(finish_external(at, &cookie, json!({ "code": "wrong", "state": state })).await.0, 401);
+        }
+        let (cookie, state) = begin_external(at, &fake).await;
+        assert_eq!(finish_external(at, &cookie, json!({ "code": "right-code", "state": state })).await.0, 429);
+        assert!(app.sessions.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn the_first_setup_stores_the_service_account_and_signs_nobody_in() {
         let fake = fake_milestone();
@@ -4650,7 +4830,7 @@ mod tests {
         assert_eq!(ask(at, "GET", &role, &[("Cookie", &sub)], "").await.0, 200);
         // The password is changed in Milestone: the token is refused, and a new one is asked for once.
         fake.changed.lock().unwrap().push("sub".into());
-        assert_eq!(ask(at, "GET", &role, &[("Cookie", &sub)], "").await, (401, LOGIN_OVER.into()));
+        assert_eq!(ask(at, "GET", &role, &[("Cookie", &sub)], "").await, (401, crate::milestone::LOGIN_OVER.into()));
         assert_eq!(fake.tokens.lock().unwrap().get("sub").copied(), Some(2));
         // The session is over, remembered or not, and the login is never tried again: nothing that could lock the account.
         assert!(!app.sessions.lock().unwrap().values().any(|s| s.me.user == "sub"));
@@ -4665,7 +4845,7 @@ mod tests {
         let client = Milestone::for_user(&ConnectionSettings { server_url: fake.base.clone(), username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap();
         assert!(client.site().await.unwrap_err().bad_login && client.gave_up());
         let again = client.site().await.unwrap_err();
-        assert_eq!((again.message.as_str(), fake.tokens.lock().unwrap().get("sub").copied()), (LOGIN_OVER, Some(3)));
+        assert_eq!((again.message.as_str(), fake.tokens.lock().unwrap().get("sub").copied()), (crate::milestone::LOGIN_OVER, Some(3)));
         // The login of the service is another client with a token of its own, and goes on.
         assert!(app.conn.need().ok().unwrap().site().await.is_ok() && fake.tokens.lock().unwrap().get("service") == Some(&1));
     }
@@ -5282,6 +5462,7 @@ mod tests {
                 p if p.starts_with("licenseInformations") => (200, json!({ "array": [{ "slc": "M01-C01-262-01-AB12CD", "displayName": "XProtect", "relations": { "self": { "type": "licenseInformations", "id": "11111111-2222-4333-8444-555555555555" } } }] }).to_string()),
                 p if p.starts_with("hardware/") => (200, "{\"data\":{\"name\":\"Gate hardware\",\"password\":\"Kept-Secret-8801\"}}".into()),
                 // A notification profile with a value named like a secret (none has one on 2026 R2; a later version may).
+                "loginProviders?disabled" => (200, json!({ "array": [{ "id": UNREADABLE_RULE, "name": "Entra ID", "clientId": "oxc", "clientSecret": "Provider-Kept-8821", "clientSecretHasValue": true }] }).to_string()),
                 "mailNotificationProfiles" => (200, json!({ "array": [{ "id": NOTIFY, "name": "Night mail", "smtpPassword": "Notify-Kept-8816", "accessKey": "Notify-Kept-8816" }] }).to_string()),
                 p if p.starts_with("mailNotificationProfiles/") => (200, json!({ "data": { "id": NOTIFY, "name": "Night mail", "subject": "Alarm", "smtpPassword": "Notify-Kept-8816", "accessKey": "Notify-Kept-8816" }, "definitions": { "name": { "canSet": true, "valueType": "string" }, "subject": { "canSet": true, "valueType": "string" }, "smtpPassword": { "canSet": true, "valueType": "string" }, "accessKey": { "canSet": true, "valueType": "string" } } }).to_string()),
                 p if p == format!("mipKinds/{MOBILE_KIND}/mipItems") => (200, json!({ "array": [{ "Id": "7a7c3a52-4b1e-4c57-9a35-2f6f3c1f7a12", "Name": "Mobile", "WebClient": "True", "SystemInfoPassword": "Mobile-Secret-8813", "TwoStepsVerificationEMailProviderPassword": "Mobile-Secret-8813" }] }).to_string()),
@@ -5299,7 +5480,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819"];
+        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821"];
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -5341,6 +5522,9 @@ mod tests {
             ("PUT", format!("/api/events/notificationprofiles/{NOTIFY}"), json!({ "changes": { "subject": "Gate", "smtpPassword": "Notify-Secret-8817", "accessKey": "Notify-Secret-8818" } }).to_string()),
             ("POST", "/api/events/notificationprofiles".into(), json!({ "values": { "name": "Day mail", "smtpPassword": "Notify-Secret-8817", "accessKey": "Notify-Secret-8818" } }).to_string()),
             ("POST", format!("/api/rules/{UNREADABLE_RULE}/remove-unreadable"), String::new()),
+            ("GET", "/api/loginproviders".into(), String::new()),
+            ("POST", "/api/loginproviders".into(), json!({ "name": "Entra ID", "authority": "https://login.example/tenant", "clientId": "oxc", "clientSecret": "Provider-Secret-8820" }).to_string()),
+            ("PUT", format!("/api/loginproviders/{UNREADABLE_RULE}"), json!({ "clientSecret": "Provider-Secret-8820", "clientId": "oxc2" }).to_string()),
             ("PUT", "/api/settings/connection".into(), json!({ "serverUrl": milestone, "username": "service", "password": "wrong", "acceptInvalidCertificates": false, "reconcileIntervalSeconds": 60 }).to_string()),
             ("PUT", "/api/settings/connection".into(), json!({ "serverUrl": milestone, "username": "service", "password": "Conn-Secret-8804", "acceptInvalidCertificates": false, "reconcileIntervalSeconds": 60 }).to_string()),
         ];
@@ -5374,7 +5558,7 @@ mod tests {
             assert!(activity.contains(said), "{said} is in Activity: {activity}");
         }
         // A write that was refused says why, with what Milestone repeated of the login taken out.
-        for said in ["Basic user created", "Basic user updated", "Hardware added", "Hardware replaced", "Mobile server changed"] {
+        for said in ["Basic user created", "Basic user updated", "Hardware added", "Hardware replaced", "Mobile server changed", "Identity provider created", "Identity provider changed"] {
             let refused: Vec<String> = app.store.audit_page(said, 0, 50).0.into_iter().filter(|a| !a.success).map(|a| a.detail).collect();
             assert!(!refused.is_empty() && refused.iter().all(|d| d.ends_with(')') && (d.contains("ould not do ") || d.contains(" failed with ") || d.contains("is too simple")) && (d.contains("***") || said == "Mobile server changed")), "{said}: {refused:?}");
         }
@@ -5391,6 +5575,57 @@ mod tests {
                 assert!(!text.contains(secret), "{secret} is in {name}: {}", text.lines().find(|l| l.contains(secret)).unwrap_or(""));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_provider_is_written_as_far_as_it_differs_and_a_role_by_its_claims() {
+        const IDP: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
+        let written: Calls = Arc::new(Mutex::new(vec![]));
+        let w = written.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if line.contains("/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            if !line.starts_with("GET ") {
+                w.lock().unwrap().push((line.trim_end_matches(" HTTP/1.1").replace("/api/rest/v1/", ""), body.to_string()));
+                // As 2026 R2 answers, with its line breaks.
+                return if body.contains("nope") { (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "Could not add claim to the role.\r\n\r\nA claim with the name 'nope' does not exist" }] } }).to_string()) } else { (200, "{\"result\":{\"state\":\"Success\"}}".into()) };
+            }
+            match path.as_str() {
+                "loginProviders?disabled" => (200, json!({ "array": [{ "id": IDP, "name": "Entra ID", "authority": "https://login.example/a", "clientId": "oxc", "clientSecretHasValue": true, "callbackPath": "/signin-oidc", "scopes": ["email"], "promptForLogin": true, "enabled": true }] }).to_string()),
+                p if p.ends_with("/registeredClaims") => (200, json!({ "array": [{ "id": 2, "name": "role10" }, { "id": 1, "name": "role9", "displayName": "Role" }] }).to_string()),
+                "roles?includeChildren=claims" => (200, json!({ "array": [{ "id": GUARDS, "name": "Guards", "Claim": [{ "claimProvider": IDP.to_uppercase(), "claimName": "role9", "claimValue": "guards" }] }, { "id": "other", "name": "Others" }] }).to_string()),
+                p if p.ends_with("/claims") => (200, json!({ "array": [{ "claimProvider": IDP, "claimName": "role9", "claimValue": "guards" }] }).to_string()),
+                p if p == format!("roles/{GUARDS}") => (200, json!({ "data": { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" } }).to_string()),
+                _ => (200, "{\"array\":[]}".into()),
+            }
+        });
+        let (app, at) = served("loginproviders", Some(&base), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let (_, all, _) = ask_cookie(at, "GET", "/api/loginproviders", &me, "").await;
+        assert_eq!((all["items"][0]["hasSecret"].clone(), all["items"][0]["claims"][0]["name"].clone(), all["items"][0]["claims"][0]["id"].clone()), (json!(true), json!("role9"), json!("1")), "{all}");
+        assert_eq!((&all["items"][0]["claims"][0]["roles"], &all["items"][0]["claims"][1]["roles"]), (&json!([{ "id": GUARDS, "name": "Guards" }]), &json!([])), "which roles go by a claim");
+        let of = format!("/api/loginproviders/{IDP}");
+        // Nothing differs, nothing is sent; a key that is not in the list is refused.
+        assert_eq!(ask(at, "PUT", &of, &me, &json!({ "name": "Entra ID", "scopes": ["email"], "clientSecret": "" }).to_string()).await.0, 200);
+        assert_eq!(ask(at, "PUT", &of, &me, "{\"clientSecretType\":\"X509Thumbprint\"}").await.0, 422);
+        assert_eq!(ask(at, "PUT", &of, &me, "{\"authority\":\"http://login.example\"}").await.0, 400);
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(ask(at, "PUT", &of, &me, &json!({ "name": "Entra ID", "clientId": "new", "clientSecret": "Once-Secret-8822" }).to_string()).await.0, 200);
+        assert_eq!(written.lock().unwrap().pop().map(|(line, body)| (line, serde_json::from_str::<Value>(&body).unwrap())), Some((format!("PATCH loginProviders/{IDP}"), json!({ "clientId": "new", "clientSecret": "Once-Secret-8822" }))));
+        assert_eq!(app.store.audit_page("Identity provider changed", 0, 5).0[0].detail, "Entra ID; clientId: \"oxc\" -> \"new\", clientSecret: (changed)");
+        // Of a role.
+        let claims = format!("/api/roleeditor/roles/{GUARDS}/claims");
+        assert_eq!(ask(at, "POST", &claims, &me, &json!({ "provider": IDP, "name": "role9", "value": "guards" }).to_string()).await, (200, "{\"ok\":true}".into()));
+        assert_eq!(ask(at, "POST", &format!("{claims}/remove"), &me, &json!({ "provider": IDP, "name": "role9", "value": "guards" }).to_string()).await, (200, "{\"ok\":true}".into()));
+        let lines: Vec<String> = written.lock().unwrap().iter().map(|(line, body)| format!("{line} {body}")).collect();
+        assert!(lines[0].starts_with(&format!("POST roles/{GUARDS}/claims?task=AddRoleClaim {{")) && lines[0].contains("\"claimValue\":\"guards\"") && lines[1].contains("?task=RemoveRoleClaim"), "{lines:?}");
+        let (status, said) = ask(at, "POST", &claims, &me, &json!({ "provider": IDP, "name": "nope", "value": "x" }).to_string()).await;
+        assert!(status == 400 && said.ends_with("does not exist"), "{said}");
+        let said: Vec<String> = app.store.audit_page("role", 0, 10).0.iter().map(|a| format!("{} {}", a.action, a.detail)).collect();
+        assert!(said.contains(&"Claim added to role role9 = guards → 'Guards'".to_string()) && said.contains(&"Claim removed from role role9 = guards ← 'Guards'".to_string()), "{said:?}");
     }
 
     /// Every write Milestone refuses is in Activity with Milestone's reason, whatever it was about.

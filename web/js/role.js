@@ -2,7 +2,7 @@
 import { h, fill, matches, plural, pool, byName, toast, findToggle } from './util.js';
 import { get, post, put } from './api.js';
 import { S, role as roleOf, reloadAll, sameId, onReset } from './state.js';
-import { chip, loading, about, formDialog, confirmDialog, working, progressDialog, field } from './ui.js';
+import { chip, loading, about, formDialog, confirmDialog, working, progressDialog, field, menuAt, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import * as dialogs from './dialogs.js';
 
@@ -26,7 +26,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   if (readOnly) tab = 'general';
   let runs = 0; // grows whenever a tab is built: what an earlier build still waits for (readings of Milestone) changes nothing any more
   const body = h('div', { class: 'tabbody' });
-  const tabs = h('ak-seg', { value: tab, label: 'Role', hidden: readOnly }, [['general', 'General'], ['overall', 'Overall security'], ['devices', 'Devices']].map(([v, t]) => h('option', { value: v }, t)));
+  const tabs = h('ak-seg', { value: tab, label: 'Role', hidden: readOnly }, [['general', 'General'], ['overall', 'Overall security'], ['devices', 'Devices'], ['claims', 'Claims']].map(([v, t]) => h('option', { value: v }, t)));
 
   const paintChrome = () => {
     if (readOnly) return chrome({ title: listed.name, icon: 'shield' });
@@ -64,10 +64,49 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     runs++;
     changed(null);
     fill(body, );
-    if (details.isAdministrators && which !== 'general') return fill(body, h('ak-empty', { heading: 'Full access' }));
-    ({ general, overall, devices })[which]();
+    if (details.isAdministrators && which !== 'general' && which !== 'claims') return fill(body, h('ak-empty', { heading: 'Full access' }));
+    ({ general, overall, devices, claims })[which]();
   }
   tabs.addEventListener('change', (e) => { if (e.target === tabs) show(e.detail); });
+
+  // ----- claims: who comes in through an external identity provider with one of these gets the role at the sign-in
+  async function claims() {
+    const run = runs;
+    const base = `roleeditor/roles/${listed.id}/claims`;
+    fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+    let all;
+    const read = async () => { all = await get(base); if (run === runs && main.isConnected) paint(); };
+    const nameOf = (c) => `${c.name} = ${c.value}`;
+    const providerOf = (c) => all.providers.find((p) => sameId(p.id, c.provider))?.name || 'Unknown provider';
+    const list = h('div', { class: 'group' });
+    const add = async () => {
+      const offered = all.providers.flatMap((p) => p.claims.map((c) => ({ id: `${p.id}|${c.name}`, name: c.displayName || c.name })));
+      const which = h('ak-select', { value: offered[0].id, label: 'Claim' }, options(offered));
+      const value = field('Value', { maxlength: 256 });
+      const done = await formDialog({ title: 'Add claim', body: [which, value], primary: { label: 'Add', async run() {
+        if (!value.value.trim()) throw new Error('Type the value of the claim.');
+        const at = which.value.indexOf('|');
+        await post(base, { provider: which.value.slice(0, at), name: which.value.slice(at + 1), value: value.value.trim() });
+        await read();
+      } } });
+      if (done) toast('Added the claim to the role', { kind: 'ok' });
+    };
+    const remove = async (c) => {
+      if (await confirmDialog('Who has the role by it alone loses it at the next sign-in.', { title: `Remove “${nameOf(c)}” from “${listed.name}”?`, ok: 'Remove', danger: true, run: async () => { await post(`${base}/remove`, c); await read(); } })) toast('Removed the claim from the role', { kind: 'ok' });
+    };
+    const menu = (el, x, y) => { const c = all.items[el.dataset.at]; menuAt(x, y, [{ label: 'Remove…', icon: 'trash', danger: true, key: 'Del', run: () => remove(c) }], nameOf(c)); };
+    rowKeys(list, '.row', { menu, del: (el) => remove(all.items[el.dataset.at]) });
+    list.addEventListener('click', (e) => { const b = e.target.closest('[data-more]'); if (b) { const at = b.getBoundingClientRect(); menu(b.closest('.row'), at.left, at.bottom + 4); } });
+    function paint() {
+      const offered = all.providers.some((p) => p.claims.length);
+      fill(list, all.items.map((c, i) => h('div', { class: 'row', tabindex: '0', 'aria-label': nameOf(c), dataset: { at: i } },
+        h('span', { class: 'grow' }, h('span', { class: 'title' }, nameOf(c)), h('span', { class: 'sub' }, providerOf(c))),
+        h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${nameOf(c)}`, dataset: { more: '' } }, '⋯'))));
+      fill(body, h('div', { class: 'bar end' }, offered ? h('button', { class: 'pill tiny', type: 'button', onclick: add }, 'Add claim…') : h('button', { class: 'pill tiny', type: 'button', onclick: () => go('idp') }, 'External identity provider')),
+        all.items.length ? list : h('ak-empty', { heading: offered ? 'No claims' : 'No identity provider has claims yet' }));
+    }
+    try { await read(); } catch (e) { if (run === runs && main.isConnected) fill(body, h('ak-empty', { kind: 'error', heading: 'The claims could not be read', text: e.message })); }
+  }
 
   // ----- general
   function general() {

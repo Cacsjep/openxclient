@@ -25,6 +25,7 @@ import './walls.js'; // hangs XVideo-Wall into rules.js
 import './rulewiz.js'; // hangs its pages into rules.js
 import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys } from './ui.js';
 import { licensePage } from './licenses.js';
+import * as idp from './idp.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 
 const app = document.getElementById('app');
@@ -112,6 +113,21 @@ function brandCard(...rows) {
   return card;
 }
 
+// What the address bar held when the page went to an external identity provider: the link somebody followed is open again afterwards.
+const LINK = 'oxc.link';
+/**
+ * Back from Milestone after a sign-in through an external identity provider: `code` and `state` (or `error`) are in the address.
+ * They leave it at once, before anything else is loaded; the service asks for the tokens, the page never sees one.
+ */
+function cameBack() {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('state') || !(q.get('code') || q.get('error'))) return null;
+  let link = '';
+  try { link = sessionStorage.getItem(LINK) || ''; sessionStorage.removeItem(LINK); } catch { /* not kept */ }
+  history.replaceState(null, '', location.pathname.replace(/index\.html$/i, '') + (link.startsWith('#') ? link : ''));
+  return { code: q.get('code') || '', state: q.get('state'), error: q.get('error') || '' };
+}
+
 /** The sign-in page; before that, once, the first setup of the service account. `said` is why the user is here again. */
 function login(session, said = '') {
   leave();
@@ -167,7 +183,29 @@ function login(session, said = '') {
     }
   };
   button.addEventListener('click', enter);
-  const card = brandCard(session.serverUrl ? h('p', { class: 'sec' }, session.serverUrl) : null, note, name, pass, fresh, again, remember, error, button);
+  // A button per identity provider Milestone has; nothing while it has none or they cannot be read.
+  const others = h('div', { class: 'login-others', hidden: true });
+  get('signin/providers').then((list) => {
+    fill(others, list.map((p) => h('button', { class: 'pill', type: 'button', onclick: (e) => elsewhere(e.currentTarget, p.choice) }, `Sign in with ${p.name}`)));
+    others.hidden = !list.length;
+  }, () => {});
+  const elsewhere = async (pressed, choice) => {
+    if (button.disabled) return;
+    error.hidden = true;
+    button.disabled = pressed.disabled = true;
+    card.mark('busy');
+    try {
+      const { go: to } = await post('signin/start', { choice, remember: !!remember.checked });
+      try { if (location.hash) sessionStorage.setItem(LINK, location.hash); else sessionStorage.removeItem(LINK); } catch { /* the link is not opened afterwards */ }
+      location.assign(to);
+    } catch (e) {
+      card.mark('fail', 1200);
+      error.textContent = e.message;
+      error.hidden = false;
+      button.disabled = pressed.disabled = false;
+    }
+  };
+  const card = brandCard(session.serverUrl ? h('p', { class: 'sec' }, session.serverUrl) : null, note, name, pass, fresh, again, remember, error, button, others);
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest('input')) enter(); });
   fill(app, h('div', { class: 'login-screen' }, card));
   setTimeout(() => (known ? pass : name).querySelector('input')?.focus(), 50);
@@ -340,7 +378,7 @@ function route(key) {
   // What OpenXClient keeps itself (user groups, work schedules, reports, Activity, the log, the connection) is for administrators: the others have no such page.
   if (key.startsWith('work:')) return S.admin ? [workPage, key.slice(5)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
-  return [{ overview, status: overview, roles: rolesPage, licenses: licensePage, ...(S.admin ? { groups: pages.groupsPage, activity: pages.activityPage, reports: pages.reportsPage, works: workList, log: pages.logPage, connection: pages.settingsPage } : {}) }[key] || overview, ''];
+  return [{ overview, status: overview, roles: rolesPage, licenses: licensePage, ...(S.admin ? { groups: pages.groupsPage, activity: pages.activityPage, reports: pages.reportsPage, works: workList, log: pages.logPage, connection: pages.settingsPage, idp: idp.mount } : {}) }[key] || overview, ''];
 }
 
 // The first page: how Milestone is doing (recording servers, cameras, storage) and who is on shift.
@@ -638,10 +676,16 @@ setInterval(() => {
   left.remove();
 }, 500);
 (async () => {
+  const back = cameBack();
+  let refused = '';
+  if (back) {
+    fill(app, h('ak-empty', { kind: 'loading', heading: 'Signing in' }));
+    try { await post('signin/finish', back); } catch (e) { refused = e.message; }
+  }
   let session = {};
   try { session = await get('session'); } catch (e) { if (e.status !== 401) { fill(app, h('ak-empty', { kind: 'error', heading: 'The service does not answer', text: e.message })); return; } session = e.body || {}; }
   S.docs = !!session.docs; // said to everybody, signed in or not: it is no secret that the build carries its documentation
-  if (!session.user) return login(session);
+  if (!session.user) return login(session, refused);
   signedIn(session);
   await shell({ fresh: true });
 })();
