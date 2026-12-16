@@ -2803,11 +2803,8 @@ pub(crate) mod tests {
         }
         assert!(note.contains("Cameras: Front door, front door\r\n") && note.contains("Reason: Incident 42\r\n") && note.contains("Exported by: ann\r\n") && note.contains("Format: MP4, the cameras' own video (H.264), not coded again"), "{note}");
         // Activity names the format and the cameras; the download took everything, so the export is gone.
-        for _ in 0..200 {
-            if exports.list("ann").is_empty() { break; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(exports.list("ann").is_empty() && !folder.join(job.id.to_string()).exists());
+        // It leaves the list first; its files go on a thread after that.
+        until("the export and its files are gone", || exports.list("ann").is_empty() && !folder.join(job.id.to_string()).exists()).await;
         let created = &b.store.audit_page("Export created", 0, 10).0[0];
         // The camera that could not be read is not among the exported ones: it is named with why.
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with("on this port); reason: \"Incident 42\""), "{}", created.detail);

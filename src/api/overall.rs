@@ -569,7 +569,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(client.gave_up());
-        assert!(readings.all.lock().unwrap().values().next().unwrap().known.lock().unwrap().cannot.is_empty());
+        let reading = readings.all.lock().unwrap().values().next().unwrap().clone();
+        let k = reading.known.lock().unwrap();
+        // The refusal of the login is a 400, as that of an area a role does not have is.
+        assert!(k.cannot.is_empty() && k.cells.is_empty(), "neither a role that cannot be read nor an area without security");
     }
 
     #[tokio::test]

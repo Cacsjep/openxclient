@@ -1132,8 +1132,6 @@
     .rx-flows.mini .rx-flow > .rx-step.then { grid-column: 1 / -1; } .rx-flows.mini .rx-flow > .rx-arrow.a2 { display: none; }
     .rx-flows.mini.thin .rx-flow { grid-template-columns: minmax(0, 1fr) 140px; } .rx-flows.mini.thin .rx-flow > .rx-name { grid-column: auto; }
   }
-  /* Chips of the rules and alarm definitions that use a thing, and small tags of what a thing is. */
-
   /* Events: a row each (name, the rules and alarm definitions that use it, Trigger or what it is); the whole row opens it. */
   .ev-rows { container-type: inline-size; display: flex; flex-direction: column; gap: 4px; }
   .ev-rows > .cap { margin: 14px 0 4px; }
