@@ -406,6 +406,23 @@ impl Hand {
     }
 }
 
+/// Moves that follow each other closely: one entry in Activity for the row of them.
+struct Burst {
+    began: std::time::Instant,
+    /// When its last move ended; none while the camera moves.
+    ended: Option<Instant>,
+    moves: u32,
+}
+
+impl Burst {
+    /// One more move, in the row that is open or in a new one.
+    fn count(burst: &mut Option<Burst>, ended: Option<Instant>) {
+        let b = burst.get_or_insert(Burst { began: std::time::Instant::now(), ended: None, moves: 0 });
+        b.ended = ended;
+        b.moves += 1;
+    }
+}
+
 async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, token: UserToken, rights: Rights) {
     let (sink, mut source) = socket.split();
     let pace = ptz.pace.clone();
@@ -422,8 +439,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
     };
     let mut hand = Hand { ptz: ptz.clone(), who: who.clone(), camera: camera.clone(), name: place.name.clone(), recorder: place.recorder.clone(), token, current: None };
     let mut steering = Steering::default();
-    // One entry in Activity per row of moves: when it began, and when its last move ended.
-    let mut burst: Option<(std::time::Instant, Option<Instant>, u32)> = None;
+    let mut burst: Option<Burst> = None;
     let mut open = page.say(json!({ "type": "ready" }).to_string()).await;
     let mut recheck = tokio::time::interval_at(Instant::now() + pace.recheck, pace.recheck);
     let mut check = Recheck::new(rights, pace.recheck * 3);
@@ -434,8 +450,8 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
     // What was asked for and what Milestone refused, and why the socket ended, for the line at its end.
     let (mut asks, mut moves, mut refusals) = (0u32, 0u32, 0u32);
     let mut reason = "";
-    let write_burst = |burst: &mut Option<(std::time::Instant, Option<Instant>, u32)>| {
-        if let Some((began, _, moves)) = burst.take() {
+    let write_burst = |burst: &mut Option<Burst>| {
+        if let Some(Burst { began, moves, .. }) = burst.take() {
             ptz.live.store.audit(&who, "PTZ moved", &format!("{}: {} move{} within {} s", place.name, moves, if moves == 1 { "" } else { "s" }, began.elapsed().as_secs().max(1)), true);
         }
     };
@@ -448,7 +464,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
         match steering.next(now, pace.deadman) {
             Some(Next::Stop) => {
                 if let Some(b) = burst.as_mut() {
-                    b.1 = Some(now);
+                    b.ended = Some(now);
                 }
                 let first = steering.stops_failed == 0;
                 match hand.halt(&mut steering).await {
@@ -465,8 +481,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                     match hand.start(m).await {
                         Ok(()) => {
                             steering.settled(Some(m));
-                            let b = burst.get_or_insert((std::time::Instant::now(), None, 0));
-                            (b.1, b.2) = (None, b.2 + 1);
+                            Burst::count(&mut burst, None);
                             moves += 1;
                             open = page.say(json!({ "type": "moving" }).to_string()).await;
                         }
@@ -489,7 +504,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
             },
             None => {}
         }
-        let burst_over = burst.and_then(|(_, ended, _)| ended).map(|at| at + pace.burst);
+        let burst_over = burst.as_ref().and_then(|b| b.ended).map(|at| at + pace.burst);
         let wake = [steering.deadline(pace.deadman), wait_for_rate, burst_over].into_iter().flatten().min();
         tokio::select! {
             _ = async { match wake { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {
@@ -510,7 +525,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                             if steering.moving.is_some() {
                                 steering.stop();
                                 if let Some(b) = burst.as_mut() {
-                                    b.1 = Some(heard);
+                                    b.ended = Some(heard);
                                 }
                                 // A stop that fails here stays owed: the loop tries it again.
                                 let _ = hand.halt(&mut steering).await;
@@ -524,8 +539,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                                 Ask::Center { width, height, x, y } => match hand.call(|live, r, token, camera| async move { live.recorders.ptz_center(&r, &token, &camera, width, height, x, y).await }).await {
                                     Ok(()) => {
                                         steering.ordered(Instant::now());
-                                        let b = burst.get_or_insert((std::time::Instant::now(), None, 0));
-                                        (b.1, b.2) = (Some(Instant::now()), b.2 + 1);
+                                        Burst::count(&mut burst, Some(Instant::now()));
                                         json!({ "type": "done", "what": "center" }).to_string()
                                     }
                                     Err(failed) => hand.refusal(&failed),
@@ -602,12 +616,20 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
         }
     }
     write_burst(&mut burst);
-    // However the socket ended: a camera that moves is stopped. Nobody else will do it, so a
-    // stop that fails is tried again a few times before it is given up, loudly.
+    stop_for_good(&mut hand, &mut steering, &pace).await;
+    crate::info!("ptz socket closed camera={camera} {} s={} asks={asks} moves={moves} refused={refusals} stopped={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), steering.moving.is_none(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
+    page.close((reason == STOPPING).then_some(GOING_AWAY)).await;
+    drop(door);
+}
+
+/// However the socket ended: a camera that moves is stopped. Nobody else will do it, so a stop that
+/// fails is tried again a few times before it is given up, loudly.
+async fn stop_for_good(hand: &mut Hand, steering: &mut Steering, pace: &Pace) {
+    let (camera, user) = (hand.camera.clone(), hand.who.clone());
     let mut tries = 0;
     let give_up = Instant::now() + pace.last_within;
     while steering.moving.is_some() {
-        let gave_up = |tries: u32, said: &str| crate::error!("ptz camera could not be stopped when its user left camera={camera} {} tries={tries} {}", crate::log::kv("user", &who), crate::log::kv("said", said));
+        let gave_up = |tries: u32, said: &str| crate::error!("ptz camera could not be stopped when its user left camera={camera} {} tries={tries} {}", crate::log::kv("user", &user), crate::log::kv("said", said));
         if steering.retry.is_some_and(|at| at >= give_up) {
             gave_up(tries, "the time for it is over");
             break;
@@ -616,7 +638,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
             tokio::time::sleep_until(at).await;
         }
         tries += 1;
-        match tokio::time::timeout_at(give_up, hand.halt(&mut steering)).await {
+        match tokio::time::timeout_at(give_up, hand.halt(steering)).await {
             Err(_) => {
                 gave_up(tries, "the time for it is over");
                 break;
@@ -628,9 +650,6 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
             Ok(_) => {}
         }
     }
-    crate::info!("ptz socket closed camera={camera} {} s={} asks={asks} moves={moves} refused={refusals} stopped={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), steering.moving.is_none(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
-    page.close((reason == STOPPING).then_some(GOING_AWAY)).await;
-    drop(door);
 }
 
 #[cfg(test)]

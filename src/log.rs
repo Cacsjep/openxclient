@@ -604,6 +604,19 @@ pub fn trouble(part: &str, key: &str, text: &str) {
     }
 }
 
+/// What a failure says with every number as `#`: "again in 37 s" and "again in 5 s" are one failure.
+pub fn without_numbers(text: &str) -> String {
+    let mut plain = String::new();
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            plain.push(c);
+        } else if !plain.ends_with('#') {
+            plain.push('#');
+        }
+    }
+    plain
+}
+
 pub fn recovered(part: &str, key: &str, what: &str) {
     let was = TROUBLE.lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("{part}/{key}"));
     if let Some((since, times)) = was {

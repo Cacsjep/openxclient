@@ -433,6 +433,8 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Json(a
     }
     body.extend(values);
     let id = make(&app, &me, body, &tpl["params"], "Alarm definition created", &name).await?;
+    // What closing one of its alarms asks for is kept with the alarm book.
+    super::forget_kept(me.client.base());
     Ok(Json(json!({ "ok": true, "id": id, "name": name })))
 }
 
@@ -481,6 +483,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let result = me.client.call(Method::PATCH, &format!("alarmDefinitions/{id}"), Some(Value::Object(body))).await;
     note(&app, &me.user, "Alarm definition changed", &format!("{name}: {}", what.join(", ")), &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This alarm definition") } else { refused(e) })?;
+    super::forget_kept(me.client.base());
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -504,6 +507,7 @@ pub async fn copy(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
     let from = item["name"].as_str().unwrap_or("").to_string();
     let tpl = look_ahead(&app, &me, &me.client, json!({})).await?;
     let new = make(&app, &me, body, &tpl["params"], "Alarm definition copied", &format!("{from} → {name}")).await?;
+    super::forget_kept(me.client.base());
     Ok(Json(json!({ "ok": true, "id": new, "name": name })))
 }
 
@@ -515,6 +519,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let result = me.client.call(Method::DELETE, &format!("alarmDefinitions/{id}"), None).await;
     note(&app, &me.user, "Alarm definition deleted", &name, &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This alarm definition") } else { refused(e) })?;
+    super::forget_kept(me.client.base());
     Ok(Json(json!({ "ok": true, "name": name })))
 }
 

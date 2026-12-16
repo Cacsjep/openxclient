@@ -78,6 +78,7 @@ export function masterList({ label, read, draw, open: openOne, after = () => {} 
   const choose = (row, focus = false) => {
     for (const y of shown) { y.el.classList.toggle('sel', y === row); y.el.setAttribute('aria-selected', String(y === row)); }
     if (focus) row.el.focus();
+    if (chosen !== row.x.id && kept.get(row.x.id)?.error) kept.delete(row.x.id); // a reading that failed is tried again when it is chosen again
     chosen = row.x.id;
     paint(row.x);
     if (!kept.has(chosen) && reading !== chosen) { reading = chosen; ask(row.x); }

@@ -103,23 +103,27 @@ export function workPage(main, { chrome, param }) {
   let chipDrag = null; // a chip being moved from one day to another
 
   // ----- saving: every change is sent a moment later, so dragging feels direct
-  const send = debounce(async () => {
-    const { onDuty, controlled, nextChange, modified, ...body } = ws;
+  // One after the other: each says with `modified` which state it changes, and the service refuses one that somebody else has changed since.
+  let line = Promise.resolve();
+  const send = debounce(() => { line = line.then(save); });
+  async function save() {
+    const { onDuty, controlled, nextChange, ...body } = ws;
     const mine = rev;
     try {
-      await post('workschedules', body);
+      ws.modified = (await post('workschedules', body)).modified;
       if (mine !== rev) return; // edited again meanwhile: the save of that edit follows
       pending = false;
       toast('Saved', { kind: 'ok' });
       await reloadLocal();
     } catch (e) {
       toast(`Not saved: ${e.message}`, { kind: 'bad' });
+      if (e.status === 409 || e.status === 404) await reloadLocal(); // what there is now is shown, not what this page read before
       if (mine !== rev || !main.isConnected) return; // another page shows by now: its title is not ours to write
       pending = false;
       if (read()) ws = structuredClone(read());
       paint();
     }
-  }, 450);
+  }
   const own = S.admin; // work schedules are changed by administrators of Milestone only: the others look
   const changed = () => { if (!own) { ws = structuredClone(read() || ws); return paint(); } rev++; pending = true; paint(); send(); };
 

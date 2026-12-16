@@ -8,7 +8,7 @@ import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog } from './picker.js';
 import { go, view as openViewing } from './nav.js';
-import { liveView, stateWord, figures } from './live.js';
+import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
 import { painter, twoMasks, masksXml, SOLID, regionsParse, regionsText, resample, GRIDS, gridOf, gridName } from './regions.js';
 
@@ -866,24 +866,7 @@ export function hardwarePage(main, { chrome, param }) {
 
   /** The tiles follow the cameras: one that stays keeps its picture and is only told its new state. */
   function showTiles(list) {
-    const ids = new Set(list.map((r) => r.id));
-    for (const [key, v] of tiles) if (!ids.has(key)) { v.destroy(); tiles.delete(key); }
-    const fresh = [];
-    let same = grid.children.length === list.length;
-    list.forEach((r, i) => {
-      let v = tiles.get(r.id);
-      if (v) v.setState(r);
-      else {
-        v = liveView({ cameraId: r.id, name: r.name, size: 'tile', state: r });
-        tiles.set(r.id, v);
-        fresh.push(v);
-      }
-      if (grid.children[i] !== v.el) same = false;
-    });
-    grid.style.setProperty('--n', String(list.length <= 1 ? 1 : list.length <= 4 ? 2 : list.length <= 9 ? 3 : 4));
-    if (!same) grid.replaceChildren(...list.map((r) => tiles.get(r.id).el));
-    if (!grid.isConnected) fill(stage, grid);
-    for (const v of fresh) v.start();
+    liveTiles({ tiles, grid, rows: list, columns: list.length <= 1 ? 1 : list.length <= 4 ? 2 : list.length <= 9 ? 3 : 4, into: stage });
   }
 
   openPage = { main, side, covers: (hid) => sameId(hid, id) };

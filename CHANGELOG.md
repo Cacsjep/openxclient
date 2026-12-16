@@ -70,6 +70,7 @@ that name.
 - Activity log, service log, and the audit log and system log of Milestone, each with a search, columns to choose and widths to drag; the logs with filters added from a "Filter" menu. In a narrow window each entry's message takes a second line across the table.
 - A certificate of your own for the page (PEM or PFX), replaced without a restart.
 - Windows installer (MSI) with the service, the firewall rule and HTTPS with a certificate made at the first start.
+- The installer uses a data folder that is there already only when nobody but the system can have made or changed it; any other is renamed to `OpenXClient.set-aside-<time>`, and a new one is made.
 - An icon of its own: the program, its entry in the list of installed programs and its Start menu entries show the mark of OpenXClient.
 - "OpenXClient" on the desktop (of all users) opens the page. `DESKTOPSHORTCUT=0` on the msiexec command line leaves it out; an update keeps that choice.
 - The documentation as a website (a start page, a Download page for the installer of the latest release, the Changelog with `CHANGELOG.md` to download, the user guide) and as a copy inside the product ("Documentation" in the menu of the top right corner).
@@ -149,6 +150,13 @@ A build under the earlier name was never released; whoever ran one from the sour
 
 ### Fixed since the pre-release builds
 
+- Two administrators who change the same user group, work schedule, XVideo-Wall entry or shared view no longer overwrite each other: the second is told, and sees it as it is now.
+- Users, roles, user groups and work schedules changed by somebody else show by themselves on an open page.
+- A time profile, event or camera made a moment ago can be chosen in the rule wizard and in the role editor without signing in again.
+- A changed storage size or retention shows in the Overview and the list of recording servers at once.
+- A link to the Archive with a time that is no date no longer freezes the page.
+- A password sent in a wrong form, or repeated by a wrong server address, is never shown or logged.
+- Requests that never end are given up, so nobody without a login can fill the memory of the service with them.
 - A link to a camera group or view that is gone, or not yours to see, says so; the Viewing mode no longer stays at "Reading the cameras".
 - The smart bar finds the pages of "Rules and events", and the side follows to the area of a page opened from the Viewing mode.
 - The keyboard focus stays where it was after a save that was refused, in dialogs, wizards and pages.

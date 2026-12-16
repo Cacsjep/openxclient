@@ -574,7 +574,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const data = { grid, cells: fitted(grid.cells.length), ...(onlyLayout ? {} : { name: field.value.trim(), ...(S.admin && !send ? { shared: !!share.checked } : {}) }) };
       if (send) saved = await send(data);
       else {
-        saved = (existing ? await put(`viewing/views/${existing.id}`, data) : await post('viewing/views', data)).view;
+        try { saved = (existing ? await put(`viewing/views/${existing.id}`, { ...data, modified: existing.modified }) : await post('viewing/views', data)).view; }
+        catch (e) {
+          if (existing && e.status === 409) { await loadViews().catch(() => {}); if (shown?.view?.id === existing.id) openKey(`v:${existing.id}`); }
+          throw e;
+        }
         await loadViews();
       }
       if (gone > 0) toast(`${plural(gone, 'camera')} did not fit into the layout and ${gone === 1 ? 'was' : 'were'} taken out of the view.`);
@@ -597,6 +601,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   // A view the user may change keeps what is done to it: saved at once, one change after the other.
   let saving = Promise.resolve();
+  const ours = new Map(); // `modified` of a view before a save of ours: the one after it, so saves in a row are not held for somebody else's
   let hintTimer = null;
   let saveSaid = { key: '', text: '' }; // said on the row of the view (`v:<id>` or `xv:<id>`)
   const hint = (key, text) => {
@@ -611,7 +616,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // A cell that looks empty may hold a camera this user may not see: it stays in the view, unless a camera was put in its place.
     const data = { cells: shown.cells.map((id, i) => id ?? shown.unseen?.[i] ?? null) };
     hint(`v:${v.id}`, 'Saving…');
-    saving = saving.then(() => put(`viewing/views/${v.id}`, data)).then((r) => {
+    let seen = v.modified;
+    saving = saving.then(() => {
+      while (ours.has(seen)) seen = ours.get(seen);
+      return put(`viewing/views/${v.id}`, { ...data, modified: seen });
+    }).then((r) => {
+      ours.set(seen, r.view.modified);
       views = views.map((x) => (x.id === v.id ? r.view : x));
       if (shown?.view?.id === v.id) shown.view = r.view;
       hint(`v:${v.id}`, 'Saved');
@@ -1384,7 +1394,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
     mode = wanted = wants === 'archive' ? 'archive' : 'live';
     if (wanted === 'live') forgetReason();
-    startAt = Number(at) > 0 ? Number(at) : 0;
+    // Only a time recordings can be of (the bounds of the service): the timeline of a time no date can be never comes to its end.
+    startAt = Number(at) >= 946684800000 && Number(at) <= Date.now() + 86400000 ? Number(at) : 0;
     picked = [];
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);

@@ -549,14 +549,21 @@ async function shell({ fresh = false } = {}) {
   if (fresh && !linked) offerTour();
   clearInterval(timer);
   let ticks = 0;
+  let quiet = 0; // rounds since the data was read
+  let seen = S.status.changes; // the count of changes the data that shows was read at
   timer = setInterval(async () => {
     if (!S.user) return;
     if (++ticks % 6 === 0) rights(); // once a minute, in both modes: whether the user is still, or now, an administrator
     if (viewing) return; // the Configuration rests while the Viewing mode is on the screen
-    const before = S.status.changes;
     await refreshStatus();
-    // The service changed something on its own (a shift started or ended): show it.
-    if (before !== undefined && S.status.changes !== undefined && S.status.changes !== before && !document.querySelector('dialog[open]')) reloadAll();
+    // Something was changed (a shift started or ended, somebody else works in OpenXClient, Milestone announced it): show
+    // it, behind an open dialog once that is closed. What nobody announces is read every five minutes.
+    quiet++;
+    const changed = S.status.changes !== undefined && S.status.changes !== seen;
+    if (document.hidden || document.querySelector('dialog[open]') || !(changed || quiet >= 30)) return;
+    quiet = 0;
+    seen = S.status.changes;
+    reloadAll();
   }, 10000);
 }
 

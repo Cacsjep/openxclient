@@ -265,8 +265,8 @@ async function openWizard(was, start) {
   const made = await wizard({ title: was ? `XVideo-Wall entry “${was.name}”` : 'New XVideo-Wall entry', steps, start,
     finish: { label: was ? 'Save' : 'Create', async run() {
       const body = { ...v, when: { ...v.when, event: v.when.event.toLowerCase() } };
-      const r = was ? await put(`walls/${was.id}`, body) : await post('walls', body);
-      await loadKind(KIND);
+      // Also when it was refused: somebody else may have changed it, and opened again it shows that.
+      const r = await (was ? put(`walls/${was.id}`, body) : post('walls', body)).finally(() => loadKind(KIND));
       return r;
     } } });
   if (!made) return;

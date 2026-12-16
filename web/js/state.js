@@ -114,7 +114,7 @@ export const rolesOf = (sid) => S.data.access[String(sid).toUpperCase()]?.roles 
 export const groupName = (id) => group(id)?.name || '(deleted group)';
 
 /** The work schedules that name a group on any day. */
-export const schedulesOf = (g) => S.data.work.schedules.filter((w) => Object.values(w.days || {}).some((d) => d.groupIds.includes(g.id)));
+export const schedulesOf = (g) => S.data.work.schedules.filter((w) => Object.values(w.days || {}).some((d) => d.groupIds.includes(g.id))).sort((a, b) => byName(a.name, b.name));
 /** "On Guards December": those schedules in words. */
 export function groupUseText(g) {
   const on = schedulesOf(g).map((w) => w.name);

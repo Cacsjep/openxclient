@@ -1,7 +1,8 @@
 # Checks the tree against the rules of AGENTS.md a script can check: the guide is current, nothing private or
 # hidden is in the tree, npm and the workflows stay locked down, and a few rules of the code (AGENTS.md 0.11).
 # Reads files only: builds nothing, installs nothing, asks no other computer.
-# Run from anywhere in the repository: powershell -File tools\check-agents.ps1 (CI runs it too, with pwsh).
+# Run from anywhere in the repository: powershell -ExecutionPolicy Bypass -File tools\check-agents.ps1
+# (CI runs it too, on Linux with pwsh: nothing here may need Windows).
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $script:bad = @()
@@ -14,9 +15,12 @@ function Find-In($text, $pattern) {
   }
 }
 
-# What git has, and what is new and not ignored: also before the commit.
-$files = @(git -c core.quotepath=off ls-files --cached --others --exclude-standard | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
-if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'git ls-files named no file' }
+# What git has, and what is new and not ignored: also before the commit. Git puts a name with other than plain letters
+# into quotes; such a file would be passed over unread below, as Windows PowerShell does not read the name right.
+$names = @(git -c core.quotepath=on ls-files --cached --others --exclude-standard)
+if ($LASTEXITCODE -ne 0 -or $names.Count -eq 0) { throw 'git ls-files named no file' }
+foreach ($n in $names) { if ($n.StartsWith('"')) { Add-Finding $n.Trim('"') 1 'has a name with other than plain letters (ASCII)' } }
+$files = @($names | Where-Object { -not $_.StartsWith('"') -and (Test-Path -LiteralPath $_ -PathType Leaf) })
 
 # ---------- the guide
 

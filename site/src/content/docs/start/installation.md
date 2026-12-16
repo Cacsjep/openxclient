@@ -46,7 +46,7 @@ Run the `.msi`. It asks no questions, and refuses a Windows before Windows 10 or
 - lets the service run as its own Windows account, `NT SERVICE\OpenXClient` (a virtual service account that
   Windows makes for this one service; it has no password and nobody can sign in with it),
 - creates the data folder `C:\ProgramData\OpenXClient` and gives it to SYSTEM, the Administrators and the account
-  of the service only,
+  of the service only ([when one is there already](#a-data-folder-that-is-there-already)),
 - opens the Windows firewall for TCP port 5290 in the network profiles **Domain** and **Private** (rule
   **OpenXClient**),
 - adds the Start menu entries **OpenXClient** (the page) and **OpenXClient documentation** (these pages, served
@@ -68,7 +68,7 @@ msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 FIREWALLPUBLIC=1 INSTALLF
 | `PORT=<number>` | The port of the page, a number from 1 to 65535; anything else is refused. Standard 5290. Remembered: an update keeps it, unless you give another one then. |
 | `FIREWALLPUBLIC=1` | The firewall rule also covers the **Public** profile. Needed on a server whose network Windows holds for public. Remembered for updates. |
 | `DESKTOPSHORTCUT=0` | No **OpenXClient** on the desktop. Remembered for updates; `DESKTOPSHORTCUT=1` with an update brings it back. |
-| `INSTALLFOLDER="<folder>"` | Where the program goes. Remembered for updates. Choose a folder that only administrators may write to: whoever can replace the program gets what the service may do. |
+| `INSTALLFOLDER="<folder>"` | Where the program goes. Remembered for updates. Choose a folder that only administrators may write to: the installer runs the program with the rights of the system, and whoever can replace it gets them. |
 
 Add `/qn` to install without windows.
 
@@ -77,6 +77,25 @@ over it. Running the installer that is already installed once more only repairs 
 rule, the folder and the desktop entry stay as they are, whatever the command line says. (An installer of the same version that was built anew replaces the installed one, like a
 newer version.) To change them for an installed version, uninstall it (the data folder stays, with
 everything in it) and install again with the property, or give the property when you install the next version.
+
+### A data folder that is there already
+
+Every user of a Windows computer may make a folder in `C:\ProgramData`. So the installer looks at a
+`C:\ProgramData\OpenXClient` that is there before it uses it, also at an update and a repair:
+
+- **It stays, with everything in it**, when it is a real folder that belongs to SYSTEM, the Administrators or the
+  account of the service, and nobody else may write to it. The folder of an earlier installation is like that.
+- **Anything else is set aside**: renamed to `OpenXClient.set-aside-<date>-<time>` beside it, with nothing in it
+  changed or deleted, and a new, empty folder is made. That goes for a folder of another user, one other accounts
+  may write to, a link to another place, and a file of that name. The service then asks for the
+  [first setup](#first-setup), and writes a warning to its log at every start until the folder is gone.
+
+Look at what was set aside, then delete it. If it was your own data, and you are sure that nobody changed it: stop
+the service **OpenXClient**, **copy** (do not move) the content into the new folder as an administrator, and
+start the service again.
+
+If the folder cannot be renamed, for example because a file in it is open, the installation ends and says so.
+Rename or delete the folder as an administrator and install again.
 
 ## First setup
 
@@ -116,6 +135,12 @@ An account that is not in the Administrators role is refused, and nothing is sto
 `http://` is taken, with a warning: passwords then go to the management server unencrypted.
 
 To change the service account or the server later: **System > OpenXClient > Connection** (administrators only).
+
+:::caution
+Before you change to **another** management server: users who are off shift on a [work schedule](../../guide/work-schedules/)
+at that moment stay deactivated on the old one, as OpenXClient no longer reaches it. Switch the schedules off first and
+wait a minute, or activate the users in Management Client.
+:::
 
 ## Certificate and HTTPS
 
@@ -235,7 +260,12 @@ Everything OpenXClient keeps is in `C:\ProgramData\OpenXClient`:
 | `exports\` | [Exports](../../viewing/export/) of recordings, each until it is downloaded, 24 hours at most |
 | `support\` | A [server report](../../guide/activity-log/#server-report) that waits for its download, for ten minutes at most |
 
-For a backup stop the service and copy the folder.
+For a backup stop the service and copy the folder. To bring it back, or to move to another computer, install
+OpenXClient first, stop the service, copy the content into the data folder the installer made, and start the
+service. A folder you copy there before the installation is
+[set aside](#a-data-folder-that-is-there-already).
+
+Give no other account the right to write to the data folder: the next update would set it aside.
 
 :::note
 The password of the service account is stored sealed for the Windows account the service runs as, on this

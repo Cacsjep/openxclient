@@ -442,9 +442,10 @@ impl Cell {
                 Ended::Problem(state, text, wait) => {
                     self.report(Report { out: true, ..Report::default() });
                     // Looked at again every few seconds: written down when it changes, or after it had worked.
-                    if said != text || matches!(self.state.as_str(), "ok" | "blank") {
+                    let plain = crate::log::without_numbers(&text);
+                    if said != plain || matches!(self.state.as_str(), "ok" | "blank") {
                         crate::warn!("archive camera not shown camera={} state={state} again_in_s={} {}", self.camera, wait.as_secs(), crate::log::kv("said", &text));
-                        said = text.clone();
+                        said = plain;
                     }
                     if !self.say(state, &text).await {
                         return;
@@ -480,7 +481,7 @@ impl Cell {
             Err(e) => return Ended::Problem("error", e.message, recheck),
         };
         news.borrow_and_update();
-        let (addresses, _) = match live.addresses(r).await {
+        let (addresses, _) = match live.recorders.addresses(r).await {
             Ok(found) => found,
             Err(text) => {
                 live.forget(&self.camera);
@@ -1323,6 +1324,21 @@ mod tests {
         let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] != "connecting").await;
         assert_eq!(seen.last().unwrap()["state"], "masked");
         assert!(pictures(&seen).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_not_shown_while_milestone_does_not_answer_is_written_down_once_not_at_every_second_less() {
+        let b = bench(crate::live::Limits::default()).await;
+        let archive = Archive::with(b.live.clone(), Limits::default(), Pace::default());
+        let at = served(archive.clone(), true).await;
+        (0..5).for_each(|_| crate::milestone::breaker(&b.fake.base).enter().unwrap().leave(Some("no answer")));
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        // The sentence counts down: the second one says another number of seconds.
+        let first = until(&mut ws, |v| v["type"] == "cell" && v["state"] == "error").await.last().unwrap()["text"].clone();
+        assert!(first.as_str().unwrap().starts_with(crate::milestone::NOT_ANSWERING), "{first}");
+        until(&mut ws, |v| v["type"] == "cell" && v["state"] == "error" && v["text"] != first).await;
+        let lines = crate::log::seen().iter().filter(|l| l.contains("archive camera not shown") && l.contains(crate::milestone::NOT_ANSWERING)).count();
+        assert_eq!(lines, 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

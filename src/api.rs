@@ -17,7 +17,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
-use chrono::Local;
+use chrono::{DateTime, Local, Utc};
 use futures::future::join_all;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -719,11 +719,19 @@ pub(crate) fn same_origin(headers: &HeaderMap, authority: Option<&str>, secure: 
     from == to && usual(from_port, &scheme) == usual(to_port, if secure { "https" } else { &scheme })
 }
 
+/// What serde says of a value that does not fit, without the value: "password: invalid type:
+/// integer `123`, expected a string" would put a password into the answer and the log.
+fn without_sent(said: &str) -> String {
+    let Some((at, word)) = ["invalid type: ", "invalid value: "].iter().filter_map(|w| said.find(w).map(|at| (at, w))).min() else { return said.to_string() };
+    let expected = said.rfind(", expected ").filter(|e| *e > at).map_or("", |e| &said[e..]);
+    format!("{}{}{expected}", &said[..at], word.trim_end_matches(": "))
+}
+
 /// The answers axum gives by itself (a body that is no JSON or lacks a field, an address that
 /// does not fit, a body that is too large) as a sentence, like every other failure here.
 fn rejection(status: StatusCode, method: &Method, said: &str) -> String {
     // "Failed to deserialize the JSON body into the target type: missing field `address` at line 1 column 2"
-    let detail = said.split_once(": ").map(|(_, d)| d.split(" at line ").next().unwrap_or(d).trim()).filter(|d| !d.is_empty() && d.len() <= 200);
+    let detail = said.split_once(": ").map(|(_, d)| without_sent(d.split(" at line ").next().unwrap_or(d).trim())).filter(|d| !d.is_empty() && d.len() <= 200);
     match status {
         StatusCode::UNSUPPORTED_MEDIA_TYPE => "The request must be JSON, with Content-Type: application/json.".into(),
         StatusCode::PAYLOAD_TOO_LARGE => "The request is too large.".into(),
@@ -951,6 +959,21 @@ impl Drop for Leaves {
 
 /// The largest body of a request, as axum has it for JSON.
 const BODY_AT_MOST: usize = 2 * 1024 * 1024;
+/// How long a body may take to arrive.
+const BODY_WITHIN: Duration = Duration::from_secs(60);
+/// The same for who is not signed in (the sign-in, the first setup, a report of the page): nobody
+/// without a login fills the memory with bodies that never end.
+const UNKNOWN_BODY_AT_MOST: usize = 64 * 1024;
+const UNKNOWN_BODY_WITHIN: Duration = Duration::from_secs(15);
+
+/// The whole body of a request, or the refusal of one that is too large or too slow.
+async fn whole_body(body: axum::body::Body, at_most: usize, within: Duration) -> Result<axum::body::Bytes, Response> {
+    match tokio::time::timeout(within, axum::body::to_bytes(body, at_most)).await {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(e)) => Err((StatusCode::BAD_REQUEST, format!("Failed to buffer the request body: {e}")).into_response()), // `guard` makes the sentence of it
+        Err(_) => Err(fail(StatusCode::REQUEST_TIMEOUT, "The request did not arrive in time.").into_response()),
+    }
+}
 
 /// Lets every request that changes something run to its end, also when the browser has gone.
 /// A handler is dropped where it waits once its connection closes: half of a change would be made
@@ -966,9 +989,10 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let who = request.extensions().get::<Who>().map(|w| w.0.clone()).unwrap_or_default();
     let line = format!("{} {}{}", request.method(), request.uri().path(), if who.is_empty() { String::new() } else { format!(" by {who}") });
     let (parts, body) = request.into_parts();
-    let body = match axum::body::to_bytes(body, BODY_AT_MOST).await {
+    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
+    let body = match whole_body(body, at_most, within).await {
         Ok(bytes) => bytes,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("Failed to buffer the request body: {e}")).into_response(), // `guard` makes the sentence of it
+        Err(refused) => return refused,
     };
     let request = Request::from_parts(parts, axum::body::Body::from(body));
     let job = Job::new(line.clone());
@@ -1518,7 +1542,8 @@ fn status_of(app: &AppState) -> Value {
         // Milestone does not answer and is left alone for this many seconds (the breaker).
         "milestoneWait": app.conn.client().and_then(|c| c.breaker().wait()),
         "stored": stored(app),
-        "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed),
+        // Another number: a page reads its data again (the shifts, a write through the service, what Milestone announced, our own things).
+        "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed) + app.conn.changes() + app.store.changes(),
         "lastReconcile": app.worker.last_run.read().unwrap().map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
         "nextScheduledChange": app.worker.next_change.read().unwrap().map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
         "now": now().format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -1566,17 +1591,18 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
             return Err(bad(NOT_AN_ADMINISTRATOR));
         }
         Err(e) => {
-            app.store.audit(&who, "Settings", &format!("Connection to {} as {} failed: {}", cs.server_url, cs.username, e.message), false);
+            note_refused(&app, &who, "Settings", &format!("Connection to {} as {} failed", cs.server_url, cs.username), &e.message);
             return Err(why_not(&cs.server_url)(e));
         }
     }
     let moved = known_server(&app).is_some_and(|k| !k.server_url.eq_ignore_ascii_case(&cs.server_url));
     app.conn.connect(cs.clone()).await.map_err(why_not(&cs.server_url))?;
-    app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    app.store.audit(&who, "Settings", &format!("Connection set to {} as {}{}", cs.server_url, cs.username, if moved { ". Another server: everyone has to sign in again" } else { "" }), true);
+    // The service is at the new server from here on, also when the settings cannot be kept.
     if moved {
         app.sessions.lock().unwrap().clear();
     }
+    app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    app.store.audit(&who, "Settings", &format!("Connection set to {} as {}{}", cs.server_url, cs.username, if moved { ". Another server: everyone has to sign in again" } else { "" }), true);
     app.worker.trigger();
     Ok(Json(json!({ "ok": true, "signedOut": moved, "warning": unencrypted(&cs.server_url) })))
 }
@@ -1634,8 +1660,9 @@ async fn data(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Qu
             me.sees(&app, true).await;
         }
     }
-    let mut all = local_data(&app, me.admin);
     let (users, roles, memberships) = (as_far_as_shown(me.admin, me.users(&app).await)?, as_far_as_shown(me.admin, me.roles(&app).await)?, as_far_as_shown(me.admin, me.memberships(&app).await)?);
+    // Read last: Milestone may take its time, and a change of our own things made meanwhile is in.
+    let mut all = local_data(&app, me.admin);
     all["access"] = json!(access(&memberships));
     all["users"] = json!(users);
     all["roles"] = json!(roles);
@@ -2238,6 +2265,7 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         app.conn.invalidate();
         return Err(e);
     }
+    let editing = app.store.editing();
     for mut g in app.store.groups() {
         let before = g.members.len();
         g.members.retain(|m| !m.sid.eq_ignore_ascii_case(&sid));
@@ -2258,6 +2286,7 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
             let _ = app.store.try_save_work_schedule(&mut w); // a write that fails is an ERROR line of the store; the user is gone all the same
         }
     }
+    drop(editing);
     app.store.audit(&who, "Basic user deleted", &name, true);
     app.conn.invalidate();
     app.worker.trigger();
@@ -2330,8 +2359,22 @@ fn no_administrators<'a>(admins: &std::collections::HashSet<String>, added: impl
 #[derive(Deserialize)]
 struct Saved<T> {
     id: Option<Uuid>,
+    /// When what the page changed was last written (its `modified`), so a change of somebody else
+    /// that the page has not seen is not written over.
+    modified: Option<DateTime<Utc>>,
     #[serde(flatten)]
     it: T,
+}
+
+pub(crate) const OPEN_AGAIN: &str = "Open it again to see it as it is now, and make the change there.";
+
+/// Refuses to write over what somebody else wrote since the page read it. A page that does not say
+/// what it saw is taken as it is. `then` says what to do about it.
+pub(crate) fn unchanged_since(seen: Option<DateTime<Utc>>, now: DateTime<Utc>, what: &str, then: &str) -> Result<(), ApiError> {
+    match seen {
+        Some(seen) if seen != now => Err(conflict(format!("{what} was changed by somebody else meanwhile. {then}"))),
+        _ => Ok(()),
+    }
 }
 
 async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Saved<UserGroup>>) -> R {
@@ -2340,9 +2383,9 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if g.members.len() > 5000 {
         return Err(bad("A user group has at most 5000 members"));
     }
-    // Milestone is asked first: from the reading of the groups to the write nothing waits, so no
-    // other change comes in between and is lost.
+    // Milestone is asked first: nothing is awaited from the reading of the groups to the write.
     let admins = administrators(&app).await;
+    let _editing = app.store.editing();
     let all = app.store.groups();
     if all.iter().any(|x| x.id != g.id && x.name.eq_ignore_ascii_case(&g.name)) {
         return Err(conflict(format!("A group named '{}' already exists", g.name)));
@@ -2351,6 +2394,9 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let existed = before.is_some();
     if asked.id.is_some() && !existed {
         return Err(not_found("The group"));
+    }
+    if let Some(b) = before {
+        unchanged_since(asked.modified, b.modified, "This user group", OPEN_AGAIN)?;
     }
     // Who is in already stays; only new members are checked, so an older group can still be edited.
     let is_new = |m: &&UserRef| !before.is_some_and(|b| b.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid)));
@@ -2368,6 +2414,7 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 }
 
 async fn delete_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>) -> R {
+    let _editing = app.store.editing();
     let g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     // The group comes off the days of the work schedules it was on.
     for mut w in app.store.work_schedules() {
@@ -2391,6 +2438,7 @@ async fn delete_group(State(app): State<App>, Extension(Who(who)): Extension<Who
 async fn add_group_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>, Json(req): Json<Members>) -> R {
     short_enough(&req.members, "members")?;
     let admins = administrators(&app).await; // asked before the group is read, see `save_group`
+    let _editing = app.store.editing();
     let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     no_administrators(&admins, req.members.iter().filter(|m| !g.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid))), "in a user group")?;
     let mut added = vec![];
@@ -2410,6 +2458,7 @@ async fn add_group_members(State(app): State<App>, Extension(Who(who)): Extensio
 
 async fn remove_group_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>, Json(req): Json<Sids>) -> R {
     short_enough(&req.sids, "members")?;
+    let _editing = app.store.editing();
     let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     let gone = |m: &UserRef| req.sids.iter().any(|s| s.eq_ignore_ascii_case(&m.sid));
     let removed: Vec<String> = g.members.iter().filter(|m| gone(m)).map(|m| m.display_name.clone()).collect();
@@ -2805,7 +2854,7 @@ async fn milestone_recorders(State(app): State<App>, Extension(Who(who)): Extens
     let list = match app.conn.recorders().await {
         Ok(list) => list,
         Err(e) => {
-            app.store.audit(&who, "Recording servers checked", &e.message, false);
+            note_refused(&app, &who, "Recording servers checked", "The recording servers could not be read", &e.message);
             return Err(e.into());
         }
     };
@@ -2876,6 +2925,7 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
         return Err(bad(e));
     }
     let admins = administrators(&app).await; // asked before the schedules are read, see `save_group`
+    let _editing = app.store.editing();
     let all = app.store.work_schedules();
     if all.iter().any(|x| x.id != w.id && x.name.eq_ignore_ascii_case(&w.name)) {
         return Err(conflict(format!("A work schedule named '{}' already exists", w.name)));
@@ -2884,6 +2934,9 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
     let before = all.iter().find(|x| x.id == w.id);
     if asked.id.is_some() && before.is_none() {
         return Err(not_found("This work schedule"));
+    }
+    if let Some(b) = before {
+        unchanged_since(asked.modified, b.modified, "This work schedule", "It is shown as it is now; make the change again.")?;
     }
     // Only users that were not on this work schedule before are checked, so an older one can still be edited.
     let known: Vec<&UserRef> = before.iter().flat_map(|b| b.days.values()).flat_map(|d| d.users.iter()).collect();
@@ -2902,7 +2955,7 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
         }
     }
     app.worker.trigger();
-    Ok(Json(json!({ "id": w.id })))
+    Ok(Json(json!({ "id": w.id, "modified": w.modified })))
 }
 
 async fn delete_work_schedule(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>) -> R {
@@ -3233,6 +3286,7 @@ mod tests {
     fn what_axum_refuses_by_itself_is_said_as_a_sentence() {
         let post = Method::POST;
         assert_eq!(rejection(StatusCode::UNPROCESSABLE_ENTITY, &post, "Failed to deserialize the JSON body into the target type: missing field `address` at line 1 column 2"), "The request does not fit this address: missing field `address`.");
+        assert_eq!(rejection(StatusCode::UNPROCESSABLE_ENTITY, &post, "Failed to deserialize the JSON body into the target type: grid.cols: invalid type: string \"a, expected b\", expected u32 at line 1 column 2"), "The request does not fit this address: grid.cols: invalid type, expected u32.");
         assert_eq!(rejection(StatusCode::BAD_REQUEST, &post, "Failed to parse the request body as JSON: expected value at line 1 column 1"), "The request is not valid JSON.");
         assert_eq!(rejection(StatusCode::UNSUPPORTED_MEDIA_TYPE, &post, "Expected request with `Content-Type: application/json`"), "The request must be JSON, with Content-Type: application/json.");
         assert_eq!(rejection(StatusCode::PAYLOAD_TOO_LARGE, &post, "Failed to buffer the request body: length limit exceeded"), "The request is too large.");
@@ -3377,6 +3431,34 @@ mod tests {
         let status = all.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
         let text = all.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default();
         (status, serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or(text))
+    }
+
+    #[tokio::test]
+    async fn who_is_not_signed_in_cannot_fill_the_memory_with_bodies() {
+        let (_app, at) = served("bodies", None, true).await;
+        let json = ("Content-Type", "application/json");
+        let large = format!("{{\"username\":\"{}\",\"password\":\"x\"}}", "a".repeat(100_000));
+        assert!(ask(at, "POST", "/api/login", &[json], &large).await.1.contains("The request is too large."));
+        // Who is signed in may send as much: it gets as far as the route.
+        let (status, said) = ask(at, "POST", "/api/groups", &[json, ("Cookie", "oxc_session=tok")], &large).await;
+        assert!(status != 403 && !said.contains("too large"), "{status} {said}");
+        // A body that never ends is given up.
+        let never = axum::body::Body::from_stream(futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>());
+        let refused = tokio::time::timeout(Duration::from_secs(5), whole_body(never, 10, Duration::from_millis(50))).await.expect("it is given up").unwrap_err();
+        assert_eq!(refused.status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_password_sent_as_a_number_is_not_said_back_or_logged() {
+        let (app, at) = served("number-password", None, true).await;
+        let headers = [("Content-Type", "application/json"), ("Cookie", "oxc_session=tok")];
+        for (method, path) in [("POST", "/api/login"), ("POST", "/api/basicusers"), ("PUT", "/api/hardware/0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10/password")] {
+            let (status, said) = ask(at, method, path, &headers, r#"{"name":"x","username":"x","onDevice":false,"password":7731882046}"#).await;
+            assert_eq!(status, 422, "{path}: {said}");
+            assert!(said.contains("expected a string") && !said.contains("7731882046"), "{path}: {said}");
+        }
+        assert!(!crate::log::seen().iter().any(|l| l.contains("7731882046")), "the log has the password");
+        drop(app);
     }
 
     #[tokio::test]
@@ -5078,6 +5160,9 @@ mod tests {
         app.store.audit("anna.keller", "Marker", "Gate North Camera at REC-ALPHA (rec-alpha.corp.example), licence M02-C02-262-02-ZZ99ZZ", true);
         app.store.audit("anna.keller", "Notification profile changed", "Night mail: recipients: [\"night.lead@mail.corp.example\"] -> [\"ward.boss@mail.corp.example\"]", true);
         app.store.audit("anna.keller", "Archive opened", &format!("Gate North Camera{}", reasons::because("Burglary \"case 7\" | told by Peter Pan")), true);
+        // A name that Activity alone does not teach: the detail of an entry with many users is too long for it.
+        app.store.try_save_wall(&mut crate::wall::Entry { name: "Westwing Lobby".into(), ..Default::default() }).unwrap();
+        app.store.audit("anna.keller", "XVideo-Wall entry created", &format!("Westwing Lobby: when Motion from Gate; to {}; shows nothing", "somebody, ".repeat(50)), true);
         let json = ("Content-Type", "application/json");
         let admin = [("Cookie", "oxc_session=tok"), json];
         // Not for who is no administrator, not from another page, and only the days there are.
@@ -5126,7 +5211,7 @@ mod tests {
         // Anonymised: nobody and nothing is named, and everyone has the same stand-in in every file.
         let files = fetch(true).await;
         for (name, text) in &files {
-            for named in ["anna.keller", "Anna Keller", "REC-ALPHA", "rec-alpha", "corp.example", "198.51.100.40", "198.51.100.205", "Gate North Camera", "Yard East Camera", "Axis Gate", "HQ-Site", "Night Guards", "tester", "root-cam", "Service-Pw-9931", "session-token-of-anna-5512", "M02-C02-262-02-ZZ99ZZ", "night.lead@", "ward.boss@", "Burglary", "Peter Pan"] {
+            for named in ["anna.keller", "Anna Keller", "REC-ALPHA", "rec-alpha", "corp.example", "198.51.100.40", "198.51.100.205", "Gate North Camera", "Yard East Camera", "Axis Gate", "HQ-Site", "Night Guards", "tester", "root-cam", "Service-Pw-9931", "session-token-of-anna-5512", "M02-C02-262-02-ZZ99ZZ", "night.lead@", "ward.boss@", "Burglary", "Peter Pan", "Westwing Lobby"] {
                 assert!(!text.to_lowercase().contains(&named.to_lowercase()), "{named} is in {name}: {}", text.lines().find(|l| l.to_lowercase().contains(&named.to_lowercase())).unwrap_or(""));
             }
         }
@@ -6238,8 +6323,11 @@ mod tests {
         let (status, one) = ask(at, "GET", &format!("/api/alarmdefs/{DEF1}"), &me, "").await;
         let one = json_of(&one);
         assert_eq!((status, &one["item"]["sourceList"], &one["names"][EV1], &one["choices"]["sourceTypes"]), (200, &json!([{ "type": "userDefinedEvents", "id": EV1 }]), &json!("Gate open"), &json!(["inputEvents", "userDefinedEvents", "genericEvents"])), "{one}");
-        // A change carries every list in its real kind, else Milestone refuses it.
+        // A change carries every list in its real kind, else Milestone refuses it; what was kept of the configuration is read anew after it.
+        assert_eq!(ask(at, "GET", "/api/alarmdefs", &me, "").await.0, 200);
+        assert!(keeps_anything(&milestone));
         assert_eq!(ask(at, "PUT", &format!("/api/alarmdefs/{DEF1}"), &me, &json!({ "changes": { "priority": LOW } }).to_string()).await.0, 200);
+        assert!(!keeps_anything(&milestone));
         let patch: Value = serde_json::from_str(&writes.lock().unwrap()[0].1).unwrap();
         assert_eq!((&patch["priority"], &patch["sourceList"], &patch["triggerEventlist"]), (&json!(LOW), &json!([{ "type": "userDefinedEvents", "id": EV1 }]), &json!([{ "type": "userDefinedEvents", "id": EV1 }])));
         assert_eq!(entries("Alarm definition changed"), [("Gate alarm: priority: \"High\" -> \"Low\"".to_string(), true)]);
@@ -7056,7 +7144,11 @@ mod tests {
         let (status, listed) = ask(at, "GET", "/api/walls", &[admin], "").await;
         let listed: Value = serde_json::from_str(&listed).unwrap();
         assert_eq!((status, listed["names"][MOTION].as_str(), listed["names"]["S-ANNA"].as_str(), listed["names"][CAM].as_str()), (200, Some("Motion started"), Some("anna"), Some("Door")));
-        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &entry("Front door", MOTION, &["S-ANNA"])).await.0, 200);
+        let seen = |name: &str| { let mut e: Value = serde_json::from_str(&entry(name, MOTION, &["S-ANNA"])).unwrap(); e["modified"] = listed["items"][0]["modified"].clone(); e.to_string() };
+        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &seen("Front door")).await.0, 200);
+        // Somebody else read it before that change: not written over.
+        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &seen("Back door")).await.0, 409);
+        assert_eq!(app.store.walls()[0].name, "Front door");
         // "Show now" tells nobody when nobody follows the wall, and says so.
         let (status, shown) = ask(at, "POST", &format!("/api/walls/{id}/show"), &[admin, json_type], "{}").await;
         assert_eq!((status, serde_json::from_str::<Value>(&shown).unwrap()["pages"].as_u64()), (200, Some(0)));
@@ -7067,6 +7159,60 @@ mod tests {
         assert!(audit.iter().any(|(_, d)| d == "Door: when Motion started; to anna; shows Door into cell 2; for 60 s"), "{audit:?}");
         assert!(audit.iter().any(|(_, d)| d.starts_with("Front door: name: \"Door\" -> \"Front door\"")), "{audit:?}");
         assert!(audit.iter().any(|(_, d)| d == "Front door: shown now on 0 open pages"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn what_somebody_else_changed_since_the_page_read_it_is_not_written_over() {
+        let (app, at) = served("two-administrators", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let changes = || async move { ask_json(at, "GET", "/api/status", &me, "").await.1["changes"].as_u64().unwrap() };
+        // A user group: both read it, the second to save is told.
+        let (_, read) = ask_json(at, "POST", "/api/groups", &me, &json!({ "name": "Night", "members": [] }).to_string()).await;
+        let group = |name: &str, seen: &Value| json!({ "id": read["id"], "modified": seen, "name": name, "members": [] }).to_string();
+        let before = changes().await;
+        let (status, saved) = ask_json(at, "POST", "/api/groups", &me, &group("Night shift", &read["modified"])).await;
+        assert_eq!(status, 200, "{saved}");
+        assert_ne!(changes().await, before, "the pages of others read it again");
+        let (status, said) = ask_json(at, "POST", "/api/groups", &me, &group("Nights", &read["modified"])).await;
+        assert_eq!((status, said["error"].as_str()), (409, Some("This user group was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.")));
+        assert_eq!(app.store.groups()[0].name, "Night shift");
+        // Who read it again saves; a request that does not say what it saw is taken.
+        assert_eq!(ask(at, "POST", "/api/groups", &me, &group("Nights", &saved["modified"])).await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/groups", &me, &json!({ "id": read["id"], "name": "Late", "members": [] }).to_string()).await.0, 200);
+        // A work schedule: each save answers the state the next one of the same page goes by.
+        let (_, made) = ask_json(at, "POST", "/api/workschedules", &me, &json!({ "name": "Guards" }).to_string()).await;
+        let work = |end: &str, seen: &Value| json!({ "id": made["id"], "modified": seen, "name": "Guards", "start": "07:00", "end": end }).to_string();
+        let (status, first) = ask_json(at, "POST", "/api/workschedules", &me, &work("15:00", &made["modified"])).await;
+        assert_eq!(status, 200, "{first}");
+        assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("16:00", &first["modified"])).await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("17:00", &made["modified"])).await, (409, "This work schedule was changed by somebody else meanwhile. It is shown as it is now; make the change again.".into()));
+        assert_eq!(app.store.work_schedules()[0].end, "16:00");
+        // A view shared with everyone; a private one goes by the last save.
+        for (shared, outcome) in [(true, 409), (false, 200)] {
+            let (_, made) = ask_json(at, "POST", "/api/viewing/views", &me, &json!({ "name": format!("Gate {shared}"), "layout": "2x2", "cells": [], "shared": shared }).to_string()).await;
+            let one = format!("/api/viewing/views/{}", made["view"]["id"].as_str().unwrap());
+            let layout = |layout: &str, seen: &Value| json!({ "layout": layout, "modified": seen }).to_string();
+            assert_eq!(ask(at, "PUT", &one, &me, &layout("3x3", &made["view"]["modified"])).await.0, 200);
+            assert_eq!(ask(at, "PUT", &one, &me, &layout("1", &made["view"]["modified"])).await.0, outcome);
+            assert_eq!(ask(at, "PUT", &one, &me, r#"{ "name": "Only a name" }"#).await.0, 200, "a request that does not say what it saw is taken");
+            assert_eq!(ask(at, "DELETE", &one, &me, "").await.0, 200);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn members_put_into_a_user_group_at_the_same_moment_are_all_in_it() {
+        let (app, at) = served("same-moment", None, true).await;
+        let mut group = UserGroup { name: "Night".into(), ..Default::default() };
+        app.store.save_group(&mut group);
+        let path = format!("/api/groups/{}/members", group.id);
+        let adds = (0..40).map(|n| {
+            let path = path.clone();
+            tokio::spawn(async move { ask(at, "POST", &path, &[("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")], &json!({ "members": [{ "sid": format!("S-{n}"), "displayName": format!("user {n}") }] }).to_string()).await.0 })
+        });
+        for status in futures::future::join_all(adds).await {
+            assert_eq!(status.unwrap(), 200);
+        }
+        assert_eq!(app.store.group(group.id).unwrap().members.len(), 40);
     }
 
     #[tokio::test]

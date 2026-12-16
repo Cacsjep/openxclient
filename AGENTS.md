@@ -37,8 +37,8 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
   | You change | Read |
   | --- | --- |
   | anything | 0, 2.1, 3, 4.1, 4.2, 11 |
-  | `src\` | 2.2, 2.5 to 2.7, 4.3, 4.4, 4.6, 5 |
-  | `web\` | 2.3, 4.5 |
+  | `src\` | 2.2, 2.5 to 2.7, 2.9, 4.3, 4.4, 4.6, 5 |
+  | `web\` | 2.3, 2.9, 4.5 |
   | what is sent to Milestone, `tools\` | 6 (the part of that kind of item), 7 |
   | data folder, installer, release | 2.4, 10, `RELEASING.md` |
   | `site\` | 2.1 (its row), 8 |
@@ -165,6 +165,7 @@ Installing or building a package runs its code with your rights.
 | a route | Behind the guard (its test finds it by itself). Own data: in `admin_only` (5.4). Milestone's things: the user's own login, or filtered with `Me::sees` (5.2). Input checked against an allow-list, lists capped (2.5), costly calls under `not_too_often`. No secret in answer, log, Activity; a route that takes one is added to the test of 2.7. |
 | a socket | `same_origin` before the upgrade, the right asked again while it runs (5.1), a limit per user, an end at sign-out and at the stop of the service (2.6), open and close lines (2.7). |
 | a write to Milestone | Section 7 first. Only listed properties; never retried blindly; read back where Milestone is known to say yes and mean no (6); `app.conn.invalidate()`; one Activity entry per outcome, refusals too (4.4). |
+| a write of our own data | Read, changed and written under `store.editing()`; `modified` compared where two people edit the same thing (2.9). |
 | an outbound call | Address from the settings or from Milestone, never from a request; no redirects; certificate checked as the connection says; time limit; a shared client. |
 | a page | `stop()`, `onReset`, rights (4.5), a name with `<b>` and quotes in it shown as text, dark and light, keyboard. |
 | a file name, XML, CSV, SQL from data | The one escape function of 0.6, with a test that tries to break out. |
@@ -208,7 +209,7 @@ Installing or building a package runs its code with your rights.
 ### 0.11 What the machine checks
 
 `tools\check-agents.ps1` (run it before you say done): the rules marked "checked" here, the list of modules
-(section 11), hidden characters (a text that reads differently than it runs), files that never belong in the
+(section 11), hidden characters (a text that reads differently than it runs), file names beyond ASCII, files that never belong in the
 tree, `site\.npmrc`. A finding is fixed, not added to the script's exceptions; an exception needs its reason beside it.
 
 ---
@@ -294,6 +295,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\servers.rs` | Recording server settings and parts, storages, failover servers and groups, mobile server. |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
+| `datafolder.rs` | The data folder as the installer leaves it (`--prepare-data`): `prepare` (trusted, or set aside and made anew), `make`, `set_aside` (section 2.4). |
 | `migrate.rs` | Data of the earlier name: `take_over`, its checks (`Checks`), outcomes (`Taken`), `settled`, `first_setup_is_open` (section 2.4). |
 | `milestone.rs` | The Milestone client: token, Config REST calls, retry, pacing, the breaker, error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
 | `events.rs` | Milestone's events socket (6.18), the one way to it for `wall.rs` and `changes.rs`: `connect` (token, a slot, the breaker, when it is due anew; TLS as the connection says, token in the header only, 10 s, 4 MiB), `BackOff`, `start_session`, `subscribe`, `unsubscribe`, `next` (pings after 30 s of quiet); `events_of`, `address_of`. |
@@ -304,7 +306,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
 | `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
-| `recorders.rs` | Recorder side: SOAP login for the recorder token, recorder address rule, `RecorderStatusService2` calls, back-off. |
+| `recorders.rs` | Recorder side: SOAP login for the recorder token, recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, presets, position; fault numbers to sentences. |
@@ -317,10 +319,11 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `mslog_names.rs` | Translation of localised Milestone log field names back to English. |
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered`, panics, tail for the Log page (section 2.7). |
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |
-| `win.rs` | Windows calls: DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, `service_runs`, drive type. |
+| `win.rs` | Windows calls: DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type. |
 | `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`), the page socket (`upgrade`, `serve`). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
+tokio-tungstenite for the events socket of the management server,
 rustls with ring through axum-server for the listener, rusqlite (bundled), rust-embed,
 windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, flate2, zeroize.
 **No outbound client follows a redirect** (`redirect(Policy::none())` in `milestone.rs`,
@@ -333,7 +336,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
 | `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service. |
 | `state.js` | Shared state `S` (session, `S.admin`, `S.may`, `S.docs`, tree data, caches); `can(what)`; `onReset(fn)` / `resetAll()`: every module that keeps something of a user registers how to forget it (`role.js`, `servers.js`, `status.js`, `devadmin.js`, `smartbar.js`, `reasons.js`, `rules.js`, `rulewiz.js`, `roles.js`; `tree.js` forgets in `mount`; `view.js` keys its browser storage by user: `oxc.view.last.<user>`, `oxc.view.tabs.<user>`). A 429 on a read of `data` means "use what there is" once something is loaded; on the very first read it shows the service's sentence. |
-| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash.** Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
+| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash.** Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
 | `tree.js` | The side of the Configuration: a rail of the areas (`rail`; Overview, Servers, Rules, Devices, Security with Users, Roles and Work schedules, System; a button per area the user has, the chosen one with a quiet grey fill and no bar, a state icon when something inside is down or warns, never a number; Alt+1… by place, 1 is the Overview) and beside it the tree of the chosen area alone under its name (`area`, kept in `sessionStorage` `oxc.area`). `select(key)` switches the rail to the area that holds the key (`areaOf`). The Overview opens its page and leaves the tree of the last area beside the rail, whose button then has a faint tint only. A search looks through every area, hits under the name of their area. A folded row whose branch holds a problem has the state icon at its end (`marker`, `problemsIn`). Node kinds, lazy loading, multi-select (Ctrl, Shift, Esc), context menus, F2 / F5 / Del, drag and drop, `deleteUsers`. `allNodes()`: the rows of all areas as this user has them, unfiltered (used by the smart bar). |
 | `pages.js` | The simpler pages (overview, user groups as cards (`groupsPage`: members as faces, "Asks for a reason", the work schedules that name it as chips), users, audit, logs, reports (`reportsPage`: three control cards, daily report, folder with its `folderError`, camera permissions, then the reports under the day they were written), settings). |
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
@@ -348,7 +351,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `servers.js` | Recording servers (tabs), storages, failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `licenses.js` | Licence pages; `deviceLicences()` for the Overview figure. |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). |
-| `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed). |
+| `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
@@ -400,11 +403,25 @@ anybody else may read the folder (`win::readable_by_others`).
 **Installer** (WiX 5.0.2; built and its tables read, **not installed yet**: the list for that is in
 `RELEASING.md`):
 
-- Rights: the data folder and everything in it is given to the Administrators as owner (`DataOwner`: every user may
-  make a folder under `%ProgramData%`, and an owner can always give themselves rights back), then restricted to SYSTEM, the Administrators and `NT SERVICE\OpenXClient`,
-  recursively, inheritance reset; `tls\key.pem*` gets its own protected list again right after
-  (`DataAclKeys` in `installer\Package.wxs`), as the service sets it itself. The id of the data folder
-  (`DataFolder`) cannot be given on the command line.
+- Data folder: every user may make a folder under `%ProgramData%`, with links in it, or a link in its
+  place, and what runs as SYSTEM would follow it. So the MSI has no `CreateFolder`, no `icacls` and no
+  directory for it: the custom action `PrepareData` (deferred, not impersonated, checked; after
+  `InstallFiles`, before the service is made and started; at installation, upgrade and repair) runs
+  `openxclient.exe --prepare-data` (`datafolder.rs`). **Never add an action that goes through the path of the
+  data folder.** It takes no folder: always the default one, asked of Windows, not of the environment
+  (`win::program_data`).
+  - **Trusted**, all asked of one handle that opens a link itself: no link, a folder, owned by SYSTEM, the
+    Administrators or `NT SERVICE\OpenXClient` (by SID, known while the service is not installed), and nobody
+    else may write to it. Then it stays, with everything in it, and gets the rights of the installer: SYSTEM
+    and the Administrators everything, the service modify, nothing inherited. Windows hands them on to what
+    is in it and inherits, not through links [M, Windows 10 1809]; a key with a list of its own keeps it.
+  - **Anything else** (a link, a file, a folder of somebody else or with the default rights of
+    `%ProgramData%`) is renamed to `OpenXClient.set-aside-<yyyyMMdd-HHmmss>`, the link itself and not its
+    target, nothing in it changed, and a folder is made that has its rights from the first moment. Ten tries
+    (somebody may put one back), then the installation ends with the sentence of `Error` 1722 in
+    `Package.wxs`. While something is set aside every start of the service writes one WARN line.
+  - What lies inside a trusted folder is not judged: an administrator's PFX in `tls\` must not cost the data.
+  - The installed service makes a default data folder that was deleted with the same rights (`datafolder::make`).
 - Firewall rule for the Domain and Private profiles; `FIREWALLPUBLIC=1` adds Public. The firewall
   actions run from the Windows folder, so the rule goes at a removal.
 - `PORT`, `FIREWALLPUBLIC`, `DESKTOPSHORTCUT` and `INSTALLFOLDER` are remembered for upgrades; given on the command line
@@ -511,7 +528,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
                     │             │                               (signed-in user's own login,
                     │             │                                or the service account)
                     │             └ job runs to its end even if the browser goes away;
-                    │               body limit 2 MiB; a panic is audited
+                    │               body limit 2 MiB (64 KiB without a session); a panic is audited
                     └ path check, origin rule, session, administrators-only areas, no-store, nosniff
 ```
 
@@ -527,6 +544,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 2. `to_the_end`: the handler runs as its own task so a write to Milestone is never cut when the tab
    closes. **Spawn with `log::spawn`, never bare `tokio::spawn`, for work that belongs to a request**:
    it carries the request id.
+   A body has 60 s to arrive (15 s without a session), the head of a request 30 s (`given_up_after` in
+   `main.rs`): nobody without a login holds memory or connections with requests that never end.
 3. The handler validates against an allow-list, calls Milestone with the right login (5.2), writes an
    audit entry for every change (with the outcome, also when Milestone refused) and answers JSON. Names
    in an audit entry are looked up by id on the server, never taken from the request.
@@ -550,9 +569,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
    may count on `data?refresh`: every route that changes users, roles, members, permissions (overall,
    of devices, of groups, Clear), device groups and their members, hardware, devices or servers calls
-   `app.conn.invalidate()` itself**, also when only a part was saved. Tied to time only: the storage
-   figures of the system status (30 minutes) and names and recorders of cameras in `live.rs`
-   (`places`, 5 minutes).
+   `app.conn.invalidate()` itself** (but the failover setting of a device, which no shared reading has), also
+   when only a part was saved. Everything kept is listed in 2.9.
 
 ### 2.6 Background work
 
@@ -582,7 +600,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   (`SETTLE`): a write already on its way on a blocking thread can make `<id>.part` anew, so what is
   left then goes into `left`; for ten minutes every tidy deletes such leftovers (`stopped`; not counted
   against `exportsMaxTotalGb` meanwhile).
-- **Stop of the service**: `close_all` of `Ptz`, `Archive` and `Live` ends every socket through its own
+- **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left
   of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service, Windows
@@ -598,16 +616,14 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   and one of the six slots; after a failure 1 s doubling to 60 s, also when Milestone closes it within 10 s; closed
   and opened anew within 15 s when the connection was changed.
 - **Configuration changes** (`changes.rs` `run`, 6.18): one more events socket with the service account, subscribed
-  to "System configuration changed" only, open while the service keeps something of the configuration (2.6 lists
-  below) and ten minutes after; opened through the breaker and one of the six slots, anew before the token's hour,
+  to "System configuration changed" only, open while the service keeps something of the configuration (2.9) and ten minutes after; opened through the breaker and one of the six slots, anew before the token's hour,
   after a failure 1 s doubling to 5 minutes, also when Milestone closes it within 10 s. Every such event, and every opening (a change may have come while no
   socket listened), forgets what is kept of that management server at once: the kept lists of `rules.rs` (event
   types, plug-in items and kinds, event groups and their events of alarm definitions, names of single event types)
   and the alarm book, and calls `invalidate`. A reading that began before is handed to who asked but not kept
   (`rules::reading_begins` / `keep`; the alarm book drops its shelf). Time stays the safety net: all of these still go after five minutes,
   for a change while the socket is down and for a change Milestone does not announce (only made and deleted
-  user-defined events were measured). Not tied to it: `places` of `live.rs`, the device groups of XVideo-Wall,
-  the storage figures of the system status. Lines "configuration changes followed" / "… no longer followed
+  user-defined events were measured). Not tied to it: `places` of `live.rs` and the device groups of XVideo-Wall. Lines "configuration changes followed" / "… no longer followed
   changes=N", failures through `trouble` (part `changes`).
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
   mode is open, 4.5).
@@ -695,8 +711,8 @@ downloaded" with the options and the size.
   `%21`, `+`); **never a user's password**, which is not registered at all; private keys and anything
   shaped like a licence code. CSV cells a spreadsheet would take for a formula (`= + - @`, tab, CR
   first) get a leading apostrophe; the CSV reports of `report.rs` do the same.
-- Anonymised: users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views
-  and work schedules become stable stand-ins (`user-1`, `host-2`, `ip-3`), the same in every file,
+- Anonymised: users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views,
+  work schedules and XVideo-Wall entries become stable stand-ins (`user-1`, `host-2`, `ip-3`), the same in every file,
   replaced as whole words only and never where the name equals a word of the line format (`user`,
   `status`, `admin`); the mapping is never written. Names of things that no longer exist are learned
   from Activity (`named_in`; never from a reason or comment). E-mail addresses become `mail-1`; the
@@ -708,15 +724,64 @@ downloaded" with the options and the size.
 - At most 200 MB; over it the oldest log files are left out or cut at the front, with a note in the
   manifest. Logs are read, cleaned and packed one file at a time.
 
+### 2.9 What is kept, and who forgets it
+
+Everything that holds an older state, in the service and in the page. **Whatever keeps something new gets a row.**
+"changes" is `Conn::changes`: every `invalidate()` counts it up (a write to Milestone through the service, a
+configuration change Milestone announces, a new connection), and a copy read at a lower count is read again.
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
+| Sessions | token | 12 h sliding (5.1), 10 a user | sign-out, login refused, timer, another server |
+| `admin`, `may` | session | 5 min (silence 15 min), 60 s | a refusal as no administrator asks again |
+| Roles, users, members (`Directory`) | login | 5 min | changes |
+| What a user sees (`Me::sees`) | session | 5 min | changes |
+| Recording servers (`Conn::recorders`) | one | 5 min | changes |
+| System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched |
+| Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
+| Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
+| Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
+| Device licence use | server | 60 s | changes |
+| Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
+| Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
+| Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
+| Exports | id | 24 h, 10 a user | download, owner, timer |
+| Counters (sign-in, `not_too_often`, page faults, PTZ) | user or address | 1 min | time |
+| XVideo-Wall: group members; event ids; entry fired | group; id; entry | 5 min; 512; 2 s | time |
+| Breaker, slots, HTTP clients, site id, log field names | server or host | run of the service | (few) |
+
+`forget_kept(base)` is called by `changes.rs` and by every route that writes events, time or notification
+profiles and alarm definitions. The database holds the rest (2.4).
+
+| Page | Kept | Forgotten by |
+| --- | --- | --- |
+| `S.data` (users, roles, groups, schedules) | until read again | own write; every 10 s when `changes` of `/api/status` moved (the shifts + `Conn::changes` + writes of groups and schedules), behind an open dialog once it is closed; every 5 min in any case |
+| Tree: recording servers, cameras; failover and mobile servers | 30 s | own write, F5 |
+| Device groups; lists of "Rules and events" | until read again | own write, F5, opening the page |
+| Lists of the link picker (`thingsOf`) | 60 s | any reading of a list of "Rules and events" |
+| Smart bar lists | 15 s to 2 min | age |
+| Definitions, event lists of a wizard | while it lives | closing it |
+| Stop actions, link names, XProtect view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
+| `localStorage` `oxc.*`: looks, filters (never their values), last view, tabs and recent picks per user | for good | the user |
+
+**Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is
+awaited while it is held). User groups, work schedules, XVideo-Wall entries and shared own views carry `modified`: the page sends
+the one it read, and a save over somebody else's newer state is 409 "… was changed by somebody else meanwhile. …"
+(`unchanged_since`); without `modified` it is taken. The cells saved one after the other by one page follow each other (`ours` in `view.js`). Private views, settings and Milestone's things but views (6.13) and
+calendars (6.17) go by the last save.
+
 ---
 
 ## 3. Build, run, test
 
-Prerequisites: Rust (stable, MSVC toolchain), Node.js (only for syntax checks and the site), Windows.
+Prerequisites: Windows, Rust (stable, MSVC toolchain, with the Windows SDK for `rc.exe`), Node.js 22.23.4 or newer (only
+for syntax checks and the site), the .NET SDK (only for the installer). Where Windows refuses to run a `.ps1`, start it as
+`powershell -ExecutionPolicy Bypass -File <script>`.
 
 ```powershell
 # service
 cargo check --locked --all-targets
+cargo clippy --locked --all-targets         # no warning
 cargo test --locked
 cargo run -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"   # dev instance (recommended form)
 cargo build --release                       # web\ is embedded
@@ -725,7 +790,7 @@ cargo build --release                       # web\ is embedded
 Get-ChildItem web\js\*.js | ForEach-Object { node --check $_.FullName }
 
 # site (documentation); scripts of dependencies never run
-cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline
+cd site; npm ci --ignore-scripts; npm audit --audit-level=high; npm run build; npm run build:offline; cd ..
 
 # installer
 dotnet tool install --global wix --version 5.0.2
@@ -735,7 +800,7 @@ installer\build.ps1 -NoDocs                 # the same without the documentation
 installer\build.ps1 -NoDocs -Version 0.1.1  # the same program as another version, to try an upgrade
 
 # this file against the tree, and the dependencies
-powershell -File tools\check-agents.ps1
+powershell -ExecutionPolicy Bypass -File tools\check-agents.ps1
 cargo install cargo-audit --locked; cargo audit
 ```
 
@@ -1441,6 +1506,8 @@ code is shown in full to administrators and as dots plus the last four character
 - Never in logs, Activity, responses or error texts (`log::scrub`, 2.7; the server report, 2.8).
   Milestone repeats submitted passwords in `errorText`, in the echo of a started task and in the task
   record: bodies of hardware calls are never logged and are redacted before they leave the service.
+  A refused body is told without the value that did not fit (`without_sent`), and what answers a
+  sign-in at a wrong address is told without the password it may repeat.
 - **Task records at Milestone keep device passwords readable until `TaskCleanup`.** Every followed task
   is cleaned up; unfinished ones are remembered in `open_tasks` and cleaned by timer (given up after 7
   days, also those of a management server the connection no longer names: a WARN line says that server
@@ -2625,8 +2692,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   tasks on groups other than camera groups (6.5), rule actions other than a log entry and a bookmark and plug-in
   stop actions (6.17: looked ahead, never written).
 - Installer and Windows service (all as read from the built MSI, none installed): the log and server
-  report under the installed service, `FIREWALLPUBLIC` and the key rights after an upgrade
-  (`DataAclKeys`), command-line values over remembered ones, launch conditions, the same-version upgrade,
+  report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
+  (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
   the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
   the installed service's own account.
 - Exercised in a browser against a real system (2026-12): stream add and remove from the page, drag of
@@ -2667,16 +2734,21 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - The data of the earlier name is not taken from a folder that still has the default rights under
   `%ProgramData%`; when a take-over works only at a later start, the certificate the first start made
   stays (2.4).
+- A data folder in which an administrator gave somebody else the right to write, or that was made a link to another
+  drive, is set aside at the next installation, upgrade or repair; nothing in it is lost, but the service starts
+  without it (2.4).
 - Behind a reverse proxy on the computer of the service that adds no forwarding header, every visitor
   counts as the console for the sign-in limits (5.1).
 - A stored connection cannot be read by another Windows account (a change of the service's account, a
   copied database): the first setup is asked again. An older build cannot read a newer database's
   connection.
 - The installer has not been installed by its authors yet (no elevated session at hand); see
-  `RELEASING.md`, "Install test".
+  `RELEASING.md`, "Install test", and the dry run of `release.yml`.
 - "Edit" on a single device cannot be granted (6.5). Clear tasks were measured on camera groups only.
 - Video Push of the mobile server: the switch and the number of channels only (6.10).
 - Work schedules do not treat daylight-saving changes specially.
+- A connection moved to another management server leaves the users a work schedule has locked at the old one locked
+  there (owner's decision, 2026-12-16): they are enabled in the Management Client.
 - A self-signed certificate made before the rename still names the old product until renewed (5.6).
 - A management server out of breath gives an error page after a minute; sign-in gives up after 20 s
   (6.2, 5.1).
@@ -2705,6 +2777,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 | No `Strict-Transport-Security` header | A browser holds it for the whole host name on every port; the host is usually the management server, whose pages over plain HTTP it would break. |
 | Firewall rule for the Domain and Private profiles only; `FIREWALLPUBLIC=1` adds Public | A laptop on a public network does not offer the page; a stand-alone server whose network Windows holds for public is reached again by a choice. |
 | Installer: a value on the command line wins over the remembered one; the same version built anew upgrades | What is typed is what is meant; two products of one name must not stand side by side. |
+| Installer: a data folder that cannot be trusted is renamed aside and a new one made, without a question; nothing is deleted | Owner's decision (2026-12-16): anybody can make a folder under `%ProgramData%`; the installation goes on, and what was there can be looked at. |
 | Installer is not signed | No certificate for the first release; documented for users. |
 | The service stops within 25 s | Windows Installer gives a service 30 s; an upgrade must not fail because a request was half way. |
 | Nobody holds more than 4 of the 6 request slots; lists are capped; costly reads are limited per user | One busy page must not starve the others. |
@@ -2805,7 +2878,8 @@ signing, review of the "not planned" rows of the feature table.
 - The process is in **`RELEASING.md`**, with the order of a build that carries the documentation, the
   install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.1.0` (`Cargo.toml`, with
   `license = "MIT"` and the repository address).
-- `release.yml`: tests, documentation, installer, release. The MSI is unsigned; say so in release notes.
+- `release.yml`: tests, documentation, installer, release; started by hand it is a dry run that builds, installs
+  and removes the MSI on the runner and publishes nothing. The MSI is unsigned; say so in release notes.
 - `CHANGELOG.md` gets an entry with every user-visible change.
 - `site\` builds the public website (`pages.yml`: on every push to `main` that changes `site/` or
   `CHANGELOG.md`, after every release, and by hand) and the offline copy in `web\docs\` that the product carries (section 3). Help texts live there, not

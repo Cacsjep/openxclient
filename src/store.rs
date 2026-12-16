@@ -16,6 +16,10 @@ use crate::win;
 
 pub struct Store {
     db: Mutex<Connection>,
+    /// Held by `editing`.
+    edit: Mutex<()>,
+    /// Counts the writes of user groups and work schedules, for the pages that show them.
+    changes: std::sync::atomic::AtomicU64,
     /// That the stored service account cannot be read was said: it is asked for again and again.
     unreadable_said: std::sync::atomic::AtomicBool,
 }
@@ -39,6 +43,13 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// Stands before a password sealed for the account the service runs as. One without it was
 /// sealed by an earlier version for the whole computer, and is sealed anew when it is read.
 const FOR_ACCOUNT: &str = "u1:";
+
+/// What an entry of the activity is read from, in this order.
+const AUDIT_COLUMNS: &str = "id, time, action, detail, success, user, rid";
+
+fn audit_entry(r: &rusqlite::Row) -> rusqlite::Result<AuditEntry> {
+    Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? })
+}
 
 /// A write the database did not take: an ERROR line, and a sentence for whoever asked for it.
 fn wrote(what: &str, result: rusqlite::Result<usize>) -> Result<(), String> {
@@ -72,11 +83,29 @@ impl Store {
                 db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []).map_err(|e| format!("Cannot set up the database: {e}"))?;
             }
         }
-        Ok(Store { db: Mutex::new(db), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
+        Ok(Store { db: Mutex::new(db), edit: Mutex::new(()), changes: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Held from the reading of something of our own to the write of what was made of it: requests
+    /// run on several threads, and a write in between would be lost. Nothing is awaited while it is
+    /// held (the compiler refuses that in a route).
+    pub fn editing(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.edit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn count(&self, table: &str) {
+        if matches!(table, "groups" | "work_schedules") {
+            self.changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Goes up with every write of a user group or a work schedule.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn read<T: DeserializeOwned>(&self, table: &str) -> Vec<T> {
@@ -89,12 +118,16 @@ impl Store {
 
     fn upsert<T: Serialize>(&self, table: &str, what: &str, id: Uuid, value: &T) -> Result<(), String> {
         let json = serde_json::to_string(value).map_err(|e| format!("The service could not write down {what}: {e}"))?;
-        wrote(what, self.db().execute(&format!("INSERT INTO {table}(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json"), params![id.to_string(), json]))
+        let done = self.db().execute(&format!("INSERT INTO {table}(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json"), params![id.to_string(), json]);
+        self.count(table);
+        wrote(what, done)
     }
 
     fn delete(&self, table: &str, what: &str, id: Uuid) -> Result<(), String> {
         // Ids written by the C# service may differ in case.
-        wrote(what, self.db().execute(&format!("DELETE FROM {table} WHERE lower(id) = ?1"), params![id.to_string()]))
+        let done = self.db().execute(&format!("DELETE FROM {table} WHERE lower(id) = ?1"), params![id.to_string()]);
+        self.count(table);
+        wrote(what, done)
     }
 
     // ---------- views of the Viewing mode
@@ -184,8 +217,8 @@ impl Store {
     /// The activity since `since` (RFC 3339), oldest first, for the server report.
     pub fn audit_since(&self, since: &str) -> Vec<AuditEntry> {
         let db = self.db();
-        let Ok(mut q) = db.prepare("SELECT id, time, action, detail, success, user, rid FROM audit WHERE time >= ?1 ORDER BY id") else { return vec![] };
-        q.query_map(params![since], |r| Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? })).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit WHERE time >= ?1 ORDER BY id")) else { return vec![] };
+        q.query_map(params![since], audit_entry).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
     /// The database as it is, for the server report: its tables with their columns and how many
@@ -210,9 +243,9 @@ impl Store {
         let filter = if words.is_empty() { String::new() } else { format!("WHERE {}", words.iter().enumerate().map(|(i, _)| format!("(action || ' ' || detail || ' ' || user || ' ' || rid) LIKE ?{} ESCAPE '\\'", i + 1)).collect::<Vec<_>>().join(" AND ")) };
         let db = self.db();
         let total: u64 = db.query_row(&format!("SELECT count(*) FROM audit {filter}"), rusqlite::params_from_iter(words.iter()), |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
-        let Ok(mut q) = db.prepare(&format!("SELECT id, time, action, detail, success, user, rid FROM audit {filter} ORDER BY id DESC LIMIT {take} OFFSET {offset}")) else { return (vec![], total) };
+        let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit {filter} ORDER BY id DESC LIMIT {take} OFFSET {offset}")) else { return (vec![], total) };
         let rows = q
-            .query_map(rusqlite::params_from_iter(words.iter()), |r| Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? }))
+            .query_map(rusqlite::params_from_iter(words.iter()), audit_entry)
             .map(|rows| rows.flatten().collect())
             .unwrap_or_default();
         (rows, total)

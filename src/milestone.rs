@@ -682,13 +682,16 @@ fn cut(text: &str) -> String {
     crate::models::cut(text, 300)
 }
 
+/// The most of Milestone's own sentences about a failure: they go into answers, the log and Activity.
+const SENTENCES_AT_MOST: usize = 1000;
+
 /// What Milestone said about a failure: its own sentences when it gave some. Otherwise the start
 /// of the answer without the values of the request it may repeat (`params`) and without anything
 /// named like a secret; for a request that may carry a login (`quiet`) only how long it was.
 fn error_text(body: &str, quiet: bool) -> String {
     let said = serde_json::from_str::<Value>(body).ok();
     if let Some(details) = said.as_ref().and_then(|v| v["error"]["details"].as_array()) {
-        return details.iter().filter_map(|d| d["errorText"].as_str()).collect::<Vec<_>>().join("; ");
+        return crate::models::cut(&details.iter().filter_map(|d| d["errorText"].as_str()).collect::<Vec<_>>().join("; "), SENTENCES_AT_MOST);
     }
     match said {
         _ if quiet && body.trim().is_empty() => String::new(),
@@ -918,8 +921,15 @@ impl Milestone {
                 *kept = None;
                 self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            // The answer of the identity server names no password; an error page is told by its title.
-            let message = if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, false))) };
+            // The identity server names no password, but whatever else answers at an address typed wrong may repeat the form.
+            let mut message = if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, false))) };
+            if !bad_login && !self.password.is_empty() {
+                // As it is, and as the form carried it ("%21" for "!").
+                let in_form = reqwest::Url::parse_with_params("http://localhost/", [("", self.password.as_str())]).ok().and_then(|u| u.query().map(|q| q.trim_start_matches('=').to_string()));
+                for form in [Some(self.password.to_string()), in_form].into_iter().flatten().filter(|f| !f.is_empty()) {
+                    message = message.replace(&form, "***");
+                }
+            }
             crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
             return Err(MsError { message, status: Some(status), bad_login });
         }
@@ -2006,6 +2016,16 @@ mod pace_tests {
         assert!(names_a_secret(&json!({ "hardwareDriverSettings": { "tlsCertificatePassword": "new" } })));
         assert!(names_a_secret(&json!({ "a": [{}, { "Password": "" }] })));
         assert!(!names_a_secret(&json!({ "hardwareDriverSettings": { "serverPort": 1 }, "list": [{}, { "ptzEnabled": true }] })));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_repeats_the_sign_in_gives_the_password_to_nobody() {
+        let base = crate::recorders::tests::stand_in(|_, body| (500, json!({ "error": { "details": [{ "errorText": format!("got {body} {}", "x".repeat(5000)) }] } }).to_string()));
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "anna".into(), password: Some("Echoed7714 Pw!".into()), ..Default::default() }).unwrap();
+        let said = client.who_am_i().await.unwrap_err().message;
+        assert!(said.contains("got grant_type=password") && !said.contains("Echoed7714"), "{said}");
+        assert!(said.chars().count() < 1100, "{}", said.len());
+        assert!(!crate::log::seen().iter().any(|l| l.contains("Echoed7714")));
     }
 
     #[test]

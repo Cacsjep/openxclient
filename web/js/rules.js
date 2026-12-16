@@ -7,7 +7,7 @@ import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, keepFocus, menuAt, said, working } from './ui.js';
-import { rows, label, choiceWords, names as linkNames, forgetThings, learnWhy } from './fields.js';
+import { rows, label, choiceWords, names as linkNames, forgetThings, rereadThings, learnWhy } from './fields.js';
 import { calendarPart, ONE, SERIES } from './timeprofiles.js';
 
 /** The kinds, in the order of the tree. `api` is where the service lists them; `may` the right that lets one change them. */
@@ -46,6 +46,7 @@ export async function loadKind(kind) {
   const k = kindOf(kind);
   const c = slot(kind);
   const mine = ++c.asked;
+  rereadThings(); // read again because something was changed, or somebody looks: what can be chosen goes along
   c.busy += 1;
   try {
     const r = await get(k.api);

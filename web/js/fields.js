@@ -188,18 +188,23 @@ export function control(key, def, value, change, o = {}) {
   return el;
 }
 
-const things = new Map(); // "type|of" -> Promise of [{ id, name, sub }]
+const THINGS_FOR = 60000;
+const things = new Map(); // "type|of" -> { at, list: Promise of [{ id, name, sub }] }, kept a minute
 /** What Milestone has of one kind, as the service lists it (names learned on the way). */
 export function thingsOf(type, of = '') {
   const key = `${type}|${of}`;
-  if (!things.has(key)) {
+  const had = things.get(key);
+  if (!had || Date.now() - had.at > THINGS_FOR) {
     const mine = era;
     const p = get(`rules/things/${encodeURIComponent(type)}${of ? `?of=${encodeURIComponent(of)}` : ''}`).then((r) => { if (mine === era) for (const x of r.items || []) names.set(String(x.id).toLowerCase(), x.name); return r.items || []; });
-    p.catch(() => things.delete(key));
-    things.set(key, p);
+    const entry = { at: Date.now(), list: p };
+    p.catch(() => { if (things.get(key) === entry) things.delete(key); });
+    things.set(key, entry);
   }
-  return things.get(key);
+  return things.get(key).list;
 }
+/** After a change: the lists to choose from are read anew, the names learned stay. */
+export const rereadThings = () => things.clear();
 let era = 0; // a reading that answers after a sign-out teaches no names
 /** Forgets what was read and the names learned from it: at sign-out (the next user may see other things). */
 export const forgetThings = () => { era += 1; things.clear(); names.clear(); whyNot.clear(); };
