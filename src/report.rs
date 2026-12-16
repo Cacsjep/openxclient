@@ -466,24 +466,35 @@ impl Reports {
         let data = self.collect().await?;
         self.go_on()?;
         let id = data.created.format("%Y-%m-%d_%H%M%S").to_string();
+        self.both([format!("{PREFIX}{id}.pdf"), format!("{PREFIX}{id}.xlsx")], move |pdf, xlsx| {
+            std::fs::write(pdf, pdf_report(&data)).map_err(|e| format!("Cannot write {}: {e}", pdf.display()))?;
+            excel_report(&data, xlsx).map_err(|e| format!("Cannot write the Excel file: {e}"))
+        })
+        .await?;
+        Ok(id)
+    }
+
+    /// Writes the two files of a report. When one cannot be written, or the run was cancelled
+    /// meanwhile, neither stays: the daily run tries again every ten minutes, and each try would
+    /// leave half a report in the list.
+    async fn both(&self, names: [String; 2], write: impl FnOnce(&Path, &Path) -> Result<(), String> + Send + 'static) -> Result<(), String> {
         let dir = self.dir();
-        let pdf = dir.join(format!("{PREFIX}{id}.pdf"));
-        let xlsx = dir.join(format!("{PREFIX}{id}.xlsx"));
-        let (pdf_path, xlsx_path) = (pdf.clone(), xlsx.clone());
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let files = names.map(|name| dir.join(name));
+        let [one, other] = files.clone();
+        let written = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-            std::fs::write(&pdf_path, pdf_report(&data)).map_err(|e| format!("Cannot write {}: {e}", pdf_path.display()))?;
-            excel_report(&data, &xlsx_path).map_err(|e| format!("Cannot write the Excel file: {e}"))
+            write(&one, &other)
         })
         .await
-        .map_err(|e| e.to_string())??;
-        // Cancelled while the files were written: they do not stay.
-        if let Err(e) = self.last_look() {
-            let _ = std::fs::remove_file(pdf);
-            let _ = std::fs::remove_file(xlsx);
-            return Err(e);
+        .map_err(|e| e.to_string())
+        .and_then(|done| done)
+        .and_then(|()| self.last_look());
+        if written.is_err() {
+            for file in files {
+                let _ = std::fs::remove_file(file);
+            }
         }
-        Ok(id)
+        written
     }
 
     /// The camera permissions, as `write` does the roles and users.
@@ -495,23 +506,12 @@ impl Reports {
             data.created += chrono::Duration::seconds(1);
         }
         let id = data.created.format("%Y-%m-%d_%H%M%S").to_string();
-        let dir = self.dir();
         let prefix = if with_disabled { ALL_PREFIX } else { ENABLED_PREFIX };
-        let pdf = dir.join(format!("{prefix}{id}.pdf"));
-        let csv = dir.join(format!("{prefix}{id}.csv"));
-        let (pdf_path, csv_path) = (pdf.clone(), csv.clone());
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
-            std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-            std::fs::write(&pdf_path, camera_pdf(&data)).map_err(|e| format!("Cannot write {}: {e}", pdf_path.display()))?;
-            std::fs::write(&csv_path, camera_csv(&data)).map_err(|e| format!("Cannot write {}: {e}", csv_path.display()))
+        self.both([format!("{prefix}{id}.pdf"), format!("{prefix}{id}.csv")], move |pdf, csv| {
+            std::fs::write(pdf, camera_pdf(&data)).map_err(|e| format!("Cannot write {}: {e}", pdf.display()))?;
+            std::fs::write(csv, camera_csv(&data)).map_err(|e| format!("Cannot write {}: {e}", csv.display()))
         })
-        .await
-        .map_err(|e| e.to_string())??;
-        if let Err(e) = self.last_look() {
-            let _ = std::fs::remove_file(pdf);
-            let _ = std::fs::remove_file(csv);
-            return Err(e);
-        }
+        .await?;
         Ok(id)
     }
 
@@ -726,12 +726,13 @@ fn can(mask: u64, bits: u64) -> bool {
     bits != 0 && mask & bits == bits
 }
 
-/// A text as a cell of a CSV file. A name that starts like a formula would be worked out by Excel
-/// when the file is opened (names of roles and cameras are anybody's to choose): the apostrophe
-/// before it makes it plain text.
-fn csv_cell(text: &str) -> String {
-    let text = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{text}") } else { text.to_string() };
-    if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
+/// A text as a cell of a CSV file, here and in the server report, on one line. A text that starts
+/// like a formula would be worked out by Excel when the file is opened (names of roles and cameras
+/// are anybody's to choose): the apostrophe before it makes it plain text.
+pub(crate) fn csv_cell(text: &str) -> String {
+    let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']);
+    let text = format!("{}{}", if formula { "'" } else { "" }, text.replace(['\r', '\n'], " "));
+    if text.contains([',', '"', ';']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text }
 }
 
 /// One row for every role and camera, every permission of the namespace as a column ("Yes" or
@@ -1322,7 +1323,7 @@ mod tests {
 
     #[test]
     fn a_csv_cell_that_starts_like_a_formula_is_made_plain_text() {
-        assert_eq!(["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"].map(csv_cell), ["'=1+1", "'+1", "'-1", "'@SUM(A1)", "'\tx", "\"'\rx\""]);
+        assert_eq!(["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx"].map(csv_cell), ["'=1+1", "'+1", "'-1", "'@SUM(A1)", "'\tx", "' x"]);
         assert_eq!(csv_cell("=HYPERLINK(\"http://x\",\"a,b\")"), "\"'=HYPERLINK(\"\"http://x\"\",\"\"a,b\"\")\"");
         assert_eq!(["Camera 1", "a=b", "Tür - Hof", ""].map(csv_cell), ["Camera 1", "a=b", "Tür - Hof", ""]);
         let mut d = camera_sample(1, 1);
@@ -1415,6 +1416,17 @@ mod tests {
         assert!(!reports.new_daily_failure("2026-12-10", "Milestone is not answering, trying again in 5 s"));
         assert!(reports.new_daily_failure("2026-12-11", "Milestone is not answering, trying again in 5 s"));
         assert!(reports.new_daily_failure("2026-12-11", "The service cannot write to D:\\Reports"));
+    }
+
+    #[tokio::test]
+    async fn a_report_whose_second_file_cannot_be_written_leaves_no_half_behind() {
+        let (reports, _) = reports("half");
+        let names = || ["roles-and-users-2026-12-10_060000.pdf", "roles-and-users-2026-12-10_060000.xlsx"].map(String::from);
+        let kept = || reports.overview()["reports"].as_array().unwrap().len();
+        let failed = reports.both(names(), |pdf, _| { std::fs::write(pdf, "x").unwrap(); Err("the disk is full".into()) }).await;
+        assert_eq!((failed, kept()), (Err("the disk is full".to_string()), 0));
+        assert_eq!((reports.both(names(), |pdf, _| std::fs::write(pdf, "x").map_err(|e| e.to_string())).await, kept()), (Ok(()), 1));
+        let _ = std::fs::remove_dir_all(&reports.dir);
     }
 
     #[test]
