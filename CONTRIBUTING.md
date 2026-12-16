@@ -117,7 +117,7 @@ you; Claude Code loads it by itself. Its **section 0** has the rules, short: rea
 
 - [Conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`),
   small, focused and in English. One thing per pull request; for anything large, open an issue first.
-- `cargo test --locked`, `cargo clippy --locked --all-targets` (nothing new) and `tools\check-agents.ps1` pass, you have seen
+- `cargo test --locked`, `cargo clippy --locked --all-targets` (no warning) and `tools\check-agents.ps1` pass, you have seen
   the change working, and CI is green (the check **ci-success**): the service on Windows, the syntax of the UI
   scripts, both builds of the website and the installer, each when the change feeds it; `cargo audit` and
   `npm audit` when it changes the dependencies.

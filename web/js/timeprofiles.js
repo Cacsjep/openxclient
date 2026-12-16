@@ -85,9 +85,9 @@ export function calendarPart({ profile, used, editable, reload }) {
   const id = profile.id;
   const ones = [...(profile[ONE] || [])].sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime)) || byName(a.subject, b.subject));
   const series = [...(profile[SERIES] || [])].sort((a, b) => byName(a.subject, b.subject));
-  // A change whose new entry was added and whose old one stayed: the sentence says both are there, and the page shows them.
+  // Both entries are there (the old one could not be removed), or the calendar was changed meanwhile (409): the page shows it as it is now.
   const send = async (body) => {
-    try { await post(`events/timeprofiles/${id}/calendar`, body); } catch (e) { if (e.body?.both) await reload().catch(() => {}); throw e; }
+    try { await post(`events/timeprofiles/${id}/calendar`, body); } catch (e) { if (e.body?.both || e.status === 409) await reload().catch(() => {}); throw e; }
     await reload();
   };
 
