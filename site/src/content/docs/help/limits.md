@@ -62,6 +62,7 @@ settings in the database of the service, and the defaults suit a system of a few
 | Permission changes (devices, groups, overall security, clearing) | One a second for everybody together; at most 600 of one person waiting |
 | After 5 requests without an answer | Nothing is sent for 5, 10, 20, 40, then at most 60 seconds |
 | Milestone logs | 31 days in one request, 500 rows a page, 2 requests at a time |
+| A log as CSV | 50,000 rows of Activity or of the log (its newest 16 MB), 20,000 of a log of Milestone |
 | Status is collected | Only while somebody looked at it in the last 90 seconds |
 | Work schedules check Milestone | Every 60 seconds at first (10 to 3600, on the Connection page) |
 | A user that OpenXClient deactivated and Milestone no longer lists | Forgotten only after two readings at least 60 seconds apart did not name the user |
@@ -77,6 +78,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Previous and next recording | 60 |
 | Refresh of the status | 60 |
 | The list of alarms | 20 |
+| Activity, the log and Milestone's logs as CSV, together | 6 |
 | What changed in the alarms (the page asks every 5 seconds) | 30 |
 | One alarm with its history | 60 |
 | Changes of alarms (each change counts once, however many alarms) | 30 |

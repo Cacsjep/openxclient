@@ -46,7 +46,7 @@ export function socketUrl(path) {
   return url;
 }
 
-async function ask(method, path, data) {
+async function ask(method, path, data, read = (res) => res.json()) {
   const id = newId();
   const headers = { Accept: 'application/json', 'X-Request-Id': id };
   if (data !== undefined) headers['Content-Type'] = 'application/json';
@@ -61,7 +61,7 @@ async function ask(method, path, data) {
   const carried = res.headers.get('X-Page-Build');
   if (carried) { if (!build) build = carried; else if (carried !== build) outdated = true; }
   let body = null;
-  try { body = await res.json(); } catch { /* an answer without JSON */ }
+  try { body = await (res.ok ? read(res) : res.json()); } catch { /* an answer without JSON */ }
   if (!res.ok) {
     const ref = res.headers.get('X-Request-Id') || id;
     const held = res.status === 503 && body && body.retryIn > 0;
@@ -85,6 +85,18 @@ export const get = (path) => ask('GET', path);
 export const post = (path, data = {}) => ask('POST', path, data);
 export const put = (path, data = {}) => ask('PUT', path, data);
 export const del = (path, data) => ask('DELETE', path, data);
+
+/** Fetches a file and hands it to the browser to save: a refusal is an error as everywhere, not a page of the browser. Answers what the service says it left out, or ''. */
+export async function download(path) {
+  const file = await ask('GET', path, undefined, async (res) => ({ data: await res.blob(), name: /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || '', leftOut: res.headers.get('X-Left-Out') || '' }));
+  if (!file) throw new Error('The download stopped before its end.');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file.data);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return file.leftOut;
+}
 
 // ---------- what goes wrong in the browser is written into the log of the service
 // Few and short: the service takes 20 a minute from one user and cuts what is long. The same

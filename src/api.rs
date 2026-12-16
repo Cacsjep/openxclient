@@ -39,6 +39,7 @@ mod timeprofiles;
 mod roles;
 mod rules;
 mod licenses;
+mod logcsv;
 mod overall;
 pub(crate) mod reasons;
 mod servers;
@@ -2558,16 +2559,13 @@ async fn folders(Query(q): Query<FolderQuery>) -> R {
     Ok(Json(json!({ "path": dir.to_string_lossy(), "parent": parent, "folders": names })))
 }
 
-/// The last lines of the service's log, newest first, filtered by level, part, user, request id
-/// and words. Each line comes as its fields.
-async fn log_view(Query(q): Query<HashMap<String, String>>) -> R {
-    let take: usize = q.get("take").and_then(|t| t.parse().ok()).unwrap_or(100).clamp(1, 500);
-    let page: usize = q.get("page").and_then(|t| t.parse().ok()).unwrap_or(0);
+/// Whether a line of the log is among those asked for: by level, part, user, request id and words.
+fn log_filter(q: &HashMap<String, String>) -> impl Fn(&String) -> bool + Send + use<> {
     let least = q.get("level").and_then(|l| crate::log::Level::parse(l));
     let text = |key: &str| q.get(key).map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
     let (part, user, rid) = (text("part"), text("user"), text("rid"));
     let words: Vec<String> = q.get("q").map(|t| t.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
-    let keep = move |line: &String| {
+    move |line: &String| {
         let low = line.to_lowercase();
         let fields = crate::log::fields(line);
         let level_ok = least.is_none_or(|least| match fields {
@@ -2580,7 +2578,14 @@ async fn log_view(Query(q): Query<HashMap<String, String>>) -> R {
         let rid_ok = rid.as_ref().is_none_or(|r| fields.is_some_and(|f| f.3.to_lowercase().starts_with(r.as_str())) || low.contains(&format!("ref={r}")));
         let user_ok = user.as_ref().is_none_or(|u| names_user(&low, u));
         level_ok && part_ok && rid_ok && user_ok && words.iter().all(|w| low.contains(w))
-    };
+    }
+}
+
+/// The last lines of the service's log, newest first, filtered (`log_filter`). Each line comes as its fields.
+async fn log_view(Query(q): Query<HashMap<String, String>>) -> R {
+    let take: usize = q.get("take").and_then(|t| t.parse().ok()).unwrap_or(100).clamp(1, 500);
+    let page: usize = q.get("page").and_then(|t| t.parse().ok()).unwrap_or(0);
+    let keep = log_filter(&q);
     // Newest first, one page of it. The newest 16 MB of the log are looked at.
     let (total, lines) = tokio::task::spawn_blocking(move || {
         let mut lines: Vec<String> = crate::log::tail(usize::MAX).into_iter().filter(keep).collect();
@@ -2807,6 +2812,19 @@ fn log_kind(kind: &str) -> Result<crate::mslogs::Kind, ApiError> {
     crate::mslogs::Kind::parse(kind).ok_or_else(|| fail(StatusCode::NOT_FOUND, "There is no such log"))
 }
 
+/// What was looked for in a log of Milestone, for Activity: which log, the range, the search and the filters.
+fn log_look(kind: crate::mslogs::Kind, ask: &crate::mslogs::Ask) -> String {
+    let local = |t: chrono::DateTime<chrono::Utc>| crate::models::moment(t.timestamp_millis());
+    let mut detail = format!("{}, {} to {}", kind.title(), local(ask.from), local(ask.to));
+    if !ask.search.is_empty() {
+        detail.push_str(&format!(", search '{}'", ask.search));
+    }
+    if !ask.filters.is_empty() {
+        detail.push_str(&format!(", {}", ask.filters.iter().map(|(field, values)| format!("{field}: {}", values.join(" or "))).collect::<Vec<_>>().join(", ")));
+    }
+    detail
+}
+
 /// One page of the audit log or the system log of Milestone, read now. With `count=true` the
 /// total is asked for too, and the look is written into the activity. Read with the login of who
 /// looks: Milestone decides whether they may, and records the look under their name. The page
@@ -2818,14 +2836,7 @@ async fn milestone_log(State(app): State<App>, Extension(Who(who)): Extension<Wh
     let client = me.client.clone();
     let result = crate::mslogs::read(&client, kind, &ask, count).await;
     if count {
-        let local = |t: chrono::DateTime<chrono::Utc>| crate::models::moment(t.timestamp_millis());
-        let mut detail = format!("{}, {} to {}", kind.title(), local(ask.from), local(ask.to));
-        if !ask.search.is_empty() {
-            detail.push_str(&format!(", search '{}'", ask.search));
-        }
-        if !ask.filters.is_empty() {
-            detail.push_str(&format!(", {}", ask.filters.iter().map(|(field, values)| format!("{field}: {}", values.join(" or "))).collect::<Vec<_>>().join(", ")));
-        }
+        let mut detail = log_look(kind, &ask);
         if let Err(e) = &result {
             detail.push_str(&format!(". {}", e.message));
         }
@@ -3028,8 +3039,10 @@ pub fn routes() -> Router<App> {
         .route("/api/roleeditor/roles/{id}/groups/{resource}", get(roles::get_groups).put(roles::put_group_permissions))
         .route("/api/roleeditor/roles/{id}/groups/{resource}/{group}", get(roles::get_group_permissions))
         .route("/api/audit", get(audit))
+        .route("/api/audit/csv", get(logcsv::activity))
         .route("/api/milestone/logs/{kind}", get(milestone_log))
         .route("/api/milestone/logs/{kind}/facets", get(milestone_log_facets))
+        .route("/api/milestone/logs/{kind}/csv", get(logcsv::milestone))
         .route("/api/milestone/recorders", get(milestone_recorders))
         .route("/api/cameras/{id}", get(camera).put(update_camera))
         .route("/api/cameras/{id}/{part}", put(update_camera_part))
@@ -3121,6 +3134,7 @@ pub fn routes() -> Router<App> {
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
         .route("/api/log", get(log_view))
+        .route("/api/log/csv", get(logcsv::log))
         .route("/api/log/settings", get(get_log_settings).put(put_log_settings))
         .route("/api/clientlog", post(client_log))
         .route("/api/tour/shown", post(tour_shown))
@@ -3900,6 +3914,15 @@ mod tests {
                     // Edit has other bits here than on devices, as on 2026 R2.
                     { "id": catalog::MANAGEMENT_SERVER, "resourceType": "sites", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 2 }, { "name": "GENERIC_WRITE", "securityMask": 4, "visible": false }] }] }).to_string()),
                 // The logs of Milestone are for administrators there.
+                // A search for "Many" finds 1200 records, a page of them at a time.
+                p if p.starts_with("/API/logs/v1/") && admin && body.contains("Many") => {
+                    let number = |name: &str| body.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+                    if body.contains("count") {
+                        return (200, "{\"c\":\"1200\"}".into());
+                    }
+                    let newest = chrono::DateTime::parse_from_rfc3339("2026-12-10T12:00:00Z").unwrap();
+                    (200, (number("offset")..1200.min(number("offset") + number("limit"))).map(|n| json!({ "_time": (newest - chrono::Duration::seconds(n)).to_rfc3339(), "Description": format!("=Many {n}"), "Resource ID": "hidden" }).to_string() + "\n").collect())
+                }
                 p if p.starts_with("/API/logs/v1/") => if admin { (200, String::new()) } else { forbidden() },
                 // The sub-administrator reads both cameras, watches the first, plays back and moves the second
                 // (no export, no presets), and has bits on a third it may not read.
@@ -5815,6 +5838,77 @@ mod tests {
         let boss = log_in(at, "boss", "pw", false).await.2;
         ask_whole(at, "GET", "/api/milestone/logs/audit", &[("Cookie", &boss), ("X-Request-Id", "rid0mslogbos1")], "").await;
         assert!(lines_of("rid0mslogbos1").iter().any(|l| l.0 == "INFO" && l.1 == "mslogs" && l.2.contains(" as=boss")));
+    }
+
+    /// The text of an answer that was sent piece by piece.
+    fn unchunked(mut body: &[u8]) -> String {
+        let mut whole = vec![];
+        while let Some(at) = body.windows(2).position(|w| w == b"\r\n") {
+            let length = usize::from_str_radix(std::str::from_utf8(&body[..at]).unwrap(), 16).unwrap();
+            whole.extend_from_slice(&body[at + 2..at + 2 + length]);
+            body = &body[at + 4 + length..];
+        }
+        String::from_utf8(whole).unwrap()
+    }
+
+    #[tokio::test]
+    async fn activity_and_the_log_are_downloaded_as_csv_with_what_is_set_and_without_secrets() {
+        let (app, at) = served("logs-csv", None, true).await;
+        let me = [("Cookie", "oxc_session=tok")];
+        for n in 0..1100 {
+            app.store.audit("anna", "Csv test", &format!("=number {n}"), n != 1099);
+        }
+        app.store.audit("", "Csv other", "password=Csv-Secret-9901", true);
+        let (status, head, body) = ask_whole(at, "GET", "/api/audit/csv?q=csv%20test", &me, "").await;
+        let text = unchunked(&body);
+        let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+        assert!(status == 200 && header(&head, "content-type") == Some("text/csv; charset=utf-8") && header(&head, "x-left-out").is_none(), "{head}");
+        assert!(header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"OpenXClient-activity-") && d.ends_with(".csv\"")), "{head}");
+        // Every entry that matches, once, newest first; the entry of the download itself is none of them.
+        assert!(text.starts_with('\u{feff}') && lines.len() == 1101 && lines[0] == "Time,By,What,Reference,Result,Detail", "{}", lines.len());
+        assert!(lines[1].ends_with(",anna,Csv test,,Failed,'=number 1099") && lines[1100].ends_with(",Done,'=number 0"), "{} {}", lines[1], lines[1100]);
+        let time = lines[1].split(',').next().unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok() && time.ends_with(&Local::now().format("%:z").to_string()), "{time}");
+        assert_eq!(app.store.audit_page("Activity downloaded", 0, 5).0[0].detail, "1,100 entries as CSV, search 'csv test'");
+        let all = unchunked(&ask_whole(at, "GET", "/api/audit/csv", &me, "").await.2);
+        assert!(all.contains("Csv other") && all.contains("password=***") && !all.contains("Csv-Secret-9901"));
+
+        // The log, with the filters of its page (the log itself is not written to a file in a test).
+        let q = HashMap::from([("level".to_string(), "warn".to_string()), ("user".to_string(), "anna".to_string())]);
+        let keep = log_filter(&q);
+        let line = |level: &str, user: &str| format!("2026-12-10T17:23:14.940+01:00 {level:5} api rid=1a2b3c4d5e6f GET /api/x user={user}");
+        assert!(keep(&line("WARN", "anna")) && !keep(&line("INFO", "anna")) && !keep(&line("ERROR", "bert")));
+        let (status, _, body) = ask_whole(at, "GET", "/api/log/csv?level=warn&user=anna&q=x%20y", &me, "").await;
+        assert!(status == 200 && unchunked(&body).starts_with("\u{feff}Time,Level,Part,Reference,What\r\n"));
+        assert!(app.store.audit_page("Log downloaded", 0, 5).0[0].detail.ends_with(" lines as CSV, level 'warn', user 'anna', search 'x y'"));
+
+        // All of them together six times a minute.
+        for _ in 0..3 {
+            assert_eq!(ask(at, "GET", "/api/audit/csv?q=nothing-there", &me, "").await.0, 200);
+        }
+        assert_eq!(ask(at, "GET", "/api/log/csv", &me, "").await, (429, "Too many requests of this kind. Wait a moment".into()));
+    }
+
+    #[tokio::test]
+    async fn a_log_of_milestone_is_downloaded_whole_as_the_user_and_a_refusal_is_written_down() {
+        let fake = fake_milestone();
+        let (app, at) = served("mslog-csv", Some(&fake.base), true).await;
+        let boss = log_in(at, "boss", "pw", false).await.2;
+        let (status, head, body) = ask_whole(at, "GET", "/api/milestone/logs/audit/csv?from=2026-12-10T00:00:00Z&to=2026-12-11T00:00:00Z&q=Many", &[("Cookie", &boss)], "").await;
+        assert_eq!(status, 200, "{head}");
+        let text = unchunked(&body);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() == 1201 && lines[0] == "\u{feff}Time,Description" && lines[1].ends_with(",'=Many 0") && lines[1200].ends_with(",'=Many 1199"), "{} {}", lines.len(), lines[0]);
+        let entry = &app.store.audit_page("Milestone log downloaded", 0, 5).0[0];
+        // With one request for the records and one for their number (and one for the names of the fields to search in).
+        assert_eq!(fake.asked_by("boss", "POST /API/logs/"), 3);
+        assert!(entry.success && entry.detail.starts_with("Audit log, 2026-12-1") && entry.detail.ends_with(", search 'Many'; 1,200 entries as CSV"), "{}", entry.detail);
+        let sub = log_in(at, "sub", "pw", false).await.2;
+        let (status, said, _) = ask_cookie(at, "GET", "/api/milestone/logs/audit/csv", &[("Cookie", &sub)], "").await;
+        assert!(status == 502 && said["reason"] == "forbidden", "{status} {said}");
+        let entry = &app.store.audit_page("Milestone log downloaded sub", 0, 5).0[0];
+        assert!(!entry.success && entry.detail.ends_with("(Milestone does not allow you to read the audit log)"), "{}", entry.detail);
+        assert_eq!(ask(at, "GET", "/api/milestone/logs/rules/csv", &[("Cookie", &boss)], "").await, (404, "There is no such log".into()));
     }
 
     // ---------- alarms

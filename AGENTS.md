@@ -129,11 +129,11 @@ Installing or building a package runs its code with your rights.
   | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
   | choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`) |
   | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
-  | requests, rights, state of a user | `get`, `post`, `put`, `del`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
+  | requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
   | this browser's storage | `keep`, `kept` (`util.js`) |
   | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
   | work beside a request, limits, repeated failures | `log::spawn`, `not_too_often`, `log::trouble` / `log::recovered` |
-  | text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `support::csv_cell`, `models::moment`, `models::cut` |
+  | text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `report::csv_cell`, `models::moment`, `models::cut` |
   | the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
   | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
 
@@ -285,6 +285,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
 | `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
 | `api\overall.rs` | The overall security of every role for the lens Areas of the Roles page (6.5): one reading per login and management server in the background (`Readings::answer`), paced for the whole service (`EVERY`), kept (`KEEP`), paused while nobody asks (`UNWATCHED`), forgotten for a role by every route that changes its overall security or makes or deletes a role (`forget_role`). |
+| `api\logcsv.rs` | Activity, the log and Milestone's logs as CSV (`audit/csv`, `log/csv`, `milestone/logs/{kind}/csv`): the filtering of the pages (`Store::audit_below`, `log_filter`, `mslogs::read`), the upper ends, `file` (sent piece by piece, every cell through `log::scrub` and `csv_cell`, `X-Left-Out`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`). |
 | `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
 | `api\rule_stops.json` | The 18 built-in stop actions of a rule as measured on 2026 R2, with parameters and defaults; plug-in actions are not in it (`plugin_stop` asks Milestone). |
@@ -334,7 +335,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | Module | Role |
 | --- | --- |
 | `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
-| `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service. |
+| `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service; `download(path)` fetches a file and hands it to the browser, so that a refusal is a sentence and a download that breaks off saves nothing. |
 | `state.js` | Shared state `S` (session, `S.admin`, `S.may`, `S.docs`, tree data, caches); `can(what)`; `onReset(fn)` / `resetAll()`: every module that keeps something of a user registers how to forget it (`role.js`, `servers.js`, `status.js`, `devadmin.js`, `smartbar.js`, `reasons.js`, `rules.js`, `rulewiz.js`, `roles.js`; `tree.js` forgets in `mount`; `view.js` keys its browser storage by user: `oxc.view.last.<user>`, `oxc.view.tabs.<user>`). A 429 on a read of `data` means "use what there is" once something is loaded; on the very first read it shows the service's sentence. |
 | `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash.** Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
 | `tree.js` | The side of the Configuration: a rail of the areas (`rail`; Overview, Servers, Rules, Devices, Security with Users, Roles and Work schedules, System; a button per area the user has, the chosen one with a quiet grey fill and no bar, a state icon when something inside is down or warns, never a number; Alt+1… by place, 1 is the Overview) and beside it the tree of the chosen area alone under its name (`area`, kept in `sessionStorage` `oxc.area`). `select(key)` switches the rail to the area that holds the key (`areaOf`). The Overview opens its page and leaves the tree of the last area beside the rail, whose button then has a faint tint only. A search looks through every area, hits under the name of their area. A folded row whose branch holds a problem has the state icon at its end (`marker`, `problemsIn`). Node kinds, lazy loading, multi-select (Ctrl, Shift, Esc), context menus, F2 / F5 / Del, drag and drop, `deleteUsers`. `allNodes()`: the rows of all areas as this user has them, unfiltered (used by the smart bar). |
@@ -565,6 +566,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | 60 | sequence; status refresh; one alarm; alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
    | 20 | alarm list (newest 1000; changes 500) |
+   | 6 | Activity, Log and Milestone's logs as CSV (together) |
 
    Two give what there is instead of a 429: `data?refresh` (30 a minute throw the shared reading away,
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
@@ -929,7 +931,7 @@ some failed; the page must show them.
 
 | Area | Entry names and details |
 | --- | --- |
-| Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
+| Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Basic user updated" and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset", "PTZ home". |
@@ -1127,6 +1129,11 @@ Rules and alarm definitions in detail:
   the others at least 88 px, and the first line scrolls sideways when they do not fit, the message
   staying in sight); the message breaks in Activity and Log and stays one line in the Milestone logs.
   A wider table is as above.
+- **The four logs as CSV**: the page action "CSV" (`csvButton`) downloads everything that matches what is set at the
+  press (search, level, filters, range, order), not the rows in sight, and whatever columns are hidden. UTF-8 with the
+  mark for Excel, times ISO with the offset of the service's clock. At most 50,000 rows of Activity and of the log (its
+  newest 16 MB, as on the page), 20,000 of a log of Milestone; when something is left out, the last line of the file
+  says so and a toast says the same (`X-Left-Out`).
 - **Dates and times only through `when()`**, which follows the browser's locale. A date and time to
   type is `momentField`, never a native `datetime-local` (Chrome writes that by the operating system's
   language). `momentField`: one small field per part, in the order and 12/24 hours of the browser's
@@ -2212,7 +2219,9 @@ Administrators; the camera list is filtered to what the caller may read.
   languages back to English.
 - Limits of the product: 31 days, 500 rows, offset up to 50,000, two requests at a time. Filter field
   names are words of at most 100 characters and never a technical field; names and values travel as
-  JSON (`extra_filters`), never inside the LogsQL text.
+  JSON (`extra_filters`), never inside the LogsQL text. A CSV file is **one** request for up to 20,000 rows (and one
+  for the count): [M] read in pages of 500, records of the same moment are lost and doubled where two pages meet (2 of
+  2832, 4 of 4074), each request is an entry in Milestone's audit log, and 13,169 records in one answer took 0.2 s.
 - The rule log and the legacy log API are not used. A refusal by Milestone comes back as 502 with the
   reason (`log_failed`).
 
@@ -2724,10 +2733,9 @@ To build:
 2. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
 3. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
 4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
-5. Activity, Log and Milestone's logs as CSV, with the filters that are set.
-6. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
-7. Sign-in with Windows (AD) accounts. Licence activation.
-8. Export: audio (no microphone of the test system records).
+5. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
+6. Sign-in with Windows (AD) accounts. Licence activation.
+7. Export: audio (no microphone of the test system records).
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 
@@ -2905,6 +2913,7 @@ hardware to another recording server and of hot standby.
 | No test e-mail of a notification profile | Owner's decision: the product never sends mail. |
 | An unreadable rule is removed through the SOAP configuration interface, by administrators only | It is the one way that worked, and it goes past Milestone's own checks. |
 | The server report redacts by value long random secrets and the service account's password (a short one as a whole word), never a user's password | The service password must never leave; a user's short word replaced everywhere would show where it stood. |
+| A CSV of a log is an Activity entry, as the server report is | What people did leaves the service in one file; who took it, and with which search, must be found later. |
 | The server report never carries the list of who is who | An anonymised report with its key beside it is not anonymised. |
 | The log is INFO by default and one line per action; polls are DEBUG | Everything needed to follow an action, without drowning it in what repeats. |
 | Detailed logging always turns itself off after an hour and is never stored | It is switched on to catch one thing and then forgotten. |

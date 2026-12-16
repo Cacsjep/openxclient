@@ -1,7 +1,7 @@
 // The pages on the right: overview, a user, the roles, activity, log, the logs of Milestone, reports, connection.
 // A page is mount(main, ctx) and may answer { update() } to follow new data without being built again.
 import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, byName, matches, debounce, toast, findToggle } from './util.js';
-import { get, post, put, del } from './api.js';
+import { get, post, put, del, download } from './api.js';
 import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
 import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys } from './ui.js';
 import { go } from './nav.js';
@@ -64,6 +64,20 @@ const PAGE = 100;
 /** The lists here are by time, newest first: what the two buttons of their pager are called. */
 const BY_TIME = ['Newer', 'Older'];
 
+/** The button of a log's page that downloads it as CSV: `path()` says the route with everything that is set at the press. */
+function csvButton(what, path) {
+  const b = h('button', { class: 'pill', type: 'button', 'aria-label': `Download the ${what} as CSV`, 'data-tip': `Download the ${what} as CSV` }, icon('download'), 'CSV');
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    let leftOut = '';
+    await working('Writing the CSV file…', async () => { leftOut = await download(path()); });
+    b.disabled = false;
+    keepFocus(b);
+    if (leftOut) toast(leftOut, { kind: 'warn' });
+  });
+  return b;
+}
+
 export function activityPage(main, { chrome }) {
   let term = '';
   let page = 0;
@@ -87,7 +101,7 @@ export function activityPage(main, { chrome }) {
     pages.set(r);
   };
   const search = debounce(() => { page = 0; rows().catch(() => {}); }, 250);
-  chrome({ title: 'Activity', icon: 'history' });
+  chrome({ title: 'Activity', icon: 'history', actions: [csvButton('activity', () => `audit/csv?q=${encodeURIComponent(term)}`)] });
   fill(main, h('div', { class: 'bar' }, h('ak-field', { type: 'search', placeholder: 'Search…', class: 'grow', oninput: (e) => { term = e.currentTarget.value; search(); } }), comfort.button, pages.el), table);
   // Read when it is opened and when the search changes; the first page again every 30 seconds while the tab is shown.
   let first = true;
@@ -120,9 +134,10 @@ export function logPage(main, { chrome, options }) {
   ]);
   const pages = pager((to) => { page = to; run(load); }, BY_TIME);
   let asked = 0;
+  const query = () => `level=${level}&user=${encodeURIComponent(by.user)}&rid=${encodeURIComponent(by.rid)}&part=${encodeURIComponent(by.part)}&q=${encodeURIComponent(term)}`;
   const load = async () => {
     const mine = ++asked;
-    const r = await get(`log?page=${page}&take=${PAGE}&level=${level}&user=${encodeURIComponent(by.user)}&rid=${encodeURIComponent(by.rid)}&part=${encodeURIComponent(by.part)}&q=${encodeURIComponent(term)}`);
+    const r = await get(`log?page=${page}&take=${PAGE}&${query()}`);
     if (mine !== asked) return;
     // Following asks every few seconds: the table is built again only when its lines changed, so a row under the pointer stays.
     const sign = JSON.stringify(r.rows);
@@ -138,7 +153,7 @@ export function logPage(main, { chrome, options }) {
   const filters = filterMenu({ store: 'oxc.log.filters', offer: () => Object.keys(BY).map((key) => ({ key, label: BY[key] })), label: (key) => BY[key] || key, build: (key) => typed[key] || null,
     removed: (key) => { if (!by[key]) return; by[key] = ''; typed[key].value = ''; page = 0; run(load); } });
   if (by.rid) filters.add('rid', true);
-  chrome({ title: 'Log', icon: 'info' });
+  chrome({ title: 'Log', icon: 'info', actions: [csvButton('log', () => `log/csv?${query()}`)] });
   fill(main,
     h('div', { class: 'bar' }, h('ak-field', { type: 'search', placeholder: 'Search…', class: 'grow', oninput: (e) => { term = e.currentTarget.value; search(); } }),
       filters.button, filters.el, levels, chip('Follow', true, (on) => { follow = on; again(); }), comfort.button, pages.el),
@@ -272,7 +287,8 @@ export function milestoneLogPage(main, { chrome, param }) {
   search.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(find, 600); });
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
 
-  chrome({ title, icon: kind === 'audit' ? 'history' : 'info',  });
+  // What is typed and not looked for yet is looked for first: the file is what the page shows.
+  chrome({ title, icon: kind === 'audit' ? 'history' : 'info', actions: [csvButton(title.toLowerCase(), () => { find(); return `milestone/logs/${kind}/csv?${query()}&order=${order}`; })] });
   fill(main,
     h('div', { class: 'bar' }, ranges, search, filters.button, filters.el, orders, comfort.button, pages.el),
     body);
