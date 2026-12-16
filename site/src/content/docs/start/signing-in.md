@@ -25,9 +25,6 @@ A basic user whose own name has an `@` in it signs in with that name as ever. Th
 by itself or through a Windows group. OpenXClient always asks for the password; it does not take over the Windows
 sign-in of your computer.
 
-Tried with local accounts. An account of a real domain, Kerberos, and a role that comes only through a Windows group
-have not been tried yet; tell us how it goes.
-
 ## Who may sign in
 
 Whoever may read the configuration of the management server. Your user needs a role with these permissions under

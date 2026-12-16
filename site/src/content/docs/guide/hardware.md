@@ -110,11 +110,6 @@ when there is more than one recording server.
 of the new device. Its devices and their recordings stay; devices the new hardware has no channel for are
 removed if you allow it. A device with another MAC address counts as new hardware for the licence.
 
-:::caution[Built, not yet proven]
-Update, Move, Replace and the password option **Also set it on the device** are built to Milestone's description but
-could not be tried against a real system yet. Where it matters, use Management Client.
-:::
-
 ### Remove
 
 **Remove hardware…** (or **Del**) removes the hardware with all its devices from Milestone. The question says

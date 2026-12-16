@@ -61,7 +61,7 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | --- | --- |
 | Overview and system status | Built |
 | Devices and device groups (all six kinds) | Built; settings pages for cameras and hardware |
-| Hardware: add with a scan, replace, move, update, remove, password | Built; replace, move and update not yet tried on a real system |
+| Hardware: add with a scan, replace, move, update, remove, password | Built |
 | Camera settings: info, settings, streams, record, motion, events, client, privacy | Built |
 | Servers: recording servers, storage, failover, mobile server; licence pages | Built; licence activation not built |
 | Roles: overall security, device and group permissions with their origin, templates | Built |
@@ -69,10 +69,10 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | Reports, Activity, own log, server report, Milestone audit and system log | Built |
 | Viewing mode: live, views, archive with timeline, PTZ, snapshot, export to MP4, Matroska or still images | Built; export without audio, at most 16 cameras and 24 hours |
 | Own certificate, installable as an app | Built |
-| Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built; of the actions of a rule only a log entry and a bookmark were tried on a real system |
+| Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built |
 | XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |
 | Alarms in the Viewing mode: list, acknowledge, hold, close, assign, comment | Built |
-| Sign-in with Windows (AD) accounts | Built; tried with local accounts, not yet with a real domain |
+| Sign-in with Windows (AD) accounts | Built |
 | Smart Wall, client profiles | Not planned today |
 
 The complete comparison with Management Client, item by item, is the page *Feature completeness* of the docs

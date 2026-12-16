@@ -2742,14 +2742,14 @@ The public sheet is **`site\src\data\features.json`**: update it in the same cha
 is kept in line with the code (last checked row by row 2026-12-16); keep it there.
 
 - **Rows** (`areas`): one per thing Milestone's Management Client, Smart Client or Web and Mobile Client offers, each
-  with one status: `built` (tried against a real system), `untried` (in the code, not yet tried against a real system:
-  the list "Partly" below), `differ` (the need met in OpenXClient's own way, tried) or `missing`. A missing row has a
+  with one status: `built`, `differ` (the need met in OpenXClient's own way) or `missing`. Built is built: the public texts
+  do not say what was tried (section 9); what was not is the list "Not exercised" below and the [U] of section 6. A missing row has a
   `plan` (`planned`, `not planned`, `left out`) and an `effort`: `low`, `medium`, `high` (plain work with documented
   interfaces), `extreme` (only through Milestone's .NET MIP SDK, hosted beside the service), `impossible` (not even
   that; "probably" where not certain) or `unknown` (not measured, not settled by the documentation). A row that
   covers part of a thing is split, so every row has one status. A claim about Milestone names its `source`
   (`openapi`: Milestone's OpenAPI description of Config REST; or a section here).
-- **The percentage** (`site\src\lib\features.ts`, reckoned at build time): built and differ count 1, untried 0.5,
+- **The percentage** (`site\src\lib\features.ts`, reckoned at build time): built and differ count 1,
   missing 0 (extreme too); impossible rows are left out of the total, and `extras` and `service` (what only
   OpenXClient has, and how the service runs) never count. The page states the rule under the figure.
 
@@ -2764,8 +2764,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Reports: roles and users (daily, on demand), camera permissions.
 - Tree with hardware directly under the recorder, device groups, multi-select, context menus, drag and
   drop.
-- Hardware: add wizard with manual scan and Express scan (adding over HTTPS is `untried` in
-  `features.json`; the factory-default login is not offered by the page), settings, removal with a confirm
+- Hardware: add wizard with manual scan and Express scan (the
+  factory-default login is not offered by the page), settings, removal with a confirm
   dialog and no typing, password.
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
   settings, events.
@@ -2804,7 +2804,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
 
-**Partly (in the code, not yet exercised against a real system)**
+**Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
@@ -3034,6 +3034,7 @@ hardware to another recording server and of hot standby.
 | Workflows of every outside contributor wait for the owner's approval; only actions pinned to a commit run; only an administrator makes `v*` tags | Owner's decision (2026-12-16); settings of the repository, listed in `RELEASING.md`. |
 | Test data uses documentation address ranges and invented ids and names | Addresses and ids of the test system had found their way into tests. |
 | A storage and its archives are shown as a flow, Record → Archive → Deleted, like the rules, always from top to bottom, never side by side | Owner's wish (2026-12-16): what happens to a recording, and when, is read from top to bottom. |
+| What is built counts as built in the feature sheet, the README and the docs, tried against a real system or not | Owner's decision (2026-12-16): users report in issues what does not work. The guide for us keeps what was never run. |
 | XVideo-Wall: own entries, administrators only; targets are users and user groups, never screens; no conditions inside an entry; its own tab that never takes the Archive, a dialog or the Configuration; firings are log lines, changes and Show now Activity entries | Owner's decisions (2026-12-16): Milestone's Smart Wall stays out; what an operator does is not taken from them; conditions are a rule's work. |
 | XVideo-Wall listens with the service account, one events socket, only while somebody of an entry views | One connection whatever the number of pages; nothing is held open for nobody. What is shown is read with each user's own login, so the wall adds no right. |
 | Activity names Milestone's reason on every refused write (owner's decision, 2026-12-16) | "It failed" sends the administrator to the log; the reason is known at that moment. |

@@ -11,13 +11,13 @@ export const counted = rows.filter((r) => r.effort !== 'impossible');
 
 const weight = (r: Row) => data.statuses[r.status as keyof typeof data.statuses]?.weight ?? 0;
 
-/** Built and built differently count 1, built but not tried 0.5, missing 0 (also extreme effort). */
+/** Built and built differently count 1, missing 0 (also extreme effort). */
 export const percent = Math.round((counted.reduce((sum, r) => sum + weight(r), 0) / counted.length) * 100);
 
 /** The rule in one sentence, written from the weights in the data. */
 export function rule(): string {
 	const w = (k: keyof typeof data.statuses) => String(data.statuses[k].weight);
-	return `Each row compared with Milestone's clients counts: Built ${w('built')}, Built differently ${w('differ')}, Built but not tried ${w('untried')}, Missing ${w('missing')} (also when its effort is Extreme). `
+	return `Each row compared with Milestone's clients counts: Built ${w('built')}, Built differently ${w('differ')}, Missing ${w('missing')} (also when its effort is Extreme). `
 		+ `Rows whose effort is Impossible are left out of the total, as nobody can build them, and so are the rows of what only OpenXClient has. `
 		+ `${counted.length} of ${rows.length} rows are counted.`;
 }
@@ -26,7 +26,6 @@ export function rule(): string {
 export const kinds = [
 	{ key: 'built', label: data.statuses.built.label, of: (r: Row) => r.status === 'built' },
 	{ key: 'differ', label: data.statuses.differ.label, of: (r: Row) => r.status === 'differ' },
-	{ key: 'untried', label: data.statuses.untried.label, of: (r: Row) => r.status === 'untried' },
 	{ key: 'planned', label: 'Missing, planned', of: (r: Row) => r.status === 'missing' && r.plan === 'planned' && r.effort !== 'impossible' },
 	{ key: 'missing', label: 'Missing, not planned or left out', of: (r: Row) => r.status === 'missing' && r.plan !== 'planned' && r.effort !== 'impossible' },
 	{ key: 'impossible', label: 'Impossible', of: (r: Row) => r.effort === 'impossible' },
