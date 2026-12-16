@@ -29,13 +29,12 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use bytes::Bytes;
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
 use serde_json::{json, Value};
 use tokio::time::Instant;
 
 use crate::command::{Failed, Move};
-use crate::live::{Live, Recheck, Sockets, STOPPING};
+use crate::live::{Browser, Live, Recheck, Sockets, STOPPING};
 use crate::recorders::Recorder;
 
 /// How long things wait, and how much gets through. One place, so the tests can hurry.
@@ -60,13 +59,13 @@ pub struct Pace {
     /// How often a stop is tried after the socket has closed.
     pub last_stops: u32,
     /// And for how long at most, all tries together: less than the stop of the service waits
-    /// for the sockets (15 s, main.rs), so that the last try is not cut off unsaid.
+    /// for the sockets (`SOCKETS_WAIT`, main.rs), so that the last try is not cut off unsaid.
     pub last_within: Duration,
 }
 
 impl Default for Pace {
     fn default() -> Pace {
-        Pace { deadman: Duration::from_secs(2), burst: Duration::from_secs(5), calls: 5, window: Duration::from_secs(1), refusal: Duration::from_secs(60), recheck: Duration::from_secs(15), answer: Duration::from_secs(4), retry: Duration::from_millis(500), last_stops: 5, last_within: Duration::from_secs(12) }
+        Pace { deadman: Duration::from_secs(2), burst: Duration::from_secs(5), calls: 5, window: Duration::from_secs(1), refusal: Duration::from_secs(60), recheck: Duration::from_secs(15), answer: Duration::from_secs(4), retry: Duration::from_millis(500), last_stops: 5, last_within: Duration::from_secs(8) }
     }
 }
 
@@ -413,21 +412,16 @@ impl Hand {
 }
 
 async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, token: UserToken, rights: Rights) {
-    let (mut sink, mut source) = socket.split();
+    let (sink, mut source) = socket.split();
     let pace = ptz.pace.clone();
-    let send_within = ptz.live.pace.send;
+    let mut page = Browser::new(sink, ptz.live.pace.send);
     let mut door = ptz.sockets.enter();
-    macro_rules! say {
-        ($text:expr) => {
-            matches!(tokio::time::timeout(send_within, sink.send(Message::Text(crate::log::without_os_error(&$text).into_owned().into()))).await, Ok(Ok(())))
-        };
-    }
     let place = match ptz.live.place(&camera).await {
         Ok(place) => place,
         Err((_, text)) => {
             crate::warn!("ptz socket refused camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", &text));
-            say!(json!({ "type": "error", "text": text, "fatal": true }).to_string());
-            crate::live::close(&mut sink, false).await;
+            page.say(json!({ "type": "error", "text": text, "fatal": true }).to_string()).await;
+            page.close(false).await;
             return;
         }
     };
@@ -435,7 +429,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
     let mut steering = Steering::default();
     // One entry in Activity per row of moves: when it began, and when its last move ended.
     let mut burst: Option<(std::time::Instant, Option<Instant>, u32)> = None;
-    let mut open = say!(json!({ "type": "ready" }).to_string());
+    let mut open = page.say(json!({ "type": "ready" }).to_string()).await;
     let mut recheck = tokio::time::interval_at(Instant::now() + pace.recheck, pace.recheck);
     let mut check = Recheck::new(rights, pace.recheck * 3);
     let mut heard = Instant::now();
@@ -463,9 +457,9 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                 }
                 let first = steering.stops_failed == 0;
                 match hand.halt(&mut steering).await {
-                    Ok(()) => open = say!(json!({ "type": "stopped", "text": if !went_quiet { "" } else { "Stopped: the page did not confirm the move any more." } }).to_string()),
+                    Ok(()) => open = page.say(json!({ "type": "stopped", "text": if !went_quiet { "" } else { "Stopped: the page did not confirm the move any more." } }).to_string()).await,
                     // A stop that fails is said once, not with every try that follows.
-                    Err(failed) if first || matches!(failed, Failed::Fault { .. }) => open = say!(hand.refusal(&failed)),
+                    Err(failed) if first || matches!(failed, Failed::Fault { .. }) => open = page.say(hand.refusal(&failed)).await,
                     Err(_) => {}
                 }
                 continue;
@@ -479,7 +473,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                             let b = burst.get_or_insert((std::time::Instant::now(), None, 0));
                             (b.1, b.2) = (None, b.2 + 1);
                             moves += 1;
-                            open = say!(json!({ "type": "moving" }).to_string());
+                            open = page.say(json!({ "type": "moving" }).to_string()).await;
                         }
                         Err(failed) => {
                             // No answer is not a no: the camera may have started, or will when the
@@ -491,7 +485,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                             }
                             refusals += 1;
                             crate::warn!("ptz move not done camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", &failed.sentence()));
-                            open = say!(hand.refusal(&failed));
+                            open = page.say(hand.refusal(&failed)).await;
                         }
                     }
                     continue;
@@ -527,7 +521,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                                 let _ = hand.halt(&mut steering).await;
                             }
                             if ptz.take(&who, Instant::now()).is_err() {
-                                open = say!(json!({ "type": "error", "text": "That was too fast. Try again in a moment." }).to_string());
+                                open = page.say(json!({ "type": "error", "text": "That was too fast. Try again in a moment." }).to_string()).await;
                                 continue;
                             }
                             let name = place.name.clone();
@@ -576,7 +570,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                                 },
                                 Ask::Move(_) | Ask::Stop => continue,
                             };
-                            open = say!(reply);
+                            open = page.say(reply).await;
                         }
                     }
                 }
@@ -596,13 +590,13 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
                     break;
                 }
                 check.begin();
-                open = matches!(tokio::time::timeout(send_within, sink.send(Message::Ping(Bytes::new()))).await, Ok(Ok(())));
+                open = page.ping().await;
             }
             (may_move, preset) = check.answer() => {
                 may_preset = preset;
                 if !may_move {
                     reason = "signed out or no longer allowed";
-                    say!(json!({ "type": "error", "text": NO_LONGER, "fatal": true }).to_string());
+                    page.say(json!({ "type": "error", "text": NO_LONGER, "fatal": true }).to_string()).await;
                     break;
                 }
             }
@@ -640,13 +634,14 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
         }
     }
     crate::info!("ptz socket closed camera={camera} {} s={} asks={asks} moves={moves} refused={refusals} stopped={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), steering.moving.is_none(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
-    crate::live::close(&mut sink, reason == STOPPING).await;
+    page.close(reason == STOPPING).await;
     drop(door);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::SinkExt;
     use crate::live::tests::{bench, CAMERA};
 
     const MS: Duration = Duration::from_millis(1);
@@ -1157,5 +1152,11 @@ mod tests {
         let ended = tokio::time::timeout(Duration::from_secs(5), async { while let Some(Ok(message)) = late.next().await { if message.is_close() { return true } } true }).await;
         assert_eq!(ended, Ok(true));
         assert_eq!(ptz.close_all(Duration::from_secs(5)).await, 0);
+    }
+
+    #[test]
+    fn the_last_stops_end_before_the_service_gives_up_waiting_for_the_sockets() {
+        // Else the line that says the camera may still be moving is never written.
+        assert!(Pace::default().last_within < crate::SOCKETS_WAIT);
     }
 }

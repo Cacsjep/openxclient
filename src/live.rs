@@ -50,7 +50,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { max_upstreams: 16, max_viewers: 8, gop_bytes: 8 * 1024 * 1024, gop_frames: 300 }
+        Limits { max_upstreams: 64, max_viewers: 8, gop_bytes: 8 * 1024 * 1024, gop_frames: 300 }
     }
 }
 
@@ -77,12 +77,14 @@ pub struct Pace {
     pub ping: Duration,
     /// A browser that does not take a message within this is gone.
     pub send: Duration,
+    /// How long somebody waits to hear from Milestone where a camera is recorded.
+    pub place: Duration,
 }
 
 impl Default for Pace {
     fn default() -> Pace {
         let s = Duration::from_secs;
-        Pace { linger: s(5), recheck: s(15), dial: s(5), watchdog: s(10), no_video: s(30), healthy: s(30), masked: s(60), steps: [s(1), s(2), s(5), s(10), s(15)], ping: s(20), send: s(10) }
+        Pace { linger: s(5), recheck: s(15), dial: s(5), watchdog: s(10), no_video: s(30), healthy: s(30), masked: s(60), steps: [s(1), s(2), s(5), s(10), s(15)], ping: s(20), send: s(10), place: s(10) }
     }
 }
 
@@ -567,46 +569,22 @@ fn parent(item: &Value, kind: &str) -> Option<String> {
     parent["type"].as_str()?.eq_ignore_ascii_case(kind).then(|| id.to_string())
 }
 
-/// One item of the configuration. A private twin of `Milestone::get`, which this file may not
-/// reach: same address, same token, one more try when the token ran out.
-async fn rest(ms: &Milestone, path: &str) -> Result<Value, MsError> {
-    let url = format!("{}/api/rest/v1/{path}", ms.base());
-    let started = Instant::now();
-    let mut fresh = false;
-    loop {
-        let token = ms.token(fresh).await?;
-        let resp = ms.http().get(&url).bearer_auth(token).send().await.map_err(|e| ms.unreachable(&e))?;
-        let status = resp.status().as_u16();
-        let body = resp.text().await.map_err(|e| ms.unreachable(&e))?;
-        if status == 401 && !fresh {
-            fresh = true;
-            continue;
-        }
-        let ms_taken = started.elapsed().as_millis();
-        if !(200..300).contains(&status) {
-            crate::error!("GET {path} status={status} ms={ms_taken} as=service");
-            return Err(MsError { message: format!("GET {path} failed ({status})"), status: Some(status), bad_login: false });
-        }
-        if ms_taken >= 3000 {
-            crate::warn!("GET {path} status={status} ms={ms_taken} as=service slow=true");
-        } else {
-            crate::debug!("GET {path} status={status} ms={ms_taken} as=service");
-        }
-        let value: Value = serde_json::from_str(&body).map_err(|_| MsError::new(format!("GET {path}: the answer is not JSON")))?;
-        return Ok(value.get("data").cloned().unwrap_or(value));
-    }
-}
-
-/// Camera → hardware → recording server: two requests, and the list of recording servers.
 /// What is said of a camera Milestone does not have (any more).
 pub(crate) const NO_SUCH_CAMERA: &str = "Milestone has no camera with this id.";
 
+/// One item of the configuration. One that Milestone does not have is an answer, not a fault.
+async fn configured(ms: &Milestone, path: &str) -> Result<Value, MsError> {
+    let mut answer = ms.look_up(path).await?;
+    Ok(answer["data"].take())
+}
+
+/// Camera → hardware → recording server: two requests, and the list of recording servers.
 async fn locate(ms: &Milestone, conn: &Conn, camera: &str) -> Result<Place, Problem> {
-    let unavailable = |e: MsError| (Kind::Unavailable, e.message);
-    let item = rest(ms, &format!("cameras/{camera}")).await.map_err(|e| if e.status == Some(404) { (Kind::Error, NO_SUCH_CAMERA.to_string()) } else { unavailable(e) })?;
+    let unavailable = |e: MsError| (Kind::Unavailable, crate::api::said(&e));
+    let item = configured(ms, &format!("cameras/{camera}")).await.map_err(|e| if e.status == Some(404) { (Kind::Error, NO_SUCH_CAMERA.to_string()) } else { unavailable(e) })?;
     let name = [text_of(&item, "displayName"), text_of(&item, "name")].into_iter().find(|n| !n.is_empty()).unwrap_or_else(|| camera.to_string());
     let hardware = parent(&item, "hardware").ok_or_else(|| (Kind::Error, format!("Milestone does not say which hardware {name} belongs to.")))?;
-    let hardware = rest(ms, &format!("hardware/{hardware}")).await.map_err(unavailable)?;
+    let hardware = configured(ms, &format!("hardware/{hardware}")).await.map_err(unavailable)?;
     let recorder = parent(&hardware, "recordingServers").ok_or_else(|| (Kind::Error, format!("Milestone does not say which recording server records {name}.")))?;
     let recorder = conn.recorders().await.map_err(unavailable)?.into_iter().find(|r| r.id.eq_ignore_ascii_case(&recorder));
     let recorder = recorder.ok_or_else(|| (Kind::Unavailable, format!("Milestone does not list the recording server that records {name}.")))?;
@@ -767,16 +745,63 @@ impl Drop for Door {
     }
 }
 
-/// Closes the socket to the browser. When the service stops, with the code for "going away"
-/// (1001), so that the page can tell it from a camera that ended.
-pub(crate) async fn close(sink: &mut futures::stream::SplitSink<WebSocket, Message>, stopping: bool) {
-    let closing = async {
-        if stopping {
-            let _ = sink.send(Message::Close(Some(axum::extract::ws::CloseFrame { code: axum::extract::ws::close_code::AWAY, reason: "The service is stopping".into() }))).await;
+/// The browser's end of a socket (live, recordings, PTZ): how long it may take a message, and
+/// what went to it, for the line at its end.
+pub(crate) struct Browser {
+    sink: futures::stream::SplitSink<WebSocket, Message>,
+    within: Duration,
+    pub sent: u64,
+    pub bytes: u64,
+}
+
+impl Browser {
+    pub(crate) fn new(sink: futures::stream::SplitSink<WebSocket, Message>, within: Duration) -> Browser {
+        Browser { sink, within, sent: 0, bytes: 0 }
+    }
+
+    async fn put(&mut self, message: Message) -> bool {
+        matches!(tokio::time::timeout(self.within, self.sink.send(message)).await, Ok(Ok(())))
+    }
+
+    /// Whether the browser took it; one that did not is gone or too slow.
+    pub(crate) async fn send(&mut self, out: Out) -> bool {
+        let (message, size) = match out {
+            Out::Text(text) => {
+                let text = crate::log::without_os_error(&text).into_owned();
+                let size = text.len();
+                (Message::Text(text.into()), size)
+            }
+            Out::Binary(data) => {
+                let size = data.len();
+                (Message::Binary(data), size)
+            }
+        };
+        let went = self.put(message).await;
+        if went {
+            (self.sent, self.bytes) = (self.sent + 1, self.bytes + size as u64);
         }
-        let _ = sink.close().await;
-    };
-    let _ = tokio::time::timeout(Duration::from_secs(2), closing).await;
+        went
+    }
+
+    pub(crate) async fn say(&mut self, word: String) -> bool {
+        self.send(Out::Text(word)).await
+    }
+
+    pub(crate) async fn ping(&mut self) -> bool {
+        self.put(Message::Ping(Bytes::new())).await
+    }
+
+    /// Closes the socket. When the service stops, with the code for "going away" (1001), so that
+    /// the page can tell it from a camera that ended.
+    pub(crate) async fn close(&mut self, stopping: bool) {
+        let closing = async {
+            if stopping {
+                let _ = self.sink.send(Message::Close(Some(axum::extract::ws::CloseFrame { code: axum::extract::ws::close_code::AWAY, reason: "The service is stopping".into() }))).await;
+            }
+            let _ = self.sink.close().await;
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), closing).await;
+    }
 }
 
 /// A question to Milestone that a socket asks now and then (whether its user still may). It is
@@ -816,6 +841,10 @@ impl<T> Recheck<T> {
     }
 }
 
+/// Where one camera is recorded, and since when that is known. Each camera has a lock of its own:
+/// two who ask for one ask Milestone once, and no camera waits for another.
+type Known = Arc<tokio::sync::Mutex<Option<(Place, Instant)>>>;
+
 /// All live streams, and what they need to reach a recording server.
 pub struct Live {
     pub(crate) conn: Arc<Conn>,
@@ -824,7 +853,8 @@ pub struct Live {
     pub limits: Limits,
     pub(crate) pace: Pace,
     streams: Mutex<HashMap<Key, Arc<Stream>>>,
-    places: tokio::sync::Mutex<HashMap<String, (Place, Instant)>>,
+    /// By camera.
+    places: Mutex<HashMap<String, Known>>,
     /// Cameras whose video no browser can play, with why and since when.
     pictures: Mutex<HashMap<String, (String, Instant)>>,
     /// Whose watching of which camera Activity already has, see `note_watching`.
@@ -874,18 +904,15 @@ async fn abandoned(viewers: &watch::Sender<usize>, linger: Duration) {
 impl Live {
     pub fn new(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>) -> Arc<Live> {
         let number = |key: &str, default: usize| store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=256).contains(n)).unwrap_or(default);
-        let limits = Limits { max_upstreams: number("liveMaxStreams", 64), max_viewers: number("liveMaxViewers", 8), ..Limits::default() };
+        let most = Limits::default();
+        let limits = Limits { max_upstreams: number("liveMaxStreams", most.max_upstreams), max_viewers: number("liveMaxViewers", most.max_viewers), ..most };
         Live::with(conn, recorders, store, limits, Pace::default())
     }
 
     pub(crate) fn with(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>, limits: Limits, pace: Pace) -> Arc<Live> {
-        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: tokio::sync::Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), http: Mutex::new(None), sockets: Sockets::default() })
+        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), http: Mutex::new(None), sockets: Sockets::default() })
     }
 
-    /// Starts watching a stream, opening it when nobody does yet. The error is the sentence for
-    /// whoever cannot be let in.
-    /// The limit of a camera counts people: one person with the camera in several windows or
-    /// cells is one (a page shows a camera through one connection anyway), up to `OWN` connections.
     /// How many streams are open and how many viewers they have together, with the limits.
     pub fn figures(&self) -> Value {
         let streams = self.streams.lock().unwrap();
@@ -904,6 +931,10 @@ impl Live {
         left
     }
 
+    /// Starts watching a stream, opening it when nobody does yet. The error is the sentence for
+    /// whoever cannot be let in.
+    /// The limit of a camera counts people: one person with the camera in several windows or
+    /// cells is one (a page shows a camera through one connection anyway), up to `OWN` connections.
     pub fn join(self: &Arc<Self>, key: &Key, who: &str) -> Result<Viewer, String> {
         const OWN: usize = 16;
         let mut streams = self.streams.lock().unwrap();
@@ -939,23 +970,33 @@ impl Live {
     }
 
     pub(crate) async fn place(&self, camera: &str) -> Result<Place, Problem> {
-        let mut places = self.places.lock().await;
-        if let Some((place, at)) = places.get(camera) {
-            if at.elapsed() < PLACE_FOR {
-                return Ok(place.clone());
-            }
+        let slot = {
+            let mut places = self.places.lock().unwrap();
+            // Those that are asked for right now stay, the others as long as what they hold counts.
+            places.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.try_lock().is_ok_and(|known| known.as_ref().is_some_and(|(_, at)| at.elapsed() < PLACE_FOR)));
+            places.entry(camera.to_string()).or_default().clone()
+        };
+        let late = || (Kind::Unavailable, "Milestone did not say in time where this camera is recorded.".to_string());
+        let until = tokio::time::Instant::now() + self.pace.place;
+        let mut known = tokio::time::timeout_at(until, slot.lock_owned()).await.map_err(|_| late())?;
+        if let Some((place, _)) = known.as_ref().filter(|(_, at)| at.elapsed() < PLACE_FOR) {
+            return Ok(place.clone());
         }
         let ms = self.conn.need().map_err(|e| (Kind::Unavailable, e.message))?;
-        let late = || (Kind::Unavailable, "Milestone did not say in time where this camera is recorded.".to_string());
-        let place = tokio::time::timeout(Duration::from_secs(10), locate(&ms, &self.conn, camera)).await.unwrap_or_else(|_| Err(late()))?;
-        places.retain(|_, (_, at)| at.elapsed() < PLACE_FOR);
-        places.insert(camera.to_string(), (place.clone(), Instant::now()));
-        Ok(place)
+        // Asked to its end on a task of its own: a request given up half way could be the one the
+        // breaker waits for, and nobody's requests would go out until it stops waiting.
+        let (conn, camera) = (self.conn.clone(), camera.to_string());
+        let asking = crate::log::spawn(async move {
+            let place = locate(&ms, &conn, &camera).await?;
+            *known = Some((place.clone(), Instant::now()));
+            Ok(place)
+        });
+        tokio::time::timeout_at(until, asking).await.ok().and_then(Result::ok).unwrap_or_else(|| Err(late()))
     }
 
     /// After a recording server could not be reached: where the camera is recorded is asked anew.
-    pub(crate) async fn forget(&self, camera: &str) {
-        self.places.lock().await.remove(camera);
+    pub(crate) fn forget(&self, camera: &str) {
+        self.places.lock().unwrap().remove(camera);
     }
 
     /// The addresses of a recording server. A name this computer cannot resolve is reached
@@ -1107,7 +1148,7 @@ impl Live {
             Ok(found) => found,
             Err(text) => {
                 self.recorders.note_failed(&r.id, &text);
-                self.forget(camera).await;
+                self.forget(camera);
                 return again(Kind::Unavailable, text);
             }
         };
@@ -1131,7 +1172,7 @@ impl Live {
             }
             Checked::Unreachable(text) => {
                 self.recorders.note_failed(&r.id, &text);
-                self.forget(camera).await;
+                self.forget(camera);
                 return again(Kind::Unavailable, text);
             }
             // Not an answer about the camera: the video connection will tell.
@@ -1149,7 +1190,7 @@ impl Live {
             Err(e) => {
                 let text = if e.timed_out { format!("{} did not answer at {} within {seconds} seconds. OpenXClient needs a direct network path to the recording server on this port.", r.name, r.uri) } else { recorders::unreachable(&r.name, &r.uri, false, &e.why) };
                 self.recorders.note_failed(&r.id, &text);
-                self.forget(camera).await;
+                self.forget(camera);
                 return again(Kind::Unavailable, text);
             }
         };
@@ -1326,13 +1367,13 @@ pub(crate) fn note_watching(noted: &Noted, who: &str, camera: &str, now: Instant
 }
 
 async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, size: Size, allowed: Allowed) {
-    let (mut sink, mut source) = socket.split();
+    let (sink, mut source) = socket.split();
     let pace = live.pace.clone();
+    let mut page = Browser::new(sink, pace.send);
     let began = Instant::now();
     let mut door = live.sockets.enter();
     crate::info!("live socket open camera={camera} size={} {}", if size == Size::Tile { "tile" } else { "full" }, crate::log::kv("user", &who));
-    // What went to the browser, and why the socket ended, for the line at its end.
-    let (mut sent, mut bytes) = (0u64, 0u64);
+    // Why the socket ended, for the line at its end.
     let mut reason = "";
     // The name is asked for on the side, so that the picture does not wait for the activity log.
     let naming = {
@@ -1358,27 +1399,9 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + pace.ping, pace.ping);
     let mut check = Recheck::new(allowed, pace.ping * 3);
 
-    macro_rules! send {
-        ($out:expr) => {{
-            let message = match $out {
-                Out::Text(text) => Message::Text(crate::log::without_os_error(&text).into_owned().into()),
-                Out::Binary(data) => Message::Binary(data),
-            };
-            let size = match &message {
-                Message::Text(text) => text.len(),
-                Message::Binary(data) => data.len(),
-                _ => 0,
-            };
-            let went = matches!(tokio::time::timeout(pace.send, sink.send(message)).await, Ok(Ok(())));
-            if went {
-                (sent, bytes) = (sent + 1, bytes + size as u64);
-            }
-            went
-        }};
-    }
     macro_rules! say {
         ($kind:expr, $text:expr, $retry:expr) => {
-            send!(Out::Text(State::new($kind, $text, $retry).json()))
+            page.say(State::new($kind, $text, $retry).json()).await
         };
     }
 
@@ -1406,7 +1429,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                             break;
                         }
                         if let Some(out) = relay.pass(&item) {
-                            if !send!(out) {
+                            if !page.send(out).await {
                                 break 'serve;
                             }
                         }
@@ -1432,7 +1455,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                 }
                 Ok(item) => {
                     if let Some(out) = relay.pass(&item) {
-                        open = send!(out);
+                        open = page.send(out).await;
                     }
                 }
                 Err(RecvError::Lagged(_)) => {
@@ -1449,7 +1472,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                     relay.lagged();
                     for item in viewer.as_ref().map(|v| v.stream.now()).unwrap_or_default() {
                         if let Some(out) = relay.pass(&item) {
-                            if !send!(out) {
+                            if !page.send(out).await {
                                 break 'serve;
                             }
                         }
@@ -1489,7 +1512,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                     break;
                 }
                 check.begin();
-                open = matches!(tokio::time::timeout(pace.send, sink.send(Message::Ping(Bytes::new()))).await, Ok(Ok(())));
+                open = page.ping().await;
             }
             still = check.answer() => {
                 if !still {
@@ -1505,9 +1528,9 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
         }
     }
     drop(viewer);
-    close(&mut sink, reason == STOPPING).await;
+    page.close(reason == STOPPING).await;
     let name = naming.await.unwrap_or_else(|_| camera.clone());
-    crate::info!("live socket closed camera={camera} {} s={} sent={sent} bytes={bytes} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
+    crate::info!("live socket closed camera={camera} {} s={} sent={} bytes={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), page.sent, page.bytes, crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
     if began.elapsed() >= WATCH_NOTED {
         live.store.audit(&who, "Live view ended", &format!("{name}: watched for {}", watched(began.elapsed())), true);
     }
@@ -1572,7 +1595,7 @@ pub(crate) mod tests {
         let pace = Pace::default();
         assert_eq!((pace.linger.as_secs(), pace.recheck.as_secs(), pace.dial.as_secs(), pace.watchdog.as_secs(), pace.healthy.as_secs(), pace.ping.as_secs()), (5, 15, 5, 10, 30, 20));
         let limits = Limits::default();
-        assert_eq!((limits.max_upstreams, limits.max_viewers, limits.gop_bytes, limits.gop_frames), (16, 8, 8 * 1024 * 1024, 300));
+        assert_eq!((limits.max_upstreams, limits.max_viewers, limits.gop_bytes, limits.gop_frames), (64, 8, 8 * 1024 * 1024, 300));
     }
 
     #[test]
@@ -1960,6 +1983,10 @@ pub(crate) mod tests {
         pub resized_from: Option<u64>,
         /// After this many requests for recordings nothing more is answered.
         pub silent_after: Option<usize>,
+        /// A renewed token (`connectupdate`) is refused on connections for recordings.
+        pub refuse_update: bool,
+        /// The ids of the cameras asked for through the configuration.
+        pub looked_up: Vec<String>,
     }
 
     pub(crate) struct Fake {
@@ -1971,7 +1998,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, presets: vec![], stops_fail: 0, late: None, resized_from: None, silent_after: None }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, presets: vec![], stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2031,7 +2058,7 @@ pub(crate) mod tests {
                 }
             }
             let (status, text) = Fake::answer(&head, &String::from_utf8_lossy(&seen), &base, &script);
-            let late = script.lock().unwrap().late.filter(|(method, _)| head.contains(&format!("/{method}\"")));
+            let late = script.lock().unwrap().late.filter(|(method, _)| head.contains(&format!("/{method}\"")) || head.lines().next().is_some_and(|line| line.contains(method)));
             if let Some((_, wait)) = late {
                 tokio::time::sleep(wait).await;
             }
@@ -2040,6 +2067,9 @@ pub(crate) mod tests {
 
         fn answer(head: &str, body: &str, base: &str, script: &Mutex<Script>) -> (u16, String) {
             let line = head.lines().next().unwrap_or("");
+            if let Some(id) = line.split("/cameras/").nth(1).and_then(|rest| rest.split([' ', '?', '/']).next()) {
+                script.lock().unwrap().looked_up.push(id.to_string());
+            }
             let item = |id: &str, name: &str, parent_kind: &str, parent: &str| (200, json!({ "data": { "id": id, "name": name, "displayName": name, "enabled": true, "relations": { "self": { "type": "x", "id": id }, "parent": { "type": parent_kind, "id": parent } } } }).to_string());
             if line.contains("/API/IDP/connect/token") {
                 (200, "{\"access_token\":\"oauth-secret\",\"expires_in\":3600}".into())
@@ -2129,7 +2159,7 @@ pub(crate) mod tests {
                     let mut script = script.lock().unwrap();
                     if method == "connectupdate" {
                         script.updates.push(request.clone());
-                        reply("connectupdate", true, "")
+                        reply("connectupdate", !script.refuse_update, "")
                     } else {
                         script.asked.push(format!("{method} {}", text("time")).trim().to_string());
                         let last = script.recorded.len().saturating_sub(1);
@@ -2259,7 +2289,7 @@ pub(crate) mod tests {
     /// Everything waits a fraction of what it waits in service.
     pub(crate) fn fast() -> Pace {
         let ms = Duration::from_millis;
-        Pace { linger: ms(300), recheck: ms(300), dial: ms(3000), watchdog: ms(400), no_video: ms(1500), healthy: ms(30_000), masked: ms(300), steps: [ms(50), ms(100), ms(150), ms(200), ms(250)], ping: ms(20_000), send: ms(10_000) }
+        Pace { linger: ms(300), recheck: ms(300), dial: ms(3000), watchdog: ms(400), no_video: ms(1500), healthy: ms(30_000), masked: ms(300), steps: [ms(50), ms(100), ms(150), ms(200), ms(250)], ping: ms(20_000), send: ms(10_000), place: ms(10_000) }
     }
 
     pub(crate) struct Bench {
@@ -2776,5 +2806,31 @@ pub(crate) mod tests {
         };
         assert_eq!(closed, Some(CloseCode::Away));
         assert!(lines().iter().any(|line| line.contains("live socket closed") && line.contains(&format!("camera={CAMERA}")) && line.contains("reason=\"the service is stopping\"")), "{:?}", lines());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_camera_milestone_is_slow_to_find_holds_up_no_other_and_is_asked_for_once() {
+        let b = bench(Limits::default()).await;
+        // Milestone takes its time for the hardware of the far camera.
+        b.fake.set(|s| s.late = Some((FAR_HARDWARE, Duration::from_millis(1500))));
+        let slow = |live: Arc<Live>| tokio::spawn(async move { live.place(FAR_CAMERA).await.map(|p| p.name).map_err(|(_, text)| text) });
+        let (one, two) = (slow(b.live.clone()), slow(b.live.clone()));
+        b.fake.until("the far camera is asked for", |s| !s.looked_up.is_empty()).await;
+        assert_eq!(b.live.place(CAMERA).await.map(|p| p.name).map_err(|(_, text)| text).unwrap(), "Front door");
+        b.live.forget(CAMERA);
+        assert!(!one.is_finished() && !two.is_finished(), "another camera waited for the slow one");
+        assert_eq!((one.await.unwrap().unwrap(), two.await.unwrap().unwrap()), ("Far camera".to_string(), "Far camera".to_string()));
+        assert_eq!(b.fake.get(|s| s.looked_up.iter().filter(|id| *id == FAR_CAMERA).count()), 1, "who waits for the same camera takes the same answer");
+
+        // Who waits gives up in time; the question goes on, and its answer serves the next.
+        let hasty = Live::with(b.live.conn.clone(), b.recorders.clone(), b.store.clone(), Limits::default(), Pace { place: Duration::from_millis(200), ..fast() });
+        assert_eq!(hasty.place(FAR_CAMERA).await.map(|p| p.name).map_err(|(_, text)| text).unwrap_err(), "Milestone did not say in time where this camera is recorded.");
+        let began = Instant::now();
+        while hasty.place(FAR_CAMERA).await.map(|p| p.name).ok().as_deref() != Some("Far camera") {
+            assert!(began.elapsed() < Duration::from_secs(8), "the answer never came");
+        }
+        assert_eq!(b.fake.get(|s| s.looked_up.iter().filter(|id| *id == FAR_CAMERA).count()), 2);
+        // A camera Milestone does not have is said as such, not as a failed request.
+        assert_eq!(b.live.place("00000000-0000-0000-0000-00000000dead").await.map(|p| p.name).map_err(|(_, text)| text).unwrap_err(), NO_SUCH_CAMERA);
     }
 }

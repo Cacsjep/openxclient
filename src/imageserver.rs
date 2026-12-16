@@ -155,7 +155,7 @@ impl Framer {
                     }
                     return Ok(None);
                 };
-                let text: String = self.buf[..end].iter().map(|b| *b as char).collect();
+                let text = String::from_utf8_lossy(&self.buf[..end]).into_owned();
                 self.buf.advance(end + 4);
                 match text.as_bytes()[0] {
                     b'<' => self.xml(&text),
@@ -452,7 +452,7 @@ impl Client {
         self.write(goto_xml(self.request, time_ms)).await.map(|_| self.request)
     }
 
-        pub async fn step(&mut self, step: Step) -> Result<u32, String> {
+    pub async fn step(&mut self, step: Step) -> Result<u32, String> {
         self.request += 1;
         self.write(step_xml(self.request, step)).await.map(|_| self.request)
     }
@@ -1062,5 +1062,11 @@ mod tests {
             let _ = far.read(&mut [0u8; 4096]).await;
         });
         assert!(Client::new(Box::new(near), "c", Picture::Raw).connect("t").await.is_err());
+    }
+
+    #[test]
+    fn a_reason_with_letters_beyond_ascii_is_read_as_it_was_written() {
+        let seen = events(&reply("connect", false, "Zugriff verweigert für Gerät"));
+        assert!(matches!(&seen[..], [Event::Reply { connected: Some(false), reason, .. }] if reason == "Zugriff verweigert für Gerät"), "{seen:?}");
     }
 }

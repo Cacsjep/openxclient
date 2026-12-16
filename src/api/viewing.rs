@@ -299,17 +299,13 @@ const CAMERA_ITEM: &str = "VideoOS.RemoteClient.Application.Data.ContentTypes.Ca
 const EMPTY_ITEM: &str = "VideoOS.RemoteClient.Application.Data.Configuration.EmptyViewItem, VideoOS.RemoteClient.Application";
 const NO_STREAM: &str = "00000000-0000-0000-0000-000000000000";
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
-}
-
 fn unescape(text: &str) -> String {
     text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
 /// The item of a cell that shows a camera, as the Smart Client writes one (measured on 2026 R2).
 fn camera_item(id: &str, camera: &str, name: &str, client: &str) -> String {
-    let name = escape(name);
+    let name = crate::recorders::xml_escape(name);
     format!("<viewitem id=\"{id}\" displayname=\"Camera ViewItem\" shortcut=\"\" type=\"{CAMERA_ITEM}\" smartClientId=\"{client}\"><iteminfo cameraid=\"{camera}\" lastknowncameradisplayname=\"{name}\" livestreamid=\"{NO_STREAM}\" maintainimageaspectratio=\"True\" usedefaultdisplaysettings=\"True\" showtitlebar=\"True\" updateonmotiononly=\"False\" soundonmotion=\"0\" soundonevent=\"0\" smartsearchgridwidth=\"0\" smartsearchgridheight=\"0\" smartsearchgridmask=\"\" pointandclickmode=\"0\" usingproperties=\"True\" /><properties><property name=\"cameraid\" value=\"{camera}\" /><property name=\"lastknowncameradisplayname\" value=\"{name}\" /></properties></viewitem>")
 }
 
