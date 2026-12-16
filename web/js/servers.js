@@ -144,8 +144,8 @@ function storageTab(cfg, x, id) {
     const gone = info && info.isAvailable === false;
     return [h('tr', {},
       h('th', {}, h('span', { class: 'srv-name' }, s.name, s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null), h('span', { class: 'sub', 'data-tip': s.diskPath }, s.diskPath)),
-      h('td', {}, gone ? h('span', { class: 'bad' }, 'Not available') : part === null ? '–' : [fullBar(part, part >= 97 ? 'bad' : part >= 90 ? 'warn' : '', bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
-        part >= 90 ? said('warn', part >= 97 ? 'Full' : 'Nearly full', part >= 97 ? 'bad' : 'warn') : null,
+      h('td', {}, gone ? h('span', { class: 'bad' }, 'Not available') : part === null ? '–' : [fullBar(part, part >= 95 ? 'bad' : part >= 90 ? 'warn' : '', bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
+        part >= 90 ? said('warn', part >= 95 ? 'Full' : 'Nearly full', part >= 95 ? 'bad' : 'warn') : null,
         h('span', { class: 'sub' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`)]),
       h('td', {}, keeps(s.retainMinutes)),
       h('td', { class: 'mid', 'data-tip': s.devices === null ? null : `${plural(s.devices, 'device')} of this recording server record to it` }, s.devices === null ? '–' : String(s.devices)),
