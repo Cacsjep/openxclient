@@ -1,6 +1,6 @@
 //! Alarms of Milestone (the Alarm Manager): the open ones of who is signed in, what changed since
-//! a moment, one alarm with its history, and acknowledging, holding, closing, assigning and
-//! commenting. Every call goes out with the signed-in user's own login, so Milestone decides
+//! a moment, one alarm with its history, and acknowledging, holding, closing, assigning (to whom:
+//! `assignees.rs`), changing the priority and commenting. Every call goes out with the signed-in user's own login, so Milestone decides
 //! which alarms they see and may change. What all share and is configuration (the states, the
 //! priorities, the alarm definitions with their related cameras, the reasons for closing) is
 //! read with the service's login and kept a few minutes; the cameras of an alarm are filtered to
@@ -30,7 +30,7 @@ const CHANGES_AT_MOST: u32 = 500;
 /// when the filter changes, and for one alarm when it is opened.
 const LISTS_A_MINUTE: u32 = 20;
 const CHANGES_A_MINUTE: u32 = 30;
-const DETAILS_A_MINUTE: u32 = 60;
+pub(super) const DETAILS_A_MINUTE: u32 = 60;
 const ACTS_A_MINUTE: u32 = 30;
 /// The most alarms one request changes, and the longest comment and reason.
 pub(crate) const ACT_AT_MOST: usize = 100;
@@ -92,7 +92,7 @@ fn since_filter(since: &str) -> Result<String, ApiError> {
 
 /// What a reading of one alarm answers when Milestone does not give it: measured on 2026 R2, an
 /// alarm the user may not see is a 403 (with an empty body), not a 404.
-fn not_this_one(e: MsError) -> ApiError {
+pub(super) fn not_this_one(e: MsError) -> ApiError {
     match e.status {
         Some(404) => super::not_found("This alarm"),
         Some(403) | Some(401) if e.retry_in().is_none() => fail(StatusCode::FORBIDDEN, NOT_THIS_ONE),
@@ -117,6 +117,8 @@ pub(crate) struct Definition {
     cameras: Vec<String>,
     reason: bool,
     comment: bool,
+    /// Administrators are among the people its alarms may be assigned to.
+    admins: bool,
 }
 
 #[derive(Default, Debug)]
@@ -135,6 +137,10 @@ impl Book {
         self.states.iter().find(|(l, ..)| *l == level).map(|(_, id, _)| id.as_str())
     }
 
+    pub(super) fn assignable_to_admins(&self, definition: Option<&str>) -> bool {
+        definition.and_then(|id| self.definitions.get(id)).is_some_and(|d| d.admins)
+    }
+
     fn name_of(list: &[(u64, String, String)], level: u64) -> Option<String> {
         list.iter().find(|(l, ..)| *l == level).map(|(.., name)| name.clone())
     }
@@ -150,7 +156,7 @@ fn definitions(v: &Value) -> HashMap<String, Definition> {
     let flag = |d: &Value, key: &str| d[key].as_bool().unwrap_or_else(|| d[key].as_str().is_some_and(|s| s.eq_ignore_ascii_case("true")));
     v["array"].as_array().map(|a| a.iter().filter_map(|d| {
         let cameras = d["relatedCameraList"].as_array().map(|l| l.iter().filter(|c| c["type"] == "cameras").filter_map(|c| c["id"].as_str()).map(str::to_lowercase).filter(|id| id != ZERO).collect()).unwrap_or_default();
-        Some((d["id"].as_str()?.to_lowercase(), Definition { cameras, reason: flag(d, "requireReasonOnClose"), comment: flag(d, "requireCommentOnClose") }))
+        Some((d["id"].as_str()?.to_lowercase(), Definition { cameras, reason: flag(d, "requireReasonOnClose"), comment: flag(d, "requireCommentOnClose"), admins: flag(d, "assignableToAdmins") }))
     }).collect()).unwrap_or_default()
 }
 
@@ -173,7 +179,7 @@ static BOOKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Arc<Shelf>>>>
 
 /// The book of the management server, read with the service's login (with the user's own when
 /// the service is not connected) and kept for five minutes. What cannot be read is empty.
-async fn book(app: &App, me: &Me) -> Arc<Book> {
+pub(super) async fn book(app: &App, me: &Me) -> Arc<Book> {
     let client: Arc<Milestone> = app.conn.client().unwrap_or_else(|| me.client.clone());
     let shelf = BOOKS.lock().unwrap().entry(client.login_key()).or_default().clone();
     kept_or_read(&shelf, move || read_book(client)).await
@@ -287,7 +293,7 @@ fn cameras_of(a: &Value, book: &Book, seen: &Option<Arc<Visible>>) -> Vec<String
 
 /// The definition an alarm was raised by: the first rule of its data (measured on 2026 R2: every
 /// alarm of the test system named one, and its name is the alarm's).
-fn definition_of(a: &Value) -> Option<String> {
+pub(super) fn definition_of(a: &Value) -> Option<String> {
     a["data"]["rules"][0]["id"].as_str().map(str::to_lowercase)
 }
 
@@ -295,7 +301,7 @@ fn alarm_out(a: &Value, book: &Book, seen: &Option<Arc<Visible>>) -> Value {
     json!({
         "id": a["id"].as_str().unwrap_or("").to_lowercase(), "localId": a["localId"], "name": a["name"], "message": a["message"], "source": a["sourceName"],
         "time": a["time"], "updated": a["lastUpdatedTime"],
-        "priority": { "level": a["priority"]["level"], "name": a["priority"]["name"] }, "state": { "level": a["state"]["level"], "name": a["state"]["name"] },
+        "priority": { "id": a["priority"]["id"].as_str().map(str::to_lowercase), "level": a["priority"]["level"], "name": a["priority"]["name"] }, "state": { "level": a["state"]["level"], "name": a["state"]["name"] },
         "assignedTo": text(&a["assignedTo"]), "cameras": cameras_of(a, book, seen),
     })
 }
@@ -311,7 +317,7 @@ fn listed(read: &Value) -> &[Value] {
 
 /// `GET /api/alarms?state=open|new|inprogress|onhold|closed`: the alarms of that state the user
 /// may see, newest first, at most 1000; `more` when there are further ones; `cursor` is the moment
-/// to read the changes from.
+/// to read the changes from, and `priorities` what the priority of an alarm can be changed to.
 pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     let filter = state_filter(q.get("state").map(String::as_str).unwrap_or("open"))?;
     not_too_often(&me.user, "alarm lists", LISTS_A_MINUTE)?;
@@ -321,8 +327,11 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     let all = listed(&read);
     // Nothing changed yet: from a minute ago, by the clock of the service.
     let from = cursor(all, None).unwrap_or_else(|| Utc::now() - chrono::Duration::seconds(60));
+    let mut priorities = book.priorities.clone();
+    priorities.sort();
     Ok(Json(json!({
         "alarms": all.iter().map(|a| alarm_out(a, &book, &seen)).collect::<Vec<_>>(),
+        "priorities": priorities.iter().map(|(level, id, name)| json!({ "id": id, "level": level, "name": name })).collect::<Vec<_>>(),
         "more": !read["_links"]["next"].is_null(),
         "cursor": from.to_rfc3339_opts(SecondsFormat::Millis, true),
     })))
@@ -431,6 +440,10 @@ pub struct ActAsked {
     action: String,
     comment: Option<String>,
     reason: Option<String>,
+    /// Whom to assign to, as `assignees::people` names them; "" is nobody, none the signed-in user.
+    to: Option<String>,
+    /// The id of the new priority.
+    priority: Option<String>,
 }
 
 /// What may be done to an alarm, and the name of its entry in Activity.
@@ -440,6 +453,7 @@ pub(crate) enum Act {
     Hold,
     Close,
     Assign,
+    Priority,
     Comment,
 }
 
@@ -450,6 +464,7 @@ impl Act {
             "hold" => Act::Hold,
             "close" => Act::Close,
             "assign" => Act::Assign,
+            "priority" => Act::Priority,
             "comment" => Act::Comment,
             _ => return None,
         })
@@ -461,6 +476,7 @@ impl Act {
             Act::Hold => "Alarm put on hold",
             Act::Close => "Alarm closed",
             Act::Assign => "Alarm assigned",
+            Act::Priority => "Alarm priority changed",
             Act::Comment => "Alarm commented",
         }
     }
@@ -505,20 +521,36 @@ pub(crate) struct Asked {
     pub act: Act,
     pub comment: Option<String>,
     pub reason: Option<String>,
+    pub to: Option<String>,
+    pub priority: Option<String>,
 }
 
-pub(crate) fn check(asked: &ActAsked) -> Result<Asked, ApiError> {
-    let act = Act::of(&asked.action).ok_or_else(|| bad("This is not something that can be done to an alarm"))?;
-    if asked.ids.is_empty() || asked.ids.len() > ACT_AT_MOST {
+impl Asked {
+    /// Whom the alarm is assigned to, as it is written: the signed-in user when nobody was named.
+    fn assigned(&self, user: &str) -> String {
+        self.to.clone().unwrap_or_else(|| assignee(user))
+    }
+}
+
+/// The ids of 1 to 100 alarms, each once.
+pub(super) fn alarm_ids<'a>(asked: impl Iterator<Item = &'a str>) -> Result<Vec<String>, ApiError> {
+    let asked: Vec<&str> = asked.take(ACT_AT_MOST + 1).collect();
+    if asked.is_empty() || asked.len() > ACT_AT_MOST {
         return Err(bad(format!("Name 1 to {ACT_AT_MOST} alarms")));
     }
     let mut ids: Vec<String> = vec![];
-    for id in &asked.ids {
+    for id in asked {
         let id = alarm_id(id)?;
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
+    Ok(ids)
+}
+
+pub(crate) fn check(asked: &ActAsked) -> Result<Asked, ApiError> {
+    let act = Act::of(&asked.action).ok_or_else(|| bad("This is not something that can be done to an alarm"))?;
+    let ids = alarm_ids(asked.ids.iter().map(String::as_str))?;
     let comment = clean(asked.comment.as_deref(), COMMENT_AT_MOST, "comment")?;
     let reason = clean(asked.reason.as_deref(), REASON_AT_MOST, "reason")?;
     if act == Act::Comment && comment.is_none() {
@@ -527,7 +559,16 @@ pub(crate) fn check(asked: &ActAsked) -> Result<Asked, ApiError> {
     if reason.is_some() && act != Act::Close {
         return Err(bad("A reason is given only when an alarm is closed"));
     }
-    Ok(Asked { ids, act, comment, reason })
+    if asked.to.is_some() && act != Act::Assign {
+        return Err(bad("A person is named only when an alarm is assigned"));
+    }
+    if asked.to.as_ref().is_some_and(|to| to.chars().count() > 600 || to.chars().any(char::is_control)) {
+        return Err(bad("This alarm cannot be assigned to this person"));
+    }
+    if asked.priority.is_some() != (act == Act::Priority) {
+        return Err(bad("A priority is named when the priority of an alarm is changed, and only then"));
+    }
+    Ok(Asked { ids, act, comment, reason, to: asked.to.clone(), priority: asked.priority.as_ref().map(|id| id.to_lowercase()) })
 }
 
 /// The body of the PATCH. Measured on 2026 R2: a body with only the changed key is refused
@@ -538,17 +579,20 @@ fn body(asked: &Asked, book: &Book, user: &str, alarm: &Value) -> Result<Value, 
         Some(level) => book.state(level).ok_or("The states of alarms could not be read from Milestone")?.to_string(),
         None => alarm["state"]["id"].as_str().ok_or("Milestone did not say the state of this alarm")?.to_string(),
     };
-    let priority = alarm["priority"]["id"].as_str().ok_or("Milestone did not say the priority of this alarm")?;
+    let priority = match &asked.priority {
+        Some(id) => id,
+        None => alarm["priority"]["id"].as_str().ok_or("Milestone did not say the priority of this alarm")?,
+    };
     Ok(json!({
         "state": state,
         "priority": priority,
         "comment": asked.comment,
-        "assignedTo.displayName": (asked.act == Act::Assign).then(|| assignee(user)),
+        "assignedTo.displayName": (asked.act == Act::Assign).then(|| asked.assigned(user)),
         "reasonForClosing": asked.reason,
     }))
 }
 
-/// `POST /api/alarms/act` `{ids, action, comment?, reason?}`: does one thing to 1 to 100 alarms,
+/// `POST /api/alarms/act` `{ids, action, comment?, reason?, to?, priority?}`: does one thing to 1 to 100 alarms,
 /// one after the other, each with one entry in Activity, also when Milestone refused. Each alarm
 /// is read first with the user's login (its name for Activity, and whether closing it asks for a
 /// reason or a comment). Answers how many were done and what failed (`errors`); one alarm that
@@ -563,6 +607,9 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, Json(aske
                 return Err(bad("This is not one of the reasons for closing that Milestone has"));
             }
         }
+    }
+    if asked.priority.as_ref().is_some_and(|id| !book.priorities.iter().any(|(_, known, _)| known == id)) {
+        return Err(if book.priorities.is_empty() { fail(StatusCode::BAD_GATEWAY, "The priorities of alarms could not be read from Milestone") } else { bad("This is not one of the priorities Milestone has") });
     }
     if asked.act.level().is_some() && book.state(CLOSED).is_none() {
         return Err(fail(StatusCode::BAD_GATEWAY, "The states of alarms could not be read from Milestone"));
@@ -603,7 +650,16 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
     let def = definition_of(a).and_then(|d| book.definitions.get(&d));
     let mut detail = object.clone();
     if asked.act == Act::Assign {
-        detail.push_str(&format!(" to {}", assignee(&me.user)));
+        detail.push_str(&format!(" to {}", Some(asked.assigned(&me.user)).filter(|who| !who.is_empty()).as_deref().map_or("nobody".into(), |who| cut(who, 200))));
+    }
+    if let Some(id) = &asked.priority {
+        let now = a["priority"]["id"].as_str().unwrap_or("");
+        // Somebody else was faster: nothing to change, and nothing to write down.
+        if now.eq_ignore_ascii_case(id) && asked.comment.is_none() {
+            return Ok(());
+        }
+        let name = |id: &str| book.priorities.iter().find(|(_, known, _)| known.eq_ignore_ascii_case(id)).map_or("?", |(.., name)| name);
+        detail.push_str(&format!(": {} -> {}", a["priority"]["name"].as_str().unwrap_or_else(|| name(now)), name(id)));
     }
     if let Some(reason) = &asked.reason {
         detail.push_str(&format!(": reason “{}”", cut(reason, 200)));
@@ -623,6 +679,18 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
         if let Some(missing) = missing {
             app.store.audit(&me.user, asked.act.audit(), &format!("{detail} ({})", missing.to_lowercase()), false);
             return Err(Box::new((json!(name), bad(missing))));
+        }
+    }
+    // Somebody else is named: only who Milestone's own client would offer for this alarm, never any text.
+    if let Some(to) = asked.to.as_ref().filter(|to| !to.is_empty() && **to != assignee(&me.user)) {
+        let refused = match super::assignees::whom(app, me, book, id, a).await {
+            Ok(people) if people.contains(to) => None,
+            Ok(_) => Some(bad("This alarm cannot be assigned to this person")),
+            Err(e) => Some(e),
+        };
+        if let Some(e) = refused {
+            super::note_refused(app, &me.user, asked.act.audit(), &detail, &e);
+            return Err(Box::new((json!(name), e)));
         }
     }
     let patch = match body(asked, book, &me.user, a) {
@@ -646,7 +714,7 @@ mod tests {
     const CAM: &str = "cccccccc-0000-4000-8000-000000000001";
 
     fn asked(ids: &[&str], action: &str, comment: Option<&str>, reason: Option<&str>) -> ActAsked {
-        ActAsked { ids: ids.iter().map(|s| s.to_string()).collect(), action: action.into(), comment: comment.map(String::from), reason: reason.map(String::from) }
+        ActAsked { ids: ids.iter().map(|s| s.to_string()).collect(), action: action.into(), comment: comment.map(String::from), reason: reason.map(String::from), to: None, priority: None }
     }
 
     #[test]
@@ -665,6 +733,11 @@ mod tests {
         assert_eq!(refused(asked(&[A], "comment", Some("a\u{0}b"), None)), "A comment cannot hold control characters");
         assert_eq!(refused(asked(&[A], "hold", None, Some("x"))), "A reason is given only when an alarm is closed");
         assert!(check(&asked(&[A], "comment", Some("two\nlines"), None)).is_ok());
+        assert_eq!(refused(ActAsked { to: Some("anna".into()), ..asked(&[A], "hold", None, None) }), "A person is named only when an alarm is assigned");
+        assert_eq!(refused(ActAsked { to: Some("an\nna".into()), ..asked(&[A], "assign", None, None) }), "This alarm cannot be assigned to this person");
+        let priority = "A priority is named when the priority of an alarm is changed, and only then";
+        assert_eq!(refused(asked(&[A], "priority", None, None)), priority);
+        assert_eq!(refused(ActAsked { priority: Some("p".into()), ..asked(&[A], "comment", Some("x"), None) }), priority);
     }
 
     #[test]

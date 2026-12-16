@@ -283,13 +283,14 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\certificate.rs` | Own certificate: read, check, replace (PEM or PFX), back to self-signed. Administrators only. |
 | `api\devadmin.rs` | Device groups; hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up. |
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
-| `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
+| `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / priority / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
 | `api\overall.rs` | The overall security of every role for the lens Areas of the Roles page (6.5): one reading per login and management server in the background (`Readings::answer`), paced for the whole service (`EVERY`), kept (`KEEP`), paused while nobody asks (`UNWATCHED`), forgotten for a role by every route that changes its overall security or makes or deletes a role (`forget_role`). |
 | `api\presets.rs` | PTZ presets of a camera (6.13): `list` with what the user may do (`rights`: go, edit, lock), `position` (where the camera stands now), `go` (without a PTZ socket), `create`, `change` (only what differs, the id stays), `make_default`, `used` (the rules that name one), `remove`. Allow-list `Asked` / `wanted`, a name once per camera (`named_twice`). |
 | `api\logcsv.rs` | Activity, the log and Milestone's logs as CSV (`audit/csv`, `log/csv`, `milestone/logs/{kind}/csv`): the filtering of the pages (`Store::audit_below`, `log_filter`, `mslogs::read`), the upper ends, `file` (sent piece by piece, every cell through `log::scrub` and `csv_cell`, `X-Left-Out`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`). |
 | `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
 | `api\rule_stops.json` | The 18 built-in stop actions of a rule as measured on 2026 R2, with parameters and defaults; plug-in actions are not in it (`plugin_stop` asks Milestone). |
+| `api\assignees.rs` | Who an alarm may be assigned to (6.16): `whom` (one alarm, also the check of `alarms::act`), `people` (`GET /api/alarms/people`, who may see all the alarms named), `among`. |
 | `api\alarmdefs.rs` | Alarm definitions (section 6.17): list (every definition whole, with `names` of sources, cameras, priorities, event groups and events from shared readings: `groups_and_priorities`, `events_of_group`), one with names and choices, template, what an event group offers (`choices`), new (`make`), `look_ahead`, change, copy, delete; operator time limits (`TIME_LIMITS`), Milestone's form of an owner (`owner_text`). |
 | `api\events.rs` | The plain kinds of "Rules and events" (`THINGS`: user-defined events, time profiles, notification profiles, analytics events, generic events): list (with `used_by`), template, one, new, change, delete, `trigger`; `value_ok` (check of one value by its definition, also used by rules and alarm definitions); `choice_words` / `chosen` (a choice in words for Activity); `hidden` / `without_hidden` (keys named like a secret, section 5.5). |
 | `api\walls.rs` | XVideo-Wall entries (`admin_only`, path `walls`): list with `names` (`names_for`), new, change, delete, each checked against Milestone and the own data (`checked`: the event, users, user groups, view, XProtect view, cameras) and audited (`words`: the entry in words); "Show now" (`show_now`); the page socket `/api/wall` (`socket`) with what one user is told (`shaped`: a camera the user may not see is `null`, a view of somebody else that is not shared has no id). |
@@ -344,7 +345,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `tree.js` | The side of the Configuration: a rail of the areas (`rail`; Overview, Servers, Rules, Devices, Security with Users, Roles and Work schedules, System; a button per area the user has, the chosen one with a quiet grey fill and no bar, a state icon when something inside is down or warns, never a number; Alt+1… by place, 1 is the Overview) and beside it the tree of the chosen area alone under its name (`area`, kept in `sessionStorage` `oxc.area`). `select(key)` switches the rail to the area that holds the key (`areaOf`). The Overview opens its page and leaves the tree of the last area beside the rail, whose button then has a faint tint only. A search looks through every area, hits under the name of their area. A folded row whose branch holds a problem has the state icon at its end (`marker`, `problemsIn`). Node kinds, lazy loading, multi-select (Ctrl, Shift, Esc), context menus, F2 / F5 / Del, drag and drop, `deleteUsers`. `allNodes()`: the rows of all areas as this user has them, unfiltered (used by the smart bar). |
 | `pages.js` | The simpler pages (overview, user groups as cards (`groupsPage`: members as faces, "Asks for a reason", the work schedules that name it as chips), users, audit, logs, reports (`reportsPage`: three control cards, daily report, folder with its `folderError`, camera permissions, then the reports under the day they were written), settings). |
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
-| `ui.js` | Shared widgets: `menuAt` (entries `{label, icon, danger, disabled, key, run}` or `{sep: true}`; no title line; a line before what deletes; an entry with `items` opens a submenu beside it, by hover, press or →; ← goes back; the submenu stays once the pointer is on it), `confirmDialog`, `formDialog` (not closed by a press beside it once something was typed), `progressDialog`, `working`, `unsavedDialog`, `closeDialogs`, tables, `tableComfort` and `filterMenu` (4.5), `momentField` (4.5), `faces(names, most)` (people as overlapping initials, "+N" for the rest, all names as label and tip; `initials`), `rowKeys(box, selector, …)` (menu, arrows, Enter and Delete of the cards and rows of a list), `isMenuKey`, `said(icon, word, tone, cls)` (a state; `enabledWord(on)`), `keepFocus(button, panel)` (the focus back after a button that was switched off while it worked), `tag` / `tags` (chips that name things), `shareBar(parts)` (fill bar), `divider(handle, …)` (an edge to drag, by pointer and keys: both sides, the device page, table columns). |
+| `ui.js` | Shared widgets: `menuAt` (entries `{label, icon, tone, danger, disabled, key, run}` (`tone`: `high` or `medium`, the icon's colour) or `{sep: true}`; no title line; a line before what deletes; an entry with `items` opens a submenu beside it, by hover, press or →; ← goes back; the submenu stays once the pointer is on it), `confirmDialog`, `formDialog` (not closed by a press beside it once something was typed), `progressDialog`, `working`, `unsavedDialog`, `closeDialogs`, tables, `tableComfort` and `filterMenu` (4.5), `momentField` (4.5), `faces(names, most)` (people as overlapping initials, "+N" for the rest, all names as label and tip; `initials`), `rowKeys(box, selector, …)` (menu, arrows, Enter and Delete of the cards and rows of a list), `isMenuKey`, `said(icon, word, tone, cls)` (a state; `enabledWord(on)`), `keepFocus(button, panel)` (the focus back after a button that was switched off while it worked), `tag` / `tags` (chips that name things), `shareBar(parts)` (fill bar), `divider(handle, …)` (an edge to drag, by pointer and keys: both sides, the device page, table columns). |
 | `util.js` | `h()` DOM builder; natural sort (`byName`, `byNameOf`), formatting, **`when(v, how)`: the one way a date or time is written**, `dated(text)` (ISO moments in a service sentence shown with `when`), `debounce` with `flush`, `findToggle(field, label)` (4.5); `toast(text, {kind})` (4.5: top right, icon of its kind `ok` tick, `alarm` bell, `warn` triangle, `bad` error circle, none info).; `morph(old, next)` (new content in the elements that are there), `kept` / `keep` (a small choice of this browser, the one guarded way to its storage), `icon`, `svg`, `clock` / `minutes` (a time of day "HH:MM" in words and as a number); `choiceChips` (one of several chips, the first is All) |
 | `device.js` | Generic property sheet from `?definitions` (`sheet`, `control`, `pane`), camera and hardware pages, save bar; `LEFT`, `HIDDEN`, `DURING` (the failover setting in words). `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). |
 | `devadmin.js` | Add-hardware wizard, device groups, replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` is shared with `servers.js` |
@@ -567,7 +568,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | --- | --- |
    | 120 | PTZ presets read (the list, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
-   | 60 | PTZ preset changes; sequence; status refresh; one alarm; alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
+   | 60 | PTZ preset changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
    | 20 | alarm list (newest 1000; changes 500) |
    | 6 | Activity, Log and Milestone's logs as CSV (together) |
@@ -942,7 +943,7 @@ some failed; the page must show them.
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
-| Alarms | "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
+| Alarms | "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again). Details below. |
 | Alarm definitions, events | "Alarm definition created / changed / copied / deleted"; "<Kind> created / renamed / changed / deleted" for user-defined events, time profiles, notification profiles, analytics events and generic events (`name: "old" -> "new"`); "User-defined event triggered"; "Time profile changed" for its calendar, one entry per request and outcome: "<profile>: added the appointment “x”, 2026-12-17 10:00 to 2026-12-17 11:00; removed …" (a series in words: "every week on Monday and Friday, 08:00 for 01:00, from 2026-12-17, without end"; wall-clock times of the management server, no offset), with "not added" / "not removed … (why)" when `ok=false`, also for a refusal after the profile was read (not a Calendar profile, gone: the profile's id stands for its name then). A change whose old entry is gone already adds nothing (409, "This was changed meanwhile. …"). A change whose new entry was added and whose old one could not be removed answers 502 "… Both are in the calendar now; remove the one that is not wanted." with `both: true`, and the page reads the calendar again before it shows the sentence. Choices are written by their words, not ids (`events::chosen`: the option's `displayName`, an identifier such as "EventTriggered" as "Event triggered"). |
 
@@ -1327,10 +1328,11 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   `oxc.alarms.filter`), newest first, **one line per alarm** (owner's decision): state icon (bell New,
   tick In progress, pause On hold, ticked circle Closed) in the priority's colour, name (bold while New),
   time; priority, state and source in tip and `aria-label`. Selection, keys and menu as in the trees
-  (Delete does nothing; the menu offers what fits one of the chosen). A selection change marks rows; the
+  (Delete does nothing; the menu offers what fits one of the chosen, "Assign to…" (the one picker, "Nobody" on top) and the
+  submenu Priority, a bell in the colour of each). A selection change marks rows; the
   list is rebuilt only when its alarms changed.
 - Opening (double press, Enter, Open, the toast, `#viewing/alarm/<id>`) shows the dialog (facts,
-  history, comment, the five actions; busy until Milestone answered and the list shows it), playing the
+  history, comment, the five actions, small buttons beside the priority and the person it is assigned to; busy until Milestone answered and the list shows it), playing the
   alarm's cameras the user may see **inside the dialog** (four at most, `alarmPictures`: own live views,
   or an own archive session from the moment of the alarm with pause and "From the alarm"). **The operator's grid is
   never touched** (owner's decision); a link that opens the Viewing mode shows the open tab (or what was
@@ -1341,7 +1343,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   alarms", and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
   several; once in this browser, whichever of its windows reads the alarm first). Where the browser holds sound back
   (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
-  Milestone refuses. A full reading of changes (`more`) reads the open list again and takes it in like
+  Milestone refuses. An answer overtaken by that of a later reading is dropped (it would undo a change on the screen). A full reading of changes (`more`) reads the open list again and takes it in like
   changes (one toast for new ones, alarms that left go, the closed list re-read while shown).
 
 **Rules and events** (`rules.js`, `rulewiz.js`, `alarmdefs.js`, `fields.js`):
@@ -1507,6 +1509,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 | XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
+| Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
 | Recorder token for live view and playback | SOAP login of the service; the user's right is checked first and again every 20 s |
 | PTZ, where a camera stands | the user's own VMS token (6.13) |
 | PTZ presets: list, make, change, default, delete | the user's own login; the right is asked first (`Visible.preset`, `preset_edit`, `preset_lock`) |
@@ -2368,15 +2371,31 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   `{"state":…}` is refused with 400 and a validation answer `{"errors":{"<field>":["…"]}}` (said by
   `error_text` as "field: sentence"). It answers 202 in about 34 ms and the list shows the change at
   once; the unchanged priority sent along records no change. Assigning writes `assignedTo.displayName`
-  as sent; the product sends Milestone's own form (`assignee`, as in `modifiedBy`) and assigns to oneself
-  only. [D] an empty string unassigns, any text is taken. The PATCH is sent once, never retried
-  (`change_once`). No deletion, no change of priority.
+  as sent; the product sends Milestone's own form (`assignee`, as in `modifiedBy`). [M] An empty string unassigns
+  (`assignedTo` reads null at once); **the history then has an entry without `modifiedFields`**, so it does not say so, and
+  the product does not guess it. [M] Another `priority` id is taken the same way, the list shows it at once and the history has
+  `priority.level`. [D] any text is taken as a person. The PATCH is sent once, never retried (`change_once`). No deletion.
+- **Who an alarm may be assigned to** (`api\assignees.rs`). [D] The list "Assigned to" of the Smart Client holds the users of
+  the roles that may see the alarm and the item it came from (Milestone's staff in its developer forum: no interface hands out
+  the list itself), administrators only where the definition has `assignableToAdmins`. [M] `GET alarms/<id>/authorizedRoles`
+  answers `{"data":{"canRead":["roles/<id>"]}}` in about 10 ms, also to a user who is no administrator and may see the alarm
+  (403 for one they may not see). So the product asks it with the user's own login, takes the members of these roles (basic and Windows users;
+  a Windows group is left out, nobody says who is in it) from the service account's reading, and leaves every administrator
+  out where the definition does not allow them or is not known. For several alarms: who may see all. `act` checks the person
+  against that list for each alarm; free text is refused; oneself always goes.
+- [M] **What a user who is no administrator needs to see an alarm**: View of the Alarms area, View of its definition **and** Read
+  of the item it came from (a role with the first two saw none of the alarms of a user-defined event, with Read of User-defined
+  Events all of them, about a second later). Reading was possible without Manage (`GENERIC_WRITE` of the Alarms area); every
+  change was then 403 with an empty body.
+- [M] **The alarm service learns of a new role late**: more than an hour after a throwaway role with every right of the Alarms area was
+  made, its user read the alarms, but `authorizedRoles` did not name the role, also for an alarm raised after it, and every change
+  stayed 403. [U] that the two belong together, when the service learns of it (as with a new user-defined event, 6.17), and that
+  Manage is what a change needs.
 - [M] A user whose roles lack the Alarms area's Read gets **403 with an empty body** on the list, one
   alarm and its history (measured with a throwaway role and user, made and removed through the
   product). The page says "Milestone does not allow you to see alarms." (one alarm: "… this alarm.").
   [U] what a system without the Alarm Manager answers; the product takes 404 for it ("Milestone does not
-  offer alarms here: …"). [U] whether Read alone filters the list per definition or source, and which
-  right a change needs.
+  offer alarms here: …").
 - [D] `PATCH alarms/Bulk` changes alarms chosen by filters (source, state), not by ids: not used.
   [D] `alarmSessions` and the events socket are not used.
 - [M] The toast of a new alarm came 4 s after a test alarm raised as below; it is also tested with a
@@ -2786,8 +2805,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - A reason before playback and export (5.7).
 - Alarms in the Viewing mode (6.16): list, search, state filter, number of new ones on the switch, toast
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
-  cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me and
-  comment for one or up to 100 alarms.
+  cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
+  somebody else or to nobody, change of the priority and comment for one or up to 100 alarms.
 - Rules and events (6.17): rules (event, interval, recurring; the one-sentence page; copy, delete, made
   off without ever being live; an unreadable rule removed by an administrator), alarm definitions
   (three parts, wizard, copy, delete), user-defined events (with Trigger), time profiles (with the calendar
@@ -2808,6 +2827,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
+- Changes of alarms by a user who is no administrator (Milestone refused them to a new role, 6.16).
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
@@ -2826,13 +2846,11 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 To build:
 
-1. Alarms: assign to somebody else and change the priority (measure both on a test alarm first; who may not read
-   the users at Milestone needs another source for the names).
-2. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
-3. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
-4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
-5. Licence activation.
-6. Export: audio (no microphone of the test system records).
+1. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
+2. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
+3. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
+4. Licence activation.
+5. Export: audio (no microphone of the test system records).
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 
@@ -2870,9 +2888,9 @@ hardware to another recording server and of hot standby.
 
 - Archives of a storage: weekly and monthly schedules are kept but not made here; the path is fixed; never tried with
   recordings in them (6.10).
-- Alarms: at most the newest 1000 of a state are listed and counted; assigned to oneself only; no
-  deletion, no change of priority, a sound only while the tab is in sight, no map; rights other than Read of the Alarms area not
-  measured (6.16).
+- Alarms: at most the newest 1000 of a state are listed and counted; members of a Windows group are not
+  offered as the person an alarm is assigned to; no deletion, a sound only while the tab is in sight, no map; which right a change needs is not
+  settled (6.16).
 - Rules and events: the events of a plug-in that Milestone's REST does not list (on the test system
   "Certificate Watchdog") are "Unknown event"; an action with
   devices added to a rule that does not have it makes the rule anew (a new id); exceptions of one
@@ -3001,6 +3019,7 @@ hardware to another recording server and of hot standby.
 | The sound of a new alarm is off at first, made by the page itself and played once per browser | Owner's wish for a setting that is off; two tones need no file and no licence, and a wall of windows must not play a chorus. |
 | One `PATCH` per alarm, not `alarms/Bulk` | Bulk chooses by filters, not by ids; one PATCH per alarm gives one outcome and one Activity entry each. |
 | Assigning writes Milestone's own form of the user (`name ([basic]\name)`, `name (DOMAIN\name)`) | It is the form Milestone writes into the history, so its clients show the same person. |
+| An alarm is assigned only to who Milestone says may see it, checked by the service for each alarm | What the Smart Client offers in the same place; an operator learns no other names, and no free text gets into the alarm. |
 | States, priorities, definitions and reasons are read with the service account and kept 5 minutes; an old one is handed out while one reading renews it; no lock held across Milestone (6.16) | They are the same for everybody and read on every change; no alarm request waits for a slow management server because of them. |
 | "Rules and events" is a node of the Configuration tree between Servers and Devices, for everybody, with the user's own login | Milestone decides who may see and change them; the controls are shown and Milestone's refusal is said. |
 | A rule is written whole after a check, never in parts; a look-ahead never has a stop; every write is read back | One partial write made every rule unreadable (section 7). |

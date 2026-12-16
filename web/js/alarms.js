@@ -16,6 +16,7 @@ import { archiveSession, momentTimeline } from './archive.js';
 import { askReason } from './reasons.js';
 import { client, onClient } from './client.js';
 import { chimeFor } from './chime.js';
+import { pickDialog } from './picker.js';
 import { formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
@@ -29,6 +30,13 @@ const STATE_ICON = { 1: 'bell', 4: 'tick', 9: 'pause', 11: 'done' }; // New, In 
 const thisYear = new Date().getFullYear();
 const rowTime = (t) => when(t, new Date(t).getFullYear() === thisYear ? 'stamp' : 'near');
 const ACTS = { acknowledge: 'Acknowledge', hold: 'Put on hold', close: 'Close…', assign: 'Assign to me' };
+const NOBODY = { id: '', name: 'Nobody' };
+/** Somebody in Milestone's form as an item of the picker. */
+function personItem(who) {
+  const account = /\(([^()]*)\)$/.exec(who)?.[1] || '';
+  const basic = /^\[basic\]/i.test(account);
+  return { id: who, name: person(who), sub: basic ? 'Basic user' : account, icon: basic ? 'user' : 'windows' };
+}
 /** What an action may be done to: not to what it would leave as it is. */
 const fits = (act, a) => (act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
 
@@ -37,6 +45,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   const open = new Map(); // id → alarm: the open ones, as read and then followed
   let closed = null; // the closed ones while the filter asks for them
   let cursor = null;
+  let priorities = []; // [{ id, level, name }]: what Milestone has, as the list of alarms says
   let first = true; // the alarms there are when the page comes are no news
   let since = Date.now();
   let error = '';
@@ -47,6 +56,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   let inSight = false;
   let timer = null;
   let readingClosed = false;
+  let begun = 0; // readings of the changes, and the latest of them that was answered
+  let answered = 0;
   let asked = 0; // alarms asked for to be opened: the last one is shown, whatever answers first
   const told = new Set(); // the toasts of new alarms that may still stand: they go with the Viewing mode
 
@@ -164,14 +175,19 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     if (!chosen.length) return;
     const one = chosen.length === 1 ? chosen[0] : null;
     const item = (act) => (chosen.some((a) => fits(act, a)) ? { label: ACTS[act], run: () => (act === 'close' ? closeAsk(chosen) : act_(chosen, act)) } : null);
-    menuAt(x, y, [one ? { label: 'Open', key: 'Enter', run: () => openAlarm(one.id) } : null, { sep: true }, item('acknowledge'), item('hold'), item('close'), item('assign')], one ? one.name : plural(chosen.length, 'alarm'));
+    menuAt(x, y, [one ? { label: 'Open', key: 'Enter', run: () => openAlarm(one.id) } : null, { sep: true }, item('acknowledge'), item('hold'), item('close'), item('assign'),
+      { label: 'Assign to…', run: () => assignAsk(chosen).catch((e) => toast(e.message, { kind: 'bad' })) },
+      priorities.length ? { label: 'Priority', items: priorityItems(chosen, (p) => act_(chosen, 'priority', { priority: p.id })) } : null], one ? one.name : plural(chosen.length, 'alarm'));
   }
+
+  /** The priorities as entries of a menu; what all of the alarms have already cannot be chosen. */
+  const priorityItems = (alarms, run) => priorities.map((p) => ({ label: p.name, icon: 'bell', tone: PRIORITY[p.level] || 'low', disabled: alarms.every((a) => a.priority?.id === p.id), run: () => run(p) }));
 
   // ---------- doing something to alarms
 
   /** Sends one action for some alarms, and reads what changed before it is over. Throws the sentence of a failure. */
   async function send(alarms, action, extra = {}) {
-    const ids = alarms.filter((a) => action === 'comment' || fits(action, a)).map((a) => a.id);
+    const ids = alarms.filter((a) => (action === 'priority' ? a.priority?.id !== extra.priority : action === 'comment' || fits(action, a))).map((a) => a.id);
     if (!ids.length) return;
     const r = await post('alarms/act', { ids, action, ...extra });
     await readChanges(true);
@@ -182,8 +198,21 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     }
   }
   /** From the menu: nothing else is started while it runs, a small dialog says what is being done, and what went wrong is said. */
-  const DOING = { acknowledge: 'Acknowledging', hold: 'Putting on hold', assign: 'Assigning' };
-  const act_ = (alarms, action) => working(`${DOING[action]} ${alarms.length === 1 ? `“${alarms[0].name}”` : plural(alarms.length, 'alarm')}…`, () => send(alarms, action), '', 'alarms');
+  const DOING = { acknowledge: 'Acknowledging', hold: 'Putting on hold', assign: 'Assigning', priority: 'Changing the priority of' };
+  const act_ = (alarms, action, extra = {}) => working(`${DOING[action]} ${alarms.length === 1 ? `“${alarms[0].name}”` : plural(alarms.length, 'alarm')}…`, () => send(alarms, action, extra), '', 'alarms');
+
+  /** Whom the alarms are assigned to: somebody who may see all of them, or nobody. True once it is done. */
+  async function assignAsk(alarms, comment = null) {
+    const { people } = await get(`alarms/people?ids=${alarms.map((a) => a.id).join(',')}`);
+    if (dead) return false;
+    const now = alarms[0].assignedTo || '';
+    const same = alarms.every((a) => (a.assignedTo || '') === now) && (!now || people.includes(now));
+    return !!await pickDialog({
+      title: alarms.length === 1 ? `Assign alarm “${alarms[0].name}”` : `Assign ${plural(alarms.length, 'alarm')}`,
+      items: people.map(personItem), top: () => [NOBODY], many: false, picked: new Set(same ? [now] : []), placeholder: 'Search users…', empty: 'Nobody matches.', label: 'Users',
+      primary: 'Assign', need: 'Choose a person.', run: ([who]) => send(alarms, 'assign', { to: who.id, comment }),
+    });
+  }
 
   /** The question before alarms are closed: a reason (when Milestone has reasons for closing) and a comment. */
   async function closeAsk(alarms, { comment = '', after = null } = {}) {
@@ -235,6 +264,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const end = button('Close…', async () => { if (await closeAsk([a], { comment: note.value.trim() })) note.value = ''; });
     const mine = button('Assign to me', () => send([a], 'assign', { comment: typed() }));
     const say = button('Comment', () => send([a], 'comment', { comment: typed() }), ' primary');
+    const inline = (label, run) => { const b = h('button', { class: 'pill tiny', type: 'button' }, label); b.addEventListener('click', () => run(b)); return b; };
+    const other = inline('Assign to…', (b) => doing(b, async () => { if (await assignAsk([a], typed())) note.value = ''; }));
+    const level = inline('Change…', (b) => { const r = b.getBoundingClientRect(); menuAt(r.left, r.bottom, priorityItems([a], (p) => doing(b, () => send([a], 'priority', { priority: p.id, comment: typed() }))), 'Priority'); });
     const typed = () => note.value.trim() || null;
     const pics = alarmPictures(a);
     const d = h('ak-dialog', { label: a.name || 'Alarm', class: `wide al-dialog${pics ? ' with-cams' : ''}` }, pics?.el, facts, h('div', { class: 'cap' }, 'History'), history, note, far, error, ack, hold, end, mine, say);
@@ -243,13 +275,13 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       if (working) return;
       working = true;
       error.hidden = true;
-      const all = [ack, hold, end, mine, say];
+      const all = [ack, hold, end, mine, say, other, level];
       for (const x of all) x.disabled = true;
       b.classList.add('busy');
       d.toggleAttribute('fixed', true);
       try {
         await run();
-        if (b !== end) note.value = '';
+        if (b !== end && b !== other) note.value = '';
         a = await get(`alarms/${encodeURIComponent(a.id)}`);
         if (!dead) paintOne();
       } catch (e) {
@@ -264,25 +296,24 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       }
     }
     const cams = () => { const known = cameras(); return a.cameras.filter((c) => known.has(c)).map((c) => known.get(c).name); };
-    const fact = (label, value, cls = '') => [h('dt', {}, label), h('dd', { class: cls }, value || '–')];
+    const fact = (label, value, cls = '', tool = null) => [h('dt', {}, label), h('dd', { class: cls }, value || '–', tool)];
     function paintButtons() {
       ack.disabled = !fits('acknowledge', a);
       hold.disabled = !fits('hold', a);
       end.disabled = !fits('close', a);
-      mine.disabled = false;
+      mine.disabled = other.disabled = level.disabled = false;
       say.disabled = !note.value.trim();
     }
     function paintOne() {
-      const level = PRIORITY[a.priority?.level] || 'low';
       fill(facts, ...[
         fact('Number', String(a.localId ?? '')),
         fact('Message', a.message),
         a.description ? fact('Description', a.description) : [],
         fact('Source', a.source),
         fact('Time', when(a.time)),
-        fact('Priority', a.priority?.name, `al-pri ${level}`),
+        fact('Priority', a.priority?.name, `al-pri ${PRIORITY[a.priority?.level] || 'low'}`, priorities.length ? level : null),
         fact('State', a.state?.name),
-        fact('Assigned to', person(a.assignedTo)),
+        fact('Assigned to', person(a.assignedTo), '', other),
         pics ? [] : fact('Cameras', cams().join(', ')), // the pictures name them
       ].flat());
       fill(history, ...(a.history?.length ? a.history.map((x) => h('div', { class: 'al-step' },
@@ -444,6 +475,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       open.clear();
       for (const a of r.alarms) open.set(a.id, a);
       cursor = r.cursor;
+      priorities = r.priorities || [];
       error = '';
     } catch (e) { error = e.message; }
   }
@@ -451,9 +483,12 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   async function readChanges(now = false) {
     if (dead || (!now && document.hidden)) return;
     if (!cursor) { await readAll(); first = false; since = Date.now(); count(); paint(); return; }
+    const turnOf = ++begun;
     try {
       const r = await get(`alarms/changes?since=${encodeURIComponent(cursor)}`);
-      if (dead) return;
+      // An answer overtaken by that of a later reading is older than what is shown: the later one had all of it.
+      if (dead || turnOf < answered) return;
+      answered = turnOf;
       const before = cursor;
       if (r.cursor) cursor = r.cursor;
       error = '';
@@ -470,6 +505,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
         const left = [...open.keys()].filter((id) => !still.has(id));
         for (const id of left) open.delete(id);
         for (const a of takeIn(all.alarms)) if (!fresh.some((f) => f.id === a.id)) fresh.push(a);
+        if (all.priorities?.length) priorities = all.priorities;
         if (all.cursor) cursor = all.cursor;
         if (went && (!cursor || cursor < went)) cursor = went;
         if (left.length && filter === 'closed') { // the closed list learns them as they are now, without a reading shown in between

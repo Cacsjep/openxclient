@@ -319,7 +319,7 @@ export function field(label, props = {}) {
 let shut = null;
 /**
  * A short list of things to do, opened at the pointer. `items`: { label, icon, danger, disabled, key, run } or null for nothing,
- * { sep: true } for a line between groups; `key` is the key that does the same where the menu was opened (shown, not bound).
+ * { sep: true } for a line between groups; `tone` is a class for the icon's colour; `key` is the key that does the same where the menu was opened (shown, not bound).
  * An entry with `items` instead of `run` opens them beside it (under the mouse, at a press, by → or Enter; ← goes back).
  * No line above the entries says what they act on (the user knows what was pressed): `title` only names the menu for a screen reader.
  */
@@ -354,7 +354,7 @@ function menuPanel(items, title, end, back = null) {
   if (!list.some((x) => !x.sep)) return null;
   // The column of icons is there only when an entry has one.
   const icons = list.some((x) => x.icon);
-  const panel = h('div', { class: `ak-list menu${icons ? ' ak-icons' : ''}`, role: 'menu', 'aria-label': title || null }, list.map((item, i) => item.sep ? h('div', { class: 'menu-sep', role: 'separator' }) : h('div', { class: `ak-opt${item.danger ? ' danger' : ''}${item.items ? ' has-sub' : ''}`, role: 'menuitem', tabindex: '-1', 'aria-disabled': item.disabled ? 'true' : null, 'aria-haspopup': item.items ? 'menu' : null, 'aria-keyshortcuts': item.key || null, dataset: { at: i }, prop: { innerHTML: `${icons ? (item.icon ? ic(item.icon) : '<i></i>') : ''}<span></span>${item.key ? '<kbd class="menu-key"></kbd>' : ''}${item.items ? ic('chevron', 'sub') : ''}` } })));
+  const panel = h('div', { class: `ak-list menu${icons ? ' ak-icons' : ''}`, role: 'menu', 'aria-label': title || null }, list.map((item, i) => item.sep ? h('div', { class: 'menu-sep', role: 'separator' }) : h('div', { class: `ak-opt${item.danger ? ' danger' : ''}${item.items ? ' has-sub' : ''}`, role: 'menuitem', tabindex: '-1', 'aria-disabled': item.disabled ? 'true' : null, 'aria-haspopup': item.items ? 'menu' : null, 'aria-keyshortcuts': item.key || null, dataset: { at: i }, prop: { innerHTML: `${icons ? (item.icon ? ic(item.icon, item.tone) : '<i></i>') : ''}<span></span>${item.key ? '<kbd class="menu-key"></kbd>' : ''}${item.items ? ic('chevron', 'sub') : ''}` } })));
   const all = [...panel.querySelectorAll(':scope > .ak-opt')];
   all.forEach((o) => { const item = list[Number(o.dataset.at)]; o.querySelector('span').textContent = item.label; if (item.key) o.querySelector('.menu-key').textContent = item.key; });
   // The keys pass over what cannot be chosen.
