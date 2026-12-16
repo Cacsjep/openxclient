@@ -2869,7 +2869,6 @@ Chosen next, one after the other (owner, 2026-12-16), in this order:
 12. Alarm statistics by time, camera, priority and state, as a report too.
 13. Sign-in through an external identity provider, on Milestone's own sign-in page (6.1), and the provider with its claims
     set up here (`loginProviders`).
-14. Milestone's Tools > Options (`toolOptions`) as one page with tabs; the external identity provider is one of them.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -2878,7 +2877,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 3. Storage of a camera changed with its recordings.
 4. The position of a PTZ camera saved as a preset and the camera sent to it, once it is online.
 
-Not wanted for now: image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
+Not wanted for now: Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
