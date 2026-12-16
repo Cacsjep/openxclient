@@ -704,14 +704,6 @@ impl SysStatus {
         inner.by_id.get(&camera_id.to_lowercase()).and_then(|i| inner.cameras.get(*i)).map(|c| inner.row(c))
     }
 
-    /// The recording server a camera belongs to, out of the snapshot.
-    #[allow(dead_code)] // for the live video, which is being built
-    pub fn recorder_of(&self, camera_id: &str) -> Option<Recorder> {
-        let inner = self.inner.lock().unwrap();
-        let camera = inner.by_id.get(&camera_id.to_lowercase()).and_then(|i| inner.cameras.get(*i))?;
-        inner.recorder(&camera.recorder_id).cloned()
-    }
-
     /// What `GET /api/status/system` answers.
     pub fn system(&self, seen: Option<&Visible>) -> Value {
         self.inner.lock().unwrap().system(seen)
@@ -1343,7 +1335,7 @@ mod tests {
         *status.asked.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(91));
         assert!(!status.is_watched());
         // Looking something up for another module is not looking at the page.
-        assert!(status.device(C1).is_none() && status.recorder_of(C1).is_none());
+        assert!(status.device(C1).is_none());
         assert!(!status.is_watched());
         let empty = status.system(None);
         assert_eq!((&empty["ready"], &empty["counts"]["cameras"], &empty["sources"]["inventory"]["ok"]), (&json!(false), &json!(0), &json!(false)));
@@ -1414,8 +1406,6 @@ mod tests {
         assert_eq!(status.device(C3).unwrap().state, CamState::Disabled);
         assert_eq!(status.device(C4).unwrap().reason, "The hardware is disabled");
         assert_eq!(status.device(C5).unwrap().state, CamState::Unknown);
-        assert_eq!(status.recorder_of(C1).unwrap().name, "Rec one");
-        assert!(status.recorder_of(C5).is_none() && status.recorder_of("nobody").is_none());
         // The hardware of one recording server, of all, and one of them.
         let names = |v: Value| v["rows"].as_array().unwrap().iter().map(|h| h["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(names(status.hardware(Some(&R1.to_uppercase()), None)), ["Axis north", "Bosch yard"]);
@@ -1557,7 +1547,6 @@ mod tests {
         assert_eq!((door.state, door.recording, door.motion, door.width, door.height, door.codec.as_deref(), door.fps, door.bytes_per_second, door.used_bytes), (CamState::Online, true, true, Some(1920), Some(1080), Some("H264"), Some(25.0), Some(770_000), Some(1_234_567_890)));
         let gate = status.device(C2).unwrap();
         assert_eq!((gate.state, gate.reason.as_str(), gate.width, gate.codec.as_deref()), (CamState::Offline, "No connection to the camera", None, None));
-        assert_eq!(status.recorder_of(C2).unwrap().uri, format!("{base}/"));
 
         // What was asked: three lists and one storage configuration, each SOAP call once, and
         // the statistics twice because the first token was refused.

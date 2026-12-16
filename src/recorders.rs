@@ -1,4 +1,4 @@
-//! What the system status and the live video to come both stand on: the token that recording
+//! What the system status and the live video both stand on: the token that recording
 //! servers accept, the recording servers with their addresses, one decision about certificates,
 //! and for every recording server whether it could be reached.
 //!
@@ -255,10 +255,9 @@ impl VmsToken {
         self.renew(&ms, &mut state).await
     }
 
-    /// For a consumer that keeps a connection open (the live video to come): the token as it
+    /// For a consumer that keeps a connection open (live video, archive, export): the token as it
     /// changes. While someone holds a receiver the token is renewed in time; after the last
     /// one is dropped nothing is asked any more.
-    #[allow(dead_code)] // the live sockets are not built yet
     pub fn subscribe(self: &Arc<Self>) -> watch::Receiver<Option<String>> {
         let receiver = self.news.subscribe();
         if !self.keeping.swap(true, Ordering::SeqCst) {
@@ -990,7 +989,7 @@ impl Recorders {
     /// Any other call than `GetRecorderStatus`, for what asks by itself (the system status): one
     /// request at a time per recording server and four recording servers at once, as `check`.
     /// A token that is refused is renewed once and the call made again. What came of it is noted
-    /// under `reach`; without a token nothing is asked and nothing noted. Only what fails or is
+    /// under `reach`; without a token nothing is asked and nothing noted. Only what fails (once until it works again) or is
     /// slow is written into the log: these are asked every few seconds.
     async fn soap<T>(&self, r: &Recorder, method: &str, ids: Option<&[String]>, read: impl Fn(u16, &str) -> Result<T, Trouble>) -> Result<T, String> {
         if r.uri.is_empty() {
@@ -1022,11 +1021,12 @@ impl Recorders {
                 if ms >= 1500 {
                     crate::warn!("{method} ok recorder={} {} ms={ms} slow=true", r.id, crate::log::kv("name", &r.name));
                 }
+                crate::log::recovered("recorders", &format!("{method} {}", r.id), &format!("{method} recorder={} {}", r.id, crate::log::kv("name", &r.name)));
                 self.note_ok(&r.id);
                 Ok(value)
             }
             Err(Trouble::Refused(said) | Trouble::Failed(said)) => {
-                crate::error!("{method} failed recorder={} {} ms={ms} {}", r.id, crate::log::kv("name", &r.name), crate::log::kv("said", &said));
+                crate::log::trouble("recorders", &format!("{method} {}", r.id), &format!("{method} failed recorder={} {} ms={ms} {}", r.id, crate::log::kv("name", &r.name), crate::log::kv("said", &said)));
                 self.note_failed(&r.id, &said);
                 Err(said)
             }

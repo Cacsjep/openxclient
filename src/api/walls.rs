@@ -67,7 +67,7 @@ fn words(e: &Entry, names: &Map<String, Value>) -> String {
     let who: Vec<String> = e.who.users.iter().map(|u| name(u)).chain(e.who.groups.iter().map(|g| name(&g.to_string()))).collect();
     let show = match e.show.kind.as_str() {
         "view" => format!("shows the view {}", name(&e.show.id)),
-        "xview" => format!("shows the XProtect view {}", e.show.id),
+        "xview" => format!("shows the XProtect view {}", name(&e.show.id)),
         "cameras" => format!("shows {}{}", e.show.cameras.iter().map(|c| name(c)).collect::<Vec<_>>().join(", "), e.show.cell.map(|c| format!(" into cell {c}")).unwrap_or_default()),
         "blank" => "shows nothing".to_string(),
         _ => "goes back to what was shown before".to_string(),
@@ -76,11 +76,16 @@ fn words(e: &Entry, names: &Map<String, Value>) -> String {
     format!("{when}; to {}; {show}{time}{}", who.join(", "), if e.enabled { "" } else { "; off" })
 }
 
+/// The name of a view of XProtect, read with the user's own login.
+async fn xview_name(me: &Me, id: &str) -> Result<Value, crate::milestone::MsError> {
+    me.client.look_up(&format!("views/{id}")).await.map(|v| v["data"]["name"].clone())
+}
+
 /// What an entry names must be there: the event, the users, the user groups, the view, the
 /// cameras. Answers the names (from Milestone and the own data, never from the request).
 async fn checked(app: &App, me: &Me, e: &mut Entry) -> Result<Map<String, Value>, ApiError> {
     e.tidy_and_check().map_err(bad)?;
-    let names = names_for(app, me, std::slice::from_ref(e)).await;
+    let mut names = names_for(app, me, std::slice::from_ref(e)).await;
     if !names.contains_key(&e.when.event) {
         return Err(bad("Milestone does not name this event. Choose it again."));
     }
@@ -93,10 +98,12 @@ async fn checked(app: &App, me: &Me, e: &mut Entry) -> Result<Map<String, Value>
     }
     match e.show.kind.as_str() {
         "view" if !app.store.views().iter().any(|v| v.id.to_string() == e.show.id) => return Err(bad("This view no longer exists.")),
-        "xview" => match me.client.look_up(&format!("views/{}", e.show.id)).await {
+        "xview" => match xview_name(me, &e.show.id).await {
             Err(err) if err.status == Some(404) => return Err(bad("This view of XProtect no longer exists.")),
             Err(err) => return Err(err.into()),
-            Ok(_) => {}
+            Ok(name) => {
+                names.insert(e.show.id.clone(), name);
+            }
         },
         "cameras" if e.show.cameras.iter().any(|c| !names.contains_key(c)) => return Err(bad("A camera of this entry is not known to Milestone.")),
         _ => {}
@@ -138,7 +145,13 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if was == e {
         return Ok(Json(json!({ "id": e.id, "name": e.name })));
     }
-    let before_names = names_for(&app, &me, std::slice::from_ref(&before)).await;
+    let mut before_names = names_for(&app, &me, std::slice::from_ref(&before)).await;
+    if before.show.kind == "xview" {
+        // One that is gone meanwhile is said by its id.
+        if let Ok(name) = xview_name(&me, &before.show.id).await {
+            before_names.insert(before.show.id.clone(), name);
+        }
+    }
     let mut parts = vec![];
     if before.name != e.name {
         parts.push(format!("name: {} -> {}", json!(before.name), json!(e.name)));
