@@ -1,9 +1,9 @@
 ---
 // The one row of buttons of the start page, in its head and in its closing band (as on the MS Community Plugins
-// site): Download in the primary colour, then the documentation and the project on GitHub (which is also where
-// questions and bug reports go).
+// site): Download in the primary colour, then the documentation, the project on GitHub (which is also where
+// questions and bug reports go) and the feature completeness sheet.
 import site from '../community.config.mjs';
-import { github } from './icons.mjs';
+import { github, icon } from './icons.mjs';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const href = (h) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, ''));
@@ -26,4 +26,8 @@ const href = (h) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, ''));
 			Source on GitHub
 		</a>
 	)}
+	<a class="pill" href={href('/project/feature-status/')}>
+		<Fragment set:html={icon('list')} />
+		Feature completeness
+	</a>
 </div>
