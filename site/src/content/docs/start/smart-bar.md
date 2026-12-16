@@ -41,8 +41,8 @@ You see only what OpenXClient shows you elsewhere: the cameras and views Milesto
 of the tree of the Configuration. Pages of OpenXClient itself (user groups, work schedules, Activity, Log, Reports,
 Connection) are there for administrators only.
 
-A camera says how it is as the trees do: the colour of its icon, and **offline**, **not licensed**, **disabled** or
-**unknown** beside its name. The grey text after a name says where it is (recording server and hardware, the
+A camera says how it is as the trees do: by its icon, with the word (offline, not licensed, disabled or unknown) in
+the tip of its row. The grey text after a name says where it is (recording server and hardware, the
 folders of a group or view).
 
 ### Commands

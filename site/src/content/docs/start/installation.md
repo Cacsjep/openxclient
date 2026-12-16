@@ -60,7 +60,7 @@ The entries open `https://localhost:<port>` in your browser, so they are of use 
 Start the installer from an administrator command line to change what it does:
 
 ```powershell
-msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 FIREWALLPUBLIC=1 INSTALLFOLDER="D:\OpenXClient"
+msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 FIREWALLPUBLIC=1 INSTALLFOLDER="C:\Program Files\Web\OpenXClient"
 ```
 
 | Property | |
@@ -68,13 +68,13 @@ msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 FIREWALLPUBLIC=1 INSTALLF
 | `PORT=<number>` | The port of the page, a number from 1 to 65535; anything else is refused. Standard 5290. Remembered: an update keeps it, unless you give another one then. |
 | `FIREWALLPUBLIC=1` | The firewall rule also covers the **Public** profile. Needed on a server whose network Windows holds for public. Remembered for updates. |
 | `DESKTOPSHORTCUT=0` | No **OpenXClient** on the desktop. Remembered for updates; `DESKTOPSHORTCUT=1` with an update brings it back. |
-| `INSTALLFOLDER="<folder>"` | Where the program goes |
+| `INSTALLFOLDER="<folder>"` | Where the program goes. Remembered for updates. Choose a folder that only administrators may write to: whoever can replace the program gets what the service may do. |
 
 Add `/qn` to install without windows.
 
-`PORT`, `FIREWALLPUBLIC` and `DESKTOPSHORTCUT` take effect when OpenXClient is installed and when a **newer version** is installed
+These properties take effect when OpenXClient is installed and when a **newer version** is installed
 over it. Running the installer that is already installed once more only repairs it: the port, the firewall
-rule and the desktop entry stay as they are. (An installer of the same version that was built anew replaces the installed one, like a
+rule, the folder and the desktop entry stay as they are, whatever the command line says. (An installer of the same version that was built anew replaces the installed one, like a
 newer version.) To change them for an installed version, uninstall it (the data folder stays, with
 everything in it) and install again with the property, or give the property when you install the next version.
 
@@ -181,8 +181,8 @@ A certificate the browser trusts is also what [Install as app](../install-as-app
 ## Update
 
 Run the newer `.msi`. It replaces the program and keeps everything else: the data folder, the certificate, the
-port, the firewall choice, the choice about the desktop entry (unless you give `PORT`, `FIREWALLPUBLIC` or
-`DESKTOPSHORTCUT` on the command line) and the stored service
+port, the folder of the program, the firewall choice, the choice about the desktop entry (unless you give another
+value on the command line) and the stored service
 account. Everybody is signed out once, because the service
 restarts ([why](../signing-in/#when-you-are-signed-out)).
 

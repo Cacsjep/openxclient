@@ -20,9 +20,10 @@
     imageserver    opens a live stream of one camera for 6 seconds and says what arrives
 
   Tokens, passwords and the Authorization header are never shown or written: they appear as
-  "<token, N chars>". The report goes to -Out as plain text; send that file back.
+  "<token, N chars>". The report goes to -Out as plain text. It names servers, cameras, users and
+  addresses of the system: never publish it or commit it.
 
-  Sign in with a Milestone basic user in the Administrators role. Run it where Milestone
+  Sign in with a Milestone basic user in the Administrators role. Run it where
   OpenXClient runs (or will run): the recording servers must be reachable from there.
   Works with Windows PowerShell 5.1 and PowerShell 7.
 
@@ -868,7 +869,7 @@ $steps['recorder-soap'] = {
     $devices = 0
     if ($ids.Count) {
         $guids = '<deviceIds>' + ((@($ids) | ForEach-Object { "<guid>$(Get-XmlEscaped $_)</guid>" }) -join '') + '</deviceIds>'
-        # GetCurrentDeviceStatus is not in RecorderStatusProxy.cs: its request is written like GetVideoDeviceStatistics.
+        # The request of GetCurrentDeviceStatus is written like that of GetVideoDeviceStatistics.
         foreach ($operation in 'GetCurrentDeviceStatus', 'GetVideoDeviceStatistics') {
             Say ''
             $call = Invoke-RecorderSoap $address $operation ($tokenXml + $guids) $bearer
@@ -1022,7 +1023,7 @@ $steps['alarms'] = {
     Set-Result 'alarms' ($notes -join '; ')
 }
 
-# ---------- the image server: the protocol of the live video, as in MilestoneMobile (lib/milestone/image_server.dart)
+# ---------- the image server: the protocol of the live video (AGENTS.md 6.12)
 
 function Get-BigEndian([byte[]]$Bytes, [int]$Offset, [int]$Count) {
     [uint64]$value = 0

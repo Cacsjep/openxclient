@@ -47,6 +47,7 @@ Configuration:
   and the **[Milestone logs](../../guide/milestone-logs/)**.
 - **[Rules and events](../../guide/rules-events/)**: rules, alarm definitions, user-defined, analytics and
   generic events, time profiles and notification profiles.
+- **[XVideo-Wall](../../guide/video-wall/)**: cameras or a view in the Viewing mode of chosen users when an event comes.
 
 ## How it works
 
@@ -58,8 +59,8 @@ Configuration:
 - **A service account for what runs by itself.** Work schedules, reports and the status need a login when nobody
   is signed in. That is the service account, stored once at the [first setup](../installation/#first-setup).
 - **Nothing in between.** OpenXClient keeps no copy of your configuration. It reads from Milestone and writes to
-  Milestone. Only its own things live in its database: user groups, work schedules, views, settings and
-  Activity.
+  Milestone. Only its own things live in its database: user groups, work schedules, views, XVideo-Wall
+  entries, settings and Activity.
 
 ## What you need
 

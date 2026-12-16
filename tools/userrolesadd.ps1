@@ -1,10 +1,13 @@
 <#
 .SYNOPSIS
   Adds test users and roles to a Milestone XProtect site for load tests, and removes them again.
+  TEST SYSTEMS ONLY: it writes hundreds of users and roles.
 
 .DESCRIPTION
   -Add creates basic users "<prefix>-user-0001" ... and roles "<prefix>-role-001" ... and spreads
-  the users over the roles. -Rem deletes exactly what -Add made, and nothing else.
+  the users over the roles. -Rem deletes the users and roles -Add made, and no others.
+  What stays: the empty view group Milestone makes with the name of every role. Delete those in
+  Management Client.
 
   How it knows what is its own: the name must fit "<prefix>-user-<number>" or
   "<prefix>-role-<number>", AND the description must be the marker this script writes

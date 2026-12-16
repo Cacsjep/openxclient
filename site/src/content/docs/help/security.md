@@ -46,7 +46,7 @@ refused.
 - What everybody shares (the tree, the status, video) is read once with the service account and then **cut down
   to what you may see** in Milestone. Video permissions are checked again every 20 seconds while a picture
   runs.
-- **Administrators only**: Activity, reports, user groups, work schedules, the log, the connection, the
+- **Administrators only**: Activity, reports, user groups, work schedules, XVideo-Wall entries, the log, the connection, the
   certificate, the server report. Milestone cannot guard these, so the service does: they are refused to
   everybody who is not in the Administrators role, whatever a page asks.
 - Whether you are an administrator is **asked again** from Milestone at the latest every five minutes of use.

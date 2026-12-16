@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Finds out how many requests at once a Milestone XProtect API takes: starts with one and goes up
-  step by step until requests fail or get too slow, then stops.
+  step by step until requests fail or get too slow, then stops. TEST SYSTEMS ONLY.
 
 .DESCRIPTION
   Only reads; nothing in Milestone is changed. Every step keeps a fixed number of requests in the
@@ -23,8 +23,8 @@
   of a device do: the management server ran out of SQL connections after about 100 of them, sent
   one after the other). A step stops as soon as -StopAfterFailed requests have failed.
 
-  Run it against a test system, or at a time when nobody minds: the last step is meant to be more
-  than the server can take, and the management server may answer nobody for a moment.
+  TEST SYSTEMS ONLY, and none that anybody is using: the last step is meant to be more than the server
+  can take, and the management server may answer nobody for a while.
 
   Sign in with a Milestone basic user in the Administrators role. Works with Windows PowerShell 5.1
   and PowerShell 7.

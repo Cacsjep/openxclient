@@ -5,7 +5,8 @@ description: Rules, alarm definitions, user-defined, analytics and generic event
 
 **Rules and events** in the tree holds seven kinds of Milestone's things: **Rules**, **Time profiles**,
 **Notification profiles**, **User-defined events**, **Analytics events**, **Generic events** (these three in the
-folder **Events**) and **Alarm definitions**. A kind lists its items when it is opened. **New …** is in the menu of
+folder **Events**) and **Alarm definitions**. For administrators there is also **[XVideo-Wall](../video-wall/)**, whose
+entries are OpenXClient's own. A kind lists its items when it is opened. **New …** is in the menu of
 the kind and on its list page; **Copy…** and **Delete…** are in the menu of an item and on its page. In a list, a
 press chooses an item; a double press, **Enter** or **Open** opens its page.
 
@@ -59,7 +60,7 @@ writes the whole rule at once.
 3. **Schedule** (for a recurring rule): daily, weekly, monthly on a day, or monthly on "the first Monday"; once a
    day at a time, or again and again between two times.
 4. **Conditions**: within or outside a time profile, a time of day, days of the week, a time window, while
-   failover is active or not. None of them is "always".
+   failover is active or not. **Always** is on while none of them is; switching it on switches the others off.
 5. **Actions**: what Milestone offers for this rule, as a tree to tick with a folder per kind of action, each
    with its settings.
 6. **Stop**: whether and how the rule stops (on an event, after a number of seconds, at the end of the interval)
