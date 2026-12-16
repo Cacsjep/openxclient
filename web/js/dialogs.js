@@ -38,7 +38,8 @@ export function userGroup({ existing = null, users = [] }) {
       async run() {
         if (!name.value.trim()) stop('Give the group a name.');
         const members = [...picked].map((sid) => known.get(sid)).filter(Boolean);
-        const saved = await post('groups', { ...(existing ? { id: existing.id } : {}), name: name.value.trim(), description: about.value.trim(), members, askReason: !!askReason.checked });
+        // `modified`: the state this dialog shows. The service refuses when somebody else changed the group since.
+        const saved = await post('groups', { ...(existing ? { id: existing.id, modified: existing.modified } : {}), name: name.value.trim(), description: about.value.trim(), members, askReason: !!askReason.checked }).catch(async (e) => { if (e.status === 409) await reloadLocal(); throw e; });
         await reloadLocal();
         toast(existing ? `“${saved.name}” saved` : `Created “${saved.name}” with ${plural(members.length, 'user')}`, { kind: 'ok' });
       },

@@ -515,8 +515,8 @@ struct RecLive {
     storage_tried: Option<Instant>,
     status_tried: Option<Instant>,
     statistics_tried: Option<Instant>,
-    /// When its storage configuration was tried, and whether that worked.
-    config_tried: Option<(Instant, bool)>,
+    /// When its storage configuration was tried, at which count of `Conn::changes`, and whether that worked.
+    config_tried: Option<(Instant, u64, bool)>,
     /// The last answer to "how are you", or why there was none.
     checked: Option<Checked>,
     /// Why it does not answer now. None after a call that worked.
@@ -811,7 +811,7 @@ impl SysStatus {
             }
         }
         self.inventory(conn, &ms, forced).await;
-        self.storage_configuration(&ms).await;
+        self.storage_configuration(conn, &ms).await;
         let token = recorders.token.get().await.map(|_| ()).map_err(|e| e.message);
         self.inner.lock().unwrap().token_error = token.clone().err();
         if token.is_ok() {
@@ -861,17 +861,18 @@ impl SysStatus {
         }
     }
 
-    /// `maxSize` and `retainMinutes` of the storages: one request per recording server, every half hour.
-    async fn storage_configuration(&self, ms: &Milestone) {
-        let now = Instant::now();
+    /// `maxSize` and `retainMinutes` of the storages: one request per recording server, every half
+    /// hour and after a change (a storage whose size or retention was just set says so at once).
+    async fn storage_configuration(&self, conn: &Conn, ms: &Milestone) {
+        let (now, changes) = (Instant::now(), conn.changes());
         let todo: Vec<String> = {
             let mut inner = self.inner.lock().unwrap();
             let Inner { recorders, rec, .. } = &mut *inner;
             let mut todo = vec![];
             for r in recorders.iter().filter(|r| r.enabled && uuid::Uuid::parse_str(&r.id).is_ok()) {
                 let live = rec.entry(r.id.to_lowercase()).or_default();
-                if live.config_tried.is_none_or(|(at, ok)| due(Some(at), if ok { STORAGE_CONFIG_EVERY } else { STORAGE_CONFIG_RETRY }, now)) {
-                    live.config_tried = Some((now, false));
+                if live.config_tried.is_none_or(|(at, of, ok)| of != changes || due(Some(at), if ok { STORAGE_CONFIG_EVERY } else { STORAGE_CONFIG_RETRY }, now)) {
+                    live.config_tried = Some((now, changes, false));
                     todo.push(r.id.clone());
                 }
             }
@@ -883,7 +884,7 @@ impl SysStatus {
             // A failure is in the log; the storages are then shown without these two figures.
             if let (Ok(list), Some(live)) = (list, inner.rec.get_mut(&id.to_lowercase())) {
                 live.config = storage_config(&list);
-                live.config_tried = Some((now, true));
+                live.config_tried = Some((now, changes, true));
             }
         }
     }
@@ -1565,10 +1566,22 @@ mod tests {
         let count = |what: &str| asked.iter().filter(|a| *a == what).count();
         // (The state may be answered from the one asked a moment ago.)
         assert_eq!(["soap GetRecordingStorageStatus", "soap GetArchiveStorageStatus", "soap GetCurrentDeviceStatus", "soap GetVideoDeviceStatistics", "cameras?disabled", "hardware?disabled"].map(count), [1, 1, 1, 1, 1, 1], "{asked:?}");
-        assert!(!asked.iter().any(|a| a.ends_with("/storages")), "the storage configuration is good for half an hour");
+        assert!(!asked.iter().any(|a| a.ends_with("/storages")), "the storage configuration is good for half an hour while nothing is changed");
         let before = seen.lock().unwrap().len();
         status.refresh().await;
         assert_eq!(seen.lock().unwrap().len(), before);
+        // A change through the service may be one of a storage: its size and retention are asked again at the next round.
+        conn.invalidate();
+        status.wake.notify_one();
+        let again = async {
+            while !seen.lock().unwrap()[before..].contains(&format!("recordingServers/{R1}/storages")) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), again).await.expect("the storage configuration is read again");
+        status.touch();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let before = seen.lock().unwrap().len();
 
         // Nobody has looked for 91 seconds: the next look finds it not ready, and then nothing is asked.
         *status.asked.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(91));

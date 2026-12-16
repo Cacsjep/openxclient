@@ -16,6 +16,10 @@ use crate::win;
 
 pub struct Store {
     db: Mutex<Connection>,
+    /// Held by `editing`.
+    edit: Mutex<()>,
+    /// Counts the writes of user groups and work schedules, for the pages that show them.
+    changes: std::sync::atomic::AtomicU64,
     /// That the stored service account cannot be read was said: it is asked for again and again.
     unreadable_said: std::sync::atomic::AtomicBool,
 }
@@ -72,11 +76,29 @@ impl Store {
                 db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []).map_err(|e| format!("Cannot set up the database: {e}"))?;
             }
         }
-        Ok(Store { db: Mutex::new(db), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
+        Ok(Store { db: Mutex::new(db), edit: Mutex::new(()), changes: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Held from the reading of something of our own to the write of what was made of it: requests
+    /// run on several threads, and a write in between would be lost. Nothing is awaited while it is
+    /// held (the compiler refuses that in a route).
+    pub fn editing(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.edit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn count(&self, table: &str) {
+        if matches!(table, "groups" | "work_schedules") {
+            self.changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Goes up with every write of a user group or a work schedule.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn read<T: DeserializeOwned>(&self, table: &str) -> Vec<T> {
@@ -89,12 +111,16 @@ impl Store {
 
     fn upsert<T: Serialize>(&self, table: &str, what: &str, id: Uuid, value: &T) -> Result<(), String> {
         let json = serde_json::to_string(value).map_err(|e| format!("The service could not write down {what}: {e}"))?;
-        wrote(what, self.db().execute(&format!("INSERT INTO {table}(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json"), params![id.to_string(), json]))
+        let done = self.db().execute(&format!("INSERT INTO {table}(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json"), params![id.to_string(), json]);
+        self.count(table);
+        wrote(what, done)
     }
 
     fn delete(&self, table: &str, what: &str, id: Uuid) -> Result<(), String> {
         // Ids written by the C# service may differ in case.
-        wrote(what, self.db().execute(&format!("DELETE FROM {table} WHERE lower(id) = ?1"), params![id.to_string()]))
+        let done = self.db().execute(&format!("DELETE FROM {table} WHERE lower(id) = ?1"), params![id.to_string()]);
+        self.count(table);
+        wrote(what, done)
     }
 
     // ---------- views of the Viewing mode

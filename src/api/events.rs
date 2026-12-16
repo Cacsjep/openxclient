@@ -372,6 +372,8 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Path(k
     let result = send(&me, Method::POST, t.resource, body).await;
     note(&app, &me.user, &format!("{} created", t.audit), &name, &result);
     let made = result.map_err(refused)?;
+    // The names and lists kept of this server are read again: whoever opens a rule now sees the change.
+    super::forget_kept(me.client.base());
     let id = made["result"]["id"].as_str().or(made["result"]["path"]["id"].as_str()).unwrap_or("").to_string();
     Ok(Json(json!({ "ok": true, "id": id, "name": name })))
 }
@@ -398,6 +400,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path((
     let result = send(&me, Method::PATCH, &format!("{}/{id}", t.resource), changes).await;
     note(&app, &me.user, &format!("{} {}", t.audit, if renamed { "renamed" } else { "changed" }), &format!("{name}: {}", what.join(", ")), &result);
     result.map_err(|e| if e.status == Some(404) { not_found(&format!("This {}", t.word)) } else { refused(e) })?;
+    super::forget_kept(me.client.base());
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -416,6 +419,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path((
     let result = me.client.call(Method::DELETE, &format!("{}/{id}", t.resource), None).await;
     note(&app, &me.user, &format!("{} deleted", t.audit), &format!("{name}{left}"), &result);
     result.map_err(|e| if e.status == Some(404) { not_found(&format!("This {}", t.word)) } else { refused(e) })?;
+    super::forget_kept(me.client.base());
     Ok(Json(json!({ "ok": true, "name": name })))
 }
 

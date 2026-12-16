@@ -112,15 +112,18 @@ async fn checked(app: &App, me: &Me, e: &mut Entry) -> Result<Map<String, Value>
     Ok(names)
 }
 
+const WHAT: &str = "This XVideo-Wall entry";
+
 /// `POST /api/walls`: a new entry.
 pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(mut e): Json<Entry>) -> R {
     not_too_often(&me.user, "XVideo-Wall changes", CHANGES_A_MINUTE)?;
+    e.id = Uuid::new_v4();
+    let names = checked(&app, &me, &mut e).await?;
+    let _editing = app.store.editing();
     let all = app.store.walls();
     if all.len() >= ENTRIES_AT_MOST {
         return Err(conflict(format!("There are {ENTRIES_AT_MOST} XVideo-Wall entries already, the most there may be.")));
     }
-    e.id = Uuid::new_v4();
-    let names = checked(&app, &me, &mut e).await?;
     if all.iter().any(|x| x.name.eq_ignore_ascii_case(&e.name)) {
         return Err(conflict(format!("An XVideo-Wall entry named “{}” exists already.", e.name)));
     }
@@ -133,15 +136,13 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 }
 
 /// `PUT /api/walls/{id}`: the whole entry, changed.
-pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(mut e): Json<Entry>) -> R {
+pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<super::Saved<Entry>>) -> R {
     not_too_often(&me.user, "XVideo-Wall changes", CHANGES_A_MINUTE)?;
-    let all = app.store.walls();
-    let Some(before) = all.iter().find(|x| x.id == id).cloned() else { return Err(not_found("This XVideo-Wall entry")) };
+    let mut e = asked.it;
+    let Some(before) = app.store.walls().into_iter().find(|x| x.id == id) else { return Err(not_found("This XVideo-Wall entry")) };
+    super::unchanged_since(asked.modified, before.modified, WHAT, super::OPEN_AGAIN)?;
     e.id = id;
     let names = checked(&app, &me, &mut e).await?;
-    if all.iter().any(|x| x.id != id && x.name.eq_ignore_ascii_case(&e.name)) {
-        return Err(conflict(format!("An XVideo-Wall entry named “{}” exists already.", e.name)));
-    }
     let mut was = before.clone();
     was.modified = e.modified;
     if was == e {
@@ -161,6 +162,14 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let (old, new) = (words(&before, &before_names), words(&e, &names));
     if old != new {
         parts.push(format!("{} -> {}", json!(old), json!(new)));
+    }
+    // Milestone was asked meanwhile: what is written goes by the entries as they are now.
+    let _editing = app.store.editing();
+    let all = app.store.walls();
+    let Some(now) = all.iter().find(|x| x.id == id) else { return Err(not_found("This XVideo-Wall entry")) };
+    super::unchanged_since(Some(before.modified), now.modified, WHAT, super::OPEN_AGAIN)?;
+    if all.iter().any(|x| x.id != id && x.name.eq_ignore_ascii_case(&e.name)) {
+        return Err(conflict(format!("An XVideo-Wall entry named “{}” exists already.", e.name)));
     }
     let written = app.store.try_save_wall(&mut e);
     let written = kept(written);
