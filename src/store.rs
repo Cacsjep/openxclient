@@ -51,6 +51,13 @@ fn audit_entry(r: &rusqlite::Row) -> rusqlite::Result<AuditEntry> {
     Ok(AuditEntry { id: r.get(0)?, time: r.get(1)?, action: r.get(2)?, detail: r.get(3)?, success: r.get::<_, i32>(4)? == 1, user: r.get(5)?, rid: r.get(6)? })
 }
 
+/// The condition for a search in the activity, with its parameters: every word in the entry.
+fn audit_filter(search: &str) -> (String, Vec<String>) {
+    let words: Vec<String> = search.split_whitespace().map(|w| format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))).collect();
+    let filter = if words.is_empty() { String::new() } else { format!("WHERE {}", words.iter().enumerate().map(|(i, _)| format!("(action || ' ' || detail || ' ' || user || ' ' || rid) LIKE ?{} ESCAPE '\\'", i + 1)).collect::<Vec<_>>().join(" AND ")) };
+    (filter, words)
+}
+
 /// A write the database did not take: an ERROR line, and a sentence for whoever asked for it.
 fn wrote(what: &str, result: rusqlite::Result<usize>) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| {
@@ -239,8 +246,7 @@ impl Store {
     /// One page of the activity, newest first, and how many entries match in all. Every word of
     /// `search` must be in the action, the detail or the user.
     pub fn audit_page(&self, search: &str, offset: u32, take: u32) -> (Vec<AuditEntry>, u64) {
-        let words: Vec<String> = search.split_whitespace().map(|w| format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))).collect();
-        let filter = if words.is_empty() { String::new() } else { format!("WHERE {}", words.iter().enumerate().map(|(i, _)| format!("(action || ' ' || detail || ' ' || user || ' ' || rid) LIKE ?{} ESCAPE '\\'", i + 1)).collect::<Vec<_>>().join(" AND ")) };
+        let (filter, words) = audit_filter(search);
         let db = self.db();
         let total: u64 = db.query_row(&format!("SELECT count(*) FROM audit {filter}"), rusqlite::params_from_iter(words.iter()), |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
         let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit {filter} ORDER BY id DESC LIMIT {take} OFFSET {offset}")) else { return (vec![], total) };
@@ -249,6 +255,16 @@ impl Store {
             .map(|rows| rows.flatten().collect())
             .unwrap_or_default();
         (rows, total)
+    }
+
+    /// The next `take` entries of the same search before the entry `below`, newest first: for a
+    /// file written piece by piece, which new entries must not shift.
+    pub fn audit_below(&self, search: &str, below: i64, take: u32) -> rusqlite::Result<Vec<AuditEntry>> {
+        let (filter, words) = audit_filter(search);
+        let db = self.db();
+        let mut q = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit {filter} {} id < {below} ORDER BY id DESC LIMIT {take}", if filter.is_empty() { "WHERE" } else { "AND" }))?;
+        let rows = q.query_map(rusqlite::params_from_iter(words.iter()), audit_entry)?.collect();
+        rows
     }
 
     /// Keeps the activity under 100 MB: when it has grown past that, the oldest tenth goes.

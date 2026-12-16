@@ -34,11 +34,24 @@ remembered in this browser.
 
 Also written down, although nothing changes: signing in and out, the start of a live view (once in ten minutes
 per person and camera), opening and watching the archive, snapshots, PTZ moves, exports and their downloads,
-reading Milestone's logs, downloading a server report.
+reading Milestone's logs, downloading a log as CSV, downloading a server report.
 
 A password never appears: a changed password reads "(changed)".
 
 Activity is kept in the database of the service until it reaches 100 MB; then the oldest tenth goes.
+
+## As a CSV file
+
+**CSV**, at the bottom of Activity, of the Log and of [Milestone's logs](../milestone-logs/), downloads a file for Excel
+or another program. It holds everything that matches what is set on the page (search, level, filters, time range, order),
+not only the rows in sight, and every column, also those you hid.
+
+- Times are written as `2026-12-10T17:23:14.940+01:00`: local time of the service with its zone.
+- Passwords and other secrets are taken out, as in the log. A text that a spreadsheet would take for a formula begins
+  with an apostrophe.
+- A file has at most 50,000 rows of Activity or of the log (the newest 16 MB of it, as on the page) and 20,000 of a log of
+  Milestone. When something was left out, a message and the last line of the file say so.
+- Each download is an entry in Activity, with the search and the filters.
 
 ## Log
 

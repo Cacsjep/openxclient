@@ -129,6 +129,7 @@ selected are gone before the next person signs in.
 | The page says | |
 | --- | --- |
 | "Wrong user name or password" | Try the same login in Management Client. Only basic users can sign in, not Windows accounts. Every wrong password takes a moment longer to answer. |
+| "Milestone asks you to set a new password first. …" | An administrator asked for it. Sign in to XProtect Smart Client or XProtect Web Client, set the new password there, then sign in here with it. |
 | "Too many wrong attempts. Wait a minute" | Too many wrong passwords in a minute: 5 for one user name from one address, 20 from one address, or 100 from everywhere together. A right password never counts. Wait a minute. |
 | "You cannot sign in here: …" | Your role needs *Connect* and *Read* under Management Server. |
 | "The service account is not set up yet. …" | Do the [first setup](../installation/#first-setup) on the computer of the service. |

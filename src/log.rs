@@ -637,10 +637,12 @@ pub fn files_of(days: Option<u32>) -> Vec<PathBuf> {
     all
 }
 
-/// The last lines of the log, oldest first. Reads at most the last 16 MB, over the files.
+/// How much of the log is looked through, the newest of it, over the files.
+pub const TAIL_AT_MOST: u64 = 16 * 1024 * 1024;
+
+/// The last lines of the log, oldest first. Reads at most the last `TAIL_AT_MOST` bytes, over the files.
 pub fn tail(lines: usize) -> Vec<String> {
-    const AT_MOST: u64 = 16 * 1024 * 1024;
-    let mut left = AT_MOST;
+    let mut left = TAIL_AT_MOST;
     let mut pieces: Vec<String> = vec![];
     for path in files_of(None).into_iter().rev() {
         if left == 0 {

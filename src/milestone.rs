@@ -118,6 +118,8 @@ pub(crate) fn sends_on(from: &reqwest::Url, location: &str, asked: &str) -> Opti
 
 /// What a login is told whose permission tasks already fill the line.
 pub const TOO_MANY_PACED: &str = "Too many permission changes of this login are waiting for their turn at Milestone (one a second). Wait until they are through.";
+/// The password is right, but Milestone takes it only for setting a new one (`forcePasswordChange` of a basic user).
+pub const NEW_PASSWORD_FIRST: &str = "Milestone asks you to set a new password first. Set it in XProtect Smart Client or XProtect Web Client, then sign in here.";
 /// What a client of a signed-in user says once Milestone refused its login.
 pub const LOGIN_OVER: &str = "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in again.";
 
@@ -925,7 +927,9 @@ impl Milestone {
                 self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // The identity server names no password, but whatever else answers at an address typed wrong may repeat the form.
-            let mut message = if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, false))) };
+            // Measured on 2026 R2: "ChangePassword" comes only with the right password, a wrong one is "InvalidCredentials".
+            let new_one = bad_login && said["error_code"] == "ChangePassword";
+            let mut message = if new_one { NEW_PASSWORD_FIRST.to_string() } else if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, false))) };
             if !bad_login && !self.password.is_empty() {
                 // As it is, and as the form carried it ("%21" for "!").
                 let in_form = reqwest::Url::parse_with_params("http://localhost/", [("", self.password.as_str())]).ok().and_then(|u| u.query().map(|q| q.trim_start_matches('=').to_string()));
@@ -933,7 +937,7 @@ impl Milestone {
                     message = message.replace(&form, "***");
                 }
             }
-            crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
+            crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if new_one { "a new password has to be set first" } else if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
             return Err(MsError { message, status: Some(status), bad_login });
         }
         let json: Value = serde_json::from_str(&body).map_err(|_| MsError::new("The identity server gave an answer that is not JSON. Is this a Milestone management server?"))?;
@@ -1562,8 +1566,8 @@ impl Milestone {
     // ---------- basic users. The resource id of a basic user is its SID in small letters.
 
     /// The password goes out as that of a device does: once, never logged, never repeated in an error.
-    pub async fn create_basic_user(&self, name: &str, description: &str, password: &str) -> Res<UserRef> {
-        let r = self.call_once(Method::POST, "basicUsers", json!({ "name": name, "description": description, "password": password })).await?;
+    pub async fn create_basic_user(&self, name: &str, description: &str, password: &str, must_change: bool) -> Res<UserRef> {
+        let r = self.call_once(Method::POST, "basicUsers", json!({ "name": name, "description": description, "password": password, "forcePasswordChange": must_change })).await?;
         let r = &r["result"];
         let shown = s(r, "displayName");
         Ok(UserRef { sid: s(r, "sid").to_uppercase(), display_name: if shown.is_empty() { name.to_string() } else { shown }, account: s(r, "name"), kind: MemberKind::Basic })
@@ -1580,8 +1584,16 @@ impl Milestone {
         self.send(Method::PATCH, &format!("basicUsers/{}", sid.to_lowercase()), Some(json!({ "status": status })), false).await.map(|_| ())
     }
 
-    pub async fn update_basic_user(&self, sid: &str, description: &str) -> Res<()> {
-        self.send(Method::PATCH, &format!("basicUsers/{}", sid.to_lowercase()), Some(json!({ "description": description })), false).await.map(|_| ())
+    /// Name, description and whether a new password has to be set before the next sign-in. Not through
+    /// `item`, which takes `forcePasswordChange` for a secret by its name.
+    pub async fn basic_user(&self, sid: &str) -> Res<(String, String, bool)> {
+        let user = &self.get(&format!("basicUsers/{}", sid.to_lowercase())).await?["data"];
+        Ok((s(user, "name"), s(user, "description"), user["forcePasswordChange"] == true))
+    }
+
+    /// `changes`: properties as Milestone names them, of those it lets one set (not the name).
+    pub async fn update_basic_user(&self, sid: &str, changes: &Value) -> Res<()> {
+        self.send(Method::PATCH, &format!("basicUsers/{}", sid.to_lowercase()), Some(changes.clone()), false).await.map(|_| ())
     }
 
     pub async fn set_basic_user_password(&self, sid: &str, password: &str) -> Res<()> {
@@ -1596,10 +1608,6 @@ impl Milestone {
     /// Gives what Milestone answered: should it name a task, the caller follows it.
     pub async fn delete_basic_user(&self, sid: &str) -> Res<Value> {
         self.send(Method::DELETE, &format!("basicUsers/{}", sid.to_lowercase()), None, false).await
-    }
-
-    pub async fn basic_user_description(&self, sid: &str) -> Res<String> {
-        Ok(s(&self.get(&format!("basicUsers/{}", sid.to_lowercase())).await?["data"], "description"))
     }
 
     // ---------- roles: create, copy, edit, delete
@@ -2242,7 +2250,7 @@ mod pace_tests {
             l if l.contains("task=ChangePasswordBasicUser") => (200, json!({ "result": { "state": "Error", "errorText": "Hunter2-secret! was used before" } }).to_string()),
             _ => (500, "not expected".into()),
         });
-        let made = client.create_basic_user("guard", "", "Hunter2-secret!").await.unwrap_err();
+        let made = client.create_basic_user("guard", "", "Hunter2-secret!", false).await.unwrap_err();
         assert_eq!((made.status, asked.load(SeqCst)), (Some(500), 1), "a fault is not tried again");
         assert!(made.message.ends_with("Password '***' is not complex enough"), "{}", made.message);
         let changed = client.set_basic_user_password("S-1-5-21-1", "Hunter2-secret!").await.unwrap_err();

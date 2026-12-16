@@ -26,12 +26,14 @@ This needs XProtect 2026 R1 or newer with the API Gateway.
 - **Columns**: which columns the table shows. Drag the right edge of a column's head to change its width;
   a double click gives the width back. Both are remembered in this browser, per log.
 - Press a row to see all its fields.
+- **CSV**, at the bottom of the page: downloads every record of the range that matches the search and the filters.
+  [What is in the file](../activity-log/#as-a-csv-file) is the same for all logs.
 
 Field names are always shown in English, whatever language the server writes them in.
 
 ### Limits
 
-31 days at most in one request, 500 rows on a page, and two requests at a time.
+31 days at most in one request, 500 rows on a page, 20,000 rows in a CSV file, and two requests at a time.
 
 ## Every look is recorded
 
@@ -39,7 +41,7 @@ Milestone writes every request for a log into its own audit log, under your name
 
 - The pages never read again by themselves. They read when you open them and when you change the range, the
   search, a filter or the order.
-- OpenXClient also writes each look, with range and search, to [Activity](../activity-log/).
+- OpenXClient also writes each look and each download, with range and search, to [Activity](../activity-log/).
 
 ## Not built
 

@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog;
-use crate::milestone::{Milestone, MsError, Visible, LOGIN_OVER};
+use crate::milestone::{Milestone, MsError, Visible, LOGIN_OVER, NEW_PASSWORD_FIRST};
 use crate::models::*;
 use crate::store::Store;
 use crate::sync::{Conn, Directory, Worker};
@@ -40,6 +40,7 @@ mod timeprofiles;
 mod roles;
 mod rules;
 mod licenses;
+mod logcsv;
 mod overall;
 mod presets;
 pub(crate) mod reasons;
@@ -1439,6 +1440,11 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Res
     let client = Milestone::for_user(&settings).map_err(|e| bad(e.message))?;
     let (name, sid) = match client.who_am_i().await {
         Ok(who) => who,
+        // The password was right: no guess, and the user is told what to do.
+        Err(e) if e.message == NEW_PASSWORD_FIRST => {
+            app.store.audit(&settings.username, "Sign-in refused", "Has to set a new password first", false);
+            return refused_login(StatusCode::FORBIDDEN, e.message).await;
+        }
         Err(e) if e.bad_login => {
             // The name as it was typed is not written: a password typed into the wrong field would be.
             tried.wrong = true;
@@ -1680,11 +1686,13 @@ const REFRESHES_A_MINUTE: u32 = 30;
 // ---------- basic users
 
 #[derive(Deserialize, Default)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 struct BasicUser {
     name: String,
     description: String,
     password: Option<String>,
+    /// Whether Milestone asks for a new password before the next sign-in; left as it is when nothing is said.
+    must_change: Option<bool>,
 }
 
 /// The name somebody gave to `what`, trimmed: something, on one line, and no longer than `most`.
@@ -1704,7 +1712,7 @@ async fn basic_user_name(me: &Me, sid: &str) -> String {
 async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
     let name = name_of(Some(&req.name), "A basic user", NAME_AT_MOST)?;
     let password = req.password.filter(|p| !p.is_empty()).ok_or_else(|| bad("Password is required"))?;
-    let user = match me.client.create_basic_user(&name, &req.description, &password).await {
+    let user = match me.client.create_basic_user(&name, &req.description, &password, req.must_change == Some(true)).await {
         Ok(user) => user,
         Err(e) => {
             // Milestone's own words for it are a line of a protocol; the dialog gets a sentence like for groups and roles.
@@ -1714,22 +1722,47 @@ async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
             return Err(e);
         }
     };
-    app.store.audit(&who, "Basic user created", &user.display_name, true);
+    let must = if req.must_change == Some(true) { "; new password at the next sign-in: on" } else { "" };
+    app.store.audit(&who, "Basic user created", &format!("{}{must}", user.display_name), true);
     app.conn.invalidate();
     Ok(Json(json!(user)))
 }
 
 async fn get_basic_user(Extension(me): Extension<Me>, Path(sid): Path<String>) -> R {
     let sid = user_id(&sid)?;
-    Ok(Json(json!({ "description": me.client.basic_user_description(&sid).await.map_err(gone("This user"))? })))
+    let (_, description, must_change) = me.client.basic_user(&sid).await.map_err(gone("This user"))?;
+    Ok(Json(json!({ "description": description, "mustChange": must_change })))
 }
 
 async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>, Json(req): Json<BasicUser>) -> R {
     let sid = user_id(&sid)?;
     let client = me.client.clone();
-    let name = basic_user_name(&me, &sid).await;
+    let (name, must_before) = match client.basic_user(&sid).await {
+        Ok((name, _, must)) if !name.is_empty() => (name, must),
+        // Without the name nobody can say whether it is the login of the service: the flag is not set then.
+        Err(e) if req.must_change == Some(true) => return Err(gone("This user")(e)),
+        _ if req.must_change == Some(true) => return Err(bad("Milestone did not say who this user is, so nothing was changed.")),
+        _ => (sid.clone(), false),
+    };
+    let mut changes = json!({ "description": req.description });
+    let mut flag = String::new();
+    if let Some(must) = req.must_change {
+        // With the flag on Milestone gives no token: the service would stand still, and whoever asks would be out.
+        let own = app.conn.settings().map(|s| s.username).unwrap_or_default();
+        if must && name.eq_ignore_ascii_case(&own) {
+            return Err(bad("This is the login of the service itself. If it had to set a new password, OpenXClient could no longer work."));
+        }
+        if must && name.eq_ignore_ascii_case(&who) {
+            return Err(bad("You cannot ask this of the user you are signed in with. Type a new password instead."));
+        }
+        changes["forcePasswordChange"] = json!(must);
+        if must != must_before {
+            let word = |on| if on { "on" } else { "off" };
+            flag = format!("; new password at the next sign-in: {} -> {}", word(must_before), word(must));
+        }
+    }
     // Two requests: Activity says how far it got, also when the second one failed.
-    let described = client.update_basic_user(&sid, &req.description).await;
+    let described = client.update_basic_user(&sid, &changes).await;
     let password = req.password.filter(|p| !p.is_empty());
     let changed = match (&described, &password) {
         (Ok(()), Some(p)) => Some(client.set_basic_user_password(&sid, p).await),
@@ -1742,7 +1775,7 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         (Ok(()), None) => "",
     };
     let result = described.and_then(|()| changed.unwrap_or(Ok(()))).map_err(gone("This user"));
-    note(&app, &who, "Basic user updated", &format!("{name}{said}"), &result);
+    note(&app, &who, "Basic user updated", &format!("{name}{flag}{said}"), &result);
     app.conn.invalidate();
     result?;
     done()
@@ -2572,16 +2605,13 @@ async fn folders(Query(q): Query<FolderQuery>) -> R {
     Ok(Json(json!({ "path": dir.to_string_lossy(), "parent": parent, "folders": names })))
 }
 
-/// The last lines of the service's log, newest first, filtered by level, part, user, request id
-/// and words. Each line comes as its fields.
-async fn log_view(Query(q): Query<HashMap<String, String>>) -> R {
-    let take: usize = q.get("take").and_then(|t| t.parse().ok()).unwrap_or(100).clamp(1, 500);
-    let page: usize = q.get("page").and_then(|t| t.parse().ok()).unwrap_or(0);
+/// Whether a line of the log is among those asked for: by level, part, user, request id and words.
+fn log_filter(q: &HashMap<String, String>) -> impl Fn(&String) -> bool + Send + use<> {
     let least = q.get("level").and_then(|l| crate::log::Level::parse(l));
     let text = |key: &str| q.get(key).map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
     let (part, user, rid) = (text("part"), text("user"), text("rid"));
     let words: Vec<String> = q.get("q").map(|t| t.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
-    let keep = move |line: &String| {
+    move |line: &String| {
         let low = line.to_lowercase();
         let fields = crate::log::fields(line);
         let level_ok = least.is_none_or(|least| match fields {
@@ -2594,7 +2624,14 @@ async fn log_view(Query(q): Query<HashMap<String, String>>) -> R {
         let rid_ok = rid.as_ref().is_none_or(|r| fields.is_some_and(|f| f.3.to_lowercase().starts_with(r.as_str())) || low.contains(&format!("ref={r}")));
         let user_ok = user.as_ref().is_none_or(|u| names_user(&low, u));
         level_ok && part_ok && rid_ok && user_ok && words.iter().all(|w| low.contains(w))
-    };
+    }
+}
+
+/// The last lines of the service's log, newest first, filtered (`log_filter`). Each line comes as its fields.
+async fn log_view(Query(q): Query<HashMap<String, String>>) -> R {
+    let take: usize = q.get("take").and_then(|t| t.parse().ok()).unwrap_or(100).clamp(1, 500);
+    let page: usize = q.get("page").and_then(|t| t.parse().ok()).unwrap_or(0);
+    let keep = log_filter(&q);
     // Newest first, one page of it. The newest 16 MB of the log are looked at.
     let (total, lines) = tokio::task::spawn_blocking(move || {
         let mut lines: Vec<String> = crate::log::tail(usize::MAX).into_iter().filter(keep).collect();
@@ -2821,6 +2858,19 @@ fn log_kind(kind: &str) -> Result<crate::mslogs::Kind, ApiError> {
     crate::mslogs::Kind::parse(kind).ok_or_else(|| fail(StatusCode::NOT_FOUND, "There is no such log"))
 }
 
+/// What was looked for in a log of Milestone, for Activity: which log, the range, the search and the filters.
+fn log_look(kind: crate::mslogs::Kind, ask: &crate::mslogs::Ask) -> String {
+    let local = |t: chrono::DateTime<chrono::Utc>| crate::models::moment(t.timestamp_millis());
+    let mut detail = format!("{}, {} to {}", kind.title(), local(ask.from), local(ask.to));
+    if !ask.search.is_empty() {
+        detail.push_str(&format!(", search '{}'", ask.search));
+    }
+    if !ask.filters.is_empty() {
+        detail.push_str(&format!(", {}", ask.filters.iter().map(|(field, values)| format!("{field}: {}", values.join(" or "))).collect::<Vec<_>>().join(", ")));
+    }
+    detail
+}
+
 /// One page of the audit log or the system log of Milestone, read now. With `count=true` the
 /// total is asked for too, and the look is written into the activity. Read with the login of who
 /// looks: Milestone decides whether they may, and records the look under their name. The page
@@ -2832,14 +2882,7 @@ async fn milestone_log(State(app): State<App>, Extension(Who(who)): Extension<Wh
     let client = me.client.clone();
     let result = crate::mslogs::read(&client, kind, &ask, count).await;
     if count {
-        let local = |t: chrono::DateTime<chrono::Utc>| crate::models::moment(t.timestamp_millis());
-        let mut detail = format!("{}, {} to {}", kind.title(), local(ask.from), local(ask.to));
-        if !ask.search.is_empty() {
-            detail.push_str(&format!(", search '{}'", ask.search));
-        }
-        if !ask.filters.is_empty() {
-            detail.push_str(&format!(", {}", ask.filters.iter().map(|(field, values)| format!("{field}: {}", values.join(" or "))).collect::<Vec<_>>().join(", ")));
-        }
+        let mut detail = log_look(kind, &ask);
         if let Err(e) = &result {
             detail.push_str(&format!(". {}", e.message));
         }
@@ -3042,8 +3085,10 @@ pub fn routes() -> Router<App> {
         .route("/api/roleeditor/roles/{id}/groups/{resource}", get(roles::get_groups).put(roles::put_group_permissions))
         .route("/api/roleeditor/roles/{id}/groups/{resource}/{group}", get(roles::get_group_permissions))
         .route("/api/audit", get(audit))
+        .route("/api/audit/csv", get(logcsv::activity))
         .route("/api/milestone/logs/{kind}", get(milestone_log))
         .route("/api/milestone/logs/{kind}/facets", get(milestone_log_facets))
+        .route("/api/milestone/logs/{kind}/csv", get(logcsv::milestone))
         .route("/api/milestone/recorders", get(milestone_recorders))
         .route("/api/cameras/{id}", get(camera).put(update_camera))
         .route("/api/cameras/{id}/{part}", put(update_camera_part))
@@ -3143,6 +3188,7 @@ pub fn routes() -> Router<App> {
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
         .route("/api/log", get(log_view))
+        .route("/api/log/csv", get(logcsv::log))
         .route("/api/log/settings", get(get_log_settings).put(put_log_settings))
         .route("/api/clientlog", post(client_log))
         .route("/api/tour/shown", post(tour_shown))
@@ -3872,6 +3918,8 @@ mod tests {
         tokens: Arc<Mutex<HashMap<String, usize>>>,
         /// The users whose password was changed since their first token: no further token, and the one they have is refused.
         changed: Arc<Mutex<Vec<String>>>,
+        /// What was sent to change a basic user.
+        written: Arc<Mutex<Vec<Value>>>,
     }
 
     impl Fake {
@@ -3882,7 +3930,8 @@ mod tests {
 
     fn fake_milestone() -> Fake {
         let (asked, tokens, changed) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(HashMap::new())), Arc::new(Mutex::new(Vec::<String>::new())));
-        let (a, t, c) = (asked.clone(), tokens.clone(), changed.clone());
+        let written = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let (a, t, c, w) = (asked.clone(), tokens.clone(), changed.clone(), written.clone());
         let forbidden = || (403, json!({ "error": { "httpCode": 403, "details": [{ "errorText": "You do not have sufficient permissions to complete the operation.", "errorTextId": "VMO61008" }] } }).to_string());
         let member = |name: &str| json!({ "sid": format!("S-{name}"), "displayName": name, "name": name, "identityType": "BasicUser", "relations": { "self": { "id": format!("id-{name}") } } });
         let base = stand_in(move |head, body| {
@@ -3891,6 +3940,10 @@ mod tests {
                 let field = |name: &str| body.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).unwrap_or("").to_string();
                 let user = field("username");
                 let count = { let mut all = t.lock().unwrap(); let n = all.entry(user.clone()).or_insert(0usize); *n += 1; *n };
+                // As 2026 R2 answers a right password that has to be changed first.
+                if field("password") == "expired" {
+                    return (400, "{\"error\":\"invalid_grant\",\"error_description\":\"invalid_username_or_password\",\"error_code\":\"ChangePassword\"}".into());
+                }
                 if field("password") == "wrong" || !["service", "boss", "sub", "op"].contains(&user.as_str()) || (count > 1 && c.lock().unwrap().contains(&user)) {
                     return (400, "{\"error\":\"invalid_grant\"}".into());
                 }
@@ -3911,6 +3964,10 @@ mod tests {
                 "roles" | "basicUsers" if user == "op" => forbidden(),
                 "roles" => (200, json!({ "array": [{ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }, { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" }] }).to_string()),
                 "basicUsers" => (200, json!({ "array": (["service", "boss", "sub", "op"].map(|n| json!({ "sid": format!("S-{n}"), "displayName": n, "name": n, "status": "Enabled" }))) }).to_string()),
+                p if get && p.starts_with("basicUsers/s-1-5-21-1-2-3-") && p.ends_with('9') => forbidden(),
+                // The flag of "boss" is on already.
+                p if get && p.starts_with("basicUsers/s-1-5-21-1-2-3-") => { let n = ["service", "boss", "sub", "op"][p.as_bytes()[p.len() - 1] as usize % 4]; (200, json!({ "data": { "name": n, "description": "x", "forcePasswordChange": n == "boss" } }).to_string()) }
+                p if p.starts_with("basicUsers/s-1-5-21-1-2-3-") => { w.lock().unwrap().push(serde_json::from_str(body).unwrap_or_default()); (200, "{\"data\":{}}".into()) }
                 p if p == format!("roles/{ADMINS}/users") => (200, json!({ "array": [member("service"), member("boss")] }).to_string()),
                 p if p == format!("roles/{GUARDS}/users") => (200, json!({ "array": [member("sub")] }).to_string()),
                 p if p == format!("roles/{GUARDS}") => (200, json!({ "data": { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" } }).to_string()),
@@ -3922,6 +3979,15 @@ mod tests {
                     // Edit has other bits here than on devices, as on 2026 R2.
                     { "id": catalog::MANAGEMENT_SERVER, "resourceType": "sites", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 2 }, { "name": "GENERIC_WRITE", "securityMask": 4, "visible": false }] }] }).to_string()),
                 // The logs of Milestone are for administrators there.
+                // A search for "Many" finds 1200 records, a page of them at a time.
+                p if p.starts_with("/API/logs/v1/") && admin && body.contains("Many") => {
+                    let number = |name: &str| body.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+                    if body.contains("count") {
+                        return (200, "{\"c\":\"1200\"}".into());
+                    }
+                    let newest = chrono::DateTime::parse_from_rfc3339("2026-12-10T12:00:00Z").unwrap();
+                    (200, (number("offset")..1200.min(number("offset") + number("limit"))).map(|n| json!({ "_time": (newest - chrono::Duration::seconds(n)).to_rfc3339(), "Description": format!("=Many {n}"), "Resource ID": "hidden" }).to_string() + "\n").collect())
+                }
                 p if p.starts_with("/API/logs/v1/") => if admin { (200, String::new()) } else { forbidden() },
                 // The sub-administrator reads both cameras, watches the first, plays back and moves the second
                 // (no export, no presets), and has bits on a third it may not read.
@@ -3935,7 +4001,7 @@ mod tests {
                 _ => (404, String::new()),
             }
         });
-        Fake { base, asked, tokens, changed }
+        Fake { base, asked, tokens, changed, written }
     }
 
     /// As `ask`, with what the answer says about the cookie: its `Set-Cookie` line, when it has one.
@@ -4126,6 +4192,42 @@ mod tests {
         let (_, said, _) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &boss)], "").await;
         assert_eq!((&said["user"], &said["why"]), (&Value::Null, &json!("ended")));
         assert_eq!(ask_cookie(at, "GET", "/api/session", &[], "").await.1["why"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn a_password_that_has_to_be_changed_first_is_said_so_and_is_no_wrong_attempt() {
+        let fake = fake_milestone();
+        let (app, at) = served("expired", Some(&fake.base), true).await;
+        // More often than a name may be guessed at a minute.
+        for _ in 0..6 {
+            assert_eq!(ask(at, "POST", "/api/login", &[("Content-Type", "application/json")], "{\"username\":\"sub\",\"password\":\"expired\"}").await, (403, NEW_PASSWORD_FIRST.into()));
+        }
+        let entry = app.store.audit_page("", 0, 1).0.remove(0);
+        assert_eq!((entry.user.as_str(), entry.action.as_str(), entry.detail.as_str(), entry.success), ("sub", "Sign-in refused", "Has to set a new password first", false));
+        assert_eq!(ask(at, "POST", "/api/login", &[("Content-Type", "application/json")], "{\"username\":\"sub\",\"password\":\"wrong\"}").await, (401, "Wrong user name or password".into()));
+    }
+
+    #[tokio::test]
+    async fn a_basic_user_is_asked_for_a_new_password_but_never_the_service_or_who_asks() {
+        let fake = fake_milestone();
+        let (app, at) = served("mustchange", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let me = [("Cookie", cookie.as_str()), ("Content-Type", "application/json")];
+        // The last digit chooses the user of the stand-in: 0 the service, 1 who asks, 2 another one.
+        let user = |n: u8| format!("/api/basicusers/S-1-5-21-1-2-3-{n}");
+        assert_eq!(ask_json(at, "GET", &user(1), &me, "").await, (200, json!({ "description": "x", "mustChange": true })));
+        for (n, why) in [(0, "This is the login of the service itself."), (1, "You cannot ask this of the user you are signed in with.")] {
+            let (status, said) = ask(at, "PUT", &user(n), &me, "{\"description\":\"x\",\"mustChange\":true}").await;
+            assert!(status == 400 && said.starts_with(why), "{status} {said}");
+        }
+        // Who it is cannot be read: it may be the login of the service.
+        assert_eq!(ask(at, "PUT", &user(9), &me, "{\"description\":\"x\",\"mustChange\":true}").await.0, 403);
+        assert!(fake.written.lock().unwrap().is_empty());
+        assert_eq!(ask(at, "PUT", &user(2), &me, "{\"description\":\"x\",\"mustChange\":true}").await.0, 200);
+        assert_eq!(app.store.audit_page("", 0, 1).0[0].detail, "sub; new password at the next sign-in: off -> on");
+        // Nothing said about it: nothing is sent about it.
+        assert_eq!(ask(at, "PUT", &user(2), &me, "{\"description\":\"y\"}").await.0, 200);
+        assert_eq!(*fake.written.lock().unwrap(), [json!({ "description": "x", "forcePasswordChange": true }), json!({ "description": "y" })]);
     }
 
     #[tokio::test]
@@ -5958,6 +6060,77 @@ mod tests {
         let boss = log_in(at, "boss", "pw", false).await.2;
         ask_whole(at, "GET", "/api/milestone/logs/audit", &[("Cookie", &boss), ("X-Request-Id", "rid0mslogbos1")], "").await;
         assert!(lines_of("rid0mslogbos1").iter().any(|l| l.0 == "INFO" && l.1 == "mslogs" && l.2.contains(" as=boss")));
+    }
+
+    /// The text of an answer that was sent piece by piece.
+    fn unchunked(mut body: &[u8]) -> String {
+        let mut whole = vec![];
+        while let Some(at) = body.windows(2).position(|w| w == b"\r\n") {
+            let length = usize::from_str_radix(std::str::from_utf8(&body[..at]).unwrap(), 16).unwrap();
+            whole.extend_from_slice(&body[at + 2..at + 2 + length]);
+            body = &body[at + 4 + length..];
+        }
+        String::from_utf8(whole).unwrap()
+    }
+
+    #[tokio::test]
+    async fn activity_and_the_log_are_downloaded_as_csv_with_what_is_set_and_without_secrets() {
+        let (app, at) = served("logs-csv", None, true).await;
+        let me = [("Cookie", "oxc_session=tok")];
+        for n in 0..1100 {
+            app.store.audit("anna", "Csv test", &format!("=number {n}"), n != 1099);
+        }
+        app.store.audit("", "Csv other", "password=Csv-Secret-9901", true);
+        let (status, head, body) = ask_whole(at, "GET", "/api/audit/csv?q=csv%20test", &me, "").await;
+        let text = unchunked(&body);
+        let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+        assert!(status == 200 && header(&head, "content-type") == Some("text/csv; charset=utf-8") && header(&head, "x-left-out").is_none(), "{head}");
+        assert!(header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"OpenXClient-activity-") && d.ends_with(".csv\"")), "{head}");
+        // Every entry that matches, once, newest first; the entry of the download itself is none of them.
+        assert!(text.starts_with('\u{feff}') && lines.len() == 1101 && lines[0] == "Time,By,What,Reference,Result,Detail", "{}", lines.len());
+        assert!(lines[1].ends_with(",anna,Csv test,,Failed,'=number 1099") && lines[1100].ends_with(",Done,'=number 0"), "{} {}", lines[1], lines[1100]);
+        let time = lines[1].split(',').next().unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(time).is_ok() && time.ends_with(&Local::now().format("%:z").to_string()), "{time}");
+        assert_eq!(app.store.audit_page("Activity downloaded", 0, 5).0[0].detail, "1,100 entries as CSV, search 'csv test'");
+        let all = unchunked(&ask_whole(at, "GET", "/api/audit/csv", &me, "").await.2);
+        assert!(all.contains("Csv other") && all.contains("password=***") && !all.contains("Csv-Secret-9901"));
+
+        // The log, with the filters of its page (the log itself is not written to a file in a test).
+        let q = HashMap::from([("level".to_string(), "warn".to_string()), ("user".to_string(), "anna".to_string())]);
+        let keep = log_filter(&q);
+        let line = |level: &str, user: &str| format!("2026-12-10T17:23:14.940+01:00 {level:5} api rid=1a2b3c4d5e6f GET /api/x user={user}");
+        assert!(keep(&line("WARN", "anna")) && !keep(&line("INFO", "anna")) && !keep(&line("ERROR", "bert")));
+        let (status, _, body) = ask_whole(at, "GET", "/api/log/csv?level=warn&user=anna&q=x%20y", &me, "").await;
+        assert!(status == 200 && unchunked(&body).starts_with("\u{feff}Time,Level,Part,Reference,What\r\n"));
+        assert!(app.store.audit_page("Log downloaded", 0, 5).0[0].detail.ends_with(" lines as CSV, level 'warn', user 'anna', search 'x y'"));
+
+        // All of them together six times a minute.
+        for _ in 0..3 {
+            assert_eq!(ask(at, "GET", "/api/audit/csv?q=nothing-there", &me, "").await.0, 200);
+        }
+        assert_eq!(ask(at, "GET", "/api/log/csv", &me, "").await, (429, "Too many requests of this kind. Wait a moment".into()));
+    }
+
+    #[tokio::test]
+    async fn a_log_of_milestone_is_downloaded_whole_as_the_user_and_a_refusal_is_written_down() {
+        let fake = fake_milestone();
+        let (app, at) = served("mslog-csv", Some(&fake.base), true).await;
+        let boss = log_in(at, "boss", "pw", false).await.2;
+        let (status, head, body) = ask_whole(at, "GET", "/api/milestone/logs/audit/csv?from=2026-12-10T00:00:00Z&to=2026-12-11T00:00:00Z&q=Many", &[("Cookie", &boss)], "").await;
+        assert_eq!(status, 200, "{head}");
+        let text = unchunked(&body);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.len() == 1201 && lines[0] == "\u{feff}Time,Description" && lines[1].ends_with(",'=Many 0") && lines[1200].ends_with(",'=Many 1199"), "{} {}", lines.len(), lines[0]);
+        let entry = &app.store.audit_page("Milestone log downloaded", 0, 5).0[0];
+        // With one request for the records and one for their number (and one for the names of the fields to search in).
+        assert_eq!(fake.asked_by("boss", "POST /API/logs/"), 3);
+        assert!(entry.success && entry.detail.starts_with("Audit log, 2026-12-1") && entry.detail.ends_with(", search 'Many'; 1,200 entries as CSV"), "{}", entry.detail);
+        let sub = log_in(at, "sub", "pw", false).await.2;
+        let (status, said, _) = ask_cookie(at, "GET", "/api/milestone/logs/audit/csv", &[("Cookie", &sub)], "").await;
+        assert!(status == 502 && said["reason"] == "forbidden", "{status} {said}");
+        let entry = &app.store.audit_page("Milestone log downloaded sub", 0, 5).0[0];
+        assert!(!entry.success && entry.detail.ends_with("(Milestone does not allow you to read the audit log)"), "{}", entry.detail);
+        assert_eq!(ask(at, "GET", "/api/milestone/logs/rules/csv", &[("Cookie", &boss)], "").await, (404, "There is no such log".into()));
     }
 
     // ---------- alarms

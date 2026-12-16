@@ -797,7 +797,8 @@ fn ipv4(text: &[char], from: usize) -> Option<usize> {
 
 // ---------- what goes in
 
-fn csv(rows: &[Vec<String>]) -> String {
+/// Rows as lines of a CSV file, every cell through `csv_cell`.
+pub(super) fn csv(rows: &[Vec<String>]) -> String {
     rows.iter().map(|row| row.iter().map(|cell| csv_cell(cell)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
 }
 

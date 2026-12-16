@@ -157,6 +157,7 @@ are there after a reload.
 | **Picture** | **Keep aspect ratio**, or **Fill the pane**: the picture is stretched to the whole cell |
 | **Recording and motion dots** | Off unless you switch them on |
 | **Stream statistics** | [Figures of the stream](../live/#stream-statistics) over every picture; off unless you switch them on |
+| **Sound for a new alarm** | Two short tones with the message of a [new alarm](../alarms/#new-alarms); off unless you switch it on, and heard once when you do |
 
 ## Links
 

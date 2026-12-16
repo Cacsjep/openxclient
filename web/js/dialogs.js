@@ -73,16 +73,24 @@ export async function basicUser({ existing = null }) {
   const couldLogIn = !!existing && !isDisabled(existing.sid);
   const byShifts = !!existing && isControlled(existing.sid) && !admin;
   const canLogIn = existing && basic && Array.isArray(S.data.disabled) ? h('ak-switch', { checked: couldLogIn, disabled: byShifts, 'data-tip': byShifts ? 'On a work schedule: its shifts decide when this user can sign in' : null }, 'Activated (can sign in to Milestone)') : null;
+  // Not shown for the own login, of which the service does not take it.
+  const mustChange = basic && (!existing || existing.displayName.toLowerCase() !== (S.user || '').toLowerCase()) ? h('ak-switch', { checked: false }, 'New password at the next sign-in') : null;
   let described = '';
+  let mustNow = false;
   let made = null; // the user this dialog created: a second press after something later failed does not create it again
   if (existing && basic) {
-    try { described = (await get(`basicusers/${existing.sid}`)).description || ''; } catch { /* shown empty */ }
+    try {
+      const now = await get(`basicusers/${existing.sid}`);
+      described = now.description || '';
+      mustNow = !!now.mustChange;
+      mustChange?.toggleAttribute('checked', mustNow);
+    } catch { /* shown empty */ }
     about.setAttribute('value', described);
   }
 
   return formDialog({
     title: existing ? `Edit ${existing.displayName}` : 'New basic user',
-    body: [existing ? null : name, basic ? [about, pass, again] : null, canLogIn, offered.length ? [h('div', { class: 'cap' }, 'User groups'), groupChips] : null],
+    body: [existing ? null : name, basic ? [about, pass, again, mustChange] : null, canLogIn, offered.length ? [h('div', { class: 'cap' }, 'User groups'), groupChips] : null],
     primary: {
       label: existing ? 'Save' : 'Create user',
       async run({ label }) {
@@ -91,13 +99,15 @@ export async function basicUser({ existing = null }) {
         if (!existing && !made && !pass.value) stop('A basic user needs a password.');
         let who = existing;
         if (!existing && !made) {
-          made = await post('basicusers', { name: name.value.trim(), description: about.value.trim(), password: pass.value });
+          made = await post('basicusers', { name: name.value.trim(), description: about.value.trim(), password: pass.value, mustChange: mustChange.checked });
           // The user exists from here on: what is typed above is no longer what a further press sends.
-          for (const f of [name, about, pass, again]) f.disabled = true;
+          for (const f of [name, about, pass, again, mustChange]) f.disabled = true;
           label('Add to groups');
         }
         if (!existing) who = made;
-        else if (basic && (about.value !== described || pass.value)) await put(`basicusers/${existing.sid}`, { description: about.value, password: pass.value || null });
+        else if (basic && (about.value !== described || pass.value || (mustChange && mustChange.checked !== mustNow))) {
+          await put(`basicusers/${existing.sid}`, { description: about.value, password: pass.value || null, ...(mustChange && mustChange.checked !== mustNow ? { mustChange: mustChange.checked } : {}) });
+        }
         if (canLogIn && !byShifts && canLogIn.checked !== couldLogIn) await put(`basicusers/${existing.sid}/enabled`, { enabled: canLogIn.checked });
         try {
           for (const g of offered) {
