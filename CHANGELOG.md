@@ -149,6 +149,12 @@ A build under the earlier name was never released; whoever ran one from the sour
 
 ### Fixed since the pre-release builds
 
+- A link to a camera group or view that is gone, or not yours to see, says so; the Viewing mode no longer stays at "Reading the cameras".
+- The smart bar finds the pages of "Rules and events", and the side follows to the area of a page opened from the Viewing mode.
+- The keyboard focus stays where it was after a save that was refused, in dialogs, wizards and pages.
+- A tip no longer stays over the next page when what it belonged to is gone.
+- Archive: the button of the exports is no longer cut at the right edge in a window of about 1600 pixels.
+- XVideo-Wall: the list says how long an entry shows also in a narrow window.
 - A page that was open while OpenXClient was upgraded loads itself anew before the next sign-in. It used to go on with its old scripts, and the Archive then said "There is no such address." and had an empty timeline.
 - Several users chosen in the tree can be deleted together, from their menu or with the Delete key; the menu of several users under "Basic users" did not appear at all.
 - Creating or deleting several users or roles within a minute no longer ends in "Too many requests" with a stale page.

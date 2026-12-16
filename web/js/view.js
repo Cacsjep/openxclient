@@ -1396,15 +1396,19 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (left && !quiet) toast(left, { kind: 'warn' }); // what the browser kept from last time is no link somebody followed
       if (ids.length) return show(camsShown(ids, `c:${ids[0]}@all`, Math.max(0, mine.length - MOST)));
     }
-    if (kind === 'group' && id) return openKey(id === 'all' ? 'all' : `g:${id}`);
+    // A link to what is gone, or not this user's to see, says so; the open tab stays.
+    const opens = (key, what) => { if (shownOfKey(key)) { openKey(key); return true; } if (!quiet) toast(`The ${what} of this link is not yours to see, or gone.`, { kind: 'warn' }); return false; };
+    if (kind === 'group' && id && opens(id === 'all' ? 'all' : `g:${id}`, 'camera group')) return undefined;
     if (kind === 'view' && views.some((v) => v.id === id)) return openKey(`v:${id}`);
     // A view that was made elsewhere since the list was read.
-    if (kind === 'view' && id) return loadViews().then(() => (views.some((v) => v.id === id) ? openKey(`v:${id}`) : openTarget('')), () => openTarget(''));
+    if (kind === 'view' && id) return loadViews().then(() => { if (!opens(`v:${id}`, 'view')) openTarget(''); }, () => openTarget(''));
     if (kind === 'xview' && id) {
-      if (xgroups !== null) return openKey(`xv:${id}`);
-      pendingX = id;
-      if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // not left at "Reading the cameras" until the views of XProtect are read
-      return undefined;
+      if (xgroups === null) {
+        pendingX = { id, quiet };
+        if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // not left at "Reading the cameras" until the views of XProtect are read
+        return undefined;
+      }
+      if (opens(`xv:${id}`, 'view')) return undefined;
     }
     // Nothing (else) to show: the open tab stays as it is.
     return apply(tabs.active ? tabs.active.shown ?? null : null);
@@ -1457,7 +1461,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const gone = waiting.filter((t) => { const r = resolve(t.what); if (r) t.shown = r; return !r; });
       const was = tabs.active;
       tabs.forget(gone);
-      if (pendingX) { const next = shownOfKey(`xv:${pendingX}`); pendingX = null; if (next) return show(next); } // a link asked for it
+      if (pendingX) { const { id, quiet } = pendingX; const next = shownOfKey(`xv:${id}`); pendingX = null; if (next) return show(next); if (!quiet) toast('The view of this link is not yours to see, or gone.', { kind: 'warn' }); } // a link asked for it
       // The open tab was worked out, or another one became the open tab: the grid shows it.
       if (tabs.active !== was || (waiting.includes(was) && was.shown)) return apply(tabs.active?.shown ?? null);
       return paintTree();
