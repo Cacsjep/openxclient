@@ -7,6 +7,8 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 
 - Microphones, speakers, metadata, inputs and outputs have a page with their settings, as cameras have, and are renamed, enabled and disabled from the tree, their group and their hardware.
