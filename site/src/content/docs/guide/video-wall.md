@@ -19,6 +19,10 @@ The list shows each entry as one strip: its name, **When** (the event and its so
 step, and **Save** at its end writes the entry. **Show now** shows the entry to its users at once, without its event,
 to try it. **Delete** asks first.
 
+![The list of XVideo-Wall entries: When, Who, Shows and For](../../../assets/screens/video-wall.png)
+
+![The page of an XVideo-Wall entry with its four blocks, Show now and Delete](../../../assets/screens/video-wall-entry.png)
+
 ## A new entry
 
 **New XVideo-Wall entry** opens a wizard:

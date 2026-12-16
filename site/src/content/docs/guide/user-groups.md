@@ -20,6 +20,8 @@ a reason" when it [asks](#ask-for-a-reason), and the work schedules that name th
 schedule" otherwise). A press on a card opens **Edit group…**; its menu and **Del** are those of the tree. The
 search icon among the buttons of the page opens **Search user groups…**.
 
+![The user groups as cards with their members, two of them asking for a reason, and their work schedules](../../../assets/screens/user-groups.png)
+
 ## Make a group
 
 One of:

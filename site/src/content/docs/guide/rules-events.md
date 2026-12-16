@@ -37,6 +37,8 @@ The list of rules shows each rule as a strip **When** → **If** → **Then** �
 **Time interval**, **Recurring** and **Off** above it show one kind of rule; a chip is there only when the list has
 such rules.
 
+![The list of rules: each rule is a strip of When, If, Then and Until](../../../assets/screens/rules.png)
+
 The page of a rule shows its name, description and the switch **Enabled**, and below them the rule as a card of
 four blocks, as in the list of rules:
 
@@ -48,6 +50,8 @@ four blocks, as in the list of rules:
 A long list of sources shows the first six and "and N more"; the tip of that chip names the rest. Each block opens
 the wizard at its step: the event or the schedule, the conditions, the actions, how it stops. **Save** at the end
 writes the whole rule at once.
+
+![The page of a rule: name, description, Enabled, and the rule as a card of four blocks](../../../assets/screens/rule-card.png)
 
 ### A new rule
 
@@ -108,6 +112,8 @@ The list groups the alarm definitions by event group, on the right; the one you 
 trigger event and sources, then **Active**, **Alarm** (priority and owner), **Time limit** and **Close**, then its
 related cameras. In a narrow window the list comes first.
 
+![The alarm definitions: the chosen one with its trigger, priority, time limit and related cameras, the list on the right](../../../assets/screens/alarm-definitions.png)
+
 The page of an alarm definition has three parts, and **New alarm definition** has the same three as steps:
 
 - **Trigger**: name, description, the event group, the event and its sources.
@@ -151,6 +157,8 @@ of the week; on a date or on the first to last of a weekday of the month), the t
 first day and how it ends (never, on a day, after a number of times). Press a row to change it, or use its **⋯** menu
 to change or remove it. A change adds the new appointment or series and then removes the old one; the dialog says
 so. Every dialog names the rules and alarm definitions that use the profile, as they follow a change at once.
+
+![A time profile of the kind Calendar with its appointments, its series and the rules and alarm definitions that name it](../../../assets/screens/time-profile.png)
 
 The times are those of the management server's clock, shown as they are, whatever the time zone of your browser.
 Exceptions of one occurrence of a series are set in Management Client.

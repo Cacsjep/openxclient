@@ -18,6 +18,8 @@ group of columns alone; **Only columns with something set** leaves out the empty
 shows the built-in roles, which are hidden at first. The column and row under the pointer are marked, and a cell
 says what it stands for when you rest on it.
 
+![The Roles page with the columns Members: a column per user group, one group opened into its users](../../../assets/screens/roles-members.png)
+
 | Columns | What a cell shows |
 | --- | --- |
 | **Members** | How many users the role has, then a column per user group: a full circle when the whole group is in the role, a slice when part of it is, a dash when none is. Press the name of a group to see its users, one column each; the users in no user group come last. |
@@ -28,6 +30,8 @@ background, with your login, and the table fills while you look ("… to go"). W
 a quarter of an hour; what was read is kept for half an hour, and a role whose overall security is saved here is
 read again at once. A role Milestone does not let you read says so across its row. The Administrators role may do
 everything.
+
+![The Roles page with the columns Areas: what the overall security of each role allows and denies](../../../assets/screens/roles-areas.png)
 
 In the tree a role opens to its members. Drag users onto a role to add them. The menu of a role has
 **Members…** and **Delete role…**.
