@@ -1,12 +1,9 @@
 /* OpenXClient's own parts, on top of the community look (src/community/community.css: colours, type, the frame,
    the header, the start page, the strips and the footer; OpenXClient's yellow #ffcc33 as its primary colour).
-   Here: the mark and the wordmark, screenshots, the status chips and tables of the feature completeness page, the
-   download cards, badges and the changelog. Nothing is loaded from another host. */
+   Here: the mark and the wordmark, screenshots, the download cards, badges and the changelog. Nothing is loaded from another host. */
 :root {
 	/* The product's names for the primary colour and the states, kept for the pages and components that use them. */
 	--oxc-fill: var(--fill);
-	--oxc-fill-hover: var(--fill-hover);
-	--oxc-on-fill: var(--on-fill);
 	--oxc-ok: var(--green);
 	--oxc-warn: var(--orange);
 	--oxc-info: #64a8ff;
@@ -32,7 +29,7 @@
 }
 
 /* The mark: the X of boxes. One stroke in the accent colour, the other in the ink. At rest a slow ripple runs
-   down one stroke, then the other; on arrival the boxes pop in from the middle outwards. */
+   down one stroke, then the other. */
 .oxc-mark {
 	display: block;
 	flex: none;
@@ -49,52 +46,13 @@
 	animation: oxc-idle 4.2s cubic-bezier(0.2, 0, 0, 1) infinite;
 	animation-delay: calc(var(--n) * 170ms);
 }
-.oxc-mark-intro rect {
-	animation: oxc-pop 320ms cubic-bezier(0.34, 1.4, 0.64, 1) both, oxc-idle 4.2s cubic-bezier(0.2, 0, 0, 1) infinite;
-	animation-delay: calc(240ms + var(--d) * 70ms), calc(1600ms + var(--n) * 170ms);
-}
 @keyframes oxc-idle {
 	0%, 22%, 100% { transform: none; opacity: 1; }
 	11% { transform: scale(0.62); opacity: 0.5; }
 }
-@keyframes oxc-pop {
-	from { transform: scale(0) rotate(-90deg); opacity: 0; }
-}
 @media (prefers-reduced-motion: reduce) {
 	.oxc-mark rect { animation: none !important; }
 }
-
-/* Buttons of the landing page: pills, as in the product. */
-.oxc-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 0.5rem;
-	height: 2.6rem;
-	padding: 0 1.3rem;
-	border-radius: 1.3rem;
-	border: 1px solid var(--sl-color-gray-5);
-	background: color-mix(in srgb, var(--sl-color-gray-6) 80%, transparent);
-	color: var(--sl-color-white);
-	font-size: var(--sl-text-sm);
-	font-weight: 600;
-	text-decoration: none;
-	transition: background 0.15s, border-color 0.15s, transform 0.15s;
-}
-.oxc-btn:hover {
-	border-color: var(--sl-color-gray-4);
-	transform: translateY(-1px);
-}
-.oxc-btn-main {
-	border-color: transparent;
-	background: var(--oxc-fill);
-	color: var(--oxc-on-fill);
-}
-.oxc-btn-main:hover {
-	background: var(--oxc-fill-hover);
-	border-color: transparent;
-}
-
 
 /* Screenshots: rounded, framed. A missing one is a placeholder with its file name. */
 .oxc-screen {
@@ -132,146 +90,6 @@
 .oxc-screen-note {
 	font-size: var(--sl-text-xs);
 }
-.oxc-shots {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
-	gap: 1rem;
-	margin-top: 1rem;
-}
-.oxc-shots figure,
-.oxc-shot-main {
-	margin: 0;
-}
-.oxc-shot-main {
-	margin-top: 2rem;
-}
-.oxc-shots figcaption,
-.oxc-shot-main figcaption {
-	margin-top: 0.5rem;
-	color: var(--sl-color-gray-3);
-	font-size: var(--sl-text-xs);
-}
-
-/* Status chips of the feature completeness page and the landing page. */
-.oxc-chip {
-	display: inline-flex;
-	align-items: center;
-	height: 1.45rem;
-	padding: 0 0.6rem;
-	border-radius: 0.75rem;
-	font-size: var(--sl-text-xs);
-	font-weight: 600;
-	white-space: nowrap;
-	border: 1px solid currentColor;
-}
-.oxc-chip-done { color: var(--oxc-ok); background: color-mix(in srgb, var(--oxc-ok) 14%, transparent); }
-.oxc-chip-partly { color: var(--oxc-warn); background: color-mix(in srgb, var(--oxc-warn) 14%, transparent); }
-.oxc-chip-planned { color: var(--oxc-info); background: color-mix(in srgb, var(--oxc-info) 14%, transparent); }
-.oxc-chip-none { color: var(--sl-color-gray-3); background: color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent); }
-
-.oxc-status-as-of {
-	color: var(--sl-color-gray-3);
-	font-size: var(--sl-text-sm);
-}
-.oxc-status-counts {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 0.6rem 1.4rem;
-	padding: 0;
-	margin: 1rem 0;
-	list-style: none;
-}
-.oxc-status-counts li {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.5rem;
-}
-.oxc-status-counts strong {
-	font-size: var(--sl-text-xl);
-	font-variant-numeric: tabular-nums;
-	color: var(--sl-color-white);
-}
-.oxc-status-legend {
-	display: grid;
-	grid-template-columns: max-content 1fr;
-	gap: 0.45rem 0.9rem;
-	margin: 1rem 0 0;
-	font-size: var(--sl-text-sm);
-	color: var(--sl-color-gray-2);
-}
-.oxc-status-legend dd {
-	margin: 0;
-}
-.oxc-status-table {
-	overflow-x: auto;
-	margin-top: 1rem;
-}
-.oxc-status-table table {
-	width: 100%;
-	min-width: 44rem;
-	border-collapse: collapse;
-	font-size: var(--sl-text-sm);
-	line-height: 1.45;
-}
-.oxc-status-table th,
-.oxc-status-table td {
-	padding: 0.6rem 0.75rem;
-	border-bottom: 1px solid var(--sl-color-gray-5);
-	text-align: left;
-	vertical-align: top;
-}
-.oxc-status-table thead th {
-	color: var(--sl-color-gray-3);
-	font-size: var(--sl-text-xs);
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-}
-.oxc-status-table tbody th {
-	width: 24%;
-	font-weight: 600;
-	color: var(--sl-color-white);
-}
-.oxc-status-table td:nth-child(2) {
-	width: 1%;
-}
-.oxc-status-table td {
-	color: var(--sl-color-gray-2);
-}
-.oxc-status-table a {
-	color: var(--sl-color-text-accent);
-}
-
-.oxc-summary {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	gap: 0.4rem;
-	max-width: 46rem;
-	margin: 2rem auto 0;
-}
-.oxc-summary p {
-	margin: 0 0 0.8rem;
-	color: var(--sl-color-gray-2);
-	font-size: var(--sl-text-sm);
-	line-height: 1.55;
-}
-.oxc-summary .oxc-status-counts {
-	justify-content: center;
-}
-.oxc-summary-bar {
-	display: flex;
-	gap: 3px;
-	width: 100%;
-	height: 0.7rem;
-}
-.oxc-summary-bar span {
-	border-radius: 3px;
-}
-.oxc-bar-done { background: var(--oxc-ok); }
-.oxc-bar-partly { background: var(--oxc-warn); }
-.oxc-bar-planned { background: var(--oxc-info); }
-.oxc-bar-none { background: var(--sl-color-gray-4); }
 
 /* A planned thing inside a docs page. */
 .oxc-planned {
@@ -315,7 +133,7 @@
 }
 .ms-badge[hidden] { display: none; }
 .ms-badge.added { --tone: var(--green); }
-.ms-badge.improved, .ms-badge.accent { --tone: var(--accent); }
+.ms-badge.accent { --tone: var(--accent); }
 .ms-badge.fixed { --tone: var(--red); }
 .ms-badge.security { --tone: var(--orange); }
 

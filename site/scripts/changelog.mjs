@@ -23,7 +23,7 @@ for (const line of lines) {
 	const release = /^## \[(?<version>[^\]]+)\](?:\s*-\s*(?<date>\S+))?/.exec(line);
 	if (release) {
 		const { version, date } = release.groups;
-		// "## [Unreleased]" is never published: the site is built before the release (by hand while the repository is private, later on every push to main).
+		// "## [Unreleased]" is never published: the site is built on every push to main, before the release too.
 		unreleased = version.toLowerCase() === 'unreleased';
 		if (unreleased) continue;
 		started = true;

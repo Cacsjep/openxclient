@@ -22,7 +22,7 @@ export function rule(): string {
 		+ `${counted.length} of ${rows.length} rows are counted.`;
 }
 
-/** A status key, or for a missing row its plan: what the counts and the landing page show. */
+/** A status key, or for a missing row its plan: what the counts show. */
 export const kinds = [
 	{ key: 'built', label: data.statuses.built.label, of: (r: Row) => r.status === 'built' },
 	{ key: 'differ', label: data.statuses.differ.label, of: (r: Row) => r.status === 'differ' },
