@@ -99,4 +99,5 @@ cargo test
 MIT, see [LICENSE](LICENSE). The UI kit in `web/kit/` has its own MIT licence file.
 
 OpenXClient is not affiliated with, sponsored by or endorsed by Milestone Systems A/S. Milestone and XProtect are
-trademarks of Milestone Systems A/S. OpenXClient comes without warranty: try it on a test system first.
+trademarks of Milestone Systems A/S. OpenXClient comes without warranty and without commercial support from any company: help comes from the community
+through GitHub issues. Try it on a test system first.

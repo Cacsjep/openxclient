@@ -320,7 +320,7 @@ dialog[aria-label] { border-radius: calc(var(--r) + 6px); }
 .cl-title { max-width: 900px; margin-bottom: 18px !important; font-size: clamp(2.2rem, 4.6vw, 3.6rem); font-weight: 650; letter-spacing: -0.035em; line-height: 1.04; color: var(--text); }
 .cl-lead { max-width: 640px; margin-bottom: 28px !important; font-size: 1.1rem; line-height: 1.6; color: var(--bh-text); }
 
-/* One row of buttons: Download in the primary colour, then Community Support and Enterprise Support. */
+/* One row of pill buttons, the first in the primary colour. */
 .cl-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .cl-actions .pill { gap: 8px; color: var(--text); text-decoration: none; border: 0; font: inherit; font-weight: 600; cursor: pointer; transition: background var(--t1) var(--ease), transform var(--t1) var(--ease-spring); }
 .cl-actions .pill.primary { color: var(--on-fill); }
