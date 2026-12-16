@@ -24,7 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::events::{Came, Event, Socket};
+use crate::events::{BackOff, Came, Event, Socket};
+use crate::milestone::Milestone;
 use crate::store::Store;
 use crate::sync::Conn;
 
@@ -42,10 +43,13 @@ pub const SOCKETS_PER_USER: usize = 8;
 const ONCE_PER: Duration = Duration::from_secs(2);
 /// The session and the rights of an open wall socket are asked again this often.
 const RECHECK: Duration = Duration::from_secs(20);
-/// The OAuth token runs an hour: the events socket is opened anew (the session taken up) before.
-const TOKEN_FOR: Duration = Duration::from_secs(55 * 60);
-/// What is resolved of device groups that entries name as sources is read again this often.
+/// How often an open events socket looks whether the connection is still the one it was opened
+/// with, and whether the device groups are due.
+const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 15_000 });
+/// What is resolved of device groups that entries name as sources is read again this often,
+/// and after a reading that failed this much later.
 const GROUPS_FOR: Duration = Duration::from_secs(300);
+const GROUPS_RETRY: Duration = Duration::from_secs(30);
 /// The waits after a failed connection: 1, 2, 4 … 60 s.
 const BACK_OFF_MOST: Duration = Duration::from_secs(60);
 /// Event ids remembered, so an event a resumed session sends again is not taken twice.
@@ -296,6 +300,32 @@ struct Listening {
     since: Option<Instant>,
 }
 
+/// What is known of the events sockets before, for the next one.
+#[derive(Default)]
+struct Past {
+    /// The management server all of this belongs to.
+    server: String,
+    session: String,
+    subscription: String,
+    last_event: String,
+    /// When the last one ended, and whether it was still listened for then (a break that loses events).
+    closed: Option<Instant>,
+    listened_for: bool,
+    seen: VecDeque<String>,
+    /// The members of the device groups `named`, by group id, and when they are read again.
+    members: HashMap<String, HashSet<String>>,
+    named: Vec<Link>,
+    resolve_at: Option<Instant>,
+}
+
+/// How an events socket ended.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Stopping,
+    NothingToListenFor,
+    Closed,
+}
+
 pub struct Wall {
     store: Arc<Store>,
     conn: Arc<Conn>,
@@ -371,16 +401,11 @@ impl Wall {
     /// is something to listen for, and closing it when there is not.
     pub async fn run(self: Arc<Self>) {
         let mut door = self.sockets.enter();
-        let mut session = String::new();
-        let mut last_event = String::new();
-        let mut closed_at: Option<Instant> = None;
-        let mut wait = Duration::from_secs(1);
-        let mut seen: VecDeque<String> = VecDeque::new();
-        let mut members: (HashMap<String, HashSet<String>>, Option<Instant>, Vec<Link>) = (HashMap::new(), None, vec![]);
+        let mut past = Past::default();
+        let mut back_off = BackOff::new(BACK_OFF_MOST);
         loop {
             let entries = self.watched();
-            let client = self.conn.client();
-            let (Some(client), false) = (client, entries.is_empty()) else {
+            let (Some(client), false) = (self.conn.client(), entries.is_empty()) else {
                 tokio::select! {
                     _ = self.changed.notified() => {}
                     _ = tokio::time::sleep(Duration::from_secs(30)) => {}
@@ -388,135 +413,124 @@ impl Wall {
                 }
                 continue;
             };
-            let address = match self.at.lock().unwrap().clone() {
-                Some(a) => Ok(a),
-                None => crate::events::address_of(client.base()),
-            };
-            let accept = self.conn.settings().is_some_and(|s| s.accept_invalid_certificates);
-            let opened = async {
-                let address = address?;
-                client.breaker().enter().map_err(|e| e.message)?;
-                let slot = crate::milestone::slot().await;
-                let token = match client.token(false).await {
-                    Ok(t) => t,
-                    Err(e) => {
-                        client.breaker().leave(None);
-                        return Err(e.message);
-                    }
-                };
-                let socket = Socket::open(&address, &token, accept).await;
-                drop(slot);
-                client.breaker().leave(socket.as_ref().err().map(String::as_str));
-                socket
-            };
             let started = Instant::now();
-            let mut socket = match tokio::select! { s = opened => s, _ = door.stopping() => return } {
-                Ok(s) => s,
+            let wait = match self.listen(&client, entries, &mut past, &mut door).await {
+                Ok(End::Stopping) => return,
+                // A page that came and went: the next one does not wait for it.
+                Ok(End::NothingToListenFor) => Duration::ZERO,
+                Ok(End::Closed) => back_off.after(started.elapsed()),
                 Err(e) => {
-                    crate::log::trouble("wall", "events", &format!("the events socket of the management server could not be opened {} retry_s={}", crate::log::kv("said", &e), wait.as_secs()));
-                    tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = door.stopping() => return }
-                    wait = (wait * 2).min(BACK_OFF_MOST);
-                    continue;
+                    let wait = back_off.after(Duration::ZERO);
+                    crate::log::trouble("wall", "events", &format!("the events socket of the management server {e} retry_s={}", wait.as_secs()));
+                    wait
                 }
             };
-            // A break shorter than Milestone keeps a session for (30 s) loses nothing: the session is taken up.
-            let resume = !session.is_empty() && closed_at.is_some_and(|t| t.elapsed() < Duration::from_secs(30));
-            let begun = socket.start_session(if resume { &session } else { "" }, if resume { &last_event } else { "" }).await;
-            let (id, resumed) = match begun {
-                Ok(x) => x,
-                Err(e) => {
-                    crate::log::trouble("wall", "events", &format!("the events socket of the management server took no session {}", crate::log::kv("said", &e)));
-                    socket.close().await;
-                    tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = door.stopping() => return }
-                    wait = (wait * 2).min(BACK_OFF_MOST);
-                    continue;
-                }
-            };
-            if !session.is_empty() && !resumed && closed_at.is_some() {
-                crate::warn!("events socket: the earlier session could not be taken up, events of the break are lost gap_s={}", closed_at.map_or(0, |t| t.elapsed().as_secs()));
-            }
-            session = id;
-            let mut types = types_of(&entries);
-            let mut subscription = match socket.subscribe(&types).await {
-                Ok(s) => s,
-                Err(e) => {
-                    crate::log::trouble("wall", "events", &format!("the events socket of the management server took no subscription {}", crate::log::kv("said", &e)));
-                    socket.close().await;
-                    closed_at = Some(Instant::now());
-                    tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = door.stopping() => return }
-                    wait = (wait * 2).min(BACK_OFF_MOST);
-                    continue;
-                }
-            };
-            wait = Duration::from_secs(1);
-            crate::log::recovered("wall", "events", "the events socket of the management server");
-            crate::info!("events socket open resumed={resumed} event_types={} entries={} ms={}", types.len(), entries.len(), started.elapsed().as_millis());
-            *self.listening.lock().unwrap() = Listening { open: true, since: Some(Instant::now()), ..Default::default() };
-            let mut entries = entries;
-            let reason = loop {
-                // Device groups that entries name as sources, resolved with the service's login.
-                let named: Vec<Link> = entries.iter().flat_map(|e| e.when.sources.iter()).filter(|s| s.kind.ends_with("Groups") && s.id.is_some()).cloned().collect();
-                if !named.is_empty() && (members.2 != named || members.1.is_none_or(|t| t.elapsed() > GROUPS_FOR)) {
-                    members = (resolve_groups(&client, &named).await, Some(Instant::now()), named);
-                }
-                let renew = tokio::time::sleep(TOKEN_FOR.saturating_sub(started.elapsed()));
-                tokio::select! {
-                    came = socket.next() => match came {
-                        Came::Closed(why) => break if why.is_empty() { "the management server closed it".to_string() } else { why },
-                        Came::Events(list) => {
-                            for event in list {
-                                if !event.id.is_empty() {
-                                    if seen.contains(&event.id) {
-                                        continue;
-                                    }
-                                    seen.push_back(event.id.clone());
-                                    if seen.len() > SEEN_KEPT {
-                                        seen.pop_front();
-                                    }
-                                    last_event = event.id.clone();
-                                }
-                                self.listening.lock().unwrap().events += 1;
-                                self.take(&event, &members.0);
-                            }
-                        }
-                    },
-                    _ = self.changed.notified() => {
-                        entries = self.watched();
-                        if entries.is_empty() {
-                            break "nothing to listen for".to_string();
-                        }
-                        let now = types_of(&entries);
-                        if now != types {
-                            match socket.subscribe(&now).await {
-                                Ok(next) => {
-                                    if let Err(e) = socket.unsubscribe(&subscription).await {
-                                        crate::debug!("events socket: the old subscription was not removed {}", crate::log::kv("said", &e));
-                                    }
-                                    subscription = next;
-                                    types = now;
-                                    crate::info!("events socket subscribed anew event_types={}", types.len());
-                                }
-                                Err(e) => break format!("no new subscription: {e}"),
-                            }
-                        }
-                    }
-                    _ = renew => break "the token is due for renewal".to_string(),
-                    _ = door.stopping() => {
-                        socket.close().await;
-                        self.closed("the service is stopping");
-                        return;
-                    }
-                }
-            };
-            socket.close().await;
-            closed_at = Some(Instant::now());
-            self.closed(&reason);
-            // A socket that Milestone closes again at once is not opened again at once.
-            if started.elapsed() < Duration::from_secs(10) && reason != "nothing to listen for" {
-                tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = door.stopping() => return }
-                wait = (wait * 2).min(BACK_OFF_MOST);
-            }
+            tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = door.stopping() => return }
         }
+    }
+
+    /// One events socket, from its opening to its end. An error: it could not be opened.
+    async fn listen(&self, client: &Arc<Milestone>, mut entries: Vec<Entry>, past: &mut Past, door: &mut crate::live::Door) -> Result<End, String> {
+        let started = Instant::now();
+        if past.server != client.base() {
+            *past = Past { server: client.base().to_string(), ..Past::default() };
+        }
+        let accept = self.conn.settings().is_some_and(|s| s.accept_invalid_certificates);
+        let at = self.at.lock().unwrap().clone();
+        let mut types = types_of(&entries);
+        let opening = async {
+            let (mut socket, renew_at) = crate::events::connect(client, accept, at).await.map_err(|e| format!("could not be opened {}", crate::log::kv("said", &e.message)))?;
+            // A break shorter than Milestone keeps a session for (30 s) loses nothing: the session is taken up.
+            let gap = past.closed.map(|at| at.elapsed());
+            let (session, last) = if gap.is_some_and(|gap| gap < Duration::from_secs(30)) { (past.session.as_str(), past.last_event.as_str()) } else { ("", "") };
+            let (id, resumed) = socket.start_session(session, last).await.map_err(|e| format!("took no session {}", crate::log::kv("said", &e)))?;
+            if let Some(gap) = gap.filter(|_| !resumed && past.listened_for) {
+                crate::warn!("events socket: the earlier session could not be taken up, events of the break are lost gap_s={}", gap.as_secs());
+            }
+            past.session = id;
+            let subscription = match socket.subscribe(&types).await {
+                Ok(s) => s,
+                Err(e) => {
+                    past.closed = Some(Instant::now());
+                    return Err(format!("took no subscription {}", crate::log::kv("said", &e)));
+                }
+            };
+            // A session taken up still has its subscription of before: without this they would add up.
+            if resumed {
+                drop_subscription(&mut socket, &past.subscription).await;
+            }
+            past.subscription = subscription;
+            Ok((socket, renew_at, resumed))
+        };
+        let (mut socket, renew_at, resumed) = tokio::select! { opened = opening => opened?, _ = door.stopping() => return Ok(End::Stopping) };
+        crate::log::recovered("wall", "events", "the events socket of the management server");
+        crate::info!("events socket open resumed={resumed} event_types={} entries={} ms={}", types.len(), entries.len(), started.elapsed().as_millis());
+        *self.listening.lock().unwrap() = Listening { open: true, since: Some(Instant::now()), ..Default::default() };
+        let mut look = tokio::time::interval(LOOK_EVERY);
+        let (end, reason) = loop {
+            // Device groups that entries name as sources, resolved with the service's login.
+            let named: Vec<Link> = entries.iter().flat_map(|e| e.when.sources.iter()).filter(|s| s.kind.ends_with("Groups") && s.id.is_some()).cloned().collect();
+            if !named.is_empty() && (past.named != named || past.resolve_at.is_none_or(|at| Instant::now() >= at)) {
+                let (read, whole) = tokio::select! { read = resolve_groups(client, &named) => read, _ = door.stopping() => break (End::Stopping, "the service is stopping".to_string()) };
+                // A group that could not be read keeps the members it had.
+                past.members.extend(read);
+                past.members.retain(|id, _| named.iter().any(|l| l.id.as_ref() == Some(id)));
+                past.resolve_at = Some(Instant::now() + if whole { GROUPS_FOR } else { GROUPS_RETRY });
+                past.named = named;
+            }
+            tokio::select! {
+                came = socket.next() => match came {
+                    Came::Closed(why) => break (End::Closed, if why.is_empty() { "the management server closed it".to_string() } else { why }),
+                    Came::Events(list) => {
+                        for event in list {
+                            if !event.id.is_empty() {
+                                if past.seen.contains(&event.id) {
+                                    continue;
+                                }
+                                past.seen.push_back(event.id.clone());
+                                if past.seen.len() > SEEN_KEPT {
+                                    past.seen.pop_front();
+                                }
+                                past.last_event = event.id.clone();
+                            }
+                            self.listening.lock().unwrap().events += 1;
+                            self.take(&event, &entries, &past.members);
+                        }
+                    }
+                },
+                _ = self.changed.notified() => {
+                    entries = self.watched();
+                    if entries.is_empty() {
+                        break (End::NothingToListenFor, "nothing to listen for".to_string());
+                    }
+                    let now = types_of(&entries);
+                    if now != types {
+                        match socket.subscribe(&now).await {
+                            Ok(next) => {
+                                drop_subscription(&mut socket, &past.subscription).await;
+                                past.subscription = next;
+                                types = now;
+                                crate::info!("events socket subscribed anew event_types={}", types.len());
+                            }
+                            Err(e) => break (End::Closed, format!("no new subscription: {e}")),
+                        }
+                    }
+                }
+                // Also goes round for the device groups, which grow old while no event comes.
+                _ = look.tick() => {
+                    if !self.conn.client().is_some_and(|c| Arc::ptr_eq(&c, client)) {
+                        break (End::Closed, "the connection to Milestone was changed".to_string());
+                    }
+                }
+                _ = tokio::time::sleep_until(renew_at.into()) => break (End::Closed, "the token is due for renewal".to_string()),
+                _ = door.stopping() => break (End::Stopping, "the service is stopping".to_string()),
+            }
+        };
+        socket.close().await;
+        past.closed = Some(Instant::now());
+        past.listened_for = end == End::Closed;
+        self.closed(&reason);
+        Ok(end)
     }
 
     fn closed(&self, reason: &str) {
@@ -526,9 +540,10 @@ impl Wall {
         }
     }
 
-    /// One event: every entry it matches fires, with one line each (a firing is no Activity entry).
-    fn take(&self, event: &Event, members: &HashMap<String, HashSet<String>>) {
-        for entry in self.store.walls().iter().filter(|e| e.matches(event, members)) {
+    /// One event: every entry listened for that it matches fires, with one line each (a firing is
+    /// no Activity entry).
+    fn take(&self, event: &Event, entries: &[Entry], members: &HashMap<String, HashSet<String>>) {
+        for entry in entries.iter().filter(|e| e.matches(event, members)) {
             let delivered = self.fire(entry, false);
             self.listening.lock().unwrap().matched += 1;
             let lag = DateTime::parse_from_rfc3339(&event.time).ok().map(|t| (Utc::now() - t.with_timezone(&Utc)).num_milliseconds());
@@ -566,15 +581,26 @@ fn types_of(entries: &[Entry]) -> Vec<String> {
     types
 }
 
-/// The devices in each named device group and in the groups below it, by group id.
-async fn resolve_groups(client: &crate::milestone::Milestone, named: &[Link]) -> HashMap<String, HashSet<String>> {
-    let mut out = HashMap::new();
+/// Ends a subscription that another one took the place of.
+async fn drop_subscription(socket: &mut Socket, id: &str) {
+    if let Err(e) = socket.unsubscribe(id).await {
+        crate::debug!("events socket: the old subscription was not removed {}", crate::log::kv("said", &e));
+    }
+}
+
+/// The devices in each named device group and in the groups below it, by group id, and whether
+/// every kind of group could be read.
+async fn resolve_groups(client: &Milestone, named: &[Link]) -> (HashMap<String, HashSet<String>>, bool) {
+    let (mut out, mut whole) = (HashMap::new(), true);
     let mut kinds: Vec<&str> = named.iter().map(|l| l.kind.as_str()).collect();
     kinds.sort();
     kinds.dedup();
     for kind in kinds {
         let Some(devices) = group_of(kind) else { continue };
-        let Ok(tree) = client.group_tree(kind, devices).await else { continue };
+        let Ok(tree) = client.group_tree(kind, devices).await else {
+            whole = false;
+            continue;
+        };
         for link in named.iter().filter(|l| l.kind == kind) {
             let Some(top) = &link.id else { continue };
             let mut inside: HashSet<String> = HashSet::new();
@@ -591,7 +617,7 @@ async fn resolve_groups(client: &crate::milestone::Milestone, named: &[Link]) ->
             out.insert(top.clone(), inside);
         }
     }
-    out
+    (out, whole)
 }
 
 /// `GET /api/wall`: the socket a page holds while its user is signed in, to be told what an entry
@@ -621,6 +647,11 @@ impl Drop for Leaving {
     }
 }
 
+/// Says goodbye to a page, without waiting long for one that does not take it.
+async fn close(sink: &mut futures::stream::SplitSink<WebSocket, Message>, code: u16, reason: &str) {
+    let _ = tokio::time::timeout(Duration::from_secs(2), sink.send(Message::Close(Some(CloseFrame { code, reason: reason.to_string().into() })))).await;
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<AtomicBool>, mut from: tokio::sync::mpsc::Receiver<Fired>, allowed: Allowed, shape: Shape, _left: Leaving) {
     let (mut sink, mut source) = socket.split();
@@ -629,7 +660,6 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
     let mut sent = 0u64;
     crate::info!("wall socket open {}", crate::log::kv("user", &user));
     let mut check = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
-    let close = |code: u16, reason: &str| Message::Close(Some(CloseFrame { code, reason: reason.to_string().into() }));
     let reason = loop {
         tokio::select! {
             fired = from.recv() => {
@@ -655,12 +685,17 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
             },
             _ = check.tick() => {
                 if !allowed().await {
-                    let _ = sink.send(close(4401, "signed out")).await;
+                    close(&mut sink, 4401, "signed out").await;
                     break "the session is over".to_string();
+                }
+                // A page that went without a goodbye (a laptop that sleeps, another network) is only
+                // found out by sending something; else it would keep its place among the user's eight.
+                if !matches!(tokio::time::timeout(Duration::from_secs(10), sink.send(Message::Ping(Default::default()))).await, Ok(Ok(()))) {
+                    break "the page is gone".to_string();
                 }
             }
             _ = door.stopping() => {
-                let _ = sink.send(close(1001, "the service is stopping")).await;
+                close(&mut sink, 1001, "the service is stopping").await;
                 break "the service is stopping".to_string();
             }
         }
@@ -801,10 +836,11 @@ mod tests {
         });
         let store = crate::recorders::tests::temp_store("wall-listen");
         let conn = Arc::new(Conn::new(store.clone()));
-        conn.connect(crate::models::ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).await.ok().unwrap();
+        let settings = crate::models::ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() };
+        conn.connect(settings.clone()).await.ok().unwrap();
         let mut e = entry(vec![Link { kind: "cameras".into(), id: Some(CAM.into()) }]);
         store.try_save_wall(&mut e).unwrap();
-        let wall = Wall::new(store.clone(), conn);
+        let wall = Wall::new(store.clone(), conn.clone());
         let (address, mut commands, send) = events_stand_in().await;
         wall.listen_at(&address);
         tokio::spawn(wall.clone().run());
@@ -835,6 +871,15 @@ mod tests {
         let again = next_command(&mut commands).await;
         assert_eq!((again["command"].as_str(), again["sessionId"].as_str(), again["eventId"].as_str()), (Some("startSession"), Some("s-1"), Some("e1")));
         assert_eq!(next_command(&mut commands).await["command"], "addSubscription");
+        // The session taken up still had its subscription: it goes, else one more would be added every hour.
+        let old = next_command(&mut commands).await;
+        assert_eq!((old["command"].as_str(), old["subscriptionId"].as_str()), (Some("removeSubscription"), Some("sub")));
+        // Another connection was set: the socket of the old one is closed and one opened with the new client.
+        conn.connect(settings).await.ok().unwrap();
+        assert_eq!(next_command(&mut commands).await, json!({ "closed": true }));
+        for command in ["startSession", "addSubscription", "removeSubscription"] {
+            assert_eq!(next_command(&mut commands).await["command"], command);
+        }
         // "Show now" reaches the page whatever the events do, and is not held back by the two seconds.
         assert_eq!(wall.fire(&e, true), 1);
         assert_eq!(told.recv().await.unwrap().why, "now");

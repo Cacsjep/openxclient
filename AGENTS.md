@@ -104,7 +104,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
 | `migrate.rs` | Data of the earlier name: `take_over`, its checks (`Checks`), outcomes (`Taken`), `settled`, `first_setup_is_open` (section 2.4). |
 | `milestone.rs` | The Milestone client: token, Config REST calls, retry, pacing, the breaker, error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
-| `events.rs` | Milestone's events socket (6.18): `Socket::open` (TLS as the connection says, token in the header only, 10 s, 4 MiB), `start_session`, `subscribe`, `unsubscribe`, `next`; `events_of`, `address_of`. |
+| `events.rs` | Milestone's events socket (6.18), the one way to it for `wall.rs` and `changes.rs`: `connect` (token, a slot, the breaker, when it is due anew; TLS as the connection says, token in the header only, 10 s, 4 MiB), `BackOff`, `start_session`, `subscribe`, `unsubscribe`, `next` (pings after 30 s of quiet); `events_of`, `address_of`. |
 | `changes.rs` | Configuration changes Milestone announces on its events socket (6.18): `run` (one socket with the service account, subscribed to "System configuration changed", `CONFIGURATION_CHANGED`, open while something is kept and ten minutes after), `forget` (everything kept of that management server, and `invalidate`). |
 | `catalog.rs` | Constants of the Milestone product: security namespace ids, device kinds, essential permissions, labels, role templates. |
 | `models.rs` | Shared data types; `moment` (how a moment is written in a sentence, 4.4). |
@@ -401,11 +401,12 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   open only while an entry is switched on and one of its users has a Viewing mode open (the pages say so on their
   socket), subscribed to the event types the entries name; taken up again after a break (session resumed within
   30 s, else a WARN line that events may have been missed), opened anew before the token's hour, through the breaker
-  and one of the six slots; after a failure 1 s doubling to 60 s, also when Milestone closes it within 10 s.
+  and one of the six slots; after a failure 1 s doubling to 60 s, also when Milestone closes it within 10 s; closed
+  and opened anew within 15 s when the connection was changed.
 - **Configuration changes** (`changes.rs` `run`, 6.18): one more events socket with the service account, subscribed
   to "System configuration changed" only, open while the service keeps something of the configuration (2.6 lists
   below) and ten minutes after; opened through the breaker and one of the six slots, anew before the token's hour,
-  after a failure 1 s doubling to 5 minutes. Every such event, and every opening (a change may have come while no
+  after a failure 1 s doubling to 5 minutes, also when Milestone closes it within 10 s. Every such event, and every opening (a change may have come while no
   socket listened), forgets what is kept of that management server at once: the kept lists of `rules.rs` (event
   types, plug-in items and kinds, event groups and their events of alarm definitions, names of single event types)
   and the alarm book, and calls `invalidate`. Time stays the safety net: all of these still go after five minutes,
@@ -2256,7 +2257,8 @@ range"); a regular expression is taken.
   `inactiveTimeoutSeconds` 30; with the id of a session gone for less than that and the id of the last event seen it
   answers 200 and sends what was missed (measured through the product: a break of 4 s, `resumed=true`).
   `addSubscription {filters: [{modifier: "include", resourceTypes: ["*"], sourceIds: ["*"], eventTypes: [<ids>]}]}`
-  answers a `subscriptionId`; `removeSubscription {subscriptionId}`. Events come as
+  answers a `subscriptionId`; `removeSubscription {subscriptionId}`. After taking a session up the service subscribes anew and
+  removes the subscription of before ([M] it keeps it: the removal is taken, and events then come once). Events come as
   `{"events": [{specversion, type, source, id, time, …}]}`; the service compares `type` and the id in `source` in
   small letters.
 - [M] **Configuration changes** (2026-12-16, through the product): the event type "System configuration
@@ -2274,7 +2276,7 @@ range"); a regular expression is taken.
   answered (that took 18 to 31 ms). The event was deleted through the product afterwards and reads 404.
 - The listener's events are matched by the entries' event type and sources: no source, or `externals`, is any
   source; a kind without an id is all of that kind; the built-in "All cameras" groups and device groups (resolved to
-  their members every 5 minutes) count for their devices. [U] the `source` of other kinds of events (device
+  their members every 5 minutes; a reading that fails keeps those of before and is tried again after 30 s) count for their devices. [U] the `source` of other kinds of events (device
   events are expected as `cameras/<id>`, as the stand-in of the tests has them).
 
 ---

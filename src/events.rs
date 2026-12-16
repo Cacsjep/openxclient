@@ -1,6 +1,6 @@
 //! Milestone's events socket (`/api/ws/events/v1` of the management server), as XVideo-Wall
-//! listens to it (wall.rs): one connection, a session that can be taken up again after a short
-//! break, and one subscription for the event types the entries name.
+//! (wall.rs) and the configuration changes (changes.rs) listen to it: one connection each, a
+//! session that can be taken up again after a short break, and a subscription to event types.
 //!
 //! Measured on 2026 R2 (AGENTS.md 6.18): commands are JSON with `command` and `commandId`, each
 //! answered with the same `commandId` and an HTTP-like `status`. `startSession` with an empty
@@ -9,7 +9,7 @@
 //! what was missed. Events come as `{"events":[{type, source, id, time, …}]}`. Nothing of it is
 //! written to Milestone: a session and a subscription store nothing.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -17,11 +17,72 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::imageserver::Io;
+use crate::milestone::{Milestone, MsError};
 
 /// How long the opening of the socket and the answer to one command may take.
 const WITHIN: Duration = Duration::from_secs(10);
 /// The largest message taken: a burst of events after a resume is a few KB per event.
 const LARGEST: usize = 4 * 1024 * 1024;
+/// After this long without a word from Milestone the socket is pinged: a connection that broke
+/// without a goodbye (a cable, a firewall) is only found out by sending something.
+const QUIET: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 30_000 });
+/// The socket is opened anew this long before its token runs out.
+const RENEW_BEFORE: Duration = Duration::from_secs(60);
+/// A socket that lived shorter than this counts as a failure (`BackOff`).
+const LIVED: Duration = Duration::from_secs(10);
+
+/// The waits before a socket is opened again: 1 s, doubled up to `most` until one lived.
+pub struct BackOff {
+    next: Duration,
+    most: Duration,
+}
+
+impl BackOff {
+    pub fn new(most: Duration) -> BackOff {
+        BackOff { next: Duration::from_secs(1), most }
+    }
+
+    /// The wait after a socket that was open for `lived` (zero: it could not be opened). No wait
+    /// once it lived: then the next one is opened at once.
+    pub fn after(&mut self, lived: Duration) -> Duration {
+        if lived >= LIVED {
+            self.next = Duration::from_secs(1);
+            return Duration::ZERO;
+        }
+        let wait = self.next;
+        self.next = (wait * 2).min(self.most);
+        wait
+    }
+}
+
+/// Opens the events socket of the management server of `client` (or the one at `at`, for tests)
+/// as every request goes out: past the breaker, which hears how it ended, and in one of the six
+/// slots. A token Milestone refuses is renewed once. Answers the socket and when it is due to
+/// be opened anew, as the token it was opened with runs out.
+pub async fn connect(client: &Milestone, accept_untrusted: bool, at: Option<String>) -> Result<(Socket, Instant), MsError> {
+    let address = match at {
+        Some(at) => at,
+        None => address_of(client.base()).map_err(MsError::new)?,
+    };
+    let mut fresh = false;
+    loop {
+        // Before the breaker is entered: the token enters it by itself, and says how that ended.
+        let (token, expires) = client.token_expiring(fresh).await?;
+        let _slot = crate::milestone::slot().await;
+        client.breaker().enter()?;
+        let opened = Socket::open(&address, &token, accept_untrusted).await;
+        // A refusal (401, 404) is an answer; nothing at all, or a fault of the server, is none.
+        client.breaker().leave(opened.as_ref().err().filter(|e| e.status.is_none_or(|s| s >= 500)).map(|e| e.message.as_str()));
+        match opened {
+            Err(e) if e.status == Some(401) && !fresh => fresh = true,
+            Err(e) => return Err(e),
+            Ok(socket) => {
+                let now = Instant::now();
+                return Ok((socket, expires.checked_sub(RENEW_BEFORE).unwrap_or(now).max(now + Duration::from_secs(30))));
+            }
+        }
+    }
+}
 
 /// One event as the socket sends it. `kind` is the id of its event type, in small letters;
 /// `source` is "<kind of item>/<id>" as Milestone writes it ("cameras/…"), the id in small letters.
@@ -59,6 +120,8 @@ pub struct Socket {
     next: u64,
     /// Events that came while an answer to a command was awaited: handed out first by `next`.
     early: Vec<Event>,
+    /// When the socket is pinged, unless something comes before.
+    ping_at: tokio::time::Instant,
 }
 
 /// What `next` brought.
@@ -72,36 +135,38 @@ impl Socket {
     /// Opens the socket at `address` (`address_of`) with the OAuth token of a login. The
     /// certificate is checked unless the connection settings accept any (`accept_untrusted`).
     /// The token goes only into the header; no line ever holds it.
-    pub async fn open(address: &str, token: &str, accept_untrusted: bool) -> Result<Socket, String> {
-        let url = reqwest::Url::parse(address).map_err(|e| format!("{address} is not valid: {e}"))?;
-        let host = url.host_str().ok_or_else(|| format!("{address} names no host"))?.to_string();
+    /// `status` of the error is there when the server answered and refused.
+    async fn open(address: &str, token: &str, accept_untrusted: bool) -> Result<Socket, MsError> {
+        let failed = |message: String| MsError::new(message);
+        let url = reqwest::Url::parse(address).map_err(|e| failed(format!("{address} is not valid: {e}")))?;
+        let host = url.host_str().ok_or_else(|| failed(format!("{address} names no host")))?.to_string();
         let tls = url.scheme() == "wss";
         let port = url.port().unwrap_or(if tls { 443 } else { 80 });
-        let mut request = address.into_client_request().map_err(|e| format!("{address} is not valid: {e}"))?;
-        request.headers_mut().insert("authorization", format!("Bearer {token}").parse().map_err(|_| "The token cannot be sent".to_string())?);
+        let mut request = address.into_client_request().map_err(|e| failed(format!("{address} is not valid: {e}")))?;
+        request.headers_mut().insert("authorization", format!("Bearer {token}").parse().map_err(|_| failed("The token cannot be sent".into()))?);
         let opening = async {
             // A name in brackets is an IPv6 address: connect takes it without them.
-            let tcp = tokio::net::TcpStream::connect((host.trim_start_matches('[').trim_end_matches(']'), port)).await.map_err(|e| e.to_string())?;
+            let tcp = tokio::net::TcpStream::connect((host.trim_start_matches('[').trim_end_matches(']'), port)).await.map_err(|e| failed(e.to_string()))?;
             let _ = tcp.set_nodelay(true);
             let io: Box<dyn Io> = if tls {
                 let connector = tokio_native_tls::native_tls::TlsConnector::builder()
                     .danger_accept_invalid_certs(accept_untrusted)
                     .danger_accept_invalid_hostnames(accept_untrusted)
                     .build()
-                    .map_err(|e| format!("could not set up the encryption: {e}"))?;
-                Box::new(tokio_native_tls::TlsConnector::from(connector).connect(&host, tcp).await.map_err(|e| e.to_string())?)
+                    .map_err(|e| failed(format!("could not set up the encryption: {e}")))?;
+                Box::new(tokio_native_tls::TlsConnector::from(connector).connect(&host, tcp).await.map_err(|e| failed(e.to_string()))?)
             } else {
                 Box::new(tcp)
             };
             let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(LARGEST)).max_frame_size(Some(LARGEST));
             let (ws, _) = tokio_tungstenite::client_async_with_config(request, io, Some(config)).await.map_err(|e| match e {
-                tokio_tungstenite::tungstenite::Error::Http(r) => format!("the management server answered {}", r.status()),
-                other => other.to_string(),
+                tokio_tungstenite::tungstenite::Error::Http(r) => MsError { message: format!("the management server answered {}", r.status()), status: Some(r.status().as_u16()), bad_login: false },
+                other => failed(other.to_string()),
             })?;
-            Ok::<_, String>(ws)
+            Ok::<_, MsError>(ws)
         };
-        let ws = tokio::time::timeout(WITHIN, opening).await.map_err(|_| "no answer in time".to_string())??;
-        Ok(Socket { ws, next: 0, early: vec![] })
+        let ws = tokio::time::timeout(WITHIN, opening).await.map_err(|_| failed("no answer in time".into()))??;
+        Ok(Socket { ws, next: 0, early: vec![], ping_at: tokio::time::Instant::now() + QUIET })
     }
 
     /// Sends a command and waits for its answer (events that come meanwhile are kept for `next`).
@@ -159,13 +224,25 @@ impl Socket {
         if (200..300).contains(&status) || status == 404 { Ok(()) } else { Err(format!("removeSubscription was answered {status}{}", refusal(&said))) }
     }
 
-    /// The next events, or the end of the socket. Waits as long as nothing comes.
+    /// The next events, or the end of the socket. Waits as long as nothing comes, and pings
+    /// meanwhile. May be dropped while it waits (a `select!`): nothing is lost.
     pub async fn next(&mut self) -> Came {
         if !self.early.is_empty() {
             return Came::Events(std::mem::take(&mut self.early));
         }
         loop {
-            match self.ws.next().await {
+            let came = tokio::select! {
+                came = self.ws.next() => came,
+                _ = tokio::time::sleep_until(self.ping_at) => {
+                    self.ping_at = tokio::time::Instant::now() + QUIET;
+                    match tokio::time::timeout(WITHIN, self.ws.send(Message::Ping(Default::default()))).await {
+                        Ok(Ok(())) => continue,
+                        _ => return Came::Closed("the connection broke".into()),
+                    }
+                }
+            };
+            self.ping_at = tokio::time::Instant::now() + QUIET;
+            match came {
                 Some(Ok(Message::Text(text))) => {
                     let events = events_of(text.as_str());
                     if !events.is_empty() {
@@ -211,5 +288,67 @@ pub(crate) mod tests {
         assert_eq!(address_of("http://vms.example:8080").unwrap(), "ws://vms.example:8080/api/ws/events/v1");
         assert!(address_of("ftp://vms.example").is_err());
         assert!(address_of("https://vms.example/other").is_err());
+    }
+
+    /// A client of a stand-in management server whose identity server answers as `token` says
+    /// (given the number of the question, from 1).
+    fn client(token: impl Fn(usize) -> (u16, String) + Send + 'static) -> Milestone {
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let base = crate::recorders::tests::stand_in(move |_, _| token(asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1));
+        Milestone::new(&crate::models::ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_identity_server_that_does_not_answer_the_events_socket_opens_the_breaker() {
+        let client = client(|_| (500, "down".into()));
+        for _ in 0..5 {
+            assert!(connect(&client, false, Some("ws://127.0.0.1:9/".into())).await.is_err());
+        }
+        assert!(client.breaker().wait().is_some(), "{}", client.breaker().state());
+    }
+
+    #[tokio::test]
+    #[allow(clippy::result_large_err)] // the shape of the callback is tungstenite's
+    async fn a_refused_token_is_renewed_once_and_is_an_answer_and_a_quiet_socket_is_pinged() {
+        use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+        let client = client(|n| (200, json!({ "access_token": format!("t{n}"), "expires_in": 3600 }).to_string()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("ws://{}/", listener.local_addr().unwrap());
+        let (pinged, mut pings) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
+                    if request.headers()["authorization"] == "Bearer t2" {
+                        return Ok(response);
+                    }
+                    let mut refused = ErrorResponse::new(None);
+                    *refused.status_mut() = axum::http::StatusCode::UNAUTHORIZED;
+                    Err(refused)
+                };
+                let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else { continue };
+                while let Some(Ok(m)) = ws.next().await {
+                    if m.is_ping() {
+                        let _ = pinged.send(());
+                    }
+                }
+            }
+        });
+        let (mut socket, renew_at) = connect(&client, false, Some(at)).await.map_err(|e| e.message).unwrap();
+        let left = renew_at.saturating_duration_since(Instant::now());
+        assert!(left > Duration::from_secs(3500) && left <= Duration::from_secs(3540), "{left:?}");
+        assert_eq!(client.breaker().state()["failuresInARow"], 0, "a refusal is an answer");
+        // Dropped and asked again faster than the socket is quiet, as a `select!` does it.
+        for _ in 0..20 {
+            let _ = tokio::time::timeout(Duration::from_millis(50), socket.next()).await;
+        }
+        assert!(pings.try_recv().is_ok(), "a socket without a word is pinged");
+    }
+
+    #[test]
+    fn the_waits_double_until_a_socket_lived() {
+        let mut wait = BackOff::new(Duration::from_secs(5));
+        // A socket that opens and is closed at once is a failure like one that does not open.
+        let waits = [0, 2, 0, 9, 10, 0].map(|lived| wait.after(Duration::from_secs(lived)).as_secs());
+        assert_eq!(waits, [1, 2, 4, 5, 0, 1]);
     }
 }
