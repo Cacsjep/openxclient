@@ -2388,7 +2388,7 @@ pub(crate) mod tests {
         let entries = || b.store.audit_page("Export downloaded", 0, 10).0;
         let open = |who: &'static str, job: &Arc<Job>| { let (exports, job) = (exports.clone(), job.clone()); async move { exports.read(who, &job).await } };
 
-        // A download that stops after its first piece: the export stays as it was, and the entry says so.
+        // A download that stops after the first piece of its video: the export stays as it was, and the entry says so.
         let mut half = open("Ann", &job).await.unwrap();
         let (length, out) = (half.length(), begun(&mut half).await);
         let size = size_text(length);

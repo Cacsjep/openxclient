@@ -2103,7 +2103,8 @@ Administrators; the camera list is filtered to what the caller may read.
   parameter sets seen so far (`Mux::follow`), for a camera that sends them only once. Whether a group
   still fits is reckoned by writing it and taking the muxer back (`Mux::mark` / `rewind`, leaving out
   cues and fragments, so the cost does not grow with the file). Names of cameras are made fit for a file
-  and unique (" (2)"). SHA-256 and CRC are reckoned once when a file is closed and kept in the sidecar.
+  and unique (" (2)"); one like a Windows device (AUX, COM1) gets a leading "_". SHA-256 and CRC are
+  reckoned once when a file is closed and kept in the sidecar.
 - **Several cameras**: every camera needs the Export permission at the start (403 naming the first that
   has not). One camera that cannot be read (recorder away, no recordings) does not end the export:
   `export.txt` names it with the reason; when none could be read the export fails. A camera that fails
