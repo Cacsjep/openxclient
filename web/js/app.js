@@ -120,7 +120,7 @@ function login(session, said = '') {
   document.title = 'OpenXClient';
   if (session.setup) return setup(session);
   const known = recall();
-  const name = h('ak-field', { placeholder: 'User name', autocomplete: 'username', value: known });
+  const name = h('ak-field', { placeholder: 'User name or DOMAIN\\name', autocomplete: 'username', value: known });
   const pass = h('ak-field', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
   const remember = h('ak-check', { checked: known ? true : null, 'data-tip': 'Stay signed in on this browser for 30 days. Only your user name is kept here, never your password.' }, 'Remember me');
   const note = h('p', { class: 'sec', hidden: !(said || WHY[session.why]) }, said || WHY[session.why] || '');

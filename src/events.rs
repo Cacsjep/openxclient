@@ -114,6 +114,30 @@ pub fn address_of(base: &str) -> Result<String, String> {
     Ok(format!("{scheme}://{host}/api/ws/events/v1"))
 }
 
+/// A connection of its own to a management server, for what the shared HTTP client cannot do (the
+/// events socket, the sign-in with a Windows account): encrypted for https and wss, the
+/// certificate checked unless the connection settings accept any. With it the hash of that
+/// certificate ("tls-server-end-point") when there is one.
+pub(crate) async fn stream_to(url: &reqwest::Url, accept_untrusted: bool) -> Result<(Box<dyn Io>, Option<Vec<u8>>), String> {
+    let host = url.host_str().ok_or_else(|| format!("{url} names no host"))?.to_string();
+    let tls = matches!(url.scheme(), "https" | "wss");
+    let port = url.port().unwrap_or(if tls { 443 } else { 80 });
+    // A name in brackets is an IPv6 address: connect takes it without them.
+    let tcp = tokio::net::TcpStream::connect((host.trim_start_matches('[').trim_end_matches(']'), port)).await.map_err(|e| e.to_string())?;
+    let _ = tcp.set_nodelay(true);
+    if !tls {
+        return Ok((Box::new(tcp), None));
+    }
+    let connector = tokio_native_tls::native_tls::TlsConnector::builder()
+        .danger_accept_invalid_certs(accept_untrusted)
+        .danger_accept_invalid_hostnames(accept_untrusted)
+        .build()
+        .map_err(|e| format!("could not set up the encryption: {e}"))?;
+    let stream = tokio_native_tls::TlsConnector::from(connector).connect(&host, tcp).await.map_err(|e| e.to_string())?;
+    let certificate = stream.get_ref().tls_server_end_point().ok().flatten();
+    Ok((Box::new(stream), certificate))
+}
+
 /// An open events socket.
 pub struct Socket {
     ws: tokio_tungstenite::WebSocketStream<Box<dyn Io>>,
@@ -139,25 +163,10 @@ impl Socket {
     async fn open(address: &str, token: &str, accept_untrusted: bool) -> Result<Socket, MsError> {
         let failed = |message: String| MsError::new(message);
         let url = reqwest::Url::parse(address).map_err(|e| failed(format!("{address} is not valid: {e}")))?;
-        let host = url.host_str().ok_or_else(|| failed(format!("{address} names no host")))?.to_string();
-        let tls = url.scheme() == "wss";
-        let port = url.port().unwrap_or(if tls { 443 } else { 80 });
         let mut request = address.into_client_request().map_err(|e| failed(format!("{address} is not valid: {e}")))?;
         request.headers_mut().insert("authorization", format!("Bearer {token}").parse().map_err(|_| failed("The token cannot be sent".into()))?);
         let opening = async {
-            // A name in brackets is an IPv6 address: connect takes it without them.
-            let tcp = tokio::net::TcpStream::connect((host.trim_start_matches('[').trim_end_matches(']'), port)).await.map_err(|e| failed(e.to_string()))?;
-            let _ = tcp.set_nodelay(true);
-            let io: Box<dyn Io> = if tls {
-                let connector = tokio_native_tls::native_tls::TlsConnector::builder()
-                    .danger_accept_invalid_certs(accept_untrusted)
-                    .danger_accept_invalid_hostnames(accept_untrusted)
-                    .build()
-                    .map_err(|e| failed(format!("could not set up the encryption: {e}")))?;
-                Box::new(tokio_native_tls::TlsConnector::from(connector).connect(&host, tcp).await.map_err(|e| failed(e.to_string()))?)
-            } else {
-                Box::new(tcp)
-            };
+            let (io, _) = stream_to(&url, accept_untrusted).await.map_err(failed)?;
             let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(LARGEST)).max_frame_size(Some(LARGEST));
             let (ws, _) = tokio_tungstenite::client_async_with_config(request, io, Some(config)).await.map_err(|e| match e {
                 tokio_tungstenite::tungstenite::Error::Http(r) => MsError { message: format!("the management server answered {}", r.status()), status: Some(r.status().as_u16()), bad_login: false },

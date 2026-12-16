@@ -54,7 +54,7 @@ Configuration:
 - **One service, many browsers.** The service runs on one Windows computer, often the management server. The
   browser talks to the service only; the service talks to the management server and to the recording servers.
   Video goes the same way, so a browser needs no path to a recording server.
-- **Your own login.** You sign in with your own Milestone basic user. What you read and change goes to Milestone
+- **Your own login.** You sign in with your own Milestone basic user or Windows account. What you read and change goes to Milestone
   with your login: Milestone decides what you may do, and its audit log shows you, not the service.
 - **A service account for what runs by itself.** Work schedules, reports and the status need a login when nobody
   is signed in. That is the service account, stored once at the [first setup](../installation/#first-setup).
@@ -69,7 +69,7 @@ Configuration:
 | Milestone XProtect | 2026 R1 or 2026 R2, with the API Gateway. Older versions are not supported. |
 | Computer of the service | Windows 10 or Windows Server 2016 or newer, 64-bit |
 | Network | From the service to the management server, and to every recording server on its port (7563 unless changed) |
-| Service account | A Milestone basic user in the Administrators role |
+| Service account | A Milestone basic user (or a Windows account) in the Administrators role |
 | Browser | A current Chrome or Edge (Firefox and Safari are not tried yet). Video in H.264 and H.265 needs WebCodecs; without it live pictures come as JPEG. |
 
 Next: [Installation](../installation/).

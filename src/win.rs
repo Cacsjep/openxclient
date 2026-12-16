@@ -1,5 +1,6 @@
 //! What is asked of Windows itself: keeping the service password (DPAPI, for the account the
-//! service runs as), finding the SID of a Windows account, and who may read a file or folder.
+//! service runs as), finding the SID of a Windows account, who may read a file or folder, and the
+//! client's side of a sign-in with a Windows account (SSPI).
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -208,6 +209,231 @@ pub fn resolve_account(account: &str) -> Result<(String, String, String), String
         let (user, dom) = (text(&real), text(&real_domain));
         let full = if dom.is_empty() { user.clone() } else { format!("{dom}\\{user}") };
         Ok((sid_string, full, user))
+    }
+}
+
+// ---------- signing in with a Windows account (SSPI)
+
+/// What SSPI gives for credentials and for a context: two numbers, freed by `Handshake`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SecHandle(usize, usize);
+
+#[repr(C)]
+struct SecBuffer {
+    len: u32,
+    kind: u32,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct SecBuffers {
+    version: u32,
+    count: u32,
+    buffers: *mut SecBuffer,
+}
+
+/// SEC_WINNT_AUTH_IDENTITY_W: the typed login.
+#[repr(C)]
+struct AuthIdentity {
+    user: *const u16,
+    user_len: u32,
+    domain: *const u16,
+    domain_len: u32,
+    password: *const u16,
+    password_len: u32,
+    flags: u32,
+}
+
+#[link(name = "secur32")]
+extern "system" {
+    fn AcquireCredentialsHandleW(principal: *const u16, package: *const u16, usage: u32, logon_id: *const c_void, identity: *const c_void, get_key: *const c_void, get_key_argument: *const c_void, credentials: *mut SecHandle, expiry: *mut i64) -> i32;
+    fn InitializeSecurityContextW(credentials: *const SecHandle, context: *const SecHandle, target: *const u16, asked: u32, reserved: u32, representation: u32, input: *const SecBuffers, reserved2: u32, new_context: *mut SecHandle, output: *mut SecBuffers, got: *mut u32, expiry: *mut i64) -> i32;
+    fn DeleteSecurityContext(context: *const SecHandle) -> i32;
+    fn FreeCredentialsHandle(credentials: *const SecHandle) -> i32;
+}
+
+const SECPKG_CRED_OUTBOUND: u32 = 2;
+const SECBUFFER_TOKEN: u32 = 2;
+const SECBUFFER_CHANNEL_BINDINGS: u32 = 14;
+const ISC_REQ_CONNECTION: u32 = 0x800;
+const SEC_I_CONTINUE_NEEDED: i32 = 0x0009_0312;
+/// SSPI's "the logon attempt failed": said here when the domain itself was asked (Kerberos).
+pub const SEC_E_LOGON_DENIED: i32 = 0x8009_030C_u32 as i32;
+/// No token of Negotiate is longer (its `cbMaxToken` is 48000).
+const LONGEST_TOKEN: usize = 64 * 1024;
+
+/// The client's side of one sign-in with a Windows account, by the package Negotiate: Kerberos
+/// where a domain offers it, else NTLM. Every word of it is made by Windows; `step` gives what is
+/// sent next. With the login that was typed, never with the account of this process.
+pub struct Handshake {
+    credentials: SecHandle,
+    context: Option<SecHandle>,
+    target: Vec<u16>,
+    /// SEC_CHANNEL_BINDINGS: ties the sign-in to the TLS connection it goes through.
+    binding: Option<Vec<u8>>,
+    done: bool,
+}
+
+/// "DOMAIN\name" as SSPI takes it: (domain, name). ".\name" is an account of the management
+/// server: no domain is named, and that server looks among its own. "name@domain" stays whole.
+fn domain_and_name(account: &str) -> (&str, &str) {
+    match account.split_once('\\') {
+        Some((".", name)) => ("", name),
+        Some((domain, name)) => (domain, name),
+        None => ("", account),
+    }
+}
+
+impl Handshake {
+    /// `host`: the server as the address names it. `certificate`: the hash of its certificate
+    /// ("tls-server-end-point", RFC 5929) when the connection is encrypted.
+    pub fn new(account: &str, password: &str, host: &str, certificate: Option<&[u8]>) -> Result<Handshake, i32> {
+        let (domain, name) = domain_and_name(account);
+        let (user, domain): (Vec<u16>, Vec<u16>) = (name.encode_utf16().collect(), domain.encode_utf16().collect());
+        // Room for the whole password before a letter is written: a buffer that grew would leave a copy behind.
+        let mut secret = zeroize::Zeroizing::new(Vec::<u16>::with_capacity(password.len()));
+        secret.extend(password.encode_utf16());
+        const UNICODE: u32 = 2;
+        let identity = AuthIdentity { user: user.as_ptr(), user_len: user.len() as u32, domain: domain.as_ptr(), domain_len: domain.len() as u32, password: secret.as_ptr(), password_len: secret.len() as u32, flags: UNICODE };
+        Handshake::with(&identity as *const AuthIdentity as *const c_void, host, certificate)
+    }
+
+    /// With the account of this process: only for the tests, which know no password.
+    #[cfg(test)]
+    pub fn of_this_process(host: &str, certificate: Option<&[u8]>) -> Result<Handshake, i32> {
+        Handshake::with(null(), host, certificate)
+    }
+
+    fn with(identity: *const c_void, host: &str, certificate: Option<&[u8]>) -> Result<Handshake, i32> {
+        let mut credentials = SecHandle::default();
+        let mut expiry = 0i64;
+        // SAFETY: the texts end with a zero, `identity` is null or points at an AuthIdentity whose
+        // texts live in the caller for the length of the call, which copies them.
+        let code = unsafe { AcquireCredentialsHandleW(null(), wide("Negotiate").as_ptr(), SECPKG_CRED_OUTBOUND, null(), identity, null(), null(), &mut credentials, &mut expiry) };
+        if code != 0 {
+            return Err(code);
+        }
+        Ok(Handshake { credentials, context: None, target: wide(&format!("HTTP/{host}")), binding: certificate.map(channel_binding), done: false })
+    }
+
+    /// Whether this side has said all it has to say.
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
+    /// Takes what the server answered (nothing at the start) and gives what is sent next. It may
+    /// ask a domain controller: call it where blocking is fine.
+    pub fn step(&mut self, said: Option<&[u8]>) -> Result<Vec<u8>, i32> {
+        let mut input: Vec<SecBuffer> = vec![];
+        if let Some(said) = said {
+            input.push(SecBuffer { len: said.len() as u32, kind: SECBUFFER_TOKEN, data: said.as_ptr() as *mut c_void });
+        }
+        if let Some(binding) = &self.binding {
+            input.push(SecBuffer { len: binding.len() as u32, kind: SECBUFFER_CHANNEL_BINDINGS, data: binding.as_ptr() as *mut c_void });
+        }
+        let given = SecBuffers { version: 0, count: input.len() as u32, buffers: input.as_mut_ptr() };
+        let mut token = vec![0u8; LONGEST_TOKEN];
+        let mut out = SecBuffer { len: token.len() as u32, kind: SECBUFFER_TOKEN, data: token.as_mut_ptr() as *mut c_void };
+        let mut output = SecBuffers { version: 0, count: 1, buffers: &mut out };
+        let (mut context, mut got, mut expiry) = (self.context.unwrap_or_default(), 0u32, 0i64);
+        // SAFETY: every buffer is named with its real length and lives through the call; the
+        // context is the one the call before gave, or none at the start, as the API asks.
+        let code = unsafe {
+            InitializeSecurityContextW(&self.credentials, self.context.as_ref().map_or(null(), |c| c as *const SecHandle), self.target.as_ptr(), ISC_REQ_CONNECTION, 0, 0, if input.is_empty() { null() } else { &given }, 0, &mut context, &mut output, &mut got, &mut expiry)
+        };
+        if code != 0 && code != SEC_I_CONTINUE_NEEDED {
+            return Err(code);
+        }
+        self.context = Some(context);
+        self.done = code == 0;
+        let len = (out.len as usize).min(token.len());
+        token.truncate(len);
+        Ok(token)
+    }
+}
+
+impl Drop for Handshake {
+    fn drop(&mut self) {
+        // SAFETY: both were given by SSPI to this value alone and are freed once.
+        unsafe {
+            if let Some(context) = &self.context {
+                DeleteSecurityContext(context);
+            }
+            FreeCredentialsHandle(&self.credentials);
+        }
+    }
+}
+
+/// SEC_CHANNEL_BINDINGS with the hash of the server's certificate: eight numbers, of which only
+/// the length and the place of the data are used here, then the data.
+fn channel_binding(certificate: &[u8]) -> Vec<u8> {
+    const HEAD: u32 = 32;
+    let data = [b"tls-server-end-point:", certificate].concat();
+    let mut out = vec![0u8; 24];
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(HEAD.to_le_bytes());
+    out.extend(data);
+    out
+}
+
+/// The server's side of the same, with the account of this process, for tests.
+#[cfg(test)]
+pub struct AcceptSide {
+    credentials: SecHandle,
+    context: Option<SecHandle>,
+    binding: Option<Vec<u8>>,
+}
+
+#[cfg(test)]
+#[link(name = "secur32")]
+extern "system" {
+    fn AcceptSecurityContext(credentials: *const SecHandle, context: *const SecHandle, input: *const SecBuffers, asked: u32, representation: u32, new_context: *mut SecHandle, output: *mut SecBuffers, got: *mut u32, expiry: *mut i64) -> i32;
+}
+
+#[cfg(test)]
+impl AcceptSide {
+    pub fn new(certificate: Option<&[u8]>) -> AcceptSide {
+        const SECPKG_CRED_INBOUND: u32 = 1;
+        let (mut credentials, mut expiry) = (SecHandle::default(), 0i64);
+        // SAFETY: as in `Handshake::with`.
+        let code = unsafe { AcquireCredentialsHandleW(null(), wide("Negotiate").as_ptr(), SECPKG_CRED_INBOUND, null(), null(), null(), null(), &mut credentials, &mut expiry) };
+        assert_eq!(code, 0);
+        AcceptSide { credentials, context: None, binding: certificate.map(channel_binding) }
+    }
+
+    /// (whether the client is who it says, what is answered), or why it is not taken.
+    pub fn step(&mut self, said: &[u8]) -> Result<(bool, Vec<u8>), i32> {
+        let mut input = vec![SecBuffer { len: said.len() as u32, kind: SECBUFFER_TOKEN, data: said.as_ptr() as *mut c_void }];
+        if let Some(binding) = &self.binding {
+            input.push(SecBuffer { len: binding.len() as u32, kind: SECBUFFER_CHANNEL_BINDINGS, data: binding.as_ptr() as *mut c_void });
+        }
+        let given = SecBuffers { version: 0, count: input.len() as u32, buffers: input.as_mut_ptr() };
+        let mut token = vec![0u8; LONGEST_TOKEN];
+        let mut out = SecBuffer { len: token.len() as u32, kind: SECBUFFER_TOKEN, data: token.as_mut_ptr() as *mut c_void };
+        let mut output = SecBuffers { version: 0, count: 1, buffers: &mut out };
+        let (mut context, mut got, mut expiry) = (self.context.unwrap_or_default(), 0u32, 0i64);
+        // SAFETY: as in `Handshake::step`.
+        let code = unsafe { AcceptSecurityContext(&self.credentials, self.context.as_ref().map_or(null(), |c| c as *const SecHandle), &given, ISC_REQ_CONNECTION, 0, &mut context, &mut output, &mut got, &mut expiry) };
+        if code != 0 && code != SEC_I_CONTINUE_NEEDED {
+            return Err(code);
+        }
+        self.context = Some(context);
+        token.truncate(out.len as usize);
+        Ok((code == 0, token))
+    }
+}
+
+#[cfg(test)]
+impl Drop for AcceptSide {
+    fn drop(&mut self) {
+        // SAFETY: as in `Handshake::drop`.
+        unsafe {
+            if let Some(context) = &self.context {
+                DeleteSecurityContext(context);
+            }
+            FreeCredentialsHandle(&self.credentials);
+        }
     }
 }
 
@@ -618,6 +844,34 @@ mod tests {
                 assert!(!said.contains("S-1-5-80-") || said.contains(sid), "{said}");
             }
         }
+    }
+
+    #[test]
+    fn the_account_is_told_apart_from_its_domain_and_a_dot_is_the_server_itself() {
+        assert_eq!(domain_and_name("DOMAIN\\anna"), ("DOMAIN", "anna"));
+        assert_eq!(domain_and_name(".\\anna"), ("", "anna"));
+        assert_eq!(domain_and_name("anna@corp.example"), ("", "anna@corp.example"));
+        let binding = channel_binding(&[7; 32]);
+        assert_eq!((binding.len(), &binding[24..28], &binding[28..32], &binding[32..53]), (32 + 21 + 32, &53u32.to_le_bytes()[..], &32u32.to_le_bytes()[..], &b"tls-server-end-point:"[..]));
+    }
+
+    #[test]
+    fn a_handshake_goes_back_and_forth_and_an_account_nobody_has_is_refused() {
+        fn run(mut client: Handshake, mut server: AcceptSide) -> Result<(), i32> {
+            let mut answer: Option<Vec<u8>> = None;
+            for _ in 0..6 {
+                let said = client.step(answer.as_deref())?;
+                let (taken, back) = server.step(&said)?;
+                if taken {
+                    return Ok(());
+                }
+                answer = Some(back);
+            }
+            panic!("it never ends");
+        }
+        assert_eq!(run(Handshake::of_this_process("localhost", Some(&[1; 32])).unwrap(), AcceptSide::new(Some(&[1; 32]))), Ok(()));
+        let nobody = format!(".\\oxc-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        assert!(run(Handshake::new(&nobody, "not a password of anybody", "localhost", None).unwrap(), AcceptSide::new(None)).is_err());
     }
 
     #[test]

@@ -29,6 +29,7 @@ use crate::models::*;
 use crate::store::Store;
 use crate::sync::{Conn, Directory, Worker};
 use crate::win;
+use crate::windows_login;
 
 mod alarms;
 mod archives;
@@ -538,6 +539,10 @@ fn no_milestone(server: &str) -> impl Fn(MsError) -> ApiError + '_ {
     move |e| {
         if e.retry_in().is_some() {
             return e.into();
+        }
+        // A Windows account that was not taken, in the sentence for its user.
+        if e.status == Some(403) && [windows_login::NO_ROLE, windows_login::NOT_OFFERED, windows_login::NOT_CARRIED].iter().any(|said| e.message.starts_with(said)) {
+            return fail(StatusCode::FORBIDDEN, e.message);
         }
         crate::warn!("the login could not be checked {} status={} {}", crate::log::kv("milestone", server), e.status.map_or("-".to_string(), |s| s.to_string()), crate::log::kv("said", &e.message));
         let untrusted = if e.message.contains("ertificate is not trusted") { " Its certificate is not trusted by this computer: accept untrusted certificates to connect anyway." } else { "" };
@@ -1221,7 +1226,7 @@ impl SignIns {
     /// counted like any other address.
     fn begin(&self, name: &str, peer: &str, passed_on: bool, now: Instant) -> Result<Vec<(String, Instant)>, ApiError> {
         let local = !passed_on && peer.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback());
-        let counts = [(format!("name {} {peer}", name.to_lowercase()), TRIES_PER_NAME), (format!("address {peer}"), TRIES_PER_ADDRESS), ("all".to_string(), TRIES_OF_ALL)];
+        let counts = [(format!("name {} {peer}", bare_name(name).to_lowercase()), TRIES_PER_NAME), (format!("address {peer}"), TRIES_PER_ADDRESS), ("all".to_string(), TRIES_OF_ALL)];
         let mut tried = self.tried.lock().unwrap_or_else(|e| e.into_inner());
         tried.retain(|_, (_, since)| now.saturating_duration_since(*since) < Duration::from_secs(60));
         let mut keys = vec![];
@@ -1302,6 +1307,32 @@ impl SignIns {
     }
 }
 
+/// The name in "DOMAIN\name", ".\name" and "name@domain": one account has one count of wrong
+/// passwords, however it is written.
+fn bare_name(typed: &str) -> &str {
+    let name = typed.rsplit_once('\\').map_or(typed, |(_, name)| name);
+    name.split_once('@').map_or(name, |(name, _)| name)
+}
+
+/// Whose login a typed name is: (the name to sign in with, whether it is a Windows account).
+/// A backslash says Windows ("DOMAIN\name", ".\name"), but for `[basic]\name`, as Milestone itself
+/// writes a basic user. "name@domain" is a Windows account too, unless Milestone has a basic user
+/// of just that name (it takes an "@" in one, measured on 2026 R2): looked up with the service
+/// account. Decided before anything is tried: one login tried the one way and then the other would
+/// be two guesses, and could lock a Windows account.
+async fn whose_login(app: &AppState, typed: &str) -> (String, bool) {
+    const BASIC: &str = "[basic]\\";
+    let typed = typed.trim();
+    if let Some(name) = typed.get(..BASIC.len()).filter(|start| start.eq_ignore_ascii_case(BASIC)).and_then(|_| typed.get(BASIC.len()..)) {
+        return (name.to_string(), false);
+    }
+    let windows = typed.contains('\\') || (typed.contains('@') && match app.conn.client() {
+        Some(service) => !service.has_basic_user(typed).await.unwrap_or(false),
+        None => true,
+    });
+    (typed.to_string(), windows)
+}
+
 /// One counted sign-in attempt, see `SignIns`.
 struct Attempt<'a> {
     signins: &'a SignIns,
@@ -1361,7 +1392,8 @@ async fn setup(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::e
         return Err(bad("Type the user name and the password of the service account"));
     }
     login_fits(&username, &req.password)?;
-    let settings = ConnectionSettings { server_url: req.server_url.trim().trim_end_matches('/').to_string(), username, password: Some(std::mem::take(&mut req.password)), accept_invalid_certificates: req.accept_invalid_certificates, ..Default::default() };
+    let (username, windows) = whose_login(&app, &username).await;
+    let mut settings = ConnectionSettings { server_url: req.server_url.trim().trim_end_matches('/').to_string(), username, windows, password: Some(std::mem::take(&mut req.password)), accept_invalid_certificates: req.accept_invalid_certificates, ..Default::default() };
     let mut tried = app.signins.attempt(&settings.username, &peer_of(&peer), forwarded)?;
     let client = Milestone::new(&settings).map_err(|e| bad(e.message))?;
     let (name, sid) = match client.who_am_i().await {
@@ -1373,6 +1405,7 @@ async fn setup(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::e
         Err(e) => return Err(why_not(&settings.server_url)(e)),
     };
     drop(tried);
+    kept_as(&mut settings, &name);
     if !client.is_administrator(&sid).await.map_err(why_not(&settings.server_url))? {
         app.store.audit(&name, "Setup refused", "The service account must be a member of the Administrators role", false);
         return refused_login(StatusCode::FORBIDDEN, NOT_AN_ADMINISTRATOR).await;
@@ -1382,6 +1415,14 @@ async fn setup(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::e
     app.store.audit(&name, "Settings", &format!("First setup: service account {} at {}", settings.username, settings.server_url), true);
     app.worker.trigger();
     Ok(Json(json!({ "ok": true, "warning": unencrypted(&settings.server_url) })))
+}
+
+/// A Windows service account is kept under the name Milestone gives it, `DOMAIN\name`: that says
+/// by itself that it is one, where the "name@domain" that was typed does not.
+fn kept_as(settings: &mut ConnectionSettings, name: &str) {
+    if settings.is_windows() && name.contains('\\') {
+        settings.username = name.to_string();
+    }
 }
 
 /// What a login must fit into before it is sent on: nobody's name or password is longer.
@@ -1433,11 +1474,12 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Res
         return Err(bad("Type the user name and the password"));
     }
     login_fits(&username, &req.password)?;
-    let settings = ConnectionSettings { username, password: Some(std::mem::take(&mut req.password)), ..server };
+    let mut settings = ConnectionSettings { username, password: Some(std::mem::take(&mut req.password)), ..server };
     // Counted first, then asked: see `SignIns`. A few at a time ask Milestone; the others wait their turn.
     let mut tried = app.signins.attempt(&settings.username, &peer, passed_on)?;
     let _one = app.signins.at_once.acquire().await.map_err(|_| fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping"))?;
-    let client = Milestone::for_user(&settings).map_err(|e| bad(e.message))?;
+    (settings.username, settings.windows) = whose_login(&app, &settings.username).await;
+    let mut client = Milestone::for_user(&settings).map_err(|e| bad(e.message))?;
     let (name, sid) = match client.who_am_i().await {
         Ok(who) => who,
         // The password was right: no guess, and the user is told what to do.
@@ -1448,14 +1490,22 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Res
         Err(e) if e.bad_login => {
             // The name as it was typed is not written: a password typed into the wrong field would be.
             tried.wrong = true;
-            crate::warn!("sign-in refused {} reason=\"wrong user name or password\"", crate::log::kv("user", if known_name(&app, &settings.username).await { &settings.username } else { "(not a name the service knows)" }));
-            return refused_login(StatusCode::UNAUTHORIZED, "Wrong user name or password").await;
+            crate::warn!("sign-in refused {} {}", crate::log::kv("reason", &e.message.to_lowercase()), crate::log::kv("user", if known_name(&app, &settings.username).await { &settings.username } else { "(not a name the service knows)" }));
+            return refused_login(StatusCode::UNAUTHORIZED, e.message).await;
+        }
+        // Windows took the password, or was never asked: no guess, and no faster to answer than one.
+        Err(e) if e.status == Some(403) && settings.is_windows() => {
+            if e.message == windows_login::NO_ROLE {
+                app.store.audit(&settings.username, "Sign-in refused", "The Windows account has no role in Milestone", false);
+            }
+            return refused_login(StatusCode::FORBIDDEN, e.message).await;
         }
         // Milestone not answering is no guess at a password: `tried` takes itself off.
         Err(e) => return Err(no_milestone(&settings.server_url)(e)),
     };
     // The password was right: whatever comes now, this was no wrong attempt.
     drop(tried);
+    client.signed_in_as(&name);
     match client.roles().await {
         Ok(_) => {}
         Err(e) if matches!(e.status, Some(401 | 403)) => {
@@ -1576,9 +1626,14 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     if cs.server_url.is_empty() || cs.username.is_empty() {
         return Err(bad("The server address and the user name are needed"));
     }
+    let known = known_server(&app);
+    // The name that is kept is one the service signs in with: it stays what it is.
+    if !known.as_ref().is_some_and(|k| k.username.eq_ignore_ascii_case(&cs.username)) {
+        (cs.username, cs.windows) = whose_login(&app, &cs.username).await;
+    }
     if cs.password.as_deref().unwrap_or("").is_empty() {
         // The kept password only ever goes to the server and the user it was kept for.
-        let same = known_server(&app).is_some_and(|k| k.server_url.eq_ignore_ascii_case(&cs.server_url) && k.username.eq_ignore_ascii_case(&cs.username));
+        let same = known.as_ref().is_some_and(|k| k.server_url.eq_ignore_ascii_case(&cs.server_url) && k.username.eq_ignore_ascii_case(&cs.username));
         if !same {
             return Err(bad("Type the password: the server or the user is another one"));
         }
@@ -1589,17 +1644,20 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     }
     let client = Milestone::new(&cs).map_err(|e| bad(e.message))?;
     let checked = async {
-        let (_, sid) = client.who_am_i().await?;
-        client.is_administrator(&sid).await
+        let (name, sid) = client.who_am_i().await?;
+        Ok::<_, MsError>((name, client.is_administrator(&sid).await?))
     };
     match checked.await {
-        Ok(true) => {}
-        Ok(false) => {
+        Ok((name, true)) => kept_as(&mut cs, &name),
+        Ok((_, false)) => {
             app.store.audit(&who, "Settings", &format!("Connection to {} as {} refused: not a member of the Administrators role", cs.server_url, cs.username), false);
             return Err(bad(NOT_AN_ADMINISTRATOR));
         }
         Err(e) => {
             note_refused(&app, &who, "Settings", &format!("Connection to {} as {} failed", cs.server_url, cs.username), &e.message);
+            if e.bad_login {
+                return Err(bad(e.message));
+            }
             return Err(why_not(&cs.server_url)(e));
         }
     }
@@ -3729,6 +3787,85 @@ mod tests {
         assert!(signins.tried.lock().unwrap().values().all(|(count, _)| *count == 2));
     }
 
+    /// Windows accounts beside basic users: who is whose is told by the name that was typed, one
+    /// person is one user however it was typed, and nothing of the handshake is written anywhere.
+    #[tokio::test]
+    async fn a_windows_account_signs_in_by_its_name_and_is_one_user_however_it_is_typed() {
+        let token = |name: &str, sid: &str| {
+            let claims = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({ "sub": sid, "name": name }).to_string());
+            (200, json!({ "access_token": format!("h.{claims}.s"), "expires_in": 3600 }).to_string())
+        };
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gone = over.clone();
+        let windows = move |_: &str, name: &str| match name.to_lowercase().as_str() {
+            "anna" | "anna@corp.example" if !gone.load(std::sync::atomic::Ordering::SeqCst) => token("CORP\\anna", "S-1-5-21-1-2-3-1001"),
+            "hans" => (400, "{\"error\":\"invalid_grant\"}".into()),
+            _ => (401, "<html>0xc000006d</html>".into()),
+        };
+        let forms = Arc::new(Mutex::new(Vec::<String>::new()));
+        let posted = forms.clone();
+        let (base, seen) = crate::windows_login::tests::stand_in_with_windows(windows, move |head, body| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            match path.trim_start_matches("/api/rest/v1/") {
+                "/API/IDP/connect/token" => {
+                    let user = body.split('&').find_map(|f| f.strip_prefix("username=")).unwrap_or("").to_string();
+                    posted.lock().unwrap().push(user.clone());
+                    if user == "nobody" { (400, "{\"error\":\"invalid_grant\"}".into()) } else { token(&user.replace("%40", "@"), "S-BASIC") }
+                }
+                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                "basicUsers" => (200, json!({ "array": [{ "sid": "S-BASIC", "name": "bert@vms.example", "isExternal": false }, { "sid": "S-EXT", "name": "anna@corp.example", "isExternal": true }] }).to_string()),
+                p if p.starts_with("effectivePermissions/") => (200, "{\"data\":{\"isAdministrator\":true,\"objectPermissions\":[]}}".into()),
+                _ => (200, "{\"array\":[]}".into()),
+            }
+        });
+        let (app, at) = served("windows-login", Some(&base), true).await;
+        let mut cookies = vec![];
+        for typed in ["CORP\\anna", ".\\ANNA", "anna@corp.example"] {
+            let (status, said, cookie, _) = log_in(at, typed, "Windows-Secret-8820", false).await;
+            assert_eq!((status, &said["user"], &said["admin"]), (200, &json!("CORP\\anna"), &json!(true)), "{typed}: {said}");
+            cookies.push(cookie);
+        }
+        {
+            let sessions = app.sessions.lock().unwrap();
+            let own: Vec<&Me> = sessions.values().map(|s| &s.me).filter(|m| m.user == "CORP\\anna").collect();
+            assert!(own.len() == 3 && own.iter().all(|m| m.sid() == "S-1-5-21-1-2-3-1001" && m.client.login_key() == own[0].client.login_key() && m.client.tag() == "as=CORP\\anna"));
+        }
+        // A basic user keeps the other way, also with an "@" in the name, and can be named as Milestone names it.
+        forms.lock().unwrap().clear();
+        for (typed, user) in [("bert@vms.example", "bert@vms.example"), ("[BASIC]\\anna", "anna"), ("berta", "berta")] {
+            assert_eq!(log_in(at, typed, "pw", false).await.1["user"], json!(user));
+        }
+        assert_eq!(*forms.lock().unwrap(), ["bert%40vms.example", "anna", "berta"]);
+        // Windows took the password and Milestone has no role for the account: no wrong password.
+        for _ in 0..7 {
+            assert_eq!(ask(at, "POST", "/api/login", &[("Content-Type", "application/json")], "{\"username\":\"CORP\\\\hans\",\"password\":\"x\"}").await, (403, windows_login::NO_ROLE.into()));
+        }
+        // Wrong ones are one count for every spelling, and no other way is tried after one that failed.
+        forms.lock().unwrap().clear();
+        seen.lock().unwrap().clear();
+        let mut answers = vec![];
+        for typed in ["CORP\\nobody", ".\\nobody", "nobody@corp.example", "nobody", "corp\\NOBODY", "OTHER\\nobody"] {
+            answers.push(log_in(at, typed, "wrong", false).await.0);
+        }
+        assert_eq!((answers, forms.lock().unwrap().len(), seen.lock().unwrap().len()), (vec![401, 401, 401, 401, 401, 429], 1, 8));
+        // The token is renewed the same way; once Windows no longer takes the account the session is over.
+        let client = { let sessions = app.sessions.lock().unwrap(); let me = sessions.values().find(|s| s.me.user == "CORP\\anna").unwrap(); me.me.client.clone() };
+        assert!(client.token(true).await.is_ok() && !client.gave_up());
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(client.token(true).await.unwrap_err().bad_login && client.gave_up());
+        // The service account: kept under the name that says what it is, and it connects with that again.
+        over.store(false, std::sync::atomic::Ordering::SeqCst);
+        let set = json!({ "serverUrl": base, "username": "anna@corp.example", "password": "Windows-Secret-8820", "acceptInvalidCertificates": false, "reconcileIntervalSeconds": 60 }).to_string();
+        let boss = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        assert_eq!(ask(at, "PUT", "/api/settings/connection", &boss, &set).await.0, 200);
+        assert_eq!(app.store.connection().unwrap().username, "CORP\\anna");
+        assert!(app.conn.connect_stored().await);
+        assert_eq!(ask(at, "PUT", "/api/settings/connection", &boss, &set.replace("anna@corp", "nobody@corp")).await, (400, "Wrong user name or password".into()));
+        // Neither the password nor a word of the handshake is written.
+        let written = crate::log::seen().join("") + &app.store.audit_page("", 0, 500).0.iter().map(|a| a.detail.clone()).collect::<String>();
+        assert!(written.contains("as=CORP\\anna") && !written.contains("Windows-Secret-8820") && !written.contains("TlRMTVNT") && !written.contains("Negotiate "));
+    }
+
     #[tokio::test]
     async fn a_right_password_is_never_counted_as_a_wrong_one_whatever_fails_after_it() {
         // The password is taken, and then Milestone fails at what is read next.
@@ -5061,7 +5198,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818"];
+        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819"];
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -5073,6 +5210,8 @@ mod tests {
         assert_eq!(log_in(at, "boss", "wrong", false).await.0, 401);
         let (status, _, cookie, _) = log_in(at, "boss", "Login-Secret-8803", true).await;
         assert_eq!(status, 200);
+        // With a Windows account, at a server that repeats what it is sent instead of speaking with Windows.
+        assert_ne!(log_in(at, "CORP\\boss", "Windows-Secret-8819", true).await.0, 200);
         let session = cookie.trim_start_matches("oxc_session=").to_string();
         let me = [("Cookie", cookie.as_str()), json];
         // A rule this service wrote and Milestone could then not read: an administrator removes it through SOAP.

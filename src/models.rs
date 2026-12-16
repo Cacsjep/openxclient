@@ -109,6 +109,18 @@ pub struct ConnectionSettings {
     pub accept_invalid_certificates: bool,
     /// How often the service looks at Milestone, apart from the starts and ends of shifts.
     pub reconcile_interval_seconds: u32,
+    /// "name@domain" that is a Windows account and no basic user (`whose_login` in api.rs). Never
+    /// stored: the service account is kept as `DOMAIN\name`, which says it by itself.
+    #[serde(skip)]
+    pub windows: bool,
+}
+
+impl ConnectionSettings {
+    /// Whether the login is a Windows account. Milestone takes no basic user with a backslash in
+    /// the name (measured on 2026 R2: refused), but one with an "@".
+    pub fn is_windows(&self) -> bool {
+        self.windows || self.username.contains('\\')
+    }
 }
 
 /// Written by hand: a `{:?}` in a log line or a panic must not carry the password.
@@ -126,7 +138,7 @@ impl std::fmt::Debug for ConnectionSettings {
 
 impl Default for ConnectionSettings {
     fn default() -> Self {
-        ConnectionSettings { server_url: "https://localhost".into(), username: String::new(), password: None, accept_invalid_certificates: false, reconcile_interval_seconds: 60 }
+        ConnectionSettings { server_url: "https://localhost".into(), username: String::new(), password: None, accept_invalid_certificates: false, reconcile_interval_seconds: 60, windows: false }
     }
 }
 
