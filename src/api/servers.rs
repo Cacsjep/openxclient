@@ -11,7 +11,9 @@
 //! - A mobile server is no resource of its own but a MIP item of about 80 texts ("True", "30").
 //!   Only the values named in `MOBILE` leave the service, and never a password.
 //!
-//! Left out on purpose: truncating, moving and encrypting storages, archives (shown, not changed),
+//! The archives of a storage are in archives.rs.
+//!
+//! Left out on purpose: truncating, moving and encrypting storages and archives,
 //! and disabling or deleting a recording server.
 
 use std::collections::HashMap;
@@ -26,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::devadmin::{follow, guid, is_guid, lost};
-use super::{bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, STORAGE};
+use super::{archives, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, STORAGE};
 use crate::milestone::{without_secrets, Milestone, MsError};
 
 const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
@@ -36,20 +38,20 @@ const RECORDING: [(&str, &str); 4] = [("cameras", "camera"), ("microphones", "mi
 const FAILOVER_SETTINGS: [&str; 3] = ["FullSupport", "LiveOnly", "Disabled"];
 pub(crate) const FAILOVER_WARNING: &str = "Failover server has been configured, but the recording server is configured to keep running if a recording storage is unavailable. For the failover server to take over, select 'Stop the recording server if a recording storage is unavailable' on the Storage tab.";
 
-fn one(v: Value) -> Value {
+pub(super) fn one(v: Value) -> Value {
     v.get("data").cloned().unwrap_or(v)
 }
-fn rows(v: &Value) -> &[Value] {
+pub(super) fn rows(v: &Value) -> &[Value] {
     v["array"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
-fn text(v: &Value, key: &str) -> String {
+pub(super) fn text(v: &Value, key: &str) -> String {
     v[key].as_str().unwrap_or("").to_string()
 }
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 /// Owns its path, so that several can be asked side by side.
-fn get(client: &Milestone, path: impl Into<String>) -> impl std::future::Future<Output = Result<Value, MsError>> + '_ {
+pub(super) fn get(client: &Milestone, path: impl Into<String>) -> impl std::future::Future<Output = Result<Value, MsError>> + '_ {
     let path = path.into();
     async move { client.call(Method::GET, &path, None).await }
 }
@@ -210,16 +212,16 @@ pub async fn recorder(Extension(me): Extension<Me>, Path(id): Path<String>) -> R
             Err(_) => out[*part] = Value::Null,
         }
     }
-    // Per storage how full it is and its archives: two small requests each.
+    // Per storage how full it is and its archives: small requests, and one more per archive.
     if let Some(storages) = out["storages"].as_array().cloned() {
         let more = join_all(storages.iter().map(|s| async move {
             let sid = s["id"].as_str().unwrap_or("");
-            tokio::join!(get(client, format!("storageInformation/{sid}")), get(client, format!("storages/{sid}/archiveStorages")))
+            tokio::join!(get(client, format!("storageInformation/{sid}")), archives::of_storage(client, sid))
         })).await;
         out["storages"] = storages.into_iter().zip(more).map(|(mut s, (info, archives))| {
             let info = info.map(one).unwrap_or(Value::Null);
             s["info"] = if info.is_null() { Value::Null } else { json!({ "usedSpace": info["usedSpace"], "lockedUsedSpace": info["lockedUsedSpace"], "isAvailable": info["isAvailable"], "isMounted": info["isMounted"] }) };
-            s["archives"] = archives.map(|a| rows(&a).iter().map(|x| json!({ "id": x["id"], "name": x["name"], "diskPath": x["diskPath"], "maxSize": x["maxSize"], "retainMinutes": x["retainMinutes"] })).collect()).unwrap_or(Value::Null);
+            s["archives"] = archives.map(Value::Array).unwrap_or(Value::Null);
             s["devices"] = devices.as_ref().map(|d| json!(recording_to(d, s["id"].as_str().unwrap_or("")))).unwrap_or(Value::Null);
             s
         }).collect();
@@ -389,10 +391,10 @@ pub(crate) fn storage_path(text: &str) -> Result<String, String> {
     Ok(if bytes.len() == 2 { format!("{path}\\") } else { path })
 }
 
-fn megabytes(mb: u64) -> String {
+pub(super) fn megabytes(mb: u64) -> String {
     if mb >= 1024 * 1024 { format!("{:.1} TB", mb as f64 / 1048576.0) } else if mb >= 1024 { format!("{:.1} GB", mb as f64 / 1024.0) } else { format!("{mb} MB") }
 }
-fn minutes(m: u64) -> String {
+pub(super) fn minutes(m: u64) -> String {
     if m >= 2880 && m.is_multiple_of(1440) { format!("{} days", m / 1440) } else if m >= 120 && m.is_multiple_of(60) { format!("{} hours", m / 60) } else { format!("{m} minutes") }
 }
 
@@ -422,7 +424,7 @@ pub async fn add_storage(State(app): State<App>, Extension(me): Extension<Me>, E
 }
 
 /// A size or a time of a storage: a number, also when it is written as text ("30720").
-fn amount(v: &Value) -> Option<f64> {
+pub(super) fn amount(v: &Value) -> Option<f64> {
     v.as_f64().or_else(|| v.as_str().and_then(|t| t.trim().parse().ok())).filter(|n| n.is_finite() && *n >= 0.0)
 }
 
@@ -470,8 +472,9 @@ async fn storage_of(client: &Milestone, id: &str) -> Result<(Value, String), Api
     Ok((storage, recorder))
 }
 
-/// `DELETE /api/storages/{id}`: removes a storage nothing records to. Never the default one.
-pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+/// `DELETE /api/storages/{id}`: removes a storage nothing records to. Never the default one. One with
+/// archives only with `"confirm": true`, as they are deleted with it.
+pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, body: axum::body::Bytes) -> R {
     let id = guid(&id, STORAGE.this)?;
     let client = &*me.client;
     let (storage, recorder) = storage_of(client, &id).await?;
@@ -483,8 +486,12 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
     if using > 0 {
         return Err(conflict(format!("{using} {} to “{name}”. Let {} record to another storage first.", if using == 1 { "device records" } else { "devices record" }, if using == 1 { "it" } else { "them" })));
     }
+    let lost_too = archives::go_along(client, &storage).await;
+    if let Some((what, _)) = lost_too.as_ref().filter(|_| !archives::sure(&body)) {
+        return Err(ApiError(StatusCode::CONFLICT, json!({ "error": what, "needsConfirm": true })));
+    }
     let result = client.call(Method::DELETE, &format!("recordingServers/{recorder}/storages/{id}"), None).await.map_err(lost(STORAGE.this));
-    note(&app, &who, "Storage removed", &format!("{name} at {}", text(&storage, "diskPath")), &result);
+    note(&app, &who, "Storage removed", &format!("{name} at {}{}", text(&storage, "diskPath"), lost_too.map(|(_, said)| said).unwrap_or_default()), &result);
     result?;
     app.conn.invalidate();
     done()

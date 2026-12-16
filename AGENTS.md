@@ -293,6 +293,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\events.rs` | The plain kinds of "Rules and events" (`THINGS`: user-defined events, time profiles, notification profiles, analytics events, generic events): list (with `used_by`), template, one, new, change, delete, `trigger`; `value_ok` (check of one value by its definition, also used by rules and alarm definitions); `choice_words` / `chosen` (a choice in words for Activity); `hidden` / `without_hidden` (keys named like a secret, section 5.5). |
 | `api\walls.rs` | XVideo-Wall entries (`admin_only`, path `walls`): list with `names` (`names_for`), new, change, delete, each checked against Milestone and the own data (`checked`: the event, users, user groups, view, XProtect view, cameras) and audited (`words`: the entry in words); "Show now" (`show_now`); the page socket `/api/wall` (`socket`) with what one user is told (`shaped`: a camera the user may not see is `null`, a view of somebody else that is not shared has no id). |
 | `api\timeprofiles.rs` | The calendar of a time profile of the kind Calendar (6.17): `calendar` adds an appointment (`appointment`) or a series (`series`), whole and checked, removes the one the page showed (`selection`: found by its values in a reading right before, with the selection the remove task's template offers), or does both for a change (add first); `appointment_words` / `series_words` for Activity. |
+| `api\archives.rs` | Archives of a recording storage (6.10): list with fill level and schedule (`of_storage`, `view`), new (`add`: POST, then the schedule with a PATCH), change (`update`), delete (`remove`, the last one only); the chain by retention time (`fits`, `neighbours`), the two forms of a schedule (`Schedule`), the read-back (`write`), the questions (`shrinks` of `servers.rs`, `fewer_pictures`, `costs_to_delete`) and the one before a storage with archives is removed (`go_along`). |
 | `api\servers.rs` | Recording server settings and parts, storages, failover servers and groups, mobile server. |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
@@ -349,7 +350,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `picker.js` | The one picker of the page (`picker`): search, ticks or one choice, fixed entries on top (`top`: "All cameras", "Nobody"), locked rows, folders whose items are read when opened or when a search needs them (one folder at a time), the keys of the trees (arrows, Space, Shift ranges, Ctrl+A, Enter confirms, Escape empties the search). `pickDialog` (a dialog of one picker), `pickEvent` (the event of a rule or an alarm definition: a folder per event group), `userPicker` (users to tick inside another dialog). |
 | `regions.js` | Painted grids: motion `excludeRegions` and the privacy mask. |
 | `role.js` | Role editor: members, overall security, device permissions with origin, Clear dialogs. |
-| `servers.js` | Recording servers (tabs), storages, failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
+| `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`), failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `licenses.js` | Licence pages; `deviceLicences()` for the Overview figure. |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
@@ -932,6 +933,7 @@ some failed; the page must show them.
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Basic user updated" and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
@@ -1928,8 +1930,32 @@ Administrators; the camera list is filtered to what the caller may read.
   [D] **Reducing size or retention archives or deletes recordings at once**; the product asks for a
   confirm (409 `needsConfirm`; also when the size or retention now cannot be read or compared; numeric
   text counts as a number). Removing the default or a used storage is refused by Milestone.
-- [M] `storages/<id>/archiveStorages` is read-only in the product; archives were empty on the test
-  system [U].
+- **Removing a storage** [M] (2026 R2, empty ones): `DELETE` answers at once; Milestone removes **its archives with it,
+  without a word**, and deletes the folder `<path>\<storage id>` (and those of the archives) within a minute; the
+  folder above stays. So the product names the archives first (409 `needsConfirm`).
+- **Archives** [M] (2026 R2, measured through the product on an own storage without cameras):
+  - `GET` / `POST storages/<id>/archiveStorages`, `GET` / `PATCH archiveStorages/<id>`,
+    `DELETE storages/<id>/archiveStorages/<id>`, `archiveStorageInformation/<id>` (`anyTablesWithData`, `usedSpace`,
+    `lockedUsedSpace`, `isAvailable`). All answer at once (`state` "Success"), no task record. The list has
+    `definitions` only when there is an archive. `?includeChildren=archiveStorages` leaves the schedule out.
+  - Settable: `name` (unique on the recording server), `description`, `maxSize` (MB), `retainMinutes`,
+    `framerateReductionEnabled`, `targetFramerate` (0.00028 to 100), `archiveSchedule`; `diskPath` only in the `POST`.
+    A path that is not there: 400 "The path is invalid" for a missing drive; a missing folder is made.
+  - **The schedule is `archiveSchedule`**; the OpenAPI calls it `archiveSchedules`, which is ignored without a word. **A
+    `POST` ignores it under its right name too** and stores Daily, Once, 00:00. So the product sends it with a `PATCH`
+    right after and reads it back; when that fails the answer (502, `made`) and the one Activity entry say that the
+    archive exists without it.
+  - Schedule: `frequencyType`, `frequencyInterval` (0 to 9), `frequencyRecurrenceFactor`, `frequencyRelativeInterval`,
+    `frequencySubDayType` (Once, Hour), `frequencySubDayInterval` (hours), `activeStartTimeOfDay`, `activeEndTimeOfDay`
+    (seconds of the day). The product writes Daily with `frequencyInterval` 1, Once or Hour, all eight values. [U] what
+    `frequencyInterval` means for Weekly, Monthly and MonthlyRelative (neither the OpenAPI nor Milestone's
+    `translations?language=en-US` says it): not offered, shown as "Schedule of the Management Client" and kept.
+  - The archives are a chain by `retainMinutes`: longer than the storage, no two alike, a change only between its
+    neighbours, the storage's shorter than the first archive's; all refused with 400. A new one may be put between
+    two. **Only the last one can be deleted** (400).
+  - [D] The retention time counts from the recording; what passes the size goes to the next archive or is deleted.
+  - [U] A run of the schedule, a reduced frame rate and what Milestone does with recordings (evidence locks too) in a
+    deleted archive: no recordings were ever in the test archives.
 - [M] Failover: `failoverGroups` with child `failoverRecorders`; ungrouped servers in top-level
   `failoverRecorders` (use `?disabled`). A failover server does not name its group. [D] Order and
   membership through `MoveFailoverGroup {failoverGroup, failoverServer, position}`.
@@ -1970,7 +1996,7 @@ Administrators; the camera list is filtered to what the caller may read.
     channels (`MOBILE`: `VideoUploadEnbled` as a switch, `VideoUploadCameraCount` shown, not editable).
     Adding, changing and removing channels and "Find cameras" are **not built**: no `VideoUpload…<n>`
     key is in the allow-list. Channels are made in the Management Client.
-- Left out on purpose: truncating, moving and encrypting storages, archives, disabling or deleting a
+- Left out on purpose: truncating, moving and encrypting storages and archives, disabling or deleting a
   recording server.
 
 ### 6.11 Recorder status (SOAP)
@@ -2621,7 +2647,7 @@ A test system is somebody's working video system. These rules are not optional.
    - `UpdateFirmwareHardware`, `ReplaceHardware`, `MoveHardware`, `ChangePasswordHardware` with
      `updatePasswordOnDevice`.
    - Licence tasks (`ActivateLicense`, `ChangeLicense`, …).
-   - `DELETE` of hardware, storages, roles, users, recording servers.
+   - `DELETE` of hardware, storages (their archives go too), archives, roles, users, recording servers.
 4. **Reducing a storage's size or retention deletes or archives recordings at once.** So does removing
    hardware.
 5. **Permission tasks: one a second, service-wide, also in tests.** Never run `tools\loadramp.ps1`
@@ -2692,8 +2718,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   dialog and no typing, password.
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
   settings, events.
-- Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages, failover
-  servers and groups, mobile server.
+- Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
+  exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server.
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
   server report for administrators (2.8), Milestone audit and system logs, own certificate, installer.
 - Viewing mode: tree of cameras, camera groups, own views (private or shared by an administrator) and
@@ -2760,25 +2786,24 @@ To build:
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 
-1. Archive storages: made, changed, deleted, each loss of recordings after a question.
-2. Patrolling profiles from presets; started and stopped from the live picture.
-3. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
+1. Patrolling profiles from presets; started and stopped from the live picture.
+2. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
    one camera to its recordings, with a small timeline inside its cell. The Archive mode stays as it is.
-4. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
-5. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
+3. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
+4. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
    to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
    Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
-6. Several cameras set at once: what all the chosen ones have; at the end which did not take it.
-7. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
-8. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
-9. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+5. Several cameras set at once: what all the chosen ones have; at the end which did not take it.
+6. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
+7. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
+8. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
     camera has a microphone (needs one switched on at the test system).
-10. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
+9. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
     dual authorization. No Management Client profile; no making of Smart Client profiles.
-11. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
-12. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-13. Alarm statistics by time, camera, priority and state, as a report too.
-14. Sign-in through an external identity provider, after Windows accounts.
+10. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
+11. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+12. Alarm statistics by time, camera, priority and state, as a report too.
+13. Sign-in through an external identity provider, after Windows accounts.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -2793,6 +2818,8 @@ hardware to another recording server and of hot standby.
 
 **Known limitations** (each is explained in the section named)
 
+- Archives of a storage: weekly and monthly schedules are kept but not made here; the path is fixed; never tried with
+  recordings in them (6.10).
 - Alarms: at most the newest 1000 of a state are listed and counted; assigned to oneself only; no
   deletion, no change of priority, no sound, no map; rights other than Read of the Alarms area not
   measured (6.16).
@@ -2882,6 +2909,7 @@ hardware to another recording server and of hot standby.
 | Two modes: configuration and viewing | Operators and administrators need different screens. |
 | Recording servers only under Servers in the tree; Overview is the dashboard | One place per thing. |
 | Server aspects are tabs on the page, not tree nodes | Tabs first. |
+| Archives of a storage are made, changed and deleted on the Storage tab; a smaller size, a shorter retention time, a lower frame rate and a delete are asked about first; only daily schedules are offered | Owner's decision (2026-12-16); what costs recordings is never done by one press, and the numbers of weekly and monthly schedules would be a guess. |
 | No "Advanced" section: useless rows are hidden | One flat, short page per thing. |
 | No Refresh buttons, no in-app help | Pages keep themselves current; help lives in the documentation. |
 | Hardware removal without typing the name | A clear confirm dialog is enough. |

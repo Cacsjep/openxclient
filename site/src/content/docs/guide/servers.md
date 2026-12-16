@@ -33,10 +33,10 @@ behind the search icon, **Search cameras…**. Your choice of tiles and view is 
 
 - **Stop the recording server if a recording storage is unavailable.**
 - **Recording storages**: each with its path, how full it is, how long it keeps recordings and how many devices
-  record to it. Archives of a storage are shown and not changed here.
+  record to it. Under it stand its **archives**, in their order, each with its schedule.
 - **Add storage…** asks for a name, the **path on the recording server**, the **largest size** and the
   **retention time**.
-- The menu of a storage (**⋯**): **Edit…**, **Make default…**, **Remove…**.
+- The menu of a storage (**⋯**): **Edit…**, **Add archive…**, **Make default…**, **Remove…**.
 
 :::caution[A smaller size or a shorter retention deletes recordings]
 When you reduce the largest size or the retention time of a storage, the recording server at once archives or
@@ -45,8 +45,28 @@ no longer fits**. It also asks when it cannot tell whether the new value is smal
 :::
 
 - **Make default**: devices added from now on record to it; the others stay where they are.
-- **Remove** is offered only for a storage that is not the default and has no devices. Milestone forgets the
-  storage; its folder stays on the disk of the recording server.
+- **Remove** is offered only for a storage that is not the default and has no devices. Milestone deletes
+  its folder with the recordings still in it, and its archives with it; the question names them.
+
+#### Archives
+
+An archive takes the recordings a storage no longer keeps. A storage can have several: recordings go from the
+storage to the archive with the shortest retention time, then to the next, and are deleted after the last one.
+
+- **Add archive…** asks for a name, the **path on the recording server**, the **largest size**, the
+  **retention time**, the **schedule** and, if you want, a **reduced frame rate**.
+- The **retention time** counts from the recording, not from the move. It must be longer than that of the storage
+  or archive before it and shorter than that of the next one.
+- The **schedule** is **Once a day** at a time, or **Several times a day** (every so many hours between two
+  times). A weekly or monthly schedule is set in Management Client; it is shown as "Schedule of the Management
+  Client" and stays until you choose another.
+- **Reduce the frame rate**: recordings moved into the archive keep only so many pictures a second (0.1 is one
+  picture every ten seconds). According to Milestone, H.264 and H.265 keep at least their key frames.
+- The menu of an archive (**⋯**): **Edit…** and, for the last one, **Delete…**. Milestone deletes only the last
+  archive of a storage.
+
+OpenXClient asks first before a smaller size, a shorter retention time, a lower frame rate and a deletion. The path
+of an archive cannot be changed afterwards.
 
 Which storage a single camera records to is chosen on the camera's [Record tab](../camera-settings/#record).
 
@@ -95,7 +115,7 @@ Management Client.
 
 Use Management Client for these; a mistake costs recordings or a server:
 
-- moving, truncating and encrypting a storage, and changing archives,
+- moving, truncating and encrypting a storage or an archive,
 - disabling, removing or installing a recording server or a failover server.
 
 :::note
