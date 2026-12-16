@@ -2080,6 +2080,7 @@ pub(crate) mod tests {
                 "PTZMoveStart" | "PTZMoveRelative" | "PTZMoveAbsolute" => format!("{} | speed {} | normalized {}", pairs("movement"), pairs("speed"), text("Normalized")),
                 "PTZCenter" => format!("{}x{} at {},{} zoom {}", text("refWidth"), text("refHeight"), text("centerX"), text("centerY"), text("zoom")),
                 "PresetMoveTo" => text("presetName"),
+                "PTZActivatePatrollingSchema" | "PTZDeactivatePatrollingSchema" => text("patrollingSchemaId"),
                 "TimeLineInformationGet" => format!("{} x{} every {}", text("timeLineInformationBeginTime"), text("timeLineInformationCount"), text("MicroSeconds")),
                 "SequencesGetAround" => format!("{} -{} +{}", text("centerTime"), text("maxCountBefore"), text("maxCountAfter")),
                 _ => String::new(),
@@ -2095,6 +2096,11 @@ pub(crate) mod tests {
                 return (500, envelope(format!("<soap:Fault><faultcode>soap:Server</faultcode><faultstring>Error processing message</faultstring><detail><ErrorNumber>{error}</ErrorNumber><SubErrorNumber>{sub}</SubErrorNumber></detail></soap:Fault>")));
             }
             let inner = match method.as_str() {
+                "PTZGetSessionInfo" => {
+                    let on = script.commands.iter().rev().find_map(|c| c.strip_prefix("PTZActivatePatrollingSchema ").map(|rest| Some(rest.split(' ').next().unwrap_or("").to_string())).or(c.starts_with("PTZDeactivate").then_some(None))).flatten();
+                    let none = "00000000-0000-0000-0000-000000000000";
+                    format!("<PTZGetSessionInfoResult><DeviceId>{CAMERA}</DeviceId><PatrollingProfileId>{none}</PatrollingProfileId><ManualPatrollingProfileId>{}</ManualPatrollingProfileId><Priority>0</Priority><Reserved>false</Reserved><IsPatrolling>{}</IsPatrolling></PTZGetSessionInfoResult>", on.as_deref().unwrap_or(none), on.is_some())
+                }
                 "TimeLineInformationGet" => {
                     // One mark per interval: recorded where a group of pictures starts in it; motion in every second of those.
                     let begin = chrono::DateTime::parse_from_rfc3339(&text("timeLineInformationBeginTime")).map(|t| t.timestamp_millis() as u64).unwrap_or(0);
