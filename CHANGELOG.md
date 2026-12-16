@@ -70,6 +70,7 @@ that name.
 - Activity log, service log, and the audit log and system log of Milestone, each with a search, columns to choose and widths to drag; the logs with filters added from a "Filter" menu. In a narrow window each entry's message takes a second line across the table.
 - A certificate of your own for the page (PEM or PFX), replaced without a restart.
 - Windows installer (MSI) with the service, the firewall rule and HTTPS with a certificate made at the first start.
+- The installer uses a data folder that is there already only when nobody but the system can have made or changed it; any other is renamed to `OpenXClient.set-aside-<time>`, and a new one is made.
 - An icon of its own: the program, its entry in the list of installed programs and its Start menu entries show the mark of OpenXClient.
 - "OpenXClient" on the desktop (of all users) opens the page. `DESKTOPSHORTCUT=0` on the msiexec command line leaves it out; an update keeps that choice.
 - The documentation as a website (a start page, a Download page for the installer of the latest release, the Changelog with `CHANGELOG.md` to download, the user guide) and as a copy inside the product ("Documentation" in the menu of the top right corner).

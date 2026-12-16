@@ -113,22 +113,6 @@
       </Directory>
     </StandardDirectory>
 
-    <!-- The data folder holds the database, the key of the certificate and the log: only
-         administrators and the service may read it. It stays when the program is removed.
-         Here the folder gets SYSTEM and the Administrators and nothing inherited; the account of
-         the service is added by DataAclFolder below, once the service (and so the account) exists. -->
-    <StandardDirectory Id="CommonAppDataFolder">
-      <!-- The id has small letters on purpose: such a property cannot be given on the command
-           line, so the rights below are never set on a folder of somebody's choosing. -->
-      <Directory Id="DataFolder" Name="OpenXClient">
-        <Component Id="Data" Guid="9a98dc0d-e700-4ec1-8d47-5256060073e4" Permanent="yes">
-          <CreateFolder>
-            <PermissionEx Id="DataAcl" Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
-          </CreateFolder>
-        </Component>
-      </Directory>
-    </StandardDirectory>
-
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="MenuFolder" Name="OpenXClient">
         <Component Id="Menu" Guid="5c2b4f06-910d-4ebe-acd4-a8ab26f0afd1">
@@ -158,35 +142,29 @@
     <CustomAction Id="FirewallRemove" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;OpenXClient&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="FirewallAdd" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;OpenXClient&quot; dir=in action=allow protocol=TCP localport=[PORT] profile=[FWPROFILES]" Execute="deferred" Impersonate="no" Return="ignore" />
 
-    <!-- The data folder for SYSTEM and the Administrators (everything) and the account of the
-         service (modify), by SID where there is one so that it works in every language of Windows.
-         Then everything in it takes its permissions from the folder again: files of an earlier
-         installation keep theirs otherwise. "\." because a path that ends with \" would swallow the quote.
-         After InstallServices, where the account comes to be, and before the service starts.
-         The files with a private key (tls\key.pem, its .bak and what was put aside) do not stay
-         with what the folder gives: after the reset they get SYSTEM, the Administrators and the
-         account of the service and nothing inherited (DataAclKeys), as the service sets it itself
-         on a key it writes. It could not set that on a file of an earlier installation, which it
-         does not own. Without a key yet (a first installation) the action finds nothing: ignored.
-         First of all everything in the folder belongs to the Administrators (DataOwner): every user
-         may make a folder in ProgramData, and whoever owns a folder or file can always give
-         themselves the rights back that are taken away here. -->
-    <CustomAction Id="DataOwner" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder].&quot; /setowner *S-1-5-32-544 /T /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
-    <CustomAction Id="DataAclFolder" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder].&quot; /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F &quot;NT SERVICE\OpenXClient:(OI)(CI)M&quot; /C /Q" Execute="deferred" Impersonate="no" Return="check" />
-    <CustomAction Id="DataAclChildren" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder]*&quot; /reset /T /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
-    <CustomAction Id="DataAclKeys" Directory="DataFolder" ExeCommand="&quot;[System64Folder]icacls.exe&quot; &quot;[DataFolder]tls\key.pem*&quot; /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F &quot;NT SERVICE\OpenXClient:F&quot; /C /Q" Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- The data folder (ProgramData\OpenXClient) holds the database, the key of the certificate
+         and the log: only SYSTEM, the Administrators and the account of the service may use it. It
+         stays when the program is removed, so Windows Installer knows nothing of it.
+         Every user may make a folder in ProgramData, with links in it, or a link in its place. So
+         nothing here follows its path (no CreateFolder, no icacls): the program itself looks at
+         what is there, uses it only when nobody else can have made or can change it, renames it
+         otherwise and makes a new one (src\datafolder.rs). After InstallFiles, which brings the
+         program, and before the service starts; the account of the service is named by its SID, so
+         it need not exist yet. No folder is handed over: it is always the default one.
+         When it fails the installation ends with the sentence below (1722 is Windows Installer's
+         number for a program that failed; this is the only one here that is checked). -->
+    <CustomAction Id="PrepareData" FileRef="Exe" ExeCommand="--prepare-data" Execute="deferred" Impersonate="no" Return="check" />
+    <UI>
+      <Error Id="1722" Message="The data folder OpenXClient in ProgramData could not be prepared. Something stands in its place that cannot be trusted and cannot be renamed: a file in it may be open, or another program makes it again and again. Rename or delete it as an administrator, then install again. ([2])" />
+    </UI>
     <InstallExecuteSequence>
-      <Custom Action="FirewallRemove" After="InstallFiles" />
+      <Custom Action="PrepareData" After="InstallFiles" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="FirewallRemove" After="PrepareData" />
       <Custom Action="FirewallAdd" After="FirewallRemove" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
-      <Custom Action="DataOwner" After="InstallServices" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
-      <Custom Action="DataAclFolder" After="DataOwner" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
-      <Custom Action="DataAclChildren" After="DataAclFolder" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
-      <Custom Action="DataAclKeys" After="DataAclChildren" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
     </InstallExecuteSequence>
 
     <Feature Id="Main" Title="OpenXClient">
       <ComponentRef Id="Program" />
-      <ComponentRef Id="Data" />
       <ComponentRef Id="Menu" />
       <ComponentRef Id="Desktop" />
     </Feature>

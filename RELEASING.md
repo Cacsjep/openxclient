@@ -26,6 +26,13 @@ For a release, rename that section to `## [X.Y.Z] - YYYY-MM-DD` and put a new em
 The release workflow copies the section into the GitHub release, and the website builds its Changelog page from
 the same file. The workflow refuses a tag without its section.
 
+## Dry run
+
+The installer is built, installed and removed on a GitHub runner without a release: *Actions > release > Run
+workflow* on `main`, or `gh workflow run release.yml --ref main`. It runs the jobs **tests**, **docs** and
+**installer** below; the job **release** is skipped, the website is not built anew, and the MSI is kept as the
+artifact `installer-win-x64` for 7 days. Do it before the first tag and after every change of `installer/`.
+
 ## Steps
 
 1. `main` is green (workflow **ci**) and has everything the release should have.
@@ -56,7 +63,7 @@ the same file. The workflow refuses a tag without its section.
 | `ci.yml` | pull requests, pushes to `main` | for every change `tools/check-agents.ps1` (the rules a machine can check); then only the parts a change feeds: `cargo check`, `cargo clippy` and `cargo test` on Windows; `node --check` of every script in `web/`; both builds of the website; the MSI without the docs when `installer/` or the build changes. `ci-success` says whether all that had to run passed |
 | `dependencies.yml` | every day, and pull requests and pushes that change `Cargo.*` or `site/package*.json` | `cargo audit` of `Cargo.lock`, `npm audit` of `site/` |
 | `pages.yml` | pushes to `main` that change `site/` or `CHANGELOG.md`, after every successful release, and by hand | builds `site/` and deploys it to GitHub Pages (`https://cacsjep.github.io/openxclient/`) |
-| `release.yml` | tags `v*.*.*` | the four jobs below |
+| `release.yml` | tags `v*.*.*`, and by hand as a dry run | the four jobs below; by hand without the last |
 
 `release.yml`:
 
@@ -69,7 +76,9 @@ the same file. The workflow refuses a tag without its section.
    product code) and installs it over the first with another port, folder and the Public profile and without the
    desktop entry: one product, the new port, one rule; a third one without any property keeps all of that; the
    installed one run again with another port is a repair and changes nothing; `PORT=http` is refused; then removes it and checks that service, product
-   and firewall rule are gone.
+   and firewall rule are gone. The first installation finds a planted data folder (owned by the users, with a
+   junction in it), one more at the end a junction in its place: both must be set aside, what the junctions lead
+   to must keep owner and rights, and the upgrades must keep the data folder the installer made.
 4. **release**: `SHA256SUMS.txt`, then the GitHub release with the section of `CHANGELOG.md` as its text.
 
 Every action is pinned to a commit, every job has only the permissions it needs (only the job **release** may
@@ -150,8 +159,9 @@ it has not been installed by its authors yet: do this once before the first tag)
 - `msiexec /i OpenXClient-<version>-win-x64.msi PORT=5391 /l*v install.log`; the service `OpenXClient` runs as
   `NT SERVICE\OpenXClient` (`sc.exe qc OpenXClient`) and listens on the port.
 - `icacls %ProgramData%\OpenXClient` names SYSTEM, the Administrators and the service only; so does
-  `tls\key.pem`. The folder belongs to the Administrators (`(Get-Acl C:\ProgramData\OpenXClient).Owner`), also when
-  an ordinary user had made it before the installation. The firewall rule "OpenXClient" has the profiles Domain and Private.
+  `tls\key.pem`. The folder belongs to the Administrators or SYSTEM (`(Get-Acl C:\ProgramData\OpenXClient).Owner`), also when
+  an ordinary user had made it before the installation: that one stands beside it as `OpenXClient.set-aside-…`.
+  After an upgrade and a repair of an installation there is none. The firewall rule "OpenXClient" has the profiles Domain and Private.
 - The Start menu folder "OpenXClient" has "OpenXClient" and "OpenXClient documentation", the desktop has
   "OpenXClient"; all three show the icon of the product and open the page (the documentation) on the port.
   So do `openxclient.exe` in Explorer and Task Manager, and "OpenXClient" under *Settings > Apps*. Installed
