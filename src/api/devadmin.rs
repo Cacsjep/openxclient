@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::{bad, done, fail, gone, name_of, not_found, note, note_refused, refused, ApiError, App, Me, Who, NAME_AT_MOST, R};
+use super::{bad, change_item, change_part, conflict, done, fail, gone, name_of, not_found, not_too_often, note, note_refused, refused, ApiError, App, Kind, Me, Who, R, CAMERA_AS_DEVICE, INPUT, METADATA, MICROPHONE, OUTPUT, SPEAKER};
 use crate::milestone::{secret_values, without_secrets, Milestone, MsError};
 use crate::store::{OpenTask, Store};
 use axum::http::StatusCode;
@@ -930,34 +930,94 @@ pub async fn hardware_devices(Extension(me): Extension<Me>, Path(id): Path<Strin
     Ok(Json(json!({ "devices": devices_view(&hw) })))
 }
 
-#[derive(Deserialize)]
-pub struct DeviceAsked {
-    name: Option<String>,
-    enabled: Option<bool>,
+/// The kind as the generic editing knows it: what of it may be changed.
+fn edited(name: &str) -> Result<&'static Kind, ApiError> {
+    Ok(match name {
+        "cameras" => &CAMERA_AS_DEVICE,
+        "microphones" => &MICROPHONE,
+        "speakers" => &SPEAKER,
+        "metadata" => &METADATA,
+        "inputs" => &INPUT,
+        "outputs" => &OUTPUT,
+        _ => return Err(not_found("This kind of device")),
+    })
 }
 
-/// The name of a device of any kind and whether it is on: what the last step of adding a hardware sets.
-pub async fn update_device(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path((k, id)): Path<(String, String)>, Json(req): Json<DeviceAsked>) -> R {
-    let (_, devices, word) = kind(&k)?;
-    let id = guid(&id, "This device")?;
-    let mut changes = Map::new();
-    if req.name.is_some() {
-        changes.insert("name".into(), json!(name_of(req.name.as_deref(), "A device", NAME_AT_MOST)?));
+/// `GET /api/devices/{kind}/{id}`: one device with its parts, for its page. A camera has a route of its own.
+pub async fn device(Extension(me): Extension<Me>, Path((k, id)): Path<(String, String)>) -> R {
+    let kind = edited(&k)?;
+    if kind.parts.is_empty() {
+        return Err(not_found("This page"));
     }
-    if let Some(on) = req.enabled {
-        changes.insert("enabled".into(), json!(on));
+    let id = guid(&id, kind.this)?;
+    let mut details = me.client.device_details(kind.resource, &id, kind.parts).await.map_err(gone(kind.this))?;
+    if kind.resource == OUTPUT.resource {
+        // Not known is null: the page then offers it, and the press is checked again.
+        details["maySwitch"] = json!(me.client.may_switch(&id).await.ok());
     }
-    if changes.is_empty() {
-        return done();
+    Ok(Json(details))
+}
+
+/// How often one user may switch outputs in a minute.
+const SWITCHES_A_MINUTE: u32 = 30;
+const NO_SWITCH: &str = "Milestone does not allow you to switch this output.";
+
+#[derive(Deserialize)]
+pub struct Switching {
+    #[serde(rename = "do")]
+    what: String,
+}
+
+/// `POST /api/devices/outputs/{id}/switch`: activates, deactivates or triggers an output now, with the
+/// user's own login. Something in the world moves: sent once, whatever comes of it, and only when
+/// Milestone says that this user may.
+pub async fn switch_output(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(asked): Json<Switching>) -> R {
+    let (task, action, did) = match asked.what.as_str() {
+        "activate" => ("Activate", "Output activated", "activated"),
+        "deactivate" => ("Deactivate", "Output deactivated", "deactivated"),
+        "trigger" => ("Trigger", "Output triggered", "triggered"),
+        _ => return Err(bad("An output is activated, deactivated or triggered.")),
+    };
+    let id = guid(&id, OUTPUT.this)?;
+    not_too_often(&me.user, "outputs switched", SWITCHES_A_MINUTE)?;
+    let output = me.client.item(OUTPUT.resource, &id).await.map_err(gone(OUTPUT.this))?;
+    let name = output["name"].as_str().unwrap_or(&id).to_string();
+    let result = async {
+        if output["enabled"] != true {
+            return Err(conflict("This output is disabled."));
+        }
+        if !me.client.may_switch(&id).await.map_err(refused)? {
+            return Err(fail(StatusCode::FORBIDDEN, NO_SWITCH));
+        }
+        match me.client.change_once(Method::POST, &format!("outputs/{id}?task={task}"), json!({})).await {
+            Ok(started) => follow(&app.store, &me.client, app.conn.client().as_deref(), &started, Duration::from_secs(30), "Switching the output", (&me.user, &name)).await.map(|_| ()),
+            // No answer, or one of something in between: it may have got through. Never sent again.
+            Err(e) if e.retry_in().is_none() && e.status.is_none_or(|status| status >= 500) => Err(unknown(format!("Milestone did not say whether the output was {did}. Look at it before you try again."), "unknown")),
+            Err(e) => Err(lost(OUTPUT.this)(e)),
+        }
     }
-    let client = me.client.clone();
-    let before = client.call(Method::GET, &format!("{devices}/{id}"), None).await.map_err(gone("This device"))?;
-    let what: Vec<String> = changes.iter().map(|(key, v)| format!("{key}: {} -> {}", super::shown(&before["data"][key]), super::shown(v))).collect();
-    let result = client.call(Method::PATCH, &format!("{devices}/{id}"), Some(Value::Object(changes))).await.map_err(lost("This device"));
-    note(&app, &who, "Device changed", &format!("{} ({word}): {}", before["data"]["name"].as_str().unwrap_or(&id), what.join(", ")), &result);
+    .await;
+    note(&app, &me.user, action, &name, &result);
     result?;
-    app.conn.invalidate();
-    done()
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+/// `PUT /api/devices/{kind}/{id}`: the properties of a device of any kind that may be changed here.
+pub async fn update_device(State(app): State<App>, Extension(me): Extension<Me>, Path((k, id)): Path<(String, String)>, Json(asked): Json<Value>) -> R {
+    change_item(&app, &me, edited(&k)?, &id, &asked).await
+}
+
+/// `PUT /api/devices/{kind}/{id}/{part}`: values in one part of a device (not of a camera).
+pub async fn update_device_part(State(app): State<App>, Extension(me): Extension<Me>, Path((k, id, part)): Path<(String, String, String)>, Json(changes): Json<Value>) -> R {
+    let kind = edited(&k)?;
+    // 2026 R2 marks the related cameras of these kinds as not settable: they are related on the camera.
+    if changes.get("related").is_some() {
+        return Err(bad("The related cameras are set on the camera."));
+    }
+    let id = guid(&id, kind.this)?;
+    let before = me.client.item(kind.resource, &id).await.map_err(gone(kind.this))?;
+    let name = before["name"].as_str().map(String::from);
+    change_part(&app, &me, kind, &id, &part, changes, name).await
 }
 
 /// Removes a hardware with all its devices. Their recordings can no longer be reached. The page
@@ -1480,7 +1540,7 @@ mod tests {
         }
         assert!(is_guid("00000000-0000-0000-0000-000000000000"));
         assert_eq!(guid(&"a".repeat(36), "This group").err().map(|e| (e.0, e.1["error"].clone())), Some((StatusCode::NOT_FOUND, json!("This group no longer exists"))));
-        assert!(name_of(Some(&"n".repeat(256)), "A device", NAME_AT_MOST).is_ok() && name_of(Some(&"n".repeat(257)), "A device", NAME_AT_MOST).is_err());
+        assert!(name_of(Some(&"n".repeat(256)), "A device", super::super::NAME_AT_MOST).is_ok() && name_of(Some(&"n".repeat(257)), "A device", super::super::NAME_AT_MOST).is_err());
         assert!(name_of(Some(&"n".repeat(200)), "A group", GROUP_NAME_AT_MOST).is_ok() && name_of(Some(&"n".repeat(201)), "A group", GROUP_NAME_AT_MOST).is_err() && name_of(Some(" "), "A group", GROUP_NAME_AT_MOST).is_err());
         assert!(kind("cameras").is_ok());
         assert!(kind("roles").is_err());

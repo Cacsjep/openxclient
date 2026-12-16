@@ -9,6 +9,8 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- Microphones, speakers, metadata, inputs and outputs have a page with their settings, as cameras have, and are renamed, enabled and disabled from the tree, their group and their hardware.
+- An output is activated, deactivated or triggered by hand from its menu or its page, after a question, by who may in Milestone.
 - PTZ presets: a pin icon on a PTZ camera in Live sends it to a preset; presets are saved, renamed, set to another position, made the default, locked and deleted there and on the tab Presets of the camera page.
 - Archives of a recording storage are added, changed and deleted on the Storage tab of the recording server: size, retention time, daily schedule, reduced frame rate; whatever costs recordings is asked about first.
 - The Storage tab shows each storage as what happens to a recording: recorded, moved to its archives, deleted, with the time and the schedule at each step.

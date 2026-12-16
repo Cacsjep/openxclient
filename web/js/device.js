@@ -28,12 +28,12 @@ export function label(key) {
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[\s_]+/).filter(Boolean);
   return words.map((w, i) => UPPER.get(w.toLowerCase()) || (/^[A-Z0-9]+$/.test(w) ? w : i === 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())).join(' ');
 }
-const yes = (v) => (v === undefined || v === null ? '' : v ? 'Yes' : 'No');
+export const yes = (v) => (v === undefined || v === null ? '' : v ? 'Yes' : 'No');
 export const day = (iso) => when(iso, 'near');
 // A value of Milestone as a short text: what is nested or empty is left out.
 /** What a device does while a failover server stands in for its recording server. */
 export const DURING = [['FullSupport', 'Full support'], ['LiveOnly', 'Live only'], ['Disabled', 'Disabled']];
-const plain = (v) => (v === null || v === undefined || v === '' || typeof v === 'object' ? '' : typeof v === 'boolean' ? yes(v) : String(v));
+export const plain = (v) => (v === null || v === undefined || v === '' || typeof v === 'object' ? '' : typeof v === 'boolean' ? yes(v) : String(v));
 export const fact = (text, value, cls = '') => (value === null || value === undefined || value === '' ? null : h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: `grow cam-value ${cls}` }, value)));
 export const jump = (text, value, key) => h('button', { class: 'row', type: 'button', onclick: () => go(key) }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-value' }, value), arrow());
 export const section = (title, ...rows) => (rows.flat().some(Boolean) ? [h('div', { class: 'cap' }, title), h('div', { class: 'group' }, rows)] : null);
@@ -131,8 +131,9 @@ function control(k, v, def, path, edit, text = label(k)) {
 const among = (list) => (k) => { const key = k.toLowerCase(), text = label(k).toLowerCase(); return list.some((m) => (m instanceof RegExp ? m.test(key) || m.test(text) : key === m.toLowerCase() || text === m.toLowerCase())); };
 // What a driver says its PTZ can do ("PTZ home support": yes or no) is no setting: PTZ control reads it from Milestone itself.
 const PTZ_CAN = [/^ptzcenteronpositioninview$/, /^ptzcenterandzoomtorectangle$/, /^ptz\w*support$/, /^ptzipix$/, /^ptzuseptzdeviceid$/];
-const LEFT = {
+export const LEFT = {
   hardware: among([...PTZ_CAN, /multicast/, 'Absolute time', 'Zipstream Supported Type', 'OSD Metadata Type', 'Bandwidth', 'Serial number', 'Detected Model Name']),
+  device: among([/multicast/]),
   camera: among([/^brightness$/, /^sharpness$/, /^contrast$/, /^saturation$/, /^white ?balance/, /^black ?and ?white ?mode$/, /^osd/, /multicast/, ...PTZ_CAN]),
 };
 // Sections by name, "General" first; the entries of a list keep their place (streams are told apart by it).
@@ -140,7 +141,7 @@ const sectionOrder = (a, b) => Number(b === 'General') - Number(a === 'General')
 const NONE_LEFT = () => false;
 
 /** A part of the configuration as folding groups, however Milestone nests it. `left(key)` says what is not shown (one of LEFT). */
-function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) {
+export function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) {
   if (part === null || part === undefined) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give this part to the service.' });
   const items = Array.isArray(part) ? part : [part];
   if (!items.length) return h('ak-empty', { heading: none });
@@ -153,7 +154,7 @@ function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) 
     const nested = Object.entries(o).filter(([k, v]) => seen(k, d[k]) && v && typeof v === 'object' && !(Array.isArray(v) && v.every((x) => !x || typeof x !== 'object' || ('type' in x && 'id' in x && Object.keys(x).length === 2)))).sort((a, b) => sectionOrder(titleOf(a), titleOf(b)));
     const rows = flat.map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label(k)), control(k, v, d[k], [...path, k], edit)));
     const inner = nested.flatMap(([k, v], at) => {
-      // The first group under a part that has no values of its own is open: nobody has to press to see anything.
+      // The first group under a part that has no values of its own is open (of a list: the only one): nobody has to press to see anything.
       if (!Array.isArray(v)) return [group(v.displayName || v.name || label(k), v, d[k], [...path, k], !title && !rows.length && at === 0)];
       const list = v.map((x, i) => [x, i]).filter(([x]) => x && typeof x === 'object');
       const dk = Array.isArray(d[k]) ? d[k] : [];
@@ -163,7 +164,7 @@ function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) 
         return [h('div', { class: 'group' }, list.map(([x, i]) => h('div', { class: 'row' }, h('span', { class: 'grow cam-key wide' }, x.displayName || x.name || `${label(k)} ${i + 1}`),
           leaves(x, of(i)).map(([kk, vv]) => h('span', { class: 'cam-pair', 'data-tip': label(kk) }, control(kk, vv, of(i)[kk], [...path, k, i, kk], edit))))))];
       }
-      return list.map(([x, i]) => group(x.displayName || x.name || `${label(k)} ${i + 1}`, x, of(i), [...path, k, i], false));
+      return list.map(([x, i]) => group(x.displayName || x.name || `${label(k)} ${i + 1}`, x, of(i), [...path, k, i], !title && !rows.length && nested.length === 1 && list.length === 1));
     });
     if (!rows.length && !inner.length) return null;
     if (!title && !rows.length) return inner;
@@ -181,7 +182,7 @@ export function chosen(spec, part, o, defs, path = [0]) {
 }
 
 /** The entries of a whole part, however it is nested: the group is the way to the value. */
-function walked(tab, part, data, defs, left = NONE_LEFT) {
+export function walked(tab, part, data, defs, left = NONE_LEFT) {
   const out = [];
   const walk = (o, d, path, group) => {
     for (const [k, v] of Object.entries(o || {})) {
@@ -222,13 +223,13 @@ function found(entries, term, x) {
 
 // ---------- events, as Management Client has them: the ones in use, "Add…", and a way to take one out
 
-const EVENT_LIST = 'hardwareDeviceEvent';
+export const EVENT_LIST = 'hardwareDeviceEvent';
 const eventAt = (i, key) => [0, EVENT_LIST, i, key];
 const eventUsed = (e, i, edit) => edit.get(eventAt(i, 'eventUsed')) ?? !!e.eventUsed;
 const eventName = (e, i) => e.displayName || e.name || `Event ${i + 1}`;
 
 /** The entries of the events in use, for the search: whether each is enabled, and what else can be set of it. */
-function eventEntries(tab, part, data, defs, x) {
+export function eventEntries(tab, part, data, defs, x) {
   const list = data?.[0]?.[EVENT_LIST];
   if (!Array.isArray(list)) return [];
   const edit = x.edit(part);
@@ -244,7 +245,7 @@ async function pickEvents(unused) {
   return r ? r.map((x) => Number(x.id)) : [];
 }
 
-function eventsTab(part, data, defs, x) {
+export function eventsTab(part, data, defs, x) {
   if (data === null || data === undefined) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the events to the service.' });
   const list = data[0]?.[EVENT_LIST];
   if (!Array.isArray(list) || !list.length) return h('ak-empty', { heading: 'No events' });
@@ -470,6 +471,8 @@ export function split(left, right) {
 // ---------- the page that is open, for what acts on a hardware at once from a menu (devadmin.js)
 
 let openPage = null; // { main, side, covers(hardwareId) }
+/** Says that a page with properties of this hardware or of something on it is open. */
+export const pageOpened = (page) => { openPage = page; };
 const openOn = (hardwareId) => (openPage?.main.isConnected && openPage.covers(hardwareId) ? openPage.side : null);
 /** Whether the open page shows this hardware or one of its cameras and has changes that are not saved. */
 export const unsavedOn = (hardwareId) => !!openOn(hardwareId)?.dirty();
@@ -482,7 +485,7 @@ export const forgetChanges = (hardwareId) => openOn(hardwareId)?.discard();
 export const NAME_AT_MOST = 256;
 const CAMERA_TABS = [['info', 'Info'], ['settings', 'Settings'], ['streams', 'Streams'], ['record', 'Record'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy'], ['presets', 'Presets', (cfg) => cfg.camera?.ptzEnabled === true]];
 // [tab, group, key, text, what to add to Milestone's definition]: the camera's own properties, as fields.
-const CAMERA_FIELDS = [
+export const CAMERA_FIELDS = [
   ['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'shortName', 'Short name', { maxLength: 400 }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
   ['Record', 'Recording', 'recordingEnabled', 'Recording'], ['Record', 'Recording', 'recordOnRelatedDevices', 'Record on related devices'],
   ['Record', 'Recording', 'manualRecordingTimeoutEnabled', 'Stop manual recording by itself'], ['Record', 'Recording', 'manualRecordingTimeoutMinutes', 'Stop manual recording after (minutes)', { MinValue: 1, MaxValue: 1440, whole: true }],
@@ -508,7 +511,7 @@ const MOTION_FIELDS = [['Motion', 'Motion detection', 'enabled', 'Motion detecti
   ['Motion', 'Exclude regions', 'useExcludeRegions', 'Use exclude regions']];
 const PRIVACY_FIELDS = [['Privacy', 'Privacy masking', 'enabled', 'Privacy masking']];
 // The shortcut may be left out: Milestone keeps none as null.
-const CLIENT_FIELDS = [['Client', 'Client settings', 'shortcut', 'Shortcut (number)', { MinValue: 0, whole: true, optional: true, tip: 'Empty for none' }], ['Client', 'Client settings', 'multicastEnabled', 'Live multicast']];
+export const CLIENT_FIELDS = [['Client', 'Client settings', 'shortcut', 'Shortcut (number)', { MinValue: 0, whole: true, optional: true, tip: 'Empty for none' }], ['Client', 'Client settings', 'multicastEnabled', 'Live multicast']];
 const KINDS = { cameras: 'Cameras', microphones: 'Microphones', speakers: 'Speakers', metadata: 'Metadata', inputEvents: 'Inputs', outputs: 'Outputs' };
 
 const streamTitle = (s, i) => s.displayName || s.name || `Stream ${i + 1}`;
@@ -859,7 +862,8 @@ export function hardwarePage(main, { chrome, param }) {
       return [h('div', { class: 'cap' }, title), h('div', { class: 'group' }, list.map((dev) => {
         const inner = [h('span', { class: 'grow' }, h('span', { class: 'title' }, dev.name || ''), dev.channel !== undefined && dev.channel !== null ? h('span', { class: 'sub' }, `Port ${dev.channel + 1}`) : null),
           kind === 'cameras' && state.get(dev.id) ? stateWord(state.get(dev.id)) : enabledWord(dev.enabled)];
-        return kind === 'cameras' && cfg.recorder?.id ? h('button', { class: 'row', type: 'button', onclick: () => go(`status/recorder:${cfg.recorder.id}/hw:${id}/cam:${dev.id}`) }, inner, arrow()) : h('div', { class: 'row' }, inner);
+        const page = kind === 'cameras' ? 'cam' : `dev:${kind === 'inputEvents' ? 'inputs' : kind}`;
+        return cfg.recorder?.id ? h('button', { class: 'row', type: 'button', onclick: () => go(`status/recorder:${cfg.recorder.id}/hw:${id}/${page}:${dev.id}`) }, inner, arrow()) : h('div', { class: 'row' }, inner);
       }))];
     }).filter(Boolean);
     return groups.length ? groups : h('ak-empty', { heading: 'No devices' });

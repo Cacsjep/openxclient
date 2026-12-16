@@ -556,6 +556,7 @@
   /* device groups and add hardware */
   .tn.note { cursor: default; font-style: italic; } .tn.note:hover { background: none; }
   .devgroup-way { margin: 0 2px 10px; font-size: 13px; overflow-wrap: anywhere; }
+  .devgroup-body .row[data-id] { cursor: pointer; } .devgroup-body .row[data-id]:hover { background: var(--strip-hover); }
   .status-box:has(> .group) + .devgroup-body > .cap:first-child { margin-top: 22px; } /* under the list of groups, not glued to it */
   /* a name of 200 characters without a space: it breaks where it must, or is cut with "…", and never widens its place */
   .ak-dialog > header { align-items: flex-start; } .ak-dialog > header h2 { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-top: 4px; }

@@ -301,8 +301,8 @@ impl Me {
         seen.is_none_or(|s| s.hardware.contains(&id.to_lowercase())).then(|| app.sysstatus.hardware_one(id).map(|h| h.name)).flatten()
     }
 
-    /// Whether the user may edit anything of the cameras, the hardware, the recording servers
-    /// and the management server, for the page to hide what would only be refused: `true`,
+    /// Whether the user may edit anything of the cameras and the other devices, the hardware, the
+    /// recording servers and the management server, for the page to hide what would only be refused: `true`,
     /// `false`, or `null` when Milestone did not say (then the page hides nothing). An
     /// administrator may all of it and is not asked about. Asked with the user's own login, kept
     /// for a minute; never a failure of whatever asked for it. `addHardware`: whether Milestone
@@ -311,7 +311,7 @@ impl Me {
     /// the page asks for its session all the time, and each asking would wait the whole time.
     async fn may(&self) -> Value {
         if self.admin {
-            return json!({ "cameras": true, "hardware": true, "recorders": true, "management": true, "addHardware": true, "rules": true, "alarmDefinitions": true, "userEvents": true, "trigger": true });
+            return crate::milestone::MAY.iter().map(|what| (what.to_string(), json!(true))).collect::<serde_json::Map<_, _>>().into();
         }
         let mut kept = self.own.may.lock().await;
         if let Some((may, _)) = kept.as_ref().filter(|(_, until)| Instant::now() < *until) {
@@ -319,7 +319,7 @@ impl Me {
         }
         let (may, good_for) = match tokio::time::timeout(MAY_WITHIN, self.client.may_edit()).await {
             Ok(said) => (Value::Object(said.into_iter().map(|(kind, may)| (kind.to_string(), json!(may))).collect()), MAY_FOR),
-            Err(_) => (json!({ "cameras": null, "hardware": null, "recorders": null, "management": null, "addHardware": null, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null }), SIGHT_RETRY),
+            Err(_) => (crate::milestone::MAY.iter().map(|what| (what.to_string(), Value::Null)).collect::<serde_json::Map<_, _>>().into(), SIGHT_RETRY),
         };
         *kept = Some((may.clone(), Instant::now() + good_for));
         may
@@ -1963,6 +1963,24 @@ const CAMERA: Kind = Kind {
     parts: &["settings", "streams", "clientSettings", "hardwareDeviceEvents", "motionDetections", "privacyProtections"],
 };
 
+/// What Activity calls a change of a device of any kind made where all kinds are treated alike.
+const DEVICE_CHANGED: &str = "Device changed";
+/// A camera among the devices of a hardware (its wizard, several switched at once): only its name
+/// and whether it is on. The rest goes through `CAMERA`.
+const CAMERA_AS_DEVICE: Kind = Kind { resource: "cameras", word: "camera", this: "This camera", audit: DEVICE_CHANGED, text: &["name"], switch: &["enabled"], number: &[], parts: &[] };
+// The other kinds of devices (measured on 2026 R2 with "?definitions": the three that record have the
+// same properties, inputs and outputs the rest of them). Not here: position, coverage and icon, which
+// no page shows, the edge storage, and the failover setting (`servers::device_failover`).
+const DEVICE_TEXT: &[&str] = &["name", "shortName", "description"];
+const RECORDING_SWITCH: &[&str] = &["enabled", "recordingEnabled", "prebufferEnabled", "prebufferInMemory", "manualRecordingTimeoutEnabled"];
+const RECORDING_NUMBER: &[(&str, f64, f64, bool)] = &[("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true)];
+const RECORDING_PARTS: &[&str] = &["settings", "clientSettings", "hardwareDeviceEvents"];
+const MICROPHONE: Kind = Kind { resource: "microphones", word: "microphone", this: "This microphone", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
+const SPEAKER: Kind = Kind { resource: "speakers", word: "speaker", this: "This speaker", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
+const METADATA: Kind = Kind { resource: "metadata", word: "metadata device", this: "This metadata device", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
+const INPUT: Kind = Kind { resource: "inputEvents", word: "input", this: "This input", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: &["enabled"], number: &[], parts: &["settings", "hardwareDeviceEvents"] };
+const OUTPUT: Kind = Kind { resource: "outputs", word: "output", this: "This output", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: &["enabled"], number: &[], parts: &["settings", "hardwareDeviceEvents"] };
+
 /// A hardware: the name, whether it is on, and where and as whom the recording server reaches it.
 /// Never the password. The parts are called as Milestone calls them (measured on 2026 R2).
 const HARDWARE: Kind = Kind {
@@ -2028,6 +2046,13 @@ const ARCHIVE: Kind = Kind {
     number: &[("maxSize", 1.0, 1_099_511_627_776.0, true), ("retainMinutes", 1.0, 525_600_000.0, true), ("targetFramerate", 0.00028, 100.0, false)],
     parts: &[],
 };
+
+impl Kind {
+    /// The item in Activity: "Device changed" says of which kind the device is.
+    fn named(&self, name: &str) -> String {
+        if self.audit == DEVICE_CHANGED { format!("{name} ({})", self.word) } else { name.to_string() }
+    }
+}
 
 /// "POINT EMPTY" or "POINT (longitude latitude)", as Milestone keeps where a camera is.
 fn gis_point(text: &str) -> Option<String> {
@@ -2134,7 +2159,7 @@ async fn change_item(app: &App, me: &Me, kind: &Kind, id: &str, asked: &Value) -
     let what: Vec<String> = changes.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(&before[k]), shown(v))).collect();
     let saved_name = changes.get("name").and_then(|n| n.as_str()).map(String::from);
     let result = client.update_item(kind.resource, &id, Value::Object(changes)).await.map_err(devadmin::lost(kind.this));
-    note(app, who, kind.audit, &format!("{name}: {}", what.join(", ")), &result);
+    note(app, who, kind.audit, &format!("{}: {}", kind.named(&name), what.join(", ")), &result);
     result?;
     app.conn.invalidate();
     // With the name it has now: what the page says it did is said with that, not with an older reading.
@@ -2242,7 +2267,7 @@ async fn change_part(app: &App, me: &Me, kind: &Kind, id: &str, part: &str, chan
         }
     }
     let result = client.update_part(kind.resource, &id, part, changes).await.map_err(|e| part_refused(kind, e));
-    note(app, who, kind.audit, &format!("{name}, {part}: {}", what.join(", ")), &result);
+    note(app, who, kind.audit, &format!("{}, {part}: {}", kind.named(&name), what.join(", ")), &result);
     result?;
     done()
 }
@@ -3224,7 +3249,9 @@ pub fn routes() -> Router<App> {
         .route("/api/hardware/{id}/move", post(devadmin::move_hardware))
         .route("/api/hardware/{id}/replace", post(devadmin::replace_hardware))
         .route("/api/devices/{kind}", get(devadmin::devices))
-        .route("/api/devices/{kind}/{id}", put(devadmin::update_device))
+        .route("/api/devices/{kind}/{id}", get(devadmin::device).put(devadmin::update_device))
+        .route("/api/devices/{kind}/{id}/{part}", put(devadmin::update_device_part))
+        .route("/api/devices/outputs/{id}/switch", post(devadmin::switch_output))
         .route("/api/devicegroups/{kind}", get(devadmin::groups).post(devadmin::create_group))
         .route("/api/devicegroups/{kind}/{id}", put(devadmin::update_group).delete(devadmin::delete_group))
         .route("/api/devicegroups/{kind}/{id}/members", post(devadmin::add_members))
@@ -4314,14 +4341,14 @@ mod tests {
         let (_, said, renewed) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &boss)], "").await;
         assert_eq!((&said["user"], &said["admin"], &said["setup"]), (&json!("boss"), &json!(true), &json!(false)));
         assert!(renewed.is_some_and(|set| set.starts_with(&boss) && set.contains("Max-Age=2592000") && set.contains("HttpOnly")));
-        assert_eq!(said["may"], json!({ "cameras": true, "hardware": true, "recorders": true, "management": true, "addHardware": true, "rules": true, "alarmDefinitions": true, "userEvents": true, "trigger": true }));
+        assert_eq!(said["may"], json!({ "cameras": true, "hardware": true, "recorders": true, "management": true, "addHardware": true, "rules": true, "alarmDefinitions": true, "userEvents": true, "trigger": true, "microphones": true, "speakers": true, "metadata": true, "inputs": true, "outputs": true, "switchOutputs": true }));
         let (_, said, renewed) = ask_cookie(at, "GET", "/api/session", &[("Cookie", &sub)], "").await;
         assert_eq!((&said["user"], &said["admin"], renewed), (&json!("sub"), &json!(false), None));
         // What the user may edit, by its own effective permissions: a hardware with the Edit bits
         // is yes, recording servers without them is no, and what Milestone does not say (cameras:
         // no such action named; the management server: an empty list) is not known. Asked once a minute.
         // Adding hardware asks for Read and "Manage hardware" of one recording server, not for Edit.
-        assert_eq!(said["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null }), "{said}");
+        assert_eq!(said["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null, "microphones": null, "speakers": null, "metadata": null, "inputs": null, "outputs": null, "switchOutputs": null }), "{said}");
         let asked = fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/");
         ask_cookie(at, "GET", "/api/session", &[("Cookie", &sub)], "").await;
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET /api/rest/v1/effectivePermissions/ns-")), (asked, 0));
@@ -5431,6 +5458,8 @@ mod tests {
             ("POST", format!("/api/devicegroups/cameras/{X}/members"), json!({ "ids": [Y] }), "Device group members added"),
             ("DELETE", format!("/api/devicegroups/cameras/{X}/members/{Y}"), Value::Null, "Device group member removed"),
             ("PUT", format!("/api/devices/cameras/{X}"), json!({ "name": "Yard" }), "Device changed"),
+            ("PUT", format!("/api/devices/outputs/{X}"), json!({ "shortName": "Yard" }), "Device changed"),
+            ("PUT", format!("/api/devices/microphones/{X}/settings"), json!({ "generalSettings": { "audioSource": "Line" } }), "Device changed"),
             ("PUT", format!("/api/devices/cameras/{X}/failover"), json!({ "setting": "LiveOnly" }), "Device changed"),
             ("PUT", format!("/api/cameras/{X}"), json!({ "name": "Yard" }), "Camera changed"),
             ("PUT", format!("/api/cameras/{X}/storage"), json!({ "to": { "storage": Y } }), "Camera changed"),
@@ -5465,6 +5494,161 @@ mod tests {
             assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
             assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
         }
+    }
+
+    #[test]
+    fn each_kind_of_device_takes_only_its_own_properties_and_parts() {
+        let takes = |kind: &Kind, key: &str, value: Value| item_changes(kind, &json!({ key: value })).is_ok();
+        for kind in [&MICROPHONE, &SPEAKER, &METADATA, &INPUT, &OUTPUT] {
+            let records = [MICROPHONE.resource, SPEAKER.resource, METADATA.resource].contains(&kind.resource);
+            let word = kind.word;
+            for (key, value) in [("name", json!("Gate")), ("shortName", json!("G")), ("description", json!("at the gate")), ("enabled", json!(false))] {
+                assert!(takes(kind, key, value), "{word}: {key}");
+            }
+            for (key, value) in [("recordingEnabled", json!(true)), ("prebufferEnabled", json!(true)), ("prebufferInMemory", json!(true)), ("prebufferSeconds", json!(3)), ("manualRecordingTimeoutEnabled", json!(true)), ("manualRecordingTimeoutMinutes", json!(5))] {
+                assert_eq!(takes(kind, key, value), records, "{word}: {key}");
+            }
+            for (key, value) in [("recordingFramerate", json!(5)), ("failoverSetting", json!("Disabled")), ("gisPoint", json!("POINT EMPTY")), ("edgeStorageEnabled", json!(true)), ("recordingStorage", json!("x")), ("channel", json!(1)), ("icon", json!(1)), ("id", json!("x")), ("relations", json!({}))] {
+                assert!(!takes(kind, key, value), "{word}: {key}");
+            }
+            let part = |part: &str| part_changes(kind, part, &json!({ "shortcut": 4 }), None).is_ok();
+            assert!(part("settings") && part("hardwareDeviceEvents") && part("clientSettings") == records, "{word}");
+            assert!(!["streams", "motionDetections", "privacyProtections", "customProperties", "ptzPresets", "", "settings/x"].into_iter().any(part), "{word}");
+        }
+        // A camera among the devices: its name and whether it is on, nothing else on this way.
+        assert!(takes(&CAMERA_AS_DEVICE, "name", json!("Gate")) && takes(&CAMERA_AS_DEVICE, "enabled", json!(true)) && !takes(&CAMERA_AS_DEVICE, "description", json!("x")));
+        assert!(part_changes(&CAMERA_AS_DEVICE, "settings", &json!({ "a": 1 }), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_microphone_has_a_page_and_is_changed_with_one_entry_that_says_its_kind() {
+        const MIC: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
+        const BOX: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let kept = sent.clone();
+        let milestone = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if !line.starts_with("GET ") {
+                kept.lock().unwrap().push((format!("{} {path}", line.split(' ').next().unwrap_or("")), serde_json::from_str(body).unwrap_or_default()));
+                return (200, "{}".into());
+            }
+            let mic = json!({ "id": MIC, "name": "Gate", "shortName": "", "enabled": true, "recordingStorage": { "type": "storages", "id": BOX }, "relations": { "parent": { "type": "hardware", "id": BOX } } });
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                p if p == format!("microphones/{MIC}?definitions") => (200, json!({ "data": mic, "definitions": { "name": { "canSet": true, "valueType": "string" } } }).to_string()),
+                p if p == format!("microphones/{MIC}") => (200, json!({ "data": mic }).to_string()),
+                p if p == format!("hardware/{BOX}") => (200, json!({ "data": { "id": BOX, "name": "Encoder", "password": "pw-of-the-encoder", "relations": { "parent": { "type": "recordingServers", "id": CAM2 } } } }).to_string()),
+                p if p == format!("recordingServers/{CAM2}") => (200, json!({ "data": { "id": CAM2, "name": "Rec", "description": "x" } }).to_string()),
+                p if p == format!("storages/{BOX}") => (200, json!({ "data": { "id": BOX, "name": "Main" } }).to_string()),
+                p if p == format!("cameras/{CAM1}") => (200, json!({ "data": { "id": CAM1, "name": "Yard", "enabled": true } }).to_string()),
+                p if p.starts_with(&format!("microphones/{MIC}/settings")) => (200, json!({ "array": [{ "generalSettings": { "audioSource": "Mic" } }] }).to_string()),
+                p if p.starts_with(&format!("microphones/{MIC}/clientSettings")) => (200, json!({ "array": [{ "shortcut": null, "related": [{ "type": "cameras", "id": CAM1 }] }] }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("device-page", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let (status, said) = ask(at, "GET", &format!("/api/devices/microphones/{MIC}"), &me, "").await;
+        let page: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!((status, &page["device"]["name"], &page["hardware"]["name"], &page["recorder"], &page["storage"]["name"]), (200, &json!("Gate"), &json!("Encoder"), &json!({ "id": CAM2, "name": "Rec" }), &json!("Main")));
+        assert_eq!((&page["cameras"], &page["hardwareDeviceEvents"]), (&json!([{ "id": CAM1, "name": "Yard", "enabled": true }]), &Value::Null));
+        assert!(page["definitions"]["device"]["name"]["canSet"] == true && page["settings"][0]["generalSettings"]["audioSource"] == "Mic" && !said.contains("pw-of-the-encoder"), "{said}");
+        // A camera has a page of its own, and what is no kind of device or no id has none.
+        for path in [format!("/api/devices/cameras/{MIC}"), format!("/api/devices/roles/{MIC}"), "/api/devices/microphones/x".into(), format!("/api/devices/microphones/{CAM2}")] {
+            assert_eq!(ask(at, "GET", &path, &me, "").await.0, 404, "{path}");
+        }
+        let before = app.conn.changes();
+        let (status, said) = ask(at, "PUT", &format!("/api/devices/microphones/{MIC}"), &me, &json!({ "name": "Door", "prebufferSeconds": 5 }).to_string()).await;
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()["name"].clone()), (200, json!("Door")));
+        assert!(app.conn.changes() > before, "what was kept of the devices is read again");
+        assert_eq!(ask(at, "PUT", &format!("/api/devices/microphones/{MIC}/settings"), &me, &json!({ "generalSettings": { "audioSource": "Line" } }).to_string()).await.0, 200);
+        assert_eq!(*sent.lock().unwrap(), [(format!("PATCH microphones/{MIC}"), json!({ "name": "Door", "prebufferSeconds": 5 })), (format!("PATCH microphones/{MIC}/settings/{MIC}"), json!({ "generalSettings": { "audioSource": "Line" } }))]);
+        let entries: Vec<(String, String)> = app.store.audit_page("Device changed", 0, 10).0.into_iter().map(|a| (a.action, a.detail)).collect();
+        assert_eq!(entries, [("Device changed".to_string(), "Gate (microphone), settings: generalSettings.audioSource: \"Mic\" -> \"Line\"".to_string()), ("Device changed".to_string(), "Gate (microphone): name: \"Gate\" -> \"Door\", prebufferSeconds: null -> 5".to_string())]);
+        // What is not in the list of its kind, the related cameras and a part it does not have are refused before anything is sent.
+        for (path, body) in [("", json!({ "recordingStorage": "x" })), ("/clientSettings", json!({ "related": [] })), ("/streams", json!({ "a": 1 })), ("/customProperties", json!({ "a": 1 }))] {
+            assert_eq!(ask(at, "PUT", &format!("/api/devices/microphones/{MIC}{path}"), &me, &body.to_string()).await.0, 400, "{path}");
+        }
+        assert_eq!((sent.lock().unwrap().len(), app.store.audit_page("Device changed", 0, 10).1), (2, 2));
+    }
+
+    /// Milestone with three outputs (the second disabled, the third not to be switched by this user), which
+    /// answers a switch with `answer`. Gives its address and what was sent that changes something.
+    #[allow(clippy::type_complexity)]
+    fn output_milestone(admin: bool, namespace: Value, answer: (u16, Value)) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let kept = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if line.starts_with("POST ") {
+                kept.lock().unwrap().push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
+                return (answer.0, answer.1.to_string());
+            }
+            let output = |id: &str, name: &str, on: bool| (200, json!({ "data": { "id": id, "name": name, "enabled": on } }).to_string());
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [namespace] }).to_string()),
+                "effectivePermissions/ns-out" if admin => (200, json!({ "data": { "isAdministrator": true, "objectPermissions": [] } }).to_string()),
+                "effectivePermissions/ns-out" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1.to_uppercase(), "mask": 5 }, { "id": CAM2, "mask": 5 }, { "id": OUT3, "mask": 3 }] } }).to_string()),
+                p if p == format!("outputs/{CAM1}") => output(CAM1, "Gate relay", true),
+                p if p == format!("outputs/{CAM2}") => output(CAM2, "Siren", false),
+                p if p == format!("outputs/{OUT3}") => output(OUT3, "Door", true),
+                _ => (404, String::new()),
+            }
+        });
+        (base, sent)
+    }
+    const OUT3: &str = "7a1d0c5e-2b34-4c6f-8e19-5d2f4b6a8c01";
+
+    #[tokio::test]
+    async fn an_output_is_switched_once_by_who_may_and_every_press_is_an_entry() {
+        let rights = json!({ "id": "ns-out", "resourceType": "outputs", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2 }, { "name": "ACTIVATE", "securityMask": 4 }] });
+        let no_right_named = json!({ "id": "ns-out", "resourceType": "outputs", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] });
+        let done = (200, json!({ "result": { "state": "Success" } }));
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let press = |what: &str| json!({ "do": what }).to_string();
+        let way = |id: &str| format!("/api/devices/outputs/{id}/switch");
+
+        let (milestone, sent) = output_milestone(false, rights.clone(), done.clone());
+        let (app, at) = served("output-switch", Some(&milestone), false).await;
+        let entries = || app.store.audit_page("Output ", 0, 20).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect::<Vec<_>>();
+        for (what, task, action) in [("activate", "Activate", "Output activated"), ("deactivate", "Deactivate", "Output deactivated"), ("trigger", "Trigger", "Output triggered")] {
+            assert_eq!(ask(at, "POST", &way(CAM1), &me, &press(what)).await.0, 200, "{what}");
+            assert_eq!(sent.lock().unwrap().last(), Some(&(format!("outputs/{CAM1}?task={task}"), json!({}))));
+            assert_eq!(entries()[0], (action.to_string(), "Gate relay".to_string(), true));
+        }
+        // Disabled, not allowed, gone, no such word, no output: nothing goes out.
+        for (id, what, status) in [(CAM2, "activate", 409), (OUT3, "activate", 403), ("7a1d0c5e-2b34-4c6f-8e19-5d2f4b6a8c99", "activate", 404), (CAM1, "TruncateStorage", 400), (CAM1, "", 400), ("x", "activate", 404)] {
+            let (got, said) = ask(at, "POST", &way(id), &me, &press(what)).await;
+            assert_eq!(got, status, "{id} {what}: {said}");
+        }
+        assert_eq!(sent.lock().unwrap().len(), 3);
+        assert_eq!(entries()[..2], [("Output activated".to_string(), "Door (Milestone does not allow you to switch this output)".to_string(), false), ("Output activated".to_string(), "Siren (This output is disabled)".to_string(), false)]);
+        assert_eq!(entries().len(), 5);
+
+        // An administrator has an empty list and may. Who may is not told: nothing goes out.
+        let (milestone, sent) = output_milestone(true, rights.clone(), done.clone());
+        let (_app, at) = served("output-switch-admin", Some(&milestone), true).await;
+        assert_eq!((ask(at, "POST", &way(OUT3), &me, &press("trigger")).await.0, sent.lock().unwrap().len()), (200, 1));
+        let (milestone, sent) = output_milestone(true, no_right_named, done);
+        let (_app, at) = served("output-switch-unknown", Some(&milestone), true).await;
+        assert_eq!((ask(at, "POST", &way(CAM1), &me, &press("trigger")).await.0, sent.lock().unwrap().len()), (502, 0));
+
+        // Milestone in trouble: sent once, and the answer says that it is not known.
+        let (milestone, sent) = output_milestone(true, rights, (504, json!({})));
+        let (app, at) = served("output-switch-late", Some(&milestone), true).await;
+        let (status, said) = ask(at, "POST", &way(CAM1), &me, &press("activate")).await;
+        assert!(status == 504 && said.contains("did not say whether the output was activated"), "{status} {said}");
+        let last = app.store.audit_page("Output ", 0, 20).0;
+        assert_eq!((sent.lock().unwrap().len(), last.len(), last[0].success), (1, 1, false));
     }
 
     /// A storage ("Main", 1 day) whose archives are kept as 2026 R2 keeps them: a POST ignores the
@@ -6290,7 +6474,7 @@ mod tests {
         let (_app, at) = served("mslog-as-user", Some(&fake.base), true).await;
         let (_, signed_in, sub, _) = log_in(at, "sub", "pw", false).await;
         // (Signing in says what the user may edit, as the session does from then on.)
-        assert_eq!(signed_in["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null }));
+        assert_eq!(signed_in["may"], json!({ "cameras": null, "hardware": true, "recorders": false, "management": null, "addHardware": false, "rules": null, "alarmDefinitions": null, "userEvents": null, "trigger": null, "microphones": null, "speakers": null, "metadata": null, "inputs": null, "outputs": null, "switchOutputs": null }));
         let (status, said, _) = ask_cookie(at, "GET", "/api/milestone/logs/audit", &[("Cookie", &sub), ("X-Request-Id", "rid0mslogsub1")], "").await;
         assert!(status == 502 && said["reason"].is_string(), "{status} {said}");
         let lines: Vec<_> = lines_of("rid0mslogsub1").into_iter().filter(|l| l.1 == "mslogs").collect();

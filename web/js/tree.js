@@ -84,9 +84,9 @@ function deviceGroupNode(k, g) {
   const key = `dg:${k.kind}:${g.id}`;
   const member = (d) => {
     const c = k.kind === 'cameras' ? cameraById(d.id) : null;
-    const base = c ? camNode(key, c) : { key: `${key}/${k.kind === 'cameras' ? 'cam' : 'dev'}:${d.id}`, kind: k.kind === 'cameras' ? 'camera' : 'device', title: d.name, icon: k.icon, camera: k.kind === 'cameras' ? d : null,
+    const base = c ? camNode(key, c) : { key: `${key}/${k.kind === 'cameras' ? 'cam' : `dev:${k.kind}`}:${d.id}`, kind: k.kind === 'cameras' ? 'camera' : 'device', title: d.name, icon: k.icon, camera: k.kind === 'cameras' ? d : null,
       tone: d.enabled ? '' : 'off', tip: [d.name, d.enabled ? null : 'Disabled'].filter(Boolean).join('\n') };
-    return { ...base, device: { id: d.id, name: d.name }, devKind: k.kind, inDevGroup: g };
+    return { ...base, device: { id: d.id, name: d.name, enabled: d.enabled }, devKind: k.kind, inDevGroup: g };
   };
   return { key, kind: 'devgroup', devKind: k.kind, devGroup: g, title: g.name, icon: 'folder', warn: g.devices.length >= devadmin.GROUP_LIMIT,
     tip: [g.name, g.description, g.devices.length >= devadmin.GROUP_LIMIT ? `Milestone advises fewer than ${devadmin.GROUP_LIMIT} devices in a group` : null].filter(Boolean).join('\n'),
@@ -224,6 +224,9 @@ function filter(list) {
   return list.map(keep).filter(Boolean);
 }
 
+/** Whether this is the row of the open page. A device other than a camera that was opened from its hardware has no row there: its hardware is marked. */
+const isCurrent = (n) => n.key === current || (n.kind === 'hardware' && current.startsWith(`${n.key}/dev:`));
+
 function row(n, depth) {
   const has = n.kids && n.kids.length > 0;
   const isOpen = has && (n.forced || open.has(n.key));
@@ -233,8 +236,8 @@ function row(n, depth) {
   if (n.kind === 'rxkind' && isOpen) needKind(n.rxKind);
   if (n.kind === 'devkind' && isOpen) devadmin.needGroups(n.devKind); // read when first opened; not again by itself after a failure
   const el = h('div', {
-    class: `tn${n.key === current ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(n.key === current || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: n.key === current ? '0' : '-1',
-    'aria-expanded': has ? String(isOpen) : null, 'aria-selected': String(n.key === current || chosen), draggable: draggable ? 'true' : null, 'data-tip': n.tip || null, dataset: { key: n.key },
+    class: `tn${isCurrent(n) ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(isCurrent(n) || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: isCurrent(n) ? '0' : '-1',
+    'aria-expanded': has ? String(isOpen) : null, 'aria-selected': String(isCurrent(n) || chosen), draggable: draggable ? 'true' : null, 'data-tip': n.tip || null, dataset: { key: n.key },
   },
     icon('chevron', `tw${has ? '' : ' none'}`),
     icon(n.icon, 'ti'),
@@ -361,7 +364,7 @@ export function search(text) {
 // ---------- what a press does
 
 function activate(n) {
-  if (n.kind === 'camera') return go(n.key);
+  if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
   if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem') return go(n.key);
   // A folder opens its list on the right and its children here.
   if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || (n.kind === 'category' && (n.key.startsWith('users:') || n.key === 'devices'))) {
@@ -443,7 +446,7 @@ function actions(n) {
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];
     case 'devgroup': return devadmin.groupActions(n.devKind, n.devGroup);
-    case 'camera': case 'device': return [...(n.kind === 'camera' ? devadmin.cameraActions(n.camera, n.key) : []), n.inDevGroup && can('management') && { label: `Remove from “${n.inDevGroup.name}”`, icon: 'minus', run: () => devadmin.removeFromGroup(n.devKind, n.inDevGroup, [n.device]) }];
+    case 'camera': case 'device': return [...(n.kind === 'camera' ? devadmin.cameraActions(n.camera, n.key) : devadmin.deviceActions(n.devKind, n.device, n.key)), n.inDevGroup && can('management') && { label: `Remove from “${n.inDevGroup.name}”`, icon: 'minus', run: () => devadmin.removeFromGroup(n.devKind, n.inDevGroup, [n.device]) }];
     case 'groups': return [own && newGroup];
     case 'roles': return [own && { label: 'New role…', icon: 'plus', run: () => dialogs.newRole() }];
     case 'works': return [own && { label: 'New work schedule…', icon: 'plus', run: () => dialogs.newWorkSchedule() }];
@@ -497,7 +500,7 @@ function keyed(list, items) {
     ? (list.every((n) => n.key.startsWith('users:basic/') && n.user.kind !== 'Windows') ? (l) => /^Delete (user|\d+ users)…$/.test(l)
       : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : (l) => /^Remove \d+ users from where they are shown$/.test(l))
     : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
-  const f2 = one && ['hardware', 'camera', 'devgroup'].includes(one.kind);
+  const f2 = one && ['hardware', 'camera', 'device', 'devgroup'].includes(one.kind);
   return items.map((it) => !it || it.sep ? it : f2 && it.label === 'Rename…' ? { ...it, key: 'F2' } : del(it.label) ? { ...it, key: 'Del' } : one && it.label === 'Open' ? { ...it, key: 'Enter' } : it);
 }
 
@@ -652,6 +655,7 @@ export function mount(container, onOpen, railBox = null) {
     // As in Management Client: F2 renames, F5 reads the tree again (only while the tree has the focus).
     else if (e.key === 'F2' && n.kind === 'hardware' && can('hardware')) { e.preventDefault(); devadmin.renameItem(`hardware/${n.hardware.id}`, n.hardware, 'hardware'); }
     else if (e.key === 'F2' && n.kind === 'camera' && can('cameras')) { e.preventDefault(); devadmin.renameItem(`cameras/${n.camera.id}`, n.camera, 'camera'); }
+    else if (e.key === 'F2' && n.kind === 'device' && can(n.devKind)) { e.preventDefault(); devadmin.renameItem(`devices/${n.devKind}/${n.device.id}`, { ...n.device, devKind: n.devKind }, devadmin.DEVICE_KINDS.find((k) => k.kind === n.devKind).one); }
     else if (e.key === 'F2' && n.kind === 'devgroup' && !n.devGroup.builtIn && can('management')) { e.preventDefault(); devadmin.renameGroup(n.devKind, n.devGroup); }
     else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); }
     else if (isMenuKey(e)) {

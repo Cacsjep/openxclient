@@ -18,6 +18,7 @@ import * as dialogs from './dialogs.js';
 import { workPage, workList } from './work.js';
 import { statusPage, recorderPage, whenRecordersChange, watchTree, stopTree, tell } from './status.js';
 import { cameraPage, hardwarePage } from './device.js';
+import { devicePage } from './devicepage.js';
 import { deviceKindPage, deviceGroupPage, whenGroupsChange, reloadGroups } from './devadmin.js';
 import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
@@ -324,6 +325,7 @@ function userList(main, { chrome, param }) {
 function route(key) {
   const last = key.split('/').pop();
   if ((key.startsWith('status/') || key.startsWith('dg:')) && last.startsWith('cam:')) return [cameraPage, last.slice(4)]; // from its recording server or out of a device group
+  if ((key.startsWith('status/') || key.startsWith('dg:')) && last.startsWith('dev:')) return [devicePage, last.slice(4)]; // "<kind>:<id>", from its hardware or out of a device group
   if (key.startsWith('dg:')) return [deviceGroupPage, key.split('/')[0].slice(3)];
   if (key === 'devices') return [deviceKindPage, 'all']; // the device groups of every kind
   if (key.startsWith('dev:')) return [deviceKindPage, key.slice(4)];

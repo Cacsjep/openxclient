@@ -62,7 +62,7 @@ Press a hardware in the tree. On the left are the live pictures of its cameras, 
 | **Settings** | The settings of the driver, every value Milestone lets be set |
 | **PTZ** | The PTZ settings of the hardware |
 | **Events** | The events of the hardware: add, remove, enable, change |
-| **Devices** | Its devices by kind with port and state; a camera opens its page |
+| **Devices** | Its devices by kind with port and state; a press opens the [page](../devices/#microphones-speakers-metadata-inputs-and-outputs) of one |
 
 The search icon beside the tabs opens **Search settings…**, which searches all tabs. Changes are collected in the bar at the bottom: **Save** or **Discard**.
 If you leave with changes not saved, OpenXClient asks.
