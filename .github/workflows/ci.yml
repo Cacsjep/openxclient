@@ -1,14 +1,15 @@
 name: ci
 
 # Checks every pull request and every push to main, each part only when something that feeds it changed:
-#   service    cargo check and test, on Windows (it is a Windows service); AGENTS.md against the tree
+#   standards  the rules a machine can check (tools/check-agents.ps1), for every change whatever it touches
+#   service    cargo check, clippy and test, on Windows (it is a Windows service)
 #   web        the syntax of every script of the UI
 #   site       both builds of the website
 #   installer  the release program and the MSI (without the docs), when the installer or the build changes; the
 #              MSI is kept one day for a look. release.yml builds and installs it for every release anyway.
 #   ci-success one stable check that says whether all of the above that had to run passed: the one to require in
 #              branch protection, as the set of jobs that run differs from change to change.
-# A change of only prose (README.md, SECURITY.md, issue templates, ...) runs nothing but ci-success.
+# A change of only prose (README.md, SECURITY.md, issue templates, ...) runs nothing but standards and ci-success.
 # The dependencies (cargo audit, npm audit) are checked by dependencies.yml.
 on:
   pull_request:
@@ -61,7 +62,7 @@ jobs:
             ci='|\.github/workflows/ci\.yml$'
             want() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
             # web/ is in the program (rust-embed) and installer/openxclient.ico in its resources (build.rs).
-            echo "service=$(want "^(src/|web/|installer/|build\.rs$|Cargo\.(toml|lock)$|AGENTS\.md$|CLAUDE\.md$|tools/check-agents\.ps1\$$ci)")" >> "$GITHUB_OUTPUT"
+            echo "service=$(want "^(src/|web/|installer/|\.cargo/|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
             echo "web=$(want "^(web/$ci)")" >> "$GITHUB_OUTPUT"
             # The website builds its Changelog page from CHANGELOG.md.
             echo "site=$(want "^(site/|CHANGELOG\.md\$$ci)")" >> "$GITHUB_OUTPUT"
@@ -72,8 +73,23 @@ jobs:
           fi
           cat "$GITHUB_OUTPUT"
 
+  standards:
+    name: standards (check-agents)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # AGENTS.md names every module, no private data, dependencies and actions pinned, no data in innerHTML, ...
+      - name: The rules a machine can check
+        shell: pwsh
+        run: ./tools/check-agents.ps1
+
   service:
-    name: service (cargo check, test)
+    name: service (cargo check, clippy, test)
     needs: changes
     if: needs.changes.outputs.service == 'true'
     runs-on: windows-latest
@@ -89,7 +105,7 @@ jobs:
       - name: Rust
         shell: pwsh
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustup default stable; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           rustc --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -103,11 +119,8 @@ jobs:
           restore-keys: cargo-ci-${{ runner.os }}-
       # --locked: Cargo.lock decides the versions, as on the developer's computer.
       - run: cargo check --locked --all-targets
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      # AGENTS.md names every module, CLAUDE.md is only its import, and neither holds an address.
-      - name: AGENTS.md is current
-        shell: pwsh
-        run: ./tools/check-agents.ps1
 
   web:
     name: web UI (node --check)
@@ -159,6 +172,9 @@ jobs:
           cache-dependency-path: site/package-lock.json
       # Never plain "npm install": the lockfile decides, and no package runs a script of its own.
       - run: npm ci --ignore-scripts
+        working-directory: site
+      # The registry's signature of every package in the lock file.
+      - run: npm audit signatures
         working-directory: site
       - run: npm run build
         working-directory: site
@@ -212,7 +228,7 @@ jobs:
   ci-success:
     name: ci-success
     if: always()
-    needs: [changes, service, web, site, installer]
+    needs: [changes, standards, service, web, site, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -223,6 +239,7 @@ jobs:
         shell: bash
         env:
           CHANGES: ${{ needs.changes.result }}
+          STANDARDS: ${{ needs.standards.result }}
           SERVICE: ${{ needs.service.result }}
           WEB: ${{ needs.web.result }}
           SITE: ${{ needs.site.result }}
@@ -242,6 +259,7 @@ jobs:
               echo "$1: not needed ($3)"
             fi
           }
+          check standards true "$STANDARDS"
           check service "$WANT_SERVICE" "$SERVICE"
           check web "$WANT_WEB" "$WEB"
           check site "$WANT_SITE" "$SITE"

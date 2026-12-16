@@ -40,3 +40,9 @@
 *.tmp
 *.cookies
 cookies.txt
+
+# Settings of editors and coding agents: they can run commands, so nobody gets somebody else's (AGENTS.md 0.2)
+/.claude/
+/.cursor/
+/.vscode/
+.mcp.json

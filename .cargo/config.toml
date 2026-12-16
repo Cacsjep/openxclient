@@ -1,0 +1,5 @@
+# A new version of a crate is taken when it has been out for 7 days: a crate somebody took over is mostly found out
+# by then. What Cargo.lock names already stays as it is. Cargo 1.100 or newer looks at this, an older one does not.
+# An urgent fix goes past it on purpose, for one command: $env:CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE = "0"
+[registry]
+global-min-publish-age = "7 days"

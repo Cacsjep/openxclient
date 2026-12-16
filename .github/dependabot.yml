@@ -5,7 +5,9 @@ version: 2
 # workflows (pinned to a commit; Dependabot moves the pin and its version comment together).
 # Minor and patch updates of one ecosystem come as one grouped pull request. Major updates are left out: they are
 # taken deliberately, by hand. Security updates (Dependabot alerts, switched on in the repository's settings) are
-# not version updates and are not held back by the "ignore" below.
+# not version updates and are not held back by the "ignore" and "cooldown" below.
+# A version is offered when it has been out for 7 days: a package somebody took over is mostly found out by then.
+# The same age holds on a developer's computer (.cargo/config.toml, site/.npmrc).
 # Dependabot installs npm packages without running their scripts, as site/.npmrc asks.
 updates:
   - package-ecosystem: cargo
@@ -14,6 +16,8 @@ updates:
       interval: weekly
       day: monday
       time: "05:00" # UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
@@ -31,6 +35,8 @@ updates:
       interval: weekly
       day: monday
       time: "05:00" # UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(deps)"
@@ -48,6 +54,8 @@ updates:
       interval: weekly
       day: monday
       time: "05:00" # UTC
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "chore(ci)"

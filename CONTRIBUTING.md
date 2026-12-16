@@ -28,7 +28,9 @@ it to change: never work against a system somebody relies on.
    cd ~; npm config get ignore-scripts        # must say: true
    ```
 
-   Node.js 22.23.4 or newer (what the site's Astro asks for). If another project of yours needs the script of one
+   Node.js 22.23.4 or newer (what the site's Astro asks for). npm 11.10 or newer also takes a new version of a
+   package only when it has been out for 7 days (`site/.npmrc`); cargo does the same from 1.100 on
+   (`.cargo/config.toml`). If another project of yours needs the script of one
    package, run that one by hand there.
 2. **Rust** (stable) from [rustup.rs](https://rustup.rs), with the MSVC build tools and the Windows SDK it asks for
    (`rc.exe` puts the icon into the program), and the audit tool:

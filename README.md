@@ -84,8 +84,9 @@ One Rust service (`src/`, axum) with a web UI of plain ES modules (`web/`, no bu
 (`installer/`) and the website with the docs (`site/`, Astro Starlight).
 
 ```powershell
-cargo run     # https://127.0.0.1:5290, reads web/ from disk
-cargo test
+# https://127.0.0.1:5291, reads web/ from disk, with a data folder of its own
+cargo run --locked -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"
+cargo test --locked
 ```
 
 - [AGENTS.md](AGENTS.md): architecture, conventions, the security model, what is known about Milestone's APIs

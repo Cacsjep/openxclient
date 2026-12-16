@@ -1,6 +1,9 @@
 **What and why** (one thing per pull request):
 
 
+**What it was made with** (by hand, or which coding agent; one free line, it only helps the review):
+
+
 **What you ran and saw, and what you could not check** (tests, the page in dark and light, which XProtect version):
 
 

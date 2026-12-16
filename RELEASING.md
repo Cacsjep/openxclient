@@ -53,7 +53,7 @@ the same file. The workflow refuses a tag without its section.
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `ci.yml` | pull requests, pushes to `main` | only the parts a change feeds: `cargo check` and `cargo test` on Windows, and `tools/check-agents.ps1` (AGENTS.md names every module); `node --check` of every script in `web/`; both builds of the website; the MSI without the docs when `installer/` or the build changes. `ci-success` says whether all that had to run passed |
+| `ci.yml` | pull requests, pushes to `main` | for every change `tools/check-agents.ps1` (the rules a machine can check); then only the parts a change feeds: `cargo check`, `cargo clippy` and `cargo test` on Windows; `node --check` of every script in `web/`; both builds of the website; the MSI without the docs when `installer/` or the build changes. `ci-success` says whether all that had to run passed |
 | `dependencies.yml` | every day, and pull requests and pushes that change `Cargo.*` or `site/package*.json` | `cargo audit` of `Cargo.lock`, `npm audit` of `site/` |
 | `pages.yml` | pushes to `main` that change `site/` or `CHANGELOG.md`, after every successful release, and by hand | builds `site/` and deploys it to GitHub Pages (`https://cacsjep.github.io/openxclient/`) |
 | `release.yml` | tags `v*.*.*` | the four jobs below |
@@ -105,7 +105,8 @@ The repository is public. What these files rely on, in its settings on GitHub; l
 - **`main`** protected: the check **ci-success** required, and the review of the code owner
   (`.github/CODEOWNERS`); no force push.
 - **The tags `v*`** protected by a ruleset (*Settings > Rules*): pushing one publishes a release.
-- **Actions**: workflow permissions read-only; runs of pull requests from outside wait for an approval.
+- **Actions**: workflow permissions read-only; runs of pull requests from **every** outside contributor wait for an
+  approval; only actions pinned to a commit may run.
 
 Build provenance attestations of the MSI (`actions/attest-build-provenance`) can be added to the job **release**, as
 in the owner's other project.

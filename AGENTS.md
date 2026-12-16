@@ -94,6 +94,9 @@ Installing or building a package runs its code with your rights.
   a search; look at age, downloads and owner (`cargo info <crate>`, `npm view <package>`).
 - Licences of what ships: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode. Anything else: ask. No GPL. Code copied from
   elsewhere needs a compatible licence and its notice.
+- **A version is taken when it has been out for 7 days**: `.cargo\config.toml` (cargo 1.100 or newer), `min-release-age`
+  in `site\.npmrc` (npm 11.10 or newer), `cooldown` of Dependabot. An urgent security fix goes past it on purpose, for
+  one command, and the pull request says so.
 - Lock files are committed with the change and never edited by hand. Only crates.io and registry.npmjs.org: no
   git, path or URL dependency. npm versions are exact. GitHub actions are pinned to a commit with the version as
   a comment. (All checked.)
@@ -176,7 +179,7 @@ Installing or building a package runs its code with your rights.
 - One thing per pull request, small enough to be read in one sitting. Moving code and changing it are two
   commits. Generated files (`web\docs\`, builds) are never committed.
 - **Whoever opens the pull request answers for every line**, whoever or whatever wrote it: has read it, has run it,
-  can explain it without asking the agent.
+  can explain it without asking the agent. What it was made with is one free line of the template.
 - Done is the list "Done means" of section 3. Then read your own diff once as a stranger would: every line
   needed, nothing private, nothing left over.
 - **Stop and ask** when the change would: touch a decision (9), a safety rule (7) or what the owner worded or
@@ -751,12 +754,11 @@ with one WARN line each.
 
 **CI** (`.github\workflows\ci.yml`, pull requests and pushes to `main`): job `changes` tells from
 `git diff` against the base which parts a change feeds (no third-party action; when the base cannot be
-told, everything runs), then only those run: `service` (check and test on Windows, then
-`tools\check-agents.ps1`; for `src/`, `web/`, `installer/`, `build.rs`, `Cargo.*`, `AGENTS.md`,
-`CLAUDE.md`, the check script), `web` (copies each `web/**/*.js` except `web/docs` to `.mjs` and runs
-`node --check`), `site` (both builds; for `site/` and `CHANGELOG.md`), `installer`
+told, everything runs), then only those run: `service` (check, clippy with `-D warnings` and test on
+Windows; for `src/`, `web/`, `installer/`, `build.rs`, `Cargo.*`, `.cargo/`), `web` (copies each `web/**/*.js` except `web/docs` to `.mjs` and runs
+`node --check`), `site` (`npm audit signatures`, both builds; for `site/` and `CHANGELOG.md`), `installer`
 (`installer\build.ps1 -NoDocs` on Windows, the MSI kept one day; for `installer/`, `build.rs`,
-`Cargo.*`). A change of `ci.yml` runs all. **`ci-success`** always runs and fails when a part that had to
+`Cargo.*`). `standards` (`tools\check-agents.ps1`) runs for every change. A change of `ci.yml` runs all. **`ci-success`** always runs and fails when a part that had to
 run did not pass: it is the one check to require in branch protection. **Dependencies**
 (`dependencies.yml`, daily, and for pull requests and pushes that change `Cargo.*` or
 `site/package*.json`): `cargo audit` of `Cargo.lock` and `npm audit --audit-level=low` of `site/`, lock
@@ -2755,13 +2757,16 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 | Detailed logging always turns itself off after an hour and is never stored | It is switched on to catch one thing and then forgotten. |
 | Screenshots of the site: video pictures are blurred; names come from stand-ins put into the page; the Log, Activity and Milestone log shots are rewritten in the DOM (invented users, masked ids, documentation addresses) before they are taken; licence codes are dots, the certificate and its fingerprint invented | The test cameras replay third-party footage; a log names real users and objects. |
 | The "Documentation" entry of the corner and the Start menu entry exist only when the build carries the documentation | A build without the site still works and shows no dead link. |
-| Repository `Cacsjep/openxclient`, public, with a fresh history when it is created | The old history holds details of a test system and private author addresses. |
+| Repository `Cacsjep/openxclient`, public, with a fresh history | The old history holds details of a test system and private author addresses. |
 | GitHub Pages publishes the website on every push to `main` that changes it (owner's decision, 2026-12-16) | The repository goes public with the first release; the site and the code say the same. |
 | The website has the look of the owner's other Starlight sites (community look: notched header, dotted head, strips, footer), with OpenXClient's yellow, mark and wording; the start page calls it a concept project for one front end and invites contributions | Owner's decision: one family of sites; OpenXClient is built together until it is feature complete. |
 | The website loads Inter from its own files, never from another host | The look of the family; the offline copy inside the product must load nothing from elsewhere. |
 | `cargo audit` and the check of this file run in CI | Known vulnerabilities and a guide that drifted are found by the machine. |
 | GitHub set-up as in the owner's other project: Dependabot weekly (cargo, npm, actions; grouped, no majors), a daily dependency audit, CI parts chosen by what changed with one `ci-success` check, CODEOWNERS | Owner's wish; a new advisory is found on the day without a change of code, and an update arrives as one pull request per ecosystem that CI checks. |
-| No CodeQL workflow, no build attestation, no cargo-deny yet | The other project has none of them in its files; CodeQL and attestations of a private repository need paid GitHub plans. When the repository is public, CodeQL's default set-up is switched on in its settings (`RELEASING.md`). |
+| No CodeQL workflow, no build attestation, no cargo-deny yet | CodeQL runs by its default set-up, switched on in the settings of the repository (`RELEASING.md`), which needs no file here; the other two add work without a need yet. |
+| A package version is 7 days old before it is taken; security updates at once | Owner's decision (2026-12-16): a package somebody took over is mostly found out within days. |
+| AI use is one free line in a pull request, no label and no sign-off | Owner's decision (2026-12-16): most code here is written with an agent; what counts is that the person has read it, run it and answers for it. |
+| Workflows of every outside contributor wait for the owner's approval; only actions pinned to a commit run; only an administrator makes `v*` tags | Owner's decision (2026-12-16); settings of the repository, listed in `RELEASING.md`. |
 | Test data uses documentation address ranges and invented ids and names | Addresses and ids of the test system had found their way into tests. |
 | XVideo-Wall: own entries, administrators only; targets are users and user groups, never screens; no conditions inside an entry; its own tab that never takes the Archive, a dialog or the Configuration; firings are log lines, changes and Show now Activity entries | Owner's decisions (2026-12-16): Milestone's Smart Wall stays out; what an operator does is not taken from them; conditions are a rule's work. |
 | XVideo-Wall listens with the service account, one events socket, only while somebody of an entry views | One connection whatever the number of pages; nothing is held open for nobody. What is shown is read with each user's own login, so the wall adds no right. |
