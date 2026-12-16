@@ -4,7 +4,7 @@
 import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, icon, arrow, byName, byNameOf } from './util.js';
 import { dragged } from './tree.js';
 import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog, keepFocus, working, progressDialog, field, menuAt, isMenuKey, said, enabledWord, shareBar } from './ui.js';
+import { formDialog, confirmDialog, keepFocus, working, progressDialog, field, menuAt, isMenuKey, rowKeys, said, enabledWord, shareBar } from './ui.js';
 import { stateWord } from './live.js';
 import { picker, pickDialog } from './picker.js';
 import { go } from './nav.js';
@@ -672,12 +672,23 @@ export function deviceGroupPage(main, { chrome, param }) {
       !found.above.length && !g.description ? null : h('p', { class: 'sec devgroup-way' }, [`${k.title} › `, found.above.map((a) => [h('button', { class: 'cap link', type: 'button', onclick: () => go(groupKey(kind, a)) }, a.name), ' › ']), g.name, g.description ? ` · ${g.description}` : '']),
       g.groups.length ? [h('div', { class: 'cap' }, 'Groups'), subTable()] : null);
     if (wall) { wall.load(); return; }
-    fill(body, g.devices.length ? [h('div', { class: 'cap' }, k.title), h('div', { class: 'group' }, g.devices.map((d) => h('div', { class: 'row' },
+    fill(body, g.devices.length ? [h('div', { class: 'cap' }, k.title), h('div', { class: 'group' }, g.devices.map((d) => h('div', { class: 'row', tabindex: '0', 'data-id': d.id },
       h('span', { class: 'cut start' }, icon(k.icon, 'go')),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name)),
       enabledWord(d.enabled),
       h('button', { class: 'pill tiny', type: 'button', 'data-confirm': 'Press again', onclick: () => removeFromGroup(kind, g, [d]) }, 'Remove'))))]
       : h('ak-empty', { heading: `No ${k.title.toLowerCase()} in this group` }));
+  }
+
+  // A row of another kind than cameras is opened, and has the menu and the Delete key of its row in the tree.
+  const deviceAt = (row) => findGroup(kind, id)?.group.devices.find((d) => d.id === row.dataset.id);
+  const keyAt = (d) => `dg:${kind}:${id}/dev:${kind}:${d.id}`;
+  const inGroup = (d) => ({ kind: 'device', device: d, devKind: kind, inDevGroup: findGroup(kind, id).group });
+  const openRow = (row) => { const d = deviceAt(row); if (d) go(keyAt(d)); };
+  if (!wall) {
+    body.addEventListener('click', (e) => { const row = e.target.closest('.row[data-id]'); if (row && !e.target.closest('button')) openRow(row); });
+    rowKeys(body, '.row[data-id]', { open: openRow, del: (row) => { const d = deviceAt(row); if (d) bulkDelete([inGroup(d)]); },
+      menu: (row, x, y) => { const d = deviceAt(row); if (d) menuAt(x, y, [...deviceActions(kind, d, keyAt(d)), can('management') && { label: `Remove from “${inGroup(d).inDevGroup.name}”`, icon: 'minus', run: () => removeFromGroup(kind, inGroup(d).inDevGroup, [d]) }], d.name); } });
   }
 
   const off = whenGroupsChange(() => (main.isConnected ? paint() : off()));
@@ -757,19 +768,28 @@ export async function refreshTree() {
   }, 'Read again from Milestone', 'refresh');
 }
 
-/** After the name or the state of something changed: the tree follows until it shows it (`shows()`), and its page if that is the one open and has nothing unsaved. */
-async function itemChanged(id, shows = () => true) {
+/**
+ * After the name or the state of something changed: the tree follows until it shows it (`shows()`), and its page if that is
+ * the one open and has nothing unsaved. Of another device than a camera (`devKind`) only the device groups are read: the
+ * recording servers' tree knows only cameras, and its page follows the groups by itself.
+ */
+async function itemChanged(id, shows = () => true, devKind = '') {
+  if (devKind) return loadGroups(devKind);
   await treeShows(shows);
   reloadGroups();
   const key = openKey();
   if (key.endsWith(`:${id}`) && !document.querySelector('.cam-save:not([hidden])')) go(key);
+  return undefined;
 }
 
-/** The name of a hardware or a camera as the tree has it now: what a menu was opened on may be an older reading. */
-const nameNow = (item) => (cameraById(item.id) || hardwareById(item.id))?.name || item.name || '';
+/** A device as the groups of its kind had it when they were last read, or nothing: one that is in no group is not known here. */
+export const deviceInGroups = (kind, id) => flat(kind).flatMap((x) => x.group.devices).find((d) => d.id === id) || null;
+
+/** The name of a hardware or a device as the tree has it now: what a menu was opened on may be an older reading. */
+const nameNow = (item) => (item.devKind ? deviceInGroups(item.devKind, item.id) : cameraById(item.id) || hardwareById(item.id))?.name || item.name || '';
 const inTree = (id) => cameraById(id) || hardwareById(id);
 
-/** A small dialog for a new name. `path` is "hardware/<id>" or "cameras/<id>". It stays until the tree shows the name. */
+/** A small dialog for a new name. `path` is "hardware/<id>", "cameras/<id>" or "devices/<kind>/<id>" (then `item` has its `devKind`). It stays until the tree shows the name. */
 export function renameItem(path, item, what) {
   const name = field('Name', { value: nameNow(item), maxlength: NAME_AT_MOST });
   return formDialog({ title: `Rename ${what}`, wide: true, body: [name], primary: { label: 'Rename', async run() {
@@ -778,13 +798,13 @@ export function renameItem(path, item, what) {
     if (now.length > NAME_AT_MOST) stop(`A name can have at most ${NAME_AT_MOST} characters.`);
     // Sent also when it is the name the tree shows: the tree may be a few seconds behind Milestone.
     await put(path, { name: now });
-    await itemChanged(item.id, () => !inTree(item.id) || inTree(item.id).name === now);
+    await itemChanged(item.id, () => !inTree(item.id) || inTree(item.id).name === now, item.devKind);
     toast(`Renamed to “${now}”`, { kind: 'ok' });
   } } });
 }
 
 /**
- * Switches a hardware or a camera on or off. The service answers with the name it has at that
+ * Switches a hardware or a device on or off. The service answers with the name it has at that
  * moment: that is the one said. What was switched on is shown as starting until its recording
  * server runs it, never as the "disabled" of a moment ago.
  */
@@ -793,8 +813,8 @@ export function setEnabled(path, item, on) {
   const hw = path.startsWith('hardware/');
   return working(`${on ? 'Enabling' : 'Disabling'} “${name}”…`, async () => {
     name = (await put(path, { enabled: on }))?.name || name;
-    follow([{ id: item.id, name, hardware: hw }], on);
-    await itemChanged(item.id, () => !inTree(item.id) || inTree(item.id).enabled === on);
+    if (!item.devKind) follow([{ id: item.id, name, hardware: hw }], on);
+    await itemChanged(item.id, () => !inTree(item.id) || inTree(item.id).enabled === on, item.devKind);
   }, () => `${on ? 'Enabled' : 'Disabled'} “${name}”`, `enabled:${item.id}`);
 }
 
@@ -946,10 +966,10 @@ async function chooseGroup(kind, title, inIt = () => false) {
   return (chosen && findGroup(kind, chosen)?.group) || null;
 }
 
-/** "Add to group…": the camera groups in one list to choose from. */
-async function addCameraToGroup(c) {
-  const g = await chooseGroup('cameras', `Add “${c.name}” to a group`, (x) => x.devices.some((d) => d.id === c.id));
-  if (g) await addToGroup('cameras', g, [c]);
+/** "Add to group…": the groups of the kind in one list to choose from. */
+async function addOneToGroup(kind, c) {
+  const g = await chooseGroup(kind, `Add “${c.name}” to a group`, (x) => x.devices.some((d) => d.id === c.id));
+  if (g) await addToGroup(kind, g, [c]);
 }
 
 /** What the menu of a camera offers. `c`: { id, name, enabled or state }; `key` is where the tree has it. */
@@ -960,7 +980,19 @@ export function cameraActions(c, key) {
     { label: 'Open', icon: 'next', run: () => go(key) },
     can('cameras') && { label: 'Rename…', icon: 'edit', run: () => renameItem(path, c, 'camera') },
     can('cameras') && { label: 'Enabled', icon: on ? 'check' : '', run: () => setEnabled(path, c, !on) },
-    can('management') && { label: 'Add to group…', icon: 'folder', run: () => addCameraToGroup(c) },
+    can('management') && { label: 'Add to group…', icon: 'folder', run: () => addOneToGroup('cameras', c) },
+  ];
+}
+
+/** What the menu of a microphone, speaker, metadata device, input or output offers. `d`: { id, name, enabled }; `key` is where it is opened from. */
+export function deviceActions(kind, d, key) {
+  const path = `devices/${kind}/${encodeURIComponent(d.id)}`;
+  const item = { ...d, devKind: kind };
+  return [
+    { label: 'Open', icon: 'next', run: () => go(key) },
+    can(kind) && { label: 'Rename…', icon: 'edit', run: () => renameItem(path, item, kindOf(kind).one) },
+    can(kind) && { label: 'Enabled', icon: d.enabled ? 'check' : '', run: () => setEnabled(path, item, !d.enabled) },
+    can('management') && { label: 'Add to group…', icon: 'folder', run: () => addOneToGroup(kind, d) },
   ];
 }
 
@@ -1002,9 +1034,9 @@ export async function bulkRemoveFromGroup(kind, g, devices, { done = () => {} } 
 /** Hardware and devices on or off, one after another. What was switched on is followed until it runs. */
 async function bulkEnable(list, on, { done = () => {} } = {}) {
   const items = list.map((n) => (n.kind === 'hardware' ? { id: n.hardware.id, name: n.hardware.name, hardware: true, path: `hardware/${n.hardware.id}` }
-    : { id: deviceOf(n).id, name: deviceOf(n).name, hardware: false, path: `devices/${kindOfNode(n)}/${deviceOf(n).id}` }));
+    : { id: deviceOf(n).id, name: deviceOf(n).name, hardware: false, devKind: kindOfNode(n), path: `devices/${kindOfNode(n)}/${deviceOf(n).id}` }));
   const { failed } = await progressDialog({ title: `${on ? 'Enabling' : 'Disabling'} ${items.length}`, items, name: (x) => x.name, doing: on ? 'enabling' : 'disabling',
-    job: async (x) => { await put(x.path, { enabled: on }); follow([x], on); },
+    job: async (x) => { await put(x.path, { enabled: on }); if (x.hardware || x.devKind === 'cameras') follow([x], on); },
     // The tree shows it before the dialog goes: every one of them that the tree has says what was set.
     after: ({ done: set }) => hardwareChanged(() => set.every((x) => !inTree(x.id) || inTree(x.id).enabled === on)) });
   if (!failed.length) toast(`${on ? 'Enabled' : 'Disabled'} ${items.length}`, { kind: 'ok' });
@@ -1025,7 +1057,7 @@ export function bulkActions(list, how = {}) {
   const groups = list.every((x) => x.kind === 'devgroup' && !x.devGroup.builtIn);
   const recorders = lastStatus()?.recorders || [];
   // The same rule as for one row: what Milestone is known to refuse this user is not offered.
-  const [inGroups, edits, hwEdit] = [can('management'), list.every((x) => can(x.kind === 'hardware' ? 'hardware' : 'cameras')), can('hardware')];
+  const [inGroups, edits, hwEdit] = [can('management'), list.every((x) => can(x.kind === 'hardware' ? 'hardware' : kindOfNode(x))), can('hardware')];
   // Milestone offers the move for some hardware only: each is asked before the dialog comes, as the menu of one hardware does.
   const moveAll = async () => {
     const no = [];

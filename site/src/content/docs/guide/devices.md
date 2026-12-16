@@ -18,8 +18,8 @@ A kind is read from Milestone when you open it for the first time.
 | Listed with **Enabled** / **Disabled** | yes | yes |
 | Named and enabled while [adding hardware](../hardware/#add-hardware) | yes | yes |
 | Permissions of a [role](../roles/#devices) | yes | yes |
-| Rename, enable and disable afterwards | yes | not built |
-| A page with settings | [yes](../camera-settings/) | not built |
+| Rename, enable and disable afterwards | yes | yes |
+| A page with settings | [yes](../camera-settings/) | [yes](#microphones-speakers-metadata-inputs-and-outputs) |
 | Live | [yes](../live-view/) | not built (no audio) |
 
 For what is not built use Management Client.
@@ -59,7 +59,8 @@ From 400 devices in one group OpenXClient shows a warning: Milestone advises few
 - A **camera group** shows its cameras live, with the same toolbar as a
   [recording server](../servers/#the-cameras). The cameras of the groups below it are shown and counted with
   its own.
-- A group of another kind lists its devices with their state.
+- A group of another kind lists its devices with their state. A press opens one; its menu and **Del** are those of
+  the tree.
 - The groups below it are the same table as on the page of the kind.
 
 ### Permissions in a group
@@ -84,7 +85,25 @@ The menu of a camera in the tree: **Open**, **Rename…**, **Enabled**, **Add to
 
 With several cameras chosen the menu has **Add N … to a group…**, **Enable N** and **Disable N**.
 
+## Microphones, speakers, metadata, inputs and outputs
+
+Open one from the tree, from its group or from the tab **Devices** of its [hardware](../hardware/). The menu is that of
+a camera: **Open**, **Rename…** (or **F2**), **Enabled**, **Add to group…**.
+
+The page has the tabs Milestone has something for:
+
+| Tab | What | For |
+| --- | --- | --- |
+| **Info** | Name, short name, description, enabled; the hardware and the recording server | all |
+| **Settings** | What the device offers, for example the audio source or how long a triggered output stays on | all, as far as the device has settings |
+| **Record** | Recording, pre-buffer, when a manual recording stops; the storage is shown | microphones, speakers, metadata |
+| **Events** | The events of the device that Milestone uses | inputs, some microphones |
+| **Client** | Shortcut, live multicast; the related cameras are shown | microphones, speakers, metadata |
+
+Which cameras a device belongs to is set on the [camera](../camera-settings/). Changes are kept with **Save**; the
+magnifier searches all tabs.
+
 ## What your role needs
 
-To create and change device groups your role needs *Edit* under Management Server; to change a camera, *Edit*
-for cameras under overall security. See [Signing in](../../start/signing-in/#everyone-else).
+To create and change device groups your role needs *Edit* under Management Server; to change a device, *Edit*
+for its kind (cameras, microphones and so on) under overall security. See [Signing in](../../start/signing-in/#everyone-else).

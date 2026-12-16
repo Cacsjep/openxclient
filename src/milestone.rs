@@ -18,6 +18,8 @@ use crate::models::*;
 const CLIENT_ID: &str = "GrantValidatorClient";
 /// The parts of a hardware that are read with their definitions, and the kinds of devices on it.
 const HARDWARE_PARTS: [&str; 3] = ["hardwareDriverSettings", "hardwarePtzSettings", "hardwareDeviceEvents"];
+/// What `may_edit` answers about, in its order.
+pub(crate) const MAY: [&str; 14] = ["cameras", "hardware", "recorders", "management", "addHardware", "rules", "alarmDefinitions", "userEvents", "trigger", "microphones", "speakers", "metadata", "inputs", "outputs"];
 const HARDWARE_DEVICES: [&str; 6] = ["cameras", "microphones", "speakers", "metadata", "inputEvents", "outputs"];
 const MAX_PARALLEL: usize = 6;
 /// The slots for requests to Milestone. One line for all clients: every signed-in user has a
@@ -1499,6 +1501,50 @@ impl Milestone {
         self.stream_task(id, "RemoveStream", json!({ "itemSelection": reference })).await.map(|_| ())
     }
 
+    /// One microphone, speaker, metadata device, input or output as Milestone configures it: the
+    /// device under `device`, its hardware with the recording server, its storage, the `parts` asked
+    /// for with their definitions, and the cameras its client settings relate it to, by name. What
+    /// cannot be read is null; only the device itself must be there.
+    pub async fn device_details(&self, resource: &str, id: &str, parts: &[&str]) -> Res<Value> {
+        let one = |v: Value| v.get("data").cloned().unwrap_or(v);
+        let read = self.get(&format!("{resource}/{id}?definitions")).await?;
+        let own = read.get("definitions").cloned().unwrap_or(Value::Null);
+        let device = one(read);
+        let up = &device["relations"]["parent"];
+        let hardware_id = if up["type"] == "hardware" { s(up, "id") } else { String::new() };
+        let storage_id = s(&device["recordingStorage"], "id");
+        let by_id = |kind: &'static str, id: String| async move { if id.is_empty() { Value::Null } else { self.get(&format!("{kind}/{id}")).await.map(one).unwrap_or(Value::Null) } };
+        let hardware = async {
+            let hardware = by_id("hardware", hardware_id).await;
+            let up = &hardware["relations"]["parent"];
+            let recorder = by_id("recordingServers", if up["type"] == "recordingServers" { s(up, "id") } else { String::new() }).await;
+            (hardware, recorder)
+        };
+        let read = futures::future::join_all(parts.iter().map(|part| async move { (*part, self.get(&format!("{resource}/{id}/{part}?definitions")).await) }));
+        let ((hardware, recorder), storage, read) = tokio::join!(hardware, by_id("storages", storage_id), read);
+        let recorder = if recorder.is_null() { Value::Null } else { json!({ "id": recorder["id"], "name": recorder["name"] }) };
+        let mut definitions = json!({ "device": own });
+        let mut out = json!({ "device": device, "hardware": hardware, "recorder": recorder, "storage": storage });
+        for (part, read) in read {
+            match read {
+                Ok(v) => {
+                    out[part] = Value::Array(list(&v).to_vec());
+                    definitions[part] = v.get("definitions").cloned().unwrap_or(Value::Null);
+                }
+                Err(_) => out[part] = Value::Null,
+            }
+        }
+        out["definitions"] = definitions;
+        // A device is related to the cameras that name it: a few, each one small request.
+        let related: Vec<String> = out["clientSettings"][0]["related"].as_array().map(|all| all.iter().filter(|r| r["type"] == "cameras").map(|r| s(r, "id")).filter(|id| !id.is_empty()).take(20).collect()).unwrap_or_default();
+        out["cameras"] = futures::future::join_all(related.into_iter().map(|id| async move {
+            let camera = self.get(&format!("cameras/{id}")).await.map(one).unwrap_or(Value::Null);
+            json!({ "id": id, "name": camera["name"], "enabled": camera["enabled"] })
+        })).await.into();
+        without_secrets(&mut out);
+        Ok(out)
+    }
+
     /// One hardware as Milestone configures it, with its recording server, its driver, its parts
     /// (with "?definitions", as for a camera) and the devices on it: twelve small requests, six at a
     /// time. What cannot be read is null; only the hardware itself must be there. On 2026 R2 the
@@ -1862,7 +1908,7 @@ impl Milestone {
     /// `addHardware` is what Milestone asks of who adds hardware to a recording server: Read and
     /// "Manage hardware" (`ADMIN_HARDWARE`, measured on 2026 R2: mask 8 of the namespace of the
     /// recording servers) of at least one of them. Edit of the recording server is not needed.
-    pub async fn may_edit(&self) -> [(&'static str, Option<bool>); 9] {
+    pub async fn may_edit(&self) -> [(&'static str, Option<bool>); MAY.len()] {
         let all = self.security_namespaces().await.ok();
         let one = |name: &'static str, resource: &'static str, id: &'static str, actions: &'static [&'static str]| async move {
             let ns = all?.iter().find(|n| if id.is_empty() { n.resource_type == resource } else { n.id.eq_ignore_ascii_case(id) })?;
@@ -1874,7 +1920,9 @@ impl Milestone {
         let (cameras, hardware, recorders, management, add) = tokio::join!(one("cameras", "cameras", "", EDIT), one("hardware", "hardware", "", EDIT), one("recorders", "recordingServers", "", EDIT), one("management", "", crate::catalog::MANAGEMENT_SERVER, EDIT), one("recorders for adding hardware", "recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]));
         use crate::catalog::{ALARM_DEFINITIONS_NS, RULES_NS, USER_EVENTS_NS};
         let (rules, alarm_definitions, user_events, trigger) = tokio::join!(one("rules", "", RULES_NS, EDIT), one("alarm definitions", "", ALARM_DEFINITIONS_NS, EDIT), one("user-defined events", "", USER_EVENTS_NS, EDIT), one("user-defined events to trigger", "", USER_EVENTS_NS, &["TRIGGER"]));
-        [("cameras", cameras), ("hardware", hardware), ("recorders", recorders), ("management", management), ("addHardware", add), ("rules", rules), ("alarmDefinitions", alarm_definitions), ("userEvents", user_events), ("trigger", trigger)]
+        let (microphones, speakers, metadata, inputs, outputs) = tokio::join!(one("microphones", "microphones", "", EDIT), one("speakers", "speakers", "", EDIT), one("metadata", "metadata", "", EDIT), one("inputs", "inputEvents", "", EDIT), one("outputs", "outputs", "", EDIT));
+        let known = [cameras, hardware, recorders, management, add, rules, alarm_definitions, user_events, trigger, microphones, speakers, metadata, inputs, outputs];
+        std::array::from_fn(|at| (MAY[at], known[at]))
     }
 
     /// Removes a rule through the SOAP Configuration API, the one way that worked for a rule that

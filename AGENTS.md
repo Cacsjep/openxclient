@@ -281,7 +281,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
 | `api\roles.rs` | Roles: members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\certificate.rs` | Own certificate: read, check, replace (PEM or PFX), back to self-signed. Administrators only. |
-| `api\devadmin.rs` | Device groups; hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up. |
+| `api\devadmin.rs` | Device groups; the devices of the other kinds than cameras (`edited`: the allow-list of a kind; `device`, `update_device`, `update_device_part`; 6.8); hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up. |
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
 | `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
 | `api\overall.rs` | The overall security of every role for the lens Areas of the Roles page (6.5): one reading per login and management server in the background (`Readings::answer`), paced for the whole service (`EVERY`), kept (`KEEP`), paused while nobody asks (`UNWATCHED`), forgotten for a role by every route that changes its overall security or makes or deletes a role (`forget_role`). |
@@ -346,8 +346,9 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
 | `ui.js` | Shared widgets: `menuAt` (entries `{label, icon, danger, disabled, key, run}` or `{sep: true}`; no title line; a line before what deletes; an entry with `items` opens a submenu beside it, by hover, press or →; ← goes back; the submenu stays once the pointer is on it), `confirmDialog`, `formDialog` (not closed by a press beside it once something was typed), `progressDialog`, `working`, `unsavedDialog`, `closeDialogs`, tables, `tableComfort` and `filterMenu` (4.5), `momentField` (4.5), `faces(names, most)` (people as overlapping initials, "+N" for the rest, all names as label and tip; `initials`), `rowKeys(box, selector, …)` (menu, arrows, Enter and Delete of the cards and rows of a list), `isMenuKey`, `said(icon, word, tone, cls)` (a state; `enabledWord(on)`), `keepFocus(button, panel)` (the focus back after a button that was switched off while it worked), `tag` / `tags` (chips that name things), `shareBar(parts)` (fill bar), `divider(handle, …)` (an edge to drag, by pointer and keys: both sides, the device page, table columns). |
 | `util.js` | `h()` DOM builder; natural sort (`byName`, `byNameOf`), formatting, **`when(v, how)`: the one way a date or time is written**, `dated(text)` (ISO moments in a service sentence shown with `when`), `debounce` with `flush`, `findToggle(field, label)` (4.5); `toast(text, {kind})` (4.5: top right, icon of its kind `ok` tick, `alarm` bell, `warn` triangle, `bad` error circle, none info).; `morph(old, next)` (new content in the elements that are there), `kept` / `keep` (a small choice of this browser, the one guarded way to its storage), `icon`, `svg`, `clock` / `minutes` (a time of day "HH:MM" in words and as a number); `choiceChips` (one of several chips, the first is All) |
-| `device.js` | Generic property sheet from `?definitions` (`sheet`, `control`, `pane`), camera and hardware pages, save bar; `LEFT`, `HIDDEN`, `DURING` (the failover setting in words). `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). |
-| `devadmin.js` | Add-hardware wizard, device groups, replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` is shared with `servers.js` |
+| `device.js` | Generic property sheet from `?definitions` (`sheet`, `control`, `pane`), camera and hardware pages, save bar; `LEFT`, `HIDDEN`, `DURING` (the failover setting in words). `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). What `devicepage.js` shares is exported from here, never the other way round (the modules would wait for each other). |
+| `devicepage.js` | The page of a microphone, speaker, metadata device, input or output (`devicePage`, key `…/dev:<kind>:<id>` under its device group or its hardware): `pane` of `device.js` without a picture, only the tabs Milestone has something for (Info, Settings, Record, Events, Client). |
+| `devadmin.js` | Add-hardware wizard, device groups, the menu of a device of another kind than cameras (`deviceActions`), replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` is shared with `servers.js` |
 | `dialogs.js` | Dialogs of users and roles: user group, new basic user, Windows accounts, new role, role members, delete role (with its view group), work schedule and its days. |
 | `picker.js` | The one picker of the page (`picker`): search, ticks or one choice, fixed entries on top (`top`: "All cameras", "Nobody"), locked rows, folders whose items are read when opened or when a search needs them (one folder at a time), the keys of the trees (arrows, Space, Shift ranges, Ctrl+A, Enter confirms, Escape empties the search). `pickDialog` (a dialog of one picker), `pickEvent` (the event of a rule or an alarm definition: a folder per event group), `userPicker` (users to tick inside another dialog). |
 | `regions.js` | Painted grids: motion `excludeRegions` and the privacy mask. |
@@ -938,6 +939,7 @@ some failed; the page must show them.
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`). |
@@ -1011,7 +1013,7 @@ Rules and alarm definitions in detail:
   regardless. **`S.admin`** governs OpenXClient's own things (the OpenXClient tree section, Activity,
   reports, user groups, work schedules, log, connection, certificate) and users and roles (only
   Administrators may change them in Milestone). 
-  **`can('cameras' | 'hardware' | 'recorders' | 'management' | 'addHardware')`** governs Milestone's things a sub-administrator may be allowed:
+  **`can('cameras' | 'microphones' | 'speakers' | 'metadata' | 'inputs' | 'outputs' | 'hardware' | 'recorders' | 'management' | 'addHardware')`** governs Milestone's things a sub-administrator may be allowed:
   hidden only when the service knows Milestone would refuse (`S.may.<what> === false`), otherwise shown
   and Milestone's refusal is said. **"Add hardware" goes by `addHardware`, not `recorders`** (6.5).
 - `admin` and `may` can change while signed in: the page asks `/api/session` once a minute and after a
@@ -1046,6 +1048,9 @@ Rules and alarm definitions in detail:
   the letters at the side.
 - Device groups are a table that folds open (name, kind on the page of all kinds, devices of the group and
   below, groups below, state bar with words); a press opens the group, the menu, drop and Delete are the tree's.
+- A microphone, speaker, metadata device, input or output opens like a camera: from its row in the tree, in its group
+  and on the tab Devices of its hardware (the tree then marks the hardware, whose rows are cameras only). Its page is the
+  property sheet alone; a tab Milestone has nothing for is not there. F2, Rename…, Enabled and Add to group… as for cameras.
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;
   hardware folded, recording servers open); live pictures are on the page of a recording server. The recording
   servers are strips and the failover servers lanes per group in their order (up and down after a question); which
@@ -1946,6 +1951,27 @@ Administrators; the camera list is filtered to what the caller may read.
   permanent switch. The page uses two brushes and shows solid as level 11.
 - [M] `failoverSetting`: `FullSupport`, `LiveOnly`, `Disabled`.
 
+**Microphones, speakers, metadata, inputs and outputs** [M] (2026 R2, 2026-12-16; the writes through the product on the
+devices of an own simulated hardware, each read back):
+
+- All five, settable: `enabled`, `name`, `shortName`, `description` (and `gisPoint`, `icon`, `coverage…`, not offered);
+  read-only `channel`, `createdDate`, `lastModified`. Microphones, speakers and metadata also `recordingEnabled`,
+  `prebufferEnabled`, `prebufferInMemory`, `prebufferSeconds`, `manualRecordingTimeoutEnabled`,
+  `manualRecordingTimeoutMinutes`, `edgeStorageEnabled`, `edgeStoragePlaybackEnabled`, `failoverSetting`; `recordingStorage`
+  is read-only. There is no frame rate and no `recordOnRelatedDevices`.
+- Parts (`?resources`): `settings`, `hardwareDeviceEvents`, and for the three that record `clientSettings` (it answers 200
+  for inputs and outputs too, though not listed); `customProperties` was empty everywhere.
+  - `settings` depends on the driver and may hold only its name: audio source, gain and encoding of a microphone,
+    `audioOutputGain`, `validTime` of metadata, `inputRiseTrigger`, `outputTriggerTime` (int, 500; `portName` read-only).
+  - `clientSettings`: `shortcut` (a number, `null` is none), `multicastEnabled`. `related` is `canSet:false` here: the
+    relation is set on the camera, so the product shows the cameras and refuses the key.
+  - `hardwareDeviceEvents`: Input Rising / Falling of every input, Audio Rising / Falling of some microphones, else none.
+- The allow-lists are `MICROPHONE`, `SPEAKER`, `METADATA`, `INPUT`, `OUTPUT` in `api.rs`. Edge storage, the storage and the
+  failover setting are shown, not changed.
+- Each of the five namespaces has `GENERIC_READ` 1 and `GENERIC_WRITE` 2; `may` has a key per kind from the latter. [U] that
+  Milestone asks exactly that of who is no administrator: only tried as one.
+- Their `?tasks` name `TruncateStorage` too (section 7).
+
 ### 6.9 Licences
 
 - [M] `licenseInformations` (one item) with `slc`, `sku`, `careLevel`, `activationAutomatic`, features.
@@ -2768,7 +2794,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   factory-default login is not offered by the page), settings, removal with a confirm
   dialog and no typing, password.
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
-  settings, events.
+  settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8).
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
   exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server.
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
@@ -2829,10 +2855,9 @@ To build:
 1. Alarms: assign to somebody else and change the priority (measure both on a test alarm first; who may not read
    the users at Milestone needs another source for the names).
 2. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
-3. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
-4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
-5. Licence activation.
-6. Export: audio (no microphone of the test system records).
+3. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
+4. Licence activation.
+5. Export: audio (no microphone of the test system records).
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 

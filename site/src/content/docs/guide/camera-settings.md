@@ -101,5 +101,5 @@ These tabs of Management Client are missing. Use Management Client for them.
 - **Fisheye lens**
 - The picture settings named under [Settings](#settings)
 
-The other kinds of devices (microphones, speakers, metadata, inputs, outputs) have no settings page; see
-[Devices and device groups](../devices/#what-works-for-which-kind).
+The other kinds of devices have a page too, see
+[Microphones, speakers, metadata, inputs and outputs](../devices/#microphones-speakers-metadata-inputs-and-outputs).
