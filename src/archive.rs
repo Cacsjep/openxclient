@@ -706,13 +706,7 @@ impl Archive {
     /// leaves (its line in the log, "Archive viewed" in Activity), within `limit`. Answers how
     /// many are left.
     pub async fn close_all(&self, limit: Duration) -> usize {
-        let (open, left) = self.sockets.close_all(limit).await;
-        if left > 0 {
-            crate::warn!("archive sockets did not all end in time open={open} left={left} limit_s={}", limit.as_secs());
-        } else {
-            crate::info!("archive sockets ended for the stop open={open}");
-        }
-        left
+        self.sockets.close_all("archive", limit, None).await
     }
 
     /// How many views of recordings are open.
@@ -729,6 +723,7 @@ pub struct Asked {
 
 /// `GET /api/archive?cameras=id,id,…&time=ms`, for a signed-in user: the WebSocket with the
 /// recordings of these cameras in step. `allowed` is asked now and then while it is open.
+#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
 pub fn upgrade(archive: Arc<Archive>, who: String, cameras: Vec<Asked>, time_ms: i64, reason: Option<String>, headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: String| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
@@ -788,7 +783,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
         Err(sentence) => {
             crate::warn!("archive socket refused {} {}", crate::log::kv("user", &who), crate::log::kv("said", &sentence));
             page.say(json!({ "type": "session", "state": "limit", "text": sentence }).to_string()).await;
-            page.close(false).await;
+            page.close(None).await;
             return;
         }
     };
@@ -926,7 +921,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
     cells.shutdown().await;
     // Its connections are closed: the place is free, however long Milestone takes to say the names.
     drop(seat);
-    page.close(reason == live::STOPPING).await;
+    page.close((reason == live::STOPPING).then_some(live::GOING_AWAY)).await;
     let names = naming.await.unwrap_or_default();
     let span = *shared.span.lock().unwrap();
     crate::info!("archive socket closed cells={} {} s={} sent={} bytes={} commands={commands} looked_at={} {}", cameras.len(), crate::log::kv("user", &who), began.elapsed().as_secs(), page.sent, page.bytes, span.is_some(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));

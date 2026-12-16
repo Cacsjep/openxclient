@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::{bad, fail, not_too_often, said, ApiError, App, Me, R};
 use crate::milestone::{Milestone, MsError, Visible};
+use crate::models::cut;
 
 /// The most alarms one list holds (Milestone takes 1 to 2000 a page; measured on 2026 R2).
 const LIST_AT_MOST: u32 = 1000;
@@ -544,10 +545,6 @@ fn body(asked: &Asked, book: &Book, user: &str, alarm: &Value) -> Result<Value, 
     }))
 }
 
-fn cut(text: &str, at_most: usize) -> String {
-    if text.chars().count() > at_most { format!("{}…", text.chars().take(at_most).collect::<String>()) } else { text.to_string() }
-}
-
 /// `POST /api/alarms/act` `{ids, action, comment?, reason?}`: does one thing to 1 to 100 alarms,
 /// one after the other, each with one entry in Activity, also when Milestone refused. Each alarm
 /// is read first with the user's login (its name for Activity, and whether closing it asks for a
@@ -574,7 +571,8 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, Json(aske
         let outcome = one_act(&app, &me, &book, &asked, id).await;
         match outcome {
             Ok(()) => done += 1,
-            Err((name, e)) => {
+            Err(failed) => {
+                let (name, e) = *failed;
                 errors.push(json!({ "id": id, "name": name, "error": e.1["error"] }));
                 last = Some(e);
             }
@@ -589,12 +587,12 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, Json(aske
 }
 
 /// One alarm: read, checked, changed, and written into Activity. On failure: its name (when it was read) and why.
-async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Result<(), (Value, ApiError)> {
+async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Result<(), Box<(Value, ApiError)>> {
     let read = me.client.call(Method::GET, &format!("alarms/{id}?include=data"), None).await;
     let alarm = match read {
         Ok(alarm) => alarm,
         // Nothing was changed, so nothing goes into Activity: there is no name for it either.
-        Err(e) => return Err((Value::Null, not_this_one(e))),
+        Err(e) => return Err(Box::new((Value::Null, not_this_one(e)))),
     };
     let a = if alarm["data"].is_object() { &alarm["data"] } else { &alarm };
     let name = a["name"].as_str().unwrap_or("").to_string();
@@ -621,19 +619,19 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
         };
         if let Some(missing) = missing {
             app.store.audit(&me.user, asked.act.audit(), &format!("{detail} ({})", missing.to_lowercase()), false);
-            return Err((json!(name), bad(missing)));
+            return Err(Box::new((json!(name), bad(missing))));
         }
     }
     let patch = match body(asked, book, &me.user, a) {
         Ok(patch) => patch,
         Err(said) => {
             app.store.audit(&me.user, asked.act.audit(), &format!("{detail} ({said})"), false);
-            return Err((json!(name), fail(StatusCode::BAD_GATEWAY, said)));
+            return Err(Box::new((json!(name), fail(StatusCode::BAD_GATEWAY, said))));
         }
     };
-    let result = me.client.change_once(Method::PATCH, &format!("alarms/{id}"), patch).await;
-    super::rules::audit(app, me, asked.act.audit(), &detail, &result);
-    result.map(|_| ()).map_err(|e| (json!(name), if e.status == Some(404) { super::not_found("This alarm") } else { super::refused(e) }))
+    let result = me.client.change_once(Method::PATCH, &format!("alarms/{id}"), patch).await.map_err(super::devadmin::lost("This alarm"));
+    super::note(app, &me.user, asked.act.audit(), &detail, &result);
+    result.map(|_| ()).map_err(|e| Box::new((json!(name), e)))
 }
 
 #[cfg(test)]
@@ -735,7 +733,10 @@ mod tests {
         }
         assert!(!BOOKS.lock().unwrap().contains_key(&ben.login_key()), "what one login read is not another's");
         assert!(keeps_book(anna.base()) && keeps_book(other.base()));
+        let under_way = BOOKS.lock().unwrap().get(&anna.login_key()).cloned().unwrap();
         forget_book(anna.base());
+        // A reading that began before the change ends on the shelf it began with, which nobody asks any more.
+        *under_way.kept.lock().unwrap() = Some((Instant::now(), true, Arc::default()));
         assert!(!keeps_book(anna.base()) && keeps_book(other.base()));
     }
 

@@ -432,7 +432,7 @@ pub mod samples {
     impl Writer {
         pub fn u(&mut self, n: u32, value: u64) -> &mut Self {
             for i in (0..n).rev() {
-                if self.bits % 8 == 0 {
+                if self.bits.is_multiple_of(8) {
                     self.bytes.push(0);
                 }
                 let last = self.bytes.len() - 1;

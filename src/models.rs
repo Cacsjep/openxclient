@@ -13,6 +13,14 @@ pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(n: N, one: &str) -> 
     format!("{n} {one}{more}")
 }
 
+/// The first `at_most` characters of a text, with "…" when there was more.
+pub fn cut(text: &str, at_most: usize) -> String {
+    match text.char_indices().nth(at_most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum MemberKind {
     #[default]

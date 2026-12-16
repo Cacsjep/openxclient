@@ -21,8 +21,8 @@ use axum::http::{Method, StatusCode};
 use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
-use super::events::{guid, value_ok, NAME_AT_MOST};
-use super::{bad, conflict, fail, not_found, refused, said, shown, ApiError, App, Me, R};
+use super::events::{guid, value_ok};
+use super::{bad, conflict, fail, not_found, note, note_refused, refused, said, shown, ApiError, App, Me, NAME_AT_MOST, R};
 use crate::milestone::MsError;
 
 /// What a picker may list, and where Milestone lists it. `{of}` is the camera or video wall the
@@ -164,8 +164,11 @@ pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Valu
     for (kind, list) in lists.into_iter().flatten() {
         read_whole.push(kind);
         for x in list {
-            if let (Some(id), Some(name)) = (x["id"].as_str(), x["name"].as_str().or(x["displayName"].as_str())) {
-                names.insert(id.to_lowercase(), json!(name));
+            // A generic event is named by its `shadowId` where it is a source of alarms or events.
+            for id in ["id", "shadowId"].into_iter().filter_map(|key| x[key].as_str()) {
+                if let Some(name) = x["name"].as_str().or(x["displayName"].as_str()) {
+                    names.insert(id.to_lowercase(), json!(name));
+                }
             }
         }
     }
@@ -436,7 +439,7 @@ async fn undo_look_ahead(app: &App, me: &Me, made: &Value, name: &str) -> String
         Err(e) if is_unreadable(&e) => me.client.remove_rule(&id).await.map(|_| Value::Null),
         other => other,
     };
-    audit(app, me, "Rule deleted", &format!("{name} ({id}): Milestone made it of a look-ahead"), &gone);
+    note(app, &me.user, "Rule deleted", &format!("{name} ({id}): Milestone made it of a look-ahead"), &gone);
     match gone {
         Ok(_) => "Milestone made a rule of a look-ahead; it was deleted again.".into(),
         Err(e) => format!("Milestone made a rule “{name}” of a look-ahead, and it could not be deleted: {}. Delete it in the list of rules.", said(&e)),
@@ -743,14 +746,6 @@ async fn held_back(me: &Me, body: &Map<String, Value>) -> Result<Map<String, Val
     Ok(guard)
 }
 
-/// One Activity entry for a write; a refusal ends with why.
-pub(crate) fn audit(app: &App, me: &Me, action: &str, detail: &str, result: &Result<Value, MsError>) {
-    app.store.audit(&me.user, action, &match result {
-        Ok(_) => detail.to_string(),
-        Err(e) => format!("{detail} ({})", said(e)),
-    }, result.is_ok());
-}
-
 /// A 400 "parameters missing" to a whole rule means Milestone asked for more: a fault of these
 /// checks, said as such and never sent again.
 fn asked_more(e: &MsError) -> bool {
@@ -772,7 +767,7 @@ async fn make(app: &App, me: &Me, body: &Map<String, Value>, on: bool, action: &
     let made = match result {
         Ok(made) => made,
         Err(e) => {
-            audit(app, me, action, &format!("{detail}{}", if on { "" } else { "; to be created switched off" }), &Err(e.clone()));
+            note_refused(app, &me.user, action, &format!("{detail}{}", if on { "" } else { "; to be created switched off" }), &e);
             return Err(if asked_more(&e) { fail(StatusCode::INTERNAL_SERVER_ERROR, "Milestone asked for more than the service checked. Nothing was made.") } else { refused(e) });
         }
     };
@@ -806,14 +801,14 @@ async fn finish_off(app: &App, me: &Me, id: &str, name: &str, body: &Map<String,
     read_back(app, me, id, name).await.map_err(|e| (ON_HELD, e))?;
     let off = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(json!({ "enabled": false }))).await;
     if let Err(e) = off {
-        audit(app, me, "Rule changed", &format!("{name}: switched off"), &Err(e.clone()));
+        note_refused(app, &me.user, "Rule changed", &format!("{name}: switched off"), &e);
         return Err((ON_HELD, refused(e)));
     }
     crate::info!("rule switched off {} {}", crate::log::kv("rule", name), crate::log::kv("id", id));
     read_back(app, me, id, name).await.map_err(|e| (OFF_HELD, e))?;
     let put = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(conditions_of(body)))).await;
     if let Err(e) = put {
-        audit(app, me, "Rule changed", &format!("{name}: its own conditions, after it was made held back"), &Err(e.clone()));
+        note_refused(app, &me.user, "Rule changed", &format!("{name}: its own conditions, after it was made held back"), &e);
         return Err((OFF_HELD, fail(StatusCode::BAD_GATEWAY, format!("Milestone did not take the rule's own conditions: {}.", said(&e)))));
     }
     crate::info!("rule given its own conditions {} {}", crate::log::kv("rule", name), crate::log::kv("id", id));
@@ -906,7 +901,19 @@ pub(crate) fn shared(app: &App, me: &Me) -> std::sync::Arc<crate::milestone::Mil
 /// What is read once for many lists (the names of event types, the event groups of alarm
 /// definitions), by the login that read it (`login_key`: management server and user) and what it
 /// is, kept `KEPT_FOR`. A reading that failed is not kept here (see `failed_lately`).
-static KEPT: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), (std::time::Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
+#[derive(Default)]
+struct Kept {
+    values: HashMap<(String, String), (std::time::Instant, Value)>,
+    /// How often each management server's values were forgotten (`forget_kept_of`), by its "<base>|".
+    forgotten: HashMap<String, u64>,
+}
+impl Kept {
+    fn forgotten(&self, login: &str) -> u64 {
+        login.split_inclusive('|').next().and_then(|of| self.forgotten.get(of)).copied().unwrap_or(0)
+    }
+}
+
+static KEPT: std::sync::LazyLock<std::sync::Mutex<Kept>> = std::sync::LazyLock::new(Default::default);
 const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 /// Readings that failed, by login and what, with their moment: not asked again for `FAILED_FOR`.
 static FAILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
@@ -915,17 +922,27 @@ const FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 /// One look into the kept value, inside the lock: `pick` takes what is wanted of it.
 fn kept_with<T>(client: &crate::milestone::Milestone, what: &str, pick: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
     let kept = KEPT.lock().unwrap();
-    kept.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < KEPT_FOR).and_then(|(_, v)| pick(v))
+    kept.values.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < KEPT_FOR).and_then(|(_, v)| pick(v))
 }
 
 pub(crate) fn kept_now(client: &crate::milestone::Milestone, what: &str) -> Option<Value> {
     kept_with(client, what, |v| Some(v.clone()))
 }
 
-pub(crate) fn keep(client: &crate::milestone::Milestone, what: &str, v: &Value) {
+/// Asked for before a reading begins, and handed to `keep` with what it read.
+pub(crate) fn reading_begins(client: &crate::milestone::Milestone) -> u64 {
+    KEPT.lock().unwrap().forgotten(&client.login_key())
+}
+
+/// Keeps what was read, unless something was forgotten since the reading began: it may then be
+/// what Milestone had before the change, and would stand for five minutes.
+pub(crate) fn keep(client: &crate::milestone::Milestone, what: &str, v: &Value, began: u64) {
     let mut kept = KEPT.lock().unwrap();
-    kept.retain(|_, (at, _)| at.elapsed() < KEPT_FOR);
-    kept.insert((client.login_key(), what.to_string()), (std::time::Instant::now(), v.clone()));
+    if kept.forgotten(&client.login_key()) != began {
+        return;
+    }
+    kept.values.retain(|_, (at, _)| at.elapsed() < KEPT_FOR);
+    kept.values.insert((client.login_key(), what.to_string()), (std::time::Instant::now(), v.clone()));
 }
 
 /// Whether a reading of `what` failed less than `FAILED_FOR` ago.
@@ -942,14 +959,17 @@ pub(crate) fn note_failed(client: &crate::milestone::Milestone, what: &str) {
 /// Whether a login of the management server at `base` keeps something here that is still fresh.
 pub(crate) fn keeps_anything(base: &str) -> bool {
     let of = format!("{}|", base.to_lowercase());
-    KEPT.lock().unwrap().iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < KEPT_FOR)
+    KEPT.lock().unwrap().values.iter().any(|((login, _), (at, _))| login.starts_with(&of) && at.elapsed() < KEPT_FOR)
 }
 
 /// Forgets everything kept of the management server at `base`, for every login: Milestone said
 /// that its configuration changed (`changes.rs`).
 pub(crate) fn forget_kept_of(base: &str) {
     let of = format!("{}|", base.to_lowercase());
-    KEPT.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
+    let mut kept = KEPT.lock().unwrap();
+    kept.values.retain(|(login, _), _| !login.starts_with(&of));
+    *kept.forgotten.entry(of.clone()).or_default() += 1;
+    drop(kept);
     FAILED.lock().unwrap().retain(|(login, _), _| !login.starts_with(&of));
 }
 
@@ -958,8 +978,9 @@ pub(crate) async fn kept<F: std::future::Future<Output = Option<Value>>>(client:
     if let Some(v) = kept_now(client, what) {
         return Some(v);
     }
+    let began = reading_begins(client);
     let v = read.await?;
-    keep(client, what, &v);
+    keep(client, what, &v, began);
     Some(v)
 }
 
@@ -995,12 +1016,13 @@ pub(crate) async fn event_name(app: &App, me: &Me, event: &str) -> Option<String
     if let Some(name) = kept_now(&client, &what) {
         return name.as_str().map(String::from);
     }
+    let began = reading_begins(&client);
     let name = match client.look_up(&format!("eventTypes/{event}")).await {
         Ok(v) => v["data"]["displayName"].as_str().or(v["data"]["name"].as_str()).filter(|n| !n.trim().is_empty()).map(String::from),
         Err(e) if e.status == Some(404) => None,
         Err(_) => return None,
     };
-    keep(&client, &what, &json!(name));
+    keep(&client, &what, &json!(name), began);
     name
 }
 
@@ -1088,7 +1110,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
         let what: Vec<String> = send.iter().map(|(k, v)| format!("{k}: {} -> {}", shown(&before[k.as_str()]), shown(v))).collect();
         let action = if send.len() == 1 && send.contains_key("name") { "Rule renamed" } else { "Rule changed" };
         let result = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(send))).await;
-        audit(&app, &me, action, &format!("{name}: {}", what.join(", ")), &result);
+        note(&app, &me.user, action, &format!("{name}: {}", what.join(", ")), &result);
         result.map_err(refused)?;
         read_back(&app, &me, &id, &name).await?;
         return Ok(Json(json!({ "ok": true })));
@@ -1100,7 +1122,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
         return Ok(Json(json!({ "ok": true })));
     }
     let result = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(body))).await;
-    audit(&app, &me, "Rule changed", &format!("{name}: {}", changed.join(", ")), &result);
+    note(&app, &me.user, "Rule changed", &format!("{name}: {}", changed.join(", ")), &result);
     match result {
         Ok(_) => {}
         Err(e) if e.status == Some(404) && e.message.contains("Element group not found") => {
@@ -1188,7 +1210,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let before = read_rule(&app, &me, &id).await?;
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let result = me.client.call(Method::DELETE, &format!("rules/{id}"), None).await;
-    audit(&app, &me, "Rule deleted", &name, &result);
+    note(&app, &me.user, "Rule deleted", &name, &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This rule") } else { refused(e) })?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }
@@ -1208,7 +1230,7 @@ pub async fn remove_unreadable(State(app): State<App>, Extension(me): Extension<
     let name = known["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a rule").to_string();
     let detail = format!("{name} ({id})");
     if let Err(e) = me.client.remove_rule(&id).await {
-        audit(&app, &me, "Unreadable rule removed", &detail, &Err(e.clone()));
+        note_refused(&app, &me.user, "Unreadable rule removed", &detail, &e);
         return Err(refused(e));
     }
     match me.client.call(Method::GET, "rules?disabled", None).await {
@@ -1236,6 +1258,39 @@ pub async fn remove_unreadable(State(app): State<App>, Extension(me): Extension<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What was read before a change of the configuration is not kept after it.
+    #[tokio::test]
+    async fn a_reading_that_began_before_a_configuration_change_is_not_kept_after_it() {
+        let of = |base: &str| crate::milestone::Milestone::for_user(&crate::models::ConnectionSettings { server_url: base.into(), username: "anna".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let (here, other) = (of("https://late-reading.vms.example"), of("https://other.vms.example"));
+        // The change comes while Milestone's answer is on its way: whoever asked gets it, nobody after.
+        let read = kept(&here, "names", async {
+            forget_kept_of("https://late-reading.vms.example");
+            Some(json!("Old gate"))
+        }).await;
+        assert_eq!((read, kept_now(&here, "names")), (Some(json!("Old gate")), None));
+        assert_eq!(kept(&here, "names", async { Some(json!("New gate")) }).await, Some(json!("New gate")));
+        assert_eq!(kept_now(&here, "names"), Some(json!("New gate")));
+        // A change of another management server is none of this one.
+        kept(&here, "more", async { forget_kept_of("https://other.vms.example"); Some(json!(1)) }).await;
+        assert_eq!((kept_now(&here, "more"), kept_now(&other, "more")), (Some(json!(1)), None));
+    }
+
+    #[tokio::test]
+    async fn a_generic_event_is_named_by_the_shadow_id_too() {
+        const SHADOW: &str = "eeeeeeee-0000-4000-8000-00000000000a";
+        let base = crate::recorders::tests::stand_in(|head, _| {
+            if head.contains("/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            (200, json!({ "array": [{ "id": "eeeeeeee-0000-4000-8000-00000000000b", "shadowId": SHADOW.to_uppercase(), "name": "Gate line" }] }).to_string())
+        });
+        let client = crate::milestone::Milestone::for_user(&crate::models::ConnectionSettings { server_url: base, username: "anna".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let me = Me::new("anna".into(), "S-1".into(), true, std::sync::Arc::new(client));
+        let (names, why) = names_and_why(&me, &[json!({ "type": "genericEvents", "id": SHADOW })]).await;
+        assert_eq!((&names[SHADOW], why.len()), (&json!("Gate line"), 0));
+    }
 
     #[test]
     fn an_action_named_twice_is_refused_so_a_list_cannot_cause_a_look_ahead_each() {

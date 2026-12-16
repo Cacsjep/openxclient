@@ -528,7 +528,7 @@ pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let target = me.client.view_group(&group).await.map_err(super::gone("This view group"))?;
     let where_ = if target.private { "Private".to_string() } else { target.name.clone() };
     // A refusal after the group is known is an entry too: somebody tried to make a view there.
-    let refused = |e: ApiError| { app.store.audit(&who, "XProtect view created", &format!("{where_} / {name}: {} - {}", what_it_holds(&cells), e.1["error"].as_str().unwrap_or("")), false); e };
+    let refused = |e: ApiError| { super::note_refused(&app, &who, "XProtect view created", &format!("{where_} / {name}: {}", what_it_holds(&cells)), &e); e };
     if target.top && !own_private(&target, &me.user) {
         return Err(refused(bad("Views are made in the private group or in a group inside a top group.")));
     }
@@ -537,7 +537,7 @@ pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let items = items_of(&app, &me, &cells, &[], &client).await?;
     let body = json!({ "name": name, "shortcut": "", "viewLayoutType": CUSTOM_LAYOUT, "layoutCustomId": Uuid::new_v4().to_string(), "layoutIcon": layout_icon(&grid), "layoutViewItems": layout_xml(&grid), "clientId": client, "viewItem": items });
     let result = make_xview(&me, &group, body).await;
-    app.store.audit(&who, "XProtect view created", &format!("{where_} / {name}: {}{}", what_it_holds(&cells), result.as_ref().err().map(|e| format!(" - {}", e.1["error"].as_str().unwrap_or(""))).unwrap_or_default()), result.is_ok());
+    super::note(&app, &who, "XProtect view created", &format!("{where_} / {name}: {}", what_it_holds(&cells)), &result);
     let (_, view) = result?;
     Ok(Json(json!({ "ok": true, "view": view, "group": group })))
 }
@@ -559,7 +559,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let old_name = old["name"].as_str().unwrap_or("").to_string();
     let group = old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
     let where_ = group_name(&me, &group).await;
-    let refused = |e: ApiError| { app.store.audit(&who, "XProtect view saved", &format!("{where_} / {old_name} - {}", e.1["error"].as_str().unwrap_or("")), false); e };
+    let refused = |e: ApiError| { super::note_refused(&app, &who, "XProtect view saved", &format!("{where_} / {old_name}"), &e); e };
     if ask.seen.as_deref().is_some_and(|seen| old["lastModified"].as_str() != Some(seen)) {
         return Err(refused(conflict("This view was changed by somebody else meanwhile. It is shown as it is now; make the change again.")));
     }
@@ -575,7 +575,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
             return Ok(Json(json!({ "ok": true, "view": xprotect_view(&old), "group": group })));
         }
         let result = me.client.change_once(Method::PATCH, &format!("views/{id}"), json!({ "name": new_name })).await.map_err(super::gone("This view"));
-        app.store.audit(&who, "XProtect view saved", &format!("{named}{}", result.as_ref().err().map(|e| format!(" - {}", e.1["error"].as_str().unwrap_or(""))).unwrap_or_default()), result.is_ok());
+        super::note(&app, &who, "XProtect view saved", &named, &result);
         result?;
         let now = xview_now(&me, &id).await.map(|v| xprotect_view(&v)).unwrap_or_else(|_| json!({ "id": id, "name": new_name }));
         return Ok(Json(json!({ "ok": true, "view": now, "group": group })));
@@ -607,7 +607,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let (new_id, view) = match make_xview(&me, &group, body).await {
         Ok(made) => made,
         Err(e) => {
-            app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds} - {}", e.1["error"].as_str().unwrap_or("")), false);
+            super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}"), &e);
             return Err(e);
         }
     };
@@ -616,7 +616,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     if let Err(e) = drop_xview(&app, &me, &who, &id, &old_name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
         let why = failed(&e);
         let sentence = format!("The view was made anew as “{interim}”, but the old one could not be deleted: {why}. Both are there now; delete the one that is not wanted.");
-        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew as \"{interim}\", but the old view could not be deleted, both are there - {why}"), false);
+        super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}; made anew as \"{interim}\", but the old view could not be deleted, both are there"), &e);
         return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": sentence, "made": { "id": new_id, "name": interim, "group": group }, "view": view })));
     }
     if interim == new_name {
@@ -626,7 +626,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     // Its own name again: the old view, which had it, is gone.
     if let Err(e) = me.client.change_once(Method::PATCH, &format!("views/{new_id}"), json!({ "name": new_name })).await.map_err(ApiError::from) {
         let why = failed(&e);
-        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew and the old view deleted, but the new one is still called \"{interim}\" - {why}"), false);
+        super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}; made anew and the old view deleted, but the new one is still called \"{interim}\""), &e);
         return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The view was made anew and the old one deleted, but the new one could not be given its name back and is called “{interim}”: {why}. Rename it."), "made": { "id": new_id, "name": interim, "group": group }, "view": view })));
     }
     app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew"), true);
@@ -642,7 +642,7 @@ pub async fn delete_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let name = old["name"].as_str().unwrap_or("").to_string();
     let where_ = group_name(&me, &old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase()).await;
     let result = drop_xview(&app, &me, &who, &id, &name).await;
-    app.store.audit(&who, "XProtect view deleted", &format!("{where_} / {name}{}{}", super::devadmin::unknown_note(&result), result.as_ref().err().filter(|e| !e.1["outcome"].is_string()).map(|e| format!(" - {}", e.1["error"].as_str().unwrap_or(""))).unwrap_or_default()), result.is_ok());
+    super::note(&app, &who, "XProtect view deleted", &format!("{where_} / {name}"), &result);
     result?;
     done()
 }
@@ -674,7 +674,7 @@ async fn delete_seen_view_group(app: &App, me: &Me, who: &str, group: &crate::mi
         Err(e) if e.status == Some(404) => Err(not_found("This view group")),
         Err(e) => Err(e.into()),
     };
-    app.store.audit(who, "View group deleted", &format!("{}{}", group.name, super::devadmin::unknown_note(&result)), result.is_ok());
+    super::note(app, who, "View group deleted", &group.name, &result);
     result
 }
 
@@ -1110,9 +1110,9 @@ mod tests {
         fill(&mut shared.clone(), asked(Some("Gates 2"), None, None, Some(true)), false, &[]).unwrap();
         // One name once per list: the user's own views, and the shared ones.
         let other = SavedView { name: "gates".into(), owner: "GUARD".into(), ..SavedView::default() };
-        assert_eq!(status(fill(&mut view.clone(), asked(None, None, None, None), false, &[other.clone()])), StatusCode::CONFLICT);
+        assert_eq!(status(fill(&mut view.clone(), asked(None, None, None, None), false, std::slice::from_ref(&other))), StatusCode::CONFLICT);
         fill(&mut view.clone(), asked(None, None, None, None), false, &[SavedView { owner: "someone else".into(), ..other.clone() }, SavedView { shared: true, ..other }]).unwrap();
-        fill(&mut view.clone(), asked(None, None, None, None), false, &[view.clone()]).unwrap();
+        fill(&mut view.clone(), asked(None, None, None, None), false, std::slice::from_ref(&view)).unwrap();
     }
 
     #[test]

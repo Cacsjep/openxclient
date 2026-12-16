@@ -33,12 +33,14 @@ const ABSENT_ENOUGH: usize = 2;
 
 pub(crate) const CANNOT: &str = "Milestone does not allow you to read the overall security of this role.";
 
+/// Area id → its permissions, or None when Milestone has no overall security of this area for the role.
+type Areas = HashMap<&'static str, Option<BTreeMap<String, String>>>;
+
 /// What is known for one login.
 #[derive(Default)]
 struct Known {
-    /// Role id (small letters) → area id → its permissions, or None when Milestone has no overall
-    /// security of this area for the role.
-    cells: HashMap<String, HashMap<&'static str, Option<BTreeMap<String, String>>>>,
+    /// Role id (small letters) → what it has in every area read so far.
+    cells: HashMap<String, Areas>,
     /// Roles Milestone did not let this login read, with the sentence.
     cannot: HashMap<String, String>,
     /// Areas Milestone does not have at all (`ABSENT_ENOUGH` roles answered without them and none
@@ -164,7 +166,7 @@ impl Readings {
         };
         // The Administrators role has no overall security: it may do everything.
         let mut roles: Vec<_> = roles.into_iter().filter(|r| r.role_type == "UserDefined").collect();
-        roles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        roles.sort_by_key(|r| r.name.to_lowercase());
         let ids: Vec<String> = roles.iter().map(|r| r.id.to_lowercase()).collect();
         let todo = {
             let mut k = reading.known.lock().unwrap_or_else(|e| e.into_inner());
@@ -345,10 +347,13 @@ mod tests {
 
     const ADMINS: &str = "aaaaaaaa-0000-4000-8000-000000000000";
 
+    /// The readings a stand-in answered: role, area, when.
+    type Seen = Arc<Plain<Vec<(String, String, Instant)>>>;
+
     /// A stand-in Milestone with the Administrators role and `roles` user-defined ones; `area`
     /// answers a reading of (role, area) and every reading is noted with its moment.
-    fn milestone(roles: &[&'static str], area: impl Fn(&str, &str) -> (u16, String) + Send + 'static) -> (Arc<Milestone>, Arc<Plain<Vec<(String, String, Instant)>>>) {
-        let seen: Arc<Plain<Vec<(String, String, Instant)>>> = Arc::default();
+    fn milestone(roles: &[&'static str], area: impl Fn(&str, &str) -> (u16, String) + Send + 'static) -> (Arc<Milestone>, Seen) {
+        let seen: Seen = Arc::default();
         let noted = seen.clone();
         let list: Vec<Value> = std::iter::once(json!({ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }))
             .chain(roles.iter().enumerate().map(|(n, id)| json!({ "id": id, "name": format!("Role {n}"), "roleType": "UserDefined" }))).collect();

@@ -10,6 +10,7 @@
 //! - A failover server is in one group; MoveFailoverGroup puts it into a group at a place.
 //! - A mobile server is no resource of its own but a MIP item of about 80 texts ("True", "30").
 //!   Only the values named in `MOBILE` leave the service, and never a password.
+//!
 //! Left out on purpose: truncating, moving and encrypting storages, archives (shown, not changed),
 //! and disabling or deleting a recording server.
 
@@ -24,8 +25,8 @@ use futures::future::join_all;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::devadmin::{follow, guid, is_guid, unknown_note, NAME_AT_MOST};
-use super::{bad, change_item, change_part, changed_values, conflict, done, fail, gone, not_found, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, R, RECORDER, STORAGE};
+use super::devadmin::{follow, guid, is_guid, lost};
+use super::{bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, STORAGE};
 use crate::milestone::{without_secrets, Milestone, MsError};
 
 const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
@@ -55,10 +56,11 @@ fn get(client: &Milestone, path: impl Into<String>) -> impl std::future::Future<
 
 // ---------- whether a server answers: asked in the background, kept for a minute
 
-/// Per address: whether it answered, when that was asked (None: never yet), and whether a question
+/// Of one address: whether it answered, when that was asked (None: never yet), and whether a question
 /// is on its way. No time is reckoned back from now: shortly after the computer started there is
 /// no earlier moment, and the subtraction would panic.
-static REACH: LazyLock<Mutex<HashMap<String, (Option<bool>, Option<Instant>, bool)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+type Reach = (Option<bool>, Option<Instant>, bool);
+static REACH: LazyLock<Mutex<HashMap<String, Reach>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const REACH_FOR: Duration = Duration::from_secs(60);
 
 /// Whether anything listens at the host and port of `url`: one connection, two seconds at most.
@@ -391,16 +393,13 @@ fn megabytes(mb: u64) -> String {
     if mb >= 1024 * 1024 { format!("{:.1} TB", mb as f64 / 1048576.0) } else if mb >= 1024 { format!("{:.1} GB", mb as f64 / 1024.0) } else { format!("{mb} MB") }
 }
 fn minutes(m: u64) -> String {
-    if m >= 2880 && m % 1440 == 0 { format!("{} days", m / 1440) } else if m >= 120 && m % 60 == 0 { format!("{} hours", m / 60) } else { format!("{m} minutes") }
+    if m >= 2880 && m.is_multiple_of(1440) { format!("{} days", m / 1440) } else if m >= 120 && m.is_multiple_of(60) { format!("{} hours", m / 60) } else { format!("{m} minutes") }
 }
 
 /// `POST /api/recorders/{id}/storages`: a new storage. Milestone makes its folder on the recording server.
 pub async fn add_storage(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(req): Json<NewStorage>) -> R {
     let id = guid(&id, RECORDER.this)?;
-    let name = req.name.trim().to_string();
-    if name.is_empty() || name.chars().count() > NAME_AT_MOST || name.chars().any(char::is_control) {
-        return Err(bad(format!("A storage needs a name of up to {NAME_AT_MOST} characters.")));
-    }
+    let name = name_of(Some(&req.name), "A storage", NAME_AT_MOST)?;
     let path = storage_path(&req.disk_path).map_err(bad)?;
     if !(1..=SIZE_AT_MOST).contains(&req.max_size) || !(1..=RETAIN_AT_MOST).contains(&req.retain_minutes) {
         return Err(bad("The largest size and the retention time must be more than nothing."));
@@ -415,9 +414,9 @@ pub async fn add_storage(State(app): State<App>, Extension(me): Extension<Me>, E
         return Err(conflict(format!("This recording server has a storage called “{name}” already.")));
     }
     let body = json!({ "name": name, "description": req.description.trim(), "diskPath": path, "maxSize": req.max_size, "retainMinutes": req.retain_minutes, "signing": req.signing });
-    let result = client.call(Method::POST, &format!("recordingServers/{id}/storages"), Some(body)).await;
-    app.store.audit(&who, "Storage added", &format!("{recorder}: {name} at {path}, up to {}, keeps {}", megabytes(req.max_size), minutes(req.retain_minutes)), result.is_ok());
-    let made = result.map_err(|e| if e.status == Some(404) { not_found(RECORDER.this) } else { refused(e) })?;
+    let result = client.call(Method::POST, &format!("recordingServers/{id}/storages"), Some(body)).await.map_err(lost(RECORDER.this));
+    note(&app, &who, "Storage added", &format!("{recorder}: {name} at {path}, up to {}, keeps {}", megabytes(req.max_size), minutes(req.retain_minutes)), &result);
+    let made = result?;
     app.conn.invalidate();
     Ok(Json(json!({ "ok": true, "id": made["result"]["id"].as_str().or(made["data"]["id"].as_str()) })))
 }
@@ -484,9 +483,9 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
     if using > 0 {
         return Err(conflict(format!("{using} {} to “{name}”. Let {} record to another storage first.", if using == 1 { "device records" } else { "devices record" }, if using == 1 { "it" } else { "them" })));
     }
-    let result = client.call(Method::DELETE, &format!("recordingServers/{recorder}/storages/{id}"), None).await;
-    app.store.audit(&who, "Storage removed", &format!("{name} at {}", text(&storage, "diskPath")), result.is_ok());
-    result.map_err(|e| if e.status == Some(404) { not_found(STORAGE.this) } else { refused(e) })?;
+    let result = client.call(Method::DELETE, &format!("recordingServers/{recorder}/storages/{id}"), None).await.map_err(lost(STORAGE.this));
+    note(&app, &who, "Storage removed", &format!("{name} at {}", text(&storage, "diskPath")), &result);
+    result?;
     app.conn.invalidate();
     done()
 }
@@ -507,7 +506,7 @@ pub async fn default_storage(State(app): State<App>, Extension(me): Extension<Me
         Err(e) if e.status == Some(404) => Err(not_found(STORAGE.this)),
         Err(e) => Err(refused(e)),
     };
-    app.store.audit(&who, "Storage made default", &format!("{before} -> {name}{}", unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Storage made default", &format!("{before} -> {name}"), &result);
     result?;
     app.conn.invalidate();
     done()
@@ -531,9 +530,9 @@ pub async fn device_failover(State(app): State<App>, Extension(me): Extension<Me
     if before["failoverSetting"] == req.setting.as_str() {
         return done();
     }
-    let result = me.client.update_item(resource, &id, json!({ "failoverSetting": req.setting })).await;
-    app.store.audit(&who, "Device changed", &format!("{} ({word}): failoverSetting: {} -> \"{}\"", before["name"].as_str().unwrap_or(&id), before["failoverSetting"], req.setting), result.is_ok());
-    result.map_err(|e| if e.status == Some(404) { not_found("This device") } else { refused(e) })?;
+    let result = me.client.update_item(resource, &id, json!({ "failoverSetting": req.setting })).await.map_err(lost("This device"));
+    note(&app, &who, "Device changed", &format!("{} ({word}): failoverSetting: {} -> \"{}\"", before["name"].as_str().unwrap_or(&id), before["failoverSetting"], req.setting), &result);
+    result?;
     done()
 }
 
@@ -548,12 +547,12 @@ pub struct GroupAsked {
 
 /// `POST /api/failover/groups`: a new, empty failover group.
 pub async fn create_group(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(req): Json<GroupAsked>) -> R {
-    let name = req.name.trim().to_string();
-    if name.is_empty() || name.chars().count() > NAME_AT_MOST || name.chars().any(char::is_control) || req.description.chars().count() > 400 {
-        return Err(bad(format!("A failover group needs a name of up to {NAME_AT_MOST} characters.")));
+    let name = name_of(Some(&req.name), "A failover group", NAME_AT_MOST)?;
+    if req.description.chars().count() > 400 {
+        return Err(bad("The description is too long"));
     }
     let result = me.client.call(Method::POST, "failoverGroups", Some(json!({ "name": name, "description": req.description.trim() }))).await;
-    app.store.audit(&who, "Failover group created", &name, result.is_ok());
+    note(&app, &who, "Failover group created", &name, &result);
     let made = result.map_err(refused)?;
     app.conn.invalidate();
     Ok(Json(json!({ "ok": true, "id": made["result"]["id"].as_str().or(made["data"]["id"].as_str()).map(str::to_lowercase), "name": name })))
@@ -584,9 +583,9 @@ pub async fn delete_group(State(app): State<App>, Extension(me): Extension<Me>, 
     if inside > 0 {
         return Err(conflict(format!("“{name}” has {inside} failover server{}. Move {} to another group first.", if inside == 1 { "" } else { "s" }, if inside == 1 { "it" } else { "them" })));
     }
-    let result = client.call(Method::DELETE, &format!("failoverGroups/{id}"), None).await;
-    app.store.audit(&who, "Failover group deleted", &name, result.is_ok());
-    result.map_err(|e| if e.status == Some(404) { not_found(FAILOVER_GROUP.this) } else { refused(e) })?;
+    let result = client.call(Method::DELETE, &format!("failoverGroups/{id}"), None).await.map_err(lost(FAILOVER_GROUP.this));
+    note(&app, &who, "Failover group deleted", &name, &result);
+    result?;
     app.conn.invalidate();
     done()
 }
@@ -645,7 +644,7 @@ pub async fn move_failover_server(State(app): State<App>, Extension(me): Extensi
         Ok(started) => follow(&app.store, client, app.conn.client().as_deref(), &started, Duration::from_secs(60), "Moving the failover server", (&who, &name)).await.map(|_| ()),
         Err(e) => Err(refused(e)),
     };
-    app.store.audit(&who, "Failover server moved", &format!("{said}{}", unknown_note(&result)), result.is_ok());
+    note(&app, &who, "Failover server moved", &said, &result);
     result?;
     app.conn.invalidate();
     done()
@@ -816,13 +815,13 @@ pub async fn update_mobile(State(app): State<App>, Extension(me): Extension<Me>,
     let mut what = vec![];
     changed_values(&Value::Object(changes.clone()), "", Some(&item), &mut what).map_err(bad)?;
     let name = text(&item, "Name");
-    let result = me.client.call_once(Method::PATCH, &format!("mipKinds/{MOBILE_KIND}/mipItems/{id}"), Value::Object(changes)).await;
-    app.store.audit(&who, "Mobile server changed", &format!("{name}: {}", what.join(", ")), result.is_ok());
-    result.map_err(|e| match e.status {
+    let result = me.client.call_once(Method::PATCH, &format!("mipKinds/{MOBILE_KIND}/mipItems/{id}"), Value::Object(changes)).await.map_err(|e| match e.status {
         Some(404) => not_found("This mobile server"),
         Some(405 | 501) => fail(StatusCode::BAD_GATEWAY, "Milestone's API does not allow changing these settings."),
         _ => refused(e),
-    })?;
+    });
+    note(&app, &who, "Mobile server changed", &format!("{name}: {}", what.join(", ")), &result);
+    result?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }
 
@@ -910,7 +909,7 @@ mod tests {
         assert_eq!(shrinks(&json!({ "maxSize": 30720 }), &json!({ "maxSize": 1024, "retainMinutes": 60 })).unwrap(), format!("This reduces the largest size from 30.0 GB to 1.0 GB. It also changes the retention time, and it could not be told whether that is less than it is now. {AT_ONCE}"));
         // What is not asked for is not looked at, whatever Milestone has for it.
         assert_eq!(shrinks(&json!({}), &json!({ "name": "x", "signing": true })), None);
-        assert_eq!(shrinks(&json!({ "maxSize": "?" }), &json!({ "retainMinutes": 10080, "description": "" })).is_some(), true);
+        assert!(shrinks(&json!({ "maxSize": "?" }), &json!({ "retainMinutes": 10080, "description": "" })).is_some());
     }
 
     #[test]

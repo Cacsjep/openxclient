@@ -204,8 +204,10 @@ impl Drop for InLine<'_> {
     }
 }
 
+/// How often a kind of request failed, and of the last time: when, the status, what was said.
+type LastError = (u64, String, Option<u16>, String);
 /// The last failure of every kind of request ("GET cameras/{id}/streams"), at most a hundred kinds.
-static LAST_ERRORS: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, (u64, String, Option<u16>, String)>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+static LAST_ERRORS: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, LastError>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
 
 /// A request without what is particular to it: ids are "{id}", the values of a query are left out
 /// except the name of a task.
@@ -675,8 +677,9 @@ fn list(v: &Value) -> &[Value] {
     v["array"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 
+/// An answer of Milestone in an error text: the first 300 characters.
 fn cut(text: &str) -> String {
-    if text.chars().count() > 300 { format!("{}…", text.chars().take(300).collect::<String>()) } else { text.to_string() }
+    crate::models::cut(text, 300)
 }
 
 /// What Milestone said about a failure: its own sentences when it gave some. Otherwise the start
@@ -1040,8 +1043,9 @@ impl Milestone {
         STATS.calls.fetch_add(1, Relaxed);
         STATS.wait_ms.fetch_add(waited, Relaxed);
         STATS.wait_ms_most.fetch_max(waited, Relaxed);
-        // What a request with a login may bring back in an error: taken out before anything is said.
-        let secrets = if how.quiet { body.as_ref().map(secret_values).unwrap_or_default() } else { vec![] };
+        // What a request with a login may bring back in an error: taken out before anything is said
+        // (Activity names the reason of every refusal).
+        let secrets = body.as_ref().map(secret_values).unwrap_or_default();
         let started = Instant::now();
         let (mut tries, mut status) = (0u32, None);
         let result = {
@@ -1096,6 +1100,7 @@ impl Milestone {
     /// answer and every lack of one is told to the breaker, which the caller has `entered`.
     /// `slots`: the login's own share and the slot of the request, both given back while it waits
     /// to be tried again: four requests of one login that wait would hold up all its others.
+    #[allow(clippy::too_many_arguments)] // one request on its way, taken apart by its one caller
     async fn send_now<'a>(&'a self, mut entered: Entered<'a>, method: Method, path: &str, body: Option<Value>, how: How, tries: &mut u32, last: &mut Option<u16>, slots: (&mut Option<tokio::sync::SemaphorePermit<'a>>, &mut Option<tokio::sync::SemaphorePermit<'static>>)) -> Res<Value> {
         let (own, slot) = slots;
         let url = format!("{}/api/rest/v1/{}", self.base, path.trim_start_matches('/'));

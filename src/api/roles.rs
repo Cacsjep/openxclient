@@ -24,8 +24,9 @@ pub(super) async fn add_role_members(State(app): State<App>, Extension(Who(who))
         }
         if let Err(e) = client.add_role_member(&role_id, &sid).await {
             app.conn.invalidate(); // the ones added before this one are in the role
-            app.store.audit(&who, "Added to role", &format!("{} → '{}': {}", names.get(&sid).unwrap_or(&sid), role.name, said(&e)), false);
-            return Err(gone("The role or the user")(e));
+            let e = gone("The role or the user")(e);
+            note_refused(&app, &who, "Added to role", &format!("{} → '{}'", names.get(&sid).unwrap_or(&sid), role.name), &e);
+            return Err(e);
         }
         app.store.audit(&who, "Added to role", &format!("{} → '{}'", names.get(&sid).unwrap_or(&sid), role.name), true);
         seen.push(sid);
@@ -40,9 +41,9 @@ pub(super) async fn remove_role_member(State(app): State<App>, Extension(Who(who
     let client = me.client.clone();
     let role = find_role(&app, &me, &role_id).await?;
     if let Some(member) = client.role_members(&role_id).await.map_err(gone("The role"))?.into_iter().find(|m| m.sid.eq_ignore_ascii_case(&sid)) {
-        let result = client.remove_role_member(&role_id, &member.id).await;
-        app.store.audit(&who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), result.is_ok());
-        result.map_err(gone("The role or the user"))?;
+        let result = client.remove_role_member(&role_id, &member.id).await.map_err(gone("The role or the user"));
+        note(&app, &who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), &result);
+        result?;
         app.conn.invalidate();
     }
     done()
@@ -66,7 +67,7 @@ pub(super) async fn get_role(Extension(me): Extension<Me>, Path(id): Path<String
 
 pub(super) async fn update_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(mut r): Json<RoleDetails>) -> R {
     let id = role_id(&id)?;
-    r.name = name_of(&r.name)?.to_string();
+    r.name = name_of(Some(&r.name), "A role", NAME_AT_MOST)?;
     let client = me.client.clone();
     let before = client.role(&id).await.map_err(gone("The role"))?;
     if before.is_administrators {
@@ -74,10 +75,10 @@ pub(super) async fn update_role(State(app): State<App>, Extension(Who(who)): Ext
     }
     r.id = id.clone();
     // Several requests (the role, its profiles): one that fails leaves the ones before it done.
-    let result = client.update_role(&r, Some(&before)).await;
-    app.store.audit(&who, "Role updated", &format!("{}{}", if before.name == r.name { r.name.clone() } else { format!("{} → {}", before.name, r.name) }, if result.is_ok() { "" } else { ": not all of it was saved" }), result.is_ok());
+    let result = client.update_role(&r, Some(&before)).await.map_err(gone("The role"));
+    note(&app, &who, "Role updated", &format!("{}{}", if before.name == r.name { r.name.clone() } else { format!("{} → {}", before.name, r.name) }, if result.is_ok() { "" } else { ": not all of it was saved" }), &result);
     app.conn.invalidate();
-    result.map_err(gone("The role"))?;
+    result?;
     Ok(Json(json!(client.role(&id).await.map_err(gone("The role"))?)))
 }
 
@@ -91,21 +92,21 @@ pub(super) struct NewRole {
 }
 
 pub(super) async fn create_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<NewRole>) -> R {
-    let name = name_of(&req.name)?;
+    let name = name_of(Some(&req.name), "A role", NAME_AT_MOST)?;
     let client = me.client.clone();
-    if client.roles().await?.iter().any(|r| r.name.eq_ignore_ascii_case(name)) {
+    if client.roles().await?.iter().any(|r| r.name.eq_ignore_ascii_case(&name)) {
         return Err(conflict(format!("A role named '{name}' already exists")));
     }
     let copy = req.copy_from_role_id.as_deref().filter(|s| !s.is_empty()).map(role_id).transpose()?;
     let action = if copy.is_some() { "Role copied" } else { "Role created" };
     let made = match copy.as_deref() {
-        Some(source) => client.copy_role(source, name, &req.description).await.map_err(gone("The role to copy")),
-        None => client.create_role(name, &req.description).await.map_err(ApiError::from),
+        Some(source) => client.copy_role(source, &name, &req.description).await.map_err(gone("The role to copy")),
+        None => client.create_role(&name, &req.description).await.map_err(ApiError::from),
     };
     let id = match made {
         Ok(id) => id,
         Err(e) => {
-            app.store.audit(&who, action, name, false);
+            note_refused(&app, &who, action, &name, &e);
             return Err(e);
         }
     };
@@ -130,7 +131,7 @@ pub(super) async fn create_role(State(app): State<App>, Extension(Who(who)): Ext
     }
     .await;
     let with = template.map(|t| format!(" (template: {}{})", t.name, if filled.is_ok() { "" } else { ", not applied completely: look at the role" })).unwrap_or_default();
-    app.store.audit(&who, action, &format!("{name}{with}"), filled.is_ok());
+    note(&app, &who, action, &format!("{name}{with}"), &filled);
     app.conn.invalidate();
     overall::READINGS.forget_role(&client, &id);
     filled?;
@@ -144,10 +145,10 @@ pub(super) async fn delete_role(State(app): State<App>, Extension(Who(who)): Ext
     if role.is_administrators {
         return Err(bad("The Administrators role cannot be deleted."));
     }
-    let result = client.delete_role(&id).await;
-    app.store.audit(&who, "Role deleted", &role.name, result.is_ok());
+    let result = client.delete_role(&id).await.map_err(gone("The role"));
+    note(&app, &who, "Role deleted", &role.name, &result);
     overall::READINGS.forget_role(&client, &id);
-    result.map_err(gone("The role"))?;
+    result?;
     app.conn.invalidate();
     // Milestone made a view group with the role and leaves it behind (measured on 2026 R2).
     let (view_group, note) = viewing::delete_view_group_of(&app, &me, &who, &role.name).await;
@@ -210,8 +211,18 @@ pub(super) async fn put_overall(State(app): State<App>, Extension(Who(who)): Ext
     let areas: Vec<&str> = checked.iter().map(|c| c.0).collect();
     // What everybody may see was read with the permissions of before (also when only a part was saved).
     app.conn.invalidate();
-    app.store.audit(&who, "Overall security changed", &format!("{role}: {}{}", areas.join(", "), if errors.is_empty() { String::new() } else { format!(" ({} not saved)", errors.len()) }), errors.is_empty());
+    note(&app, &who, "Overall security changed", &format!("{role}: {}", areas.join(", ")), &all_saved(&errors));
     Ok(Json(json!({ "saved": checked.len() - errors.len(), "errors": errors })))
+}
+
+/// What Activity says of a write in parts: how many were not saved, and the first ones with why.
+fn all_saved(errors: &[String]) -> Result<(), String> {
+    const NAMED: usize = 3;
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let more = if errors.len() > NAMED { format!("; and {} more", errors.len() - NAMED) } else { String::new() };
+    Err(format!("{} not saved: {}{more}", errors.len(), errors.iter().take(NAMED).map(|e| crate::models::cut(e, 160)).collect::<Vec<_>>().join("; ")))
 }
 
 /// One device of a kind in a sentence: "camera", "input", "metadata channel".
@@ -401,7 +412,7 @@ pub(super) async fn put_group_permissions(State(app): State<App>, Extension(Who(
         forget_group_values(&id, Some(group));
         // The devices in the group get or lose what the role may: what everybody sees is read anew.
         app.conn.invalidate();
-        app.store.audit(&who, "Group permissions changed", &format!("{role}: group “{name}” ({word}): {}", changes_said(&g.before, send)), result.is_ok());
+        note(&app, &who, "Group permissions changed", &format!("{role}: group “{name}” ({word}): {}", changes_said(&g.before, send)), &result);
         if let Err(e) = result {
             errors.push(format!("{name}: {}", said(&e)));
         }
@@ -447,7 +458,7 @@ pub(super) async fn put_device_permissions(State(app): State<App>, Extension(Who
     if sent > 0 {
         // What the members of the role see (status, live view, recordings) is read anew, also when a part failed.
         app.conn.invalidate();
-        app.store.audit(&who, "Device permissions changed", &format!("{role}: {} ({}{})", crate::models::counted(sent, device_word(resource)), names.join("; "), if sent > 5 { " …" } else { "" }), errors.is_empty());
+        note(&app, &who, "Device permissions changed", &format!("{role}: {} ({}{})", crate::models::counted(sent, device_word(resource)), names.join("; "), if sent > 5 { " …" } else { "" }), &all_saved(&errors));
     }
     Ok(Json(json!({ "saved": sent - errors.len(), "errors": errors })))
 }

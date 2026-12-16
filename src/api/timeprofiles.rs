@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 
 use super::devadmin::follow;
 use super::events::guid;
-use super::{bad, conflict, not_found, not_too_often, refused, ApiError, App, Me, R};
+use super::{bad, conflict, not_found, not_too_often, note, note_refused, refused, ApiError, App, Me, Why, R};
 use crate::milestone::MsError;
 
 const CHANGES_A_MINUTE: u32 = 30;
@@ -257,12 +257,16 @@ fn same(keys: &[&str], now: &Value, shown: &Value) -> bool {
     keys.iter().all(|k| now[*k] == shown[*k])
 }
 
+fn changed_meanwhile() -> ApiError {
+    conflict("This was changed meanwhile. The page shows the calendar as it is now.")
+}
+
 /// The selection the remove task offers for the entry the page showed, read right before.
 async fn selection(me: &Me, id: &str, list: &str, shown: &Value) -> Result<(String, Value), ApiError> {
     let item = me.client.call(Method::GET, &format!("timeProfiles/{id}"), None).await.map_err(gone)?;
     let entries = item["data"][list].as_array().cloned().unwrap_or_default();
     let keys = if list == ONE { ONE_KEYS } else { SERIES_KEYS };
-    let at = entries.iter().position(|e| same(keys, e, shown)).ok_or_else(|| conflict("This was changed meanwhile. The page shows the calendar as it is now."))?;
+    let at = entries.iter().position(|e| same(keys, e, shown)).ok_or_else(changed_meanwhile)?;
     let task = if list == ONE { "RemoveAppointment" } else { "RemoveRecurringAppointment" };
     let tpl = me.client.template(&format!("timeProfiles/{id}?task={task}&definitions"), json!({ "itemSelection": "" })).await?;
     let options = tpl["definitions"]["itemSelection"]["options"].as_array().cloned().unwrap_or_default();
@@ -272,7 +276,7 @@ async fn selection(me: &Me, id: &str, list: &str, shown: &Value) -> Result<(Stri
         // "<ticks of the start>-<place, from 1>": the ticks must be this entry's start, the place
         // its own and the name its own, wherever the template puts the option.
         let Some(ticks) = entry["startDateTime"].as_str().and_then(ticks_of) else {
-            return Err(conflict("This was changed meanwhile. The page shows the calendar as it is now."));
+            return Err(changed_meanwhile());
         };
         let value = format!("{ticks}-{}", at + 1);
         options.iter().find(|o| o["displayName"].as_str() == Some(name) && o["value"].as_str() == Some(value.as_str()))
@@ -299,10 +303,6 @@ fn gone(e: MsError) -> ApiError {
 async fn task(app: &App, me: &Me, id: &str, name: &str, task: &str, body: Value, what: &str) -> Result<(), ApiError> {
     let started = me.client.change_once(Method::POST, &format!("timeProfiles/{id}?task={task}"), body).await.map_err(|e| if e.status == Some(404) { not_found("This time profile") } else { refused(e) })?;
     follow(&app.store, &me.client, app.conn.client().as_deref(), &started, std::time::Duration::from_secs(60), what, (&me.user, name)).await.map(|_| ())
-}
-
-fn message(e: &ApiError) -> String {
-    e.1["error"].as_str().unwrap_or("it failed").to_string()
 }
 
 /// `POST /api/events/timeprofiles/{id}/calendar` `{add?: {one|series: {...}}, remove?: {one|series: <entry as read>}}`:
@@ -345,7 +345,7 @@ pub async fn calendar(State(app): State<App>, Extension(me): Extension<Me>, Path
     let before = match me.client.call(Method::GET, &format!("timeProfiles/{id}"), None).await.map_err(gone) {
         Ok(b) => b,
         Err(e) => {
-            app.store.audit(&me.user, "Time profile changed", &format!("{id}: {} ({})", asked_words(), message(&e)), false);
+            note_refused(&app, &me.user, "Time profile changed", &format!("{id}: {}", asked_words()), &e);
             return Err(e);
         }
     };
@@ -353,8 +353,18 @@ pub async fn calendar(State(app): State<App>, Extension(me): Extension<Me>, Path
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     if before["timeProfileType"] != "Calendar" {
         let e = bad("Only a time profile of the kind Calendar has appointments");
-        app.store.audit(&me.user, "Time profile changed", &format!("{name}: {} ({})", asked_words(), message(&e)), false);
+        note_refused(&app, &me.user, "Time profile changed", &format!("{name}: {}", asked_words()), &e);
         return Err(e);
+    }
+    // A change whose old entry is gone already adds nothing: the new one would stand beside
+    // whatever somebody else made of the old one.
+    if let (Some(_), Some((list, shown))) = (&add, &remove) {
+        let keys = if *list == ONE { ONE_KEYS } else { SERIES_KEYS };
+        if !before[*list].as_array().is_some_and(|all| all.iter().any(|e| same(keys, e, shown))) {
+            let e = changed_meanwhile();
+            note_refused(&app, &me.user, "Time profile changed", &format!("{name}: {}", asked_words()), &e);
+            return Err(e);
+        }
     }
     let mut done: Vec<String> = vec![];
     let mut failed: Option<(String, ApiError)> = None;
@@ -381,17 +391,21 @@ pub async fn calendar(State(app): State<App>, Extension(me): Extension<Me>, Path
             Err((words, e)) => failed = Some((format!("not removed {words}"), e)),
         }
     }
-    let mut detail = format!("{name}: {}", done.join("; "));
-    if let Some((what, e)) = &failed {
-        detail = format!("{name}: {}{what} ({})", if done.is_empty() { String::new() } else { format!("{}; ", done.join("; ")) }, message(e));
-    }
-    app.store.audit(&me.user, "Time profile changed", &detail, failed.is_none());
-    match failed {
-        None => Ok(Json(json!({ "ok": true }))),
+    let added = !done.is_empty();
+    let result = match failed {
+        None => Ok(()),
+        Some((what, e)) => {
+            done.push(what);
+            Err(e)
+        }
+    };
+    note(&app, &me.user, "Time profile changed", &format!("{name}: {}", done.join("; ")), &result);
+    match result {
+        Ok(()) => Ok(Json(json!({ "ok": true }))),
         // The new one stands and the old one too: said, so that nobody adds it a second time, and
         // the page reads the calendar again (`both`).
-        Some((_, e)) if !done.is_empty() => Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The new one was added, but the old one could not be removed: {}. Both are in the calendar now; remove the one that is not wanted.", message(&e).trim_end_matches('.')), "both": true }))),
-        Some((_, e)) => Err(e),
+        Err(e) if added => Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The new one was added, but the old one could not be removed: {}. Both are in the calendar now; remove the one that is not wanted.", e.why().trim_end_matches('.')), "both": true }))),
+        Err(e) => Err(e),
     }
 }
 

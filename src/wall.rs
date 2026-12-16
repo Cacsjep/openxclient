@@ -14,17 +14,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Utc};
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::events::{BackOff, Came, Event, Socket};
+use crate::live::{self, Allowed, Browser, GOING_AWAY, STOPPING};
 use crate::milestone::Milestone;
 use crate::store::Store;
 use crate::sync::Conn;
@@ -280,9 +281,7 @@ pub struct Fired {
 
 /// Fits a firing to the user of one socket: the cameras the user may not see are left out of
 /// their cell. Given by the route, which knows the user (`Me::sees`).
-pub type Shape = Arc<dyn Fn(Fired) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send>> + Send + Sync>;
-/// Whether the user of a socket is still signed in.
-pub type Allowed = Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync>;
+pub type Shape = Arc<dyn Fn(Fired) -> live::Asking<Value> + Send + Sync>;
 
 /// One open page.
 struct Page {
@@ -334,7 +333,7 @@ pub struct Wall {
     /// Something changed that decides whether to listen and to what: entries, pages, a mode.
     changed: tokio::sync::Notify,
     fired: Mutex<HashMap<Uuid, Instant>>,
-    sockets: crate::live::Sockets,
+    sockets: live::Sockets,
     listening: Mutex<Listening>,
     /// Tests put the address of a stand-in events socket here.
     at: Mutex<Option<String>>,
@@ -342,7 +341,7 @@ pub struct Wall {
 
 impl Wall {
     pub fn new(store: Arc<Store>, conn: Arc<Conn>) -> Arc<Wall> {
-        Arc::new(Wall { store, conn, pages: Mutex::new(HashMap::new()), number: AtomicU64::new(0), changed: tokio::sync::Notify::new(), fired: Mutex::new(HashMap::new()), sockets: crate::live::Sockets::default(), listening: Mutex::new(Listening::default()), at: Mutex::new(None) })
+        Arc::new(Wall { store, conn, pages: Mutex::new(HashMap::new()), number: AtomicU64::new(0), changed: tokio::sync::Notify::new(), fired: Mutex::new(HashMap::new()), sockets: live::Sockets::default(), listening: Mutex::new(Listening::default()), at: Mutex::new(None) })
     }
 
     #[cfg(test)]
@@ -391,8 +390,7 @@ impl Wall {
 
     /// For the stop of the service: every wall socket ends (code 1001). Answers how many are left.
     pub async fn close_all(&self, limit: Duration) -> usize {
-        let (open, left) = self.sockets.close_all(limit).await;
-        crate::info!("wall sockets ended for the stop open={open} left={left}");
+        let left = self.sockets.close_all("wall", limit, None).await;
         self.changed.notify_one();
         left
     }
@@ -430,7 +428,7 @@ impl Wall {
     }
 
     /// One events socket, from its opening to its end. An error: it could not be opened.
-    async fn listen(&self, client: &Arc<Milestone>, mut entries: Vec<Entry>, past: &mut Past, door: &mut crate::live::Door) -> Result<End, String> {
+    async fn listen(&self, client: &Arc<Milestone>, mut entries: Vec<Entry>, past: &mut Past, door: &mut live::Door) -> Result<End, String> {
         let started = Instant::now();
         if past.server != client.base() {
             *past = Past { server: client.base().to_string(), ..Past::default() };
@@ -623,6 +621,7 @@ async fn resolve_groups(client: &Milestone, named: &[Link]) -> (HashMap<String, 
 /// `GET /api/wall`: the socket a page holds while its user is signed in, to be told what an entry
 /// shows. It only receives, but for the word of the page about its mode
 /// (`{"type":"mode","viewing":true}`); no route lets anyone push to somebody else.
+#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
 pub fn upgrade(wall: Arc<Wall>, user: String, sid: String, headers: &HeaderMap, secure: bool, allowed: Allowed, shape: Shape, ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: &str| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
@@ -647,28 +646,25 @@ impl Drop for Leaving {
     }
 }
 
-/// Says goodbye to a page, without waiting long for one that does not take it.
-async fn close(sink: &mut futures::stream::SplitSink<WebSocket, Message>, code: u16, reason: &str) {
-    let _ = tokio::time::timeout(Duration::from_secs(2), sink.send(Message::Close(Some(CloseFrame { code, reason: reason.to_string().into() })))).await;
-}
+/// The close code that tells a page its session is over: it does not connect again.
+const SIGNED_OUT: (u16, &str) = (4401, "signed out");
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
 async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<AtomicBool>, mut from: tokio::sync::mpsc::Receiver<Fired>, allowed: Allowed, shape: Shape, _left: Leaving) {
-    let (mut sink, mut source) = socket.split();
+    let (sink, mut source) = socket.split();
+    let mut page = Browser::new(sink, Duration::from_secs(10));
     let mut door = wall.sockets.enter();
     let started = Instant::now();
-    let mut sent = 0u64;
     crate::info!("wall socket open {}", crate::log::kv("user", &user));
     let mut check = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
     let reason = loop {
         tokio::select! {
             fired = from.recv() => {
-                let Some(fired) = fired else { break "the service let go of it".to_string() };
+                let Some(fired) = fired else { break "the service let go of it" };
                 let word = shape(fired).await;
-                if tokio::time::timeout(Duration::from_secs(10), sink.send(Message::Text(word.to_string().into()))).await.map_or(true, |r| r.is_err()) {
-                    break "the page did not take it".to_string();
+                if !page.say(word.to_string()).await {
+                    break "the page did not take it";
                 }
-                sent += 1;
             }
             came = source.next() => match came {
                 Some(Ok(Message::Text(text))) => {
@@ -680,32 +676,33 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
                         }
                     }
                 }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the page closed it".to_string(),
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the page closed it",
                 Some(Ok(_)) => {}
             },
             _ = check.tick() => {
                 if !allowed().await {
-                    close(&mut sink, 4401, "signed out").await;
-                    break "the session is over".to_string();
+                    page.close(Some(SIGNED_OUT)).await;
+                    break "the session is over";
                 }
                 // A page that went without a goodbye (a laptop that sleeps, another network) is only
                 // found out by sending something; else it would keep its place among the user's eight.
-                if !matches!(tokio::time::timeout(Duration::from_secs(10), sink.send(Message::Ping(Default::default()))).await, Ok(Ok(()))) {
-                    break "the page is gone".to_string();
+                if !page.ping().await {
+                    break "the page is gone";
                 }
             }
             _ = door.stopping() => {
-                close(&mut sink, 1001, "the service is stopping").await;
-                break "the service is stopping".to_string();
+                page.close(Some(GOING_AWAY)).await;
+                break STOPPING;
             }
         }
     };
-    crate::info!("wall socket closed {} s={} sent={sent} {}", crate::log::kv("user", &user), started.elapsed().as_secs(), crate::log::kv("reason", &reason));
+    crate::info!("wall socket closed {} s={} sent={} {}", crate::log::kv("user", &user), started.elapsed().as_secs(), page.sent, crate::log::kv("reason", reason));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::SinkExt;
 
     fn ev(kind: &str, source: &str) -> Event {
         Event { id: "1".into(), kind: kind.into(), source: source.into(), time: String::new() }

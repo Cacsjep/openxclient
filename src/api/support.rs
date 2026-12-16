@@ -22,8 +22,10 @@ const KEPT_FOR: Duration = Duration::from_secs(600);
 const AT_MOST: u64 = 200 * 1024 * 1024;
 const DAYS: [u32; 4] = [1, 3, 7, 14];
 
-/// The reports that wait for their download: id to (file, name, made at).
-static WAITING: std::sync::LazyLock<Mutex<HashMap<String, (PathBuf, String, Instant)>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+/// A report that waits for its download: its file, its name, when it was made.
+type Waiting = (PathBuf, String, Instant);
+/// The reports that wait for their download, by id.
+static WAITING: std::sync::LazyLock<Mutex<HashMap<String, Waiting>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn folder(app: &AppState) -> PathBuf {
@@ -594,7 +596,7 @@ impl Cleaner {
         }
         let before = |word: &str| {
             let w: Vec<char> = word.chars().collect();
-            i >= w.len() + 1 && chars[i - w.len()..i] == w[..] && matches!(chars[i - w.len() - 1], ' ' | ':' | ';')
+            i > w.len() && chars[i - w.len()..i] == w[..] && matches!(chars[i - w.len() - 1], ' ' | ':' | ';')
         };
         let comment = before("comment ");
         if !comment && !before("reason ") {
@@ -1196,7 +1198,8 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         let year = (now - chrono::Duration::days(365)).with_timezone(&chrono::Utc).to_rfc3339();
         for a in app.store.audit_since(&year) {
             cleaner.name("user", &a.user);
-            for name in named_in(&a.action, &a.detail) {
+            // Why a write failed is no part of what it was about.
+            for name in named_in(&a.action, if a.success { &a.detail } else { super::without_why(&a.detail) }) {
                 cleaner.name("item", &name);
             }
         }
@@ -1867,6 +1870,11 @@ pub(crate) mod tests {
         assert_eq!(names("Hardware added", "http://192.0.2.9 as root. The outcome is not known"), ["root"]);
         assert_eq!(names("Hardware moved", "Old encoder to REC-2"), ["Old encoder"]);
         assert!(names("Settings", "Connection set to https://vms as service").is_empty() && names("Server report downloaded", "Logs of the last 3 days: 1 MB").is_empty() && names("Signed in", "").is_empty());
+        // Why a write was refused is no part of a name.
+        let refused = |action: &str, detail: &str| named_in(action, super::super::without_why(detail));
+        assert_eq!(refused("Device group removed", "Old yard (camera group) (The group is not empty)"), ["Old yard (camera group)", "Old yard"]);
+        assert_eq!(refused("Role deleted", "Night Guards (Milestone did not accept this: the role is in use)"), ["Night Guards"]);
+        assert_eq!(refused("Device changed", "Yard: name: \"a b\" -> \"c d\" (The camera no longer exists)"), ["Yard", "a b", "c d"]);
         // Learned like this, a camera that is gone is replaced whole, its address inside included.
         let mut c = Cleaner::new(true);
         names("Live view ended", "Old encoder (192.0.2.9) - Camera 3: watched for 2 min").iter().for_each(|n| c.name("item", n));

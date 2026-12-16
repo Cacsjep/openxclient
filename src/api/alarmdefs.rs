@@ -13,9 +13,9 @@ use axum::http::{Method, StatusCode};
 use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
-use super::events::{guid, value_ok, NAME_AT_MOST};
-use super::rules::{audit, data, event_types, failed_lately, items_known, keep, kept, kept_now, links_of, names_and_why, note_failed, plugin_things, real_kinds, shared, why_no_event, ITEM_KINDS, LIST_READS_A_MINUTE, ZERO};
-use super::{bad, conflict, fail, not_found, refused, said, shown, ApiError, App, Me, R};
+use super::events::{guid, value_ok};
+use super::rules::{data, event_types, failed_lately, items_known, keep, kept, kept_now, links_of, names_and_why, note_failed, plugin_things, reading_begins, real_kinds, shared, why_no_event, ITEM_KINDS, LIST_READS_A_MINUTE, ZERO};
+use super::{bad, conflict, fail, not_found, note, note_refused, refused, said, shown, ApiError, App, Me, NAME_AT_MOST, R};
 use crate::milestone::{Milestone, MsError};
 
 /// Everything of an alarm definition this service writes. `autoClose` cannot be set (2026 R2).
@@ -33,8 +33,7 @@ fn gone_as(e: MsError) -> ApiError {
 }
 
 /// The names of what the lists of alarm definitions name, and why one has none: `known` are the
-/// names `items_known` gave with the real kinds, so those kinds are not read again. Only there is a
-/// generic event found by its `shadowId`, the id alarm definitions name it by.
+/// names `items_known` gave with the real kinds, so those kinds are not read again.
 async fn names_for(me: &Me, known: Map<String, Value>, links: &[Value]) -> (Map<String, Value>, Map<String, Value>) {
     let rest: Vec<Value> = links.iter().filter(|l| !ITEM_KINDS.iter().any(|(k, _)| l["type"] == *k)).cloned().collect();
     let (more, why) = names_and_why(me, &rest).await;
@@ -61,7 +60,7 @@ async fn look_ahead(app: &App, me: &Me, client: &Milestone, body: Value) -> Resu
             Some(name) => format!("{name} ({id}): Milestone made it of a look-ahead"),
             None => format!("{id}: Milestone made it of a look-ahead"),
         };
-        audit(app, me, "Alarm definition deleted", &detail, &gone);
+        note(app, &me.user, "Alarm definition deleted", &detail, &gone);
         return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, match gone {
             Ok(_) => "Milestone made an alarm definition of a look-ahead; it was deleted again.".to_string(),
             Err(e) => format!("Milestone made an alarm definition of a look-ahead, and it could not be deleted: {}. Delete it in the list of alarm definitions.", said(&e)),
@@ -215,6 +214,7 @@ async fn events_of_group(app: &App, me: &Me, group: &str) -> Option<Value> {
     if failed_lately(&client, &what) || super::not_too_often(&me.user, "alarm definition choices", CHOICES_A_MINUTE).is_err() {
         return None;
     }
+    let began = reading_begins(&client);
     let Ok(can) = choices(app, me, &client, group, "").await else {
         note_failed(&client, &what);
         return None;
@@ -223,7 +223,7 @@ async fn events_of_group(app: &App, me: &Me, group: &str) -> Option<Value> {
         .filter_map(|o| Some((o["value"].as_str()?.to_lowercase(), json!(o["displayName"].as_str()?))))
         .collect();
     let out = Value::Object(out);
-    keep(&client, &what, &out);
+    keep(&client, &what, &out, began);
     Some(out)
 }
 
@@ -374,7 +374,7 @@ async fn make(app: &App, me: &Me, body: Map<String, Value>, template: &Value, ac
     let made = match me.client.change_once(Method::POST, "alarmDefinitions", Value::Object(body.clone())).await {
         Ok(made) => made,
         Err(e) => {
-            app.store.audit(&me.user, action, &format!("{detail} ({})", said(&e)), false);
+            note_refused(app, &me.user, action, detail, &e);
             return Err(refused(e));
         }
     };
@@ -479,7 +479,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let word = |k: &str, v: &Value| super::events::chosen(&defs[k], v);
     let what: Vec<String> = changes.iter().map(|(k, v)| format!("{k}: {} -> {}", word(k, &before[k.as_str()]), word(k, v))).collect();
     let result = me.client.call(Method::PATCH, &format!("alarmDefinitions/{id}"), Some(Value::Object(body))).await;
-    audit(&app, &me, "Alarm definition changed", &format!("{name}: {}", what.join(", ")), &result);
+    note(&app, &me.user, "Alarm definition changed", &format!("{name}: {}", what.join(", ")), &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This alarm definition") } else { refused(e) })?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -513,7 +513,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     let before = data(&me.client.call(Method::GET, &format!("alarmDefinitions/{id}"), None).await.map_err(gone_as)?);
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let result = me.client.call(Method::DELETE, &format!("alarmDefinitions/{id}"), None).await;
-    audit(&app, &me, "Alarm definition deleted", &name, &result);
+    note(&app, &me.user, "Alarm definition deleted", &name, &result);
     result.map_err(|e| if e.status == Some(404) { not_found("This alarm definition") } else { refused(e) })?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }

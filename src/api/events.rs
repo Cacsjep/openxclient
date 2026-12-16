@@ -12,8 +12,7 @@ use axum::http::{Method, StatusCode};
 use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
-use super::rules::audit;
-use super::{bad, fail, not_found, not_too_often, refused, shown, ApiError, App, Me, R};
+use super::{bad, fail, not_found, not_too_often, note, refused, shown, ApiError, App, Me, NAME_AT_MOST, R};
 use crate::milestone::MsError;
 
 /// One kind: its part of the address of this service, Milestone's resource, and its words.
@@ -34,8 +33,7 @@ pub(crate) const THINGS: &[Thing] = &[
     Thing { key: "genericevents", resource: "genericEvents", word: "generic event", audit: "Generic event" },
 ];
 
-/// The longest name, and the longest other text (a message of a notification profile).
-pub(crate) const NAME_AT_MOST: usize = 256;
+/// The longest text that is no name (a message of a notification profile).
 const TEXT_AT_MOST: usize = 4000;
 /// The most entries of a list (recipients, devices).
 pub(crate) const LIST_AT_MOST: usize = 500;
@@ -372,7 +370,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Path(k
         list.retain(|r| r.as_str().is_some_and(|r| !r.trim().is_empty()));
     }
     let result = send(&me, Method::POST, t.resource, body).await;
-    audit(&app, &me, &format!("{} created", t.audit), &name, &result);
+    note(&app, &me.user, &format!("{} created", t.audit), &name, &result);
     let made = result.map_err(refused)?;
     let id = made["result"]["id"].as_str().or(made["result"]["path"]["id"].as_str()).unwrap_or("").to_string();
     Ok(Json(json!({ "ok": true, "id": id, "name": name })))
@@ -398,7 +396,7 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path((
     let what: Vec<String> = changes.iter().map(|(k, v)| change_said(k, &defs[k.as_str()], &before[k.as_str()], v)).collect();
     let renamed = changes.contains_key("name") && changes.len() == 1;
     let result = send(&me, Method::PATCH, &format!("{}/{id}", t.resource), changes).await;
-    audit(&app, &me, &format!("{} {}", t.audit, if renamed { "renamed" } else { "changed" }), &format!("{name}: {}", what.join(", ")), &result);
+    note(&app, &me.user, &format!("{} {}", t.audit, if renamed { "renamed" } else { "changed" }), &format!("{name}: {}", what.join(", ")), &result);
     result.map_err(|e| if e.status == Some(404) { not_found(&format!("This {}", t.word)) } else { refused(e) })?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -416,7 +414,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Path((
     let users = used_by(&me, &names_of(&before)).await.unwrap_or_default();
     let left = if users.is_empty() { String::new() } else { format!("; named by {}", users.iter().filter_map(|u| u["name"].as_str().map(|n| format!("“{n}”"))).collect::<Vec<_>>().join(", ")) };
     let result = me.client.call(Method::DELETE, &format!("{}/{id}", t.resource), None).await;
-    audit(&app, &me, &format!("{} deleted", t.audit), &format!("{name}{left}"), &result);
+    note(&app, &me.user, &format!("{} deleted", t.audit), &format!("{name}{left}"), &result);
     result.map_err(|e| if e.status == Some(404) { not_found(&format!("This {}", t.word)) } else { refused(e) })?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }
@@ -431,7 +429,7 @@ pub async fn trigger(State(app): State<App>, Extension(me): Extension<Me>, Path(
     let before = data(me.client.call(Method::GET, &format!("userDefinedEvents/{id}"), None).await.map_err(gone_as(t))?);
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let result = me.client.change_once(Method::POST, "events", json!({ "type": id })).await;
-    audit(&app, &me, "User-defined event triggered", &name, &result);
+    note(&app, &me.user, "User-defined event triggered", &name, &result);
     result.map_err(|e| match e.status {
         Some(400) if e.message.to_lowercase().contains("unknown source") => bad("Milestone does not know this event yet: a new user-defined event is known to its event service only some time after it was made."),
         _ => refused(e),
