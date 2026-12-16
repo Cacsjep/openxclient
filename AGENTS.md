@@ -2721,13 +2721,37 @@ To build:
 8. Sign-in with Windows (AD) accounts. Licence activation.
 9. Export: audio (no microphone of the test system records).
 
+Chosen next, one after the other (owner, 2026-12-16), in this order:
+
+1. PTZ presets: made, changed, deleted; a drop-down on the live picture of a PTZ camera.
+2. Archive storages: made, changed, deleted, each loss of recordings after a question.
+3. Patrolling profiles from presets; started and stopped from the live picture.
+4. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
+   one camera to its recordings, with a small timeline inside its cell. The Archive mode stays as it is.
+5. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
+6. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
+   to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
+   Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
+7. Several cameras set at once: what all the chosen ones have; at the end which did not take it.
+8. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
+9. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
+10. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+    camera has a microphone (needs one switched on at the test system).
+11. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
+    dual authorization. No Management Client profile; no making of Smart Client profiles.
+12. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
+13. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+14. Alarm statistics by time, camera, priority and state, as a report too.
+15. Sign-in through an external identity provider, after Windows accounts.
+
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
 1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
 2. A Milestone that stops answering, with a relay between a dev instance and the management server.
 3. Storage of a camera changed with its recordings.
 
-Not wanted for now: recording started and stopped by hand, passwords of several devices at once, tries of moving
+Not wanted for now: image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
+recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
 **Known limitations** (each is explained in the section named)
