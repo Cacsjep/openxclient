@@ -5,7 +5,7 @@ import { icon as kitIcon, toast as kitToast } from '../kit/kit.js';
 const TOAST_ICONS = { ok: 'done', alarm: 'bell', warn: 'warn', bad: 'error' };
 
 /**
- * A short message at the top left (app.css places the kit's toasts), with the icon of its kind:
+ * A short message at the top right (app.css places the kit's toasts), with the icon of its kind:
  * `kind` "ok", "alarm", "warn", "bad", or none. The same message that is still shown is replaced,
  * not stacked: a refusal that comes three times stands there once.
  */
@@ -131,6 +131,13 @@ export function ic(name, cls = '') {
 export function icon(name, cls = 'i') {
   return h('span', { class: cls, prop: { innerHTML: ic(name) } });
 }
+/** The round icon at the start of a row, and the arrow at its end that says it opens something. */
+export const disc = (name) => h('span', { class: 'cut start' }, icon(name, 'go'));
+export const arrow = () => h('span', { class: 'cut end' }, icon('next', 'go'));
+
+/** A small choice of this browser, as text. `keep` without a value forgets it; a browser that keeps nothing gives the fallback. */
+export const kept = (key, fallback = '') => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
+export const keep = (key, value) => { try { if (value === null || value === undefined) localStorage.removeItem(key); else localStorage.setItem(key, String(value)); } catch { /* not kept */ } };
 
 const two = (n) => String(n).padStart(2, '0');
 
@@ -156,6 +163,7 @@ const FORMS = {
   short: { weekday: 'short', month: D2, day: D2, hour: D2, minute: D2 }, // Wed, 21.10., 06:00
   long: { weekday: 'long', year: 'numeric', month: D2, day: D2, hour: D2, minute: D2 },
   weekday: { weekday: 'long', day: 'numeric', month: 'long' }, // Wednesday, 21 October
+  month: { month: 'long', year: 'numeric' }, // October 2026
   dayLong: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, // Wednesday, 21 October 2026
 };
 const made = {};
@@ -246,6 +254,17 @@ export async function pool(items, limit, job, step = () => {}, stop = () => fals
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, work));
 }
 
+/** Makes `old` what `next` is, keeping every node that can stay: a text or an attribute changes, the element does not. */
+export function morph(old, next) {
+  if (old.nodeType !== next.nodeType || old.nodeName !== next.nodeName) { old.replaceWith(next); return; }
+  if (old.nodeType !== 1) { if (old.data !== next.data) old.data = next.data; return; }
+  for (const a of [...old.attributes]) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name);
+  for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  const [had, now] = [[...old.childNodes], [...next.childNodes]];
+  now.forEach((kid, i) => { if (had[i]) morph(had[i], kid); else old.append(kid); });
+  for (const kid of had.slice(now.length)) kid.remove();
+}
+
 /** Replaces what is in an element. Takes what h() takes: nodes, text, lists, and nothing for null. */
 export function fill(el, ...kids) {
   el.replaceChildren();
@@ -282,7 +301,7 @@ export function choiceChips(options, value, change, label = 'Show') {
   const mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', String(b.dataset.v === value)); };
   for (const [v, text, iconName] of options) {
     box.append(h('button', { class: 'pill tiny chip', type: 'button', dataset: { v }, onclick: () => { value = value === v ? options[0][0] : v; mark(); change(value); } },
-      iconName ? h('span', { class: 'i', prop: { innerHTML: ic(iconName) } }) : null, text));
+      iconName ? icon(iconName) : null, text));
   }
   mark();
   return box;

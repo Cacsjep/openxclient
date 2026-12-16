@@ -1,6 +1,6 @@
 // Pieces several views share: a dialog with a form, a menu at the pointer, tables that are comfortable to read.
 import { openPopup } from '../kit/kit.js';
-import { h, fill, ic, toast, byName } from './util.js';
+import { h, fill, ic, toast, byName, kept, keep } from './util.js';
 import { isAdminUser, ADMIN_WHY } from './state.js';
 
 /** "AB" of "Anna Berg", "AN" of "anna": the initials a face shows. */
@@ -109,6 +109,32 @@ export async function confirmDialog(question, { title = 'Are you sure?', ok = 'O
   return (await formDialog({ title, wide, cancel, enter: false, body: [question ? h('p', { class: 'ak-ask' }, question) : null, body], primary: { label: ok, danger, run: run || (() => {}) } })) === 'saved';
 }
 
+/** Whether a key asks for the menu of what has the focus. */
+export const isMenuKey = (e) => e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
+/**
+ * What cards and rows of a list share, whatever was painted into `box`: the right mouse button and the menu key open
+ * `menu(row, x, y)`, the arrows go from row to row (sideways too for cards, `across`) and tell `moved(row)`, Enter runs
+ * `open(row)`, the Delete key `del(row)`. What is not given does nothing.
+ */
+export function rowKeys(box, selector, { menu = null, del = null, open = null, moved = null, across = false }) {
+  const at = (e) => { const row = e.target.closest?.(selector); return row && box.contains(row) ? row : null; };
+  if (menu) box.addEventListener('contextmenu', (e) => { const row = at(e); if (!row) return; e.preventDefault(); menu(row, e.clientX, e.clientY); });
+  box.addEventListener('keydown', (e) => {
+    const row = at(e);
+    if (!row || e.target !== row) return; // a button inside the row has the key for itself
+    const step = { ArrowDown: 1, ArrowUp: -1, ...(across ? { ArrowRight: 1, ArrowLeft: -1 } : {}) }[e.key];
+    if (step) {
+      const rows = [...box.querySelectorAll(selector)];
+      const next = rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(row) + step))];
+      next.focus();
+      moved?.(next);
+    } else if (e.key === 'Enter' && open) open(row);
+    else if (e.key === 'Delete' && del) del(row);
+    else if (menu && isMenuKey(e)) { const b = row.getBoundingClientRect(); menu(row, b.left + 40, b.bottom); } else return;
+    e.preventDefault();
+  });
+}
+
 /** Closes every dialog and menu, whatever it is doing: nobody is signed in any more, or the shell is built again. */
 export function closeDialogs() {
   shut?.();
@@ -118,10 +144,11 @@ export function closeDialogs() {
     try { d.close(); } catch { /* not open */ }
     setTimeout(() => d.remove(), 0);
   }
+  for (const d of atWork.values()) d.dataset.gone = '1'; // also one that has not come up yet
   atWork.clear();
 }
 
-const atWork = new Set(); // what `working` is doing right now, by key
+const atWork = new Map(); // what `working` is doing right now, by key, with its dialog
 /**
  * Something that was started without a dialog (a menu, a drop, a key): nothing else can be
  * started while it runs, a small dialog says what is being done once it takes a moment, and it
@@ -131,7 +158,6 @@ const atWork = new Set(); // what `working` is doing right now, by key
  */
 export async function working(text, job, said = '', key = text) {
   if (atWork.has(key)) return false;
-  atWork.add(key);
   const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
   const line = h('p', { class: 'form-busy', role: 'status' }, text);
   const close = h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true, hidden: true }, 'Close');
@@ -141,13 +167,14 @@ export async function working(text, job, said = '', key = text) {
   // While it works it does not close: a second Escape would close a dialog that refused the first.
   d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && d.hasAttribute('fixed')) e.preventDefault(); });
   let shown = false;
-  const show = () => { if (shown) return; shown = true; document.body.append(d); d.open(); };
+  const show = () => { if (shown || d.dataset.gone) return; shown = true; document.body.append(d); d.open(); };
   const late = setTimeout(show, 350); // what is over at once shows no dialog
+  atWork.set(key, d);
   try {
     await job();
     clearTimeout(late);
     if (shown) d.close();
-    if (said) toast(typeof said === 'function' ? said() : said, { kind: 'ok' });
+    if (said && !d.dataset.gone) toast(typeof said === 'function' ? said() : said, { kind: 'ok' });
     return true;
   } catch (e) {
     clearTimeout(late);
@@ -160,7 +187,7 @@ export async function working(text, job, said = '', key = text) {
     close.hidden = false;
     d.toggleAttribute('fixed', false);
     return false;
-  } finally { atWork.delete(key); }
+  } finally { if (atWork.get(key) === d) atWork.delete(key); }
 }
 
 /**
@@ -423,8 +450,8 @@ export function pager(go, names = ['Previous page', 'Next page']) {
   };
 }
 
-const kept = (key, none) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? none; } catch { return none; } };
-const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a browser that keeps nothing */ } };
+const keptJson = (key, none) => { try { return JSON.parse(kept(key, 'null')) ?? none; } catch { return none; } };
+const keepJson = (key, value) => keep(key, JSON.stringify(value));
 
 /**
  * Comfort for a table with many columns or long lines: it scrolls inside itself both ways with its
@@ -440,9 +467,9 @@ const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(va
 export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixed = [], message = null }) {
   table.classList.add('comfy');
   let all = []; // every column the page has, in its order
-  const list = kept(hiddenKey, []);
+  const list = keptJson(hiddenKey, []);
   let hidden = new Set(Array.isArray(list) ? list : []);
-  const stored = kept(widthsKey, {});
+  const stored = keptJson(widthsKey, {});
   const widths = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
   const shown = () => all.filter((c) => !hidden.has(c.key));
   const setColumn = (i, px) => { for (const tr of table.querySelectorAll('tr')) { const c = tr.children[i]; if (c && c.colSpan === 1) { c.style.boxSizing = 'border-box'; c.style.minWidth = px ? `${px}px` : ''; c.style.maxWidth = px ? `${px}px` : ''; } } };
@@ -455,14 +482,14 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
       if (!th.querySelector('.col-grip')) {
         const grip = h('span', { class: 'col-grip', 'aria-hidden': 'true' });
         grip.addEventListener('click', (e) => e.stopPropagation());
-        grip.addEventListener('dblclick', (e) => { e.stopPropagation(); delete widths[key]; keep(widthsKey, widths); setColumn(i, 0); lay(); });
+        grip.addEventListener('dblclick', (e) => { e.stopPropagation(); delete widths[key]; keepJson(widthsKey, widths); setColumn(i, 0); lay(); });
         grip.addEventListener('pointerdown', (e) => {
           e.preventDefault(); e.stopPropagation();
           grip.setPointerCapture(e.pointerId);
           const from = e.clientX;
           const was = th.getBoundingClientRect().width;
           const move = (m) => { widths[key] = Math.round(Math.max(48, was + m.clientX - from)); setColumn(i, widths[key]); lay(); };
-          const up = () => { grip.removeEventListener('pointermove', move); keep(widthsKey, widths); };
+          const up = () => { grip.removeEventListener('pointermove', move); keepJson(widthsKey, widths); };
           grip.addEventListener('pointermove', move);
           grip.addEventListener('pointerup', up, { once: true });
           grip.addEventListener('pointercancel', up, { once: true });
@@ -510,7 +537,7 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
     await formDialog({ title: 'Columns', body: [h('div', { class: 'picklist table-cols', role: 'group' }, ticks)], primary: { label: 'Show', run() {
       // A column that this reading does not have keeps its choice.
       hidden = new Set([...[...hidden].filter((key) => !free.some((c) => c.key === key)), ...ticks.filter((t) => !t.checked).map((t) => t.dataset.key)]);
-      keep(hiddenKey, [...hidden]);
+      keepJson(hiddenKey, [...hidden]);
       const rows = table.rows;
       table.columns = shown();
       table.rows = rows;
@@ -527,7 +554,7 @@ export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixe
  * in this browser under `store`. `add(key)` puts one there from the page; `paint()` builds them again.
  */
 export function filterMenu({ store, offer, label, build, removed }) {
-  const was = kept(store, []);
+  const was = keptJson(store, []);
   let added = Array.isArray(was) ? was.filter((key) => typeof key === 'string').slice(0, 40) : [];
   const el = h('div', { class: 'filters' });
   const button = h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu' }, h('span', { class: 'i', prop: { innerHTML: ic('filter') } }), 'Filter');
@@ -538,13 +565,13 @@ export function filterMenu({ store, offer, label, build, removed }) {
       if (!control) return null;
       const name = label(key);
       return h('span', { class: 'filter-one', dataset: { key } }, control,
-        h('button', { class: 'pill icon tiny filter-x', type: 'button', 'aria-label': `Remove the filter ${name}`, 'data-tip': 'Remove', prop: { innerHTML: ic('close') }, onclick: () => { added = added.filter((k) => k !== key); keep(store, added); removed(key); paint(); button.focus(); } }));
+        h('button', { class: 'pill icon tiny filter-x', type: 'button', 'aria-label': `Remove the filter ${name}`, 'data-tip': 'Remove', prop: { innerHTML: ic('close') }, onclick: () => { added = added.filter((k) => k !== key); keepJson(store, added); removed(key); paint(); button.focus(); } }));
     }));
     button.disabled = !left().length;
   };
   /** Puts the field into the bar, with its list open or the cursor in it. `quiet`: only there, nothing opened. */
   const add = (key, quiet = false) => {
-    if (!added.includes(key)) { added.push(key); keep(store, added); paint(); }
+    if (!added.includes(key)) { added.push(key); keepJson(store, added); paint(); }
     if (quiet) return;
     const control = [...el.children].find((c) => c.dataset.key === key)?.firstElementChild;
     setTimeout(() => { if (!control?.isConnected) return; if (typeof control.open === 'function') { control.querySelector('button')?.focus(); control.open(); } else (control.querySelector('input') || control).focus(); }, 0);

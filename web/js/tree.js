@@ -1,10 +1,10 @@
 // The side of the Configuration: a rail of the areas (Overview, Servers, Rules and events, Devices, Security, System) and beside it
 // the tree of the chosen area. Selecting opens a page, the right mouse button opens what can be done, users, groups and devices are
 // dragged onto their targets. A search looks through every area.
-import { h, ic, plural, toast } from './util.js';
+import { h, ic, icon, disc, plural, toast, byName, byNameOf } from './util.js';
 import { post, del } from './api.js';
 import { S, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
-import { menuAt, confirmDialog, working, progressDialog } from './ui.js';
+import { menuAt, isMenuKey, confirmDialog, working, progressDialog } from './ui.js';
 import * as dialogs from './dialogs.js';
 import { lastStatus, trouble, camerasIn, hardwareIn, cameraById, hardwareStarting } from './status.js';
 import { isStarting } from './live.js';
@@ -12,7 +12,6 @@ import * as devadmin from './devadmin.js';
 import { rulesNode, rxActions, needKind, reloadKinds, EVENT_KINDS, EVENTS_KEY } from './rules.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
-import { NATURAL } from './util.js'; // the one order of names: Camera 2 before Camera 10
 const CAM_TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
 const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
 
@@ -60,14 +59,14 @@ function hardwareState(x, own) {
 
 function recorderNode(r) {
   const key = `status/recorder:${r.id}`;
-  const cams = [...camerasIn(r.id)].sort((x, y) => NATURAL.compare(x.name, y.name));
+  const cams = [...camerasIn(r.id)].sort(byNameOf);
   const byId = new Map(cams.map((c) => [c.id, c]));
-  const hardware = [...hardwareIn(r.id)].sort((x, y) => NATURAL.compare(x.name, y.name) || NATURAL.compare(x.address, y.address));
+  const hardware = [...hardwareIn(r.id)].sort((x, y) => byNameOf(x, y) || byName(x.address, y.address));
   const names = hardware.reduce((by, x) => by.set(x.name, (by.get(x.name) || 0) + 1), new Map());
   const where = (x) => (x.address || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
   // The hardware stands right under its recording server, each with its own cameras.
   const kids = hardware.map((x) => {
-    const own = x.cameraIds.map((id) => byId.get(id)).filter(Boolean).sort((a, b) => NATURAL.compare(a.name, b.name));
+    const own = x.cameraIds.map((id) => byId.get(id)).filter(Boolean).sort(byNameOf);
     const busy = hardwareStarting(x.id);
     const [tone, why] = busy ? ['', 'Starting…'] : hardwareState(x, own);
     // Several of the same name are told apart by their address.
@@ -107,11 +106,11 @@ function devicesNode() {
 
 /** "Servers", as Management Client has them: the recording servers with their hardware, the failover servers in their groups, the mobile servers. */
 function serversNode() {
-  const recorders = [...(lastStatus()?.recorders || [])].sort((a, b) => NATURAL.compare(a.name, b.name));
+  const recorders = [...(lastStatus()?.recorders || [])].sort(byNameOf);
   const s = serversData();
   const one = (x, key, icon = 'server') => { const [tone, why] = reachOf(x); return { key, kind: 'server', title: x.name, icon, tone, tip: [x.name, why, x.hostName || x.address].filter(Boolean).join('\n'), search: x.hostName || x.address || '' }; };
-  const groups = [...(s?.failover?.groups || [])].sort((a, b) => NATURAL.compare(a.name, b.name));
-  const loose = [...(s?.failover?.ungrouped || [])].sort((a, b) => NATURAL.compare(a.name, b.name));
+  const groups = [...(s?.failover?.groups || [])].sort(byNameOf);
+  const loose = [...(s?.failover?.ungrouped || [])].sort(byNameOf);
   const wait = (key) => (s ? [] : [note(`${key}/wait`, 'Reading…')]);
   return { key: 'servers', kind: 'category', title: 'Servers', icon: 'server', kids: [
     // Right under each recording server its hardware, each with its own cameras. The colour of an icon says how it is, the tip says why.
@@ -119,7 +118,7 @@ function serversNode() {
     { key: 'failover', kind: 'serverfolder', title: 'Failover servers', icon: 'folder', kids: [
       ...groups.map((g) => ({ key: `fo:group:${g.id}`, kind: 'fogroup', foGroup: g, title: g.name, icon: 'folder', tip: [g.name, g.description].filter(Boolean).join('\n'), kids: g.servers.map((x) => one(x, `fo:server:${x.id}`)) })),
       ...(loose.length ? [{ key: 'fo:none', kind: 'category', title: 'Not in a group', icon: 'folder', kids: loose.map((x) => one(x, `fo:server:${x.id}`)) }] : []), ...wait('failover')] },
-    { key: 'mobile', kind: 'serverfolder', title: 'Mobile servers', icon: 'folder', kids: [...[...(s?.mobile || [])].sort((a, b) => NATURAL.compare(a.name, b.name)).map((x) => one(x, `mobile:${x.id}`)), ...wait('mobile')] },
+    { key: 'mobile', kind: 'serverfolder', title: 'Mobile servers', icon: 'folder', kids: [...[...(s?.mobile || [])].sort(byNameOf).map((x) => one(x, `mobile:${x.id}`)), ...wait('mobile')] },
   ] };
 }
 
@@ -190,7 +189,7 @@ function problemOf(n) {
   if (n.kind === 'category' || n.kind === 'hardware' || n.kind === 'note' || n.user) return null; // a user's warning is said on its row and under Warnings, not on every group and role it is in
   if (n.recorder) { const t = trouble(n.recorder); return t ? [t === 'not connected' ? 'bad' : 'warn', `${n.title}: ${t}`] : null; }
   if (n.tone === 'bad') return ['bad', `${n.title}: ${n.sub || CAM_WORD.offline}`];
-  if (n.warn) return ['warn', `${n.title}: ${n.user ? warningsOf(n.user.sid)[0]?.text || 'warning' : n.sub || (n.devGroup ? `Milestone advises fewer than ${devadmin.GROUP_LIMIT} devices in a group` : 'warning')}`];
+  if (n.warn) return ['warn', `${n.title}: ${n.sub || (n.devGroup ? `Milestone advises fewer than ${devadmin.GROUP_LIMIT} devices in a group` : 'warning')}`];
   return null;
 }
 /** Everything wrong below a node, once each (a user is shown under several groups and roles). A recording server that is not connected says it for all it holds. */
@@ -221,7 +220,7 @@ function filter(list) {
     const kids = (n.kids || []).map(keep).filter(Boolean);
     const hit = n.title.toLowerCase().includes(low) || (n.search || '').toLowerCase().includes(low);
     if (!hit && !kids.length) return null;
-    return { ...n, kids: kids.length ? kids : hit ? [] : kids, forced: kids.length > 0 };
+    return { ...n, kids: kids, forced: kids.length > 0 };
   };
   return list.map(keep).filter(Boolean);
 }
@@ -238,8 +237,8 @@ function row(n, depth) {
     class: `tn${n.key === current ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(n.key === current || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: n.key === current ? '0' : '-1',
     'aria-expanded': has ? String(isOpen) : null, 'aria-selected': String(n.key === current || chosen), draggable: draggable ? 'true' : null, 'data-tip': n.tip || null, dataset: { key: n.key },
   },
-    h('span', { class: `tw${has ? '' : ' none'}`, prop: { innerHTML: ic('chevron') } }),
-    h('span', { class: 'ti', prop: { innerHTML: ic(n.icon) } }),
+    icon('chevron', `tw${has ? '' : ' none'}`),
+    icon(n.icon, 'ti'),
     h('span', { class: 'tt' }, n.title),
     n.busy ? h('span', { class: 'tb', role: 'status', 'aria-label': 'Starting', prop: { innerHTML: ic('spinner') } }) : null,
     n.sub ? h('span', { class: `ts${n.subOn ? ' on' : ''}` }, n.sub) : null,
@@ -276,7 +275,7 @@ function paintRail(all) {
     const shown = n.key === area && onOverview && !term.trim(); // its tree stays beside the rail while the Overview is open (a search shows every area)
     return h('button', { class: `rb${on ? ' on' : ''}${shown ? ' shown' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(on), 'aria-label': n.title, 'data-tip': `${n.title} (Alt+${i + 1})`,
       tabindex: on ? '0' : '-1', dataset: { area: n.key } },
-    h('span', { class: 'rbi' }, h('span', { class: 'ti', prop: { innerHTML: ic(n.icon) } }), n.kids ? marker(n, 'rbk') : null),
+    h('span', { class: 'rbi' }, icon(n.icon, 'ti'), n.kids ? marker(n, 'rbk') : null),
     h('span', { class: 'rbl' }, SHORT[n.key] || n.title));
   }));
   if (!rail.querySelector('[tabindex="0"]')) rail.querySelector('.rb.on, .rb.shown, .rb')?.setAttribute('tabindex', '0');
@@ -386,11 +385,6 @@ const removeFromRole = (u, r) => working(`Removing ${u.displayName} from “${r.
 
 // A delete is confirmed in a dialog whose button does it: the dialog stays until the tree has
 // lost the row, and stays open with the reason should Milestone refuse.
-async function deleteGroup(g) {
-  if (await confirmDialog('It is taken off the days of the work schedules it is on. The users themselves stay.', { title: `Delete user group “${g.name}”?`, ok: 'Delete group', danger: true,
-    run: async () => { await del(`groups/${g.id}`); await reloadLocal(); } })) toast(`Deleted user group “${g.name}”`, { kind: 'ok' });
-}
-
 async function deleteUser(u) {
   if (!(await confirmDialog('The basic user is deleted in Milestone.', { title: `Delete user “${u.displayName}”?`, ok: 'Delete user', danger: true,
     run: async () => { await del(`basicusers/${u.sid}`); await reloadAll(); if (current.endsWith(`user:${u.sid}`)) go('users:basic'); } }))) return;
@@ -401,7 +395,7 @@ async function deleteUser(u) {
 export async function deleteUsers(users) {
   users = [...new Map(users.map((u) => [u.sid, u])).values()]; // the same user may be chosen under two groups
   if (users.length === 1) return deleteUser(users[0]);
-  const body = h('div', { class: 'group ask-list' }, users.map((u) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, h('span', { class: 'go', prop: { innerHTML: ic('user') } })), h('span', { class: 'grow' }, h('span', { class: 'title' }, u.displayName)))));
+  const body = h('div', { class: 'group ask-list' }, users.map((u) => h('div', { class: 'row' }, disc('user'), h('span', { class: 'grow' }, h('span', { class: 'title' }, u.displayName)))));
   if (!(await confirmDialog('The basic users are deleted in Milestone.', { title: `Delete ${users.length} users?`, ok: `Delete ${users.length} users`, danger: true, body }))) return;
   const { failed, left } = await progressDialog({ title: `Deleting ${users.length} users`, items: users, name: (u) => u.displayName, doing: 'deleting',
     job: (u) => del(`basicusers/${u.sid}`),
@@ -413,7 +407,7 @@ const deleteRole = (r) => dialogs.deleteRole(r, () => current.split('/')[0] === 
 
 export async function deleteWork(w) {
   if (!(await confirmDialog('Users it deactivated can sign in again.', { title: `Delete work schedule “${w.name}”?`, ok: 'Delete', danger: true,
-    run: async () => { await del(`workschedules/${w.id}`); await reloadLocal(); go('works'); } }))) return;
+    run: async () => { await del(`workschedules/${w.id}`); await reloadLocal(); if (current === `work:${w.id}`) go('works'); } }))) return;
   toast(`Deleted work schedule “${w.name}”`, { kind: 'ok' });
 }
 
@@ -455,10 +449,10 @@ function actions(n) {
     case 'roles': return [own && { label: 'New role…', icon: 'plus', run: () => dialogs.newRole() }];
     case 'works': return [own && { label: 'New work schedule…', icon: 'plus', run: () => dialogs.newWorkSchedule() }];
     case 'work': return [own && { label: 'Delete work schedule…', icon: 'trash', danger: true, run: () => deleteWork(n.work) }];
-    case 'group': return !own ? [] : [{ label: 'Edit group…', icon: 'edit', run: () => dialogs.userGroup({ existing: n.group }) }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteGroup(n.group) }];
+    case 'group': return !own ? [] : [{ label: 'Edit group…', icon: 'edit', run: () => dialogs.userGroup({ existing: n.group }) }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => dialogs.deleteGroup(n.group) }];
     case 'user': return !own ? [] : [
       { label: n.user.kind === 'Windows' ? 'Edit groups…' : 'Edit user…', icon: 'edit', run: () => dialogs.basicUser({ existing: n.user }) },
-      own && n.inGroup && { label: `Remove from “${n.inGroup.name}”`, icon: 'minus', run: () => removeFromGroup(n.user, n.inGroup) },
+      n.inGroup && { label: `Remove from “${n.inGroup.name}”`, icon: 'minus', run: () => removeFromGroup(n.user, n.inGroup) },
       n.inRole && { label: `Remove from “${n.inRole.name}”`, icon: 'minus', run: () => removeFromRole(n.user, n.inRole) },
       n.user.kind !== 'Windows' && { label: 'Delete user…', icon: 'trash', danger: true, run: () => deleteUser(n.user) },
     ];
@@ -661,7 +655,7 @@ export function mount(container, onOpen, railBox = null) {
     else if (e.key === 'F2' && n.kind === 'camera' && can('cameras')) { e.preventDefault(); devadmin.renameItem(`cameras/${n.camera.id}`, n.camera, 'camera'); }
     else if (e.key === 'F2' && n.kind === 'devgroup' && !n.devGroup.builtIn && can('management')) { e.preventDefault(); devadmin.renameGroup(n.devKind, n.devGroup); }
     else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    else if (isMenuKey(e)) {
       e.preventDefault();
       const r = el.getBoundingClientRect();
       if (picked.has(n.key) && picked.size > 1) menuAt(r.left + 40, r.bottom, keyed(chosenWith(n), actionsOfMany(chosenWith(n))), `${picked.size} selected`);

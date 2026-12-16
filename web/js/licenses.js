@@ -1,12 +1,12 @@
 // The licences of Milestone: the page "License information" (as Management Client has it), the
 // figure on the Overview and the line before a hardware is added. The software licence code comes
 // from the service in full only for administrators; the card and the line never get one.
-import { h, fill, ic } from './util.js';
+import { h, fill, icon, when } from './util.js';
 import { get } from './api.js';
 
 const EVERY = 60000;
 /** A date of Milestone as a day; its words ("Unrestricted", "N/A") as they are, nothing as a dash. */
-const day = (text) => (/^\d{4}-\d{2}-\d{2}/.test(text || '') ? text.slice(0, 10) : text || '–');
+const day = (text) => (/^\d{4}-\d{2}-\d{2}/.test(text || '') ? when(`${text.slice(0, 10)}T00:00`, 'date') : text || '–');
 const table = (label, heads, rows) => h('div', { class: 'matrix-wrap' }, h('table', { class: 'matrix lic', 'aria-label': label },
   h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))),
   h('tbody', {}, rows.map(([first, ...rest]) => h('tr', {}, h('th', { scope: 'row' }, first), rest.map((v) => h('td', v?.bad ? { class: 'lic-bad' } : {}, String(v?.bad ?? v ?? ''))))))));
@@ -75,7 +75,7 @@ export function licenceNote() {
     try {
       const f = await get('licenses/devices');
       const warn = f.known && (f.free === 0 || f.notLicensed > 0);
-      fill(el, f.beforeAdding ? [warn ? h('span', { class: 'lic-warn', prop: { innerHTML: ic('warn') } }) : null, f.beforeAdding.replace(/, as Milestone counts them\.?$/, '').replace(/\.$/, '')] : []);
+      fill(el, f.beforeAdding ? [warn ? icon('warn', 'lic-warn') : null, f.beforeAdding.replace(/, as Milestone counts them\.?$/, '').replace(/\.$/, '')] : []);
       el.classList.toggle('warn', !!warn);
       el.hidden = !f.beforeAdding;
     } catch { el.hidden = true; }

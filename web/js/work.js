@@ -3,14 +3,13 @@
 import { h, fill, ic, icon, isoDay, wall, short, when, byName, plural, matches, debounce, toast, findToggle } from './util.js';
 import { post } from './api.js';
 import { S, now, user, group, groupName, isAdminUser, reloadLocal, sameId } from './state.js';
-import { menuAt, faces } from './ui.js';
+import { menuAt, faces, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import * as dialogs from './dialogs.js';
 import { dragged, deleteWork } from './tree.js';
 import { said } from './pages.js';
 import { dayWord } from './fields.js';
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 // Days from Monday (0) on, in the browser's language as the days of a rule are written (fields.js).
 const DAYS = Array.from({ length: 7 }, (_, i) => dayWord((i + 1) % 7));
 const DAYLONG = Array.from({ length: 7 }, (_, i) => dayWord((i + 1) % 7, 'long'));
@@ -90,16 +89,7 @@ export function workList(main, { chrome }) {
     menuAt(x, y, [{ label: 'Open', icon: 'next', key: 'Enter', run: () => go(`work:${w.id}`) }, S.admin && { label: 'Delete work schedule…', icon: 'trash', danger: true, key: 'Del', run: () => deleteWork(w) }], w.name);
   };
   box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (!c) return; choose(c); go(`work:${c.dataset.id}`); });
-  box.addEventListener('contextmenu', (e) => { const c = e.target.closest('.lc-card'); if (!c) return; e.preventDefault(); menu(c, e.clientX, e.clientY); });
-  box.addEventListener('keydown', (e) => {
-    const c = e.target.closest('.lc-card');
-    if (!c) return;
-    const cards = [...box.querySelectorAll('.lc-card')];
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (step) { e.preventDefault(); const next = cards[Math.max(0, Math.min(cards.length - 1, cards.indexOf(c) + step))]; next?.focus(); if (next) choose(next); }
-    else if (e.key === 'Delete' && S.admin) { e.preventDefault(); const w = workOf(c); if (w) deleteWork(w); }
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const r = c.getBoundingClientRect(); menu(c, r.left + 40, r.bottom); }
-  });
+  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const w = workOf(c); if (w && S.admin) deleteWork(w); } });
   fill(main, box);
   paint();
   // New data: the cards follow (who is on shift, the hand of the dial), and what is typed into the search stays.
@@ -128,7 +118,7 @@ export function workPage(main, { chrome, param }) {
       await reloadLocal();
     } catch (e) {
       toast(`Not saved: ${e.message}`, { kind: 'bad' });
-      if (mine !== rev) return;
+      if (mine !== rev || !main.isConnected) return; // another page shows by now: its title is not ours to write
       pending = false;
       if (read()) ws = structuredClone(read());
       paint();
@@ -194,7 +184,7 @@ export function workPage(main, { chrome, param }) {
 
   function chip(date, kind, id, label, count) {
     const el = h('span', { class: `cal-chip is-${kind}`, draggable: 'true', dataset: { kind, id }, 'data-tip': kind === 'group' ? (group(id)?.members || []).map((m) => m.displayName).sort(byName).join('\n') || 'No members' : null },
-      h('span', { class: 'i', prop: { innerHTML: ic(kind === 'group' ? 'group' : 'user') } }),
+      icon(kind === 'group' ? 'group' : 'user'),
       h('span', { class: 'cal-chip-text' }, label),
       count !== undefined ? h('span', { class: 'cal-chip-n' }, count) : null,
       h('button', { class: 'cal-x', type: 'button', 'aria-label': `Remove ${label}`, prop: { innerHTML: ic('close') } }));
@@ -211,7 +201,7 @@ export function workPage(main, { chrome, param }) {
       active.checked = ws.enabled;
       chrome({ title: ws.name, icon: 'calendar' });
     }
-    title.textContent = `${MONTHS[month.getMonth()]} ${month.getFullYear()}`;
+    title.textContent = when(month, 'month');
     span.textContent = ws.end <= ws.start ? 'next day' : '';
     const time = now();
     const lead = (new Date(month).getDay() + 6) % 7;
@@ -253,7 +243,7 @@ export function workPage(main, { chrome, param }) {
     const d = dragged();
     if (!d) return null;
     chipDrag = null;
-    return d.group ? { groups: [d.group.id] } : { users: d.users };
+    return d.group ? { groups: [d.group.id] } : d.users ? { users: d.users } : null; // a device has no place on a shift
   };
   grid.addEventListener('dragstart', (e) => {
     const c = near(e, '.cal-chip');
@@ -281,6 +271,7 @@ export function workPage(main, { chrome, param }) {
     grid.querySelector('.drop')?.classList.remove('drop');
     if (!own || !what || (!cell && !head)) return;
     e.preventDefault();
+    if (chipDrag && cell && chipDrag.date === cell.dataset.date) { chipDrag = null; return; } // put back where it was
     const targets = cell ? [cell.dataset.date] : openDates().filter((d) => weekday(d) === Number(head.dataset.dow));
     for (const date of targets) add(date, what);
     // A chip dragged to another day moves there; with Ctrl it is copied.

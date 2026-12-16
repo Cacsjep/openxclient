@@ -2,7 +2,7 @@
 // The pages of one camera and of one hardware are in device.js.
 // The service collects these figures only while somebody asks, so both pages ask every 5 seconds
 // while they are on screen and stop when the tab is hidden or the page is left.
-import { h, fill, ic, bytes, bitrate, debounce, plural, pool, toast, when, findToggle } from './util.js';
+import { h, fill, icon, bytes, bitrate, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
 import { pager, menuAt } from './ui.js';
@@ -11,14 +11,11 @@ import { deviceLicences } from './licenses.js';
 import { liveView, openLive, stateBadge, asShown, setStarting } from './live.js';
 
 export const EVERY = 5000;
-export const arrow = () => h('span', { class: 'cut end' }, h('span', { class: 'go', prop: { innerHTML: ic('next') } }));
-export const kept = (key, fallback) => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } };
-export const keep = (key, value) => { try { localStorage.setItem(key, String(value)); } catch { /* not kept */ } };
+export { arrow, kept, keep } from './util.js'; // device.js, devadmin.js and servers.js take them from here
 
 // ---------- what the tree shows under "System Status": the last snapshot a page here has seen
 
 let last = null;
-import { NATURAL as BY_NAME } from './util.js'; // the one order of names
 let sign = '';
 let changed = () => {};
 /** The last answer of api/status/system, or null before a status page was opened. The tree never asks by itself. */
@@ -53,8 +50,8 @@ export const rereadTree = () => readTree().catch(() => { /* the next round shows
 
 function remember(snapshot) {
   // Recording servers and their storages by name, as every list is (util.js).
-  snapshot.recorders?.sort((a, b) => BY_NAME.compare(a.name || '', b.name || ''));
-  for (const r of snapshot.recorders || []) r.storages?.sort((a, b) => BY_NAME.compare(a.name || '', b.name || ''));
+  snapshot.recorders?.sort(byNameOf);
+  for (const r of snapshot.recorders || []) r.storages?.sort(byNameOf);
   last = snapshot;
   const now = JSON.stringify((snapshot.recorders || []).map((r) => [r.id, r.name, trouble(r)]));
   if (now === sign) return;
@@ -107,6 +104,8 @@ const START_FOR = 60000;
 const START_SETTLED = 12000; // a reason that stood this long is the reason
 const coming = new Map(); // camera id -> { name, hardware, since, why, whySince }
 let comingTimer = null;
+let resting = false; // the Viewing mode shows, or nobody is signed in: nothing is asked
+const followSoon = (ms) => { clearTimeout(comingTimer); if (coming.size && !resting) comingTimer = setTimeout(followComing, ms); };
 /** Whether one of the cameras of a hardware is being started, or the hardware itself was just added. */
 export const hardwareStarting = (id) => [...coming.values()].some((c) => c.hardware === id);
 
@@ -118,8 +117,7 @@ export function starting(list) {
     setStarting(c.id, true);
   }
   changed();
-  clearTimeout(comingTimer);
-  if (coming.size) comingTimer = setTimeout(followComing, 1500);
+  followSoon(1500);
 }
 /** Ends the following of cameras that were switched off again. */
 export function notStarting(ids) {
@@ -169,8 +167,7 @@ async function followComing() {
     rereadTree();
   }
   changed();
-  clearTimeout(comingTimer);
-  if (coming.size) comingTimer = setTimeout(followComing, START_EVERY);
+  followSoon(START_EVERY);
 }
 
 let treeTimer = null;
@@ -178,6 +175,8 @@ let treeWatch = 0; // grows with every start and stop: a round of an earlier wat
 /** Starts keeping the tree's recording servers and cameras current. Safe to call again. */
 export function watchTree() {
   clearTimeout(treeTimer);
+  resting = false;
+  followSoon(1500); // cameras that were being started when the watch ended
   const mine = ++treeWatch;
   const round = async () => {
     let wait = 30000;
@@ -188,6 +187,7 @@ export function watchTree() {
 }
 /** Ends it: while the Viewing mode is on the screen, and when nobody is signed in. What was read stays. */
 export function stopTree() {
+  resting = true;
   treeWatch++;
   treeAsked++;
   clearTimeout(treeTimer);
@@ -226,10 +226,8 @@ export function poll(main, job) {
   return { now: round, stop };
 }
 
+const settled = new WeakMap(); // box -> what settle() put there last
 /** Puts `kids` into `box` only when they differ from what is there: no flicker every 5 s, the focus stays. */
-const settled = new WeakMap();
-/** Makes the next settle() of `box` build it again whatever is there, for fields that must show the saved values. */
-export const unsettle = (box) => settled.delete(box);
 export function settle(box, ...kids) {
   const next = h('div', {}, kids);
   const now = next.innerHTML;
@@ -291,19 +289,8 @@ const NUM = new Intl.NumberFormat();
 const ONE = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const n = (v) => NUM.format(v ?? 0);
 const ICON = { ok: 'check', warn: 'warn', bad: 'warn', off: 'pause', idle: 'info' };
-const mark = (name, tone = '') => h('span', { class: `ov-i${tone ? ` is-${tone}` : ''}`, prop: { innerHTML: ic(name) } });
-const chevron = () => h('span', { class: 'ov-i ov-go', prop: { innerHTML: ic('chevron') } });
-
-/** Makes `old` what `next` is, keeping every node that can stay: a text or an attribute changes, the element does not. */
-function morph(old, next) {
-  if (old.nodeType !== next.nodeType || old.nodeName !== next.nodeName) { old.replaceWith(next); return; }
-  if (old.nodeType !== 1) { if (old.data !== next.data) old.data = next.data; return; }
-  for (const a of [...old.attributes]) if (!next.hasAttribute(a.name)) old.removeAttribute(a.name);
-  for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
-  const [had, now] = [[...old.childNodes], [...next.childNodes]];
-  now.forEach((kid, i) => { if (had[i]) morph(had[i], kid); else old.append(kid); });
-  for (const kid of had.slice(now.length)) kid.remove();
-}
+const mark = (name, tone = '') => icon(name, `ov-i${tone ? ` is-${tone}` : ''}`);
+const chevron = () => icon('chevron', 'ov-i ov-go');
 
 /** A thin bar of parts [count, tone, label]; a part of nothing is left out, and with none at all the bar is its track. */
 function meter(parts) {
@@ -418,7 +405,7 @@ export function statusPage(main, { chrome, options }) {
       list.pages = pager((to) => { list.page = to; loadCameras(); });
       list.seg = h('ak-seg', { value: state, label: 'State' }, STATES.map(([v, t]) => h('option', { value: v }, t)));
       list.seg.addEventListener('change', (e) => { if (e.target === list.seg) { list.state = e.detail; list.page = 0; loadCameras(); } });
-      const search = debounce(() => { list.page = 0; loadCameras(); }, 300);
+      const search = debounce(() => { if (list) { list.page = 0; loadCameras(); } }, 300);
       fill(cams,
         h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Cameras'), h('button', { class: 'pill tiny', type: 'button', onclick: () => { list = null; fill(cams); } }, 'Hide')),
         h('div', { class: 'bar' }, list.seg, h('span', { class: 'bar-gap' }), list.pages.el, findToggle(h('ak-field', { type: 'search', placeholder: 'Search cameras…', oninput: (e) => { list.term = e.currentTarget.value; search(); } }), 'Search cameras')),
@@ -612,7 +599,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
     });
   }
   const keys = (e) => {
-    if (!body.isConnected) { document.removeEventListener('keydown', keys); return; }
+    if (e.defaultPrevented) return; // the tree or a row had the key already
     if (!picked.size || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea')) return;
     if (e.key === 'Escape') { e.preventDefault(); choose([]); }
     else if (e.key === 'Delete' && o.del) { e.preventDefault(); o.del([...picked.values()], { done: () => { choose([]); load(); } }); }
@@ -702,7 +689,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
   });
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' }));
   // While cameras are chosen the bar of the selection lies over the filters: nothing below moves.
-  return { bar: h('div', { class: 'wallhead' }, h('div', { class: 'bar live-bar' }, filters, h('span', { class: 'bar-gap' }), sizes, modes, pages.el, findToggle(search, 'Search cameras')), selBar), failed, body, load, stop: clearTiles };
+  return { bar: h('div', { class: 'wallhead' }, h('div', { class: 'bar live-bar' }, filters, h('span', { class: 'bar-gap' }), sizes, modes, pages.el, findToggle(search, 'Search cameras')), selBar), failed, body, load, stop: () => { document.removeEventListener('keydown', keys); clearTiles(); } };
 }
 
 /** What can be done with the cameras chosen on a wall: asked from devadmin.js when somebody opens the menu. */
@@ -742,7 +729,7 @@ export function recorderPage(main, { chrome, param, frame = null }) {
   fill(main, head, side ? side.el : [wall.bar, wall.failed, wall.body]);
   const loop = poll(main, async () => {
     const cameras = load();
-    try { showSystem(await get('status/system')); } catch { /* the list below says it */ }
+    try { const s = await get('status/system'); if (main.isConnected) showSystem(s); } catch { /* the list below says it */ }
     await cameras;
     return last && !last.ready ? 1000 : EVERY;
   });
