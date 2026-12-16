@@ -138,14 +138,29 @@ cannot sign in anywhere until the shift starts.
 
 ## The service account
 
-What runs when nobody is signed in needs a login of its own: the service account. It is stored once at the
-[first setup](../installation/#first-setup) and used for
+**Why is it needed?** You work in OpenXClient with your own login, and that login ends when you sign out. Some things
+must go on without you. A shift on a [work schedule](../../guide/work-schedules/) starts on the first of the month at
+06:00, on a Sunday, with nobody at a computer: OpenXClient then has to activate the users of that shift in
+Milestone, and deactivate them again when it ends. For this it needs a login that is always there. That is the
+service account: one Milestone user for OpenXClient itself, stored once at the
+[first setup](../installation/#first-setup).
 
-- work schedules (activating and deactivating users),
-- the reports,
-- cleaning up records of finished tasks at Milestone,
-- what is read once for everybody and then cut down to what each user may see: the tree of recording servers,
-  hardware and cameras, the status, and the connection to the recording servers for video.
+| What it does | When |
+| --- | --- |
+| Activates and deactivates the users of [work schedules](../../guide/work-schedules/) | At the start and the end of every shift |
+| Reads users, roles and cameras for the [reports](../../guide/reports/) | Every day at the time you set, and when an administrator creates one |
+| Reads what everybody shares: the tree of servers and cameras, the status, some lists of names. It is read once for all, then cut down to what each user may see in Milestone. | While somebody works with OpenXClient |
+| Opens the connection to the recording servers for live pictures and recordings. Whether you may see the camera is checked with your own permissions first, and again while you watch. | While somebody watches |
+| Listens for the events of [XVideo-Wall](../../guide/video-wall/) and for changes of Milestone's configuration | While they are needed |
+| Clears finished tasks at Milestone, which would otherwise keep device passwords | Every few minutes |
 
-Nobody is signed in by the service account, and nothing you change is sent with it. It must be a basic user in
-the Administrators role. See [Security](../../help/security/) for how it is stored.
+**What it does not do:** it signs nobody in and gives nobody more rights. What you change goes to Milestone with
+**your** login, so Milestone's audit log shows your name, not that of the service account.
+
+**Why an administrator?** Milestone lets only members of the **Administrators** role activate and deactivate users. It must be a
+*basic user*. Make one for OpenXClient alone, with a long password, and use it for nothing else.
+
+**When it stops working** (its password was changed, or it was deactivated or deleted), nobody is activated or
+deactivated at a shift any more and no report is written. See
+[Troubleshooting](../../help/troubleshooting/#the-service-account-no-longer-works). How its password is stored:
+[Security](../../help/security/#the-service-account).

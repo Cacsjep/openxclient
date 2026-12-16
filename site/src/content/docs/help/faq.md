@@ -73,6 +73,12 @@ The service made its certificate itself. Use one of your own or trust it; see
 It is not signed. Check it against the checksum of the release; see
 [Download](../../start/installation/#download).
 
+## Why does OpenXClient need a service account when I sign in with my own?
+
+Because some things run when nobody is signed in: above all the work schedules, which activate and deactivate
+users at every shift, and the daily report. What you change yourself always goes with your own login. All it does:
+[The service account](../../start/signing-in/#the-service-account).
+
 ## Where are passwords stored?
 
 Passwords of people: nowhere, they are in memory while you are signed in. The password of the service account:
