@@ -715,8 +715,9 @@ downloaded" with the options and the size.
   work schedules and XVideo-Wall entries become stable stand-ins (`user-1`, `host-2`, `ip-3`), the same in every file,
   replaced as whole words only and never where the name equals a word of the line format (`user`,
   `status`, `admin`); the mapping is never written. Names of things that no longer exist are learned
-  from Activity (`named_in`; never from a reason, a comment or the checksums of an export).
-  E-mail addresses become `mail-1`; the reason before recordings (`reason: "…"`; `"` in Activity, `""` in CSV, `'` in the log, and decoded
+  from Activity (`named_in`; never from a reason, a comment or the checksums of an export). E-mail
+  addresses become `mail-1`; the
+  reason before recordings (`reason: "…"`; `"` in Activity, `""` in CSV, `'` in the log, and decoded
   in the archive socket address of logs of an earlier build) becomes `reason-1`; the reason for
   closing and the comment of an alarm (`reason “…”`, `comment “…”`) become `reason-N` and `comment-N`.
   Kept on purpose: versions, `127.0.0.1`, names shorter than three characters, built-in role names,
