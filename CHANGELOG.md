@@ -11,6 +11,10 @@ short line in plain words (what the user gets, not how).
 
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
+### Changed
+
+- An export of one video file comes as a ZIP with `export.txt` too, so whoever receives it can see who exported it and check its SHA-256.
+
 ## [0.1.0] - 2026-12-16
 
 The first release. For Milestone XProtect 2026. The installer is not signed, so Windows warns at the download:

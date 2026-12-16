@@ -18,8 +18,7 @@
 //! camera's times jump about inside a group, the pictures are spread by the median distance.
 //!
 //! An export's files are kept in a folder of their own (`exports/<id>/0`, `1`, …) with a note
-//! beside it (`exports/<id>.json`). One video file is downloaded as it is; more files (several
-//! cameras, a file split at its size limit, still images) are downloaded as one ZIP that is put
+//! beside it (`exports/<id>.json`). They are downloaded as one ZIP, one video file too, that is put
 //! together while it is sent (api/support.rs, `stored_layout`), with `export.txt` in it: what
 //! was exported, by whom, and the SHA-256 of every file.
 
@@ -807,6 +806,12 @@ fn clean(name: &str) -> String {
     // Cut first: Windows takes no folder that ends with a space or a dot, and still images go into one.
     let clean = clean.trim().chars().take(80).collect::<String>();
     let clean = clean.trim_end_matches([' ', '.']);
+    // Nor a file or folder with the name of a device, whatever its ending: "AUX.mp4" may not unpack.
+    let first = clean.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let numbered = first.strip_prefix("COM").or(first.strip_prefix("LPT")).is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n));
+    if numbered || matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return format!("_{clean}");
+    }
     if clean.is_empty() { "Camera".into() } else { clean.to_string() }
 }
 
@@ -862,17 +867,11 @@ impl Job {
         self.cameras.iter().enumerate().filter(|(i, _)| !missed.contains(i)).map(|(_, c)| c.clone()).collect()
     }
 
-    /// Whether the download is a ZIP: more than one file, or still images.
-    pub fn zipped(&self) -> bool {
-        matches!(self.format, Format::Stills { .. }) || self.status.lock().unwrap().files.len() != 1
-    }
-
     /// The name the download gets in the browser: the camera (or how many) and the span, of the cameras that are in it.
     pub fn file_name(&self) -> String {
         let cameras = Some(self.exported()).filter(|c| !c.is_empty()).unwrap_or_else(|| self.cameras.clone());
         let what = if cameras.len() == 1 { clean(&cameras[0].1) } else { format!("{} cameras", cameras.len()) };
-        let extension = if self.zipped() { "zip" } else { self.format.extension() };
-        format!("{what} {} to {}.{extension}", local(self.from, "%Y-%m-%d %H.%M.%S"), local(self.to, "%H.%M.%S"))
+        format!("{what} {} to {}.zip", local(self.from, "%Y-%m-%d %H.%M.%S"), local(self.to, "%H.%M.%S"))
     }
 
     pub fn json(&self) -> Value {
@@ -1266,8 +1265,8 @@ impl Exports {
         tokio::task::spawn_blocking(move || exports.package_now(&job)).await.ok().flatten()
     }
 
-    /// What the download of a finished export is made of: its one video file as it is, or a ZIP
-    /// of its files with `export.txt` first. None while it is not done or when a file is missing.
+    /// What the download of a finished export is made of: a ZIP of its files with `export.txt`
+    /// first. None while it is not done or when a file is missing.
     fn package_now(&self, job: &Job) -> Option<Package> {
         let files = {
             let status = job.status.lock().unwrap();
@@ -1282,10 +1281,6 @@ impl Exports {
         }
         if files.is_empty() {
             return None;
-        }
-        if !job.zipped() {
-            let kind = if job.format == Format::Mkv { "video/x-matroska" } else { "video/mp4" };
-            return Some(Package { length: files[0].size, sources: vec![Source::File(paths.remove(0), files[0].size)], kind, name: job.file_name() });
         }
         let note = Bytes::from(job.note());
         let mut crc = flate2::Crc::new();
@@ -1322,7 +1317,9 @@ impl Exports {
     pub(crate) fn plant(&self, who: &str, camera: &str, name: &str, bytes: &[u8]) -> Arc<Job> {
         let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None };
         let job = Job::new(who, &order);
-        let made = Made { name: format!("{name}.mkv"), size: bytes.len() as u64, sha256: String::new(), crc: 0 };
+        let mut crc = flate2::Crc::new();
+        crc.update(bytes);
+        let made = Made { name: format!("{name}.mkv"), size: bytes.len() as u64, sha256: String::new(), crc: crc.sum() };
         *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: bytes.len() as u64, at: 20_000, pictures: 1, codec: "H.264".into(), ended: Some(Utc::now()), camera: 0, files: vec![made], missed: vec![] };
         std::fs::create_dir_all(self.files_of(job.id)).unwrap();
         std::fs::write(self.files_of(job.id).join("0"), bytes).unwrap();
@@ -2306,7 +2303,7 @@ pub(crate) mod tests {
         assert_eq!((read.cues.clone(), read.codec.as_str(), read.size, read.date_ms, status.pictures), (vec![0, 1000, 2000, 3000], "V_MPEG4/ISO/AVC", (1280, 720), 11_000, 18));
         assert_eq!(read.blocks[0].2, length_prefixed(&h264_key(1280, 720, 400)));
         // The name of the download holds nothing a file name may not.
-        assert!(job.file_name().starts_with("Front_ door_ 19") && job.file_name().ends_with(".mkv"), "{}", job.file_name());
+        assert!(job.file_name().starts_with("Front_ door_ 19") && job.file_name().ends_with(".zip"), "{}", job.file_name());
         // Written down, with the camera, the span and the size (a moment after the file is done).
         for _ in 0..200 {
             if b.store.audit_page("Export created", 0, 10).1 > 0 {
@@ -2368,6 +2365,17 @@ pub(crate) mod tests {
         reading.pieces().fold(vec![], |mut all, piece| async move { all.extend_from_slice(&piece.unwrap()); all }).await
     }
 
+    /// Reads a download up to the first piece of its video, 256 KB; answers how much went out.
+    async fn begun(reading: &mut Reading) -> u64 {
+        let mut out = 0;
+        // The head of export.txt, export.txt, and the head of the video.
+        for _ in 0..3 {
+            out += reading.piece().await.unwrap().unwrap().len() as u64;
+        }
+        assert_eq!(reading.piece().await.unwrap().unwrap().len(), 256 * 1024);
+        out + 256 * 1024
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_download_that_took_the_whole_file_deletes_the_export_and_one_that_stopped_keeps_it() {
         let b = bench(crate::live::Limits::default()).await;
@@ -2380,32 +2388,34 @@ pub(crate) mod tests {
         let entries = || b.store.audit_page("Export downloaded", 0, 10).0;
         let open = |who: &'static str, job: &Arc<Job>| { let (exports, job) = (exports.clone(), job.clone()); async move { exports.read(who, &job).await } };
 
-        // A download that stops after its first piece: the export stays as it was, and the entry says so.
+        // A download that stops after the first piece of its video: the export stays as it was, and the entry says so.
         let mut half = open("Ann", &job).await.unwrap();
-        assert_eq!((half.length(), half.piece().await.unwrap().unwrap().len()), (600_000, 256 * 1024));
+        let (length, out) = (half.length(), begun(&mut half).await);
+        let size = size_text(length);
         drop(half);
         assert_eq!((exports.list("ann").len(), files(&job.id), exports.file("ann", &id).is_some()), (1, 2, true));
         let said = entries();
-        assert!(said.len() == 1 && !said[0].success && said[0].detail == "Front door: the download stopped after 256 KB of 586 KB; the export is kept", "{said:?}");
+        assert!(said.len() == 1 && !said[0].success && said[0].detail == format!("Front door: the download stopped after {} of {size}; the export is kept", size_text(out)), "{said:?}");
 
         // Two at once: the one that ends first takes nothing away from under the other, and the export goes with the last.
         let (first, second) = (open("Ann", &job).await.unwrap(), open("Ann", &job).await.unwrap());
-        assert_eq!(all_of(first).await, bytes);
+        let zip = all_of(first).await;
+        assert!(zip.len() as u64 == length && unzip(&zip)[1].1 == bytes);
         assert_eq!((exports.list("ann").len(), files(&job.id)), (1, 2));
-        assert_eq!(all_of(second).await, bytes);
+        assert!(all_of(second).await == zip);
         until("the files of the export that was downloaded are deleted", || files(&job.id) == 0).await;
         assert_eq!((exports.list("ann").len(), files(&job.id), exports.file("ann", &id).is_none()), (0, 0, true));
         let said = entries();
         assert_eq!(said.len(), 3);
-        assert!(said.iter().any(|e| e.success && e.detail == "Front door: 586 KB; the export is deleted when another download of it has ended"), "{said:?}");
-        assert!(said.iter().any(|e| e.success && e.detail == "Front door: 586 KB; the export was deleted from the service"), "{said:?}");
+        assert!(said.iter().any(|e| e.success && e.detail == format!("Front door: {size}; the export is deleted when another download of it has ended")), "{said:?}");
+        assert!(said.iter().any(|e| e.success && e.detail == format!("Front door: {size}; the export was deleted from the service")), "{said:?}");
         // Deleting is the download's own: no entry "Export deleted" beside it.
         assert!(!b.store.audit_page("", 0, 50).0.iter().any(|e| e.action == "Export deleted"));
 
         // A file that something else holds open cannot be deleted on Windows: the export is off the list all the same, and the file goes with the next tidy.
         let held = exports.plant("ann", CAMERA, "Back door", b"0123456789");
         let holder = { use std::os::windows::fs::OpenOptionsExt; std::fs::OpenOptions::new().read(true).share_mode(1).open(exports.files_of(held.id).join("0")).unwrap() };
-        assert_eq!(all_of(open("Ann", &held).await.unwrap()).await, b"0123456789");
+        assert_eq!(unzip(&all_of(open("Ann", &held).await.unwrap()).await)[1].1, b"0123456789");
         assert!(exports.list("ann").is_empty() && exports.files_of(held.id).join("0").exists());
         until("the files that could not be deleted are kept for the tidy", || exports.left.lock().unwrap().contains(&held.id)).await;
         assert!(exports.files_of(held.id).join("0").exists());
@@ -2421,20 +2431,20 @@ pub(crate) mod tests {
         while let Some(piece) = reading.piece().await { got.extend_from_slice(&piece.unwrap()); }
         drop(reading);
         until("the files of the export deleted while it was downloaded are deleted", || files(&going.id) == 0).await;
-        assert!(got == bytes && exports.list("ann").is_empty());
+        assert!(unzip(&got)[1].1 == bytes && exports.list("ann").is_empty());
         // And one that was deleted before the download began has nothing to hand out.
         assert!(open("Ann", &going).await.is_none());
 
         // Deleted by its owner while a download of it stopped half way: the entry says that it is gone, not that it is kept.
         let gate = exports.plant("ann", CAMERA, "Gate", &bytes);
         let mut reading = open("Ann", &gate).await.unwrap();
-        reading.piece().await.unwrap().unwrap();
+        let (size, out) = (size_text(reading.length()), begun(&mut reading).await);
         assert!(exports.remove("ann", &gate.id.to_string()).await.is_some());
         assert_eq!(files(&gate.id), 2, "not deleted under the download");
         drop(reading);
         until("the files of the export its owner deleted are deleted", || files(&gate.id) == 0).await;
         let said = entries();
-        assert!(said.iter().any(|e| !e.success && e.detail == "Gate: the download stopped after 256 KB of 586 KB; the export was deleted by its owner meanwhile"), "{said:?}");
+        assert!(said.iter().any(|e| !e.success && e.detail == format!("Gate: the download stopped after {} of {size}; the export was deleted by its owner meanwhile", size_text(out))), "{said:?}");
         assert!(!said.iter().any(|e| e.detail.starts_with("Gate: ") && e.detail.ends_with("the export is kept")), "{said:?}");
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -2462,7 +2472,7 @@ pub(crate) mod tests {
             blocks += read.blocks.len();
         }
         assert_eq!((blocks as u64, status.pictures, status.bytes), (status.pictures, 29 * 5 + 1, status.files.iter().map(|f| f.size).sum::<u64>()));
-        assert!(job.zipped() && job.file_name().ends_with(".zip"));
+        assert!(job.file_name().ends_with(".zip"));
 
         // Two at once; a third is told to wait. (A stand-in that never answers keeps them running.)
         b.fake.set(|s| s.recorded = vec![]);
@@ -2773,6 +2783,22 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_video_file_comes_with_who_why_and_its_checksum_too() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000]);
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        let job = exports.start("ann", Order { reason: Some("Incident 42".into()), ..one(CAMERA, "Front door", 10_000, 13_500) }).map_err(|r| r.sentence).unwrap();
+        assert_eq!(finished(&job).await.state, "done");
+        assert!(job.file_name().starts_with("Front door ") && job.file_name().ends_with(".zip"), "{}", job.file_name());
+        let inside = unzip(&download(&exports, "ann", &job).await);
+        assert_eq!(inside.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["export.txt", "Front door.mkv"]);
+        let note = String::from_utf8(inside[0].1.clone()).unwrap();
+        assert!(note.contains("Exported by: ann\r\n") && note.contains("Reason: Incident 42\r\n") && note.contains(&format!("{}  Front door.mkv\r\n", sha(&inside[1].1))), "{note}");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn several_cameras_go_into_one_zip_with_their_checksums_and_one_that_cannot_be_read_is_said_as_not_exported() {
         let b = bench(crate::live::Limits::default()).await;
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000]);
@@ -2788,7 +2814,7 @@ pub(crate) mod tests {
         assert_eq!(status.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Front door.mp4", "front door (2).mp4"]);
         // Named by the cameras that are in it: the one that could not be read is not.
         assert_eq!(job.exported().iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), ["Front door", "front door"]);
-        assert!(job.zipped() && job.file_name().starts_with("2 cameras ") && job.file_name().ends_with(".zip"), "{}", job.file_name());
+        assert!(job.file_name().starts_with("2 cameras ") && job.file_name().ends_with(".zip"), "{}", job.file_name());
         let package = exports.package(&job).await.unwrap();
         assert_eq!(package.kind, "application/zip");
         let zip = download(&exports, "ann", &job).await;
@@ -2811,15 +2837,21 @@ pub(crate) mod tests {
         // The camera that could not be read is not among the exported ones: it is named with why.
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with("on this port); reason: \"Incident 42\""), "{}", created.detail);
 
-        // Of two cameras one is left: one file, named by its camera, as a download of one camera; after a restart too.
+        // Of two cameras one is left: the ZIP is named by its camera and says which one is missing; after a restart too.
         let alone = exports.start("ann", Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&alone).await.state, "done");
         let note = folder.join(format!("{}.json", alone.id));
         until("the note of the export is written", || std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| Job::kept(&v)).is_some()).await;
-        for job in [alone.clone(), Exports::with(b.live.clone(), folder.clone(), Limits::default()).job("ann", &alone.id.to_string()).expect("kept over a restart")] {
+        let again = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        let kept = again.job("ann", &alone.id.to_string()).expect("kept over a restart");
+        for job in [&alone, &kept] {
             assert_eq!(job.exported(), [(CAMERA.to_string(), "Front door".to_string())]);
-            assert!(!job.zipped() && job.file_name().starts_with("Front door ") && job.file_name().ends_with(".mp4"), "{}", job.file_name());
+            assert!(job.file_name().starts_with("Front door ") && job.file_name().ends_with(".zip"), "{}", job.file_name());
         }
+        let inside = unzip(&download(&again, "ann", &kept).await);
+        assert_eq!(inside.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["export.txt", "Front door.mp4"]);
+        let note = String::from_utf8(inside[0].1.clone()).unwrap();
+        assert!(note.contains("Cameras: Front door\r\n") && note.contains("Note: Far camera: ") && note.contains(&format!("{}  Front door.mp4\r\n", sha(&inside[1].1))), "{note}");
 
         // Nothing of any camera: the export fails and says why for each.
         let none = exports.start("ann", Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
@@ -3048,5 +3080,11 @@ pub(crate) mod tests {
         // A folder of still images with such a name cannot be unpacked on Windows.
         assert_eq!(clean(&format!("{} . tail", "x".repeat(78))), "x".repeat(78));
         assert_eq!((clean(" Door. . "), clean(" ... ")), ("Door".to_string(), "Camera".to_string()));
+    }
+
+    #[test]
+    fn a_camera_with_the_name_of_a_windows_device_gets_a_file_that_can_be_unpacked() {
+        assert_eq!(["AUX", "nul", "Con.1", "COM1", "lpt9 ", "COM¹", "LPT³"].map(clean), ["_AUX", "_nul", "_Con.1", "_COM1", "_lpt9", "_COM¹", "_LPT³"]);
+        assert_eq!(["Auxiliary", "COM10", "Gate COM1", "COM"].map(clean), ["Auxiliary", "COM10", "Gate COM1", "COM"]);
     }
 }

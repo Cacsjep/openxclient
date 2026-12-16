@@ -5665,6 +5665,7 @@ mod tests {
         let bytes: Vec<u8> = (0..700_000u32).map(|i| (i % 249) as u8).collect();
         let job = app.exports.plant("boss", CAM1, "Gate", &bytes);
         let file = format!("/api/exports/{}/file", job.id);
+        let length = app.exports.package(&job).await.unwrap().length;
         let entries = || app.store.audit_page("Export downloaded", 0, 10).0;
         let deleted = || app.store.audit_page("", 0, 100).0.iter().filter(|e| e.action == "Export deleted").count();
         // Not signed in, and somebody else: nothing, and the export stays.
@@ -5672,16 +5673,17 @@ mod tests {
         assert_eq!(ask(at, "GET", &file, &[("Cookie", &sub)], "").await, (404, "This export no longer exists".into()));
         // The page asks first (HEAD): the length, no file, no entry, and nothing is deleted.
         let (status, head, body) = ask_whole(at, "HEAD", &file, &[("Cookie", &boss)], "").await;
-        assert_eq!((status, header(&head, "content-length"), body.len()), (200, Some("700000"), 0));
+        assert_eq!((status, header(&head, "content-length"), body.len()), (200, Some(length.to_string().as_str()), 0));
         // A part of the file is not handed out: whoever asks for a range gets the whole file, so no part ever counts as the download.
         // Here the reader goes away after the begin of a file that is far larger than what a connection holds on its way: the export stays.
         let large = app.exports.plant("boss", CAM1, "Gate", &vec![7u8; 48 * 1024 * 1024]);
+        let large_length = app.exports.package(&large).await.unwrap().length.to_string();
         {
             let mut stream = tokio::net::TcpStream::connect(at).await.unwrap();
             stream.write_all(wire(at, "GET", &format!("/api/exports/{}/file", large.id), &[("Cookie", &boss), ("Range", "bytes=0-99")], "").as_bytes()).await.unwrap();
             let mut some = [0u8; 2000];
             stream.read_exact(&mut some).await.unwrap();
-            assert!(String::from_utf8_lossy(&some).starts_with("HTTP/1.1 200") && header(&String::from_utf8_lossy(&some[..300]), "content-length") == Some("50331648"));
+            assert!(String::from_utf8_lossy(&some).starts_with("HTTP/1.1 200") && header(&String::from_utf8_lossy(&some[..300]), "content-length") == Some(large_length.as_str()));
         }
         for _ in 0..300 {
             if !entries().is_empty() {
@@ -5696,7 +5698,7 @@ mod tests {
 
         // The whole download: every byte, then the export is off the list and its files are gone, with one entry that says both.
         let (status, head, body) = ask_whole(at, "GET", &file, &[("Cookie", &boss), ("X-Request-Id", "rid0export01")], "").await;
-        assert!(status == 200 && body == bytes && header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"Gate ")), "{head}");
+        assert!(status == 200 && body.len() as u64 == length && crate::export::tests::unzip(&body)[1].1 == bytes && header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"Gate ")), "{head}");
         for _ in 0..300 {
             if app.exports.list("boss").is_empty() {
                 break;
@@ -5706,7 +5708,7 @@ mod tests {
         assert!(app.exports.list("boss").is_empty() && app.exports.file("boss", &job.id.to_string()).is_none());
         let said = entries();
         let whole: Vec<_> = said.iter().filter(|e| e.success).collect();
-        assert!(said.len() == 2 && whole.len() == 1 && whole[0].user == "boss" && whole[0].rid == "rid0export01" && whole[0].detail == "Gate: 684 KB; the export was deleted from the service", "{said:?}");
+        assert!(said.len() == 2 && whole.len() == 1 && whole[0].user == "boss" && whole[0].rid == "rid0export01" && whole[0].detail == format!("Gate: {}; the export was deleted from the service", crate::export::size_text(length)), "{said:?}");
         assert_eq!(deleted(), 1);
         assert_eq!(ask(at, "GET", &file, &[("Cookie", &boss)], "").await, (404, "This export no longer exists".into()));
 
