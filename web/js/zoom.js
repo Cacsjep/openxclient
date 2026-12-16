@@ -119,6 +119,7 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
   box.addEventListener('pointermove', (e) => {
     const p = points.get(e.pointerId);
     if (!p) return;
+    if (!e.buttons) { end(e); return; } // let go outside the cell, which said nothing of it: no drag
     if (!allowed()) { points.clear(); panning = false; box.classList.remove('panning'); return; }
     const before = [...points.values()].map((q) => ({ x: q.x, y: q.y }));
     const dx = e.clientX - p.x;
