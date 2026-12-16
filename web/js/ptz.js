@@ -3,15 +3,15 @@
 // moving" twice a second while the pointer is down, and stops on release, when the window
 // loses the focus, when the tab is hidden and when the layer goes. Should all of that fail,
 // the service stops the camera two seconds after the last word.
-import { h, svg, matches, toast } from './util.js';
+import { h, svg, toast } from './util.js';
 import { get, report, socketUrl } from './api.js';
-import { formDialog } from './ui.js';
+import { presetMenu } from './presets.js';
 
 const ARROW = svg('M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z');
 const HOME = svg('M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z');
 const PLUS = svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z');
 const MINUS = svg('M19,13H5V11H19V13Z');
-const PRESET = svg('M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z');
+export const PRESET = svg('M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z');
 const KEEP_EVERY = 500; // ms between two "still moving"
 const SEND_EVERY = 210; // a changed direction goes out at most this often (five a second, with room)
 const PAD_SPEED = 0.5;
@@ -20,7 +20,7 @@ const WHEEL_FOR = 450; // one notch of the wheel zooms for this long
 
 /**
  * The layer for one camera. `picture()` gives the canvas with the live picture (for the place
- * of a press in the picture), `fills()` whether it is stretched to the whole cell. Answers { el, destroy }.
+ * of a press in the picture), `fills()` whether it is stretched to the whole cell. Answers { el, go, destroy }.
  */
 export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
   let ws = null;
@@ -35,7 +35,6 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
   let later = null;
   let wheelEnd = null;
   let saidAt = 0;
-  let presetsFor = null;
   // The recording server refused the move (someone with a higher priority has the camera):
   // nothing more is asked while this gesture lasts. Letting go ends it; the next one tries again.
   let refused = false;
@@ -53,7 +52,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
     dir('Down and left', -1, -1, -135), dir('Down', 0, -1, 180), dir('Down and right', 1, -1, 135));
   const zoomIn = h('button', { class: 'ptz-b', type: 'button', 'aria-label': 'Zoom in', 'data-tip': 'Zoom in', dataset: { zoom: 1 }, prop: { innerHTML: PLUS } });
   const zoomOut = h('button', { class: 'ptz-b', type: 'button', 'aria-label': 'Zoom out', 'data-tip': 'Zoom out', dataset: { zoom: -1 }, prop: { innerHTML: MINUS } });
-  const presets = h('button', { class: 'ptz-b', type: 'button', 'aria-label': 'Presets', 'data-tip': 'Go to a preset', prop: { innerHTML: PRESET } });
+  const presets = h('button', { class: 'ptz-b', type: 'button', 'aria-label': 'Presets', 'data-tip': 'Presets', hidden: true, prop: { innerHTML: PRESET } });
   const side = h('div', { class: 'ptz-side' }, zoomIn, zoomOut, presets);
   const el = h('div', { class: 'ptz', tabindex: '0', 'aria-label': `Move ${name}` }, ring, h('div', { class: 'ptz-tools' }, pad, side), status);
   const home = pad.querySelector('.home');
@@ -61,6 +60,8 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
   let quiet = null; // a word of what is going on goes again by itself; what came after it stays
   const say = (text, bad = false) => { clearTimeout(quiet); status.textContent = text; status.classList.toggle('bad', bad); status.hidden = !text; };
   const send = (m) => { try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } } catch { /* the close that follows is handled */ } return false; };
+  /** Sends the camera to a preset; whether it could be asked for here. */
+  const go = (preset) => { stop(); return ready && send({ type: 'preset', name: preset }); };
   const same = (a, b) => a && b && a.pan === b.pan && a.tilt === b.tilt && a.zoom === b.zoom;
 
   /** Sends what the pointer asks for: a new direction not more often than the service lets through. */
@@ -168,7 +169,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
   el.addEventListener('keyup', (e) => { if (e.target === el && KEYS[e.key]) { e.preventDefault(); e.stopPropagation(); keyOn = null; stop(); } });
   el.addEventListener('blur', () => { if (keyOn === el) { keyOn = null; if (want) stop(); } });
   home.addEventListener('click', (e) => { e.stopPropagation(); stop(); if (send({ type: 'home' })) say('Going to the home position…'); });
-  presets.addEventListener('click', (e) => { e.stopPropagation(); stop(); send({ type: 'presets' }); presetsFor = 'list'; });
+  presets.addEventListener('click', (e) => { e.stopPropagation(); stop(); presetMenu({ id: cameraId, name }, presets, go); });
   for (const b of [home, presets, ring]) b.addEventListener('dblclick', (e) => e.stopPropagation());
 
   // The wheel: a short zoom per notch; notches that follow each other are one longer zoom.
@@ -209,7 +210,6 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
       else if (m.type === 'moving') say('');
       else if (m.type === 'stopped') { if (m.text) { stop(); say(m.text, true); } }
       else if (m.type === 'done') say(m.what === 'preset' ? `Going to ${m.name}…` : m.what === 'home' ? 'Going to the home position…' : '');
-      else if (m.type === 'presets') { if (presetsFor) { presetsFor = null; pickPreset(m.presets || [], m.allowed !== false); } }
       else if (m.type === 'error') {
         want = sent = null;
         clearInterval(keep);
@@ -242,25 +242,6 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
     };
   }
 
-  async function pickPreset(list, allowed) {
-    if (!list.length) return toast('This camera has no presets. Presets are made in XProtect.', { kind: 'bad' });
-    if (!allowed) return toast('Milestone does not allow you to send this camera to a preset.', { kind: 'bad' });
-    let picked = null;
-    const rows = h('div', { class: 'group ptz-presets' });
-    const find = h('ak-field', { type: 'search', placeholder: 'Search presets…' });
-    const paint = () => {
-      const shown = list.filter((p) => matches(p, find.value || ''));
-      rows.replaceChildren(...(shown.length ? shown.map((p) => h('button', { class: `row${p === picked ? ' on' : ''}`, type: 'button', 'aria-pressed': p === picked ? 'true' : 'false', onclick: () => { picked = p; paint(); } }, h('span', { class: 'grow title' }, p))) : [h('ak-empty', { heading: 'No preset with this name' })]));
-    };
-    find.addEventListener('input', paint);
-    paint();
-    await formDialog({ title: `Presets of ${name}`, body: [find, rows], enter: false, primary: { label: 'Go to preset', run: () => {
-      if (!picked) throw new Error('Pick a preset first.');
-      if (!send({ type: 'preset', name: picked })) throw new Error('There is no connection for moving the camera.');
-    } } });
-    return undefined;
-  }
-
   const away = () => stop();
   const hidden = () => { if (document.hidden) stop(); };
   window.addEventListener('blur', away);
@@ -272,6 +253,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
     if (dead) return;
     caps = { center: !!c.center, home: !!c.home, diagonal: c.diagonal !== false, preset: !!c.preset };
     home.hidden = !caps.home;
+    presets.hidden = !caps.preset;
     el.classList.toggle('can-center', caps.center);
     for (const b of pad.querySelectorAll('[data-pan]')) if (Number(b.dataset.pan) && Number(b.dataset.tilt)) b.style.visibility = caps.diagonal ? '' : 'hidden';
   }, () => {});
@@ -279,6 +261,7 @@ export function ptzLayer({ cameraId, name, picture, fills = () => false }) {
 
   return {
     el,
+    go,
     destroy() {
       if (dead) return;
       stop();

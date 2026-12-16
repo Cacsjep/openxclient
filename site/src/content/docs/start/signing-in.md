@@ -68,6 +68,7 @@ What a role needs, measured on XProtect 2026 R2:
 | Watch live pictures | Cameras: *View live* |
 | Watch recordings | Cameras: *Playback*; for the timeline and previous / next recording also *Read sequences* |
 | Move a PTZ camera, go to a preset | The PTZ permissions of the camera, with the role's PTZ priority |
+| Make, change and delete PTZ presets; lock them | Cameras: the permission to manage PTZ presets; to manage locked presets |
 | Export recordings | Cameras: *Export* |
 | Change a camera (name, description, settings, streams) | Cameras: *Edit*, set under overall security. Milestone does not take it for a single camera. |
 | Create and change device groups | Management Server: *Edit* |

@@ -134,6 +134,9 @@ pub struct Visible {
     pub export: std::collections::HashSet<String>,
     pub ptz: std::collections::HashSet<String>,
     pub preset: std::collections::HashSet<String>,
+    /// Whose presets it may make, change and delete, and lock.
+    pub preset_edit: std::collections::HashSet<String>,
+    pub preset_lock: std::collections::HashSet<String>,
     pub hardware: std::collections::HashSet<String>,
     pub recorders: std::collections::HashSet<String>,
 }
@@ -1942,7 +1945,7 @@ impl Milestone {
         let read = with(&cameras, "GENERIC_READ");
         // Watching needs reading too, as everything on a device does.
         let also = |action: &str| -> std::collections::HashSet<String> { with(&cameras, action).into_iter().filter(|id| read.contains(id)).collect() };
-        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ") })
+        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ") })
     }
 
     /// The effective permissions of a role on every device of one kind ("cameras"), with the

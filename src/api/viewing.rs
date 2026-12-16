@@ -39,7 +39,7 @@ pub(crate) const NO_SEQUENCES: &str = "Milestone does not allow you to read the 
 pub(crate) const EXPORT_NO_LONGER: &str = "Milestone no longer allows you to export the recordings of this camera, so this export cannot be downloaded";
 
 /// What a user may do with a camera. An administrator may all of it.
-fn may(seen: &Option<Arc<Visible>>, id: &str, of: fn(&Visible) -> &HashSet<String>) -> bool {
+pub(super) fn may(seen: &Option<Arc<Visible>>, id: &str, of: fn(&Visible) -> &HashSet<String>) -> bool {
     seen.as_ref().is_none_or(|s| of(s).contains(&id.to_lowercase()))
 }
 
@@ -69,7 +69,7 @@ async fn there(app: &App, seen: &Option<Arc<Visible>>, id: &str) -> Result<(), A
     }
 }
 
-fn camera_id(id: &str) -> Result<String, ApiError> {
+pub(super) fn camera_id(id: &str) -> Result<String, ApiError> {
     Uuid::parse_str(id.trim()).map(|id| id.to_string()).map_err(|_| bad("This is not the id of a camera"))
 }
 

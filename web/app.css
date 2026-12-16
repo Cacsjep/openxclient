@@ -929,7 +929,7 @@
   .ptz-say { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); max-width: 80%; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, #000 62%, transparent); color: #fff; pointer-events: none; text-align: center; }
   .ptz-say.bad { background: color-mix(in srgb, var(--red) 82%, #000); } .ptz-say:empty { display: none; }
   @container (max-height: 170px) { .ptz-tools { display: none; } }
-  .ptz-presets { max-height: 46vh; overflow-y: auto; margin-top: 8px; } .ptz-presets .row.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .presets { overflow-wrap: anywhere; } .ak-dialog .presets { max-height: min(52vh, 420px); overflow-y: auto; }
   @media (max-width: 1100px) { .vw-said { display: none; } }
   /* The tabs of the Viewing mode (tabs.js): a row on the page colour above the pictures, as high as the round button
      beside it; with it the button no longer lies on a picture, and the grid has all its corners. */
