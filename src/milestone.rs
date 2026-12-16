@@ -282,6 +282,35 @@ pub fn breaker(base: &str) -> std::sync::Arc<Breaker> {
     BREAKERS.lock().unwrap_or_else(|e| e.into_inner()).entry(base.to_lowercase()).or_insert_with(|| std::sync::Arc::new(Breaker { base: base.to_string(), trip: Default::default() })).clone()
 }
 
+/// A request that may go out: says how it ended with `leave`. Dropped without it (its tab closed,
+/// a time limit around it) it lets the next request try instead, so that a trial nobody waits for
+/// any more does not keep the door shut.
+#[must_use]
+pub(crate) struct Entered<'a> {
+    breaker: &'a Breaker,
+    /// This is the one request that tries again, since then.
+    probe: Option<Instant>,
+}
+
+impl Entered<'_> {
+    /// How the request ended: `failed` is why Milestone could not be said to have answered.
+    pub(crate) fn leave(mut self, failed: Option<&str>) {
+        self.probe = None;
+        self.breaker.leave(failed);
+    }
+}
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        if self.probe.is_some() {
+            let mut trip = self.breaker.trip.lock().unwrap_or_else(|e| e.into_inner());
+            if trip.probing == self.probe {
+                trip.probing = None;
+            }
+        }
+    }
+}
+
 impl Breaker {
     fn held(seconds: u64) -> MsError {
         MsError { message: format!("{NOT_ANSWERING}{} s.", seconds.max(1)), status: Some(503), bad_login: false }
@@ -296,25 +325,25 @@ impl Breaker {
 
     /// Before a request goes out. An error while nothing is sent; once the time is over, one
     /// request passes and the others wait for how it ends.
-    pub(crate) fn enter(&self) -> Res<()> {
+    pub(crate) fn enter(&self) -> Res<Entered<'_>> {
         let mut trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(until) = trip.open_until else { return Ok(()) };
+        let Some(until) = trip.open_until else { return Ok(Entered { breaker: self, probe: None }) };
         let now = Instant::now();
         if now < until {
             STATS.held_back.fetch_add(1, Relaxed);
             return Err(Breaker::held(until.saturating_duration_since(now).as_secs_f64().ceil() as u64));
         }
-        // A request that was given up (its tab closed) must not keep the door shut for good.
+        // One that takes longer than any request may is not waited for.
         if trip.probing.is_some_and(|since| since.elapsed() < Duration::from_secs(90)) {
             STATS.held_back.fetch_add(1, Relaxed);
             return Err(Breaker::held(2));
         }
         trip.probing = Some(now);
-        Ok(())
+        Ok(Entered { breaker: self, probe: Some(now) })
     }
 
-    /// How a request ended: `failed` is why Milestone could not be said to have answered.
-    pub(crate) fn leave(&self, failed: Option<&str>) {
+    /// See `Entered::leave`.
+    fn leave(&self, failed: Option<&str>) {
         let mut trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
         match failed {
             None => {
@@ -858,17 +887,15 @@ impl Milestone {
                 }
             }
         }
-        if !entered {
-            self.breaker.enter()?;
-        }
+        let ours = if entered { None } else { Some(self.breaker.enter()?) };
         let started = Instant::now();
         let form = [("grant_type", "password"), ("client_id", CLIENT_ID), ("username", self.username.as_str()), ("password", self.password.as_str())];
         let resp = match self.http.post(format!("{}/API/IDP/connect/token", self.base)).form(&form).send().await {
             Ok(resp) => resp,
             Err(e) => {
                 let e = self.unreachable(&e);
-                if !entered {
-                    self.breaker.leave(Some(&e.message));
+                if let Some(ours) = ours {
+                    ours.leave(Some(&e.message));
                 }
                 crate::warn!("token not renewed {} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", &e.message));
                 return Err(e);
@@ -878,8 +905,8 @@ impl Milestone {
         // http://… that answers "go to https://…": said as that, to whoever sets the address.
         let elsewhere = resp.status().is_redirection().then(|| resp.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).and_then(|l| sends_on(resp.url(), l, "/API/IDP/connect/token"))).flatten();
         let body = resp.text().await.unwrap_or_default();
-        if !entered {
-            self.breaker.leave(no_answer(status, &body).then_some("the identity server answered with a fault"));
+        if let Some(ours) = ours {
+            ours.leave(no_answer(status, &body).then_some("the identity server answered with a fault"));
         }
         if !(200..300).contains(&status) {
             let said: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -1020,7 +1047,7 @@ impl Milestone {
         let result = {
             let _flying = InLine::new(&STATS.in_flight, &STATS.in_flight_most);
             match self.breaker.enter() {
-                Ok(()) => self.send_now(method.clone(), path, body, how, &mut tries, &mut status, (&mut own, &mut slot)).await,
+                Ok(entered) => self.send_now(entered, method.clone(), path, body, how, &mut tries, &mut status, (&mut own, &mut slot)).await,
                 Err(e) => Err(e),
             }
         }
@@ -1066,10 +1093,10 @@ impl Milestone {
     /// `how.again`: whether a fault of Milestone is tried again (a token that ran out always is).
     /// `how.quiet`: the request may carry a login, so nothing of a raw answer gets into the error.
     /// Counts in `tries` how often it was sent again and leaves the last status in `last`. Every
-    /// answer and every lack of one is told to the breaker; the caller has entered it.
+    /// answer and every lack of one is told to the breaker, which the caller has `entered`.
     /// `slots`: the login's own share and the slot of the request, both given back while it waits
     /// to be tried again: four requests of one login that wait would hold up all its others.
-    async fn send_now<'a>(&'a self, method: Method, path: &str, body: Option<Value>, how: How, tries: &mut u32, last: &mut Option<u16>, slots: (&mut Option<tokio::sync::SemaphorePermit<'a>>, &mut Option<tokio::sync::SemaphorePermit<'static>>)) -> Res<Value> {
+    async fn send_now<'a>(&'a self, mut entered: Entered<'a>, method: Method, path: &str, body: Option<Value>, how: How, tries: &mut u32, last: &mut Option<u16>, slots: (&mut Option<tokio::sync::SemaphorePermit<'a>>, &mut Option<tokio::sync::SemaphorePermit<'static>>)) -> Res<Value> {
         let (own, slot) = slots;
         let url = format!("{}/api/rest/v1/{}", self.base, path.trim_start_matches('/'));
         let mut fresh_token = false;
@@ -1081,7 +1108,7 @@ impl Milestone {
                     // No answer of the identity server, or a fault of it (5xx, no SQL connection), counts like
                     // no answer of the server; a refused login does not. Else a server that is out of
                     // breath while the token has run out would close the breaker with every request.
-                    self.breaker.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                    entered.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
                     return Err(e);
                 }
             };
@@ -1093,7 +1120,7 @@ impl Milestone {
                 Ok(resp) => resp,
                 Err(e) => {
                     let e = self.unreachable(&e);
-                    self.breaker.leave(Some(&e.message));
+                    entered.leave(Some(&e.message));
                     return Err(e);
                 }
             };
@@ -1103,13 +1130,13 @@ impl Milestone {
                 Ok(text) => text,
                 // Milestone did it, and what it said about it is lost: not the same as an empty answer.
                 Err(_) if (200..300).contains(&status) => {
-                    self.breaker.leave(None);
+                    entered.leave(None);
                     return Err(MsError::new(format!("{method} {path}: Milestone answered {status}, but the answer could not be read. Look in Management Client for what came of it.")));
                 }
                 Err(_) => String::new(),
             };
             let faulty = no_answer(status, &text);
-            self.breaker.leave(faulty.then(|| format!("{status} {}", error_text(&text, true))).as_deref());
+            entered.leave(faulty.then(|| format!("{status} {}", error_text(&text, true))).as_deref());
             if (200..300).contains(&status) {
                 return if text.trim().is_empty() { Ok(json!({})) } else { serde_json::from_str(&text).map_err(|_| MsError::new(format!("{method} {path}: the answer is not JSON"))) };
             }
@@ -1130,7 +1157,7 @@ impl Milestone {
                 *own = Some(self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
                 *slot = Some(SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
                 // Not once more when Milestone was given up on meanwhile.
-                self.breaker.enter()?;
+                entered = self.breaker.enter()?;
                 continue;
             }
             if how.draft && status == 400 {
@@ -1803,13 +1830,13 @@ impl Milestone {
                 STATS.wait_ms.fetch_add(waited, Relaxed);
                 STATS.wait_ms_most.fetch_max(waited, Relaxed);
                 let _flying = InLine::new(&STATS.in_flight, &STATS.in_flight_most);
-                self.breaker.enter()?;
+                let entered = self.breaker.enter()?;
                 let started = Instant::now();
                 let result = async {
                     let token = match self.token_for(false, true).await {
                         Ok((token, _)) => token,
                         Err(e) => {
-                            self.breaker.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                            entered.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
                             return Err(e);
                         }
                     };
@@ -1818,13 +1845,13 @@ impl Milestone {
                         Ok(resp) => resp,
                         Err(e) => {
                             let e = self.unreachable(&e);
-                            self.breaker.leave(Some(&e.message));
+                            entered.leave(Some(&e.message));
                             return Err(e);
                         }
                     };
                     let status = resp.status().as_u16();
                     let text = resp.text().await.unwrap_or_default();
-                    self.breaker.leave(no_answer(status, &text).then(|| format!("{status} SOAP ConfigurationApi {op}")).as_deref());
+                    entered.leave(no_answer(status, &text).then(|| format!("{status} SOAP ConfigurationApi {op}")).as_deref());
                     if status != 200 {
                         // Milestone's sentence only: never markup (a fault may repeat the request) and never a secret.
                         let fault = inner(&text, "faultstring").map(|f| f.split('<').next().unwrap_or("").split("&lt;").next().unwrap_or("").trim().to_string()).filter(|f| !f.is_empty()).map(|f| cut(&crate::log::scrub(&f))).unwrap_or_else(|| format!("answered {status}"));
@@ -1935,7 +1962,7 @@ impl Milestone {
 
     /// Writes the given permissions of one device or one device group (`resource` is then the
     /// resource of the groups) and leaves every other one as it is: Milestone merges (measured on
-    /// 2026 R2). So only what was changed is sent, see `permission_changes` in api.rs.
+    /// 2026 R2). So only what was changed is sent, see `permission_changes` in api/roles.rs.
     pub async fn set_device_permissions(&self, resource: &str, device_id: &str, role_id: &str, values: &BTreeMap<String, bool>) -> Res<()> {
         let mut body = Map::new();
         body.insert("userPath".into(), json!({ "type": "roles", "id": role_id }));
@@ -2041,8 +2068,7 @@ mod pace_tests {
     async fn a_path_that_is_not_one_of_ours_never_goes_out() {
         let (client, asked) = stand_in_milestone(|_, _| (200, "{}".into()));
         // Nothing is asked, so nothing is said about whether Milestone answers.
-        assert!(client.breaker().enter().is_ok());
-        client.breaker().leave(Some("no answer"));
+        client.breaker().enter().unwrap().leave(Some("no answer"));
         for wrong in ["roles/../basicUsers", "basicUsers/x#y", "roles/1?task=A?task=B"] {
             let e = client.call(Method::GET, wrong, None).await.unwrap_err();
             assert!(e.message.contains("was not sent"), "{}", e.message);
@@ -2340,6 +2366,27 @@ mod pace_tests {
         assert!(other.call(Method::GET, "roles", None).await.is_ok());
     }
 
+    #[tokio::test]
+    async fn a_trial_request_that_is_given_up_lets_the_next_one_try() {
+        // A server that takes the connection and never says a word.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", silent.local_addr().unwrap());
+        let client = Milestone::new(&ConnectionSettings { server_url, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        (0..5).for_each(|_| client.breaker().leave(Some("no answer")));
+        client.breaker.trip.lock().unwrap().open_until = Some(Instant::now());
+        let soon = Duration::from_millis(200);
+        // Its tab was closed, or a time limit around it ran out: of a request, and of a token alone.
+        assert!(tokio::time::timeout(soon, client.call(Method::GET, "sites", None)).await.is_err());
+        assert!(client.breaker().enter().is_ok(), "the next one may try");
+        assert!(tokio::time::timeout(soon, client.token(false)).await.is_err(), "it went out and was given up too");
+        let trial = client.breaker().enter().expect("the next one may try");
+        // Only one at a time still, and one that was given up says nothing about Milestone.
+        assert!(client.breaker().enter().is_err());
+        assert_eq!(client.breaker().state()["failuresInARow"], 5);
+        trial.leave(None);
+        assert_eq!(client.breaker().state()["open"], false);
+    }
+
     #[test]
     fn the_door_opens_for_one_request_and_stays_shut_longer_each_time_it_fails() {
         let door = breaker("http://breaker.test.invalid:1");
@@ -2349,25 +2396,23 @@ mod pace_tests {
             assert_eq!((door.wait(), door.enter().is_ok()), (None, true), "after {n}");
         }
         door.leave(Some("500"));
-        assert!((1..=5).contains(&wait(&door)) && door.enter().unwrap_err().status == Some(503));
+        assert!((1..=5).contains(&wait(&door)) && door.enter().err().unwrap().status == Some(503));
         // Its time is over: one may try, the others wait for how that ends.
         let over = |d: &Breaker| d.trip.lock().unwrap().open_until = Some(Instant::now());
         over(&door);
-        assert!(door.enter().is_ok());
-        assert!(door.enter().unwrap_err().message.starts_with(NOT_ANSWERING));
+        let one = door.enter().unwrap();
+        assert!(door.enter().err().unwrap().message.starts_with(NOT_ANSWERING));
         // It failed: shut again, for twice as long; and again, up to a minute.
-        door.leave(Some("no answer"));
+        one.leave(Some("no answer"));
         assert!((6..=10).contains(&wait(&door)), "{}", wait(&door));
         for at_most in [20, 40, 60, 60] {
             over(&door);
-            assert!(door.enter().is_ok());
-            door.leave(Some("no answer"));
+            door.enter().unwrap().leave(Some("no answer"));
             assert!((at_most / 2 + 1..=at_most).contains(&wait(&door)), "{} of {at_most}", wait(&door));
         }
         // An answer: open, and the next trouble starts with five seconds again.
         over(&door);
-        assert!(door.enter().is_ok());
-        door.leave(None);
+        door.enter().unwrap().leave(None);
         assert_eq!((door.wait(), door.enter().is_ok(), door.state()["timesOpened"].as_u64().is_some_and(|n| n >= 6)), (None, true, true), "{}", door.state());
         (0..5).for_each(|_| door.leave(Some("500")));
         assert!((1..=5).contains(&wait(&door)));

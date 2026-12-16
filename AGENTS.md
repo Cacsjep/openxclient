@@ -1384,7 +1384,8 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - **Breaker** (`milestone.rs`, per management server): after 5 requests in a row without an answer
   (5xx, timeout, no connection, also from the identity server when a token is fetched; a 4xx is an
   answer, a refused login too) nothing is sent for 5 s, then 10, 20, 40 and at most 60 s; then one
-  request probes, and its answer closes the breaker or doubles the wait. While it holds, callers get
+  request probes, and its answer closes the breaker or doubles the wait; a probe given up before its answer
+  (a closed tab, a time limit) lets the next request probe. While it holds, callers get
   503 with `retryIn` at once and `GET /api/status` has `milestoneWait`. Its state and the client's
   figures (calls, failures, longest wait for a slot) are in the server report. Do not add retry loops
   around it.

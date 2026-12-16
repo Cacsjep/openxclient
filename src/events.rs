@@ -69,10 +69,10 @@ pub async fn connect(client: &Milestone, accept_untrusted: bool, at: Option<Stri
         // Before the breaker is entered: the token enters it by itself, and says how that ended.
         let (token, expires) = client.token_expiring(fresh).await?;
         let _slot = crate::milestone::slot().await;
-        client.breaker().enter()?;
+        let entered = client.breaker().enter()?;
         let opened = Socket::open(&address, &token, accept_untrusted).await;
         // A refusal (401, 404) is an answer; nothing at all, or a fault of the server, is none.
-        client.breaker().leave(opened.as_ref().err().filter(|e| e.status.is_none_or(|s| s >= 500)).map(|e| e.message.as_str()));
+        entered.leave(opened.as_ref().err().filter(|e| e.status.is_none_or(|s| s >= 500)).map(|e| e.message.as_str()));
         match opened {
             Err(e) if e.status == Some(401) && !fresh => fresh = true,
             Err(e) => return Err(e),
