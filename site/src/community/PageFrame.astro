@@ -1,8 +1,10 @@
 ---
 // Starlight's page frame, plus the panel frame that paints the black page around the rounded panel (the community
-// look, as on the MS Community Plugins site).
+// look, as on the MS Community Plugins site), and the dialog that shows a picture large.
 import Default from '@astrojs/starlight/components/PageFrame.astro';
+import ImageZoom from '../components/ImageZoom.astro';
 ---
 
 <Default><slot name="header" slot="header" /><slot name="sidebar" slot="sidebar" /><slot /></Default>
 <div class="cl-frame" aria-hidden="true"></div>
+<ImageZoom />
