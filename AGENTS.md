@@ -1807,7 +1807,7 @@ two groups gets both. A value that is off on the device does not take away what 
 [C] **Read gate**: after the union nothing works without Read (`GENERIC_READ`), wherever Read comes
 from. The role editor shows the origin per cell (own, inherited with the group's name, both).
 
-**The two Clear tasks** [M] (on a device group, per role; tested on camera groups only):
+**The two Clear tasks** [M] (on a device group, per role; 2026 R2, alike on groups of all six kinds, a second role with the same rights untouched):
 
 - `ClearDeviceMemberPermissions`: clears what is set directly on the devices that are direct members.
 - `ClearHierarchyMembersPermissions`: clears the devices in the group and in all groups below, and what
@@ -2383,14 +2383,25 @@ only.
   parameters for every stop action Milestone offers (no tie to the start action was seen); the 18
   built-in ones are kept in `rule_stops.json`. [U] whether a stop action that does not belong to the
   start (StopRecording without StartRecording) is refused when the rule is written.
+- [M] 2026-12-16, through the product, 18 rules on an own user-defined event nobody triggers, each made switched
+  off, read back with every value as sent and deleted: `StartRecording` (delay −3; stop by timer and by event),
+  `PtzMoveToDefault`, `SetDeviceOutputState` (On, stop Off), `StartSetFramerate`, `StartSetRecordingFramerate`,
+  `StartFeed`, `StartRecordAllFrames`, `PausePatrolling` (stop `ResumePatrolling`), `RetrieveEdgeStorage`,
+  `VideoWallSetToPreset`, `VideoWallRemoveCameras`, `SendSNMPTrap`, `StartPluginOnDevices` (stop
+  `StopPluginOnDevices`), and plug-in actions with an item, one of them as stop action too. They were not run.
+  [U] never written: `PtzMoveToPreset`, `StartPatrolling`, `TriggerEventOnRemoteSite` (nothing to name at hand),
+  `DeviceChangeSettings` (`Settings`) and `RetrieveEdgeStorageTimeOrMetadata` (`StartTime`, `EndTime`): texts whose
+  form the definitions do not say. `VideoWallSetToCameras`, `VideoWallSetToText`, `ActivateArchiving` and
+  `SetMatrixView` cannot be completed in the product: `LISTED` has no list of `layouts`, `archiveStorages`, `matrix`.
 - **Plug-in actions** (`MIPAction:<id>`, `MIPAction2:<id>`): the 11 of the test system were offered at
   start and stop alike, with the same parameters and definitions (`start.<a>.Delay` / `stop.<a>.Delay`,
   `.Items`, `.Items2`). So the product offers as stop actions the plug-in actions the start offers, with
-  the keys of a look-ahead of the start with that action (`plugin_stop`; still no stop in it). [U] a
-  rule with a plug-in stop action was not written (no harmless plug-in action on the test system). Most
+  the keys of a look-ahead of the start with that action (`plugin_stop`; still no stop in it). [M] a
+  rule with a plug-in stop action was written and read back (above). Most
   of their `Items` are `pathList`s of `mipItems` / `mipKinds`, and nothing says of which kind: the picker
   lists every plug-in item under "<plug-in> › <kind>" (and every kind under its plug-in); an existing value
-  passes the check (a link of an allowed kind). [U] whether a plug-in action takes an item of another kind.
+  passes the check (a link of an allowed kind). [M] An item of a kind the action does not take is refused at the `POST`,
+  nothing made: 400 "… Object with id … does not match allowed item types of parameter Items2".
 - **Plug-in items and kinds** [M] 2026 R2: `GET mipItems` (no kind) lists the items of every kind (84 on the
   test system, 123 KB, 0.2 to 0.4 s; `?disabled` answered the same; each with `Id`, `Name`, `displayName`,
   `FQID.Kind`, plug-in fields and an encrypted `Payload`), `GET mipKinds` every kind (123, 14 ms; `name`,
@@ -2414,8 +2425,7 @@ only.
   one Activity entry, three INFO lines, the rule read back off with its own conditions.
 - [U] whether the Management Client shows rules made this way exactly as its own (not at hand).
   Written to the test system: `CreateLogEntry` (also through the wizard) and `SetBookmark` (a rule with
-  it made, 201, and its header changed, 200). [U] every other action was only looked ahead, never
-  written.
+  it made, 201, and its header changed, 200). The other actions: above.
 
 **Alarm definitions** [M]:
 
@@ -2478,8 +2488,8 @@ working notes of the change):
 - Name, description and `timeProfileType` (`Calendar` or `Sunclock`, chosen at creation, `canSet:false`
   after). A Sunclock profile also has `sunclockGPSCoordinate` (text, "0 0"), `sunclockSunRise` and
   `sunclockSunSet` (int) and `sunclockTimeZone` (an enum of Windows zone ids), all `canSet:true`: the
-  page's sheet edits them like any property ([U] such a PATCH was not sent: no throwaway Sunclock profile
-  was made). `?resources` is empty; no child route exists.
+  page's sheet edits them like any property ([M] each change was taken alone and read back, negative minutes too; a
+  coordinate that is none is refused: 400 "invalid GPS parsing of gpsCoordinateDisplayName"). `?resources` is empty; no child route exists.
 - A Calendar profile carries its calendar **on the item**, and leaves a key out while it is empty:
   `timeProfileAppointmentRoot` (single appointments: `displayName`, `allDayEvent`,
   `originalStartDateTime`, `startDateTime`, `endDateTime`, `subject`; **no id**) and
@@ -2671,8 +2681,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   of a Calendar profile: appointments and series added, changed and removed; exercised against a real
   system on a throwaway profile, 2026-12-16), notification
   profiles, analytics and generic events. Exercised against a real system (2026-12) with log entries as
-  actions; a bookmark action was written in a measurement. Stop actions of plug-ins are offered and
-  checked (tests, and the wizard against a real system up to the write), not written.
+  actions that ran; rules with most other actions and with a plug-in stop action were made switched off, read back and
+  deleted (6.17). The four settings of a Sunclock time profile were changed on a throwaway profile.
 - XVideo-Wall (6.18, 4.5): entries for administrators; the events socket; the wall's tab in the Viewing mode of the
   users named. Seen working against a real system with a throwaway user-defined event (2026-12-16); views, a cell,
   nothing and "what showed before" with Show now.
@@ -2686,9 +2696,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
-  system), a change of the settings of a Sunclock time profile (6.17: never sent), hot standby (6.10), the Clear
-  tasks on groups other than camera groups (6.5), rule actions other than a log entry and a bookmark and plug-in
-  stop actions (6.17: looked ahead, never written).
+  system), hot standby (6.10), the rule actions
+  PTZ preset, patrolling, new device settings, remote recordings between two times and event on another site (6.17).
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
@@ -2714,12 +2723,9 @@ To build:
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
-1. Rules with other actions than a log entry and a bookmark, made switched off.
-2. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
-3. A Milestone that stops answering, with a relay between a dev instance and the management server.
-4. Storage of a camera changed with its recordings.
-5. Clearing a role in groups other than camera groups.
-6. The settings of a Sunclock time profile.
+1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
+2. A Milestone that stops answering, with a relay between a dev instance and the management server.
+3. Storage of a camera changed with its recordings.
 
 Not wanted for now: recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
@@ -2764,7 +2770,8 @@ hardware to another recording server and of hot standby.
   connection.
 - The released MSI of 0.1.0 itself was tried by `release.yml` on a clean Windows runner; with a real Milestone system
   a build of the day before was installed and set up, not every line of the install test (`RELEASING.md`) was gone through.
-- "Edit" on a single device cannot be granted (6.5). Clear tasks were measured on camera groups only.
+- "Edit" on a single device cannot be granted (6.5).
+- Rule actions that name a video wall layout, an archive or a Matrix cannot be completed (6.17).
 - Video Push of the mobile server: the switch and the number of channels only (6.10).
 - Work schedules do not treat daylight-saving changes specially.
 - A connection moved to another management server leaves the users a work schedule has locked at the old one locked

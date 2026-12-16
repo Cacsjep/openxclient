@@ -164,7 +164,7 @@ The times are those of the management server's clock, shown as they are, whateve
 Exceptions of one occurrence of a series are set in Management Client.
 
 A time profile of the kind **Sunclock** has its GPS coordinates, the minutes to sunrise and to sunset and its time
-zone on its page. A change of them was not yet tried against a real system.
+zone on its page.
 
 ## Notification profiles
 

@@ -224,7 +224,7 @@ pub async fn clear_permissions(State(app): State<App>, Extension(me): Extension<
     let role = guid(&req.role, "This role")?;
     let task = if req.below { "ClearHierarchyMembersPermissions" } else { "ClearDeviceMemberPermissions" };
     let client = me.client.clone();
-    // The tasks were measured on camera groups: for every kind Milestone is asked whether it has them.
+    // Every kind had the tasks when measured; a system that does not offer one says so here.
     let group = client.call(Method::GET, &format!("{groups}/{id}?tasks"), None).await.map_err(gone("This group"))?;
     let name = group["data"]["name"].as_str().unwrap_or(&id).to_string();
     if !group["tasks"].as_array().is_some_and(|all| all.iter().any(|t| t["id"] == task)) {
