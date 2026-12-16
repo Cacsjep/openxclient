@@ -119,7 +119,7 @@ pub(crate) fn sends_on(from: &reqwest::Url, location: &str, asked: &str) -> Opti
 /// What a login is told whose permission tasks already fill the line.
 pub const TOO_MANY_PACED: &str = "Too many permission changes of this login are waiting for their turn at Milestone (one a second). Wait until they are through.";
 /// The password is right, but Milestone takes it only for setting a new one (`forcePasswordChange` of a basic user).
-pub const NEW_PASSWORD_FIRST: &str = "Milestone asks you to set a new password first. Set it in XProtect Smart Client or XProtect Web Client, then sign in here.";
+pub const NEW_PASSWORD_FIRST: &str = "Milestone asks you to set a new password first.";
 /// What a client of a signed-in user says once Milestone refused its login.
 pub const LOGIN_OVER: &str = "Milestone no longer accepts your login: the password was changed or the account is deactivated. Sign in again.";
 
@@ -603,6 +603,25 @@ impl MsError {
     pub fn refused_write(&self) -> bool {
         self.status == Some(400) && ["POST ", "PATCH ", "PUT ", "DELETE "].iter().any(|method| self.message.starts_with(method))
     }
+}
+
+/// `said` without a secret. One of up to three characters goes only where it stands as a word: a refused
+/// password "a" would leave nothing readable of Milestone's reason.
+fn without(said: &str, secret: &str) -> String {
+    if secret.is_empty() || secret.chars().count() > 3 {
+        return if secret.is_empty() { said.to_string() } else { said.replace(secret, "***") };
+    }
+    let mut out = String::with_capacity(said.len());
+    let mut from = 0;
+    for (at, found) in said.match_indices(secret) {
+        let goes_on = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        if !goes_on(said[..at].chars().next_back()) && !goes_on(said[at + found.len()..].chars().next()) {
+            out.push_str(&said[from..at]);
+            out.push_str("***");
+            from = at + found.len();
+        }
+    }
+    out + &said[from..]
 }
 
 /// One reason of Milestone inside a sentence of this service: "Password not complex enough
@@ -1126,7 +1145,7 @@ impl Milestone {
             }
         }
         .map_err(|mut e| {
-            secrets.iter().for_each(|secret| e.message = e.message.replace(secret.as_str(), "***"));
+            secrets.iter().for_each(|secret| e.message = without(&e.message, secret));
             e
         });
         drop((own, slot));
@@ -1587,7 +1606,7 @@ impl Milestone {
     /// Whether Milestone has a basic user of this very name who signs in with a password here (not
     /// one of an external identity provider, who are in the same list).
     pub async fn has_basic_user(&self, name: &str) -> Res<bool> {
-        Ok(list(&self.get("basicUsers").await?).iter().any(|u| u["isExternal"] != true && s(u, "name").eq_ignore_ascii_case(name.trim())))
+        Ok(self.basic_user_named(name).await?.is_some())
     }
 
     pub async fn role_members(&self, role_id: &str) -> Res<Vec<RoleMember>> {
@@ -1650,6 +1669,11 @@ impl Milestone {
         Ok((s(user, "name"), s(user, "description"), user["forcePasswordChange"] == true))
     }
 
+    /// The basic user of this very name who signs in with a password here: SID and whether it can log in.
+    pub async fn basic_user_named(&self, name: &str) -> Res<Option<(String, bool)>> {
+        Ok(list(&self.get("basicUsers").await?).iter().find(|u| u["isExternal"] != true && s(u, "name").eq_ignore_ascii_case(name.trim())).map(|u| (s(u, "sid"), s(u, "status") == "Enabled")))
+    }
+
     /// `changes`: properties as Milestone names them, of those it lets one set (not the name).
     pub async fn update_basic_user(&self, sid: &str, changes: &Value) -> Res<()> {
         self.send(Method::PATCH, &format!("basicUsers/{}", sid.to_lowercase()), Some(changes.clone()), false).await.map(|_| ())
@@ -1659,7 +1683,7 @@ impl Milestone {
         let done = self.call_once(Method::POST, &format!("basicUsers/{}?task=ChangePasswordBasicUser", sid.to_lowercase()), json!({ "password": password })).await?;
         // What the task says about a failure may repeat the password too.
         ensure_success(&done, "ChangePasswordBasicUser").map_err(|mut e| {
-            e.message = e.message.replace(password, "***");
+            e.message = without(&e.message, password);
             e
         })
     }
@@ -2314,6 +2338,14 @@ mod pace_tests {
         assert!(made.message.ends_with("Password '***' is not complex enough"), "{}", made.message);
         let changed = client.set_basic_user_password("S-1-5-21-1", "Hunter2-secret!").await.unwrap_err();
         assert!(changed.message.contains("*** was used before") && !changed.message.contains("Hunter2"), "{}", changed.message);
+    }
+
+    #[test]
+    fn a_short_secret_goes_as_a_word_and_leaves_the_reason_readable() {
+        assert_eq!(without("failed (400): Password does not match a", "a"), "failed (400): Password does not match ***");
+        assert_eq!(without("{\"password\":\"ab\"} is bad, abc", "ab"), "{\"password\":\"***\"} is bad, abc");
+        assert_eq!(without("xSecret9y", "Secret9"), "x***y");
+        assert_eq!(without("as it is", ""), "as it is");
     }
 
     #[tokio::test]

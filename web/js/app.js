@@ -122,6 +122,15 @@ function login(session, said = '') {
   const known = recall();
   const name = h('ak-field', { placeholder: 'User name or DOMAIN\\name', autocomplete: 'username', value: known });
   const pass = h('ak-field', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
+  // Shown once Milestone asks for a new password, and gone when another user or password is typed.
+  const fresh = h('ak-field', { type: 'password', placeholder: 'New password', autocomplete: 'new-password', hidden: true });
+  const again = h('ak-field', { type: 'password', placeholder: 'Repeat new password', autocomplete: 'new-password', hidden: true });
+  const askNew = (on) => {
+    fresh.hidden = again.hidden = !on;
+    if (!on) fresh.value = again.value = '';
+    button.textContent = on ? 'Set password and sign in' : 'Sign in';
+  };
+  for (const field of [name, pass]) field.addEventListener('input', () => { if (!fresh.hidden) { askNew(false); error.hidden = true; } });
   const remember = h('ak-check', { checked: known ? true : null, 'data-tip': 'Stay signed in on this browser for 30 days. Only your user name is kept here, never your password.' }, 'Remember me');
   const note = h('p', { class: 'sec', hidden: !(said || WHY[session.why]) }, said || WHY[session.why] || '');
   const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
@@ -129,10 +138,15 @@ function login(session, said = '') {
   const enter = async () => {
     if (button.disabled) return;
     error.hidden = true;
+    if (!fresh.hidden && (!fresh.value || fresh.value !== again.value)) {
+      error.textContent = fresh.value ? 'The two new passwords differ.' : 'Type the new password.';
+      error.hidden = false;
+      return;
+    }
     button.disabled = true;
     card.mark('busy');
     try {
-      const answer = await post('login', { username: name.value.trim(), password: pass.value, remember: !!remember.checked });
+      const answer = await post('login', { username: name.value.trim(), password: pass.value, newPassword: fresh.value || undefined, remember: !!remember.checked });
       keepName(remember.checked ? answer.user : '');
       signedIn(answer);
       card.mark('ok');
@@ -141,15 +155,19 @@ function login(session, said = '') {
       await shell({ fresh: true });
     } catch (e) {
       if (e.status === 409) return login(await get('session').catch(() => ({})));
-      card.mark('fail', 1200);
+      if (e.body?.passwordSet) { pass.value = fresh.value; askNew(false); }
+      const first = e.body?.newPassword && fresh.hidden;
+      if (first) askNew(true);
+      if (first) card.mark(''); else card.mark('fail', 1200);
       error.textContent = e.message;
       error.hidden = false;
+      if (first) fresh.querySelector('input')?.focus();
     } finally {
       button.disabled = false;
     }
   };
   button.addEventListener('click', enter);
-  const card = brandCard(session.serverUrl ? h('p', { class: 'sec' }, session.serverUrl) : null, note, name, pass, remember, error, button);
+  const card = brandCard(session.serverUrl ? h('p', { class: 'sec' }, session.serverUrl) : null, note, name, pass, fresh, again, remember, error, button);
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest('input')) enter(); });
   fill(app, h('div', { class: 'login-screen' }, card));
   setTimeout(() => (known ? pass : name).querySelector('input')?.focus(), 50);

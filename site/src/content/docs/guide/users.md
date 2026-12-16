@@ -47,9 +47,8 @@ To give the user permissions, put them into a role: drag the user onto a [role](
 
 - **Description**
 - **New password** and **Repeat password**. Leave empty to keep the password.
-- **New password at the next sign-in**. Milestone then takes the password only for setting a new one. The user does that in
-  XProtect Smart Client or XProtect Web Client; until then the sign-in page of OpenXClient says "Milestone asks
-  you to set a new password first. …". A password that you type here does not switch it off.
+- **New password at the next sign-in**. The user signs in with the old password once more, and the sign-in page of
+  OpenXClient asks for a new one right there; Milestone's own clients ask for it too. A password that you type here does not switch it off.
 - **Activated (can sign in to Milestone)**. Switched off, the user is locked in Milestone and cannot sign in
   with any client.
 - **Delete user** deletes the basic user in Milestone, after a question.

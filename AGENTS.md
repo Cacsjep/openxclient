@@ -937,7 +937,7 @@ some failed; the page must show them.
 | Area | Entry names and details |
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
-| Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`). |
@@ -1660,9 +1660,23 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - [M] **A new password at the next sign-in** (`forcePasswordChange` of a basic user, 2026 R2): the token is refused with
   400 `invalid_grant` and the same `error_description` as a wrong password, but with `error_code` `ChangePassword`, and
   only when the password is right (a wrong one: `InvalidCredentials`). The sign-in says so (403,
-  `NEW_PASSWORD_FIRST`), counts no wrong attempt and writes "Sign-in refused". The user sets the password in a client of
-  Milestone, or on the page of its identity server (`https://vms.example/IDP` leads to "Set password" after the
-  login, [M] seen, not carried out; [D] the link of the Smart Client). No route for it was found in the REST interface, so it is not built.
+  `NEW_PASSWORD_FIRST`, `newPassword: true`), counts no wrong attempt and writes "Sign-in refused"; the page then shows two
+  fields and sends `newPassword` with the old password again. **No token, so no request of the user's own can set it**: the
+  service account does (`set_own_password`: `ChangePasswordBasicUser`, then the flag off with a `PATCH`), only right after Milestone
+  itself answered `ChangePassword` to the old password, never for the login of the service or a deactivated user. Milestone's own way is a
+  page of its identity server (`https://vms.example/IDP`, "Set password").
+- **Milestone's own sign-in page, with an external identity provider** (not built; 2026 R2, GETs only):
+  - [D] The way of Milestone's samples (`OauthLoginFlow` of `mipsdk-samples-protocol`, the login sample of the XProtect Web Client): authorization code with
+    PKCE at `https://vms.example/IDP/connect/authorize` (`response_type=code`, `code_challenge_method=S256`, `nonce`, `state`, `client_id`,
+    `scope=openid profile managementserver offline_access`, `redirect_uri`, `acr_values=idp:<loginProviderId>`, `culture`, `prompt=login`), then
+    `grant_type=authorization_code` with `code`, `code_verifier`, `redirect_uri`, `client_id` at `/IDP/connect/token`. The providers
+    are at `external_providers_uri` of `/IDP/.well-known/openid-configuration` (`loginProviderId`, `displayName`; [M] `[]` without one).
+  - [D] The client of web pages is `VmsWebClient`; its redirect addresses are the list "Redirect URIs for web clients"
+    (Management Client, Tools > Options > External IDP), exact but for case, HTTPS only. [U] that the address of OpenXClient is taken there, and
+    that the token works for Config REST as any other. [U] whether the list can be written through REST (not in the OpenAPI text).
+  - [M] `VmsAdminClient` with a loopback redirect (`http://127.0.0.1:<port>/`) gets Milestone's page: user name and
+    password, "Continue with Windows". Every other pair of client and address tried got the page "An unexpected error has occurred".
+  - [D] The user becomes a basic user of Milestone at the first sign-in (`isExternal`); claims give the roles. One provider per system.
 - [M] An OAuth access token is **not** accepted by the recorder's image protocol ("Security token
   invalid"); the SOAP token is needed.
 
@@ -2853,7 +2867,8 @@ Chosen next, one after the other (owner, 2026-12-16), in this order:
 10. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
 11. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 12. Alarm statistics by time, camera, priority and state, as a report too.
-13. Sign-in through an external identity provider, after Windows accounts.
+13. Sign-in through an external identity provider, on Milestone's own sign-in page (6.1), and the provider with its claims
+    set up here (`loginProviders`).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -2929,6 +2944,7 @@ hardware to another recording server and of hot standby.
 | Everyone signs in with their own Milestone login | Milestone decides what each person may do; no second permission system. |
 | Service account only for background work and shared reads | Needed without a user present; results are filtered per user. |
 | The typed name decides between Windows account and basic user (backslash or "@"), no switch on the sign-in card; never one way after the other | Nothing to choose for anybody; a second try with the same password is a second guess and can lock an account. A basic user whose name has an "@" is looked up first, so nobody is locked out. |
+| A new password Milestone asks for is set on our sign-in page, by the service account | Owner's decision (2026-12-16): nobody should need another client for it; the old password, taken by Milestone in the same request, is the proof of who asks. |
 | The Windows handshake through Windows' own SSPI, package Negotiate, on a connection of its own | No cryptography and no dependency of ours; Negotiate takes Kerberos where a domain offers it, else NTLM; NTLM signs in the connection, so one of the shared client could carry the next user's request. |
 | Password in memory only; Remember me 30 days sliding, 90 days at most | Token renewal needs it; nothing sensitive on disk; no session lives for ever. |
 | Own data areas (settings, log, folders, Activity, groups, schedules, reports) for Administrators only, reads included | Milestone cannot guard what is not Milestone's; a list of who works when is not for everyone. |

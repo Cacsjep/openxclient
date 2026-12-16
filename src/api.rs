@@ -1180,6 +1180,8 @@ struct Login {
     accept_invalid_certificates: bool,
     /// "Remember me", of a sign-in only.
     remember: bool,
+    /// Of a sign-in only: the password to set when Milestone asks for a new one first.
+    new_password: String,
 }
 
 /// How many sign-ins may be tried in a minute: with one name from one address, from one address
@@ -1457,15 +1459,58 @@ const NO_CONFIGURATION: &str = "You cannot sign in here: your Milestone account 
 async fn login(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, Json(req): Json<Login>) -> Result<Response, ApiError> {
     // A management server that is out of breath answers nothing for a minute per request (seen
     // on 2026 R2 while its database connections were used up). Who signs in is told sooner.
-    match tokio::time::timeout(SIGN_IN_WITHIN, sign_in(app, req, peer_of(&peer), passed_on(&headers))).await {
+    let set = std::sync::atomic::AtomicBool::new(false);
+    let answer = match tokio::time::timeout(SIGN_IN_WITHIN, sign_in(app, req, peer_of(&peer), passed_on(&headers), &set)).await {
         Ok(answer) => answer,
         Err(_) => Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone's management server did not answer within {} seconds. It may be busy: try again in a moment.", SIGN_IN_WITHIN.as_secs()))),
-    }
+    };
+    // The new password stands although the sign-in was refused: the page goes on with that one.
+    answer.map_err(|mut e| {
+        if set.load(std::sync::atomic::Ordering::Relaxed) {
+            e.1["passwordSet"] = json!(true);
+        }
+        e
+    })
 }
 
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(20);
 
-async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Result<Response, ApiError> {
+/// The answer of a sign-in that the page shows the fields of a new password for.
+fn new_password_first(mut e: ApiError) -> ApiError {
+    e.1["newPassword"] = json!(true);
+    e
+}
+
+/// Sets the password of a basic user whom Milestone asked for a new one, with the service account:
+/// Milestone gives the user no token to do it with (measured on 2026 R2). Only for who has just typed
+/// the right old password.
+async fn set_own_password(app: App, name: String, password: zeroize::Zeroizing<String>) -> Result<(), ApiError> {
+    let service = app.conn.client().ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "The service is not connected to Milestone, so the new password cannot be set here now"))?;
+    // The service would go on with the old one and stand still.
+    if app.conn.settings().is_some_and(|s| s.username.eq_ignore_ascii_case(&name)) {
+        return Err(bad("This is the login of the service itself. Set its new password in a client of Milestone, then under Connection."));
+    }
+    let (sid, enabled) = service.basic_user_named(&name).await?.ok_or_else(|| fail(StatusCode::NOT_FOUND, "This user is gone"))?;
+    if !enabled {
+        return Err(fail(StatusCode::FORBIDDEN, "This user is deactivated in Milestone"));
+    }
+    if let Err(e) = service.set_basic_user_password(&sid, &password).await {
+        let e = e.into();
+        note_refused(&app, &name, "Basic user updated", &name, &e);
+        return Err(e);
+    }
+    // Milestone leaves the flag on when a password is set this way.
+    let cleared = service.update_basic_user(&sid, &json!({ "forcePasswordChange": false })).await.map_err(ApiError::from);
+    let said = if cleared.is_ok() { format!("{name}; new password at the next sign-in: on -> off (password changed)") } else { format!("{name} (password changed, but Milestone still asks for a new one)") };
+    note(&app, &name, "Basic user updated", &said, &cleared);
+    app.conn.invalidate();
+    cleared.map_err(|mut e| {
+        e.1["error"] = json!(format!("The new password is set, but Milestone still asks for another one. {}", e.1["error"].as_str().unwrap_or_default()));
+        e
+    })
+}
+
+async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool, set: &std::sync::atomic::AtomicBool) -> Result<Response, ApiError> {
     let Some(server) = known_server(&app).filter(|_| stored(&app)) else {
         return Err(conflict("The service account is not set up yet. Open this page on the computer of the service itself, under localhost, and set it up there."));
     };
@@ -1474,18 +1519,37 @@ async fn sign_in(app: App, mut req: Login, peer: String, passed_on: bool) -> Res
         return Err(bad("Type the user name and the password"));
     }
     login_fits(&username, &req.password)?;
+    login_fits(&username, &req.new_password)?;
+    if req.new_password == req.password {
+        return Err(new_password_first(bad("The new password must differ from the old one")));
+    }
+    let new_password = zeroize::Zeroizing::new(std::mem::take(&mut req.new_password));
     let mut settings = ConnectionSettings { username, password: Some(std::mem::take(&mut req.password)), ..server };
     // Counted first, then asked: see `SignIns`. A few at a time ask Milestone; the others wait their turn.
     let mut tried = app.signins.attempt(&settings.username, &peer, passed_on)?;
     let _one = app.signins.at_once.acquire().await.map_err(|_| fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping"))?;
     (settings.username, settings.windows) = whose_login(&app, &settings.username).await;
     let mut client = Milestone::for_user(&settings).map_err(|e| bad(e.message))?;
-    let (name, sid) = match client.who_am_i().await {
+    let mut who = client.who_am_i().await;
+    // Milestone says this only to the right password, so whoever typed it may set the new one.
+    if !new_password.is_empty() && matches!(&who, Err(e) if e.message == NEW_PASSWORD_FIRST) {
+        // A task of its own: the time limit of a sign-in must not end it between its two requests.
+        crate::log::spawn(set_own_password(app.clone(), settings.username.clone(), new_password.clone()))
+            .await
+            .unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The new password was not set. The log of the service says more.")))
+            .map_err(new_password_first)?;
+        set.store(true, std::sync::atomic::Ordering::Relaxed);
+        zeroize::Zeroize::zeroize(&mut settings.password);
+        settings.password = Some(new_password.to_string());
+        client = Milestone::for_user(&settings).map_err(|e| bad(e.message))?;
+        who = client.who_am_i().await;
+    }
+    let (name, sid) = match who {
         Ok(who) => who,
-        // The password was right: no guess, and the user is told what to do.
+        // The password was right: no guess, and the page asks for the new one.
         Err(e) if e.message == NEW_PASSWORD_FIRST => {
             app.store.audit(&settings.username, "Sign-in refused", "Has to set a new password first", false);
-            return refused_login(StatusCode::FORBIDDEN, e.message).await;
+            return refused_login(StatusCode::FORBIDDEN, e.message).await.map_err(new_password_first);
         }
         Err(e) if e.bad_login => {
             // The name as it was typed is not written: a password typed into the wrong field would be.
@@ -4100,6 +4164,9 @@ mod tests {
                 "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
                 "roles" | "basicUsers" if user == "op" => forbidden(),
                 "roles" => (200, json!({ "array": [{ "id": ADMINS, "name": "Administrators", "roleType": "Adminstrative" }, { "id": GUARDS, "name": "Guards", "roleType": "UserDefined" }] }).to_string()),
+                p if p.starts_with("basicUsers/s-op") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
+                p if p.starts_with("basicUsers/s-sub") && body.contains("Weak") => (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": format!("The password {body} is too weak") }] } }).to_string()),
+                p if p.starts_with("basicUsers/s-sub") => { w.lock().unwrap().push(json!([user, p, serde_json::from_str::<Value>(body).unwrap_or_default()])); (200, "{\"state\":\"Success\"}".into()) }
                 "basicUsers" => (200, json!({ "array": (["service", "boss", "sub", "op"].map(|n| json!({ "sid": format!("S-{n}"), "displayName": n, "name": n, "status": "Enabled" }))) }).to_string()),
                 p if get && p.starts_with("basicUsers/s-1-5-21-1-2-3-") && p.ends_with('9') => forbidden(),
                 // The flag of "boss" is on already.
@@ -4342,6 +4409,40 @@ mod tests {
         let entry = app.store.audit_page("", 0, 1).0.remove(0);
         assert_eq!((entry.user.as_str(), entry.action.as_str(), entry.detail.as_str(), entry.success), ("sub", "Sign-in refused", "Has to set a new password first", false));
         assert_eq!(ask(at, "POST", "/api/login", &[("Content-Type", "application/json")], "{\"username\":\"sub\",\"password\":\"wrong\"}").await, (401, "Wrong user name or password".into()));
+    }
+
+    #[tokio::test]
+    async fn who_has_to_set_a_new_password_sets_it_at_the_sign_in_and_is_in() {
+        let fake = fake_milestone();
+        let (app, at) = served("newpassword", Some(&fake.base), true).await;
+        let json = [("Content-Type", "application/json")];
+        let ask_with = |user: &str, old: &str, new: &str| json!({ "username": user, "password": old, "newPassword": new }).to_string();
+        // The page is told to ask for it.
+        let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "")).await;
+        assert_eq!((status, &said["newPassword"]), (403, &json!(true)));
+        // Nothing is set with a wrong old password, with the same one again, or for the login of the service.
+        assert_eq!(ask(at, "POST", "/api/login", &json, &ask_with("sub", "wrong", "Fresh-Secret-8821")).await.0, 401);
+        assert_eq!(ask(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "expired")).await.0, 400);
+        assert!(ask(at, "POST", "/api/login", &json, &ask_with("service", "expired", "Fresh-Secret-8821")).await.1.starts_with("This is the login of the service itself."));
+        assert!(fake.written.lock().unwrap().is_empty());
+        // Milestone's reason is said, without the password it repeats, and the fields stay.
+        let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "Weak-Secret-8820")).await;
+        assert!(status == 400 && said["newPassword"] == true && said["error"].as_str().unwrap().contains("too weak") && !said.to_string().contains("8820"), "{status} {said}");
+        let (status, said, cookie) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "Fresh-Secret-8821")).await;
+        assert!(status == 200 && said["user"] == "sub" && cookie.is_some(), "{status} {said}");
+        assert_eq!(*fake.written.lock().unwrap(), [json!(["service", "basicUsers/s-sub?task=ChangePasswordBasicUser", { "password": "Fresh-Secret-8821" }]), json!(["service", "basicUsers/s-sub", { "forcePasswordChange": false }])]);
+        let entries: Vec<(String, String, bool)> = app.store.audit_page("Basic user updated", 0, 5).0.into_iter().map(|a| (a.user, a.detail, a.success)).collect();
+        assert_eq!(entries[0], ("sub".into(), "sub; new password at the next sign-in: on -> off (password changed)".into(), true));
+        assert!(entries.len() == 2 && !entries[1].2 && entries[1].1.contains("too weak"), "{entries:?}");
+        let kept = crate::log::seen().join("") + &format!("{entries:?}");
+        assert!(!kept.contains("Secret-8820") && !kept.contains("Secret-8821"));
+        // Set, but the sign-in itself is refused ("op" may not read the configuration): the page is told that it is set.
+        let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("op", "expired", "Fresh-Secret-8821")).await;
+        assert_eq!((status, &said["passwordSet"], &said["newPassword"]), (403, &json!(true), &Value::Null), "{said}");
+        fake.written.lock().unwrap().truncate(2);
+        // A password that needs no change is not changed by what is sent along.
+        assert_eq!(ask(at, "POST", "/api/login", &json, &ask_with("boss", "right", "Fresh-Secret-8821")).await.0, 200);
+        assert_eq!(fake.written.lock().unwrap().len(), 2);
     }
 
     #[tokio::test]

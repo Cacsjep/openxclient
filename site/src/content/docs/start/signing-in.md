@@ -139,7 +139,7 @@ selected are gone before the next person signs in.
 | The page says | |
 | --- | --- |
 | "Wrong user name or password" | Try the same login in Management Client. A Windows account is typed with its domain, `DOMAIN\name`. Every wrong password takes a moment longer to answer. |
-| "Milestone asks you to set a new password first. …" | An administrator asked for it. Sign in to XProtect Smart Client or XProtect Web Client, set the new password there, then sign in here with it. |
+| "Milestone asks you to set a new password first." | An administrator asked for it. Type a new password twice and press **Set password and sign in**. |
 | "This Windows account is locked …", "… is disabled.", "… has expired.", "The password of this Windows account has expired. …" | Windows refuses the account. It says why only when OpenXClient runs on the management server; from another computer the page says "Wrong user name or password". |
 | "Milestone does not take this Windows account. It needs a role in Milestone." | The password was right, but no role in Milestone has the account. |
 | "The management server does not offer sign-in with Windows accounts." | Sign-in with Windows accounts is switched off at the web server of the management server. |

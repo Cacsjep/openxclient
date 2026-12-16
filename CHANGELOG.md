@@ -14,7 +14,7 @@ short line in plain words (what the user gets, not how).
 - The Storage tab shows each storage as what happens to a recording: recorded, moved to its archives, deleted, with the time and the schedule at each step.
 - A sound for a new alarm, off unless you switch it on in the Client Settings.
 - Activity, Log and Milestone's audit and system log can be downloaded as CSV, with the search, filters, level and range that are set.
-- A basic user can be asked to set a new password at the next sign-in, and the sign-in page says so instead of "Wrong user name or password".
+- A basic user can be asked to set a new password at the next sign-in, and sets it on the sign-in page.
 - Sign in with a Windows account (`DOMAIN\name`, `name@domain` or `.\name`), also as the service account.
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
