@@ -103,7 +103,7 @@ fn shown(row: &Value) -> bool {
     }
     let (used, _) = out_of(row["activated"].as_str().unwrap_or(""));
     let some = |key: &str| count(&row[key]) > 0;
-    used.is_some_and(|n| n > 0) || text(row, "activated").parse::<u64>().is_ok_and(|n| n > 0) || some("inGrace") || some("graceExpired") || some("notLicensed")
+    used.is_some_and(|n| n > 0) || some("inGrace") || some("graceExpired") || some("notLicensed")
 }
 
 fn is_device(row: &Value) -> bool {
@@ -221,7 +221,7 @@ fn licences(n: u64) -> String {
 pub(crate) fn warnings(details: &Value) -> Vec<(&'static str, String)> {
     let mut out = vec![];
     for d in rows(details) {
-        let kind = text(d, "licenseType");
+        let kind = if is_device(d) { DEVICE.to_string() } else { kind(d) };
         let (grace, expired, without) = (count(&d["inGrace"]), count(&d["graceExpired"]), count(&d["notLicensed"]));
         if expired > 0 {
             out.push(("bad", format!("{kind}: the grace period of {expired} has expired. Activate your licenses.")));
@@ -452,6 +452,9 @@ mod tests {
         // A grace period without a date is said without one.
         let (_, _, _, here) = answers("15 out of 25", "15", "1 out of 10", 1, "0", "0", "");
         assert_eq!(warnings(&here)[0].1, "Device License: 1 in a grace period. Activate your licenses.");
+        // An add-on is named as the rows name it, not by its short code; so is a device row without a type.
+        let here = json!({ "array": [{ "licenseType": "XPIM", "notLicensed": "1" }, { "licenseType": null, "pluginId": NO_PLUGIN, "notLicensed": "2" }] });
+        assert_eq!(warnings(&here).iter().map(|w| w.1.split(':').next().unwrap()).collect::<Vec<_>>(), ["XProtect Incident Manager", "Device License"]);
     }
 
     #[tokio::test]

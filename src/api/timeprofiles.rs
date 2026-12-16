@@ -27,6 +27,8 @@ use crate::milestone::MsError;
 
 const CHANGES_A_MINUTE: u32 = 30;
 const SUBJECT_AT_MOST: usize = 256;
+/// An entry of the calendar as the page sends it back, in bytes.
+const ENTRY_AT_MOST: usize = 8 * 1024;
 pub(crate) const ONE: &str = "timeProfileAppointmentRoot";
 pub(crate) const SERIES: &str = "timeProfileAppointmentRecur";
 const FREQUENCIES: &[&str] = &["Daily", "Weekly", "Monthly", "Yearly"];
@@ -320,6 +322,10 @@ pub async fn calendar(State(app): State<App>, Extension(me): Extension<Me>, Path
         (None, None) if asked["remove"].is_null() => None,
         _ => return Err(bad("Remove one appointment or one series")),
     };
+    // Its words go into Activity also when it is not found, so it is no longer than an entry can be.
+    if remove.as_ref().is_some_and(|(_, shown)| shown.to_string().len() > ENTRY_AT_MOST) {
+        return Err(bad("Remove one appointment or one series"));
+    }
     if add.is_none() && remove.is_none() {
         return Err(bad("Nothing to add or remove"));
     }
