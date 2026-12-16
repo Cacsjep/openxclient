@@ -127,8 +127,10 @@ export const nameWords = (x) => (builtIn(x) ? choiceWords({ displayName: x.name 
 
 // ---------- actions
 
-/** The rules and alarm definitions that name a thing, as words. */
-export const usedWords = (used) => (used || []).map((u) => `${u.kind === 'rule' ? 'the rule' : 'the alarm definition'} “${u.name}”`);
+/** The rules, alarm definitions and patrolling profiles that name a thing, as words. */
+export const usedWords = (used) => (used || []).map((u) => `${{ rule: 'the rule', patrol: 'the patrolling profile' }[u.kind] || 'the alarm definition'} “${u.name}”`);
+/** What the question before a delete says about who names the thing; `used` is null when that could not be read. */
+export const usedQuestion = (used) => (!used ? 'Whether a rule uses it could not be read. It cannot be brought back.' : used.length ? `It is named by ${usedWords(used).join(', ')}, which then ${used.length === 1 ? 'misses' : 'miss'} it.` : 'It cannot be brought back.');
 
 let creating = false; // a second press while a new one is being opened (or open) opens no second one
 export async function create(kind) {
@@ -168,8 +170,7 @@ export async function remove(kind, x, known) {
   if (hooks.remove[kind]) return hooks.remove[kind](x);
   const k = kindOf(kind);
   const one = known ? { usedBy: known } : await get(`${k.api}/${x.id}`).catch(() => null);
-  const used = usedWords(one?.usedBy);
-  const ok = await confirmDialog(used.length ? `It is named by ${used.join(', ')}, which then ${used.length === 1 ? 'misses' : 'miss'} it.` : 'It cannot be brought back.', {
+  const ok = await confirmDialog(usedQuestion(one?.usedBy || []), {
     title: `Delete ${k.word} “${x.name}”?`, ok: 'Delete', danger: true,
     run: async () => { await del(`${k.api}/${x.id}`); await loadKind(kind); },
   });

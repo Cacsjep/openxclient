@@ -4,7 +4,7 @@
 // built from Milestone's own "?definitions": whether a value can be set, its kind, its choices.
 import { h, fill, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, icon, arrow, kept, keep, byName, byNameOf } from './util.js';
 import { get, post, put } from './api.js';
-import { presetList } from './presets.js';
+import { presetsPane } from './presets.js';
 import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog } from './picker.js';
@@ -735,7 +735,7 @@ export function cameraPage(main, { chrome, param }) {
       if (!cs) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the client settings to the service.' });
       return [section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), relatedDevices(cs, cfg, x, d.clientSettings?.[0]?.related)];
     }
-    if (tab === 'presets') { const list = (mem.presets ||= presetList({ id, name: c.name || '' })); return [list.el, h('div', { class: 'bar end' }, list.add)]; }
+    if (tab === 'presets') return (mem.presets ||= presetsPane({ id, name: c.name || '' }));
     if (tab === 'settings') return sheet(cfg.settings, d.settings, x.edit('settings'), undefined, LEFT.camera);
     if (tab === 'motion') {
       const m = cfg.motionDetections?.[0];
