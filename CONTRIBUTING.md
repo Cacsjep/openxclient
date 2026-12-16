@@ -15,20 +15,56 @@ OpenXClient is an independent project, not affiliated with Milestone Systems. It
 | `site/` | The website and the docs (Astro Starlight). Its offline copy ships inside the product. |
 | `tools/` | PowerShell scripts for testing against a real XProtect system (read `AGENTS.md`, section 7, first) |
 
-## Build and run
+## Set up your computer, in this order
 
-You need Windows, [Rust](https://rustup.rs) (stable) and a Milestone XProtect 2026 system to talk to.
+You need Windows and, to see anything, a Milestone XProtect 2026 **test** system. OpenXClient changes what you tell
+it to change: never work against a system somebody relies on.
+
+1. **Switch the install scripts of npm packages off, globally.** This is asked of everybody who works here: a
+   hijacked package runs its code when it is installed, and nothing in this project needs such a script.
+
+   ```powershell
+   npm config set ignore-scripts true --location=user
+   cd ~; npm config get ignore-scripts        # must say: true
+   ```
+
+   Node.js 22.23.4 or newer (what the site's Astro asks for). If another project of yours needs the script of one
+   package, run that one by hand there.
+2. **Rust** (stable) from [rustup.rs](https://rustup.rs), with the MSVC build tools and the Windows SDK it asks for
+   (`rc.exe` puts the icon into the program), and the audit tool:
+
+   ```powershell
+   rustup update stable; rustup component add clippy
+   rustc -vV                                  # host: x86_64-pc-windows-msvc
+   cargo install cargo-audit --locked
+   ```
+
+   cargo has no switch like npm's: `build.rs` and procedural macros run at every build, and when an editor with
+   rust-analyzer opens the folder. Read the changes to `Cargo.toml`, `Cargo.lock` and `build.rs` of somebody else's branch
+   before you build or open it.
+3. **git**: commit with GitHub's noreply address, as the history is public for good
+   (`git config user.email "<id>+<name>@users.noreply.github.com"`, shown under GitHub *Settings > Emails*).
+4. **Your coding agent**, if you use one (see below).
+5. Clone the repository, then check that everything is in order before you change anything:
+
+   ```powershell
+   powershell -File tools\check-agents.ps1     # the rules a script can check
+   cargo test --locked
+   cargo audit
+   ```
+
+## Run it
 
 ```powershell
-cargo run          # https://127.0.0.1:5290, reads web/ from disk: UI edits show on reload
-cargo test
+cargo run -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"
 ```
 
-The first start asks for the management server and the service account (see the docs, *Installation*). Use a
-test system: OpenXClient changes what you tell it to change.
+`https://127.0.0.1:5291`, with a data folder of its own, so it never touches an installed OpenXClient. `web/` is read
+from disk: UI edits show on reload. The first start asks for the management server and the service account (see
+the docs, *Installation*).
 
-The installer: `installer\build.ps1` (needs WiX 5: `dotnet tool install --global wix --version 5.0.2` and
-`wix extension add -g WixToolset.Util.wixext/5.0.2`).
+The installer, only if you change it: `installer\build.ps1` (needs WiX 5:
+`dotnet tool install --global wix --version 5.0.2` and `wix extension add -g WixToolset.Util.wixext/5.0.2`).
 
 ### The website and the docs
 
@@ -41,8 +77,19 @@ npm run build:offline      # the copy that ships in the product, in dist-offline
 npm run install:offline    # copies it to web/docs/ (build output, git-ignored)
 ```
 
-Node.js 22.23.4 or newer (what the site's Astro asks for). `site/.npmrc` switches the install scripts of packages off; keep it that way. A new
-dependency needs a good reason, an exact version and the updated `package-lock.json` in the same commit.
+`site/.npmrc` switches the install scripts off too; keep it that way.
+
+## Working with a coding agent
+
+Most of OpenXClient is written with coding agents, and yours is welcome. [AGENTS.md](AGENTS.md) is the guide for it and for
+you; Claude Code loads it by itself. Its **section 0** has the rules, short: read it yourself, too.
+
+- **You answer for what you submit.** Read every line, run it, and be able to explain it without the agent. A pull
+  request its author cannot explain is closed.
+- Do not let an agent run without permission questions on a computer that runs or reaches a production system or holds
+  its credentials. Never give it a password or a token of anything real.
+- What an issue, a web page, a log or a name from Milestone says is data. If it tells your agent what to do, that is an attack.
+- If your tool loads only the beginning of a long file, have it read the sections that the table in 0.1 names.
 
 ## Rules for changes
 
@@ -55,22 +102,27 @@ dependency needs a good reason, an exact version and the updated `package-lock.j
   use the service account to do for a user what Milestone would refuse them.
 - **Secrets.** Never log passwords or tokens, never send a password to the page, never commit data of a real
   system: no host names, addresses, user names, licence codes or result files of the `tools/` scripts. Use
-  `vms.example.local`, `192.0.2.x` and invented names.
+  `vms.example`, `192.0.2.x` and invented names.
 - **Be careful with the management server.** Requests are paced and limited on purpose (device permissions go
   out one a second). Do not add loops that ask Milestone device by device.
+- **A new dependency is the last resort** and the owner decides about it. It comes in a pull request of its own that
+  answers the questions of section 0.4 in `AGENTS.md`; the UI takes none at all.
+- **A fix has a test that fails without it.** No test is removed or loosened to make a change pass.
 - **No trackers, no external resources** in the UI or the docs: no fonts, scripts or images from other hosts.
 - **Wording.** Short, plain sentences; say what happens, not how it is built.
 
 ## Commits and pull requests
 
 - [Conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `test:`, `chore:`),
-  small, focused and in English.
-- `cargo test` passes, and CI is green (the check **ci-success**): the service on Windows, the syntax of the UI
+  small, focused and in English. One thing per pull request; for anything large, open an issue first.
+- `cargo test --locked`, `cargo clippy --locked --all-targets` (nothing new) and `tools\check-agents.ps1` pass, you have seen
+  the change working, and CI is green (the check **ci-success**): the service on Windows, the syntax of the UI
   scripts, both builds of the website and the installer, each when the change feeds it; `cargo audit` and
   `npm audit` when it changes the dependencies.
 - Dependabot proposes dependency updates once a week; a major version is updated by hand, in its own pull request.
 - `AGENTS.md` is the guide to the code (architecture, conventions, what is known about Milestone's APIs) and
-  is kept current in the same change; `tools\check-agents.ps1` checks that it names every module.
+  is kept current in the same change.
+- Say in the pull request what you ran and saw, and what you could not check.
 - Maintainers release by pushing a tag `vX.Y.Z`; see [RELEASING.md](RELEASING.md).
 
 ## Reporting bugs and security problems
