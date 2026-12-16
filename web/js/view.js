@@ -7,7 +7,7 @@ import { h, fill, matches, toast, NATURAL, plural, bitrate, bytes, pool } from '
 import { get, post, put, del } from './api.js';
 import { S } from './state.js';
 import { liveView } from './live.js';
-import { client, onClient } from './client.js';
+import { client, onClient, keep, kept } from './client.js';
 import { archiveSession, timeline, clockText, dayText } from './archive.js';
 import { reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer } from './ptz.js';
@@ -50,8 +50,6 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 const speedText = (s) => ({ 0.25: '¼×', 0.5: '½×' }[s] || `${s}×`);
 const MOST = 16; // cameras a group or a selection puts into a grid
 const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
-const keep = (key, value) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not kept */ } };
-const kept = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 /** What was shown last is kept per user: the next one who signs in at this browser does not get it. */
 const lastKey = () => `oxc.view.last.${String(S.user || '').toLowerCase()}`;
 const tabsKey = () => `oxc.view.tabs.${String(S.user || '').toLowerCase()}`;
@@ -66,15 +64,14 @@ const STEP_LESS = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="tru
 const STEP_MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11,5H13V11H19V13H13V19H11V13H5V11H11Z"/></svg>';
 const PRESETS = { 1: () => unitGrid(1, 1), '2x2': () => unitGrid(2, 2), '3x3': () => unitGrid(3, 3), '4x4': () => unitGrid(4, 4), '1+5': () => bigGrid(3), '1+7': () => bigGrid(4) };
 /** The grid of a layout by its name; any other name is as many equal cells as there are cameras. */
-export function gridOf(layout, count = 1) {
+function gridOf(layout, count = 1) {
   if (PRESETS[layout]) return PRESETS[layout]();
   const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
   return unitGrid(cols, Math.max(1, Math.ceil(count / cols)));
 }
+/** Where the cells of a grid are, as parts of the area: [{ x, y, w, h }]. */
 const gridRects = (g) => g.cells.map((c) => ({ x: c.x / g.cols, y: c.y / g.rows, w: c.w / g.cols, h: c.h / g.rows }));
 const inReadingOrder = (cells) => cells.sort((p, q) => p.y - q.y || p.x - q.x);
-/** Where the cells of a layout are, as parts of the area: [{ x, y, w, h }]. */
-export const rects = (layout, count) => gridRects(gridOf(layout, count));
 const SIDE = 8;
 
 /**
@@ -176,7 +173,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let views = [];
   let xgroups = null; // null: not read yet
   let xerror = '';
-  let xTimer = null; // the views of XProtect are asked for again after a failure
+  let xTimer = null; // the cameras, then the views of XProtect, are asked for again after a failure
   let term = '';
   const open = new Set(JSON.parse(kept('oxc.view.open') || '["all","views"]'));
   let picked = []; // the cameras picked in the tree, in the order they were picked
@@ -191,6 +188,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let line = null;
   let speed = 1;
   let startAt = 0; // the time a link asked for
+  let moment = null; // where the Archive stands while it is the chosen mode: { time, play }, also over a tab that has nothing to play back
   let figuresTimer = null;
   let frame = 0;
   let clockNote = '';
@@ -261,8 +259,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const up = () => { resizer.removeEventListener('pointermove', move); resizer.classList.remove('on'); if (side.classList.contains('folded')) fold(true); };
     resizer.classList.add('on');
     resizer.addEventListener('pointermove', move);
-    resizer.addEventListener('pointerup', up, { once: true });
-    resizer.addEventListener('pointercancel', up, { once: true });
+    resizer.addEventListener('lostpointercapture', up, { once: true }); // after a release and after a cancelled press
   });
   resizer.addEventListener('keydown', (e) => {
     const step = { ArrowRight: 24, ArrowLeft: -24 }[e.key];
@@ -865,7 +862,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   function render() {
     // Recordings stay where they were when the grid is built again (another layout, a camera dropped in, another view): the time, and playing.
-    const carry = session && mode === 'archive' ? { time: session.now(), play: session.clock.playing ? session.clock.speed : 0 } : null;
+    if (wanted !== 'archive') moment = null;
+    else if (session) moment = { time: session.now(), play: session.playing };
     const zoomed = cells.filter((c) => c.zoom?.z > 1).map((c) => [c.index, c.cam.id, c.zoom.state]);
     // A camera that is live in the grid before and after (another tab, another layout) keeps its connection.
     const spare = new Map();
@@ -900,7 +898,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       mode = 'live';
       openArchive().then((ok) => {
         if (dead || wanted !== 'archive' || mode === 'archive') return; // Live chosen meanwhile, or another answer to the same question opened it
-        if (!ok) { wanted = 'live'; startAt = 0; modeSeg.value = mode; writeHash(); return; } // the time of a link goes with its Archive
+        if (!ok) { wanted = 'live'; startAt = 0; moment = null; modeSeg.value = mode; writeHash(); return; } // the time of a link goes with its Archive
         if (!shown || !cells.some((c) => c.cam?.playback)) return;
         const large = big;
         render();
@@ -941,7 +939,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const once = withCam.filter((c) => !firstOf.has(c.cam.id) && firstOf.set(c.cam.id, c));
       const played = once.slice(0, playMost);
       if (once.length > playMost) toast(`Recordings are played for ${playMost} cameras at once: ${plural(once.length - playMost, 'camera')} of this view ${once.length - playMost === 1 ? 'is' : 'are'} not played.`, { kind: 'warn' });
-      session = archiveSession({ cameras: played.map((c) => ({ id: c.cam.id, name: c.cam.name })), time: startAt || carry?.time || Date.now() - 15000, play: startAt ? 0 : carry?.play || 0, onClock, onEnd: (text, state) => { if (state === 'reason') { setTimeout(() => reasonRefused(text)); return; } said.dataset.own = '1'; said.textContent = text; } });
+      session = archiveSession({ cameras: played.map((c) => ({ id: c.cam.id, name: c.cam.name })), time: startAt || moment?.time || Date.now() - 15000, play: startAt ? 0 : moment?.play || 0, onClock, onEnd: (text, state) => { if (state === 'reason') { setTimeout(() => reasonRefused(text)); return; } said.dataset.own = '1'; said.textContent = text; } });
       startAt = 0;
       played.forEach((c, n) => { c.player = session.cells[n]; c.box.prepend(c.player.el); });
       for (const c of withCam) {
@@ -987,8 +985,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
     line?.choose(lineOf);
     paintMarks();
     // Where its recordings begin is as far as the band goes to the right.
-    if (line && lineOf && cams.get(lineOf)?.sequences !== false) get(`archive/sequence?cameras=${lineOf}&time=86400000&dir=1`).then((found) => { if (Number.isFinite(found?.time) && lineCam === lineOf) line?.choose(lineOf, found.time); }, () => {});
+    if (!line || !lineOf || cams.get(lineOf)?.sequences === false) return;
+    const had = begins.get(lineOf);
+    if (had && performance.now() - had.at < 600000) { line.choose(lineOf, had.time); return; }
+    get(`archive/sequence?cameras=${lineOf}&time=86400000&dir=1`).then((found) => { const time = Number.isFinite(found?.time) ? found.time : null; begins.set(lineOf, { time, at: performance.now() }); if (lineCam === lineOf) line?.choose(lineOf, time); }, () => {});
   }
+  const begins = new Map(); // camera → where its recordings begin: read when it is chosen first, and again after ten minutes
 
   // The rows of the timeline: every camera that is played, or only the one that is shown large.
   let lineRows = [];
@@ -1223,13 +1225,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const now = line.centre(); // the time in the middle of the timeline: the clock, or where the band is dragged to
     const playing = session.clock.playing;
     // Only when it changes: an icon that is built anew under a pressed pointer takes the press with it (no click follows).
-    if (playBtn.dataset.playing !== String(playing)) { playBtn.dataset.playing = String(playing); playBtn.innerHTML = playing ? I.pause : I.play; }
-    playBtn.setAttribute('aria-label', playing ? 'Pause (Space)' : 'Play (Space)');
-    playBtn.dataset.tip = playing ? 'Pause (Space)' : 'Play (Space)';
+    if (playBtn.dataset.playing !== String(playing)) {
+      playBtn.dataset.playing = String(playing);
+      playBtn.innerHTML = playing ? I.pause : I.play;
+      playBtn.dataset.tip = playing ? 'Pause (Space)' : 'Play (Space)';
+      playBtn.setAttribute('aria-label', playBtn.dataset.tip);
+    }
     backBtn.classList.toggle('primary', playing && session.clock.speed < 0);
     playBtn.classList.toggle('primary', playing && session.clock.speed > 0);
     if (!when.editing) when.set(Math.floor(now / 1000) * 1000);
-    line.paint();
+    line.follow();
     const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : line.empty ? 'This camera has no recordings in this part of the timeline.' : '';
     const text = clockNote || line.error || none;
     if (said.textContent !== text && !said.dataset.own) said.textContent = text;
@@ -1250,14 +1255,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const step = (dir) => { const c = selected()?.player ? selected() : cells.find((x) => x.player); if (session && c) session.step(dir, c.player.index); };
   const setSpeed = (s) => { speed = s; speedBtn.textContent = speedText(s); if (session?.clock.playing) session.play(session.clock.speed < 0 ? -s : s); };
   async function sequence(dir, from = null) {
-    if (!session) return;
+    const s = session;
+    if (!s) return;
     const ids = cells.filter((c) => c.cam?.playback && c.cam.sequences !== false).map((c) => c.cam.id);
     if (!ids.length) { toast('Milestone does not allow you to read where these cameras have recordings.', { kind: 'warn' }); return; }
-    const at = from ?? session.now();
+    const at = from ?? s.now();
     try {
       const found = await get(`archive/sequence?cameras=${ids.join(',')}&time=${Math.round(at)}&dir=${dir}`);
+      if (s !== session) return; // another tab, or Live, meanwhile: the answer is of cameras that show no more
       if (found.time === null || found.time === undefined || (dir > 0 ? found.time <= at : found.time >= at)) { toast(dir > 0 ? 'There is no later recording.' : 'There is no earlier recording.', { kind: 'warn' }); return; }
-      session?.seek(found.time, true);
+      s.seek(found.time, true);
       line?.show(found.time);
     } catch (e) { toast(e.message, { kind: 'bad' }); }
   }
@@ -1299,15 +1306,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
   //  When no question comes (the session says no reason is asked now) the service's sentence is said, rather than trying again.
   function reasonRefused(text) {
     if (dead) return;
+    const at = session?.now() || 0; // where it stood: the answer opens it there
     setMode('live');
     openArchive({ refused: true }).then((ok) => {
       if (dead) return;
-      if (ok && heldReason()) setMode('archive');
+      if (ok && heldReason()) { startAt = at; setMode('archive'); }
       else if (ok) toast(text || 'Give a reason for opening the recordings first.', { kind: 'bad' });
     });
   }
   function setMode(next) {
-    if (next === 'live') { wanted = 'live'; startAt = 0; forgetReason(); } // the reason belongs to one opening of the Archive (and closes its question)
+    if (next === 'live') { wanted = 'live'; startAt = 0; moment = null; forgetReason(); } // the reason belongs to one opening of the Archive (and closes its question)
     if (next === mode || !shown) { modeSeg.value = mode; return; }
     if (next === 'archive' && !cells.some((c) => c.cam?.playback)) { modeSeg.value = mode; toast(cells.some((c) => c.cam) ? 'Milestone does not allow you to play back the recordings of these cameras.' : 'There is no camera in this view yet.', { kind: 'bad' }); return; }
     wanted = mode = next;
@@ -1345,7 +1353,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.key === 'Escape' && selected()?.zoom?.z > 1) { selected().zoom.reset(); return; }
     if (e.key === 'Escape' && big !== null) { enlarge(null); return; }
     if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { enlarge(big === sel ? null : sel); return; }
-    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
+    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
     if (mode !== 'archive' || !session) return;
     const acts = {
       ' ': () => togglePlay(),
@@ -1417,11 +1425,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return apply(tabs.active ? tabs.active.shown ?? null : null);
   }
   let pendingX = null;
+  let loaded = false; // the cameras were read (there may be none)
 
   // ---------- reading
 
   async function loadViews() {
-    views = (await get('viewing/views')).views.sort((a, b) => NATURAL.compare(a.name, b.name));
+    const got = (await get('viewing/views')).views.sort((a, b) => NATURAL.compare(a.name, b.name));
+    if (dead) return; // the tabs are kept by user: not those of one who is gone
+    views = got;
     // The tabs in the back say the names of their views as they are now; the open one is shown anew by who read the list.
     let renamed = false;
     for (const t of tabs.all()) if (t !== tabs.active && t.shown?.kind === 'view') { const r = shownOfKey(`v:${t.shown.view.id}`); if (r) { renamed ||= r.title !== t.shown.title; t.shown = r; } }
@@ -1429,15 +1440,20 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   (async () => {
     fill(grid, h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' }));
-    try {
-      const [c] = await Promise.all([get('viewing/cameras'), loadViews()]);
-      if (dead) return;
-      cams = new Map(c.cameras.map((x) => [x.id, x]));
-      playMost = Number(c.limits?.cells) || playMost;
-      groups = c.groups;
-    } catch (e) {
-      if (!dead) fill(grid, h('ak-empty', { kind: 'error', heading: 'The cameras could not be read', text: e.message }));
-      return;
+    for (let wait = 5000; !loaded; wait = Math.min(wait * 2, 60000)) {
+      try {
+        const [c] = await Promise.all([get('viewing/cameras'), loadViews()]);
+        if (dead) return;
+        cams = new Map(c.cameras.map((x) => [x.id, x]));
+        playMost = Number(c.limits?.cells) || playMost;
+        groups = c.groups;
+        loaded = true;
+      } catch (e) {
+        if (dead) return;
+        fill(grid, h('ak-empty', { kind: 'error', heading: 'The cameras could not be read', text: e.message }));
+        await new Promise((again) => { xTimer = setTimeout(again, wait); }); // a screen nobody sits at comes back by itself
+        if (dead) return;
+      }
     }
     // The tabs of last time, as far as what they show is still there; a link goes into them as a pick does.
     if (tabs.restore()) {
@@ -1503,7 +1519,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
           const rows = [...first.rows];
           for (let n = 1; rows.length < first.total && n < 10; n++) rows.push(...(await page(n)).rows);
           if (dead) return;
-          if (hwRead++ % 20 === 0) hwOff = new Set(((await get('status/hardware')).rows || []).filter((x) => !x.enabled).flatMap((x) => x.cameraIds || []).map((id) => id.toLowerCase()));
+          if (hwRead % 20 === 0) hwOff = new Set(((await get('status/hardware')).rows || []).filter((x) => !x.enabled).flatMap((x) => x.cameraIds || []).map((id) => id.toLowerCase()));
+          hwRead++; // only after it was read: a failed reading is done again with the next
           if (dead) return;
           const whole = rows.length >= first.total; // else the rest is not known, rather than said to be online
           const said = new Map(rows.map((r) => [r.id.toLowerCase(), r]));
@@ -1523,7 +1540,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   return {
     el,
-    open: (text) => { if (cams.size) openTarget(text); else target = text; },
+    open: (text) => { if (loaded) openTarget(text); else target = text; },
     wall: wallWord,
     destroy() {
       dead = true;

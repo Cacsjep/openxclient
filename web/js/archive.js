@@ -136,7 +136,6 @@ function cellPlayer(index, name, send) {
     el, canvas, index, stats,
     get config() { return cfg; },
     get shownAt() { return shownAt; },
-    get state() { return state; },
     // At a pause the pictures the decoder still holds are asked for at once, not after the long wait of playing.
     playing(on) { drainAfter = on ? 600 : 60; if (!on && cur && !drained) { clearTimeout(drainTimer); drainTimer = setTimeout(drain, 60); } },
     config_(m) {
@@ -182,7 +181,7 @@ function cellPlayer(index, name, send) {
 export function archiveSession({ cameras, time, play = 0, reason = heldReason(), onClock = () => {}, onEnd = () => {} }) {
   let ws = null;
   let dead = false;
-  let wantPlay = play; // the speed to play at as soon as the connection is there: asked for at the start, or what was playing when it broke
+  let wantPlay = play; // the speed asked for that the service has not answered yet: sent as soon as the connection is there (at the start, or after it broke)
   let failures = 0; // connections in a row that broke: each waits longer before the next, 2 s to 30 s
   let clock = { time, speed: 1, playing: false, at: performance.now(), epoch: 0 };
   let again = null;
@@ -203,7 +202,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
     let said = false;
     owed = 0;
     for (const c of cells) c.say('connecting', 'Connecting…');
-    socket.onopen = () => { if (ws === socket && wantPlay) { send({ type: 'play', speed: wantPlay }); wantPlay = 0; } };
+    socket.onopen = () => { if (ws === socket && wantPlay) send({ type: 'play', speed: wantPlay }); };
     socket.onmessage = (e) => {
       if (ws !== socket) return;
       failures = 0;
@@ -217,6 +216,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
       try { m = JSON.parse(e.data); } catch { return; }
       if (m.type === 'clock') {
         for (const c of cells) c.playing(m.playing);
+        if (m.epoch > 1) wantPlay = 0; // the first word of a connection has the epoch 1; a later one is the answer to what was asked
         // Every command the service takes makes the epoch one more: so many answers have come with this one.
         if (owed && performance.now() - owedSince > 3000) owed = 0; // an answer that never came does not hold the clock for ever
         if (owed) owed = Math.max(0, owed - Math.max(0, m.epoch - clock.epoch));
@@ -258,10 +258,11 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
     now,
     get clock() { return clock; },
     seek(to, exact = true) { clock = { ...clock, time: to, at: performance.now() }; if (send({ type: 'seek', time: Math.round(to), exact })) { owed += 1; owedSince = performance.now(); } },
-    play(speed) { send({ type: 'play', speed }); },
-    pause() { send({ type: 'pause' }); },
-    step(dir, cell) { send({ type: 'step', dir, cell }); },
-    retry() { if (!ws && !dead) { clearTimeout(again); connect(); } },
+    /** The speed it plays at, or is about to (the service was asked and has not answered); 0 while it stands. */
+    get playing() { return wantPlay || (clock.playing ? clock.speed : 0); },
+    play(speed) { wantPlay = speed; send({ type: 'play', speed }); },
+    pause() { wantPlay = 0; send({ type: 'pause' }); },
+    step(dir, cell) { wantPlay = 0; send({ type: 'step', dir, cell }); },
     close() {
       dead = true;
       clearTimeout(again);
@@ -282,6 +283,46 @@ const SPAN_MOST = 7 * 24 * 60 * MIN;
 const STEPS = [MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN, 30 * MIN, 60 * MIN, 120 * MIN, 180 * MIN, 360 * MIN, 720 * MIN, 1440 * MIN];
 export const clockText = (ms) => when(ms, 'time');
 export const dayText = (ms) => when(ms, 'date');
+
+/** Where marks ("0011100…", one per interval) are set: [first, behind the last, first, …]. */
+function runsOf(marks) {
+  const out = [];
+  for (let i = marks.indexOf('1'); i >= 0;) {
+    const end = marks.indexOf('0', i);
+    out.push(i, end < 0 ? marks.length : end);
+    i = end < 0 ? -1 : marks.indexOf('1', end);
+  }
+  return out;
+}
+/** The rows of some cameras in a span, read with one request: { begin, interval, of: camera → { recorded, motion, bars, stripes } }. */
+async function readRows(ids, from, to, count) {
+  const got = await get(`archive/timelines?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}&count=${Math.min(4000, Math.max(200, Math.round(count)))}`);
+  return { begin: got.begin, interval: got.interval, of: new Map(got.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), { ...l, bars: runsOf(l.recorded), stripes: runsOf(l.motion || '') }])) };
+}
+/** Draws the runs of a row: `x(time)` is where a time lies, `w` the width of the canvas. */
+function drawRuns(ctx, data, runs, x, w, y, ht, colour) {
+  if (!runs) return;
+  ctx.fillStyle = colour;
+  for (let i = 0; i < runs.length; i += 2) {
+    const a = Math.max(-4, x(data.begin + runs[i] * data.interval));
+    const b = Math.min(w + 4, x(data.begin + runs[i + 1] * data.interval));
+    if (b <= 0 || a >= w) continue;
+    const bw = Math.max(1.5, b - a);
+    ctx.beginPath(); ctx.roundRect(a, y, bw, ht, Math.min(ht / 2, bw / 2, 3)); ctx.fill();
+  }
+}
+/** Seeks while something is dragged: at most ten a second, and the last one always goes out. `.end()` forgets one that waits. */
+function seeker(seek) {
+  let last = 0;
+  let waiting = null;
+  const soon = (to, exact) => {
+    const at = performance.now();
+    clearTimeout(waiting);
+    if (exact || at - last >= 100) { last = at; seek(to, exact); } else waiting = setTimeout(() => { last = performance.now(); seek(to, false); }, 100 - (at - last));
+  };
+  soon.end = () => clearTimeout(waiting);
+  return soon;
+}
 
 /**
  * The timeline of recordings: one thin row per camera of the view (its recordings as a bar, motion
@@ -310,15 +351,16 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
   let first = null; // where the recordings of the chosen camera begin, when known
   let rows = []; // the cameras, in the order of their cells: [{ id, name, look }]; `look`: its recordings may be looked up
   let chosen = null; // the camera of the selected cell: jumps, the span of an export and `empty` are of it
-  let data = null; // { begin, interval, of: id → { recorded, motion } }: more than is in sight, kept until newer came
+  let data = null; // of readRows: more than is in sight, kept until newer came
   let asked = '';
   let window_ = 0;
   let loadTimer = null;
   let raf = 0;
   let dead = false;
   let hover = null; // where the pointer is: { x, y }
-  let lastSeek = 0;
-  let pendingSeek = null;
+  const seekSoon = seeker(seek);
+  let failed = 0; // readings of the rows in a row that failed
+  let drawn = { at: 0, middle: 0 }; // the last drawing: when, and the time in the middle
   let settle = null;
   let lastPress = null;
   let empty = false;
@@ -368,37 +410,22 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     asked = key;
     try {
       // A mark per pixel for a few cameras, one per two pixels for many: the answer holds a line per camera.
-      const count = Math.min(4000, Math.max(200, Math.round(width() * (ids.length > 4 ? 2 : 4))));
-      const got = await get(`archive/timelines?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}&count=${count}`);
+      const got = await readRows(ids, from, to, width() * (ids.length > 4 ? 2 : 4));
       if (asked !== key || dead) return;
-      data = { begin: got.begin, interval: got.interval, of: new Map(got.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), l])) };
+      data = got;
+      failed = 0;
       delete el.dataset.error;
     } catch (e) {
-      if (asked !== key) return;
+      if (asked !== key || dead) return;
       el.dataset.error = e.message;
-      setTimeout(() => { if (asked === key) asked = ''; }, 5000); // asked again with the next move, but not at once and for ever
+      clearTimeout(loadTimer);
+      loadTimer = setTimeout(() => load(true), Math.min(60000, 5000 * 2 ** failed++)); // asked again by itself, each time later
     }
     paint();
   }
   const loadSoon = () => { clearTimeout(loadTimer); loadTimer = setTimeout(load, 120); };
   const marksOf = (id) => (id && data ? data.of.get(String(id).toLowerCase()) : null) || null;
 
-  function bars(marks, y, ht, colour) {
-    if (!data || !marks) return;
-    ctx.fillStyle = colour;
-    const w = width();
-    let start = -1;
-    for (let i = 0; i <= marks.length; i++) {
-      const on = i < marks.length && marks.charCodeAt(i) === 49;
-      if (on && start < 0) start = i;
-      if (!on && start >= 0) {
-        const a = Math.max(-4, x(data.begin + start * data.interval));
-        const b = Math.min(w + 4, x(data.begin + i * data.interval));
-        if (b > 0 && a < w) { const bw = Math.max(1.5, b - a); ctx.beginPath(); ctx.roundRect(a, y, bw, ht, Math.min(ht / 2, bw / 2, 3)); ctx.fill(); }
-        start = -1;
-      }
-    }
-  }
   /** Whether a recording of the chosen camera is at a time (-1), or begins within some pixels after it (1); 0 when neither. */
   function recordingAt(time, px = 12) {
     const mine = marksOf(chosen);
@@ -422,6 +449,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     const css = getComputedStyle(el);
     const colour = (name) => css.getPropertyValue(name).trim();
     const middle = centre();
+    drawn = { at: performance.now(), middle };
     left = middle - span / 2;
     const part = Math.floor((left - span) / span) + span; // another part of the rows, or another zoom: read
     if (part !== window_) { window_ = part; loadSoon(); }
@@ -439,9 +467,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
       ctx.fill();
       ctx.clip();
       const mine = marksOf(r.id);
-      bars(mine?.recorded, y, s.bar, rec);
+      drawRuns(ctx, data, mine?.bars, x, w, y, s.bar, rec);
       // Motion is a thinner stripe inside the bar of the recording, so a camera that records on motion only still shows both.
-      bars(mine?.motion, y + s.bar / 4, s.bar / 2, motion);
+      drawRuns(ctx, data, mine?.stripes, x, w, y + s.bar / 4, s.bar / 2, motion);
       ctx.restore();
     });
     // The span marked for an export: tinted over all rows, with a bracket at each end.
@@ -517,13 +545,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
   }
   const paint = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
 
-  // A seek while the rows move: at most ten a second, and the last one always goes out.
-  function seekSoon(to, exact) {
-    const nowAt = performance.now();
-    clearTimeout(pendingSeek);
-    if (exact || nowAt - lastSeek >= 100) { lastSeek = nowAt; seek(to, exact); } else pendingSeek = setTimeout(() => { lastSeek = performance.now(); seek(to, false); }, 100 - (nowAt - lastSeek));
-  }
-
   let drag = null; // { x, centre, moved }
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -590,9 +611,11 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
 
   return {
     el,
-    paint,
-    get span() { return span; },
-    set span(value) { span = Math.min(SPAN_MOST, Math.max(SPAN_LEAST, value)); paint(); },
+    /** Called with every frame: draws when the clock moved the rows by a part of a pixel or on to another second, and four times a second for the rest (the present, the theme). */
+    follow() {
+      const c = centre();
+      if (performance.now() - drawn.at > 250 || Math.floor(c / 1000) !== Math.floor(drawn.middle / 1000) || (Math.abs(c - drawn.middle) / span) * canvas.width >= 0.25) paint();
+    },
     /** The time in the middle: what the clock says, or where the rows are being dragged to. */
     centre,
     /** The cameras that have a row, in the order of their cells: [{ id, name, look }]. One whose recordings may not be looked up (`look` false) has its row, and nothing is asked about it. */
@@ -609,7 +632,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     get error() { return el.dataset.error || ''; },
     /** The span marked for an export: its begin and its end, each null while it is not set. */
     marks(from, to) { span_ = { from, to }; paint(); },
-    destroy() { dead = true; clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(pendingSeek); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+    destroy() { dead = true; clearInterval(fresh); clearTimeout(loadTimer); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };
 }
 
@@ -646,8 +669,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
   let dead = false;
   let hover = null;
   let wasIn = true; // the clock was in sight at the last drawing: when it plays out of sight, the band follows
-  let lastSeek = 0;
-  let pending = null;
+  const seekSoon = seeker((to, exact) => { seek(to, exact); paint(); });
   const fingers = new Map(); // pointer id → x
   let hold = null; // { kind: 'pan' | 'scrub' | 'pinch', x, begin, moved, gap, span, at }
   const width = () => canvas.clientWidth || 1;
@@ -665,12 +687,15 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     if (key === asking) return;
     asking = key;
     try {
-      const count = Math.min(4000, Math.max(200, Math.round(width() * 3)));
-      const r = await get(`archive/timelines?cameras=${rows.map((row) => encodeURIComponent(row.id)).join(',')}&from=${from}&to=${to}&count=${count}`);
+      const r = await readRows(rows.map((row) => row.id), from, to, width() * 3);
       if (asking !== key || dead) return;
-      data = { begin: r.begin, interval: r.interval, of: new Map(r.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), l])) };
+      data = r;
       got = { from, to, span };
-    } catch { /* tried again with the next move, or by the 30 s reading */ }
+    } catch {
+      if (asking !== key || dead) return;
+      clearTimeout(loadTimer);
+      loadTimer = setTimeout(load, 5000);
+    }
     if (asking === key) asking = '';
     paint();
   }
@@ -678,22 +703,6 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
   // Moved by the user: the band follows the clock again only once the clock is in sight.
   const moved = () => { const c = now(); wasIn = c >= begin && c <= begin + span; loadSoon(); paint(); };
 
-  function bars(marks, y, ht, colour) {
-    if (!data || !marks) return;
-    ctx.fillStyle = colour;
-    const w = width();
-    let start = -1;
-    for (let i = 0; i <= marks.length; i++) {
-      const on = i < marks.length && marks.charCodeAt(i) === 49;
-      if (on && start < 0) start = i;
-      if (!on && start >= 0) {
-        const a = Math.max(-4, x(data.begin + start * data.interval));
-        const b = Math.min(w + 4, x(data.begin + i * data.interval));
-        if (b > 0 && a < w) { const bw = Math.max(1.5, b - a); ctx.beginPath(); ctx.roundRect(a, y, bw, ht, Math.min(ht / 2, bw / 2, 3)); ctx.fill(); }
-        start = -1;
-      }
-    }
-  }
   function draw() {
     raf = 0;
     if (dead) return;
@@ -720,8 +729,8 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
       ctx.fill();
       ctx.clip();
       const mine = data?.of.get(r.id.toLowerCase());
-      bars(mine?.recorded, y, BAR, colour('--tl-rec'));
-      bars(mine?.motion, y + BAR / 4, BAR / 2, colour('--tl-motion'));
+      drawRuns(ctx, data, mine?.bars, x, w, y, BAR, colour('--tl-rec'));
+      drawRuns(ctx, data, mine?.stripes, x, w, y + BAR / 4, BAR / 2, colour('--tl-motion'));
       ctx.restore();
     });
     // The scale: a mark at every step, the time at every second mark.
@@ -772,12 +781,6 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     canvas.style.cursor = hold?.kind === 'pan' && hold.moved ? 'grabbing' : hover !== null && Math.abs(hover - cx) <= 6 ? 'ew-resize' : '';
   }
   const paint = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
-  function seekSoon(to, exact) {
-    const at = performance.now();
-    clearTimeout(pending);
-    if (exact || at - lastSeek >= 100) { lastSeek = at; seek(to, exact); } else pending = setTimeout(() => { lastSeek = performance.now(); seek(to, false); }, 100 - (at - lastSeek));
-    paint();
-  }
   /** Zooms so that the time at `px` stays under it. */
   function zoom(factor, px) {
     const at = t(px);
@@ -856,7 +859,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     paint,
     /** The span round the moment, as at the start. */
     home() { span = before + after; begin = moment - before; moved(); wasIn = true; },
-    destroy() { dead = true; clearInterval(ticking); clearInterval(fresh); clearTimeout(pending); clearTimeout(loadTimer); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+    destroy() { dead = true; clearInterval(ticking); clearInterval(fresh); seekSoon.end(); clearTimeout(loadTimer); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };
 }
 // The distances between two marks of the short timeline.
