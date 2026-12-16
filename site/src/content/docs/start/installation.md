@@ -117,6 +117,12 @@ An account that is not in the Administrators role is refused, and nothing is sto
 
 To change the service account or the server later: **System > OpenXClient > Connection** (administrators only).
 
+:::caution
+Before you change to **another** management server: users who are off shift on a [work schedule](../../guide/work-schedules/)
+at that moment stay deactivated on the old one, as OpenXClient no longer reaches it. Switch the schedules off first and
+wait a minute, or activate the users in Management Client.
+:::
+
 ## Certificate and HTTPS
 
 The page is served over HTTPS only. At the first start the service makes a certificate of its own (self-signed)

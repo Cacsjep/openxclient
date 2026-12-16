@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -111,7 +112,7 @@ pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R 
 
 fn view_out(v: &SavedView, me: &Me) -> Value {
     let mine = v.owner.eq_ignore_ascii_case(&me.user);
-    json!({ "id": v.id, "name": v.name, "layout": v.layout, "grid": v.grid, "cells": v.cells, "shared": v.shared, "owner": v.owner, "mine": mine, "canEdit": mine || (v.shared && me.admin) })
+    json!({ "id": v.id, "name": v.name, "layout": v.layout, "grid": v.grid, "cells": v.cells, "shared": v.shared, "owner": v.owner, "mine": mine, "canEdit": mine || (v.shared && me.admin), "modified": v.modified })
 }
 
 /// `GET /api/viewing/views`: the user's own views and those shared with everyone.
@@ -129,6 +130,8 @@ pub struct ViewAsked {
     grid: Option<Grid>,
     cells: Option<Vec<Option<String>>>,
     shared: Option<bool>,
+    /// The `modified` of the view the page changed.
+    modified: Option<DateTime<Utc>>,
 }
 
 /// Puts what was asked into a view, or says what is wrong with it.
@@ -199,6 +202,10 @@ fn editable(app: &App, me: &Me, id: &str) -> Result<SavedView, ApiError> {
 pub async fn update_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<ViewAsked>) -> R {
     let _editing = app.store.editing();
     let mut view = editable(&app, &me, &id)?;
+    // Only a shared view is changed by several people.
+    if view.shared {
+        super::unchanged_since(ask.modified, view.modified, "This view", "It is shown as it is now; make the change again.")?;
+    }
     fill(&mut view, ask, me.admin, &app.store.views())?;
     super::kept(app.store.try_save_view(&mut view))?;
     app.store.audit(&who, "View saved", &format!("{}{}", view.name, if view.shared { " (shared with everyone)" } else { "" }), true);
@@ -1052,7 +1059,7 @@ mod tests {
     use super::*;
 
     fn asked(name: Option<&str>, layout: Option<&str>, cells: Option<Vec<Option<&str>>>, shared: Option<bool>) -> ViewAsked {
-        ViewAsked { name: name.map(str::to_string), layout: layout.map(str::to_string), grid: None, cells: cells.map(|c| c.into_iter().map(|id| id.map(str::to_string)).collect()), shared }
+        ViewAsked { name: name.map(str::to_string), layout: layout.map(str::to_string), grid: None, cells: cells.map(|c| c.into_iter().map(|id| id.map(str::to_string)).collect()), shared, modified: None }
     }
 
     const CAM: &str = "11111111-2222-4333-8444-555555555555";

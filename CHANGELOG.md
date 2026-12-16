@@ -149,10 +149,13 @@ A build under the earlier name was never released; whoever ran one from the sour
 
 ### Fixed since the pre-release builds
 
-- Two administrators who change the same user group, work schedule or XVideo-Wall entry no longer overwrite each other: the second is told, and sees it as it is now.
+- Two administrators who change the same user group, work schedule, XVideo-Wall entry or shared view no longer overwrite each other: the second is told, and sees it as it is now.
 - Users, roles, user groups and work schedules changed by somebody else show by themselves on an open page.
 - A time profile, event or camera made a moment ago can be chosen in the rule wizard and in the role editor without signing in again.
 - A changed storage size or retention shows in the Overview and the list of recording servers at once.
+- A link to the Archive with a time that is no date no longer freezes the page.
+- A password sent in a wrong form, or repeated by a wrong server address, is never shown or logged.
+- Requests that never end are given up, so nobody without a login can fill the memory of the service with them.
 - A page that was open while OpenXClient was upgraded loads itself anew before the next sign-in. It used to go on with its old scripts, and the Archive then said "There is no such address." and had an empty timeline.
 - Several users chosen in the tree can be deleted together, from their menu or with the Delete key; the menu of several users under "Basic users" did not appear at all.
 - Creating or deleting several users or roles within a minute no longer ends in "Too many requests" with a stale page.

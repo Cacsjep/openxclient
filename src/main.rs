@@ -336,11 +336,11 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     let served = match listener {
         None => {
             crate::info!("listening {} encrypted=false", log::kv("address", &format!("http://{listen}")));
-            axum_server::bind(address).handle(handle).serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| fail(format!("Cannot listen on {listen}: {e}")))
+            given_up_after(axum_server::bind(address), HEAD_WITHIN).handle(handle).serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| fail(format!("Cannot listen on {listen}: {e}")))
         }
         Some(config) => {
             crate::info!("listening {} encrypted=true", log::kv("address", &format!("https://{listen}")));
-            axum_server::bind_rustls(address, config).handle(handle).serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| fail(format!("Cannot listen on {listen}: {e}")))
+            given_up_after(axum_server::bind_rustls(address, config), HEAD_WITHIN).handle(handle).serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| fail(format!("Cannot listen on {listen}: {e}")))
         }
     };
     // Nobody is answered any more, but a change that is half way at Milestone is let to its end
@@ -351,6 +351,17 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     }
     crate::info!("stopped {} uptime_s={}", log::kv("clean", &served.is_ok().to_string()), started.elapsed().as_secs());
     served
+}
+
+/// How long a connection may take to send the head of a request. The listener has no such limit of
+/// its own: anybody could hold connections open that never ask for anything.
+const HEAD_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The server with that limit: for the first request (HTTP/2 too) and for every later one of HTTP/1.
+fn given_up_after<T>(server: axum_server::Server<std::net::SocketAddr, T>, wait: std::time::Duration) -> axum_server::Server<std::net::SocketAddr, T> {
+    let mut server = server.first_request_timeout(wait);
+    server.http_builder().http1().header_read_timeout(wait);
+    server
 }
 
 /// How long the service takes to stop at most, from the moment it is asked: the sockets first,
@@ -464,6 +475,18 @@ mod tests {
         // The sockets, then the requests: together never more than the bound, which is under the hint and the 30 seconds of the installer.
         assert!(SOCKETS_WAIT < STOP_WITHIN && STOP_WITHIN < STOP_HINT && STOP_HINT <= s(30));
         assert_eq!((left_for_requests(Some(s(0))), left_for_requests(Some(s(10))), left_for_requests(Some(s(40))), left_for_requests(None)), (s(25), s(15), s(0), s(14)));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_never_ends_the_head_of_its_request_is_closed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let handle = axum_server::Handle::new();
+        let server = given_up_after(axum_server::bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0))), std::time::Duration::from_millis(200)).handle(handle.clone());
+        tokio::spawn(server.serve(axum::Router::<()>::new().into_make_service()));
+        let mut slow = tokio::net::TcpStream::connect(handle.listening().await.unwrap()).await.unwrap();
+        slow.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nX: ").await.unwrap();
+        let mut said = vec![];
+        tokio::time::timeout(std::time::Duration::from_secs(5), slow.read_to_end(&mut said)).await.expect("the connection is closed").ok();
     }
 
     #[test]

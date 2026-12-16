@@ -719,11 +719,19 @@ pub(crate) fn same_origin(headers: &HeaderMap, authority: Option<&str>, secure: 
     from == to && usual(from_port, &scheme) == usual(to_port, if secure { "https" } else { &scheme })
 }
 
+/// What serde says of a value that does not fit, without the value: "password: invalid type:
+/// integer `123`, expected a string" would put a password into the answer and the log.
+fn without_sent(said: &str) -> String {
+    let Some((at, word)) = ["invalid type: ", "invalid value: "].iter().filter_map(|w| said.find(w).map(|at| (at, w))).min() else { return said.to_string() };
+    let expected = said.rfind(", expected ").filter(|e| *e > at).map_or("", |e| &said[e..]);
+    format!("{}{}{expected}", &said[..at], word.trim_end_matches(": "))
+}
+
 /// The answers axum gives by itself (a body that is no JSON or lacks a field, an address that
 /// does not fit, a body that is too large) as a sentence, like every other failure here.
 fn rejection(status: StatusCode, method: &Method, said: &str) -> String {
     // "Failed to deserialize the JSON body into the target type: missing field `address` at line 1 column 2"
-    let detail = said.split_once(": ").map(|(_, d)| d.split(" at line ").next().unwrap_or(d).trim()).filter(|d| !d.is_empty() && d.len() <= 200);
+    let detail = said.split_once(": ").map(|(_, d)| without_sent(d.split(" at line ").next().unwrap_or(d).trim())).filter(|d| !d.is_empty() && d.len() <= 200);
     match status {
         StatusCode::UNSUPPORTED_MEDIA_TYPE => "The request must be JSON, with Content-Type: application/json.".into(),
         StatusCode::PAYLOAD_TOO_LARGE => "The request is too large.".into(),
@@ -951,6 +959,21 @@ impl Drop for Leaves {
 
 /// The largest body of a request, as axum has it for JSON.
 const BODY_AT_MOST: usize = 2 * 1024 * 1024;
+/// How long a body may take to arrive.
+const BODY_WITHIN: Duration = Duration::from_secs(60);
+/// The same for who is not signed in (the sign-in, the first setup, a report of the page): nobody
+/// without a login fills the memory with bodies that never end.
+const UNKNOWN_BODY_AT_MOST: usize = 64 * 1024;
+const UNKNOWN_BODY_WITHIN: Duration = Duration::from_secs(15);
+
+/// The whole body of a request, or the refusal of one that is too large or too slow.
+async fn whole_body(body: axum::body::Body, at_most: usize, within: Duration) -> Result<axum::body::Bytes, Response> {
+    match tokio::time::timeout(within, axum::body::to_bytes(body, at_most)).await {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(e)) => Err((StatusCode::BAD_REQUEST, format!("Failed to buffer the request body: {e}")).into_response()), // `guard` makes the sentence of it
+        Err(_) => Err(fail(StatusCode::REQUEST_TIMEOUT, "The request did not arrive in time.").into_response()),
+    }
+}
 
 /// Lets every request that changes something run to its end, also when the browser has gone.
 /// A handler is dropped where it waits once its connection closes: half of a change would be made
@@ -966,9 +989,10 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let who = request.extensions().get::<Who>().map(|w| w.0.clone()).unwrap_or_default();
     let line = format!("{} {}{}", request.method(), request.uri().path(), if who.is_empty() { String::new() } else { format!(" by {who}") });
     let (parts, body) = request.into_parts();
-    let body = match axum::body::to_bytes(body, BODY_AT_MOST).await {
+    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
+    let body = match whole_body(body, at_most, within).await {
         Ok(bytes) => bytes,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("Failed to buffer the request body: {e}")).into_response(), // `guard` makes the sentence of it
+        Err(refused) => return refused,
     };
     let request = Request::from_parts(parts, axum::body::Body::from(body));
     let job = Job::new(line.clone());
@@ -1567,7 +1591,7 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
             return Err(bad(NOT_AN_ADMINISTRATOR));
         }
         Err(e) => {
-            app.store.audit(&who, "Settings", &format!("Connection to {} as {} failed: {}", cs.server_url, cs.username, e.message), false);
+            note_refused(&app, &who, "Settings", &format!("Connection to {} as {} failed", cs.server_url, cs.username), &e.message);
             return Err(why_not(&cs.server_url)(e));
         }
     }
@@ -2830,7 +2854,7 @@ async fn milestone_recorders(State(app): State<App>, Extension(Who(who)): Extens
     let list = match app.conn.recorders().await {
         Ok(list) => list,
         Err(e) => {
-            app.store.audit(&who, "Recording servers checked", &e.message, false);
+            note_refused(&app, &who, "Recording servers checked", "The recording servers could not be read", &e.message);
             return Err(e.into());
         }
     };
@@ -3262,6 +3286,7 @@ mod tests {
     fn what_axum_refuses_by_itself_is_said_as_a_sentence() {
         let post = Method::POST;
         assert_eq!(rejection(StatusCode::UNPROCESSABLE_ENTITY, &post, "Failed to deserialize the JSON body into the target type: missing field `address` at line 1 column 2"), "The request does not fit this address: missing field `address`.");
+        assert_eq!(rejection(StatusCode::UNPROCESSABLE_ENTITY, &post, "Failed to deserialize the JSON body into the target type: grid.cols: invalid type: string \"a, expected b\", expected u32 at line 1 column 2"), "The request does not fit this address: grid.cols: invalid type, expected u32.");
         assert_eq!(rejection(StatusCode::BAD_REQUEST, &post, "Failed to parse the request body as JSON: expected value at line 1 column 1"), "The request is not valid JSON.");
         assert_eq!(rejection(StatusCode::UNSUPPORTED_MEDIA_TYPE, &post, "Expected request with `Content-Type: application/json`"), "The request must be JSON, with Content-Type: application/json.");
         assert_eq!(rejection(StatusCode::PAYLOAD_TOO_LARGE, &post, "Failed to buffer the request body: length limit exceeded"), "The request is too large.");
@@ -3406,6 +3431,34 @@ mod tests {
         let status = all.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
         let text = all.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default();
         (status, serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or(text))
+    }
+
+    #[tokio::test]
+    async fn who_is_not_signed_in_cannot_fill_the_memory_with_bodies() {
+        let (_app, at) = served("bodies", None, true).await;
+        let json = ("Content-Type", "application/json");
+        let large = format!("{{\"username\":\"{}\",\"password\":\"x\"}}", "a".repeat(100_000));
+        assert!(ask(at, "POST", "/api/login", &[json], &large).await.1.contains("The request is too large."));
+        // Who is signed in may send as much: it gets as far as the route.
+        let (status, said) = ask(at, "POST", "/api/groups", &[json, ("Cookie", "oxc_session=tok")], &large).await;
+        assert!(status != 403 && !said.contains("too large"), "{status} {said}");
+        // A body that never ends is given up.
+        let never = axum::body::Body::from_stream(futures::stream::pending::<Result<axum::body::Bytes, std::io::Error>>());
+        let refused = tokio::time::timeout(Duration::from_secs(5), whole_body(never, 10, Duration::from_millis(50))).await.expect("it is given up").unwrap_err();
+        assert_eq!(refused.status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_password_sent_as_a_number_is_not_said_back_or_logged() {
+        let (app, at) = served("number-password", None, true).await;
+        let headers = [("Content-Type", "application/json"), ("Cookie", "oxc_session=tok")];
+        for (method, path) in [("POST", "/api/login"), ("POST", "/api/basicusers"), ("PUT", "/api/hardware/0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10/password")] {
+            let (status, said) = ask(at, method, path, &headers, r#"{"name":"x","username":"x","onDevice":false,"password":7731882046}"#).await;
+            assert_eq!(status, 422, "{path}: {said}");
+            assert!(said.contains("expected a string") && !said.contains("7731882046"), "{path}: {said}");
+        }
+        assert!(!crate::log::seen().iter().any(|l| l.contains("7731882046")), "the log has the password");
+        drop(app);
     }
 
     #[tokio::test]
@@ -7134,6 +7187,16 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("16:00", &first["modified"])).await.0, 200);
         assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("17:00", &made["modified"])).await, (409, "This work schedule was changed by somebody else meanwhile. It is shown as it is now; make the change again.".into()));
         assert_eq!(app.store.work_schedules()[0].end, "16:00");
+        // A view shared with everyone; a private one goes by the last save.
+        for (shared, outcome) in [(true, 409), (false, 200)] {
+            let (_, made) = ask_json(at, "POST", "/api/viewing/views", &me, &json!({ "name": format!("Gate {shared}"), "layout": "2x2", "cells": [], "shared": shared }).to_string()).await;
+            let one = format!("/api/viewing/views/{}", made["view"]["id"].as_str().unwrap());
+            let layout = |layout: &str, seen: &Value| json!({ "layout": layout, "modified": seen }).to_string();
+            assert_eq!(ask(at, "PUT", &one, &me, &layout("3x3", &made["view"]["modified"])).await.0, 200);
+            assert_eq!(ask(at, "PUT", &one, &me, &layout("1", &made["view"]["modified"])).await.0, outcome);
+            assert_eq!(ask(at, "PUT", &one, &me, r#"{ "name": "Only a name" }"#).await.0, 200, "a request that does not say what it saw is taken");
+            assert_eq!(ask(at, "DELETE", &one, &me, "").await.0, 200);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
