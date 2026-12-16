@@ -804,8 +804,10 @@ pub fn size_text(bytes: u64) -> String {
 /// A name without what a file name may not hold.
 fn clean(name: &str) -> String {
     let clean: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
-    let clean = clean.trim().trim_end_matches('.').chars().take(80).collect::<String>();
-    if clean.is_empty() { "Camera".into() } else { clean }
+    // Cut first: Windows takes no folder that ends with a space or a dot, and still images go into one.
+    let clean = clean.trim().chars().take(80).collect::<String>();
+    let clean = clean.trim_end_matches([' ', '.']);
+    if clean.is_empty() { "Camera".into() } else { clean.to_string() }
 }
 
 /// The names of the cameras as folders and files of the download: two cameras of one name get a number.
@@ -1373,7 +1375,8 @@ impl Exports {
             let read = job.readers.load(Ordering::SeqCst) > 0;
             (job, running, read)
         };
-        let _ = job.cancel.send(true);
+        // `send` would keep nothing when the job, just started, does not listen yet: it would be written to its end.
+        job.cancel.send_replace(true);
         if !read {
             self.forget(vec![job.id], false).await;
         }
@@ -3024,5 +3027,27 @@ pub(crate) mod tests {
         assert!(status.state == "failed" && status.text.starts_with("This camera has no recordings between "), "{}", status.text);
         assert!(b.fake.get(|s| s.commands.iter().any(|c| c.starts_with("SequencesGetAround "))));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test]
+    async fn an_export_deleted_right_after_its_start_is_never_written() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = (10..40).map(|i| i * 1000).collect());
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        // One thread: the job has not run a single step when it is deleted.
+        let job = exports.start("ann", one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
+        assert!(exports.remove("ann", &job.id.to_string()).await.unwrap().1);
+        until("the job ended", || Arc::strong_count(&job) == 1).await;
+        assert_eq!(b.fake.get(|s| s.asked.len()), 0, "no recording is asked for");
+        assert_ne!(job.status.lock().unwrap().state, "done");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_name_that_is_cut_does_not_end_with_a_space_or_a_dot() {
+        // A folder of still images with such a name cannot be unpacked on Windows.
+        assert_eq!(clean(&format!("{} . tail", "x".repeat(78))), "x".repeat(78));
+        assert_eq!((clean(" Door. . "), clean(" ... ")), ("Door".to_string(), "Camera".to_string()));
     }
 }
