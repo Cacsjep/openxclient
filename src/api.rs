@@ -31,6 +31,7 @@ use crate::sync::{Conn, Directory, Worker};
 use crate::win;
 
 mod alarms;
+mod archives;
 mod certificate;
 mod devadmin;
 mod alarmdefs;
@@ -1860,6 +1861,18 @@ const STORAGE: Kind = Kind {
     parts: &[],
 };
 
+/// An archive of a storage. Its size, retention and the rest go through `archives::update`, which asks first.
+const ARCHIVE: Kind = Kind {
+    resource: "archiveStorages",
+    word: "archive",
+    this: "This archive",
+    audit: "Archive changed",
+    text: &["name", "description"],
+    switch: &["framerateReductionEnabled"],
+    number: &[("maxSize", 1.0, 1_099_511_627_776.0, true), ("retainMinutes", 1.0, 525_600_000.0, true), ("targetFramerate", 0.00028, 100.0, false)],
+    parts: &[],
+};
+
 /// "POINT EMPTY" or "POINT (longitude latitude)", as Milestone keeps where a camera is.
 fn gis_point(text: &str) -> Option<String> {
     if text.is_empty() || text.eq_ignore_ascii_case("POINT EMPTY") {
@@ -3055,6 +3068,8 @@ pub fn routes() -> Router<App> {
         .route("/api/recorders/{id}/{part}", put(servers::update_recorder_part))
         .route("/api/storages/{id}", put(servers::update_storage).delete(servers::remove_storage))
         .route("/api/storages/{id}/default", post(servers::default_storage))
+        .route("/api/storages/{id}/archives", post(archives::add))
+        .route("/api/archives/{id}", put(archives::update).delete(archives::remove))
         .route("/api/devices/{kind}/{id}/failover", put(servers::device_failover))
         .route("/api/failover/groups", post(servers::create_group))
         .route("/api/failover/groups/{id}", get(servers::group).put(servers::update_group).delete(servers::delete_group))
@@ -5052,6 +5067,7 @@ mod tests {
                 p if p.starts_with("effectivePermissions/") => (200, json!({ "data": { "isAdministrator": true, "objectPermissions": [] } }).to_string()),
                 p if p.ends_with("/users") => (200, json!({ "array": [user] }).to_string()),
                 p if p.ends_with("/storages") => (200, json!({ "array": [storage] }).to_string()),
+                p if p == format!("storages/{Y}/archiveStorages") => (200, json!({ "array": [{ "id": X, "name": "Gate", "retainMinutes": 2880 }] }).to_string()),
                 p if p.contains(X) && !p.ends_with("failoverRecorders?disabled") => (200, json!({ "data": { "id": X, "name": "Gate", "roleType": "UserDefined", "failoverSetting": "Disabled", "recordingStorage": { "type": "storages", "id": X }, "relations": { "parent": { "type": "recordingServers", "id": Y } } } }).to_string()),
                 p if p.contains(Y) || p.contains(GUARDS) => (200, json!({ "data": { "id": Y, "name": "Guards", "roleType": "UserDefined", "relations": { "parent": { "type": "recordingServers", "id": Y } } } }).to_string()),
                 _ => (200, json!({ "array": [] }).to_string()),
@@ -5077,6 +5093,9 @@ mod tests {
             ("POST", format!("/api/recorders/{Y}/storages"), json!({ "name": "Third", "diskPath": "D:\\Video", "maxSize": 1024, "retainMinutes": 1440 }), "Storage added"),
             ("DELETE", format!("/api/storages/{X}"), Value::Null, "Storage removed"),
             ("POST", format!("/api/storages/{X}/default"), json!({}), "Storage made default"),
+            ("POST", format!("/api/storages/{Y}/archives"), json!({ "name": "Long", "diskPath": "D:\\Archive", "maxSize": 1024, "retainMinutes": 4320, "schedule": { "at": 0 } }), "Archive added"),
+            ("PUT", format!("/api/archives/{X}"), json!({ "name": "Long" }), "Archive changed"),
+            ("DELETE", format!("/api/archives/{X}"), json!({ "confirm": true }), "Archive deleted"),
             ("POST", "/api/failover/groups".into(), json!({ "name": "Spare" }), "Failover group created"),
             ("DELETE", format!("/api/failover/groups/{X}"), Value::Null, "Failover group deleted"),
             ("POST", format!("/api/failover/servers/{X}/move"), json!({ "group": Y, "position": 0 }), "Failover server moved"),
@@ -5097,6 +5116,123 @@ mod tests {
             assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
             assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
         }
+    }
+
+    /// A storage ("Main", 1 day) whose archives are kept as 2026 R2 keeps them: a POST ignores the
+    /// schedule, and with `deaf` a PATCH of it too. Answers its address, the archives and the writes.
+    #[allow(clippy::type_complexity)]
+    fn archive_milestone(deaf: bool) -> (String, Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<String>>>) {
+        let (list, writes) = (Arc::new(Mutex::new(Vec::<Value>::new())), Arc::new(Mutex::new(vec![])));
+        let (l, w) = (list.clone(), writes.clone());
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let (method, path) = (line.split(' ').next().unwrap_or(""), line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string());
+            let sent: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let mut list = l.lock().unwrap();
+            if method != "GET" {
+                w.lock().unwrap().push(format!("{method} {path}"));
+            }
+            let last = path.rsplit('/').next().unwrap_or("").to_string();
+            let at = list.iter().position(|a| a["id"] == last.as_str());
+            let ok = |v: Value| (200, v.to_string());
+            match (method, path.as_str()) {
+                ("GET", "sites") => ok(json!({ "array": [{ "name": "stand-in", "version": "26.2" }] })),
+                ("GET", p) if p == format!("storages/{ARCHIVED}") => ok(json!({ "data": { "id": ARCHIVED, "name": "Main", "diskPath": "D:\\Main", "maxSize": 1024, "retainMinutes": 1440, "isDefault": false, "relations": { "parent": { "type": "recordingServers", "id": ARCHIVED } } } })),
+                ("GET", p) if p == format!("storages/{ARCHIVED}/archiveStorages") => ok(json!({ "array": *list })),
+                ("POST", p) if p == format!("storages/{ARCHIVED}/archiveStorages") => {
+                    let mut new = sent;
+                    new["id"] = json!(format!("{:08}-0000-4000-8000-000000000000", list.len() + 1));
+                    new["archiveSchedule"] = json!({ "frequencyType": "Daily", "frequencyInterval": 1, "frequencySubDayType": "Once", "frequencySubDayInterval": 0, "activeStartTimeOfDay": 0, "activeEndTimeOfDay": 86399 });
+                    new["relations"] = json!({ "parent": { "type": "storages", "id": ARCHIVED } });
+                    list.push(new.clone());
+                    ok(json!({ "result": { "id": new["id"], "state": "Success", "path": { "type": "archiveStorages", "id": new["id"] } } }))
+                }
+                ("GET", p) if p.starts_with("archiveStorageInformation/") => ok(json!({ "data": { "anyTablesWithData": "ContainsData", "usedSpace": 2048 } })),
+                ("GET", p) if p.starts_with("archiveStorages/") && at.is_some() => ok(json!({ "data": list[at.unwrap()] })),
+                ("PATCH", p) if p.starts_with("archiveStorages/") && at.is_some() => {
+                    for (k, v) in sent.as_object().unwrap().iter().filter(|(k, _)| !deaf || *k != "archiveSchedule") {
+                        list[at.unwrap()][k] = v.clone();
+                    }
+                    ok(json!({ "data": list[at.unwrap()] }))
+                }
+                ("DELETE", p) if p.starts_with(&format!("storages/{ARCHIVED}/archiveStorages/")) && at.is_some() => {
+                    list.remove(at.unwrap());
+                    ok(json!({ "state": "Success" }))
+                }
+                ("DELETE", _) => ok(json!({ "state": "Success" })),
+                _ => ok(json!({ "array": [] })),
+            }
+        });
+        (base, list, writes)
+    }
+    const ARCHIVED: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+
+    #[tokio::test]
+    async fn an_archive_is_made_with_its_schedule_and_changed_and_deleted_only_after_what_it_costs_was_agreed_to() {
+        let (milestone, list, writes) = archive_milestone(false);
+        let (app, at) = served("archives", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let last = |app: &App| { let a = app.store.audit_page("", 0, 1).0.remove(0); (a.action, a.detail, a.success) };
+        let new = |name: &str, keep: u64, more: Value| {
+            let mut body = json!({ "name": name, "diskPath": "D:\\Archive", "maxSize": 4096, "retainMinutes": keep, "schedule": { "every": 4, "from": 0, "to": 86399 } });
+            body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            body.to_string()
+        };
+        let add = format!("/api/storages/{ARCHIVED}/archives");
+        // Not longer than the storage: told with its name, nothing sent.
+        assert_eq!(ask(at, "POST", &add, &me, &new("Week", 1440, json!({}))).await, (400, "The retention time must be longer than that of “Main” (24 hours).".into()));
+        assert!(writes.lock().unwrap().is_empty());
+        assert_eq!(ask(at, "POST", &add, &me, &new("Week", 10080, json!({}))).await.0, 200);
+        assert_eq!(list.lock().unwrap()[0]["archiveSchedule"], json!({ "frequencyType": "Daily", "frequencyInterval": 1, "frequencyRecurrenceFactor": 1, "frequencyRelativeInterval": "First", "frequencySubDayType": "Hour", "frequencySubDayInterval": 4, "activeStartTimeOfDay": 0, "activeEndTimeOfDay": 86399 }), "the POST alone leaves Milestone's own");
+        assert_eq!(last(&app), ("Archive added".into(), "Main / Week at D:\\Archive, up to 4.0 GB, keeps 7 days, every 4 hours from 00:00 to 23:59".into(), true));
+        assert_eq!(ask(at, "POST", &add, &me, &new("Other", 10080, json!({}))).await.0, 400, "two of one retention time");
+        // Fewer pictures are a loss: asked first, then taken.
+        let sent = writes.lock().unwrap().len();
+        let (status, answer) = ask_json(at, "POST", &add, &me, &new("Year", 525600, json!({ "frames": 5 }))).await;
+        assert_eq!((status, &answer["needsConfirm"], writes.lock().unwrap().len()), (409, &json!(true), sent), "{answer}");
+        assert_eq!(ask(at, "POST", &add, &me, &new("Year", 525600, json!({ "frames": 5, "confirm": true }))).await.0, 200);
+        let (week, year) = ("/api/archives/00000001-0000-4000-8000-000000000000", "/api/archives/00000002-0000-4000-8000-000000000000");
+        // Between its neighbours, only what is listed, and less only after a yes.
+        assert_eq!(ask(at, "PUT", week, &me, "{\"retainMinutes\":525600}").await, (400, "The retention time must be shorter than that of “Year” (365 days).".into()));
+        assert_eq!(ask(at, "PUT", week, &me, "{\"diskPath\":\"E:\\\\\"}").await, (400, "diskPath cannot be changed here".into()));
+        let sent = writes.lock().unwrap().len();
+        for costs in ["{\"maxSize\":1024}", "{\"retainMinutes\":2880}", "{\"frames\":1}"] {
+            let (status, answer) = ask_json(at, "PUT", week, &me, costs).await;
+            assert_eq!((status, &answer["needsConfirm"]), (409, &json!(true)), "{costs}: {answer}");
+        }
+        assert_eq!(ask(at, "PUT", week, &me, "{\"maxSize\":4096}").await.0, 200, "as it is already");
+        assert_eq!(writes.lock().unwrap().len(), sent);
+        assert_eq!(ask(at, "PUT", week, &me, "{\"maxSize\":1024,\"schedule\":{\"at\":3600},\"confirm\":true}").await.0, 200);
+        let (action, detail, ok) = last(&app);
+        assert!(action == "Archive changed" && ok && detail.contains("maxSize: 4096 -> 1024") && detail.contains("schedule: every 4 hours from 00:00 to 23:59 -> every day at 01:00"), "{detail}");
+        // Only the last one, and never without the question.
+        assert_eq!(ask(at, "DELETE", week, &me, "{\"confirm\":true}").await, (409, "Only the last archive of a storage can be deleted. Delete “Year” first.".into()));
+        assert_eq!(ask(at, "DELETE", year, &me, "").await, (409, "The archive holds 2.0 GB of recordings. They cannot be brought back. From then on recordings are deleted when “Week” no longer keeps them.".into()));
+        assert_eq!(list.lock().unwrap().len(), 2);
+        assert_eq!(ask(at, "DELETE", year, &me, "{\"confirm\":true}").await.0, 200);
+        assert_eq!((last(&app), list.lock().unwrap().len()), (("Archive deleted".into(), "Main / Year at D:\\Archive".into(), true), 1));
+        // A storage takes its archives with it: said before.
+        let storage = format!("/api/storages/{ARCHIVED}");
+        let sent = writes.lock().unwrap().len();
+        assert_eq!(ask(at, "DELETE", &storage, &me, "").await, (409, "The archives of “Main” are deleted with it: “Week”. The recordings in all of them cannot be brought back.".into()));
+        assert_eq!(writes.lock().unwrap().len(), sent);
+        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"confirm\":true}").await.0, 200);
+        assert_eq!(last(&app).1, "Main at D:\\Main; with its archives “Week”");
+    }
+
+    #[tokio::test]
+    async fn an_archive_whose_schedule_milestone_does_not_keep_is_said_to_exist_without_it() {
+        let (milestone, list, _) = archive_milestone(true);
+        let (app, at) = served("archives-deaf", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let (status, answer) = ask_json(at, "POST", &format!("/api/storages/{ARCHIVED}/archives"), &me, &json!({ "name": "Week", "diskPath": "D:\\Archive", "maxSize": 4096, "retainMinutes": 10080, "schedule": { "at": 3600 } }).to_string()).await;
+        assert_eq!((status, &answer["made"]["name"], list.lock().unwrap().len()), (502, &json!("Week"), 1), "{answer}");
+        assert!(answer["error"].as_str().unwrap().starts_with("The archive “Week” exists now, but its schedule was not set: Milestone took the change but did not keep it"), "{answer}");
+        let (entries, _) = app.store.audit_page("Archive", 0, 10);
+        assert!(entries.len() == 1 && !entries[0].success && entries[0].detail.contains("exists now"), "one entry that says what is there");
     }
 
     #[test]

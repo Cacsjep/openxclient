@@ -130,6 +130,16 @@ More than this is refused, not cut:
 | A new user-defined event | Can be triggered only once Milestone's event service knows it (measured: one was still unknown after more than an hour) |
 | Name of a rule, an alarm definition or an event | 256 characters |
 
+## Storages and archives
+
+| | |
+| --- | --- |
+| Retention time of an archive | Longer than that of the storage or archive before it, shorter than that of the next one |
+| Archives that can be deleted | The last one of a storage |
+| Schedule of an archive | Once a day, or every 1 to 23 hours between two times of the day; weekly and monthly ones are set in Management Client |
+| Path of an archive | Chosen when it is added, not changed afterwards |
+| Frame rate of an archive | 0.00028 to 100 pictures a second |
+
 ## Kept for how long
 
 | | |

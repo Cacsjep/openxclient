@@ -9,7 +9,12 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- Archives of a recording storage are added, changed and deleted on the Storage tab of the recording server: size, retention time, daily schedule, reduced frame rate; whatever costs recordings is asked about first.
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
+
+### Fixed
+
+- Removing a recording storage says what Milestone does: it deletes the storage's folder with the recordings in it, and its archives.
 
 ## [0.1.0] - 2026-12-16
 

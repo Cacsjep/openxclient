@@ -2,7 +2,7 @@
 // Multicast, Network), the failover servers and their groups, and the mobile servers. The fields
 // are those of a camera's page (device.js): edited in place, kept until "Save". What deletes
 // recordings (a smaller storage) is asked about first; what Milestone refuses is said as it says it.
-import { h, fill, ic, bytes, plural, toast, matches, icon, arrow, byNameOf, findToggle } from './util.js';
+import { h, fill, ic, bytes, plural, toast, matches, icon, arrow, byNameOf, findToggle, clock, minutes } from './util.js';
 import { get, post, put, del } from './api.js';
 import { formDialog, confirmDialog, working, progressDialog, menuAt, isMenuKey, said, shareBar } from './ui.js';
 import { go } from './nav.js';
@@ -83,42 +83,133 @@ const recorderEntries = (cfg) => {
   return [...chosen(RECORDER_FIELDS, 'recorder', cfg.recorder, d.recorder), ...chosen(FAILOVER_FIELDS, F, cfg[F]?.[0], d[F]?.[0]), ...chosen(MULTICAST_FIELDS, M, cfg[M]?.[0], d[M]?.[0])];
 };
 
-/** The dialog of a storage: a new one on the recording server `recorderId`, or `s` to change. Answers whether it was saved. */
-async function storageDialog(recorderId, s, reload) {
-  const [n, unit] = span(s?.retainMinutes ?? 10080);
-  const name = h('ak-field', { label: 'Name', value: s?.name || '', maxlength: NAME_AT_MOST });
-  const text = h('ak-field', { label: 'Description', value: s?.description || '', maxlength: 400 });
-  const path = h('ak-field', { label: 'Path on the recording server', value: s?.diskPath || '', placeholder: 'D:\\Recordings', 'data-tip': 'A folder with its drive, or a network folder like \\\\server\\share\\folder. Milestone makes a folder for the storage in it.' });
+/** The largest size and the retention time of a storage or an archive, as fields; `read()` gives { mb, minutes } or throws what is wrong. */
+function limitFields(s, days) {
+  const [n, unit] = span(s?.retainMinutes ?? days * 1440);
   const size = h('ak-field', { type: 'number', label: 'Largest size (GB)', value: String(s ? gb(s.maxSize) : 100), min: '0.01', step: 'any' });
   const keep = h('ak-field', { type: 'number', label: 'Retention time', value: String(n), min: '1', step: '1' });
   const per = h('ak-select', { value: String(unit), 'aria-label': 'Unit of the retention time' }, [['1440', 'days'], ['60', 'hours'], ...(unit === 1 ? [['1', 'minutes']] : [])].map(([v, t]) => h('option', { value: v }, t)));
-  const how = await formDialog({ title: s ? `Storage “${s.name}”` : 'Add storage', body: [name, s ? text : path, size, h('div', { class: 'srv-pair' }, keep, per)],
+  return { els: [size, h('div', { class: 'srv-pair' }, keep, per)], read() {
+    const mb = s && Number(size.value) === gb(s.maxSize) ? s.maxSize : Math.round(Number(size.value) * 1024);
+    const time = Math.round(Number(keep.value) * Number(per.value));
+    if (!(mb >= 1)) throw new Error('Type the largest size in gigabytes.');
+    if (!(time >= 1) || !Number.isInteger(Number(keep.value))) throw new Error('Type the retention time as a whole number.');
+    return { mb, minutes: time };
+  } };
+}
+
+/** Sends what may cost recordings: `send({})`, and when the service names a consequence again with a yes to it. False: the answer was no. */
+async function askedFirst(send, o) {
+  try { await send({}); return true; } catch (e) {
+    if (!e.body?.needsConfirm) throw e;
+    return confirmDialog(e.message, { danger: true, ...o, run: () => send({ confirm: true }) });
+  }
+}
+
+/** The dialog of a storage: a new one on the recording server `recorderId`, or `s` to change. Answers whether it was saved. */
+async function storageDialog(recorderId, s, reload) {
+  const limits = limitFields(s, 7);
+  const name = h('ak-field', { label: 'Name', value: s?.name || '', maxlength: NAME_AT_MOST });
+  const text = h('ak-field', { label: 'Description', value: s?.description || '', maxlength: 400 });
+  const path = pathField('D:\\Recordings', 'storage');
+  const how = await formDialog({ title: s ? `Storage “${s.name}”` : 'Add storage', body: [name, s ? text : path, limits.els],
     primary: { label: s ? 'Save' : 'Add storage', async run() {
-      const [mb, minutes] = [Math.round(Number(size.value) * 1024), Math.round(Number(keep.value) * Number(per.value))];
       if (!name.value.trim()) throw new Error('Type a name.');
-      if (!(mb >= 1)) throw new Error('Type the largest size in gigabytes.');
-      if (!(minutes >= 1) || !Number.isInteger(Number(keep.value))) throw new Error('Type the retention time as a whole number.');
+      const { mb, minutes: time } = limits.read();
       if (!s) {
         if (!path.value.trim()) throw new Error('Type the path of the folder.');
-        await post(`recorders/${recorderId}/storages`, { name: name.value.trim(), diskPath: path.value.trim(), maxSize: mb, retainMinutes: minutes });
+        await post(`recorders/${recorderId}/storages`, { name: name.value.trim(), diskPath: path.value.trim(), maxSize: mb, retainMinutes: time });
       } else {
         const asked = {};
         if (name.value.trim() !== s.name) asked.name = name.value.trim();
         if (text.value.trim() !== (s.description || '')) asked.description = text.value.trim();
-        if (Number(size.value) !== gb(s.maxSize)) asked.maxSize = mb;
-        if (minutes !== s.retainMinutes) asked.retainMinutes = minutes;
+        if (mb !== s.maxSize) asked.maxSize = mb;
+        if (time !== s.retainMinutes) asked.retainMinutes = time;
         if (!Object.keys(asked).length) return undefined;
-        try { await put(`storages/${s.id}`, asked); } catch (e) {
-          // Less room or less time deletes recordings: only after a second, explicit yes that names it.
-          if (!e.body?.needsConfirm) throw e;
-          const sure = await confirmDialog(e.message, { title: `Reduce “${s.name}”?`, ok: 'Reduce and delete what no longer fits', danger: true, run: () => put(`storages/${s.id}`, { ...asked, confirm: true }) });
-          if (!sure) return false;
-        }
+        // Less room or less time deletes recordings: only after a second, explicit yes that names it.
+        if (!await askedFirst((yes) => put(`storages/${s.id}`, { ...asked, ...yes }), { title: `Reduce “${s.name}”?`, ok: 'Reduce and delete what no longer fits' })) return false;
       }
       await reload();
       return undefined;
     } } });
   return how === 'saved';
+}
+
+const pathField = (example, what) => h('ak-field', { label: 'Path on the recording server', placeholder: example, 'data-tip': `A folder with its drive, or a network folder like \\\\server\\share\\folder. Milestone makes a folder for the ${what} in it.` });
+/** Seconds of the day as "HH:MM". */
+const hhmm = (s) => `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+/** When an archive is filled, in words. */
+const runs = (s) => (!s ? 'Schedule of the Management Client' : s.at !== undefined ? `Every day at ${clock(hhmm(s.at))}` : `Every ${s.every === 1 ? 'hour' : `${s.every} hours`}, ${clock(hhmm(s.from))} to ${clock(hhmm(s.to))}`);
+
+/** The dialog of an archive: a new one of the storage `st`, or `a` to change. */
+function archiveDialog(st, a, reload) {
+  const last = st.archives.at(-1) || st;
+  const limits = limitFields(a, Math.ceil((last.retainMinutes || 1440) / 1440) * 2);
+  const name = h('ak-field', { label: 'Name', value: a?.name || '', maxlength: NAME_AT_MOST });
+  const text = h('ak-field', { label: 'Description', value: a?.description || '', maxlength: 400 });
+  const path = pathField('D:\\Archive', 'archive');
+  // A weekly or monthly schedule is made in the Management Client: shown as that, and kept until another is chosen.
+  const was = a ? a.schedule : { at: 0 };
+  const how = h('ak-select', { label: 'Schedule', value: !was ? 'kept' : was.at !== undefined ? 'once' : 'hours' }, [['once', 'Once a day'], ['hours', 'Several times a day'], ...(was ? [] : [['kept', 'As set in the Management Client']])].map(([v, t]) => h('option', { value: v }, t)));
+  const time = (label, seconds) => h('ak-date', { type: 'time', label, value: hhmm(seconds) });
+  const at = time('At', was?.at ?? 0);
+  const every = h('ak-field', { type: 'number', label: 'Every (hours)', value: String(was?.every ?? 4), min: '1', max: '23', step: '1' });
+  const [from, to] = [time('From', was?.from ?? 0), time('To', was?.to ?? 86340)];
+  const reduce = h('ak-check', { checked: a && a.frames !== null ? true : null }, 'Reduce the frame rate');
+  const frames = h('ak-field', { type: 'number', label: 'Pictures a second', value: String(a?.frames ?? 5), min: '0.00028', max: '100', step: 'any' });
+  const hours = h('div', { class: 'srv-times' }, every, from, to);
+  const follow = () => { at.hidden = how.value !== 'once'; hours.hidden = how.value !== 'hours'; frames.hidden = !reduce.checked; };
+  how.addEventListener('change', follow);
+  reduce.addEventListener('change', follow);
+  follow();
+  // The seconds Milestone keeps stay while the time shown is not changed ("23:59" is 86399).
+  const seconds = (el, old) => (old !== undefined && el.value === hhmm(old) ? old : minutes(el.value) * 60 + (el === to && el.value === '23:59' ? 59 : 0));
+  const schedule = () => {
+    if (how.value === 'once') return { at: seconds(at, was?.at) };
+    if (!Number.isInteger(Number(every.value)) || !(Number(every.value) >= 1)) throw new Error('Type the hours between two runs as a whole number.');
+    return { every: Number(every.value), from: seconds(from, was?.from), to: seconds(to, was?.to) };
+  };
+  return formDialog({ title: a ? `Archive “${a.name}”` : `Add archive to “${st.name}”`, body: [name, a ? text : path, limits.els, how, at, hours, reduce, frames],
+    primary: { label: a ? 'Save' : 'Add archive', async run() {
+      if (!name.value.trim()) throw new Error('Type a name.');
+      const { mb, minutes: keep } = limits.read();
+      const rate = reduce.checked ? Number(frames.value) : null;
+      if (rate !== null && !(rate > 0)) throw new Error('Type how many pictures a second are kept.');
+      if (!a) {
+        if (!path.value.trim()) throw new Error('Type the path of the folder.');
+        const asked = { name: name.value.trim(), diskPath: path.value.trim(), maxSize: mb, retainMinutes: keep, frames: rate, schedule: schedule() };
+        try {
+          if (!await askedFirst((yes) => post(`storages/${st.id}/archives`, { ...asked, ...yes }), { title: 'Reduce the frame rate?', ok: 'Add archive' })) return false;
+        } catch (e) {
+          // It exists, without its schedule: pressed again, it would be made a second time.
+          if (!e.body?.made) throw e;
+          toast(e.message, { kind: 'bad' });
+          await reload();
+          return undefined;
+        }
+        toast(`Added archive “${asked.name}”`, { kind: 'ok' });
+      } else {
+        const asked = {};
+        if (name.value.trim() !== a.name) asked.name = name.value.trim();
+        if (text.value.trim() !== (a.description || '')) asked.description = text.value.trim();
+        if (mb !== a.maxSize) asked.maxSize = mb;
+        if (keep !== a.retainMinutes) asked.retainMinutes = keep;
+        if (rate !== a.frames) asked.frames = rate;
+        if (how.value !== 'kept') { const s = schedule(); if (JSON.stringify(s) !== JSON.stringify(was)) asked.schedule = s; }
+        if (!Object.keys(asked).length) return undefined;
+        if (!await askedFirst((yes) => put(`archives/${a.id}`, { ...asked, ...yes }), { title: `Change “${a.name}”?`, ok: 'Change archive' })) return false;
+        toast(`Saved archive “${asked.name || a.name}”`, { kind: 'ok' });
+      }
+      await reload();
+      return undefined;
+    } } });
+}
+
+async function deleteArchive(a, reload) {
+  try {
+    if (!await askedFirst(async (yes) => { await del(`archives/${a.id}`, yes); await reload(); }, { title: `Delete archive “${a.name}”?`, ok: 'Delete archive' })) return;
+    toast(`Deleted archive “${a.name}”`, { kind: 'ok' });
+  } catch (e) { toast(e.message, { kind: 'bad' }); }
 }
 
 function storageTab(cfg, x, id) {
@@ -127,31 +218,47 @@ function storageTab(cfg, x, id) {
     const r = button.getBoundingClientRect();
     menuAt(r.left, r.bottom + 4, [
       { label: 'Edit…', icon: 'edit', run: async () => { if (await storageDialog(id, s, x.reload)) toast(`Saved storage “${s.name}”`, { kind: 'ok' }); } },
+      s.archives && { label: 'Add archive…', icon: 'plus', run: () => archiveDialog(s, null, x.reload) },
       !s.isDefault && { label: 'Make default…', icon: 'check', run: async () => {
         if (await confirmDialog('Devices that are added from now on record to it. The devices that record to another storage stay where they are.', { title: `Make “${s.name}” the default storage?`, ok: 'Make default',
           run: async () => { await post(`storages/${s.id}/default`); await x.reload(); } })) toast(`“${s.name}” is the default storage`, { kind: 'ok' });
       } },
       !s.isDefault && !s.devices && { label: 'Remove…', icon: 'trash', danger: true, run: async () => {
-        if (await confirmDialog(`Milestone forgets the storage at ${s.diskPath}. Nothing records to it. Its folder stays on the disk of the recording server.`, { title: `Remove storage “${s.name}”?`, ok: 'Remove storage', danger: true,
-          run: async () => { await del(`storages/${s.id}`); await x.reload(); } })) toast(`Removed storage “${s.name}”`, { kind: 'ok' });
+        const how = { title: `Remove storage “${s.name}”?`, ok: 'Remove storage' };
+        const gone = async (yes) => { await del(`storages/${s.id}`, yes); await x.reload(); };
+        // With archives the service names what goes with it: that is the question then.
+        const sure = s.archives?.length === 0
+          ? await confirmDialog(`Nothing records to it. Milestone deletes its folder in ${s.diskPath} with the recordings still in it, and they cannot be brought back.`, { ...how, danger: true, run: () => askedFirst(gone, how) })
+          : await askedFirst(gone, how).catch((e) => { toast(e.message, { kind: 'bad' }); return false; });
+        if (sure) toast(`Removed storage “${s.name}”`, { kind: 'ok' });
       } },
     ], s.name);
   };
-  const row = (s) => {
-    const info = s.info;
-    const part = info && s.maxSize ? Math.min(100, (info.usedSpace / s.maxSize) * 100) : null;
-    const gone = info && info.isAvailable === false;
-    return [h('tr', {},
-      h('th', {}, h('span', { class: 'srv-name' }, s.name, s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null), h('span', { class: 'sub', 'data-tip': s.diskPath }, s.diskPath)),
-      h('td', {}, gone ? h('span', { class: 'bad' }, 'Not available') : part === null ? '–' : [fullBar(part, part >= 95 ? 'bad' : part >= 90 ? 'warn' : '', bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
-        part >= 90 ? said('warn', part >= 95 ? 'Full' : 'Nearly full', part >= 95 ? 'bad' : 'warn') : null,
-        h('span', { class: 'sub' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`)]),
-      h('td', {}, keeps(s.retainMinutes)),
-      h('td', { class: 'mid', 'data-tip': s.devices === null ? null : `${plural(s.devices, 'device')} of this recording server record to it` }, s.devices === null ? '–' : String(s.devices)),
-      h('td', { class: 'mid' }, can('recorders') ? h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${s.name}`, onclick: (e) => menu(s, e.currentTarget) }, '⋯') : null)),
-    ...(s.archives || []).map((a) => h('tr', { class: 'srv-archive' }, h('th', {}, h('span', { class: 'srv-name' }, a.name, h('span', { class: 'badge' }, 'Archive')), h('span', { class: 'sub', 'data-tip': a.diskPath }, a.diskPath)),
-      h('td', {}, a.maxSize ? `up to ${bytes(a.maxSize * 1048576)}` : '–'), h('td', {}, a.retainMinutes ? keeps(a.retainMinutes) : '–'), h('td', {}), h('td', {})))];
+  const archiveMenu = (s, a, button) => {
+    const r = button.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4, [
+      { label: 'Edit…', icon: 'edit', run: () => archiveDialog(s, a, x.reload) },
+      // Milestone deletes only the last archive of a storage.
+      a === s.archives.at(-1) && { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteArchive(a, x.reload) },
+    ], a.name);
   };
+  const more = (s, open) => h('td', { class: 'mid' }, can('recorders') ? h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${s.name}`, onclick: (e) => open(e.currentTarget) }, '⋯') : null);
+  const usedCell = (s) => {
+    const info = s.info;
+    const part = info && info.usedSpace >= 0 && s.maxSize ? Math.min(100, (info.usedSpace / s.maxSize) * 100) : null;
+    return h('td', {}, info && info.isAvailable === false ? h('span', { class: 'bad' }, 'Not available') : part === null ? '–' : [fullBar(part, part >= 95 ? 'bad' : part >= 90 ? 'warn' : '', bytes(info.usedSpace * 1048576), bytes(Math.max(0, s.maxSize - info.usedSpace) * 1048576)),
+      part >= 90 ? said('warn', part >= 95 ? 'Full' : 'Nearly full', part >= 95 ? 'bad' : 'warn') : null,
+      h('span', { class: 'sub' }, `${bytes(info.usedSpace * 1048576)} of ${bytes(s.maxSize * 1048576)} · ${Math.round(part)} %`)]);
+  };
+  const row = (s) => [h('tr', {},
+    h('th', {}, h('span', { class: 'srv-name' }, s.name, s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null), h('span', { class: 'sub', 'data-tip': s.diskPath }, s.diskPath)),
+    usedCell(s), h('td', {}, keeps(s.retainMinutes)),
+    h('td', { class: 'mid', 'data-tip': s.devices === null ? null : `${plural(s.devices, 'device')} of this recording server record to it` }, s.devices === null ? '–' : String(s.devices)),
+    more(s, (button) => menu(s, button))),
+  ...(s.archives || []).map((a) => h('tr', { class: 'srv-archive' },
+    h('th', {}, h('span', { class: 'srv-name' }, a.name, h('span', { class: 'badge' }, 'Archive')), h('span', { class: 'sub', 'data-tip': a.diskPath }, a.diskPath)),
+    usedCell(a), h('td', { colspan: 2 }, keeps(a.retainMinutes), h('span', { class: 'sub' }, runs(a.schedule)), a.frames === null ? null : h('span', { class: 'sub' }, `${a.frames} pictures a second`)),
+    more(a, (button) => archiveMenu(s, a, button))))];
   return [section('Storage', rowsOf(recorderEntries(cfg), 'Storage', 'Storage', x)),
     h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Recording storages'), can('recorders') ? h('button', { class: 'pill tiny', type: 'button', onclick: async () => { if (await storageDialog(id, null, x.reload)) toast('Added the storage', { kind: 'ok' }); } }, 'Add storage…') : null),
     list === null ? h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the storages to your login.' }) : list.length ? table('srv-sto', ['Storage', 'Used', 'Keeps', 'Devices', ''], [...list].sort(byNameOf).flatMap(row)) : h('ak-empty', { heading: 'No storages' })];
