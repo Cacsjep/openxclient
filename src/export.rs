@@ -2805,6 +2805,8 @@ pub(crate) mod tests {
         // Activity names the format and the cameras; the download took everything, so the export is gone.
         // It leaves the list first; its files go on a thread after that.
         until("the export and its files are gone", || exports.list("ann").is_empty() && !folder.join(job.id.to_string()).exists()).await;
+        // The entry is written after the export says it is done.
+        until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 0).await;
         let created = &b.store.audit_page("Export created", 0, 10).0[0];
         // The camera that could not be read is not among the exported ones: it is named with why.
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with("on this port); reason: \"Incident 42\""), "{}", created.detail);
