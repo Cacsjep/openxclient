@@ -36,7 +36,7 @@
         { "name": "Sign in with a Milestone basic user", "client": "sc", "status": "built", "text": "Everybody signs in with their own basic user; Milestone decides what each person may see and change, and its audit log shows their name. Remember me for 30 days.", "where": "api.rs: /api/login, /api/session", "docs": "start/signing-in/" },
         { "name": "Administrator rights from the Administrators role", "client": "mc", "status": "built", "text": "Whether somebody is an administrator is Milestone's answer, asked again every five minutes of use; the page follows without signing in again.", "where": "api.rs: Me::ask_admin_again", "docs": "start/signing-in/#when-your-rights-change" },
         { "name": "Sign in with a Windows (Active Directory) account", "client": "sc", "status": "built", "text": "Typed as DOMAIN\\name, name@domain or .\\name with the password.", "where": "windows_login.rs: ask; win.rs: Handshake; api.rs: whose_login" },
-        { "name": "Sign in through an external identity provider", "client": "sc", "status": "missing", "plan": "planned", "effort": "high", "text": "On Milestone's own sign-in page, which leads to the provider; OpenXClient then gets the token from Milestone." },
+        { "name": "Sign in through an external identity provider", "client": "sc", "status": "built", "text": "A button on the sign-in card leads to Milestone's own sign-in page and from there to the provider; the service then gets the token from Milestone. The address of OpenXClient is entered once in Management Client." },
         { "name": "Milestone's 2-step verification at sign-in", "client": "sc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not measured: whether Milestone asks a basic user of a role with 2-step verification for a code when the service signs in for them." }
       ]
     },
@@ -59,7 +59,7 @@
         { "name": "Clearing a role in groups of microphones, speakers, metadata, inputs and outputs", "client": "mc", "status": "built", "text": "The same as for camera groups.", "where": "devadmin.rs: clear_permissions", "source": "AGENTS.md 6.5" },
         { "name": "Roles: tabs PTZ, Speech, Remote recordings, Smart Wall, External event, View group, Servers, Matrix, Alarms, Access control, LPR, Incidents, MIP", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Where Milestone gives a device such a permission (speak, remote recordings, PTZ priority) it is a column of the Device tab, and every area can be allowed or denied as a whole under Overall security. Per item it would be the same permission task on other items, paced at one a second.", "source": "AGENTS.md 6.5" },
         { "name": "Playback time limits of a role", "client": "mc", "status": "missing", "plan": "planned", "effort": "medium", "text": "Neither set nor enforced: Archive and export play every recording the Playback permission allows." },
-        { "name": "External identity providers and claims", "client": "mc", "status": "missing", "plan": "planned", "effort": "medium", "text": "loginProviders and their registered claims can be read and written through Config REST.", "source": "openapi" }
+        { "name": "External identity providers and claims", "client": "mc", "status": "built", "text": "The provider, its claims and the claims of a role. The list of redirect addresses for web clients stays in Management Client: Milestone offers no other way to it; the page shows the address and whether Milestone takes it." }
       ]
     },
     {

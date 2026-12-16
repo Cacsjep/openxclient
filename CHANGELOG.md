@@ -16,6 +16,8 @@ short line in plain words (what the user gets, not how).
 - Activity, Log and Milestone's audit and system log can be downloaded as CSV, with the search, filters, level and range that are set.
 - A basic user can be asked to set a new password at the next sign-in, and sets it on the sign-in page.
 - Sign in with a Windows account (`DOMAIN\name`, `name@domain` or `.\name`), also as the service account.
+- Sign in through an external identity provider, such as Microsoft Entra ID: a button on the sign-in card leads to it.
+- The identity provider, its claims and the claims of a role are set up under Security, with the two addresses to enter elsewhere.
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
 ### Changed

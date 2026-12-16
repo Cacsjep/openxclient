@@ -72,6 +72,11 @@ list of basic users it deletes them, after the same question.
 A user in several roles gets a warning: "In N roles: …. Milestone adds up the permissions of all of them." This
 is easy to overlook: a user in a restricted role and in a generous one has the generous permissions.
 
+## Users of an identity provider
+
+Somebody who signs in through an [external identity provider](../../start/external-identity-provider/) has a user in Milestone from
+the first sign-in on. Milestone makes it; its password and login belong to the provider, and its roles follow from the claims.
+
 ## Windows users
 
 Windows (Active Directory) accounts are not read from Milestone as a list. A Windows user shows here when it is

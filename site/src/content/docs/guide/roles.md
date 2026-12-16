@@ -65,8 +65,8 @@ Press a role. The buttons at the bottom:
 - **Copy** makes a new role with the same device permissions, overall security and Smart Client profile.
 - **Delete**, see [below](#delete).
 
-A tab with changes shows **Save** and **Discard**. The built-in Administrators role is read-only: it has full
-access.
+A tab with changes shows **Save** and **Discard**. The built-in Administrators role is read-only but for its
+members and claims: it has full access.
 
 ### General
 
@@ -131,6 +131,12 @@ Edit), so the grid has no such column.
 
 Switch **Rows** from **Devices** to **Groups** to set what the role has on a device group itself. It then holds
 for every device in the group and in the groups below it, and shows there as a dashed tick.
+
+### Claims
+
+Who signs in through an [external identity provider](../../start/external-identity-provider/) has the role when the provider
+says about them what stands here, such as `roles = vms-guards`. **Add claim…** offers the claims registered for the provider;
+**Remove…** is in the menu of a row. The Administrators role has this tab too.
 
 ### Clearing a role's permissions in a group
 
