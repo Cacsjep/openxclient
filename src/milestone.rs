@@ -456,7 +456,7 @@ pub struct ViewGroup {
     /// Measured on 2026 R2: a group at the top has no `relations.parent`, in the list and read
     /// by its id alike; a group inside another names that one there, in both too.
     pub top: bool,
-    /// The private group of a user ("[BASIC]\\anna"), which Milestone shows as "Private".
+    /// The private group of a user (`is_private_group`).
     pub private: bool,
     /// The groups directly in it, and the views in it and in those.
     pub groups: usize,
@@ -469,12 +469,20 @@ impl ViewGroup {
     }
 }
 
+/// The private view group of a user, which Milestone shows as "Private". Measured on 2026 R2: it
+/// is named `[BASIC]\anna` for a basic user and `DOMAIN\anna` for a Windows user; every other
+/// group is shown by its name, also one whose name has a backslash in it.
+pub(crate) fn is_private_group(g: &Value) -> bool {
+    let (name, shown) = (s(g, "name"), s(g, "displayName"));
+    (name.starts_with('[') && name.contains("]\\")) || (name.contains('\\') && !shown.is_empty() && shown != name)
+}
+
 fn view_group(g: &Value) -> ViewGroup {
     fn views(g: &Value) -> usize {
         g["views"].as_array().map_or(0, Vec::len) + g["viewGroups"].as_array().map_or(0, |inner| inner.iter().map(views).sum())
     }
     let name = s(g, "name");
-    ViewGroup { id: s(g, "id").to_lowercase(), top: g["relations"]["parent"]["id"].as_str().is_none_or(str::is_empty), private: name.starts_with('[') && name.contains("]\\"), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name }
+    ViewGroup { id: s(g, "id").to_lowercase(), top: g["relations"]["parent"]["id"].as_str().is_none_or(str::is_empty), private: is_private_group(g), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name }
 }
 
 /// A device group in the list of all groups of its kind.
@@ -649,6 +657,12 @@ pub struct Milestone {
     http: reqwest::Client,
     base: String,
     username: String,
+    /// The same user as Milestone names them, once it did (`signed_in_as`): for the log and for
+    /// what is kept or counted per login, whatever way the name was typed.
+    known_as: String,
+    /// A Windows account (local or of a domain): its token comes another way (windows_login.rs).
+    windows: bool,
+    accept_untrusted: bool,
     /// Overwritten when the client goes (the session ended and its last request is through).
     password: zeroize::Zeroizing<String>,
     /// What this login has under way, with every other client of the same login.
@@ -809,7 +823,14 @@ impl Milestone {
 
     /// Whose login a request goes out with, for the log: "as=service" or "as=<user name>".
     pub(crate) fn tag(&self) -> String {
-        if self.session { crate::log::kv("as", &self.username) } else { "as=service".to_string() }
+        if self.session { crate::log::kv("as", &self.known_as) } else { "as=service".to_string() }
+    }
+
+    /// The user as Milestone named them: one person is one login to the slots, the kept lists
+    /// and the log, whether `.\anna`, `PC\anna` or `anna@corp.example` was typed.
+    pub fn signed_in_as(&mut self, name: &str) {
+        self.known_as = name.to_string();
+        self.share = share_of(&format!("user {}", name.trim()));
     }
 
     /// The breaker of this client's server.
@@ -827,6 +848,9 @@ impl Milestone {
             http,
             base,
             username: settings.username.clone(),
+            known_as: settings.username.clone(),
+            windows: settings.is_windows(),
+            accept_untrusted: settings.accept_invalid_certificates,
             password: zeroize::Zeroizing::new(settings.password.clone().unwrap_or_default()),
             share: share_of("service"),
             session: false,
@@ -862,8 +886,12 @@ impl Milestone {
             why.push(inner.to_string());
             source = inner.source();
         }
-        let cause = cause_of(e.is_timeout(), &why.join(" | "));
-        let why = why.last().cloned().unwrap_or_else(|| e.to_string());
+        self.did_not_answer(e.is_timeout(), &why.join(" | "), &why.last().cloned().unwrap_or_else(|| e.to_string()))
+    }
+
+    /// `chain`: everything the error says, for its cause; `why`: what is told of it.
+    fn did_not_answer(&self, timed_out: bool, chain: &str, why: &str) -> MsError {
+        let cause = cause_of(timed_out, chain);
         let hint = if cause == Some(UNTRUSTED) { " Its certificate is not trusted by this computer: accept untrusted certificates to connect anyway." } else { "" };
         MsError::new(format!("{} did not answer{}: {}.{hint}", self.base, cause.map(|c| format!(" ({c})")).unwrap_or_default(), why.trim_end_matches('.')))
     }
@@ -895,22 +923,26 @@ impl Milestone {
         }
         let ours = if entered { None } else { Some(self.breaker.enter()?) };
         let started = Instant::now();
-        let form = [("grant_type", "password"), ("client_id", CLIENT_ID), ("username", self.username.as_str()), ("password", self.password.as_str())];
-        let resp = match self.http.post(format!("{}/API/IDP/connect/token", self.base)).form(&form).send().await {
-            Ok(resp) => resp,
+        let asked = if self.windows { crate::windows_login::TOKEN_PATH } else { "/API/IDP/connect/token" };
+        let answer = if self.windows { self.ask_as_windows_user().await } else { self.ask_as_basic_user(asked).await };
+        let (status, location, body) = match answer {
+            Ok(answer) => answer,
             Err(e) => {
-                let e = self.unreachable(&e);
+                // A refusal is an answer; what has no status is none.
+                let refused = e.status.is_some();
                 if let Some(ours) = ours {
-                    ours.leave(Some(&e.message));
+                    ours.leave((!refused).then_some(e.message.as_str()));
                 }
-                crate::warn!("token not renewed {} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", &e.message));
+                if self.session && (e.bad_login || e.message == crate::windows_login::NO_ROLE) {
+                    *kept = None;
+                    self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                crate::warn!("token {} {} ms={} {}", if refused { "refused" } else { "not renewed" }, self.tag(), started.elapsed().as_millis(), crate::log::kv("said", &e.message));
                 return Err(e);
             }
         };
-        let status = resp.status().as_u16();
         // http://… that answers "go to https://…": said as that, to whoever sets the address.
-        let elsewhere = resp.status().is_redirection().then(|| resp.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).and_then(|l| sends_on(resp.url(), l, "/API/IDP/connect/token"))).flatten();
-        let body = resp.text().await.unwrap_or_default();
+        let elsewhere = location.filter(|_| (300..400).contains(&status)).and_then(|l| reqwest::Url::parse(&format!("{}{asked}", self.base)).ok().and_then(|from| sends_on(&from, &l, asked)));
         if let Some(ours) = ours {
             ours.leave(no_answer(status, &body).then_some("the identity server answered with a fault"));
         }
@@ -922,7 +954,7 @@ impl Milestone {
                 self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // The identity server names no password, but whatever else answers at an address typed wrong may repeat the form.
-            let mut message = if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, false))) };
+            let mut message = if bad_login { "Wrong user name or password".to_string() } else { format!("Login failed ({status}): {}", elsewhere.unwrap_or_else(|| error_text(&body, self.windows))) };
             if !bad_login && !self.password.is_empty() {
                 // As it is, and as the form carried it ("%21" for "!").
                 let in_form = reqwest::Url::parse_with_params("http://localhost/", [("", self.password.as_str())]).ok().and_then(|u| u.query().map(|q| q.trim_start_matches('=').to_string()));
@@ -940,6 +972,27 @@ impl Milestone {
         *kept = Some((token.clone(), now + Duration::from_secs(expires.saturating_sub(120).max(30)), now + Duration::from_secs(expires)));
         crate::debug!("token renewed {} ms={} expires_in_s={expires}", self.tag(), started.elapsed().as_millis());
         Ok((token, now + Duration::from_secs(expires)))
+    }
+
+    /// The answer to the request for a token: (status, where it sends on to, body).
+    async fn ask_as_basic_user(&self, path: &str) -> Res<(u16, Option<String>, String)> {
+        let form = [("grant_type", "password"), ("client_id", CLIENT_ID), ("username", self.username.as_str()), ("password", self.password.as_str())];
+        let resp = self.http.post(format!("{}{path}", self.base)).form(&form).send().await.map_err(|e| self.unreachable(&e))?;
+        let (status, location) = (resp.status().as_u16(), resp.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).map(str::to_string));
+        Ok((status, location, resp.text().await.unwrap_or_default()))
+    }
+
+    /// The same for a Windows account. What has a status is a refusal, with the sentence for the user.
+    async fn ask_as_windows_user(&self) -> Res<(u16, Option<String>, String)> {
+        use crate::windows_login::{ask, Failed, NO_ROLE};
+        let refused = |message: String, status: u16, bad_login: bool| MsError { message, status: Some(status), bad_login };
+        match ask(&self.base, &self.username, &self.password, self.accept_untrusted, &format!("grant_type=windows_credentials&client_id={CLIENT_ID}")).await {
+            Ok(a) => Ok((a.status, a.location, a.body)),
+            Err(Failed::Unreachable { timed_out, why }) => Err(self.did_not_answer(timed_out, &why, &why)),
+            Err(Failed::Refused(sentence)) => Err(refused(sentence.into(), 401, true)),
+            Err(Failed::NoRole) => Err(refused(NO_ROLE.into(), 403, false)),
+            Err(Failed::Not(sentence)) => Err(refused(sentence, 403, false)),
+        }
     }
 
     /// Logs in and says who this is: (name, SID). The SID is the `sub` of the token.
@@ -1524,6 +1577,12 @@ impl Milestone {
         Ok(users)
     }
 
+    /// Whether Milestone has a basic user of this very name who signs in with a password here (not
+    /// one of an external identity provider, who are in the same list).
+    pub async fn has_basic_user(&self, name: &str) -> Res<bool> {
+        Ok(list(&self.get("basicUsers").await?).iter().any(|u| u["isExternal"] != true && s(u, "name").eq_ignore_ascii_case(name.trim())))
+    }
+
     pub async fn role_members(&self, role_id: &str) -> Res<Vec<RoleMember>> {
         Ok(list(&self.get(&format!("roles/{role_id}/users")).await?)
             .iter()
@@ -1689,7 +1748,7 @@ impl Milestone {
 
     /// Whose login this is at which management server: what one login has read is kept under it.
     pub(crate) fn login_key(&self) -> String {
-        format!("{}|{}", self.base.to_lowercase(), self.username.to_lowercase())
+        format!("{}|{}", self.base.to_lowercase(), self.known_as.to_lowercase())
     }
 
     /// The names an overall-security write may carry for one area: what the task itself named
@@ -2679,5 +2738,7 @@ mod pace_tests {
         assert_eq!((top.top, top.id.as_str(), top.empty(), top.private), (true, "aaaaaaaa-0000-4000-8000-000000000001", true, false));
         assert_eq!((inner.top, inner.views, inner.empty()), (false, 1, false));
         assert!(view_group(&json!({ "id": "x", "name": "[BASIC]\\anna" })).private);
+        assert!(view_group(&json!({ "id": "x", "name": "CORP\\anna", "displayName": "Private" })).private);
+        assert!(!view_group(&json!({ "id": "x", "name": "North\\Gates", "displayName": "North\\Gates" })).private);
     }
 }

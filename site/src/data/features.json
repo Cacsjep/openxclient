@@ -36,7 +36,7 @@
       "items": [
         { "name": "Sign in with a Milestone basic user", "client": "sc", "status": "built", "text": "Everybody signs in with their own basic user; Milestone decides what each person may see and change, and its audit log shows their name. Remember me for 30 days.", "where": "api.rs: /api/login, /api/session", "docs": "start/signing-in/" },
         { "name": "Administrator rights from the Administrators role", "client": "mc", "status": "built", "text": "Whether somebody is an administrator is Milestone's answer, asked again every five minutes of use; the page follows without signing in again.", "where": "api.rs: Me::ask_admin_again", "docs": "start/signing-in/#when-your-rights-change" },
-        { "name": "Sign in with a Windows (Active Directory) account", "client": "sc", "status": "missing", "plan": "planned", "effort": "high", "text": "Only basic users can sign in: the service asks Milestone for a token with the password grant, which takes basic users. First on the list of things to come.", "source": "AGENTS.md 5.1, 8" },
+        { "name": "Sign in with a Windows (Active Directory) account", "client": "sc", "status": "untried", "text": "Typed as DOMAIN\\name, name@domain or .\\name with the password. Tried with a local account of the management server; not yet with a real domain, Kerberos or a role through a Windows group.", "where": "windows_login.rs: ask; win.rs: Handshake; api.rs: whose_login" },
         { "name": "Sign in through an external identity provider", "client": "sc", "status": "missing", "plan": "planned", "effort": "high", "text": "Milestone's external login providers need the provider's own sign-in page in the browser; OpenXClient does not take part in that flow." },
         { "name": "Milestone's 2-step verification at sign-in", "client": "sc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not measured: whether Milestone asks a basic user of a role with 2-step verification for a code when the service signs in for them." }
       ]
@@ -315,7 +315,7 @@
   "limitations": [
     "A change of somebody's Administrators role takes effect within five minutes of use, not at once.",
     "Everything that is OpenXClient's own (Activity, reports, user groups, work schedules, XVideo-Wall, log, connection) is for administrators only, reading included.",
-    "Only Milestone basic users can sign in.",
+    "A Windows account signs in with its password typed; the Windows sign-in of the computer is not taken over.",
     "Alarms: the newest 1000 of a state are listed and counted.",
     "One export per person at a time. An export with a camera that may no longer be exported stays listed but is not handed out.",
     "An export holds video without audio (or still images), of at most 16 cameras and 24 hours, in files of at most 2 GB. It is kept until it is downloaded, 24 hours at most: the download that took all of it deletes it from the service.",

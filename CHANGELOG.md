@@ -9,6 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- Sign in with a Windows account (`DOMAIN\name`, `name@domain` or `.\name`), also as the service account; tried with local accounts, not yet with a real domain.
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
 ## [0.1.0] - 2026-12-16

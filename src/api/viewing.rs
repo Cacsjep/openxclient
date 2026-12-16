@@ -265,8 +265,7 @@ fn xprotect_group(g: &Value) -> Option<Value> {
     let mut views: Vec<Value> = g["views"].as_array().map(|a| a.iter().map(xprotect_view).filter(|v| v["cells"].as_array().is_some_and(|c| !c.is_empty())).collect()).unwrap_or_default();
     views.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     // The user's private group is shown as Milestone's clients show it, also while it is empty: a new view goes there.
-    let name = g["name"].as_str().unwrap_or("");
-    let private = name.starts_with('[') && name.contains("]\\");
+    let private = crate::milestone::is_private_group(g);
     (private || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private" } else { g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("") }, "private": private, "groups": groups, "views": views }))
 }
 
@@ -278,8 +277,7 @@ pub async fn xprotect(Extension(me): Extension<Me>) -> R {
     // views directly in a top group (read by its id neither). Those of the user's private group,
     // where a new view may go, are asked for by themselves: one request more.
     for g in node["array"].as_array_mut().into_iter().flatten() {
-        let name = g["name"].as_str().unwrap_or("");
-        if name.starts_with('[') && name.contains("]\\") {
+        if crate::milestone::is_private_group(g) {
             let Some(id) = g["id"].as_str().map(str::to_string) else { continue };
             if let Ok(own) = me.client.call(Method::GET, &format!("viewGroups/{id}/views"), None).await {
                 g["views"] = own["array"].clone();
@@ -487,9 +485,10 @@ async fn group_name(me: &Me, id: &str) -> String {
     }
 }
 
-/// Whether a group is the private group of `user`: "[BASIC]\\<user>".
+/// Whether a group is the private group of `user`: `[BASIC]\anna` of a basic user, `DOMAIN\anna`
+/// of a Windows user, who is signed in under that very name.
 fn own_private(g: &crate::milestone::ViewGroup, user: &str) -> bool {
-    g.private && g.name.rsplit_once('\\').is_some_and(|(_, who)| who.eq_ignore_ascii_case(user.trim()))
+    g.private && if user.contains('\\') { g.name.eq_ignore_ascii_case(user) } else { g.name.split_once("]\\").is_some_and(|(_, who)| who.eq_ignore_ascii_case(user.trim())) }
 }
 
 /// Makes a view in a group and reads it back: the view as the page shows it, and its id.
@@ -1169,6 +1168,9 @@ mod tests {
                 { "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"b\" displayname=\"Map\" type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, VideoOS.RemoteClient.Plugin.Map\"><iteminfo mapguid=\"2f0c7f3a-1111-4158-8e58-dad2be964757\" /><properties /></viewitem>" },
                 { "viewItemPosition": 9, "viewItemDefinitionXml": "<viewitem />" } ] });
         assert_eq!(xprotect_view(&view), json!({ "id": "v1", "name": "Entrance", "modified": null, "cells": [{ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 500.0, "camera": null, "other": "Map" }, { "x": 0.0, "y": 500.0, "w": 500.0, "h": 500.0, "camera": CAM }, { "x": 500.0, "y": 500.0, "w": 500.0, "h": 500.0 }] }));
+        let of = |name: &str| crate::milestone::ViewGroup { name: name.into(), private: true, ..Default::default() };
+        assert!(own_private(&of("[BASIC]\\anna"), "Anna") && own_private(&of("CORP\\anna"), "corp\\anna"));
+        assert!(!own_private(&of("CORP\\anna"), "anna") && !own_private(&of("[BASIC]\\anna"), "CORP\\anna"), "a Windows user and a basic user of one name are two people");
         // Groups without a view in them are not shown, but for the user's private group, which is called so.
         let groups = json!({ "id": "g", "name": "Top", "viewGroups": [{ "id": "e", "name": "Nothing here", "views": [] }, { "id": "p", "name": "Gates", "views": [view] }] });
         let out = xprotect_group(&groups).unwrap();

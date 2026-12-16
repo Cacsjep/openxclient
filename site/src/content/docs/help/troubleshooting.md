@@ -43,7 +43,8 @@ or restarts this lasts a few seconds: load the page again. If it stays, the serv
 The sentences are listed under [When a sign-in is refused](../../start/signing-in/#when-a-sign-in-is-refused).
 In short:
 
-- **"Wrong user name or password"**: try the login in Management Client. Windows accounts cannot sign in.
+- **"Wrong user name or password"**: try the login in Management Client. A Windows account is typed as
+  `DOMAIN\name`, a local one of the management server as `.\name`.
 - **"Too many wrong attempts. Wait a minute"**: wait a minute. Somebody, or some program, tried too many wrong
   passwords; the log shows from which address.
 - **"You cannot sign in here: …"**: the role lacks *Connect* and *Read* under Management Server.
@@ -84,7 +85,7 @@ On the first-setup card and on the Connection page the reason is said in a sente
 | "This address sends on to …. Type that address." | The server redirects, for example from `http://` to `https://`. Type the address it names. |
 | "No Milestone management server answers at …" | Something else answers there |
 
-The service account must be a **basic user** in the **Administrators** role.
+The service account must be a **basic user** or a Windows account in the **Administrators** role.
 
 ## The service account no longer works
 

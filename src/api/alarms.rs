@@ -477,11 +477,14 @@ impl Act {
 }
 
 /// How the signed-in user is named as the one an alarm is assigned to. Milestone takes any text
-/// there ([D]); measured on 2026 R2 it names a basic user who changed an alarm "name ([basic]\\name)"
-/// in the history (`modifiedBy`), so an alarm is assigned in the same words. Only basic users sign
-/// in to OpenXClient.
+/// there ([D]); measured on 2026 R2 it names who changed an alarm in the history (`modifiedBy`)
+/// `anna ([basic]\anna)` for a basic user and `anna (DOMAIN\anna)` for a Windows user, so an alarm
+/// is assigned in the same words.
 pub(crate) fn assignee(user: &str) -> String {
-    format!("{user} ([basic]\\{user})")
+    match user.split_once('\\') {
+        Some((_, name)) => format!("{name} ({user})"),
+        None => format!("{user} ([basic]\\{user})"),
+    }
 }
 
 /// A comment or a reason as it is sent: trimmed, without control characters but line breaks, or refused.
@@ -674,6 +677,7 @@ mod tests {
         assert_eq!(of(asked(&[A], "acknowledge", None, None)), with(json!({ "state": "s-ip" })));
         assert_eq!(of(asked(&[A], "hold", Some("later"), None)), with(json!({ "state": "s-hold", "comment": "later" })));
         assert_eq!(of(asked(&[A], "close", Some("done"), Some("False alarm"))), with(json!({ "state": "s-closed", "reasonForClosing": "False alarm", "comment": "done" })));
+        assert_eq!(assignee("DOMAIN\\anna"), "anna (DOMAIN\\anna)");
         assert_eq!(of(asked(&[A], "assign", None, None)), with(json!({ "assignedTo.displayName": "anna ([basic]\\anna)" })));
         assert_eq!(of(asked(&[A], "comment", Some("x"), None)), with(json!({ "comment": "x" })));
         // Without the states nothing that sets one is sent; without what the alarm has, nothing at all.

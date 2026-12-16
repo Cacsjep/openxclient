@@ -486,6 +486,14 @@ impl Cleaner {
         *n += 1;
         let put = format!("{kind}-{n}");
         // (The name of a computer stands in addresses, where no field says what it is: three letters are enough there.)
+        // A Windows account: also as JSON writes its backslash, and its two halves by themselves.
+        if let Some((domain, account)) = name.split_once('\\').filter(|(domain, _)| kind == "user" && !domain.starts_with('[')) {
+            names.add(name, &put, true);
+            names.add(&name.replace('\\', "\\\\"), &put, true);
+            self.name("user", account);
+            self.name("domain", domain);
+            return;
+        }
         let common = name.chars().count() < if kind == "host" { 3 } else { 4 } || (name.len() < 5 && name.bytes().all(|c| c.is_ascii_digit())) || FORM_WORDS.contains(&low.as_str()) || COMMON_WORDS.contains(&low.as_str());
         match common {
             true => drop(self.common.insert(low, put)),
@@ -1515,6 +1523,15 @@ pub(super) async fn download(Path(id): Path<String>) -> Result<Response, ApiErro
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_windows_account_is_anonymised_whole_in_json_and_by_halves() {
+        let mut c = super::Cleaner::new(true);
+        c.name("user", "CORPNET\\hannah");
+        assert_eq!(c.clean("user=CORPNET\\hannah as=corpnet\\Hannah"), "user=user-1 as=user-1");
+        assert_eq!(c.clean("{\"user\": \"CORPNET\\\\hannah\"}"), "{\"user\": \"user-1\"}");
+        assert_eq!(c.clean("to hannah (CORPNET\\hannah), CORPNET\\other"), "to user-2 (user-1), domain-1\\other");
+    }
+
     use super::*;
 
     /// The files of a ZIP as this module writes them: name to text. The list at the end must say

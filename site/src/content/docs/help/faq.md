@@ -41,8 +41,7 @@ MP4, Matroska or still images.
 
 ## Who can sign in?
 
-Milestone basic users whose role allows *Connect* and *Read* under Management Server. Windows (Active Directory)
-accounts cannot sign in yet. See [Signing in](../../start/signing-in/).
+Milestone basic users and Windows accounts whose role allows *Connect* and *Read* under Management Server. See [Signing in](../../start/signing-in/).
 
 ## What does somebody see who is not an administrator?
 

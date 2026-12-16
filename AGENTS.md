@@ -298,7 +298,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `datafolder.rs` | The data folder as the installer leaves it (`--prepare-data`): `prepare` (trusted, or set aside and made anew), `make`, `set_aside` (section 2.4). |
 | `migrate.rs` | Data of the earlier name: `take_over`, its checks (`Checks`), outcomes (`Taken`), `settled`, `first_setup_is_open` (section 2.4). |
 | `milestone.rs` | The Milestone client: token, Config REST calls, retry, pacing, the breaker, error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
-| `events.rs` | Milestone's events socket (6.18), the one way to it for `wall.rs` and `changes.rs`: `connect` (token, a slot, the breaker, when it is due anew; TLS as the connection says, token in the header only, 10 s, 4 MiB), `BackOff`, `start_session`, `subscribe`, `unsubscribe`, `next` (pings after 30 s of quiet); `events_of`, `address_of`. |
+| `events.rs` | Milestone's events socket (6.18), the one way to it for `wall.rs` and `changes.rs`: `connect` (token, a slot, the breaker, when it is due anew; TLS as the connection says, token in the header only, 10 s, 4 MiB), `BackOff`, `start_session`, `subscribe`, `unsubscribe`, `next` (pings after 30 s of quiet); `events_of`, `address_of`; `stream_to`, the TCP and TLS connection of its own that `windows_login.rs` uses too. |
 | `changes.rs` | Configuration changes Milestone announces on its events socket (6.18): `run` (one socket with the service account, subscribed to "System configuration changed", `CONFIGURATION_CHANGED`, open while something is kept and ten minutes after), `forget` (everything kept of that management server, and `invalidate`). |
 | `catalog.rs` | Constants of the Milestone product: security namespace ids, device kinds, essential permissions, labels, role templates. |
 | `models.rs` | Shared data types; `moment` (how a moment is written in a sentence, 4.4). |
@@ -319,7 +319,8 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `mslog_names.rs` | Translation of localised Milestone log field names back to English. |
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered`, panics, tail for the Log page (section 2.7). |
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |
-| `win.rs` | Windows calls: DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type. |
+| `windows_login.rs` | The token for a Windows account (6.1): the handshake with the management server (`ask`) on one connection of its own, closed after it; the sentence of each refusal (`why_refused`, `NO_ROLE`, `NOT_OFFERED`, `NOT_CARRIED`). |
+| `win.rs` | Windows calls: the handshake of a Windows account through SSPI (`Handshake`, package Negotiate, bound to the certificate of the connection), DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type. |
 | `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`), the page socket (`upgrade`, `serve`). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
@@ -719,6 +720,7 @@ downloaded" with the options and the size.
   reason before recordings (`reason: "…"`; `"` in Activity, `""` in CSV, `'` in the log, and decoded
   in the archive socket address of logs of an earlier build) becomes `reason-1`; the reason for
   closing and the comment of an alarm (`reason “…”`, `comment “…”`) become `reason-N` and `comment-N`.
+  A Windows account is replaced whole (also as JSON writes it), and its name and its domain by themselves (`domain-1`).
   Kept on purpose: versions, `127.0.0.1`, names shorter than three characters, built-in role names,
   field keys (`admin=true`).
 - At most 200 MB; over it the oldest log files are left out or cut at the front, with a note in the
@@ -1429,11 +1431,26 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   passes requests on, everybody would come from this computer. Until the setup is done, **any user of
   that computer can claim the installation**. The account is stored sealed (2.4). A management server
   given as `http://` is taken with a WARN line and a `warning` in the answer of setup and connection.
-- **Everyone else signs in with their own Milestone basic-user login.** The service asks Milestone for
-  a token with it, reads who it is and its roles, and decides `admin` (member of Administrators, per
+- **Everyone else signs in with their own Milestone login**, a basic user or a Windows account (local or of a
+  domain). The service asks Milestone for a token with it, reads who it is and its roles, and decides `admin` (member of Administrators, per
   `effectivePermissions` `isAdministrator`). Signing in needs Management Server "Connect" and "Read".
-- Windows (AD) accounts cannot sign in yet (password grant only). Administrators through a Windows group
-  are untested at sign-in [U].
+- **The typed name says which of the two it is** (`whose_login`): with a backslash (`DOMAIN\name`,
+  `.\name` for an account of the management server) a Windows account, `name@domain` too, unless Milestone has a
+  basic user of just that name (looked up with the service account after the attempt is counted; when it
+  cannot be read: Windows), everything else a basic user, and so is `[BASIC]\name`. Milestone takes an "@" in a
+  basic user's name and refuses a backslash [M]. **Never try the one way after the other failed**: it would be
+  two guesses and could lock a Windows account. All spellings of one name share one count of wrong passwords
+  (`bare_name`).
+- A Windows user is `DOMAIN\name` everywhere, as Milestone's token names them, whatever was typed
+  (`signed_in_as`): one user to sessions, limits, kept lists, views, exports and the browser's storage, and another
+  one than the basic user `name`. User groups and "Ask for a reason" go by the SID. A wrong password and an unknown
+  account are one sentence; a locked, disabled or expired account has its own only where the web server says
+  so (6.1). An account without a role in Milestone gets 403 and is no wrong attempt.
+- The typed login is used, never the account of the process; signing in without a password is not built. Over
+  `http://` it works as for a basic user, with the same warning (Windows sends the answer to a challenge, not the password).
+  The handshake goes to the management server of the settings only. The service account may be a Windows
+  account as well and is kept as `DOMAIN\name` (`kept_as`).
+- Administrators through a Windows group are untested at sign-in [U].
 - The user's **password is kept in memory only**, to renew the Milestone token; never stored, logged or
   sent back.
 - Sessions: cookie `__Host-oxc_session` over HTTPS (`Path=/`, `Secure`, no `Domain`), `oxc_session`
@@ -1600,14 +1617,23 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - [M] Token: `POST https://vms.example/API/IDP/connect/token` (also `/IDP/connect/token`), form
   `grant_type=password&username=…&password=…&client_id=GrantValidatorClient`. About 150 ms; a JWT of
   about 1000 characters, `expires_in` 3600.
-- [U] Wrong password is expected as 400 `invalid_grant`; the real error text was only seen from a
-  stand-in.
-- **Windows users** (not built): [D] Milestone's own sample (`RestfulCommunicationPython/identity_provider.py` of
-  `mipsdk-samples-protocol`): `POST https://vms.example/IDP/connect/token`, the management server's address and not the
-  gateway's, form `grant_type=windows_credentials&client_id=GrantValidatorClient` only; name and password go through
-  NTLM on that HTTP request, never as form fields; the token is then used as any other. The sample says the gateway does not pass NTLM
-  on. [M] 2026 R2: the grant is in `grant_types_supported`; without NTLM both addresses answer 401 `invalid_client`
-  with `WWW-Authenticate: Negotiate` and `NTLM`, the same with a name and password in the form. [U] a real Windows login.
+- [M] A wrong password and an unknown basic user: 400 `{"error":"invalid_grant","error_description":"invalid_username_or_password","error_code":"InvalidCredentials"}`.
+- **Windows users** [M]: `POST https://vms.example/IDP/connect/token`, the management server and not the gateway,
+  form `grant_type=windows_credentials&client_id=GrantValidatorClient` only; name and password go through NTLM or
+  Negotiate on that request, both requests on one HTTP/1.1 connection, with `DOMAIN\name`, `.\name` or the
+  bare name. 200 with `access_token`, `expires_in` 3600. `/API/IDP/connect/token` answers 401 to the same, and so does
+  a name and password in the form (`invalid_client`). Source of the idea: `RestfulCommunicationPython/identity_provider.py`
+  of `mipsdk-samples-protocol`.
+  - [M] The token: `name` `domain\name`, `sub` the Windows SID, `amr` `wia` (a basic user: the bare name, a GUID,
+    `pwd`). It works for Config REST, `effectivePermissions` (`isAdministrator`), alarms and the SOAP `Login`.
+  - [M] A wrong login: 401 with the error page of the web server; **only to a request from its own computer** the page
+    has the number of Windows, 0xc000006d for an unknown account (the product then says "Wrong user name or password").
+    [U] the numbers of a locked, disabled or expired account (`why_refused`, Windows' documented ones).
+  - [M] The handshake with the hash of the server's certificate in it (channel binding) is taken. [U] a server
+    that demands it (Extended Protection).
+  - [U] An account of a domain, Kerberos, a user known to Milestone only through a Windows group, what an account
+    without a role gets (the product takes an `error` in JSON after a whole handshake for it), and a management server on the
+    service's own computer reached by another name (Windows may refuse NTLM to itself there).
 - [M] Recorder token: SOAP `Login` at `/ManagementServer/ServerCommandServiceOAuth.svc`, namespace
   `http://videoos.net/2/XProtectCSServerCommand`, with `instanceId` and `currentToken`, Bearer header.
   Answer in about 13 ms: a token starting `TOKEN#`, time to live 240 minutes. Renewal gives a new token.
@@ -2191,7 +2217,8 @@ Administrators; the camera list is filtered to what the caller may read.
   `relations.self`; a group inside another names its parent in both readings. So "no parent" is "top
   level" wherever the group was read (`ViewGroup.top`). **Creating a role creates an empty top-level
   view group of the same name; deleting the role leaves it.** Nothing but the equal name links the two.
-  A user's private group is named `[BASIC]\<user>` with the display name "Private".
+  A user's private group is named `[BASIC]\<user>`, of a Windows user `DOMAIN\<user>`, each with the display name
+  "Private" (`is_private_group`).
   `DELETE viewGroups/<id>` answers 200 in about 50 ms, no task record.
 - In the product: deleting a role deletes its view group too when that is empty (no views, no
   sub-groups) and has exactly the role's name; **the group is read again by its id right before the
@@ -2256,7 +2283,7 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   closes without a reason (202): the product asks for a reason only when the definition wants one
   **and** reasons are on, and for a comment when the definition wants one.
 - [M] `GET alarms/<id>/history`: oldest first, each with `time`, `modifiedBy`
-  (`"<user> ([basic]\<user>)"`, null for the system), `modifiedFields` (`state`, `priority`,
+  (`"<user> ([basic]\<user>)"`, of a Windows user `"<user> (<domain>\<user>)"`, null for the system), `modifiedFields` (`state`, `priority`,
   `assignedTo.displayName`, `reasonForClosing`) and `comment`. A comment alone is an entry with empty
   `modifiedFields`.
 - [M] **A change is one `PATCH alarms/<id>` that carries every key**: `state` and `priority` (ids),
@@ -2264,7 +2291,7 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   `{"state":…}` is refused with 400 and a validation answer `{"errors":{"<field>":["…"]}}` (said by
   `error_text` as "field: sentence"). It answers 202 in about 34 ms and the list shows the change at
   once; the unchanged priority sent along records no change. Assigning writes `assignedTo.displayName`
-  as sent; the product sends Milestone's own form, `"<user> ([basic]\<user>)"`, and assigns to oneself
+  as sent; the product sends Milestone's own form (`assignee`, as in `modifiedBy`) and assigns to oneself
   only. [D] an empty string unassigns, any text is taken. The PATCH is sent once, never retried
   (`change_once`). No deletion, no change of priority.
 - [M] A user whose roles lack the Alarms area's Read gets **403 with an empty body** on the list, one
@@ -2472,7 +2499,7 @@ only.
   any `hh:mm:ss` was taken. The product offers the Management Client's choices, 30 s to 24 h
   (`TIME_LIMITS`; [U] that list is from the Management Client as remembered, not read from Milestone).
 - The owner is stored as written; the product writes `"<user> ([basic]\<user>)"` for a basic user and
-  `"<name> (<account>)"` for a Windows user ([U] the second form).
+  `"<name> (<account>)"` for a Windows user (the form Milestone writes into the history of an alarm, 6.16).
 - `requireCommentOnClose` true without `requireReasonOnClose` answers 400 "Require comment on close is
   out of range".
 - `enableRule` has the options `0` "Always", `1` "TimeProfile", `2` "EventTriggered" (identifiers, not
@@ -2651,7 +2678,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 **Built**
 
-- Sign-in with the user's own Milestone login, Remember me, first setup on the service's computer.
+- Sign-in with the user's own Milestone login (basic user, or a Windows account: tried with a local account of the
+  management server), Remember me, first setup on the service's computer.
 - User groups (named lists of users, used by work schedules), work schedules (lock and unlock users),
   roles as one matrix with the lenses Members and Areas (the overall security of every role, read in the
   background, 6.5) and the role editor (members, overall security, device permissions with origin, group
@@ -2699,6 +2727,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 **Partly (in the code, not yet exercised against a real system)**
 
+- Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
+  group only (6.1).
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
@@ -2724,7 +2754,7 @@ To build:
 5. A sound for a new alarm: a Client Setting, off at first.
 6. Activity, Log and Milestone's logs as CSV, with the filters that are set.
 7. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
-8. Sign-in with Windows (AD) accounts. Licence activation.
+8. Licence activation.
 9. Export: audio (no microphone of the test system records).
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
@@ -2820,6 +2850,8 @@ hardware to another recording server and of hot standby.
 | XProtect 2026 only | One version to measure and test; older systems get a sentence, not a fallback. |
 | Everyone signs in with their own Milestone login | Milestone decides what each person may do; no second permission system. |
 | Service account only for background work and shared reads | Needed without a user present; results are filtered per user. |
+| The typed name decides between Windows account and basic user (backslash or "@"), no switch on the sign-in card; never one way after the other | Nothing to choose for anybody; a second try with the same password is a second guess and can lock an account. A basic user whose name has an "@" is looked up first, so nobody is locked out. |
+| The Windows handshake through Windows' own SSPI, package Negotiate, on a connection of its own | No cryptography and no dependency of ours; Negotiate takes Kerberos where a domain offers it, else NTLM; NTLM signs in the connection, so one of the shared client could carry the next user's request. |
 | Password in memory only; Remember me 30 days sliding, 90 days at most | Token renewal needs it; nothing sensitive on disk; no session lives for ever. |
 | Own data areas (settings, log, folders, Activity, groups, schedules, reports) for Administrators only, reads included | Milestone cannot guard what is not Milestone's; a list of who works when is not for everyone. |
 | `admin` is asked again while a session runs | Somebody taken out of the Administrators role must not keep its rights for a day. |
@@ -2885,7 +2917,7 @@ hardware to another recording server and of hot standby.
 | The Alarms entry of the switch carries the number of new alarms (an exception to "no numbers") | Whether something waits is the one fact an operator needs without opening the list. |
 | Alarms are followed by a reading every 5 s from the last change seen (2 s of overlap), not by the events socket | One cheap request with Milestone's own filter; nothing held open per viewer. |
 | One `PATCH` per alarm, not `alarms/Bulk` | Bulk chooses by filters, not by ids; one PATCH per alarm gives one outcome and one Activity entry each. |
-| Assigning writes Milestone's own form of the user (`name ([basic]\name)`) | It is the form Milestone writes into the history, so its clients show the same person. |
+| Assigning writes Milestone's own form of the user (`name ([basic]\name)`, `name (DOMAIN\name)`) | It is the form Milestone writes into the history, so its clients show the same person. |
 | States, priorities, definitions and reasons are read with the service account and kept 5 minutes; an old one is handed out while one reading renews it; no lock held across Milestone (6.16) | They are the same for everybody and read on every change; no alarm request waits for a slow management server because of them. |
 | "Rules and events" is a node of the Configuration tree between Servers and Devices, for everybody, with the user's own login | Milestone decides who may see and change them; the controls are shown and Milestone's refusal is said. |
 | A rule is written whole after a check, never in parts; a look-ahead never has a stop; every write is read back | One partial write made every rule unreadable (section 7). |

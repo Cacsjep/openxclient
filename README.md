@@ -72,7 +72,7 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built; of the actions of a rule only a log entry and a bookmark were tried on a real system |
 | XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |
 | Alarms in the Viewing mode: list, acknowledge, hold, close, assign, comment | Built |
-| Sign-in with Windows (AD) accounts | Planned |
+| Sign-in with Windows (AD) accounts | Built; tried with local accounts, not yet with a real domain |
 | Smart Wall, client profiles | Not planned today |
 
 The complete comparison with Management Client, item by item, is the page *Feature completeness* of the docs

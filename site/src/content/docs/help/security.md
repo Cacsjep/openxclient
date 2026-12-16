@@ -39,6 +39,13 @@ password is answered slowly.
 Milestone's own rules for locking accounts apply as well; OpenXClient never repeats a password Milestone
 refused.
 
+### Windows accounts
+
+The password of a Windows account is never sent to Milestone. Windows itself proves it to the management server
+(NTLM, or Kerberos where a domain offers it), only to the management server of the Connection page, on a connection of its
+own for each sign-in, bound to the certificate of that server. One account has one count of wrong passwords however its
+name is written, and a login that failed as a Windows account is never tried as a basic user, or the other way round.
+
 ## Who may do what
 
 - What you read and change on Milestone's things goes to Milestone **with your login**. A refusal by Milestone
@@ -56,7 +63,7 @@ refused.
 
 ## The service account
 
-- One Milestone basic user in the Administrators role, stored at the first setup, for what runs without a
+- One Milestone basic user (or a Windows account) in the Administrators role, stored at the first setup, for what runs without a
   person: work schedules, reports, status, cleaning up.
 - Its password is stored **sealed with Windows data protection for the account the service runs as**. Another
   account of the computer cannot unseal it; a copy of the database on another computer is worthless for it.

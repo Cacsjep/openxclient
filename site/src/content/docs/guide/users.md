@@ -84,4 +84,4 @@ A Windows user
 
 - can be put into roles and user groups,
 - cannot be activated or deactivated here, and is never deactivated by a work schedule,
-- cannot sign in to OpenXClient: only basic users can.
+- signs in to OpenXClient as `DOMAIN\name`; see [Signing in](../../start/signing-in/#windows-accounts).

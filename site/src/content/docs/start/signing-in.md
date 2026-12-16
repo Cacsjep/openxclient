@@ -3,17 +3,30 @@ title: Signing in
 description: Sign in to OpenXClient with your own Milestone login, what administrators and others see and may do, how long a session lasts and why a sign-in is refused.
 ---
 
-You sign in with **your own Milestone basic user**: the user name and password you also use in Management Client
-or Smart Client. OpenXClient has no users of its own.
+You sign in with **your own Milestone login**: the user name and password you also use in Management Client
+or Smart Client, of a basic user or of a Windows account. OpenXClient has no users of its own.
 
 Open `https://<computer of the service>:5290`, type your user name and password and press **Sign in**.
 
 ![The sign-in card](../../../assets/screens/sign-in.png)
 
-:::note
-Only Milestone **basic users** can sign in. Signing in with a Windows (Active Directory) account is planned,
-not built.
-:::
+### Windows accounts
+
+What you type as the user name says what it is:
+
+| You type | It is |
+| --- | --- |
+| `anna` | a Milestone basic user |
+| `DOMAIN\anna` or `anna@domain.example` | an account of a Windows domain (Active Directory) |
+| `.\anna` | a local Windows account of the management server |
+| `[BASIC]\anna` | a Milestone basic user, said outright |
+
+A basic user whose own name has an `@` in it signs in with that name as ever. The account needs a role in Milestone,
+by itself or through a Windows group. OpenXClient always asks for the password; it does not take over the Windows
+sign-in of your computer.
+
+Tried with local accounts. An account of a real domain, Kerberos, and a role that comes only through a Windows group
+have not been tried yet; tell us how it goes.
 
 ## Who may sign in
 
@@ -127,7 +140,10 @@ selected are gone before the next person signs in.
 
 | The page says | |
 | --- | --- |
-| "Wrong user name or password" | Try the same login in Management Client. Only basic users can sign in, not Windows accounts. Every wrong password takes a moment longer to answer. |
+| "Wrong user name or password" | Try the same login in Management Client. A Windows account is typed with its domain, `DOMAIN\name`. Every wrong password takes a moment longer to answer. |
+| "This Windows account is locked …", "… is disabled.", "… has expired.", "The password of this Windows account has expired. …" | Windows refuses the account. It says why only when OpenXClient runs on the management server; from another computer the page says "Wrong user name or password". |
+| "Milestone does not take this Windows account. It needs a role in Milestone." | The password was right, but no role in Milestone has the account. |
+| "The management server does not offer sign-in with Windows accounts." | Sign-in with Windows accounts is switched off at the web server of the management server. |
 | "Too many wrong attempts. Wait a minute" | Too many wrong passwords in a minute: 5 for one user name from one address, 20 from one address, or 100 from everywhere together. A right password never counts. Wait a minute. |
 | "You cannot sign in here: …" | Your role needs *Connect* and *Read* under Management Server. |
 | "The service account is not set up yet. …" | Do the [first setup](../installation/#first-setup) on the computer of the service. |
