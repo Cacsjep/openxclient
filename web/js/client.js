@@ -7,11 +7,7 @@
 //   onClient(fn)                         told after a change; answers how to end that
 //   openSettings({ install })            opens the settings as a dialog
 //   closeSettings()
-//   keep(key, value) / kept(key)         something this browser remembers (null forgets it); a browser that keeps nothing is no error
-import { h, toast } from './util.js';
-
-export const keep = (key, value) => { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* not kept */ } };
-export const kept = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+import { h, toast, keep, kept } from './util.js';
 
 const KEY = 'oxc.client';
 const THEME = 'oxc.theme'; // read by web\theme.js before the page is drawn

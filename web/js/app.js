@@ -23,7 +23,7 @@ import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
 import './walls.js'; // hangs XVideo-Wall into rules.js
 import './rulewiz.js'; // hangs its pages into rules.js
-import { unsavedDialog, closeDialogs, menuAt, initials, rowKeys } from './ui.js';
+import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys } from './ui.js';
 import { licensePage } from './licenses.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 
@@ -254,9 +254,9 @@ function userList(main, { chrome, param }) {
     return h('button', { class: `ud-card${st ? ' dim' : ''}${picked.has(u.sid) ? ' sel' : ''}`, type: 'button', dataset: { sid: u.sid }, 'aria-selected': picked.has(u.sid) ? 'true' : null },
       h('span', { class: 'ud-head' }, h('span', { class: `ud-av${admin ? ' acc' : ''}`, 'aria-hidden': 'true' }, initials(u.displayName)),
         h('span', { class: 'grow' }, h('span', { class: 'title' }, u.displayName), sub(u)),
-        st ? h('span', { class: `ud-st t-${st[2]}` }, icon(st[0]), st[1]) : null),
-      warn ? h('span', { class: 'ud-st ud-warn t-warn' }, icon('warn'), warn.text) : null, // the warning itself, not only that there is one
-      roles.length || groupsOf(u.sid).length ? h('span', { class: 'ud-chips' }, roles.map((r) => h('span', { class: `ud-chip${isAdminRole(r) ? ' acc' : ''}` }, icon('shield'), r.name)), groupsOf(u.sid).map((g) => h('span', { class: 'ud-chip' }, icon('group'), g.name))) : null);
+        st ? said(...st) : null),
+      warn ? said('warn', warn.text, 'warn', 'wraps') : null, // the warning itself, not only that there is one
+      roles.length || groupsOf(u.sid).length ? tags(roles.map((r) => tag('shield', r.name, { acc: isAdminRole(r) })), groupsOf(u.sid).map((g) => tag('group', g.name))) : null);
   };
   const paint = () => {
     const hits = all.filter((u) => matches(`${u.displayName} ${u.account}`, term));
@@ -360,23 +360,7 @@ async function shell({ fresh = false } = {}) {
     side.style.width = width > least ? `${width}px` : '';
     if (remember) keep('oxc.side', width);
   };
-  resizer.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    resizer.setPointerCapture(e.pointerId);
-    const left = side.getBoundingClientRect().left;
-    least = least || side.getBoundingClientRect().width;
-    const move = (m) => setWidth(m.clientX - left);
-    const up = () => { resizer.removeEventListener('pointermove', move); resizer.classList.remove('on'); };
-    resizer.classList.add('on');
-    resizer.addEventListener('pointermove', move);
-    resizer.addEventListener('pointerup', up, { once: true });
-    resizer.addEventListener('pointercancel', up, { once: true });
-  });
-  resizer.addEventListener('dblclick', () => setWidth(0));
-  resizer.addEventListener('keydown', (e) => {
-    const step = { ArrowRight: 24, ArrowLeft: -24 }[e.key];
-    if (step) { e.preventDefault(); setWidth(side.getBoundingClientRect().width + step); }
-  });
+  divider(resizer, { move: (e) => setWidth(e.clientX - side.getBoundingClientRect().left), step: (by) => setWidth(side.getBoundingClientRect().width + by), reset: () => setWidth(0) });
 
   fill(app, h('div', { class: 'screen' },
     side = h('div', { class: 'pane side', density: 'compact' },
@@ -487,7 +471,8 @@ async function shell({ fresh = false } = {}) {
     const again = page?.key === key;
     page = { key, options };
     tree.select(key, { follow: !again }); // the same page drawn anew leaves the rail where the user put it
-    page.view = mount(box, { chrome, param, options, signOut }) || null;
+    // A late answer of a page that is gone puts no title and no buttons on the one that shows now.
+    page.view = mount(box, { chrome: (x) => { if (box.isConnected) chrome(x); }, param, options, signOut }) || null;
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
   onGo((key, options) => { if (viewing) { page = { key, options, view: null }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });

@@ -85,6 +85,8 @@ export const group = (id) => ix.group.get(id);
 export const role = (id) => ix.role.get(String(id).toLowerCase());
 export const now = () => wall(S.data.now) || new Date();
 export const sameId = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+/** The tone of a camera by its state, in the trees, the pickers and the smart bar. */
+export const CAM_TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
 let offList = null; // the list `offSet` was made of
 let offSet = new Set();
 /** Whether Milestone says this basic user cannot log in now: deactivated by a work schedule or by hand. */

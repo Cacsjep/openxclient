@@ -39,6 +39,13 @@ let outdated = false;
 /** True when the service was upgraded since this page was loaded: its scripts are the old ones. */
 export const isOutdated = () => outdated;
 
+/** The address of a WebSocket of the service: "live/<id>" beside this page, encrypted when the page is. */
+export function socketUrl(path) {
+  const url = new URL(`api/${path}`, document.baseURI);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url;
+}
+
 async function ask(method, path, data) {
   const id = newId();
   const headers = { Accept: 'application/json', 'X-Request-Id': id };

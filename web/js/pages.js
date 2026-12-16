@@ -1,14 +1,13 @@
 // The pages on the right: overview, a user, the roles, activity, log, the logs of Milestone, reports, connection.
 // A page is mount(main, ctx) and may answer { update() } to follow new data without being built again.
-import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, names, byName, matches, debounce, toast, findToggle } from './util.js';
+import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, byName, matches, debounce, toast, findToggle } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
-import { run, chip, menuAt, formDialog, confirmDialog, working, pager, tableComfort, filterMenu, faces, rowKeys } from './ui.js';
+import { run, chip, menuAt, formDialog, confirmDialog, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
 import * as dialogs from './dialogs.js';
 
-const link = (text, key, cls = 'link') => h('button', { class: cls, type: 'button', onclick: () => go(key) }, text);
 const empty = (heading, text = '') => h('ak-empty', { heading, text });
 
 // ---------- overview
@@ -283,8 +282,6 @@ export function milestoneLogPage(main, { chrome, param }) {
 
 // ---------- user groups
 
-/** A state with its icon and word, as on the cards of user groups, work schedules and reports. */
-export const said = (iconName, word, tone = '') => h('span', { class: `lc-st${tone ? ` t-${tone}` : ''}` }, icon(iconName), word);
 const round = (name) => icon(name, 'go lc-go');
 
 /** User groups as cards: who is in it, the work schedules that name it, and whether it asks for a reason. */
@@ -302,7 +299,7 @@ export function groupsPage(main, { chrome }) {
       h('span', { class: 'lc-head' }, round(g.members.length === 1 ? 'user' : 'group'),
         h('span', { class: 'grow' }, h('span', { class: 'title' }, g.name), g.description ? h('span', { class: 'sub' }, g.description) : null)),
       h('span', { class: 'lc-foot' }, g.members.length ? faces(people(g)) : said('user', 'No members', 'off'), g.askReason ? said('comment', 'Asks for a reason', 'acc') : null),
-      on.length ? h('span', { class: 'ud-chips' }, on.map((w) => h('span', { class: 'ud-chip' }, icon('calendar'), w.name))) : h('span', { class: 'lc-none' }, 'On no work schedule'));
+      on.length ? tags(on.map((w) => tag('calendar', w.name))) : h('span', { class: 'lc-none' }, 'On no work schedule'));
   };
   const paint = () => {
     const rows = [...S.data.groups].sort((a, b) => byName(a.name, b.name)).filter((g) => matches([g.name, g.description, ...people(g), ...schedulesOf(g).map((w) => w.name)].join(' '), term));
@@ -532,7 +529,7 @@ export function settingsPage(main, { chrome, signOut }) {
   const loadCert = async () => { try { showCert(await get('settings/certificate')); } catch (e) { fill(cert, h('div', { class: 'cap' }, 'Certificate'), h('ak-banner', { kind: 'bad' }, e.message)); } };
   async function backToSelfSigned() {
     if (await confirmDialog('The service makes a new certificate of its own and uses it at once. Browsers warn about it until it is trusted on each computer. Your certificate is kept beside it as cert.pem.bak.', { title: 'Back to a self-signed certificate?', ok: 'Use a self-signed certificate', danger: true,
-      run: async () => showCert(await post('settings/certificate/self-signed')) })) toast('The page uses a self-signed certificate again', { kind: 'ok' });
+      run: async () => { const now = await post('settings/certificate/self-signed'); showCert(now); if (now.note) toast(now.note, { kind: 'warn' }); } })) toast('The page uses a self-signed certificate again', { kind: 'ok' });
   }
   async function uploadCert() {
     let noted = '';

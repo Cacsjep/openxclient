@@ -1,14 +1,14 @@
 // Alarm definitions: the page of one in three sections (Trigger, When, Handling), the same three as the steps of New, copy and delete.
 // Every field is Milestone's own (fields.js builds it from the definitions); which event types a group has and what may be a source
 // the service asks of Milestone as the choice is made.
-import { h, fill, toast, plural, icon, ic, matches } from './util.js';
+import { h, fill, toast, plural, icon, byName, matches } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog } from './ui.js';
+import { confirmDialog, formDialog, said, tag, tags } from './ui.js';
 import { pickDialog, pickEvent } from './picker.js';
 import { control, learn, learnWhy, tipOf, wizard, choiceWords, names, nameOf } from './fields.js';
-import { hooks, loadKind, isOpen, itemsOf, pageEdits, offMark } from './rules.js';
+import { hooks, loadKind, isOpen, itemsOf, pageEdits, offMark, rowMenu } from './rules.js';
 import { masterList } from './rxlists.js';
 
 const KIND = 'alarmdefs';
@@ -291,13 +291,13 @@ function defDetail(x, r, error) {
   const timeouts = linksOf(v.managementTimeoutEventList);
   const owner = ownerWords(v.owner);
   const stage = (iconName, cap, main, sub = '', cls = '') => h('div', { class: `ad-stage ${cls}` }, h('span', { class: 'ad-sti' }, icon(iconName)), h('div', { class: 'cap' }, cap), h('b', {}, main), sub ? h('span', { class: 'sec' }, sub) : null);
-  const chipsOf = (list, iconName) => h('div', { class: 'ad-chips' }, list.map((l) => h('span', { class: 'ad-chip', title: tipOf(l) }, icon(iconName), nameOf(l))));
+  const chipsOf = (list, iconName) => tags(list.map((l) => tag(iconName, nameOf(l), { tip: tipOf(l) })));
   const sources = (Array.isArray(v.sourceList) ? v.sourceList : []);
   const cams = (Array.isArray(v.relatedCameraList) ? v.relatedCameraList : []);
   const tone = PRIORITY_LOOK[priority.toLowerCase()]?.[1] || '';
   return [
-    h('div', { class: 'ad-head' }, h('span', { class: `go big ${tone}`, prop: { innerHTML: ic('siren') } }),
-      h('div', { class: 'grow' }, h('h2', {}, v.name || x.name), h('p', {}, priorityOf(priority), v.enabled === false ? offMark() : h('span', { class: 'ad-on' }, icon('done'), 'On'))),
+    h('div', { class: 'ad-head' }, icon('siren', `go big ${tone}`),
+      h('div', { class: 'grow' }, h('h2', {}, v.name || x.name), h('p', {}, priorityOf(priority), v.enabled === false ? offMark() : said('done', 'On', 'on'))),
       h('button', { class: 'pill small', type: 'button', onclick: () => openDef(x) }, 'Open')),
     h('div', { class: 'ad-event' }, h('div', { class: 'cap' }, 'Trigger'),
       h('div', { class: 'ad-ev', title: v.eventType && !ev ? tipOf(v.eventType) || null : null }, icon('bolt'), h('span', { class: 'grow' }, h('b', {}, ev ? choiceWords(ev) : v.eventType ? named(v.eventType) || 'Unknown event' : 'No event chosen'), group ? h('span', { class: 'sec' }, choiceWords(group)) : null)),
@@ -327,14 +327,14 @@ hooks.list[KIND] = ({ search, term }) => {
         rows = items.slice(0, 500).map((x) => {
           const off = x.enabled === false;
           const event = named(x.eventType);
-          const row = side.row(x, { class: `ad-item${off ? ' is-off' : ''}` }, priorityOf(named(x.priority), false), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'),
+          const row = side.row(x, { class: `ad-item${off ? ' is-off' : ''}`, oncontextmenu: rowMenu(KIND, x) }, priorityOf(named(x.priority), false), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'),
             event || off || x.description ? h('span', { class: 'sub' }, off ? offMark() : null, h('span', { class: 'subt' }, event || (off ? '' : x.description))) : null));
           return Object.assign(row, { group: named(x.eventTypeGroup), text: `${x.name} ${x.description || ''} ${event}` });
         });
       }
       const shown = rows.filter((r) => matches(r.text, term()));
       if (!shown.length) return null;
-      const groups = [...new Set(shown.map((r) => r.group))].sort((a, b) => (!a) - (!b) || a.localeCompare(b, undefined, { numeric: true }));
+      const groups = [...new Set(shown.map((r) => r.group))].sort((a, b) => (!a) - (!b) || byName(a, b));
       return side.show(groups.map((g) => [groups.length > 1 || g ? h('div', { class: 'cap' }, g || 'Other events') : null, shown.filter((r) => r.group === g)]));
     },
   };

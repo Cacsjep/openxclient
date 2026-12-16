@@ -3,7 +3,7 @@
 // dragged onto their targets. A search looks through every area.
 import { h, ic, icon, disc, plural, toast, byName, byNameOf } from './util.js';
 import { post, del } from './api.js';
-import { S, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
+import { S, CAM_TONE, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
 import { menuAt, isMenuKey, confirmDialog, working, progressDialog } from './ui.js';
 import * as dialogs from './dialogs.js';
 import { lastStatus, trouble, camerasIn, hardwareIn, cameraById, hardwareStarting } from './status.js';
@@ -12,7 +12,6 @@ import * as devadmin from './devadmin.js';
 import { rulesNode, rxActions, needKind, reloadKinds, EVENT_KINDS, EVENTS_KEY } from './rules.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
-const CAM_TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
 const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
 
 // Open at the start: only what stays short. Roles and user groups can be hundreds of rows.

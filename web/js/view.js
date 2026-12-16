@@ -3,22 +3,21 @@
 // and the timeline. Live cells are the live views of live.js, recordings come from archive.js,
 // a PTZ camera is moved through ptz.js. A part of a picture is shown larger by zoom.js, and what
 // arrives at a cell is counted by stats.js. What is shown is held by a tab of tabs.js.
-import { h, fill, matches, toast, NATURAL, plural, bitrate, bytes, pool } from './util.js';
+import { h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
-import { S } from './state.js';
+import { S, CAM_TONE } from './state.js';
 import { liveView } from './live.js';
-import { client, onClient, keep, kept } from './client.js';
+import { client, onClient } from './client.js';
 import { archiveSession, timeline, clockText, dayText } from './archive.js';
 import { reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer } from './ptz.js';
 import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
-import { formDialog, confirmDialog, menuAt, working, momentField } from './ui.js';
+import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentField } from './ui.js';
 import { alarmCenter } from './alarms.js';
 import { tabStrip } from './tabs.js';
 
-const svg = (d) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const I = {
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
   move: svg('M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z'),
@@ -60,8 +59,8 @@ const two = (n) => String(n).padStart(2, '0');
 const unitGrid = (cols, rows) => ({ cols, rows, cells: Array.from({ length: cols * rows }, (_, i) => ({ x: i % cols, y: Math.floor(i / cols), w: 1, h: 1 })) });
 const bigGrid = (n) => ({ cols: n, rows: n, cells: [{ x: 0, y: 0, w: n - 1, h: n - 1 }, ...Array.from({ length: n - 1 }, (_, y) => ({ x: n - 1, y, w: 1, h: 1 })), ...Array.from({ length: n }, (_, x) => ({ x, y: n - 1, w: 1, h: 1 }))] });
 // Drawn minus and plus: a typed − or + sits on the font's line and never in the middle of the round button.
-const STEP_LESS = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5,11H19V13H5Z"/></svg>';
-const STEP_MORE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11,5H13V11H19V13H13V19H11V13H5V11H11Z"/></svg>';
+const STEP_LESS = svg('M5,11H19V13H5Z');
+const STEP_MORE = svg('M11,5H13V11H19V13H13V19H11V13H5V11H11Z');
 const PRESETS = { 1: () => unitGrid(1, 1), '2x2': () => unitGrid(2, 2), '3x3': () => unitGrid(3, 3), '4x4': () => unitGrid(4, 4), '1+5': () => bigGrid(3), '1+7': () => bigGrid(4) };
 /** The grid of a layout by its name; any other name is as many equal cells as there are cameras. */
 function gridOf(layout, count = 1) {
@@ -250,24 +249,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
   tab.addEventListener('focusin', () => tabShow(true));
   tab.addEventListener('focusout', () => tabShow(false));
   if (touch) tab.classList.remove('away');
-  resizer.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    resizer.setPointerCapture(e.pointerId);
-    const left = side.getBoundingClientRect().left;
+  divider(resizer, {
     // Well under the least width it folds away; the same drag can bring it back, so it is taken out of the page only at the release.
-    const move = (m) => { const px = m.clientX - left; side.classList.toggle('folded', px < SIDE_LEAST / 2); if (px >= SIDE_LEAST / 2) sideWidth(px); };
-    const up = () => { resizer.removeEventListener('pointermove', move); resizer.classList.remove('on'); if (side.classList.contains('folded')) fold(true); };
-    resizer.classList.add('on');
-    resizer.addEventListener('pointermove', move);
-    resizer.addEventListener('lostpointercapture', up, { once: true }); // after a release and after a cancelled press
-  });
-  resizer.addEventListener('keydown', (e) => {
-    const step = { ArrowRight: 24, ArrowLeft: -24 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    e.stopPropagation(); // the arrows are the steps of the Archive elsewhere
-    const px = side.getBoundingClientRect().width + step;
-    if (px < SIDE_LEAST) { fold(true); unfold.focus(); } else sideWidth(px);
+    move: (e) => { const px = e.clientX - side.getBoundingClientRect().left; side.classList.toggle('folded', px < SIDE_LEAST / 2); if (px >= SIDE_LEAST / 2) sideWidth(px); },
+    end: () => { if (side.classList.contains('folded')) fold(true); },
+    step: (by) => { const px = side.getBoundingClientRect().width + by; if (px < SIDE_LEAST) { fold(true); unfold.focus(); } else sideWidth(px); },
   });
   const SIDE_LEAST = 240;
   const sideWidth = (px) => { side.style.width = `${Math.round(Math.min(Math.max(px, SIDE_LEAST), window.innerWidth * 0.6))}px`; keep('oxc.side', String(parseInt(side.style.width, 10))); };
@@ -335,7 +321,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   // How a camera is, as the tree of the Configuration says it: the colour of its icon, and always the word too
   // (by the colour of its icon, in the tip and in the name for a screen reader; no word beside the name: owner's decision).
-  const TONE = { online: 'ok', offline: 'bad', unlicensed: 'off', disabled: 'off', unknown: 'off' };
   const WORD = { online: 'Online', offline: 'Offline', unlicensed: 'Not licensed', disabled: 'Disabled', unknown: 'State unknown' };
   const beside = (r, text) => {
     let s = r.querySelector(':scope > .ts.st');
@@ -349,7 +334,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const word = s ? WORD[s.state] || '' : '';
     const why = s?.reason && s.reason.toLowerCase() !== word.toLowerCase() ? s.reason : '';
     r.classList.remove('is-ok', 'is-bad', 'is-off');
-    if (s && TONE[s.state]) r.classList.add(`is-${TONE[s.state]}`);
+    if (s && CAM_TONE[s.state]) r.classList.add(`is-${CAM_TONE[s.state]}`);
     tipOf(r, [c.ptz ? 'PTZ camera' : '', word, why].filter(Boolean).join('\n'));
     if (word) r.setAttribute('aria-label', [c.name, word, why].filter(Boolean).join(', ')); else r.removeAttribute('aria-label');
     return r;
@@ -444,7 +429,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     else if (e.key === 'ArrowUp') to(rows[at - 1]);
     else if ((e.key === 'ArrowRight' && folds === 'false') || (e.key === 'ArrowLeft' && folds === 'true')) r.querySelector('.tw').click();
     else if (e.key === 'Enter' || e.key === ' ') r.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey }));
-    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.bottom })); }
+    else if (isMenuKey(e)) { const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.bottom })); }
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.ctrlKey && !e.shiftKey) { /* nothing to fold here: the key is still the tree's, not a step in the recordings */ }
     else return;
     e.preventDefault();
@@ -1430,7 +1415,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // ---------- reading
 
   async function loadViews() {
-    const got = (await get('viewing/views')).views.sort((a, b) => NATURAL.compare(a.name, b.name));
+    const got = (await get('viewing/views')).views.sort(byNameOf);
     if (dead) return; // the tabs are kept by user: not those of one who is gone
     views = got;
     // The tabs in the back say the names of their views as they are now; the open one is shown anew by who read the list.

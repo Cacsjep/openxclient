@@ -3,27 +3,26 @@
 // profiles as envelope cards, and user-defined, analytics and generic events as rows with the rules and alarm definitions that
 // use them. Who uses a thing comes from the list answer (`usedBy`) or, where the lists of rules and alarm definitions carry
 // whole items, from those; where neither says it, nothing is said.
-import { h, fill, icon, matches, NATURAL, debounce, when, wall } from './util.js';
+import { h, fill, icon, svg, matches, byName, byNameOf, debounce, when, wall } from './util.js';
 import { get } from './api.js';
 import { can } from './state.js';
 import { go } from './nav.js';
-import { menuAt } from './ui.js';
+import { tag, tags } from './ui.js';
 import { choiceWords, names as linkNames } from './fields.js';
-import { hooks, itemsOf, needKind, rxActions, trigger, kindOf, builtIn, offMark } from './rules.js';
+import { hooks, itemsOf, needKind, rowMenu, trigger, kindOf, builtIn, offMark } from './rules.js';
 import { seriesWords, ONE, SERIES } from './timeprofiles.js';
 
 // Icons the app and the kit do not have (Material Design Icons, Apache 2.0).
-const PATHS = {
-  image: 'M8.5,13.5L11,16.5L14.5,12L19,18H5M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19Z',
-  film: 'M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z',
+const DRAWN = {
+  image: svg('M8.5,13.5L11,16.5L14.5,12L19,18H5M21,19V5C21,3.89 20.1,3 19,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19Z'),
+  film: svg('M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z'),
 };
-const mine = (name, cls = 'i') => (PATHS[name] ? h('span', { class: cls, prop: { innerHTML: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${PATHS[name]}"/></svg>` } }) : icon(name, cls));
+const mine = (name, cls = 'i') => (DRAWN[name] ? h('span', { class: cls, prop: { innerHTML: DRAWN[name] } }) : icon(name, cls));
 const disc = (name, cls = '') => mine(name, `go ${cls}`);
 
 // ---------- who uses a thing
 
 const isRule = (u) => u.kind === 'rule';
-const byName = (a, b) => NATURAL.compare(a.name || '', b.name || '');
 const texts = new WeakMap();
 const textsOf = (items) => { let t = texts.get(items); if (!t) { t = items.map((x) => [x, JSON.stringify(x).toLowerCase()]); texts.set(items, t); } return t; };
 // The lists carry whole items (the service hands them over) or only names; an empty list says that nobody uses anything.
@@ -32,20 +31,17 @@ const wholeDefs = (items) => !!items && (!items.length || items.some((x) => 'eve
 
 /** `{rules, defs}` that name `x`, each a list of `{kind, id, name}`, or null where it is not known. */
 function usersOf(x, said = x.usedBy) {
-  if (Array.isArray(said)) return { rules: said.filter(isRule).sort(byName), defs: said.filter((u) => !isRule(u)).sort(byName) };
+  if (Array.isArray(said)) return { rules: said.filter(isRule).sort(byNameOf), defs: said.filter((u) => !isRule(u)).sort(byNameOf) };
   const ids = [x.id, x.shadowId].filter(Boolean).map((i) => String(i).toLowerCase());
-  const scan = (items, kind) => textsOf(items).filter(([y, t]) => String(y.id).toLowerCase() !== ids[0] && ids.some((id) => t.includes(id))).map(([y]) => ({ kind, id: y.id, name: y.name })).sort(byName);
+  const scan = (items, kind) => textsOf(items).filter(([y, t]) => String(y.id).toLowerCase() !== ids[0] && ids.some((id) => t.includes(id))).map(([y]) => ({ kind, id: y.id, name: y.name })).sort(byNameOf);
   const r = itemsOf('rules');
   const d = itemsOf('alarmdefs');
   return { rules: wholeRules(r) ? scan(r, 'rule') : null, defs: wholeDefs(d) ? scan(d, 'alarmDefinition') : null };
 }
 const known = (u) => u.rules !== null && u.defs !== null;
 const everyone = (u) => [...(u.rules || []), ...(u.defs || [])];
-const chip = (u) => h('span', { class: 'rx-chip', title: `${isRule(u) ? 'Rule' : 'Alarm definition'} “${u.name}”` }, icon(isRule(u) ? 'bolt' : 'siren'), h('span', {}, u.name));
-const chipsOf = (list) => (list?.length ? h('span', { class: 'rx-chips' }, list.map(chip)) : null);
+const chipsOf = (list) => (list?.length ? tags(list.map((u) => tag(isRule(u) ? 'bolt' : 'siren', u.name, { tip: `${isRule(u) ? 'Rule' : 'Alarm definition'} “${u.name}”` }))) : null);
 
-/** The menu of a row is the tree's menu of the same item. */
-const menuOf = (key, x) => (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, rxActions({ kind: 'rxitem', rxKind: key, item: x }), x.name); };
 const open = (key, x) => go(`rx:${key}/${x.id}`);
 /** Whether the lists the rows were made of are still the ones read last. */
 const sameAs = (was, items) => was && was[0] === items && was[1] === itemsOf('rules') && was[2] === itemsOf('alarmdefs');
@@ -122,15 +118,15 @@ function eventList(key) {
     let shows = { rules: false, defs: false };
     const tail = (x) => {
       if (key === 'userevents') return can('trigger') ? h('button', { class: 'pill tiny ev-trig', type: 'button', 'aria-label': `Trigger ${x.name}`, onclick: () => trigger(x) }, icon('bolt'), 'Trigger') : null;
-      if (key === 'genericevents') return x.priority !== undefined && x.priority !== null && x.priority !== '' ? h('span', { class: 'rx-tag' }, icon('filter'), `Priority ${x.priority}`) : null;
+      if (key === 'genericevents') return x.priority !== undefined && x.priority !== null && x.priority !== '' ? tag('filter', `Priority ${x.priority}`) : null;
       const kinds = Array.isArray(x.sourceArray) ? x.sourceArray : [];
-      return kinds.length ? h('span', { class: 'rx-tags' }, kinds.map((s) => h('span', { class: 'rx-tag' }, icon(SOURCE_ICONS.find(([re]) => re.test(s))?.[1] || 'shapes'), choiceWords({ value: s })))) : null;
+      return kinds.length ? tags(kinds.map((s) => tag(SOURCE_ICONS.find(([re]) => re.test(s))?.[1] || 'shapes', choiceWords({ value: s })))) : null;
     };
     const row = (x) => {
       const u = usersOf(x);
       const own = !builtIn(x);
       const sub = key === 'genericevents' ? (x.expression ? h('code', { class: 'sub ev-expr' }, x.expression) : null) : x.description ? h('span', { class: 'sub' }, x.description) : null;
-      const el = h('div', { class: `ev-row${x.enabled === false ? ' is-off' : ''}`, oncontextmenu: menuOf(key, x) },
+      const el = h('div', { class: `ev-row${x.enabled === false ? ' is-off' : ''}`, oncontextmenu: rowMenu(key, x) },
         h('button', { class: 'ev-open', type: 'button', onclick: () => open(key, x), title: [x.name, x.description].filter(Boolean).join('\n') },
           icon(k.icon, `i${own ? ' acc' : ''}`), h('span', { class: 'grow' }, h('span', { class: 'title' }, (own ? x.name : choiceWords({ displayName: x.name })) || '(no name)', x.enabled === false ? offMark() : null), sub)),
         h('span', { class: 'ev-use' }, chipsOf(u.rules)), h('span', { class: 'ev-use' }, chipsOf(u.defs)), h('span', { class: 'ev-tail' }, tail(x)));
@@ -173,7 +169,7 @@ hooks.list.notificationprofiles = ({ search, term }) => {
     const to = (Array.isArray(x.recipients) ? x.recipients : []).filter(Boolean);
     const pictures = x.includeImages ? Number(x.numberOfImages) || 0 : 0;
     const attached = [pictures ? h('span', { class: 'np-att' }, mine('image'), pictures === 1 ? '1 picture' : `${pictures} pictures`) : null, x.includeAVI ? h('span', { class: 'np-att' }, mine('film'), 'Video clip') : null].filter(Boolean);
-    const el = h('button', { class: 'np-card', type: 'button', onclick: () => open(key, x), oncontextmenu: menuOf(key, x), title: [x.name, x.description].filter(Boolean).join('\n') },
+    const el = h('button', { class: 'np-card', type: 'button', onclick: () => open(key, x), oncontextmenu: rowMenu(key, x), title: [x.name, x.description].filter(Boolean).join('\n') },
       h('span', { class: 'np-head' }, disc('mail'), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'), x.subject ? h('span', { class: 'sub', title: x.subject }, withPlaceholders(x.subject)) : null),
         h('span', { class: 'np-atts' }, attached.length ? attached : h('span', { class: 'np-att' }, 'Text only'))),
       to.length ? h('span', { class: 'np-to' }, h('span', { class: 'np-faces', 'aria-hidden': 'true' }, to.slice(0, 4).map((m) => h('span', { class: 'np-face' }, initials(m)))), h('span', { class: 'np-mails', title: to.join('\n') }, to.join(', '))) : null,
@@ -204,7 +200,7 @@ function tpFacts(x, item) {
   }
   if (!item) return null;
   const now = Date.now();
-  const series = [...(item[SERIES] || [])].sort((a, b) => NATURAL.compare(a.subject || '', b.subject || '')).slice(0, 5);
+  const series = [...(item[SERIES] || [])].sort((a, b) => byName(a.subject, b.subject)).slice(0, 5);
   const next = (item[ONE] || []).filter((a) => (wall(a.endDateTime)?.getTime() ?? 0) >= now).sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime))).slice(0, Math.max(0, 5 - series.length));
   if (!series.length && !next.length) return null;
   const line = (iconName, title, sub) => h('div', { class: 'tp-line' }, icon(iconName), h('span', { class: 'grow' }, h('span', { class: 'title' }, title), h('span', { class: 'sub' }, sub)));
@@ -258,7 +254,7 @@ hooks.list.timeprofiles = ({ search, term }) => {
         side.reset(items);
         was = [items, itemsOf('rules'), itemsOf('alarmdefs')];
         rows = items.slice(0, 500).map((x) => {
-          const row = side.row(x, { oncontextmenu: menuOf(key, x) }, h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'), h('span', { class: 'sub' }, subOf(x))));
+          const row = side.row(x, { oncontextmenu: rowMenu(key, x) }, h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'), h('span', { class: 'sub' }, subOf(x))));
           row.text = `${x.name} ${x.description || ''} ${subOf(x)}`;
           return row;
         });

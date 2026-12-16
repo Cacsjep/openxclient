@@ -3,6 +3,7 @@
 // Milestone only while somebody of an entry views). What comes is handed to the Viewing mode while it shows; in the
 // Configuration it waits, said once by a toast, and becomes a tab when the Viewing mode opens within the entry's time.
 import { toast } from './util.js';
+import { socketUrl } from './api.js';
 
 let socket = null;
 let wanted = false; // signed in: the socket is kept open
@@ -49,9 +50,7 @@ function connect() {
   timer = null;
   let s;
   try {
-    const url = new URL('api/wall', document.baseURI);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    s = new WebSocket(url);
+    s = new WebSocket(socketUrl('wall'));
   } catch { later(); return; }
   socket = s;
   s.onopen = () => { if (socket !== s) return; wait = 2000; tell(); };

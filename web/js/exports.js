@@ -4,12 +4,11 @@
 // service: the list can be closed and the page left while it is written. A finished export waits
 // for its download (one video file as it is, more files as one ZIP): the service deletes it when
 // all of it went out.
-import { h, fill, toast, bytes, dated } from './util.js';
+import { h, fill, svg, keep, kept, toast, bytes, dated } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, confirmDialog, momentField } from './ui.js';
 import { clockText, dayText } from './archive.js';
 import { whenAsked, reasonOf } from './reasons.js';
-import { keep, kept } from './client.js';
 
 const FORMATS = [['mp4', 'MP4'], ['mkv', 'Matroska'], ['jpeg', 'Still images']];
 const formatText = (f) => (FORMATS.find(([v]) => v === f) || [null, ''])[1];
@@ -27,6 +26,7 @@ function aboutText(j) {
   return [spanText(j.from, j.to), formatText(j.format) || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
 }
 
+const DOWNLOAD = svg('M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z');
 /**
  * The exports of who is signed in. `button` is the element that opens the list (hidden while
  * there is nothing in it). `ask(camera, from, to)` asks for the span and starts the export.
@@ -40,7 +40,7 @@ export function exportsCenter() {
   const fetching = new Map(); // exports whose download was begun here: id → name. The service deletes one when its whole file went out.
   const count = h('span', { class: 'vw-exp-n', hidden: true });
   const button = h('button', { class: 'pill icon vw-exp', type: 'button', hidden: true, 'aria-label': 'Exports', 'data-tip': 'Exports', onclick: () => open(),
-    prop: { innerHTML: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z"/></svg>' } });
+    prop: { innerHTML: DOWNLOAD } });
   button.append(count);
 
   function paintButton() {

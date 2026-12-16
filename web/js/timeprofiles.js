@@ -1,7 +1,7 @@
 // The calendar of a time profile of the kind Calendar (src\api\timeprofiles.rs): its appointments, grouped by day, and its
 // series, each said in one sentence; add, change (the new one is added, then the old one removed) and remove. Times are the
 // management server's wall clock and are shown and typed as such (`wall`), never moved into the browser's zone.
-import { h, fill, toast, when, wall, NATURAL } from './util.js';
+import { h, fill, toast, when, wall, byName, clock, minutes } from './util.js';
 import { post } from './api.js';
 import { confirmDialog, formDialog, menuAt, momentField } from './ui.js';
 
@@ -19,9 +19,6 @@ const two = (n) => String(n).padStart(2, '0');
 /** A moment of the wall clock as Milestone takes it: "2026-12-17T10:00:00", no offset. */
 const stamp = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
 const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-/** "08:00" of "08:00:00", as the page writes a time of day. */
-const clock = (t) => { const [hh, mm] = String(t || '00:00').split(':').map(Number); return when(new Date(2000, 0, 1, hh || 0, mm || 0), 'minute'); };
-const minutes = (t) => { const [hh, mm] = String(t || '0:0').split(':').map(Number); return (hh || 0) * 60 + (mm || 0); };
 const hhmm = (m) => `${two(Math.floor(m / 60) % 24)}:${two(m % 60)}`;
 
 /** The days of a mask in words: "Monday to Friday", "Monday, Wednesday and Friday", "every day". */
@@ -86,8 +83,8 @@ function usedSentence(used) {
  */
 export function calendarPart({ profile, used, editable, reload }) {
   const id = profile.id;
-  const ones = [...(profile[ONE] || [])].sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime)) || NATURAL.compare(a.subject || '', b.subject || ''));
-  const series = [...(profile[SERIES] || [])].sort((a, b) => NATURAL.compare(a.subject || '', b.subject || ''));
+  const ones = [...(profile[ONE] || [])].sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime)) || byName(a.subject, b.subject));
+  const series = [...(profile[SERIES] || [])].sort((a, b) => byName(a.subject, b.subject));
   // A change whose new entry was added and whose old one stayed: the sentence says both are there, and the page shows them.
   const send = async (body) => {
     try { await post(`events/timeprofiles/${id}/calendar`, body); } catch (e) { if (e.body?.both) await reload().catch(() => {}); throw e; }

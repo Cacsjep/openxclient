@@ -5,13 +5,12 @@
 import { h, fill, icon, bytes, bitrate, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
-import { pager, menuAt } from './ui.js';
+import { pager, menuAt, shareBar } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveView, openLive, stateBadge, asShown, setStarting } from './live.js';
 
 export const EVERY = 5000;
-export { arrow, kept, keep } from './util.js'; // device.js, devadmin.js and servers.js take them from here
 
 // ---------- what the tree shows under "System Status": the last snapshot a page here has seen
 
@@ -292,14 +291,6 @@ const ICON = { ok: 'check', warn: 'warn', bad: 'warn', off: 'pause', idle: 'info
 const mark = (name, tone = '') => icon(name, `ov-i${tone ? ` is-${tone}` : ''}`);
 const chevron = () => icon('chevron', 'ov-i ov-go');
 
-/** A thin bar of parts [count, tone, label]; a part of nothing is left out, and with none at all the bar is its track. */
-function meter(parts) {
-  const shown = parts.filter((x) => x[0] > 0);
-  const said = shown.map((x) => `${x[2]}: ${x[3] || n(x[0])}`).join(', ');
-  return h('span', { class: 'ov-meter', role: 'img', 'aria-label': said || 'No figures', 'data-tip': said || null },
-    shown.length ? shown.map((x) => h('i', { class: x[1] ? `is-${x[1]}` : null, style: `flex-grow:${x[0]}` })) : h('i', { style: 'flex-grow:1' }));
-}
-
 /** One of the four figures: label with icon, number with unit, meter, one line with the icon of its state. */
 const figure = (act, icon, label, value, unit, bar, tone, note, tip) => h('button', { class: 'ov-fig', type: 'button', dataset: { act } },
   h('span', { class: 'ov-label' }, mark(icon), label),
@@ -322,7 +313,7 @@ function cameraFigure(c) {
   const wrong = [gone ? `${n(gone)} offline` : null, bare ? `${n(bare)} not licensed` : null].filter(Boolean);
   const note = !total ? 'Milestone lists no cameras' : [...(wrong.length ? wrong : total > off ? ['All online'] : []), `${n(off)} disabled`].join(' · ');
   return figure('cams:', 'cctv', 'Cameras online', n(c.online), `of ${n(total - off)} enabled`,
-    meter([[c.online ?? 0, 'ok', 'Online'], [gone, 'bad', 'Offline'], [bare, 'warn', 'Not licensed'], [unknown, 'off', 'Unknown']]), !total ? 'idle' : wrong.length ? 'warn' : 'ok', note, note);
+    shareBar([[c.online ?? 0, 'ok', 'Online'], [gone, 'bad', 'Offline'], [bare, 'warn', 'Not licensed'], [unknown, 'off', 'Unknown']]), !total ? 'idle' : wrong.length ? 'warn' : 'ok', note, note);
 }
 
 function recorderFigure(recorders) {
@@ -333,7 +324,7 @@ function recorderFigure(recorders) {
   const note = !recorders.length ? 'Milestone lists no recording servers'
     : [down ? `${n(down)} not connected` : traffic ? `${bitrate(traffic)} of video` : ok ? 'All connected' : null, off ? `${n(off)} disabled` : null].filter(Boolean).join(' · ');
   return figure('go:recorders', 'server', 'Recording servers', n(ok), `of ${n(recorders.length)} connected`,
-    meter([[ok, 'ok', 'Connected'], [down, 'bad', 'Not connected'], [off, 'off', 'Disabled']]), !recorders.length ? 'idle' : down ? 'bad' : ok ? 'ok' : 'off', note, note);
+    shareBar([[ok, 'ok', 'Connected'], [down, 'bad', 'Not connected'], [off, 'off', 'Disabled']]), !recorders.length ? 'idle' : down ? 'bad' : ok ? 'ok' : 'off', note, note);
 }
 
 function storageFigure(recorders) {
@@ -341,21 +332,21 @@ function storageFigure(recorders) {
   const gone = all.filter((x) => x.available === false).length;
   const top = worst(all.filter((x) => x.available !== false));
   const label = all.length > 1 ? 'Fullest storage' : 'Storage';
-  if (!top) return figure('go:recorders', 'database', label, '–', '', meter([]), gone ? 'bad' : 'idle', gone ? `${plural(gone, 'storage')} not available` : 'No figures yet');
+  if (!top) return figure('go:recorders', 'database', label, '–', '', shareBar([]), gone ? 'bad' : 'idle', gone ? `${plural(gone, 'storage')} not available` : 'No figures yet');
   const full = all.filter((x) => x.available !== false && x.level !== 'ok').length;
   const note = gone ? `${plural(gone, 'storage')} of ${n(all.length)} not available` : full > 1 ? `${n(full)} of ${plural(all.length, 'storage')} nearly full` : `${bytes(top.free)} free · ${plural(all.length, 'storage')}`;
   return figure(`go:status/recorder:${top.recorder}`, 'database', label, ONE.format(top.percent), '% full',
-    meter([[top.percent, top.level, 'Used', bytes(top.used)], [Math.max(0, 100 - top.percent), '', 'Free', bytes(top.free)]]), gone ? 'bad' : top.level, note, `${top.name}: ${note}`);
+    shareBar([[top.percent, top.level, 'Used', bytes(top.used)], [Math.max(0, 100 - top.percent), '', 'Free', bytes(top.free)]]), gone ? 'bad' : top.level, note, `${top.name}: ${note}`);
 }
 
 function licenceFigure(f) {
-  if (!f?.known) return figure('go:licenses', 'tag', 'Device licences', '–', '', meter([]), 'idle', f ? 'Milestone gives no figures' : 'No figures yet');
+  if (!f?.known) return figure('go:licenses', 'tag', 'Device licences', '–', '', shareBar([]), 'idle', f ? 'Milestone gives no figures' : 'No figures yet');
   const free = f.free ?? 0;
   const wrong = [[f.graceExpired, 'grace period expired'], [f.notLicensed, 'without licence'], [f.inGrace, 'in grace period']].filter((x) => x[0] > 0).map((x) => `${n(x[0])} ${x[1]}`);
   const state = wrong.length ? wrong : [f.activated === f.used ? 'all activated' : `${n(f.activated)} activated`];
   const note = (f.total === null ? [...state, 'Milestone names no total'] : [`${n(free)} free`, ...state]).join(' · ');
   return figure('go:licenses', 'tag', 'Device licences', n(f.used), f.total === null ? 'in use' : `of ${n(f.total)} in use`,
-    meter([[f.activated, 'ok', 'Activated'], [f.inGrace, 'warn', 'In grace period'], [f.graceExpired, 'bad', 'Grace period expired'], [f.total === null ? 0 : free, '', 'Free']]),
+    shareBar([[f.activated, 'ok', 'Activated'], [f.inGrace, 'warn', 'In grace period'], [f.graceExpired, 'bad', 'Grace period expired'], [f.total === null ? 0 : free, '', 'Free']]),
     f.state, note, [f.line, ...(f.warnings || []).map((w) => w.text)].filter(Boolean).join(' · '));
 }
 
@@ -366,7 +357,7 @@ function storageOf(st, others) {
   const about = [`${st.name}${st.archive ? ' (archive)' : ''}`, gone ? 'not available' : st.retainMinutes ? `keeps ${keeps(st.retainMinutes)}` : null, others ? `the fullest of ${n(others + 1)}` : null].filter(Boolean).join(' · ');
   return h('span', { class: 'ov-sto', 'data-tip': gone ? st.path || about : `${about} · ${bytes(st.free)} free of ${bytes(st.total)}` },
     h('small', {}, about), h('b', {}, st.level === 'ok' ? null : mark('warn', st.level), none ? '–' : `${ONE.format(st.percent)} %`),
-    meter(none ? [] : [[st.percent, st.level, 'Used', bytes(st.used)], [Math.max(0, 100 - st.percent), '', 'Free', bytes(st.free)]]));
+    shareBar(none ? [] : [[st.percent, st.level === 'ok' ? 'fill' : st.level, 'Used', bytes(st.used)], [Math.max(0, 100 - st.percent), '', 'Free', bytes(st.free)]]));
 }
 
 /**
@@ -472,7 +463,7 @@ export function statusPage(main, { chrome, options }) {
               h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Bit rate'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
           card('Cameras', ['go:dev:cameras', 'All cameras'],
-            h('div', { class: 'ov-split' }, meter(parts.map((x) => [x.n, x.tone, x.label]))),
+            h('div', { class: 'ov-split' }, shareBar(parts.map((x) => [x.n, x.tone, x.label]))),
             h('div', { class: 'ov-legend' }, parts.map((x) => h('button', { class: 'ov-key', type: 'button', dataset: { act: `cams:${x.key}` } }, h('span', {}, mark(x.icon, x.tone), x.label), h('b', {}, n(x.n))))))),
         people ? h('div', { class: 'ov-stack ov-side' },
           card('Users and roles', null, h('div', { class: 'ov-rows' },

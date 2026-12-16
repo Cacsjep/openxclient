@@ -5,7 +5,7 @@
 // decoder; the cell; the generation of the decoder set-up; the time in ms), then the picture.
 import { heldReason } from './reasons.js';
 import { h, fill, when } from './util.js';
-import { get, report } from './api.js';
+import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
 
@@ -194,9 +194,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
   const now = () => (clock.playing ? clock.time + (performance.now() - clock.at) * clock.speed : clock.time);
 
   function connect() {
-    const url = new URL(`api/archive?cameras=${cameras.map((c) => c.id).join(',')}&time=${Math.round(now())}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`, document.baseURI);
-    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(socketUrl(`archive?cameras=${cameras.map((c) => c.id).join(',')}&time=${Math.round(now())}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`));
     socket.binaryType = 'arraybuffer';
     ws = socket;
     let said = false;

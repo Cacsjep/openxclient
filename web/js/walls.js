@@ -1,15 +1,15 @@
 // XVideo-Wall in the Configuration, a kind of "Rules and events" for administrators: entries that, when an event comes,
 // show something in the Viewing mode of the users they name (wall.rs). The list as strips When → Who → Shows → For,
 // the page as a card of those blocks, each opening its step of the wizard; "Show now" tries an entry without its event.
-import { h, fill, icon, toast, matches, NATURAL, choiceChips } from './util.js';
+import { h, fill, toast, matches, choiceChips } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, working } from './ui.js';
-import { hooks, loadKind, itemsOf, isOpen, whenRulesChange, offMark } from './rules.js';
+import { hooks, loadKind, itemsOf, isOpen, whenRulesChange, offMark, rowMenu } from './rules.js';
 import { chips, cardLine, cardBlock, cardFlow, noLine, stripStep, arrowOf } from './rulewiz.js';
 import { control, wizard, choiceWords, nameOf, names as linkNames, learn, ALL_GROUPS } from './fields.js';
-import { pickEvent, pickDialog, topicOf } from './picker.js';
+import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 
 const KIND = 'walls';
 const SHOWS = [['cameras', 'Cameras', 'cctv'], ['view', 'Own view', 'dashboard'], ['xview', 'XProtect view', 'dashboard'], ['blank', 'Nothing', 'square'], ['back', 'What showed before', 'history']];
@@ -63,7 +63,7 @@ function strip(x) {
   const sources = x.when.sources.map(nameOf).join(', ');
   const [show, sub] = showLines(x);
   const who = [...x.who.users.map(userName), ...x.who.groups.map(groupName)];
-  return h('button', { class: `rx-flow${off ? ' is-off' : ''}`, type: 'button', onclick: () => go(`rx:${KIND}/${x.id}`) },
+  return h('button', { class: `rx-flow${off ? ' is-off' : ''}`, type: 'button', onclick: () => go(`rx:${KIND}/${x.id}`), oncontextmenu: rowMenu(KIND, x) },
     h('span', { class: 'rx-name' }, h('span', { class: 'title', title: x.name }, x.name), off ? offMark() : null),
     stripStep('bolt', eventName(x), sources),
     arrowOf(),
@@ -212,7 +212,7 @@ async function openWizard(was, start) {
       for (const g of userGroups) linkNames.set(String(g.id), g.name);
       const draw = () => fill(box,
         row('Users', chooser(v.who.users.map(userName).join(', ') || 'None', 'Choose the users', async () => {
-          const r = await pickDialog({ title: 'Users', many: true, picked: new Set(v.who.users), items: [...users].sort((a, b) => NATURAL.compare(a.displayName, b.displayName)).map((u) => ({ id: u.sid.toUpperCase(), name: u.displayName, sub: u.account && u.account !== u.displayName ? u.account : u.kind, icon: u.kind === 'Windows' ? 'windows' : 'user' })), placeholder: 'Search users…', label: 'Users', sort: false });
+          const r = await pickDialog({ title: 'Users', many: true, picked: new Set(v.who.users), items: userItems(users), placeholder: 'Search users…', label: 'Users', sort: false });
           if (r) { v.who.users = r.map((x) => x.id); draw(); }
         })),
         row('User groups', chooser(v.who.groups.map(groupName).join(', ') || 'None', 'Choose the user groups', async () => {
