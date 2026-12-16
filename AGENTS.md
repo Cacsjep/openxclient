@@ -92,8 +92,8 @@ Installing or building a package runs its code with your rights.
 - **Check that the package is real and the right one.** Names an agent suggests may not exist, or exist because
   somebody registered the likely mistake. Follow the link from the project's own repository to the registry, not
   a search; look at age, downloads and owner (`cargo info <crate>`, `npm view <package>`).
-- Licences: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode. Anything else: ask. No GPL. Code copied from elsewhere needs
-  a compatible licence and its notice.
+- Licences of what ships: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode. Anything else: ask. No GPL. Code copied from
+  elsewhere needs a compatible licence and its notice.
 - Lock files are committed with the change and never edited by hand. Only crates.io and registry.npmjs.org: no
   git, path or URL dependency. npm versions are exact. GitHub actions are pinned to a commit with the version as
   a comment. (All checked.)
