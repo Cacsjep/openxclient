@@ -110,8 +110,8 @@ counts, recording servers with their state, and a licence summary without codes.
 punctuation and in the forms JSON and an address give it),
 session cookies, tokens, private keys, licence codes.
 
-**With Anonymise:** users, computers, IP addresses, cameras, hardware and other devices, roles, groups, views
-and work schedules are replaced by stand-ins such as `user-1`, `host-2`, `ip-3`. A stand-in is the same in
+**With Anonymise:** users, computers, IP addresses, cameras, hardware and other devices, roles, groups, views,
+work schedules and XVideo-Wall entries are replaced by stand-ins such as `user-1`, `host-2`, `ip-3`. A stand-in is the same in
 every file, so the report still reads as a whole. The list of who is who is never written anywhere. Names
 shorter than three characters and the built-in role names stay.
 

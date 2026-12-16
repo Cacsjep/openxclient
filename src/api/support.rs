@@ -1180,6 +1180,9 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         cleaner.name("user", &v.owner);
         views.push(vec![v.name.clone(), v.layout.clone(), v.cells.len().to_string(), v.cells.iter().flatten().count().to_string(), v.shared.to_string(), v.owner.clone(), v.modified.to_rfc3339()]);
     }
+    for w in app.store.walls() {
+        cleaner.name("wall", &w.name);
+    }
     // The columns that hold names and nothing else, and the lists of who is on which day.
     cleaner.columns(&mut activity, &[1]);
     cleaner.columns(&mut tasks, &[4]);
@@ -1391,7 +1394,7 @@ pub(crate) fn pack<W: Write>(out: W, parts: Parts, who: &str, options: Options, 
         env!("CARGO_PKG_VERSION"),
         if cfg!(debug_assertions) { "debug" } else { "release" },
         options.days,
-        if options.anonymise { "yes. Users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views and work schedules are named by stand-ins (user-1, host-2, ip-3, camera-17), the same in every file. The list of who is who is not in this report. A name that is a common word too (shorter than four letters, a small number, or a word such as \"admin\", \"test\" or \"total\") is replaced only where a field says that it is a name (user=, \"name\":, the column of a table) and left as it is inside a sentence; ids are left as they are; IPv6 addresses are only replaced where they are the address of something Milestone lists." } else { "no" },
+        if options.anonymise { "yes. Users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views, work schedules and XVideo-Wall entries are named by stand-ins (user-1, host-2, ip-3, camera-17), the same in every file. The list of who is who is not in this report. A name that is a common word too (shorter than four letters, a small number, or a word such as \"admin\", \"test\" or \"total\") is replaced only where a field says that it is a name (user=, \"name\":, the column of a table) and left as it is inside a sentence; ids are left as they are; IPv6 addresses are only replaced where they are the address of something Milestone lists." } else { "no" },
     );
     manifest.push_str("Passwords, tokens, session cookies, licence codes and keys are not in this report: every file was checked for them once more before it was packed.\r\n\r\nWhat is inside:\r\n");
     for (name, what) in about {
