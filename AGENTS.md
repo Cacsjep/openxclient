@@ -208,13 +208,14 @@ anybody else may read the folder (`win::readable_by_others`).
 **Installer** (WiX 5.0.2; built and its tables read, **not installed yet**: the list for that is in
 `RELEASING.md`):
 
-- Rights: the data folder is restricted to SYSTEM, the Administrators and `NT SERVICE\OpenXClient`,
+- Rights: the data folder and everything in it is given to the Administrators as owner (`DataOwner`: every user may
+  make a folder under `%ProgramData%`, and an owner can always give themselves rights back), then restricted to SYSTEM, the Administrators and `NT SERVICE\OpenXClient`,
   recursively, inheritance reset; `tls\key.pem*` gets its own protected list again right after
   (`DataAclKeys` in `installer\Package.wxs`), as the service sets it itself. The id of the data folder
   (`DataFolder`) cannot be given on the command line.
 - Firewall rule for the Domain and Private profiles; `FIREWALLPUBLIC=1` adds Public. The firewall
   actions run from the Windows folder, so the rule goes at a removal.
-- `PORT`, `FIREWALLPUBLIC` and `DESKTOPSHORTCUT` are remembered for upgrades; given on the command line
+- `PORT`, `FIREWALLPUBLIC`, `DESKTOPSHORTCUT` and `INSTALLFOLDER` are remembered for upgrades; given on the command line
   of an installation or upgrade they win (put aside before `AppSearch`, put back after). Running the
   installed MSI again is a repair and changes neither port nor profiles. An installer of the same
   version built anew replaces the installed one (`AllowSameVersionUpgrades`). It refuses Windows before
@@ -2586,7 +2587,7 @@ signing, review of the "not planned" rows of the feature table.
 ## 10. Release, documentation site, offline documentation
 
 - The process is in **`RELEASING.md`**, with the order of a build that carries the documentation, the
-  install test by hand and going public (fresh history for the public repository, Pages on). Follow it; do not improvise a release. The version is `0.1.0` (`Cargo.toml`, with
+  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.1.0` (`Cargo.toml`, with
   `license = "MIT"` and the repository address).
 - `release.yml`: tests, documentation, installer, release. The MSI is unsigned; say so in release notes.
 - `CHANGELOG.md` gets an entry with every user-visible change.
