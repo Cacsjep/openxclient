@@ -638,7 +638,15 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
     if offered.is_empty() || params.get("stopRuleType").is_none() {
         return Err(bad("The start of the rule is not complete."));
     }
-    // The stop part.
+    let stop = checked_stop(app, me, &start, &offered, stop).await?;
+    let mut body = start;
+    body.extend(stop);
+    Ok(body)
+}
+
+/// The stop part of `checked_rule`, with every key of its actions: `start` is checked already, and
+/// `offered` are the ways Milestone lets a rule with this start end.
+async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &[&str], mut stop: Map<String, Value>) -> Result<Map<String, Value>, ApiError> {
     let kind = stop.get("stopRuleType").and_then(Value::as_str).unwrap_or("").to_string();
     if !offered.contains(&kind.as_str()) {
         return Err(bad(format!("The rule cannot end this way: {}.", if kind.is_empty() { "no way is chosen" } else { kind.as_str() })));
@@ -663,7 +671,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
     if kind == "Event" {
         // The stop event is checked as Milestone checks a start event, one key after the other.
         let mut event = Map::new();
-        event.insert("name".into(), json!(name));
+        event.insert("name".into(), start["name"].clone());
         event.insert("startRuleType".into(), json!("Event"));
         for (s, k) in [("stopEventGroup", "startEventGroup"), ("stopEventType", "startEventType"), ("stopEventSources", "startEventSources")] {
             let v = stop.get(s).cloned().filter(|v| !empty(v)).ok_or_else(|| bad("Choose the event that ends the rule and its sources."))?;
@@ -685,7 +693,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
         for a in each_once(&acts)? {
             let entry = match table.get(a) {
                 Some(entry) => entry.clone(),
-                None => plugin_stop(app, me, &start, a).await?,
+                None => plugin_stop(app, me, start, a).await?,
             };
             for (k, p) in entry["params"].as_object().into_iter().flatten() {
                 wanted.insert(k.clone(), p.clone());
@@ -700,7 +708,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
             let v = stop.get(k).cloned().unwrap_or_else(|| p["default"].clone());
             // The plug-ins of a system are not in the table: the stop's choice is the start's.
             let def = match k.strip_prefix("stop.").and_then(|rest| rest.strip_suffix(".PluginIds")) {
-                Some(action) => plugin_choices(app, me, &start, action).await?,
+                Some(action) => plugin_choices(app, me, start, action).await?,
                 None => p["def"].clone(),
             };
             value_ok(k, &def, &v).map_err(bad)?;
@@ -710,9 +718,7 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
             stop.insert(k.clone(), v);
         }
     }
-    let mut body = start;
-    body.extend(stop);
-    Ok(body)
+    Ok(stop)
 }
 
 /// The conditions of a body: every condition and every key below one.

@@ -30,7 +30,7 @@ use tokio::sync::{broadcast, watch};
 use crate::h26x::{self, Codec, Params, Sets};
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::milestone::{Milestone, MsError};
-use crate::recorders::{self, Recorder, Recorders, Trust};
+use crate::recorders::{self, Recorder, Recorders};
 use crate::store::Store;
 use crate::sync::Conn;
 
@@ -670,13 +670,6 @@ pub(crate) fn token_trouble(reason: &str) -> bool {
     low.contains("token") || low.contains("expired") || low.contains("authenticat")
 }
 
-async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
-    match tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host, port))).await {
-        Ok(Ok(found)) => found.collect(),
-        _ => vec![],
-    }
-}
-
 // ---------- the hub
 
 /// How one try to show a camera ended.
@@ -870,7 +863,6 @@ pub struct Live {
     pictures: Mutex<HashMap<String, (String, Instant)>>,
     /// Whose watching of which camera Activity already has, see `note_watching`.
     noted: Noted,
-    http: Mutex<Option<(Trust, reqwest::Client)>>,
     sockets: Sockets,
 }
 
@@ -921,7 +913,7 @@ impl Live {
     }
 
     pub(crate) fn with(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>, limits: Limits, pace: Pace) -> Arc<Live> {
-        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), http: Mutex::new(None), sockets: Sockets::default() })
+        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default() })
     }
 
     /// How many streams are open and how many viewers they have together, with the limits.
@@ -1005,46 +997,10 @@ impl Live {
         self.places.lock().unwrap().remove(camera);
     }
 
-    /// The addresses of a recording server. A name this computer cannot resolve is reached
-    /// through the host of the management server, as recorders.rs and MilestoneMobile do.
-    pub(crate) async fn addresses(&self, r: &Recorder) -> Result<(Vec<SocketAddr>, bool), String> {
-        if let Ok(ip) = r.host.parse::<std::net::IpAddr>() {
-            return Ok((vec![SocketAddr::new(ip, r.port)], false));
-        }
-        let own = resolve(&r.host, r.port).await;
-        if !own.is_empty() {
-            return Ok((own, false));
-        }
-        let stand_in = self.conn.client().and_then(|ms| reqwest::Url::parse(ms.base()).ok()?.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())).filter(|h| !h.is_empty() && !h.eq_ignore_ascii_case(&r.host));
-        let through = match &stand_in {
-            Some(host) => match host.parse::<std::net::IpAddr>() {
-                Ok(ip) => vec![SocketAddr::new(ip, r.port)],
-                Err(_) => resolve(host, r.port).await,
-            },
-            None => vec![],
-        };
-        if through.is_empty() {
-            return Err(recorders::unreachable(&r.name, &r.uri, false, &format!("the name {} is not known to this computer", r.host)));
-        }
-        Ok((through, true))
-    }
-
-    fn http(&self, trust: Trust) -> Result<reqwest::Client, String> {
-        let mut kept = self.http.lock().unwrap();
-        if let Some((of, client)) = kept.as_ref() {
-            if *of == trust {
-                return Ok(client.clone());
-            }
-        }
-        let client = trust.http(None)?;
-        *kept = Some((trust, client.clone()));
-        Ok(client)
-    }
-
     /// Asks the recording server how one camera is. Three seconds at most.
     async fn device(&self, r: &Recorder, addresses: &[SocketAddr], stand_in: bool, camera: &str, token: &str) -> Checked {
         let trust = self.recorders.trust();
-        let client = if stand_in { trust.http(Some((r.host.as_str(), addresses))) } else { self.http(trust) };
+        let client = if stand_in { self.recorders.http_pinned(trust, &r.host.to_lowercase(), addresses) } else { self.recorders.http(trust) };
         let client = match client {
             Ok(client) => client,
             Err(e) => return Checked::Unknown(e),
@@ -1150,7 +1106,7 @@ impl Live {
             Err(e) => return again(Kind::Unavailable, e.message),
         };
         news.borrow_and_update();
-        let (addresses, stand_in) = match self.addresses(r).await {
+        let (addresses, via) = match self.recorders.addresses(r).await {
             Ok(found) => found,
             Err(text) => {
                 self.recorders.note_failed(&r.id, &text);
@@ -1161,12 +1117,12 @@ impl Live {
 
         // A camera that is disabled, unlicensed or not connected is not asked for video at all:
         // the recording server would only close the socket.
-        let mut checked = self.device(r, &addresses, stand_in, camera, &token).await;
+        let mut checked = self.device(r, &addresses, via.is_some(), camera, &token).await;
         if matches!(checked, Checked::Refused(_)) {
             if let Ok(fresh) = self.recorders.token.refused(&token).await {
                 if fresh != token {
                     token = fresh;
-                    checked = self.device(r, &addresses, stand_in, camera, &token).await;
+                    checked = self.device(r, &addresses, via.is_some(), camera, &token).await;
                 }
             }
         }

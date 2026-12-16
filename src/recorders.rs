@@ -775,8 +775,7 @@ fn transport(name: &str, address: &str, e: &reqwest::Error) -> String {
     unreachable(name, address, e.is_timeout(), &why)
 }
 
-/// The host of the management server, which stands in for a recording server whose own name
-/// this computer cannot resolve (same port; MilestoneMobile does the same).
+/// The host in the address of the management server.
 fn management_host(base: &str) -> Option<String> {
     reqwest::Url::parse(base).ok()?.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string()).filter(|h| !h.is_empty())
 }
@@ -841,7 +840,7 @@ impl Recorders {
     }
 
     /// The client for recording servers whose names resolve: one, as long as the setting stays.
-    fn http(&self, trust: Trust) -> Result<reqwest::Client, String> {
+    pub(crate) fn http(&self, trust: Trust) -> Result<reqwest::Client, String> {
         let mut kept = self.http.lock().unwrap();
         if let Some((of, client)) = kept.as_ref() {
             if *of == trust {
@@ -853,8 +852,8 @@ impl Recorders {
         Ok(client)
     }
 
-    /// The client that reaches `host` at `addresses`: kept while both and the setting stay.
-    fn http_pinned(&self, trust: Trust, host: &str, addresses: &[SocketAddr]) -> Result<reqwest::Client, String> {
+    /// The client that reaches `host` (in small letters) at `addresses`: kept while both and the setting stay.
+    pub(crate) fn http_pinned(&self, trust: Trust, host: &str, addresses: &[SocketAddr]) -> Result<reqwest::Client, String> {
         let mut kept = self.pinned.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, _, client)) = kept.get(host).filter(|(of, at, _)| *of == trust && at == addresses) {
             return Ok(client.clone());
@@ -862,6 +861,29 @@ impl Recorders {
         let client = trust.http(Some((host, addresses)))?;
         kept.insert(host.to_string(), (trust, addresses.to_vec(), client.clone()));
         Ok(client)
+    }
+
+    /// The addresses of a recording server, and the host that stands in for it when this computer
+    /// cannot resolve its name: the host of the management server, on the same port.
+    pub(crate) async fn addresses(&self, r: &Recorder) -> Result<(Vec<SocketAddr>, Option<String>), String> {
+        let at = |host: String| async move {
+            match host.parse::<std::net::IpAddr>() {
+                Ok(ip) => vec![SocketAddr::new(ip, r.port)],
+                Err(_) => resolve(&host, r.port).await,
+            }
+        };
+        let own = at(r.host.clone()).await;
+        if !own.is_empty() {
+            return Ok((own, None));
+        }
+        let stand_in = self.conn.client().and_then(|ms| management_host(ms.base())).filter(|h| !h.eq_ignore_ascii_case(&r.host));
+        if let Some(host) = stand_in {
+            let through = at(host.clone()).await;
+            if !through.is_empty() {
+                return Ok((through, Some(host)));
+            }
+        }
+        Err(unreachable(&r.name, &r.uri, false, &format!("the name {} is not known to this computer", r.host)))
     }
 
     pub fn reach(&self, id: &str) -> Reach {
@@ -954,21 +976,11 @@ impl Recorders {
             return (Err(format!("Milestone gives no address for {}.", r.name)), None);
         }
         let trust = self.trust();
-        let mut via = None;
-        let mut client = self.http(trust);
-        if r.host.parse::<std::net::IpAddr>().is_err() && resolve(&r.host, r.port).await.is_empty() {
-            let stand_in = self.conn.client().and_then(|ms| management_host(ms.base())).filter(|h| !h.eq_ignore_ascii_case(&r.host));
-            let Some(host) = stand_in else { return (Err(unreachable(&r.name, &r.uri, false, &format!("the name {} is not known to this computer", r.host))), None) };
-            let addresses = match host.parse::<std::net::IpAddr>() {
-                Ok(ip) => vec![SocketAddr::new(ip, r.port)],
-                Err(_) => resolve(&host, r.port).await,
-            };
-            if addresses.is_empty() {
-                return (Err(unreachable(&r.name, &r.uri, false, &format!("the name {} is not known to this computer", r.host))), None);
-            }
-            client = self.http_pinned(trust, &r.host.to_lowercase(), &addresses);
-            via = Some(host);
-        }
+        let (addresses, via) = match self.addresses(r).await {
+            Ok(found) => found,
+            Err(text) => return (Err(text), None),
+        };
+        let client = if via.is_some() { self.http_pinned(trust, &r.host.to_lowercase(), &addresses) } else { self.http(trust) };
         let client = match client {
             Ok(client) => client,
             Err(e) => return (Err(e), via),
@@ -1557,6 +1569,21 @@ pub(crate) mod tests {
         let held = user_login(&ms, "instance").await.unwrap_err();
         assert!(held.status == Some(503) && held.message.starts_with(NOT_ANSWERING) && held.retry_in().is_some_and(|s| (1..=5).contains(&s)), "{held:?}");
         assert_eq!(logins.load(Ordering::SeqCst), 1, "nothing went out while it held");
+    }
+
+    #[tokio::test]
+    async fn a_recording_server_whose_name_is_not_known_is_reached_through_the_management_server() {
+        let store = temp_store("addresses");
+        let conn = Arc::new(Conn::new(store.clone()));
+        let recorders = Recorders::new(conn.clone(), store);
+        let at = |host: &str| Recorder { id: "r".into(), name: "Recorder 1".into(), enabled: true, host: host.into(), port: 7563, uri: format!("http://{host}:7563/"), tls: false, version: String::new() };
+        let here: Vec<SocketAddr> = vec!["127.0.0.1:7563".parse().unwrap()];
+        assert_eq!(recorders.addresses(&at("127.0.0.1")).await, Ok((here.clone(), None)));
+        // Nobody stands in for it without a connection: a sentence that names the recording server.
+        assert!(recorders.addresses(&at("recorder.invalid")).await.is_err_and(|e| e.contains("Recorder 1") && e.contains("recorder.invalid is not known to this computer")));
+        let base = stand_in(|line, _| (200, if line.contains("/connect/token") { r#"{"access_token":"t","expires_in":3600}"# } else { r#"{"array":[]}"# }.into()));
+        conn.connect(ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        assert_eq!(recorders.addresses(&at("recorder.invalid")).await, Ok((here, Some("127.0.0.1".into()))), "its own port, at the host of the management server");
     }
 
     #[tokio::test]

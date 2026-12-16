@@ -739,6 +739,31 @@ export function figures(row) {
 
 let shut = null;
 
+/**
+ * A grid of live tiles that follows its rows, `tiles` (camera id: its view) being what it shows: a camera that stays
+ * keeps its picture and is only told its new state. The grid goes `into` its place when it is not on the page.
+ */
+export function liveTiles({ tiles, grid, rows, columns, into }) {
+  const ids = new Set(rows.map((r) => r.id));
+  for (const [key, v] of tiles) if (!ids.has(key)) { v.destroy(); tiles.delete(key); }
+  const fresh = [];
+  let same = grid.children.length === rows.length;
+  rows.forEach((r, i) => {
+    let v = tiles.get(r.id);
+    if (v) v.setState(r);
+    else {
+      v = liveView({ cameraId: r.id, name: r.name, size: 'tile', state: r });
+      tiles.set(r.id, v);
+      fresh.push(v);
+    }
+    if (grid.children[i] !== v.el) same = false;
+  });
+  grid.style.setProperty('--n', String(columns));
+  if (!same) grid.replaceChildren(...rows.map((r) => tiles.get(r.id).el));
+  if (!grid.isConnected) fill(into, grid);
+  for (const v of fresh) v.start();
+}
+
 /** Opens a camera large, over the page. `row` is its status row; it is read again every 5 s while this is open. */
 export function openLive(row, { onClose = null, log = null, poster = null } = {}) {
   shut?.();

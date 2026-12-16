@@ -1624,7 +1624,7 @@ impl Exports {
         let mut news = live.recorders.token.subscribe();
         let token = live.recorders.token.get().await.map_err(|e| e.message)?;
         news.borrow_and_update();
-        let (addresses, _) = live.addresses(&r).await?;
+        let (addresses, _) = live.recorders.addresses(&r).await?;
         let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
         let mut client = Client::playback(io, camera, picture);
         match tokio::time::timeout(live.pace.dial, client.connect(&token)).await {
