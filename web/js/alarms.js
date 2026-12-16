@@ -15,6 +15,7 @@ import { liveView } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
 import { askReason } from './reasons.js';
 import { client, onClient } from './client.js';
+import { chimeFor } from './chime.js';
 import { formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
@@ -425,6 +426,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   function tell(fresh) {
     if (!fresh.length) return;
+    if (client.sound) chimeFor(fresh.map((a) => a.id));
     const one = fresh.length === 1 ? fresh[0] : null;
     const go = () => (one ? openAlarm(one.id) : onPanel());
     const leave = toast(one ? `New alarm: ${one.name} – ${one.source || 'unknown source'}` : `${fresh.length} new alarms`, { kind: 'alarm', stay: 10000, action: { label: one ? 'Open' : 'Show', run: go } });

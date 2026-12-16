@@ -9,6 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- A sound for a new alarm, off unless you switch it on in the Client Settings.
 - Documentation: a press on a picture opens it large; on a phone it can be read and moved around.
 
 ### Changed

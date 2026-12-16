@@ -61,7 +61,12 @@ The address names the alarm (`#viewing/alarm/<id>`): a link opens it for whoever
 
 The list follows XProtect every 5 seconds while the Viewing mode is on the screen and the browser tab is in sight.
 A new alarm shows a message "New alarm: <name> – <source>"; a press on it opens the alarm. Several at once are one
-message ("3 new alarms") that shows the list. There is no sound.
+message ("3 new alarms") that shows the list.
+
+With **Sound for a new alarm** in the [Client Settings](../views/#client-settings) two short quiet tones come with the
+message, once for several alarms and once when OpenXClient is open in several windows of the browser. The setting is off
+at first. A browser lets a page make sound only after something was pressed in it: press anywhere in the page after
+loading it.
 
 Alarms that were there when the page was opened are not announced.
 

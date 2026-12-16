@@ -354,6 +354,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
+| `chime.js` | The sound of a new alarm, made with WebAudio (no file): `chime()` once, silent when the browser holds sound back; `chimeFor(ids)` unless a window of this browser played it for these alarms (`oxc.alarms.heard`, the last 200 ids). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
 | `smartbar.js` | The smart bar (4.5): `smartBar(how)`, `openSmartBar()`, `closeSmartBar()`, key listened for on `window` (capture), ranking (`score`), recent picks. |
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
@@ -762,7 +763,7 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | Smart bar lists | 15 s to 2 min | age |
 | Definitions, event lists of a wizard | while it lives | closing it |
 | Stop actions, link names, XProtect view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
-| `localStorage` `oxc.*`: looks, filters (never their values), last view, tabs and recent picks per user | for good | the user |
+| `localStorage` `oxc.*`: looks, filters (never their values), last view, tabs and recent picks per user, the last 200 alarms a sound was played for | for good | the user |
 
 **Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is
 awaited while it is held). User groups, work schedules, XVideo-Wall entries and shared own views carry `modified`: the page sends
@@ -1211,7 +1212,7 @@ offered in the Viewing mode only (owner's decision), every switch at once: Theme
 the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
 focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
 `::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Stream
-statistics (off). They are classes on the grid (`dress`), never rebuild a player or connection, and
+statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player or connection, and
 **Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
 picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
 key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1
@@ -1320,7 +1321,9 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   `closeDialogs` and the end of the mode take it down with its pictures. In "At the alarm" a short
   timeline lies under the pictures (`momentTimeline`); "From the alarm" brings its span back.
 - A new alarm (not the backlog at load) is one toast (kind `alarm`, a bell) "New alarm: <name> – <source>", several "3 new
-  alarms"; no sound. Read every 5 s while the mode shows and the tab is in sight, once a minute while
+  alarms", and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
+  several; once in this browser, whichever of its windows reads the alarm first). Where the browser holds sound back
+  (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
   Milestone refuses. A full reading of changes (`more`) reads the open list again and takes it in like
   changes (one toast for new ones, alarms that left go, the closed list re-read while shown).
 
@@ -2721,11 +2724,10 @@ To build:
 2. Outputs switched by hand (Activate, Deactivate, Trigger), after a question.
 3. Microphones, speakers, metadata, inputs and outputs: settings page and rename, with the property sheet of cameras.
 4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
-5. A sound for a new alarm: a Client Setting, off at first.
-6. Activity, Log and Milestone's logs as CSV, with the filters that are set.
-7. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
-8. Sign-in with Windows (AD) accounts. Licence activation.
-9. Export: audio (no microphone of the test system records).
+5. Activity, Log and Milestone's logs as CSV, with the filters that are set.
+6. Basic users: rename, and a password change at the next sign-in (measure first what Milestone takes).
+7. Sign-in with Windows (AD) accounts. Licence activation.
+8. Export: audio (no microphone of the test system records).
 
 Chosen next, one after the other (owner, 2026-12-16), in this order:
 
@@ -2763,7 +2765,7 @@ hardware to another recording server and of hot standby.
 **Known limitations** (each is explained in the section named)
 
 - Alarms: at most the newest 1000 of a state are listed and counted; assigned to oneself only; no
-  deletion, no change of priority, no sound, no map; rights other than Read of the Alarms area not
+  deletion, no change of priority, a sound only while the tab is in sight, no map; rights other than Read of the Alarms area not
   measured (6.16).
 - Rules and events: the events of a plug-in that Milestone's REST does not list (on the test system
   "Certificate Watchdog") are "Unknown event"; an action with
@@ -2885,6 +2887,7 @@ hardware to another recording server and of hot standby.
 | Alarms for every signed-in user, with the user's own login, in the Viewing mode only | Milestone decides who sees and changes which alarm; alarms are an operator's work beside the pictures. |
 | The Alarms entry of the switch carries the number of new alarms (an exception to "no numbers") | Whether something waits is the one fact an operator needs without opening the list. |
 | Alarms are followed by a reading every 5 s from the last change seen (2 s of overlap), not by the events socket | One cheap request with Milestone's own filter; nothing held open per viewer. |
+| The sound of a new alarm is off at first, made by the page itself and played once per browser | Owner's wish for a setting that is off; two tones need no file and no licence, and a wall of windows must not play a chorus. |
 | One `PATCH` per alarm, not `alarms/Bulk` | Bulk chooses by filters, not by ids; one PATCH per alarm gives one outcome and one Activity entry each. |
 | Assigning writes Milestone's own form of the user (`name ([basic]\name)`) | It is the form Milestone writes into the history, so its clients show the same person. |
 | States, priorities, definitions and reasons are read with the service account and kept 5 minutes; an old one is handed out while one reading renews it; no lock held across Milestone (6.16) | They are the same for everybody and read on every change; no alarm request waits for a slow management server because of them. |
