@@ -2,7 +2,7 @@
 // Client has for it. What Milestone lets be set is a field right in its tab; the changes are kept
 // until "Save" (a bar at the bottom), also while another tab or the search is shown. The fields are
 // built from Milestone's own "?definitions": whether a value can be set, its kind, its choices.
-import { h, fill, ic, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle } from './util.js';
+import { h, fill, ic, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, NATURAL } from './util.js'; // NATURAL: the one order of names
 import { get, post, put } from './api.js';
 import { can as allowed } from './state.js';
 import { formDialog, confirmDialog } from './ui.js';
@@ -12,7 +12,6 @@ import { liveView, stateBadge, figures } from './live.js';
 import { EVERY, poll, tell, kept, keep, arrow, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
 import { painter, twoMasks, masksXml, SOLID, regionsParse, regionsText, resample, GRIDS, gridOf, gridName } from './regions.js';
 
-import { NATURAL } from './util.js'; // the one order of names
 const HIDDEN = new Set(['id', 'relations', 'displayName', 'lastModified', 'createdDate', 'streamReferenceId', 'edgeTrackId']);
 // Short words that are written in capitals wherever a key has them ("ptzCOMPort" is "PTZ COM port").
 const ACRONYMS = ['PTZ', 'FPS', 'COM', 'OSD', 'GOP', 'TTL', 'SSM', 'HTTPS', 'HTTP', 'MAC', 'IP', 'ID', 'URL', 'TCP', 'UDP', 'RTSP', 'RTP', 'TLS', 'SRTP', 'NTP', 'DNS', 'IR', 'WDR', 'JPEG', 'MJPEG', 'MPEG', 'H264', 'H265', 'PIR', 'LED', 'API', 'XML', 'GUID', 'SD', 'HDMI', 'USB', 'ONVIF', 'DHCP'];
@@ -874,7 +873,7 @@ export function hardwarePage(main, { chrome, param }) {
   const side = pane({ tabs: HARDWARE_TABS, store: 'oxc.hardware.tab', base: `hardware/${encodeURIComponent(id)}`, own: 'hardware', parts: new Set(['hardwareDriverSettings', 'hardwarePtzSettings', 'hardwareDeviceEvents']),
     locked: !allowed('hardware'), read: async () => { const cfg = await get(`hardware/${encodeURIComponent(id)}`); title(cfg.hardware?.name); return cfg; }, draw, entries: hardwareEntries, changed: () => loop?.now(),
     switched: (on) => (on ? startingHardware(id) : notStarting(hardwareById(id)?.cameraIds || [])) });
-  const title = (name) => { if (name && name !== named) { named = name; chrome({ title: name, icon: 'chip', actions: !allowed('hardware') ? [] : [h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => { const b = e.currentTarget; import('./devadmin.js').then((m) => m.hardwareMenu(id, b)); } }, 'Actions ⋯')] }); } };
+  const title = (name) => { if (main.isConnected && name && name !== named) { named = name; chrome({ title: name, icon: 'chip', actions: !allowed('hardware') ? [] : [h('button', { class: 'pill', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => { const b = e.currentTarget; import('./devadmin.js').then((m) => m.hardwareMenu(id, b)); } }, 'Actions ⋯')] }); } };
 
   /** The tiles follow the cameras: one that stays keeps its picture and is only told its new state. */
   function showTiles(list) {

@@ -22,10 +22,10 @@ export const serversData = () => data;
 /** The shell says what is painted again when the servers changed. */
 export function whenServersChange(fn) { changed = fn; }
 export async function rereadServers() {
-  const mine = era;
+  const mine = ++asked;
   try {
     const next = await get('servers');
-    if (mine !== era) return data; // read for the user before
+    if (mine !== asked) return data; // a later reading counts (after a change), or it was read for the user before
     const now = JSON.stringify(next);
     if (now !== sign) { sign = now; data = next; changed(); }
   } catch { /* the next round shows it */ }
@@ -41,8 +41,8 @@ export function watchServers() {
 }
 /** Ends it: while the Viewing mode is on the screen, and when nobody is signed in. */
 export function stopServers() { watching++; clearTimeout(timer); }
-let era = 0;
-onReset(() => { era++; stopServers(); data = null; sign = ''; });
+let asked = 0;
+onReset(() => { asked++; stopServers(); data = null; sign = ''; });
 const sameId = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 export const failoverGroupOf = (serverId) => data?.failover?.groups?.find((g) => g.servers.some((s) => sameId(s.id, serverId)));
 /** How a failover or mobile server is, for its icon: [tone, why]. */
@@ -59,6 +59,7 @@ const gb = (mb) => Math.round((mb / 1024) * 100) / 100;
 /** Minutes as a number and its unit: 4320 is 3 days, 90 is 90 minutes. */
 const span = (m) => (m % 1440 === 0 ? [m / 1440, 1440] : m % 60 === 0 ? [m / 60, 60] : [m, 1]);
 const table = (cls, head, rows) => h('div', { class: 'matrix-wrap srv-table' }, h('table', { class: `matrix ${cls}` }, h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
+
 // ---------- one recording server: its settings beside its cameras
 
 const RECORDER_TABS = [['info', 'Info'], ['storage', 'Storage'], ['failover', 'Failover'], ['multicast', 'Multicast'], ['network', 'Network']];
@@ -272,7 +273,6 @@ export async function deleteFailoverGroup(g, forget = () => {}) {
 
 // ---------- the recording servers as strips: state, cameras, every storage with how long it keeps, version, why not connected
 
-const word = (iconName, text, tone) => stateWord(iconName, text, tone);
 const addressOf = (uri) => (uri || '').replace(/^https?:\/\//i, '').replace(/\/$/, '');
 const PCT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
@@ -284,7 +284,7 @@ function storageStrip(st) {
   const tip = gone ? [st.name, 'not available', st.path].filter(Boolean).join(' · ') : [st.name, st.archive ? 'archive' : null, known ? `${bytes(st.free)} free of ${bytes(st.total)}` : null].filter(Boolean).join(' · ');
   return h('span', { class: `rs-sto${tone ? ` t-${tone}` : ''}`, 'data-tip': tip },
     h('span', { class: 'i', prop: { innerHTML: ic('database') } }), h('span', { class: 'rs-sname' }, st.name),
-    gone ? h('span', { class: 'rs-gone' }, word('error', 'Not available', 'bad'))
+    gone ? h('span', { class: 'rs-gone' }, stateWord('error', 'Not available', 'bad'))
       : known ? [h('span', { class: 'rs-meter', role: 'img', 'aria-label': `${st.name}: ${PCT.format(st.percent)} % full` }, h('i', { style: `width:${Math.min(100, Math.max(0, st.percent))}%` })),
         h('span', { class: 'rs-pct' }, `${PCT.format(st.percent)} %`, tone ? h('span', { class: 'i', 'aria-label': tone === 'bad' ? 'Full' : 'Nearly full', prop: { innerHTML: ic('warn') } }) : null)]
         : h('span', { class: 'rs-gone sec' }, 'Not known'),
@@ -297,7 +297,7 @@ function recorderStrip(r) {
   const cams = camerasIn(r.id).map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }));
   return h('div', { class: `rs-strip${r.enabled === false ? ' is-off' : ''}`, tabindex: '0', role: 'button', dataset: { id: r.id } },
     h('span', { class: 'rs-head' }, h('span', { class: `rs-disc${tone === 'bad' ? ' t-bad' : ''}`, prop: { innerHTML: ic('server') } }),
-      h('span', { class: 'rs-name' }, h('span', { class: 'title' }, r.name), h('span', { class: 'sub mono' }, addressOf(r.uri)), word(iconName, text, tone))),
+      h('span', { class: 'rs-name' }, h('span', { class: 'title' }, r.name), h('span', { class: 'sub mono' }, addressOf(r.uri)), stateWord(iconName, text, tone))),
     h('span', { class: 'rs-cams' }, h('span', { class: 'rs-lbl' }, h('span', { class: 'i', prop: { innerHTML: ic('cctv') } }), 'Cameras'), stateOfDevices('cameras', cams) || h('span', { class: 'sec' }, 'None')),
     h('span', { class: 'rs-stos' }, (r.storages || []).length ? r.storages.map(storageStrip) : h('span', { class: 'sec' }, 'No storage figures')),
     h('span', { class: 'rs-foot' }, r.version ? h('span', { class: 'sec' }, `Version ${r.version}`) : null, why ? h('span', { class: 'rs-why' }, h('span', { class: 'i', prop: { innerHTML: ic('error') } }), why) : null));
@@ -309,7 +309,7 @@ function failoverLanes(f) {
   const may = can('management');
   const card = (s, i, g) => {
     const [t, why] = reachOf(s);
-    const st = why ? word(t === 'ok' ? 'done' : t === 'bad' ? 'error' : 'minuscircle', why, t === 'ok' ? 'on' : t === 'bad' ? 'bad' : 'off') : null;
+    const st = why ? stateWord(t === 'ok' ? 'done' : t === 'bad' ? 'error' : 'minuscircle', why, t === 'ok' ? 'on' : t === 'bad' ? 'bad' : 'off') : null;
     const last = g ? g.servers.length - 1 : -1;
     return h('div', { class: `fo-card${s.enabled === false ? ' is-off' : ''}`, tabindex: '0', role: 'button', dataset: { server: s.id } },
       h('span', { class: 'fo-ch' }, g ? h('span', { class: 'fo-place', 'aria-label': `Place ${i + 1}` }, String(i + 1)) : h('span', { class: 'rs-disc', prop: { innerHTML: ic('server') } }),
@@ -398,13 +398,14 @@ export function failoverGroupPage(main, { chrome, param }) {
   const entries = (cfg) => chosen(GROUP_FIELDS, 'group', cfg.group, cfg.definitions?.group);
   const place = (s, at) => working(`Moving ${s.name}…`, async () => { await post(`failover/servers/${s.id}/move`, { group: id, position: at }); await rereadServers(); await side.reload(); }, `${s.name} is at place ${at + 1}`);
   const show = (cfg) => {
+    if (!main.isConnected) return; // another page shows by now
     const list = cfg.servers || [];
     chrome({ title: cfg.group?.name || 'Failover group', icon: 'folder', actions: !can('management') ? [] : [h('button', { class: 'pill danger', type: 'button', disabled: list.length > 0, 'data-tip': list.length ? 'Move its failover servers to another group first' : null, onclick: () => deleteFailoverGroup(cfg.group, () => side.discard()) }, 'Delete group…')] });
     fill(servers, h('div', { class: 'cap' }, 'Failover servers'),
       list.length ? [h('div', { class: 'group' }, list.map((s, i) => h('div', { class: 'row' },
         h('button', { class: 'grow srv-link', type: 'button', onclick: () => go(`fo:server:${s.id}`) }, h('span', { class: 'title' }, `${i + 1}. ${s.name}`), hostOf(s) ? h('span', { class: 'sub' }, hostOf(s)) : null), tone(reachOf(s)),
         can('management') && h('button', { class: 'pill tiny', type: 'button', disabled: i === 0, 'aria-label': `Move ${s.name} up`, 'data-tip': 'Earlier', onclick: () => place(s, i - 1) }, '↑'),
-        can('management') && h('button', { class: 'pill tiny', type: 'button', disabled: i === list.length - 1, 'aria-label': `Move ${s.name} down`, 'data-tip': 'Later', onclick: () => place(s, i + 1) }, '↓')))),]
+        can('management') && h('button', { class: 'pill tiny', type: 'button', disabled: i === list.length - 1, 'aria-label': `Move ${s.name} down`, 'data-tip': 'Later', onclick: () => place(s, i + 1) }, '↓'))))]
         : hint('No failover servers in this group.'));
   };
   const side = pane({ tabs: [['info', 'Info']], store: 'oxc.fogroup.tab', base: `failover/groups/${encodeURIComponent(id)}`, own: 'group', parts: new Set(), locked: !can('management'),
@@ -434,6 +435,7 @@ export function failoverServerPage(main, { chrome, param }) {
     if (how === 'saved') toast(`Moved “${cfg.server.name}”`, { kind: 'ok' });
   }
   const show = (cfg) => {
+    if (!main.isConnected) return; // another page shows by now
     const others = cfg.groups.filter((g) => !sameId(g.id, cfg.group));
     chrome({ title: cfg.server?.name || 'Failover server', icon: 'server', actions: !can('management') ? [] : [h('button', { class: 'pill', type: 'button', disabled: !others.length, 'data-tip': others.length ? null : 'There is no other failover group', onclick: () => move(cfg) }, 'Move to another group…')] });
   };
@@ -453,7 +455,7 @@ export function failoverServerPage(main, { chrome, param }) {
   chrome({ title: 'Failover server', icon: 'server' });
   fill(main, h('div', { class: 'srv-page' }, side.el));
   side.reload();
-  return { update: () => true, dirty: side.dirty, save: side.save, stop: () => {} };
+  return { update: () => true, dirty: side.dirty, save: side.save };
 }
 
 // ---------- one mobile server
@@ -463,7 +465,7 @@ const MOBILE_TABS = ['General', 'Connectivity', 'Performance', 'Investigations',
 export function mobilePage(main, { chrome, param }) {
   const id = param;
   const entries = (cfg) => chosen(cfg.fields || [], 'mobile', cfg.mobile, cfg.definitions?.mobile);
-  const show = (cfg) => { chrome({ title: cfg.name || 'Mobile server', icon: 'server' }); };
+  const show = (cfg) => { if (main.isConnected) chrome({ title: cfg.name || 'Mobile server', icon: 'server' }); };
   function draw(tab, cfg, x) {
     const title = MOBILE_TABS.find(([v]) => v === tab)[1];
     const all = entries(cfg);
@@ -477,5 +479,5 @@ export function mobilePage(main, { chrome, param }) {
   chrome({ title: 'Mobile server', icon: 'server' });
   fill(main, h('div', { class: 'srv-page' }, side.el));
   side.reload();
-  return { update: () => true, dirty: side.dirty, save: side.save, stop: () => {} };
+  return { update: () => true, dirty: side.dirty, save: side.save };
 }
