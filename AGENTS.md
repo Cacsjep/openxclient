@@ -1602,6 +1602,12 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   about 1000 characters, `expires_in` 3600.
 - [U] Wrong password is expected as 400 `invalid_grant`; the real error text was only seen from a
   stand-in.
+- **Windows users** (not built): [D] Milestone's own sample (`RestfulCommunicationPython/identity_provider.py` of
+  `mipsdk-samples-protocol`): `POST https://vms.example/IDP/connect/token`, the management server's address and not the
+  gateway's, form `grant_type=windows_credentials&client_id=GrantValidatorClient` only; name and password go through
+  NTLM on that HTTP request, never as form fields; the token is then used as any other. The sample says the gateway does not pass NTLM
+  on. [M] 2026 R2: the grant is in `grant_types_supported`; without NTLM both addresses answer 401 `invalid_client`
+  with `WWW-Authenticate: Negotiate` and `NTLM`, the same with a name and password in the form. [U] a real Windows login.
 - [M] Recorder token: SOAP `Login` at `/ManagementServer/ServerCommandServiceOAuth.svc`, namespace
   `http://videoos.net/2/XProtectCSServerCommand`, with `instanceId` and `currentToken`, Bearer header.
   Answer in about 13 ms: a token starting `TOKEN#`, time to live 240 minutes. Renewal gives a new token.
