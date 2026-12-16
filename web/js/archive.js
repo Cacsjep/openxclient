@@ -353,6 +353,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
   let asked = '';
   let window_ = 0;
   let loadTimer = null;
+  let again = null; // the next try after a reading that failed: no drag or new size takes it away
   let raf = 0;
   let dead = false;
   let hover = null; // where the pointer is: { x, y }
@@ -406,6 +407,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     const key = `${ids.join(',')}|${from}|${to}`;
     if (key === asked && !force) return;
     asked = key;
+    clearTimeout(again);
     try {
       // A mark per pixel for a few cameras, one per two pixels for many: the answer holds a line per camera.
       const got = await readRows(ids, from, to, width() * (ids.length > 4 ? 2 : 4));
@@ -416,8 +418,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     } catch (e) {
       if (asked !== key || dead) return;
       el.dataset.error = e.message;
-      clearTimeout(loadTimer);
-      loadTimer = setTimeout(() => load(true), Math.min(60000, 5000 * 2 ** failed++)); // asked again by itself, each time later
+      again = setTimeout(() => load(true), Math.min(60000, 5000 * 2 ** failed++)); // asked again by itself, each time later
     }
     paint();
   }
@@ -630,7 +631,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     get error() { return el.dataset.error || ''; },
     /** The span marked for an export: its begin and its end, each null while it is not set. */
     marks(from, to) { span_ = { from, to }; paint(); },
-    destroy() { dead = true; clearInterval(fresh); clearTimeout(loadTimer); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+    destroy() { dead = true; clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(again); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };
 }
 
