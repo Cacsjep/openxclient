@@ -451,9 +451,11 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   fill(body, wait.el);
   (async () => {
     try {
-      if (!lookups) { const r = await get('roleeditor/lookups'); if (!main.isConnected) return; lookups = r; }
-      details = await get(`roleeditor/roles/${listed.id}`);
+      // The time and client profiles to choose from with it: one made a moment ago is there.
+      const [known, role] = await Promise.all([get('roleeditor/lookups'), get(`roleeditor/roles/${listed.id}`)]);
       if (!main.isConnected) return; // left while it was read
+      lookups = known;
+      details = role;
       show(tab, true);
     } catch (e) {
       if (!main.isConnected) return;

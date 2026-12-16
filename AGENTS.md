@@ -37,8 +37,8 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
   | You change | Read |
   | --- | --- |
   | anything | 0, 2.1, 3, 4.1, 4.2, 11 |
-  | `src\` | 2.2, 2.5 to 2.7, 4.3, 4.4, 4.6, 5 |
-  | `web\` | 2.3, 4.5 |
+  | `src\` | 2.2, 2.5 to 2.7, 2.9, 4.3, 4.4, 4.6, 5 |
+  | `web\` | 2.3, 2.9, 4.5 |
   | what is sent to Milestone, `tools\` | 6 (the part of that kind of item), 7 |
   | data folder, installer, release | 2.4, 10, `RELEASING.md` |
   | `site\` | 2.1 (its row), 8 |
@@ -164,6 +164,7 @@ Installing or building a package runs its code with your rights.
 | a route | Behind the guard (its test finds it by itself). Own data: in `admin_only` (5.4). Milestone's things: the user's own login, or filtered with `Me::sees` (5.2). Input checked against an allow-list, lists capped (2.5), costly calls under `not_too_often`. No secret in answer, log, Activity; a route that takes one is added to the test of 2.7. |
 | a socket | `same_origin` before the upgrade, the right asked again while it runs (5.1), a limit per user, an end at sign-out and at the stop of the service (2.6), open and close lines (2.7). |
 | a write to Milestone | Section 7 first. Only listed properties; never retried blindly; read back where Milestone is known to say yes and mean no (6); `app.conn.invalidate()`; one Activity entry per outcome, refusals too (4.4). |
+| a write of our own data | Read, changed and written under `store.editing()`; `modified` compared where two people edit the same thing (2.9). |
 | an outbound call | Address from the settings or from Milestone, never from a request; no redirects; certificate checked as the connection says; time limit; a shared client. |
 | a page | `stop()`, `onReset`, rights (4.5), a name with `<b>` and quotes in it shown as text, dark and light, keyboard. |
 | a file name, XML, CSV, SQL from data | The one escape function of 0.6, with a test that tries to break out. |
@@ -549,9 +550,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
    may count on `data?refresh`: every route that changes users, roles, members, permissions (overall,
    of devices, of groups, Clear), device groups and their members, hardware, devices or servers calls
-   `app.conn.invalidate()` itself**, also when only a part was saved. Tied to time only: the storage
-   figures of the system status (30 minutes) and names and recorders of cameras in `live.rs`
-   (`places`, 5 minutes).
+   `app.conn.invalidate()` itself**, also when only a part was saved. Everything kept is listed in 2.9.
 
 ### 2.6 Background work
 
@@ -597,16 +596,14 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   and one of the six slots; after a failure 1 s doubling to 60 s, also when Milestone closes it within 10 s; closed
   and opened anew within 15 s when the connection was changed.
 - **Configuration changes** (`changes.rs` `run`, 6.18): one more events socket with the service account, subscribed
-  to "System configuration changed" only, open while the service keeps something of the configuration (2.6 lists
-  below) and ten minutes after; opened through the breaker and one of the six slots, anew before the token's hour,
+  to "System configuration changed" only, open while the service keeps something of the configuration (2.9) and ten minutes after; opened through the breaker and one of the six slots, anew before the token's hour,
   after a failure 1 s doubling to 5 minutes, also when Milestone closes it within 10 s. Every such event, and every opening (a change may have come while no
   socket listened), forgets what is kept of that management server at once: the kept lists of `rules.rs` (event
   types, plug-in items and kinds, event groups and their events of alarm definitions, names of single event types)
   and the alarm book, and calls `invalidate`. A reading that began before is handed to who asked but not kept
   (`rules::reading_begins` / `keep`; the alarm book drops its shelf). Time stays the safety net: all of these still go after five minutes,
   for a change while the socket is down and for a change Milestone does not announce (only made and deleted
-  user-defined events were measured). Not tied to it: `places` of `live.rs`, the device groups of XVideo-Wall,
-  the storage figures of the system status. Lines "configuration changes followed" / "… no longer followed
+  user-defined events were measured). Not tied to it: `places` of `live.rs` and the device groups of XVideo-Wall. Lines "configuration changes followed" / "… no longer followed
   changes=N", failures through `trouble` (part `changes`).
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
   mode is open, 4.5).
@@ -706,6 +703,52 @@ downloaded" with the options and the size.
   field keys (`admin=true`).
 - At most 200 MB; over it the oldest log files are left out or cut at the front, with a note in the
   manifest. Logs are read, cleaned and packed one file at a time.
+
+### 2.9 What is kept, and who forgets it
+
+Everything that holds an older state, in the service and in the page. **Whatever keeps something new gets a row.**
+"changes" is `Conn::changes`: every `invalidate()` counts it up (a write to Milestone through the service, a
+configuration change Milestone announces, a new connection), and a copy read at a lower count is read again.
+
+| Service | Key | Kept | Forgotten by |
+| --- | --- | --- | --- |
+| Sessions | token | 12 h sliding (5.1), 10 a user | sign-out, login refused, timer, another server |
+| `admin`, `may` | session | 5 min (silence 15 min), 60 s | a refusal as no administrator asks again |
+| Roles, users, members (`Directory`) | login | 5 min | changes |
+| What a user sees (`Me::sees`) | session | 5 min | changes |
+| Recording servers (`Conn::recorders`) | one | 5 min | changes |
+| System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched |
+| Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
+| Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
+| Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
+| Device licence use | server | 60 s | changes |
+| Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
+| Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
+| Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
+| Exports | id | 24 h, 10 a user | download, owner, timer |
+| Counters (sign-in, `not_too_often`, page faults, PTZ) | user or address | 1 min | time |
+| XVideo-Wall: group members; event ids; entry fired | group; id; entry | 5 min; 512; 2 s | time |
+| Breaker, slots, HTTP clients, site id, log field names | server or host | run of the service | (few) |
+
+`forget_kept(base)` is called by `changes.rs` and by every route that writes events, time or notification
+profiles and alarm definitions. The database holds the rest (2.4).
+
+| Page | Kept | Forgotten by |
+| --- | --- | --- |
+| `S.data` (users, roles, groups, schedules) | until read again | own write; every 10 s when `changes` of `/api/status` moved (the shifts + `Conn::changes` + writes of groups and schedules), behind an open dialog once it is closed; every 5 min in any case |
+| Tree: recording servers, cameras; failover and mobile servers | 30 s | own write, F5 |
+| Device groups; lists of "Rules and events" | until read again | own write, F5, opening the page |
+| Lists of the link picker (`thingsOf`) | 60 s | any reading of a list of "Rules and events" |
+| Smart bar lists | 15 s to 2 min | age |
+| Definitions, event lists of a wizard | while it lives | closing it |
+| Stop actions, link names, XProtect view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
+| `localStorage` `oxc.*`: looks, filters (never their values), last view, tabs and recent picks per user | for good | the user |
+
+**Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is
+awaited while it is held). User groups, work schedules and XVideo-Wall entries carry `modified`: the page sends
+the one it read, and a save over somebody else's newer state is 409 "… was changed by somebody else meanwhile. …"
+(`unchanged_since`); without `modified` it is taken. Own views, settings and Milestone's things but views (6.13) and
+calendars (6.17) go by the last save.
 
 ---
 

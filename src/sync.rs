@@ -28,7 +28,7 @@ struct Cache {
     users: Vec<UserRef>,
     members: Vec<(MilestoneRole, Vec<RoleMember>)>,
     at: Option<Instant>,
-    /// The count of `Conn::changes` it was read at: another count means something was changed since.
+    /// The count of `Conn::changes` it was read at: a higher count means something was changed since.
     of: u64,
 }
 
@@ -43,7 +43,8 @@ pub struct Directory {
 impl Directory {
     async fn fresh(&self, client: &Milestone, changes: u64) -> Result<tokio::sync::MutexGuard<'_, Cache>, MsError> {
         let mut cache = self.cache.lock().await;
-        if cache.at.is_some_and(|at| at.elapsed() <= CACHE_FOR) && cache.of == changes {
+        // Who waited for the lock may have an older number than the reading that was made meanwhile.
+        if cache.at.is_some_and(|at| at.elapsed() <= CACHE_FOR) && cache.of >= changes {
             return Ok(cache);
         }
         cache.at = None; // if reading fails half way, the next one reads again
@@ -234,7 +235,8 @@ impl Conn {
     }
 
     pub async fn roles(&self) -> Result<Vec<MilestoneRole>, MsError> {
-        self.directory.roles(&*self.own()?, self.changes()).await
+        let changes = self.changes(); // before the client: what the server before answers never counts for the new one
+        self.directory.roles(&*self.own()?, changes).await
     }
 
     /// Whether `name` is the account of a user the service read lately. Asks nothing.
@@ -244,7 +246,8 @@ impl Conn {
     }
 
     pub async fn memberships(&self) -> Result<Vec<RoleMembership>, MsError> {
-        self.directory.memberships(&*self.own()?, self.changes()).await
+        let changes = self.changes();
+        self.directory.memberships(&*self.own()?, changes).await
     }
 }
 
@@ -326,6 +329,27 @@ pub static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn who_waited_with_an_older_count_takes_the_newer_reading_and_does_not_read_again() {
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reads.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            if head.contains("/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            counted.fetch_add(usize::from(head.contains("basicUsers")), Ordering::SeqCst);
+            (200, "{\"array\":[]}".into())
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let directory = Directory::default();
+        directory.roles(&client, 2).await.unwrap();
+        directory.roles(&client, 1).await.unwrap();
+        directory.roles(&client, 2).await.unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        directory.roles(&client, 3).await.unwrap();
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
 
     #[test]
     fn an_edge_that_passed_during_a_slow_round_is_due_at_once() {

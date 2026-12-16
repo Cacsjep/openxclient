@@ -179,6 +179,7 @@ pub(crate) fn fill(view: &mut SavedView, ask: ViewAsked, admin: bool, others: &[
 
 pub async fn create_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(ask): Json<ViewAsked>) -> R {
     let mut view = SavedView { owner: me.user.clone(), ..SavedView::default() };
+    let _editing = app.store.editing();
     fill(&mut view, ask, me.admin, &app.store.views())?;
     super::kept(app.store.try_save_view(&mut view))?;
     app.store.audit(&who, "View saved", &format!("{}{}", view.name, if view.shared { " (shared with everyone)" } else { "" }), true);
@@ -196,6 +197,7 @@ fn editable(app: &App, me: &Me, id: &str) -> Result<SavedView, ApiError> {
 }
 
 pub async fn update_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<ViewAsked>) -> R {
+    let _editing = app.store.editing();
     let mut view = editable(&app, &me, &id)?;
     fill(&mut view, ask, me.admin, &app.store.views())?;
     super::kept(app.store.try_save_view(&mut view))?;

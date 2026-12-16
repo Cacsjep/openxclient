@@ -17,7 +17,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
-use chrono::Local;
+use chrono::{DateTime, Local, Utc};
 use futures::future::join_all;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -1518,7 +1518,8 @@ fn status_of(app: &AppState) -> Value {
         // Milestone does not answer and is left alone for this many seconds (the breaker).
         "milestoneWait": app.conn.client().and_then(|c| c.breaker().wait()),
         "stored": stored(app),
-        "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed),
+        // Another number: a page reads its data again (the shifts, a write through the service, what Milestone announced, our own things).
+        "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed) + app.conn.changes() + app.store.changes(),
         "lastReconcile": app.worker.last_run.read().unwrap().map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
         "nextScheduledChange": app.worker.next_change.read().unwrap().map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
         "now": now().format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -1572,11 +1573,12 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     }
     let moved = known_server(&app).is_some_and(|k| !k.server_url.eq_ignore_ascii_case(&cs.server_url));
     app.conn.connect(cs.clone()).await.map_err(why_not(&cs.server_url))?;
-    app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    app.store.audit(&who, "Settings", &format!("Connection set to {} as {}{}", cs.server_url, cs.username, if moved { ". Another server: everyone has to sign in again" } else { "" }), true);
+    // The service is at the new server from here on, also when the settings cannot be kept.
     if moved {
         app.sessions.lock().unwrap().clear();
     }
+    app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    app.store.audit(&who, "Settings", &format!("Connection set to {} as {}{}", cs.server_url, cs.username, if moved { ". Another server: everyone has to sign in again" } else { "" }), true);
     app.worker.trigger();
     Ok(Json(json!({ "ok": true, "signedOut": moved, "warning": unencrypted(&cs.server_url) })))
 }
@@ -1634,8 +1636,9 @@ async fn data(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Qu
             me.sees(&app, true).await;
         }
     }
-    let mut all = local_data(&app, me.admin);
     let (users, roles, memberships) = (as_far_as_shown(me.admin, me.users(&app).await)?, as_far_as_shown(me.admin, me.roles(&app).await)?, as_far_as_shown(me.admin, me.memberships(&app).await)?);
+    // Read last: Milestone may take its time, and a change of our own things made meanwhile is in.
+    let mut all = local_data(&app, me.admin);
     all["access"] = json!(access(&memberships));
     all["users"] = json!(users);
     all["roles"] = json!(roles);
@@ -2238,6 +2241,7 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
         app.conn.invalidate();
         return Err(e);
     }
+    let editing = app.store.editing();
     for mut g in app.store.groups() {
         let before = g.members.len();
         g.members.retain(|m| !m.sid.eq_ignore_ascii_case(&sid));
@@ -2258,6 +2262,7 @@ async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
             let _ = app.store.try_save_work_schedule(&mut w); // a write that fails is an ERROR line of the store; the user is gone all the same
         }
     }
+    drop(editing);
     app.store.audit(&who, "Basic user deleted", &name, true);
     app.conn.invalidate();
     app.worker.trigger();
@@ -2330,8 +2335,22 @@ fn no_administrators<'a>(admins: &std::collections::HashSet<String>, added: impl
 #[derive(Deserialize)]
 struct Saved<T> {
     id: Option<Uuid>,
+    /// When what the page changed was last written (its `modified`), so a change of somebody else
+    /// that the page has not seen is not written over.
+    modified: Option<DateTime<Utc>>,
     #[serde(flatten)]
     it: T,
+}
+
+pub(crate) const OPEN_AGAIN: &str = "Open it again to see it as it is now, and make the change there.";
+
+/// Refuses to write over what somebody else wrote since the page read it. A page that does not say
+/// what it saw is taken as it is. `then` says what to do about it.
+pub(crate) fn unchanged_since(seen: Option<DateTime<Utc>>, now: DateTime<Utc>, what: &str, then: &str) -> Result<(), ApiError> {
+    match seen {
+        Some(seen) if seen != now => Err(conflict(format!("{what} was changed by somebody else meanwhile. {then}"))),
+        _ => Ok(()),
+    }
 }
 
 async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Saved<UserGroup>>) -> R {
@@ -2340,9 +2359,9 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if g.members.len() > 5000 {
         return Err(bad("A user group has at most 5000 members"));
     }
-    // Milestone is asked first: from the reading of the groups to the write nothing waits, so no
-    // other change comes in between and is lost.
+    // Milestone is asked first: nothing is awaited from the reading of the groups to the write.
     let admins = administrators(&app).await;
+    let _editing = app.store.editing();
     let all = app.store.groups();
     if all.iter().any(|x| x.id != g.id && x.name.eq_ignore_ascii_case(&g.name)) {
         return Err(conflict(format!("A group named '{}' already exists", g.name)));
@@ -2351,6 +2370,9 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let existed = before.is_some();
     if asked.id.is_some() && !existed {
         return Err(not_found("The group"));
+    }
+    if let Some(b) = before {
+        unchanged_since(asked.modified, b.modified, "This user group", OPEN_AGAIN)?;
     }
     // Who is in already stays; only new members are checked, so an older group can still be edited.
     let is_new = |m: &&UserRef| !before.is_some_and(|b| b.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid)));
@@ -2368,6 +2390,7 @@ async fn save_group(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 }
 
 async fn delete_group(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>) -> R {
+    let _editing = app.store.editing();
     let g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     // The group comes off the days of the work schedules it was on.
     for mut w in app.store.work_schedules() {
@@ -2391,6 +2414,7 @@ async fn delete_group(State(app): State<App>, Extension(Who(who)): Extension<Who
 async fn add_group_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>, Json(req): Json<Members>) -> R {
     short_enough(&req.members, "members")?;
     let admins = administrators(&app).await; // asked before the group is read, see `save_group`
+    let _editing = app.store.editing();
     let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     no_administrators(&admins, req.members.iter().filter(|m| !g.members.iter().any(|x| x.sid.eq_ignore_ascii_case(&m.sid))), "in a user group")?;
     let mut added = vec![];
@@ -2410,6 +2434,7 @@ async fn add_group_members(State(app): State<App>, Extension(Who(who)): Extensio
 
 async fn remove_group_members(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>, Json(req): Json<Sids>) -> R {
     short_enough(&req.sids, "members")?;
+    let _editing = app.store.editing();
     let mut g = app.store.group(id).ok_or_else(|| not_found("The group"))?;
     let gone = |m: &UserRef| req.sids.iter().any(|s| s.eq_ignore_ascii_case(&m.sid));
     let removed: Vec<String> = g.members.iter().filter(|m| gone(m)).map(|m| m.display_name.clone()).collect();
@@ -2876,6 +2901,7 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
         return Err(bad(e));
     }
     let admins = administrators(&app).await; // asked before the schedules are read, see `save_group`
+    let _editing = app.store.editing();
     let all = app.store.work_schedules();
     if all.iter().any(|x| x.id != w.id && x.name.eq_ignore_ascii_case(&w.name)) {
         return Err(conflict(format!("A work schedule named '{}' already exists", w.name)));
@@ -2884,6 +2910,9 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
     let before = all.iter().find(|x| x.id == w.id);
     if asked.id.is_some() && before.is_none() {
         return Err(not_found("This work schedule"));
+    }
+    if let Some(b) = before {
+        unchanged_since(asked.modified, b.modified, "This work schedule", "It is shown as it is now; make the change again.")?;
     }
     // Only users that were not on this work schedule before are checked, so an older one can still be edited.
     let known: Vec<&UserRef> = before.iter().flat_map(|b| b.days.values()).flat_map(|d| d.users.iter()).collect();
@@ -2902,7 +2931,7 @@ async fn save_work_schedule(State(app): State<App>, Extension(Who(who)): Extensi
         }
     }
     app.worker.trigger();
-    Ok(Json(json!({ "id": w.id })))
+    Ok(Json(json!({ "id": w.id, "modified": w.modified })))
 }
 
 async fn delete_work_schedule(State(app): State<App>, Extension(Who(who)): Extension<Who>, Path(id): Path<Uuid>) -> R {
@@ -6238,8 +6267,11 @@ mod tests {
         let (status, one) = ask(at, "GET", &format!("/api/alarmdefs/{DEF1}"), &me, "").await;
         let one = json_of(&one);
         assert_eq!((status, &one["item"]["sourceList"], &one["names"][EV1], &one["choices"]["sourceTypes"]), (200, &json!([{ "type": "userDefinedEvents", "id": EV1 }]), &json!("Gate open"), &json!(["inputEvents", "userDefinedEvents", "genericEvents"])), "{one}");
-        // A change carries every list in its real kind, else Milestone refuses it.
+        // A change carries every list in its real kind, else Milestone refuses it; what was kept of the configuration is read anew after it.
+        assert_eq!(ask(at, "GET", "/api/alarmdefs", &me, "").await.0, 200);
+        assert!(keeps_anything(&milestone));
         assert_eq!(ask(at, "PUT", &format!("/api/alarmdefs/{DEF1}"), &me, &json!({ "changes": { "priority": LOW } }).to_string()).await.0, 200);
+        assert!(!keeps_anything(&milestone));
         let patch: Value = serde_json::from_str(&writes.lock().unwrap()[0].1).unwrap();
         assert_eq!((&patch["priority"], &patch["sourceList"], &patch["triggerEventlist"]), (&json!(LOW), &json!([{ "type": "userDefinedEvents", "id": EV1 }]), &json!([{ "type": "userDefinedEvents", "id": EV1 }])));
         assert_eq!(entries("Alarm definition changed"), [("Gate alarm: priority: \"High\" -> \"Low\"".to_string(), true)]);
@@ -7056,7 +7088,11 @@ mod tests {
         let (status, listed) = ask(at, "GET", "/api/walls", &[admin], "").await;
         let listed: Value = serde_json::from_str(&listed).unwrap();
         assert_eq!((status, listed["names"][MOTION].as_str(), listed["names"]["S-ANNA"].as_str(), listed["names"][CAM].as_str()), (200, Some("Motion started"), Some("anna"), Some("Door")));
-        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &entry("Front door", MOTION, &["S-ANNA"])).await.0, 200);
+        let seen = |name: &str| { let mut e: Value = serde_json::from_str(&entry(name, MOTION, &["S-ANNA"])).unwrap(); e["modified"] = listed["items"][0]["modified"].clone(); e.to_string() };
+        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &seen("Front door")).await.0, 200);
+        // Somebody else read it before that change: not written over.
+        assert_eq!(ask(at, "PUT", &format!("/api/walls/{id}"), &[admin, json_type], &seen("Back door")).await.0, 409);
+        assert_eq!(app.store.walls()[0].name, "Front door");
         // "Show now" tells nobody when nobody follows the wall, and says so.
         let (status, shown) = ask(at, "POST", &format!("/api/walls/{id}/show"), &[admin, json_type], "{}").await;
         assert_eq!((status, serde_json::from_str::<Value>(&shown).unwrap()["pages"].as_u64()), (200, Some(0)));
@@ -7067,6 +7103,50 @@ mod tests {
         assert!(audit.iter().any(|(_, d)| d == "Door: when Motion started; to anna; shows Door into cell 2; for 60 s"), "{audit:?}");
         assert!(audit.iter().any(|(_, d)| d.starts_with("Front door: name: \"Door\" -> \"Front door\"")), "{audit:?}");
         assert!(audit.iter().any(|(_, d)| d == "Front door: shown now on 0 open pages"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn what_somebody_else_changed_since_the_page_read_it_is_not_written_over() {
+        let (app, at) = served("two-administrators", None, true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let changes = || async move { ask_json(at, "GET", "/api/status", &me, "").await.1["changes"].as_u64().unwrap() };
+        // A user group: both read it, the second to save is told.
+        let (_, read) = ask_json(at, "POST", "/api/groups", &me, &json!({ "name": "Night", "members": [] }).to_string()).await;
+        let group = |name: &str, seen: &Value| json!({ "id": read["id"], "modified": seen, "name": name, "members": [] }).to_string();
+        let before = changes().await;
+        let (status, saved) = ask_json(at, "POST", "/api/groups", &me, &group("Night shift", &read["modified"])).await;
+        assert_eq!(status, 200, "{saved}");
+        assert_ne!(changes().await, before, "the pages of others read it again");
+        let (status, said) = ask_json(at, "POST", "/api/groups", &me, &group("Nights", &read["modified"])).await;
+        assert_eq!((status, said["error"].as_str()), (409, Some("This user group was changed by somebody else meanwhile. Open it again to see it as it is now, and make the change there.")));
+        assert_eq!(app.store.groups()[0].name, "Night shift");
+        // Who read it again saves; a request that does not say what it saw is taken.
+        assert_eq!(ask(at, "POST", "/api/groups", &me, &group("Nights", &saved["modified"])).await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/groups", &me, &json!({ "id": read["id"], "name": "Late", "members": [] }).to_string()).await.0, 200);
+        // A work schedule: each save answers the state the next one of the same page goes by.
+        let (_, made) = ask_json(at, "POST", "/api/workschedules", &me, &json!({ "name": "Guards" }).to_string()).await;
+        let work = |end: &str, seen: &Value| json!({ "id": made["id"], "modified": seen, "name": "Guards", "start": "07:00", "end": end }).to_string();
+        let (status, first) = ask_json(at, "POST", "/api/workschedules", &me, &work("15:00", &made["modified"])).await;
+        assert_eq!(status, 200, "{first}");
+        assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("16:00", &first["modified"])).await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("17:00", &made["modified"])).await, (409, "This work schedule was changed by somebody else meanwhile. It is shown as it is now; make the change again.".into()));
+        assert_eq!(app.store.work_schedules()[0].end, "16:00");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn members_put_into_a_user_group_at_the_same_moment_are_all_in_it() {
+        let (app, at) = served("same-moment", None, true).await;
+        let mut group = UserGroup { name: "Night".into(), ..Default::default() };
+        app.store.save_group(&mut group);
+        let path = format!("/api/groups/{}/members", group.id);
+        let adds = (0..40).map(|n| {
+            let path = path.clone();
+            tokio::spawn(async move { ask(at, "POST", &path, &[("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")], &json!({ "members": [{ "sid": format!("S-{n}"), "displayName": format!("user {n}") }] }).to_string()).await.0 })
+        });
+        for status in futures::future::join_all(adds).await {
+            assert_eq!(status.unwrap(), 200);
+        }
+        assert_eq!(app.store.group(group.id).unwrap().members.len(), 40);
     }
 
     #[tokio::test]
