@@ -2,14 +2,14 @@
 // delete, and removing a rule that Milestone cannot read back. What a step asks is what Milestone asks: the service sends the start
 // part so far as a look-ahead (never with a stop, so Milestone never takes it for a whole rule) and the step shows what came back.
 // A rule is written whole by the service, after it checked it (AGENTS.md section 6.17).
-import { h, fill, toast, plural, icon, NATURAL, matches, choiceChips } from './util.js';
+import { h, fill, toast, icon, plural, NATURAL, matches, choiceChips } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
-import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf } from './rules.js';
+import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
 const KIND = 'rules';
@@ -96,10 +96,15 @@ async function learnPluginStops(st) {
   for (const [k, x] of Object.entries(st.v)) if (isStart(k)) values[k] = x;
   for (const a of listOf(st.v.stopActions).filter((x) => ofPlugin(x) && !st.plugins?.[x])) (st.plugins ||= {})[a] = await post('rules/draft/stop', { values, action: a });
 }
+/** Gives what the chosen stop actions ask its default where it has no value yet. */
+async function fillStops(st) {
+  await learnPluginStops(st);
+  for (const a of listOf(st.v.stopActions)) for (const [k, p] of Object.entries(stopEntry(st, a)?.params || {})) if (!(k in st.v)) st.v[k] = p.default;
+}
 /** The words of an action Milestone offers, at the start or at the stop. */
 function actionName(st, side, a) {
   return st.defs[`${side}Actions`]?.options?.find((o) => o.value === a)?.displayName || (side === 'stop' ? stopEntry(st, a)?.display : '')
-    || st.defs.startActions?.options?.find((o) => o.value === a)?.displayName || a;
+    || st.defs.startActions?.options?.find((o) => o.value === a)?.displayName || actionWord(a);
 }
 
 /** `v` the values, `defs` what Milestone said of them, `params` the start part it asked last (in its order). */
@@ -123,9 +128,12 @@ async function ask(st) {
   if ('always' in st.params) st.v.always = !CONDITIONS.slice(1).some((c) => st.v[c] === true);
   st.order = Object.keys(st.params);
   st.complete = 'stopRuleType' in st.params;
+  // Another kind of rule stops in other ways: a stop it does not offer is chosen anew.
+  const stops = st.complete && st.defs.stopRuleType?.options;
+  if (stops?.length && st.v.stopRuleType && !stops.some((o) => o.value === st.v.stopRuleType)) for (const k of Object.keys(st.v)) if (isStop(k)) delete st.v[k];
 }
-/** One question at a time, in the order they were asked. */
-const asked = (st) => (st.line = st.line.then(() => ask(st)));
+/** One question at a time, in the order they were asked; one that failed does not hold up the next. */
+const asked = (st) => (st.line = st.line.catch(() => {}).then(() => ask(st)));
 
 /** The stop event's choices: Milestone is asked about it as about a start event. */
 async function askStopEvent(st) {
@@ -164,7 +172,7 @@ function missing(st, part) {
   return st.order.filter((k) => partOf(k) === part && k !== 'description' && st.defs[k]?.valueType !== 'bool' && !k.endsWith('.Delay') && empty(st.v[k]));
 }
 
-// ---------- the sentence
+// ---------- the words of a rule
 
 /** Events of stored rules that Milestone's definitions do not offer, by their id in lower case, as the service named them. */
 const eventNames = new Map();
@@ -240,24 +248,14 @@ function actionWords(st, side) {
   }).join(', and ');
 }
 
-/** The rule as one sentence (what the delete dialog says ends): [{text}] and [{text, step}] for its parts. */
+/** The rule as one sentence: what the delete dialog says ends. */
 function sentence(st) {
   const v = st.v;
-  const out = [];
-  if (v.startRuleType === 'Event') out.push({ text: 'On ' }, { text: `“${opt(st, 'startEventType')}” from ${links(v.startEventSources)}`, step: 'event' });
-  else if (v.startRuleType === 'RecurringTime') out.push({ text: 'On a recurring time, ' }, { text: scheduleWords(st), step: 'schedule' });
-  else out.push({ text: 'In a time interval' });
-  out.push({ text: ', ' }, { text: conditionWords(st), step: 'conditions' }, { text: ': ' }, { text: actionWords(st, 'start'), step: 'actions' }, { text: '. ' });
+  const when = v.startRuleType === 'Event' ? `On “${opt(st, 'startEventType')}” from ${links(v.startEventSources)}` : v.startRuleType === 'RecurringTime' ? `On a recurring time, ${scheduleWords(st)}` : 'In a time interval';
   const stop = v.stopRuleType;
-  if (!stop || stop === 'None') out.push({ text: 'It does not stop', step: 'stop' });
-  else {
-    const how = stop === 'Timer' ? `after ${plural(Number(v.timerTime) || 0, 'second')}` : stop === 'Event' ? `on “${opt(st, 'stopEventType')}” from ${links(v.stopEventSources)}` : 'at the end of the interval';
-    out.push({ text: 'It stops ' }, { text: how, step: 'stop' }, { text: ', then: ' }, { text: actionWords(st, 'stop'), step: 'stop' });
-  }
-  out.push({ text: '.' });
-  return out;
+  const how = stop === 'Timer' ? `after ${plural(Number(v.timerTime) || 0, 'second')}` : stop === 'Event' ? `on “${opt(st, 'stopEventType')}” from ${links(v.stopEventSources)}` : 'at the end of the interval';
+  return `${when}, ${conditionWords(st)}: ${actionWords(st, 'start')}. ${!stop || stop === 'None' ? 'It does not stop' : `It stops ${how}, then: ${actionWords(st, 'stop')}`}.`;
 }
-const sentenceText = (st) => sentence(st).map((p) => p.text).join('');
 
 // ---------- the steps
 
@@ -288,7 +286,6 @@ function panel(st, draw) {
     try { await asked(st); } catch (e) { toast(e.message, { kind: 'bad' }); }
     paint();
   };
-  st.repaint = paint;
   paint();
   return box;
 }
@@ -307,10 +304,10 @@ function ownerOf(st, k) {
 }
 
 function ruleStep(st) {
-  return () => panel(st, (redraw) => [
-    fieldRow(st, 'name', redraw, { def: { canSet: true, valueType: 'string' }, quiet: true }),
-    fieldRow(st, 'description', redraw, { def: { canSet: true, valueType: 'string' }, quiet: true }),
-    st.edit ? null : fieldRow(st, 'startRuleType', async () => { st.repaint(); }, { def: { canSet: true, valueType: 'enum', options: Object.entries(KIND_WORDS).map(([value, displayName]) => ({ value, displayName })) }, quiet: true }),
+  return () => panel(st, () => [
+    fieldRow(st, 'name', null, { def: { canSet: true, valueType: 'string' }, quiet: true }),
+    fieldRow(st, 'description', null, { def: { canSet: true, valueType: 'string' }, quiet: true }),
+    st.edit ? null : fieldRow(st, 'startRuleType', null, { def: { canSet: true, valueType: 'enum', options: Object.entries(KIND_WORDS).map(([value, displayName]) => ({ value, displayName })) }, quiet: true }),
   ]);
 }
 
@@ -485,15 +482,14 @@ function actionsRow(st, side, options, chosen) {
 
 function actionsStep(st) {
   return () => panel(st, (redraw) => {
-    const acts = String(st.v.startActions || '').split(';').filter(Boolean);
+    const acts = listOf(st.v.startActions);
     const event = st.v.startRuleType === 'Event';
     return [
       st.params.startActions !== undefined ? actionsRow(st, 'start', st.defs.startActions?.options || [], async (x) => { st.v.startActions = x; st.bad?.delete('startActions'); await redraw('startActions'); }) : null,
       acts.map((a) => {
         const keys = st.order.filter((k) => k.startsWith(`start.${a}.`));
         if (!keys.length) return null;
-        const display = st.defs.startActions?.options?.find((o) => o.value === a)?.displayName || a;
-        return [h('div', { class: 'row rule-act' }, h('span', { class: 'sec' }, strip(display))),
+        return [h('div', { class: 'row rule-act' }, h('span', { class: 'sec' }, strip(actionName(st, 'start', a)))),
           keys.map((k) => fieldRow(st, k, redraw, { quiet: TYPED.has(st.defs[k]?.valueType),
             of: () => ownerOf(st, k),
             extra: event && linkTypes(st.defs[k]).some((t) => ['cameras', 'microphones', 'speakers', 'metadata', 'outputs', 'hardware'].includes(t)) ? [{ type: linkTypes(st.defs[k])[0], id: EVENT_DEVICE }] : [] }))];
@@ -531,8 +527,7 @@ function stopStep(st) {
           st.bad?.delete('stopActions');
           const chosen = listOf(v.stopActions);
           for (const k of Object.keys(v)) if (k.startsWith('stop.') && !chosen.includes(k.slice(5, k.lastIndexOf('.')))) delete v[k];
-          try { await learnPluginStops(st); } catch (e) { toast(e.message, { kind: 'bad' }); }
-          for (const a of chosen) for (const [k, p] of Object.entries(stopEntry(st, a)?.params || {})) if (!(k in v)) v[k] = p.default;
+          try { await fillStops(st); } catch (e) { toast(e.message, { kind: 'bad' }); }
           paint();
         }));
         for (const a of listOf(v.stopActions)) {
@@ -571,7 +566,6 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
   try { await stopsOf(); } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
   st.edit = !!id;
   const leaveWith = (part, more) => async () => {
-    await st.line;
     await asked(st);
     const wrong = badOne(st, (k) => partOf(k) === part);
     if (wrong) throw new Error(`${wordOf(wrong)} cannot be taken as it is.`);
@@ -600,6 +594,7 @@ async function openWizard(st, { id = '', start = 0 } = {}) {
       if (v.stopRuleType === 'Timer' && !(Number(v.timerTime) >= 1 && Number(v.timerTime) <= 86400)) throw new Error('The rule stops after 1 to 86400 seconds.');
       if (v.stopRuleType === 'Event' && empty(v.stopEventSources)) throw new Error('Choose the event that ends the rule and its sources.');
       if (v.stopRuleType !== 'None' && !v.stopActions) throw new Error('Choose what is done when the rule stops.');
+      if (v.stopRuleType !== 'None') await fillStops(st); // also when Next was pressed before their parameters were there
       const blank = Object.keys(v).find((k) => k.startsWith('stop.') && !k.endsWith('.Delay') && empty(v[k]));
       if (blank) throw new Error(`${wordOf(blank)} needs a value.`);
     } },
@@ -682,13 +677,13 @@ function rulePage(main, { chrome }, id) {
   let st = null;
   let held = null; // the parts whose stored keys Milestone's look-ahead did not ask, and what it said
   let item = null;
-  let changes = {};
   const body = h('div', {});
-  const said = h('span', { class: 'grow' });
-  const saveButton = h('button', { class: 'pill primary', type: 'button', onclick: () => save() }, 'Save');
-  const bar = h('div', { class: 'cam-save', hidden: true }, said, h('button', { class: 'pill', type: 'button', onclick: () => { changes = {}; paint(); } }, 'Discard'), saveButton);
-  const dirty = () => Object.keys(changes).length > 0;
-  const mark = () => { bar.hidden = !dirty(); said.textContent = dirty() ? plural(Object.keys(changes).length, 'change') : ''; };
+  const edits = pageEdits({ item: () => item, undo: () => paint(), async write(changes, saved) {
+    await put(`rules/${id}`, { changes });
+    saved();
+    loadKind(KIND);
+    await reload();
+  } });
   const editable = () => can('rules');
   const general = h('div', { class: 'group' });
   const cap = h('div', { class: 'cap' });
@@ -713,7 +708,7 @@ function rulePage(main, { chrome }, id) {
       if (!main.isConnected || st !== mine) return;
       paint();
       // What Milestone asks for this rule now, for the words of its choices and for the parts to open (the page stands meanwhile):
-      // only the sentence is written anew, the fields above it stay as they are typed into. The look-ahead runs on a copy and
+      // only the card is drawn anew, the fields above it stay as they are typed into. The look-ahead runs on a copy and
       // only its definitions are taken: the page says the rule as it is stored, also where Milestone stops asking before a
       // stored key (a rule made in the Management Client with an event the look-ahead does not know), and says why there.
       const look = stateOf(values, r.definitions || {});
@@ -727,7 +722,7 @@ function rulePage(main, { chrome }, id) {
       Object.assign(st.plugins, look.plugins);
       // Only a kept key that counts for this rule: a stored rule keeps the keys of conditions that are off, of an event or a schedule
       // of another kind of rule and of actions not chosen, and Milestone rightly does not ask them.
-      const acts = String(values.startActions || '').split(';').filter(Boolean);
+      const acts = listOf(values.startActions);
       const counts = (k) => {
         if (empty(values[k])) return false;
         const c = condOf(k);
@@ -756,7 +751,7 @@ function rulePage(main, { chrome }, id) {
   }
   async function openPart(step) {
     if (!editable()) return;
-    if (dirty()) { toast('Save or discard the changes of the name first.', { kind: 'bad' }); return; }
+    if (edits.dirty()) { toast('Save or discard the changes of the name first.', { kind: 'bad' }); return; }
     const copy = stateOf(st.v, st.defs, st.plugins); // the rule as stored: the page's look-ahead took nothing out of it
     const r = await ruleWizard(copy, { id, start: STEPS[step] });
     if (!r) return;
@@ -768,15 +763,14 @@ function rulePage(main, { chrome }, id) {
     const ed = editable();
     chrome({ title: item.name, icon: 'bolt', actions: ed ? [
       h('button', { class: 'pill', type: 'button', onclick: () => copyRule(item) }, 'Copy'),
-      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item, sentenceText(st)) }, 'Delete'),
+      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item, sentence(st)) }, 'Delete'),
     ] : [] });
-    const v = { ...item, ...changes };
-    const set = (k) => (x) => { if (JSON.stringify(x) === JSON.stringify(item[k])) delete changes[k]; else changes[k] = x; mark(); };
-    const row = (k, words, def) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, words), h('span', { class: 'grow cam-ctl' }, control(k, { ...def, canSet: ed }, v[k], set(k), { label: words })));
+    const v = { ...item, ...edits.changes };
+    const row = (k, words, def) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, words), h('span', { class: 'grow cam-ctl' }, control(k, { ...def, canSet: ed }, v[k], (x, ok) => edits.set(k, x, ok), { label: words })));
     fill(general, row('name', 'Name', { valueType: 'string' }), row('description', 'Description', { valueType: 'string' }), row('enabled', 'Enabled', { valueType: 'bool' }));
     paintWords();
-    if (body.firstChild !== general) fill(body, general, cap, words, bar);
-    mark();
+    if (body.firstChild !== general) fill(body, general, cap, words, edits.bar);
+    edits.mark();
   }
   /** The rule as a card, each block a button that opens its step of the wizard. */
   function paintWords() {
@@ -784,21 +778,10 @@ function rulePage(main, { chrome }, id) {
     const note = held ? h('p', { class: 'form-error', id: `rule-held-${id}` }, held.text) : null;
     fill(words, ruleCard(st, { open: editable() ? openPart : null, held: note ? { parts: held.parts, id: note.id } : null }), note);
   }
-  async function save() {
-    if (!dirty()) return true;
-    saveButton.disabled = true;
-    try {
-      await put(`rules/${id}`, { changes });
-      changes = {};
-      loadKind(KIND);
-      await reload();
-      return true;
-    } catch (e) { toast(e.message, { kind: 'bad' }); return false; } finally { saveButton.disabled = false; }
-  }
   fill(main, body);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   reload();
-  return { dirty, save, update: () => true };
+  return { dirty: edits.dirty, save: edits.save, update: () => true };
 }
 
 // ---------- the rule as a card: When → If → Then → Until, with room for long names
@@ -815,25 +798,40 @@ const LINK_ICONS = { cameras: 'cctv', microphones: 'mic', speakers: 'sound', met
   genericEvents: 'input', analyticsEvents: 'pulse', timeProfiles: 'clock' };
 const linkIcon = (l) => (String(l.id) === EVENT_DEVICE || Object.values(ALL_GROUPS).some(([g]) => g === String(l.id).toLowerCase()) ? 'shapes'
   : LINK_ICONS[l.type] || (/Groups$/.test(l.type) ? 'folder' : 'shapes'));
-/** A long list of links shows its first six and "and N more" (the rest in the tip). */
+/** Chips [{icon, text, tip}]; a list of more than eight shows its first six and "and N more" (the rest in the tip). */
 const FOLD = 8;
+export function chips(list) {
+  if (!list.length) return null;
+  const n = list.length > FOLD ? FOLD - 2 : list.length;
+  return h('span', { class: 'rx-chips' }, list.slice(0, n).map((x) => h('span', { class: 'rx-chip', title: x.tip }, icon(x.icon), h('span', {}, x.text))),
+    list.length > n ? h('span', { class: 'rx-chip more', title: list.slice(n).map((x) => x.text).join('\n') }, `and ${list.length - n} more`) : null);
+}
 function linkChips(list) {
-  const l = (Array.isArray(list) ? list : list ? [list] : []).filter((x) => x && (x.id !== undefined || x.type) && x.type !== 'externals'); // `{type}` alone is all of that kind
-  if (!l.length) return null;
-  const n = l.length > FOLD ? FOLD - 2 : l.length;
-  return h('span', { class: 'rx-chips' }, l.slice(0, n).map((x) => h('span', { class: 'rx-chip', title: tipOf(x) }, icon(linkIcon(x)), h('span', {}, nameOf(x)))),
-    l.length > n ? h('span', { class: 'rx-chip more', title: l.slice(n).map(nameOf).join('\n') }, `and ${l.length - n} more`) : null);
+  return chips((Array.isArray(list) ? list : list ? [list] : []).filter((x) => x && (x.id !== undefined || x.type) && x.type !== 'externals') // `{type}` alone is all of that kind
+    .map((x) => ({ icon: linkIcon(x), text: nameOf(x), tip: tipOf(x) })));
 }
 /** One line of a block: an icon, its words, a grey line under them and what more belongs to it (chips, texts). */
-function lineOf(iconName, main, sub = '', more = [], tip = '') {
+export function cardLine(iconName, main, sub = '', more = [], tip = '') {
   return h('div', { class: 'rc-line', title: tip || null }, typeof iconName === 'string' ? icon(iconName) : iconName,
-    h('div', { class: 'rc-words' }, h('span', { class: 'm' }, cap1(main)), sub ? h('span', { class: 's' }, sub) : null, more));
+    h('div', { class: 'rc-words' }, h('span', { class: 'm' }, main), sub ? h('span', { class: 's' }, sub) : null, more));
 }
+const lineOf = (iconName, main, ...more) => cardLine(iconName, cap1(main), ...more);
+/** A block of a card: its head and its lines; with `press` it is a button. */
+export function cardBlock(head, lines, press = null, attrs = {}) {
+  const el = h('div', { class: `rc-block${press ? ' open' : ''}`, ...(press ? { role: 'button', tabindex: '0' } : {}), ...attrs }, h('span', { class: 'rc-head' }, head), h('div', { class: 'rc-body' }, lines));
+  if (press) {
+    el.addEventListener('click', press);
+    el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); press(); } });
+  }
+  return el;
+}
+/** The blocks side by side, an arrow between each two. */
+export const cardFlow = (blocks) => h('div', { class: 'rc-flow' }, blocks.flatMap((b, i) => (i ? [icon('arrow', 'i rc-arrow'), b] : [b])));
+export const noLine = (text) => h('div', { class: 'rc-none' }, text);
 const actionLines = (st, side) => listOf(st.v[`${side}Actions`]).map((a) => {
   const { display, delay, targets, texts } = actionParts(st, side, a);
   return lineOf(h('span', { class: 'rx-act' }, icon(actionIcon(a))), display, delay > 0 ? `After ${span(delay)}` : delay < 0 ? `From ${span(-delay)} before` : '', [...texts.map((t) => h('span', { class: 'rc-text' }, `“${t}”`)), linkChips(targets)]);
 });
-const quiet = (text) => h('div', { class: 'rc-none' }, text);
 
 /**
  * The rule as a card of four blocks, When → If → Then → Until. With `open(step)` each block is a button that opens the wizard at
@@ -843,18 +841,8 @@ const quiet = (text) => h('div', { class: 'rc-none' }, text);
 function ruleCard(st, { open = null, held = null, title = '', sub = '' } = {}) {
   const v = st.v;
   learnEvents();
-  const block = (key, head, step, lines) => {
-    const press = open && step ? () => open(step) : null;
-    const el = h('div', { class: `rc-block${press ? ' open' : ''}`, ...(press ? { role: 'button', tabindex: '0' } : {}),
-      ...(step && held?.parts.includes(step) ? { 'aria-describedby': held.id } : {}) },
-    h('span', { class: 'rc-head' }, head), h('div', { class: 'rc-body' }, lines));
-    if (press) {
-      el.addEventListener('click', press);
-      el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); press(); } });
-    }
-    el.dataset.part = key;
-    return el;
-  };
+  const block = (key, head, step, lines) => cardBlock(head, lines, open && step ? () => open(step) : null,
+    { 'data-part': key, ...(step && held?.parts.includes(step) ? { 'aria-describedby': held.id } : {}) });
   let when;
   if (v.startRuleType === 'Event') { const e = eventOf(st, 'start'); when = block('when', 'When', 'event', lineOf(GROUP_ICONS[v.startEventGroup] || 'bolt', e.name, e.sub, [linkChips(v.startEventSources)], e.tip)); }
   else if (v.startRuleType === 'RecurringTime') when = block('when', 'When', 'schedule', lineOf('repeat', scheduleWords(st)));
@@ -863,22 +851,21 @@ function ruleCard(st, { open = null, held = null, title = '', sub = '' } = {}) {
   const iff = block('if', 'If', 'conditions', conds.length ? conds.map((c) => {
     const one = stateOf({ [c]: true, ...Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith(`${c}.`))) }, st.defs);
     return lineOf(COND_ICONS[c] || 'filter', conditionWords(one));
-  }) : quiet('Always'));
+  }) : noLine('Always'));
   const acts = actionLines(st, 'start');
-  const then = block('then', 'Then', 'actions', acts.length ? acts : quiet('No action'));
+  const then = block('then', 'Then', 'actions', acts.length ? acts : noLine('No action'));
   const stop = v.stopRuleType;
   let until;
-  if (!stop || stop === 'None') until = [quiet('It does not stop')];
+  if (!stop || stop === 'None') until = [noLine('It does not stop')];
   else {
     const e = stop === 'Event' ? eventOf(st, 'stop') : null;
     const how = stop === 'Timer' ? lineOf('hourglass', `After ${span(v.timerTime)}`) : e ? lineOf('square', e.name, e.sub, [linkChips(v.stopEventSources)], e.tip) : lineOf('square', 'The interval ends');
     const after = actionLines(st, 'stop');
     until = [how, after.length ? h('div', { class: 'rc-then' }, h('span', { class: 'rc-head' }, 'Then'), after) : null];
   }
-  const arrow = () => icon('arrow', 'i rc-arrow');
   return h('div', { class: 'rule-card' },
     title ? h('div', { class: 'rc-title' }, h('b', {}, title), sub ? h('span', {}, sub) : null) : null,
-    h('div', { class: 'rc-flow' }, when, arrow(), iff, arrow(), then, arrow(), block('until', 'Until', 'stop', until)));
+    cardFlow([when, iff, then, block('until', 'Until', 'stop', until)]));
 }
 
 // ---------- the list of rules: each rule as one strip, When → If → Then, and how it stops
@@ -891,17 +878,17 @@ const cap1 = (t) => String(t || '').replace(/^./, (c) => c.toUpperCase());
 const span = (s) => { const n = Number(s) || 0; return n && n % 3600 === 0 ? plural(n / 3600, 'hour') : n && n % 60 === 0 ? plural(n / 60, 'minute') : plural(n, 'second'); };
 const actionIcon = (a) => (ofPlugin(a) ? 'shapes' : ACTION_KINDS.find(([, , re]) => re.test(a))?.[1] || 'bolt');
 const actionWord = (a) => (ofPlugin(a) ? 'Plug-in action' : strip(choiceWords({ value: a })));
-/** An event's name in words: a built-in one is named by an identifier ("RequestStartRecording"). */
-// An ONVIF event by its words, as the card and the event tree name it ("Object Count In Area", not "CameraApplicationPlatform/…").
+/** An event's name in words (a built-in one is named by an identifier, "RequestStartRecording"), an ONVIF event by its words, as the card and the event tree name it ("Object Count In Area", not "CameraApplicationPlatform/…"). */
 const eventWord = (st, k) => { const raw = opt(st, k); return strip(choiceWords({ displayName: raw ? topicOf(String(raw)).name : raw })); };
 
 /** One part of a strip: an icon, a main line and a grey one under it. */
-function stepOf(iconName, main, sub = '', cls = '') {
+export function stripStep(iconName, main, sub = '', cls = '') {
   return h('span', { class: `rx-step ${cls}`, title: [main, sub].filter(Boolean).join('\n') }, icon(iconName),
-    h('span', { class: 'grow' }, h('span', { class: 'm' }, cap1(main)), sub ? h('span', { class: 's' }, sub) : null));
+    h('span', { class: 'grow' }, h('span', { class: 'm' }, main), sub ? h('span', { class: 's' }, sub) : null));
 }
+const stepOf = (iconName, main, ...more) => stripStep(iconName, cap1(main), ...more);
 const noStep = (text) => h('span', { class: 'rx-step none' }, text);
-const arrowOf = (cls = '') => icon('arrow', `i rx-arrow ${cls}`);
+export const arrowOf = (cls = '') => icon('arrow', `i rx-arrow ${cls}`);
 
 /** The names of events the list of rules came with, learned once per reading (strips are also drawn outside the list). */
 let eventsLearned = null;
@@ -942,7 +929,7 @@ function ruleStrip(x, whole, { mark = '', short = false } = {}) {
     : v.startRuleType === 'Event' ? stepOf(GROUP_ICONS[v.startEventGroup] || 'bolt', eventWord(st, 'startEventType'), sources('start'))
       : v.startRuleType === 'RecurringTime' ? stepOf('repeat', scheduleWords(st)) : stepOf('clock', 'Time interval');
   const name = h('span', { class: 'rx-name' }, h('span', { class: 'title', title: x.description ? `${x.name}\n${x.description}` : x.name }, x.name || '(no name)'),
-    off ? h('span', { class: 'rx-off' }, icon('minuscircle'), 'Off') : null);
+    off ? offMark() : null);
   if (!whole) return h('button', { class: `rx-flow thin${off ? ' is-off' : ''}`, type: 'button', onclick: () => go(`rx:${KIND}/${x.id}`) }, name, when);
   const cond = conditionWords(st);
   const acts = listOf(v.startActions);

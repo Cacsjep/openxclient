@@ -1,14 +1,15 @@
 // Alarm definitions: the page of one in three sections (Trigger, When, Handling), the same three as the steps of New, copy and delete.
 // Every field is Milestone's own (fields.js builds it from the definitions); which event types a group has and what may be a source
 // the service asks of Milestone as the choice is made.
-import { h, fill, toast, plural, icon, ic, matches, debounce } from './util.js';
+import { h, fill, toast, plural, icon, ic, matches } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog } from './ui.js';
 import { pickDialog, pickEvent } from './picker.js';
 import { control, learn, learnWhy, tipOf, wizard, choiceWords, names, nameOf } from './fields.js';
-import { hooks, loadKind, isOpen, itemsOf } from './rules.js';
+import { hooks, loadKind, isOpen, itemsOf, pageEdits, offMark } from './rules.js';
+import { masterList } from './rxlists.js';
 
 const KIND = 'alarmdefs';
 const ZERO = '00000000-0000-0000-0000-000000000000';
@@ -197,15 +198,15 @@ function defPage(main, { chrome }, id) {
   let defs = {};
   let ch = {};
   let limits = [];
-  let changes = {};
-  const bad = new Set();
+  let choosing = 0; // the choices of the trigger asked last count, and none once the page was read again
   const body = h('div', {});
-  const said = h('span', { class: 'grow' });
-  const saveButton = h('button', { class: 'pill primary', type: 'button', onclick: () => save() }, 'Save');
-  const bar = h('div', { class: 'cam-save', hidden: true }, said, h('button', { class: 'pill', type: 'button', onclick: () => { changes = {}; bad.clear(); reload(); } }, 'Discard'), saveButton);
-  const dirty = () => Object.keys(changes).length > 0;
-  const mark = () => { bar.hidden = !dirty(); said.textContent = dirty() ? plural(Object.keys(changes).length, 'change') : ''; };
-  const values = () => ({ ...item, ...changes });
+  const edits = pageEdits({ item: () => item, undo: () => reload(), word: (key) => WORDS[key] || key, async write(changes, saved) {
+    await put(`alarmdefs/${id}`, { changes });
+    saved();
+    await reload();
+    loadKind(KIND);
+  } });
+  const values = () => ({ ...item, ...edits.changes });
   const editable = () => can('alarmDefinitions');
   // The title of the page before stays not a moment longer: the name as the list read it, no actions until it is read.
   chrome({ title: itemsOf(KIND)?.find((x) => x.id === id)?.name || 'Alarm definition', icon: 'siren' });
@@ -215,6 +216,7 @@ function defPage(main, { chrome }, id) {
       const r = await get(`alarmdefs/${id}`);
       if (!main.isConnected) return; // another page shows by now
       item = r.item; defs = r.definitions || {}; ch = r.choices || {}; limits = r.timeLimits || [];
+      choosing += 1;
       learn(r.names);
       learnWhy(r.why);
       paint();
@@ -228,13 +230,13 @@ function defPage(main, { chrome }, id) {
     const v = values();
     v[key] = x;
     follow(v, key);
-    for (const k of ['eventType', 'sourceList', 'requireCommentOnClose', key]) {
-      if (JSON.stringify(v[k]) === JSON.stringify(item[k])) delete changes[k]; else changes[k] = v[k];
+    for (const k of ['eventType', 'sourceList', 'requireCommentOnClose']) if (k !== key) edits.set(k, v[k]);
+    edits.set(key, x, ok);
+    if (key === 'eventTypeGroup' || key === 'eventType') {
+      const mine = ++choosing;
+      try { const now = await choicesFor(v); if (mine === choosing) ch = now; } catch (e) { toast(e.message, { kind: 'bad' }); }
     }
-    if (ok) bad.delete(key); else bad.add(key);
-    if (key === 'eventTypeGroup' || key === 'eventType') { try { ch = await choicesFor(v); } catch (e) { toast(e.message, { kind: 'bad' }); } }
-    if (!main.isConnected) return;
-    if (shape) paint(); else mark();
+    if (shape && main.isConnected) paint();
   };
   function paint() {
     const ed = editable();
@@ -248,28 +250,16 @@ function defPage(main, { chrome }, id) {
       h('div', { class: 'cap' }, 'Trigger'), h('div', { class: 'group' }, h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Enabled'), h('span', { class: 'grow cam-ctl' }, control('enabled', { canSet: ed, valueType: 'bool' }, v.enabled, (x) => set('enabled', x, true)))), p.trigger),
       h('div', { class: 'cap' }, 'When'), h('div', { class: 'group' }, p.when),
       h('div', { class: 'cap' }, 'Handling'), h('div', { class: 'group' }, p.handling),
-      bar);
-    mark();
-  }
-  async function save() {
-    if (!dirty()) return true;
-    if (bad.size) { toast(`${WORDS[[...bad][0]]} cannot be taken as it is.`, { kind: 'bad' }); return false; }
-    saveButton.disabled = true;
-    try {
-      await put(`alarmdefs/${id}`, { changes });
-      changes = {};
-      await reload();
-      loadKind(KIND);
-      return true;
-    } catch (e) { toast(e.message, { kind: 'bad' }); return false; } finally { saveButton.disabled = false; }
+      edits.bar);
+    edits.mark();
   }
   fill(main, body);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   reload();
-  return { dirty, save, update: () => true };
+  return { dirty: edits.dirty, save: edits.save, update: () => true };
 }
 
-// ---------- the list: the definitions by their event group on the left, the one chosen on the right, its event first
+// ---------- the list: the chosen definition on the left, its event first, the definitions by their event group on the right
 
 const PRIORITY_LOOK = { high: ['up2', 't-bad'], medium: ['equal', 't-warn'], low: ['down1', 't-low'] };
 /** The priority as an icon and its word (the colour never alone). */
@@ -277,12 +267,16 @@ const priorityOf = (word, words = true) => {
   const [i, tone] = PRIORITY_LOOK[String(word || '').toLowerCase()] || ['siren', ''];
   return word ? h('span', { class: `ad-pri ${tone}`, title: words ? null : `${word} priority` }, icon(i), words ? word : null) : null;
 };
-const offWord = () => h('span', { class: 'rx-off' }, icon('minuscircle'), 'Off');
 const named = (id) => (id && id !== ZERO ? names.get(String(id).toLowerCase()) || '' : '');
 const linksOf = (list) => (Array.isArray(list) ? list : []).map((l) => nameOf(l)).filter(Boolean);
 
-/** The right side: what raises the alarm, then how it lives (active, raised, time limit, closed), then its cameras. */
-function defDetail(x, r, open) {
+const openDef = (x) => go(`rx:${KIND}/${x.id}`);
+/** What stands beside the list: what raises the alarm, then how it lives (active, raised, time limit, closed), then its cameras. */
+function defDetail(x, r, error) {
+  if (!r) {
+    return [h('div', { class: 'ad-head' }, h('div', { class: 'grow' }, h('h2', {}, x.name)), error ? h('button', { class: 'pill small', type: 'button', onclick: () => openDef(x) }, 'Open') : null),
+      error ? h('ak-banner', { kind: 'bad' }, error) : h('ak-empty', { kind: 'loading', heading: 'Reading' })];
+  }
   learn(r.names);
   learnWhy(r.why);
   const v = r.item || {};
@@ -303,8 +297,8 @@ function defDetail(x, r, open) {
   const tone = PRIORITY_LOOK[priority.toLowerCase()]?.[1] || '';
   return [
     h('div', { class: 'ad-head' }, h('span', { class: `go big ${tone}`, prop: { innerHTML: ic('siren') } }),
-      h('div', { class: 'grow' }, h('h2', {}, v.name || x.name), h('p', {}, priorityOf(priority), v.enabled === false ? offWord() : h('span', { class: 'ad-on' }, icon('done'), 'On'))),
-      h('button', { class: 'pill small', type: 'button', onclick: open }, 'Open')),
+      h('div', { class: 'grow' }, h('h2', {}, v.name || x.name), h('p', {}, priorityOf(priority), v.enabled === false ? offMark() : h('span', { class: 'ad-on' }, icon('done'), 'On'))),
+      h('button', { class: 'pill small', type: 'button', onclick: () => openDef(x) }, 'Open')),
     h('div', { class: 'ad-event' }, h('div', { class: 'cap' }, 'Trigger'),
       h('div', { class: 'ad-ev', title: v.eventType && !ev ? tipOf(v.eventType) || null : null }, icon('bolt'), h('span', { class: 'grow' }, h('b', {}, ev ? choiceWords(ev) : v.eventType ? named(v.eventType) || 'Unknown event' : 'No event chosen'), group ? h('span', { class: 'sec' }, choiceWords(group)) : null)),
       sources.length ? chipsOf(sources, 'input') : null),
@@ -321,65 +315,27 @@ function defDetail(x, r, open) {
 hooks.list[KIND] = ({ search, term }) => {
   let of = null;
   let rows = []; // [{x, el, text, group}]
-  let chosen = null;
-  const kept = new Map(); // id -> the answer of the service, while the list is the same
-  const list = h('div', { class: 'ad-list', role: 'listbox', 'aria-label': 'Alarm definitions' });
-  const detail = h('div', { class: 'ad-detail' });
-  const master = h('div', { class: 'ad-wrap' }, h('div', { class: 'ad-master' }, h('div', { class: 'ad-side' }, list), detail));
-  const open = (x) => go(`rx:${KIND}/${x.id}`);
-  let asked = 0;
-  const read = debounce(async (x) => {
-    if (x.id !== chosen) return; // another one was chosen meanwhile
-    const mine = ++asked;
-    try {
-      const r = kept.get(x.id) || await get(`alarmdefs/${x.id}`);
-      kept.set(x.id, r);
-      if (mine === asked && x.id === chosen && detail.isConnected) fill(detail, defDetail(x, r, () => open(x)));
-    } catch (e) {
-      if (mine === asked && x.id === chosen && detail.isConnected) fill(detail, h('div', { class: 'ad-head' }, h('div', { class: 'grow' }, h('h2', {}, x.name)), h('button', { class: 'pill small', type: 'button', onclick: () => open(x) }, 'Open')), h('ak-banner', { kind: 'bad' }, e.message));
-    }
-  }, 200);
-  const choose = (row, focus = false) => {
-    if (!row) return;
-    for (const r of rows) { r.el.classList.toggle('sel', r === row); r.el.setAttribute('aria-selected', String(r === row)); }
-    if (focus) row.el.focus();
-    if (chosen === row.x.id && detail.firstChild) return;
-    chosen = row.x.id;
-    if (kept.has(row.x.id)) { asked++; fill(detail, defDetail(row.x, kept.get(row.x.id), () => open(row.x))); return; }
-    fill(detail, h('div', { class: 'ad-head' }, h('div', { class: 'grow' }, h('h2', {}, row.x.name))), h('ak-empty', { kind: 'loading', heading: 'Reading' }));
-    read(row.x);
-  };
-  list.addEventListener('keydown', (e) => {
-    const shown = [...list.querySelectorAll('.ad-item')].map((el) => rows.find((r) => r.el === el));
-    const at = shown.findIndex((r) => r.x.id === chosen);
-    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: shown.length - 1 }[e.key];
-    if (to !== undefined) { e.preventDefault(); choose(shown[Math.max(0, Math.min(shown.length - 1, to))], true); }
-    else if (e.key === 'Enter' && at >= 0) { e.preventDefault(); open(shown[at].x); }
-  });
+  const side = masterList({ label: 'Alarm definitions', draw: defDetail, open: openDef, read: (x) => get(`alarmdefs/${x.id}`) });
   return {
-    stop: () => read.cancel(),
+    stop: side.stop,
     bar: h('div', { class: 'bar ad-bar' }, h('span', { class: 'bar-gap' }), search),
     show(items) {
       if (of !== items) {
         of = items;
-        kept.clear();
+        side.reset(items);
         // The service hands over the whole stored definition (its event group, event and priority by id, named with the list) or only its name.
         rows = items.slice(0, 500).map((x) => {
+          const off = x.enabled === false;
           const event = named(x.eventType);
-          const el = h('button', { class: `ad-item${x.enabled === false ? ' is-off' : ''}`, type: 'button', role: 'option', onclick: () => choose(row), ondblclick: () => open(x) },
-            priorityOf(named(x.priority), false), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'),
-              event || x.enabled === false || x.description ? h('span', { class: 'sub' }, x.enabled === false ? offWord() : null, h('span', { class: 'subt' }, event || (x.enabled === false ? '' : x.description))) : null));
-          const row = { x, el, group: named(x.eventTypeGroup), text: `${x.name} ${x.description || ''} ${event}` };
-          return row;
+          const row = side.row(x, { class: `ad-item${off ? ' is-off' : ''}` }, priorityOf(named(x.priority), false), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'),
+            event || off || x.description ? h('span', { class: 'sub' }, off ? offMark() : null, h('span', { class: 'subt' }, event || (off ? '' : x.description))) : null));
+          return Object.assign(row, { group: named(x.eventTypeGroup), text: `${x.name} ${x.description || ''} ${event}` });
         });
       }
       const shown = rows.filter((r) => matches(r.text, term()));
       if (!shown.length) return null;
       const groups = [...new Set(shown.map((r) => r.group))].sort((a, b) => (!a) - (!b) || a.localeCompare(b, undefined, { numeric: true }));
-      const order = groups.flatMap((g) => shown.filter((r) => r.group === g));
-      fill(list, groups.length > 1 || groups[0] ? groups.flatMap((g) => [h('div', { class: 'cap' }, g || 'Other events'), ...shown.filter((r) => r.group === g).map((r) => r.el)]) : shown.map((r) => r.el));
-      choose(shown.find((r) => r.x.id === chosen) || order[0]);
-      return master;
+      return side.show(groups.map((g) => [groups.length > 1 || g ? h('div', { class: 'cap' }, g || 'Other events') : null, shown.filter((r) => r.group === g)]));
     },
   };
 };

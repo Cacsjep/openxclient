@@ -148,8 +148,9 @@ export function control(key, def, value, change, o = {}) {
       b.addEventListener('click', () => {
         if (on.has(x.value)) on.delete(x.value); else on.add(x.value);
         b.setAttribute('aria-pressed', String(on.has(x.value)));
-        // In the order of the choices, as Milestone writes them.
-        on = new Set((def.options || []).map((y) => y.value).filter((v) => on.has(v)));
+        // In the order of the choices, as Milestone writes them; what it stores and does not offer stays, after them.
+        const offered = (def.options || []).map((y) => y.value);
+        on = new Set([...offered.filter((v) => on.has(v)), ...[...on].filter((v) => !offered.includes(v))]);
         change([...on].join(';'), true);
       });
       box.append(b);

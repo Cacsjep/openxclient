@@ -1,7 +1,7 @@
 // Device groups (as Management Client has them, one tree per kind of device), the steps of
 // "Add hardware" and the removing of a hardware. Milestone creates a new hardware and its devices
 // switched off; the last steps name them, switch them on and put them into groups.
-import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips } from './util.js';
+import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, NATURAL } from './util.js'; // NATURAL: the one order of names
 import { dragged } from './tree.js';
 import { get, post, put, del } from './api.js';
 import { formDialog, confirmDialog, working, progressDialog, field, menuAt } from './ui.js';
@@ -12,7 +12,6 @@ import { S, can, reloadAll, refreshStatus, onReset } from './state.js';
 import { EVERY, poll, arrow, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting } from './status.js';
 import { unsavedOn, forgetChanges, changeHardwarePassword, NAME_AT_MOST } from './device.js';
 
-import { NATURAL } from './util.js'; // the one order of names
 const byName = (a, b) => NATURAL.compare(a.name || '', b.name || '');
 const stop = (sentence) => { throw new Error(sentence); };
 /** Milestone's manual advises fewer devices than this in one group. */
@@ -691,7 +690,7 @@ export function deviceGroupPage(main, { chrome, param }) {
   paint();
   loadGroups(kind);
   const loop = wall ? poll(main, async () => { await wall.load(); return EVERY; }) : null;
-  return { update: () => true, stop: () => { loop?.stop(); wall?.stop(); } };
+  return { update: () => true, stop: () => { off(); loop?.stop(); wall?.stop(); } };
 }
 
 // ---------- after a hardware came or went
@@ -883,16 +882,13 @@ async function replaceHardware(hw) {
   const driverList = picker({ items: drivers.map((x) => ({ id: String(x.number), name: x.name, sub: x.group, search: String(x.number), icon: 'chip' })), many: false, pickedFirst: true,
     picked: new Set(driver === null ? [] : [String(driver)]), placeholder: 'Search drivers…', empty: 'No driver matches.', label: 'Drivers', change: (p) => { driver = p.size ? Number([...p][0]) : null; } });
   const number = (f, what) => { const n = Number(f.value.trim()); if (!/^\d{1,5}$/.test(f.value.trim()) || n < 1 || n > 65535) stop(`${what} is a number from 1 to 65535.`); return n; };
-  // The red button works only once the password was typed: the replacement is set up with it.
-  const state = () => JSON.stringify([address.value.trim(), port.value.trim(), httpsPort.value.trim(), !!secure.checked, user.value.trim(), driver, !!drop.checked]);
-  let before = ''; // read once the fields are in the page
   const form = h('div', { class: 'pk-form replace' },
     h('ak-banner', { kind: 'warn' }, 'The device at this address, with this driver, takes the place of the hardware. Its devices and their recordings stay; devices the new hardware has no channel for are removed. A device with another MAC address counts as new hardware for the licence.'),
     h('div', { class: 'wiz-three' }, address, port, httpsPort), secure, h('div', { class: 'wiz-two' }, user, pass),
     h('div', { class: 'cap' }, 'Driver'), driverList.el, drop);
   const how = await formDialog({ title: `Replace hardware “${hw.name}”`, wide: true, enter: false, body: [form],
     ready({ save }) {
-      before = state();
+      // The red button works only once the password was typed: the replacement is set up with it.
       const follow = () => { save.disabled = !pass.value; };
       for (const type of ['input', 'change', 'click']) form.addEventListener(type, follow);
       follow();
@@ -1167,15 +1163,10 @@ export async function addHardware(recorderId) {
 
   // ----- 2 logins: only ever in these fields
   const logins = [1, 2, 3].map((n) => ({ user: h('ak-field', { label: `User name ${n}` }), pass: h('ak-field', { label: `Password ${n}`, type: 'password' }) }));
-  const factory = { checked: false }; // the factory default login is not offered: a login is typed
   const scheme = h('ak-seg', { class: 'wiz-narrow', value: 'http', label: 'Connection' }, h('option', { value: 'http' }, 'HTTP'), h('option', { value: 'https' }, 'HTTPS'));
   const typed = () => logins.filter((l) => l.user.value.trim()).map((l) => ({ userName: l.user.value.trim(), password: l.pass.value }));
-  // At least one: the step is not left without a user name (Milestone scans with nothing else).
-  const attempts = () => {
-    const list = typed().map((l) => ({ ...l, factoryLogin: false }));
-    if (factory.checked) list.push({ factoryLogin: true });
-    return list;
-  };
+  // At least one: the step is not left without a user name. The factory default login is not offered.
+  const attempts = () => typed().map((l) => ({ ...l, factoryLogin: false }));
 
   // ----- 3 drivers (not for Express: the recording server finds the driver itself)
   const mode = h('ak-seg', { value: 'auto', label: 'Driver' }, h('option', { value: 'auto' }, 'Detect automatically'), h('option', { value: 'one' }, 'One driver'));
@@ -1268,15 +1259,14 @@ export async function addHardware(recorderId) {
     for (let i = 0; i < tries.length; i++) {
       for (const [at, drv] of parts.entries()) {
         if (st.stopped) { r.status = 'waiting'; scanRow(r); return; }
-        r.text = tries.length > 1 ? `Scanning · ${tries[i].factoryLogin ? 'factory login' : `login ${i + 1} of ${tries.filter((t) => !t.factoryLogin).length}`}` : 'Scanning';
+        r.text = tries.length > 1 ? `Scanning · login ${i + 1} of ${tries.length}` : 'Scanning';
         scanRow(r);
         try {
           // `last`: with this try the scan of the address ends, and the service writes it into Activity.
           const found = await post(`recorders/${encodeURIComponent(recorderId)}/scan`, { address: r.address, https: scheme.value === 'https', drivers: drv, ...tries[i], last: i === tries.length - 1 && at === parts.length - 1 });
           if (found.answered && !answered) answered = found.driverId || '?';
           if (found.note) r.note = found.note; // the factory login fits, but Milestone did not say which it is
-          // Found with the factory login (which stays in the service) or with a login typed here: never with none.
-          if (found.found && (found.factoryLogin || !tries[i].factoryLogin)) {
+          if (found.found) {
             Object.assign(r, { status: 'found', mac: found.mac || '', driverId: found.driverId, onThis: !!found.onThisRecorder, onOther: !!found.onAnotherRecorder, factory: !!found.factoryLogin, userName: found.userName || tries[i].userName || '',
               login: found.factoryLogin ? { factoryLogin: true } : { userName: tries[i].userName || '', password: tries[i].password || '' } });
             r.ticked = !r.onThis && !r.onOther;
@@ -1339,7 +1329,7 @@ export async function addHardware(recorderId) {
     try {
       // A search that was left goes on in the recording server, which runs one at a time: the same
       // question takes its answer, another one waits until it is over.
-      const asked = { logins: typed(), factoryLogin: !!factory.checked, https: scheme.value === 'https' };
+      const asked = { logins: typed(), factoryLogin: false, https: scheme.value === 'https' };
       const key = JSON.stringify(asked);
       const before = searching.get(recorderId);
       const job = before?.key === key ? before.job : (async () => { if (before) await before.job.catch(() => {}); return post(`recorders/${encodeURIComponent(recorderId)}/scan/express`, asked); })();
