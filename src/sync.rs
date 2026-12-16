@@ -92,6 +92,11 @@ impl Directory {
         Ok(all)
     }
 
+    /// The roles with their members, as Milestone gave them.
+    pub async fn roles_with_members(&self, client: &Milestone, changes: u64) -> Result<Vec<(MilestoneRole, Vec<RoleMember>)>, MsError> {
+        Ok(self.fresh(client, changes).await?.members.clone())
+    }
+
     /// Every live role membership.
     pub async fn memberships(&self, client: &Milestone, changes: u64) -> Result<Vec<RoleMembership>, MsError> {
         let cache = self.fresh(client, changes).await?;
@@ -232,6 +237,11 @@ impl Conn {
         let list = crate::recorders::directory(&self.need()?.recording_servers().await?);
         *kept = Some((list.clone(), Instant::now()));
         Ok(list)
+    }
+
+    pub async fn roles_with_members(&self) -> Result<Vec<(MilestoneRole, Vec<RoleMember>)>, MsError> {
+        let changes = self.changes();
+        self.directory.roles_with_members(&*self.own()?, changes).await
     }
 
     pub async fn roles(&self) -> Result<Vec<MilestoneRole>, MsError> {

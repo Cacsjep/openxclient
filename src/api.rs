@@ -32,6 +32,7 @@ use crate::win;
 use crate::windows_login;
 
 mod alarms;
+mod assignees;
 mod archives;
 mod certificate;
 mod devadmin;
@@ -3316,6 +3317,7 @@ pub fn routes() -> Router<App> {
         .route("/api/alarms", get(alarms::list))
         .route("/api/alarms/changes", get(alarms::changes))
         .route("/api/alarms/act", post(alarms::act))
+        .route("/api/alarms/people", get(assignees::people))
         .route("/api/alarms/{id}", get(alarms::one))
         .route("/api/ptz/{camera}", get(viewing::ptz))
         .route("/api/ptz/{camera}/capabilities", get(viewing::ptz_capabilities))
@@ -6588,8 +6590,16 @@ mod tests {
             match path.as_str() {
                 "sites" => answer(json!({ "array": [{ "name": "stand-in", "version": "26.2" }] })),
                 "alarmStates" => answer(json!({ "array": [{ "id": "s-new", "level": 1, "name": "New" }, { "id": "s-ip", "level": 4, "name": "In progress" }, { "id": "s-hold", "level": 9, "name": "On hold" }, { "id": "s-closed", "level": 11, "name": "Closed" }] })),
-                "alarmPriorities" => answer(json!({ "array": [{ "id": "p-high", "level": 1, "name": "High" }] })),
-                "alarmDefinitions?size=2000" => answer(json!({ "array": [{ "id": ALARM_DEF, "relatedCameraList": [{ "type": "cameras", "id": CAM1 }], "requireReasonOnClose": false, "requireCommentOnClose": true }] })),
+                "alarmPriorities" => answer(json!({ "array": [{ "id": "p-low", "level": 3, "name": "Low" }, { "id": "p-high", "level": 1, "name": "High" }] })),
+                "basicUsers" => answer(json!({ "array": [] })),
+                "roles?includeChildren=users" => answer(json!({ "array": [
+                    { "id": "r-admins", "name": "Administrators", "roleType": "Adminstrative", "users": [{ "sid": "S-1", "name": "[BASIC]\\root", "identityType": "BasicUser" }] },
+                    { "id": "r-guards", "name": "Guards", "roleType": "UserDefined", "users": [{ "sid": "S-2", "name": "[BASIC]\\anna", "identityType": "BasicUser" }, { "sid": "S-3", "name": "[BASIC]\\ben", "identityType": "BasicUser" }] },
+                    { "id": "r-office", "name": "Office", "roleType": "UserDefined", "users": [{ "sid": "S-4", "name": "[BASIC]\\carla", "identityType": "BasicUser" }, { "sid": "S-3", "name": "[BASIC]\\ben", "identityType": "BasicUser" }] }] })),
+                p if p == format!("alarms/{ALARM1}/authorizedRoles") => answer(json!({ "data": { "canRead": ["roles/r-admins", "roles/r-guards"] } })),
+                p if p == format!("alarms/{ALARM2}/authorizedRoles") => (403, String::new()),
+                p if p == format!("alarms/{ALARM3}/authorizedRoles") => answer(json!({ "data": { "canRead": ["roles/r-admins", "roles/r-office"] } })),
+                "alarmDefinitions?size=2000" => answer(json!({ "array": [{ "id": ALARM_DEF, "assignableToAdmins": true, "relatedCameraList": [{ "type": "cameras", "id": CAM1 }], "requireReasonOnClose": false, "requireCommentOnClose": true }] })),
                 "alarmCloseReasons" => answer(json!({ "data": { "enabled": false, "reasons": [] } })),
                 p if p.starts_with("alarms?state.level=lt:11&") => if listing == 200 { answer(json!({ "array": [alarm(ALARM1, 11, ALARM_DEF), alarm(ALARM2, 12, "other")], "_links": { "next": null } })) } else { (listing, String::new()) },
                 p if p.starts_with("alarms?lastUpdatedTime=gt:") => answer(json!({ "array": [alarm(ALARM2, 13, "other")] })),
@@ -6671,6 +6681,42 @@ mod tests {
         sign_in(&app, "plain", "plain user", false, &milestone);
         let (status, list) = ask(at, "GET", "/api/alarms", &[("Cookie", "oxc_session=plain")], "").await;
         assert!(status == 200 && serde_json::from_str::<Value>(&list).unwrap()["alarms"][0]["cameras"] == json!([]), "{status} {list}");
+    }
+
+    #[tokio::test]
+    async fn an_alarm_goes_only_to_who_may_see_it_and_gets_only_a_priority_milestone_has() {
+        let (milestone, patched) = alarm_milestone(200);
+        let (app, at) = served("alarm-people", Some(&milestone), true).await;
+        sign_in(&app, "plain", "plain user", false, &milestone);
+        let me = [("Cookie", "oxc_session=plain"), ("Content-Type", "application/json")];
+        let people = |ids: String| async move { let (status, said) = ask(at, "GET", &format!("/api/alarms/people?ids={ids}"), &me, "").await; (status, serde_json::from_str::<Value>(&said).map(|v| v["people"].clone()).unwrap_or(json!(said))) };
+        let act = |asked: Value| async move { ask(at, "POST", "/api/alarms/act", &me, &asked.to_string()).await };
+        // The roles that may see the alarm; administrators only where the definition says so, several alarms: who may see all.
+        assert_eq!(people(ALARM1.into()).await, (200, json!(["anna ([basic]\\anna)", "ben ([basic]\\ben)"])));
+        assert_eq!(people(ALARM3.into()).await, (200, json!(["ben ([basic]\\ben)", "carla ([basic]\\carla)", "root ([basic]\\root)"])));
+        assert_eq!(people(format!("{ALARM1},{ALARM3}")).await, (200, json!(["ben ([basic]\\ben)"])));
+        // An alarm the user may not see names nobody.
+        assert_eq!(people(format!("{ALARM1},{ALARM2}")).await, (403, json!(alarms::NOT_THIS_ONE)));
+        assert_eq!(people("x".into()).await.0, 400);
+
+        assert_eq!(act(json!({ "ids": [ALARM1], "action": "assign", "to": "anna ([basic]\\anna)" })).await.0, 200);
+        assert_eq!(act(json!({ "ids": [ALARM1], "action": "assign", "to": "" })).await.0, 200);
+        for nobody in ["carla ([basic]\\carla)", "root ([basic]\\root)", "anna", "somebody else"] {
+            assert_eq!(act(json!({ "ids": [ALARM1], "action": "assign", "to": nobody })).await, (400, "This alarm cannot be assigned to this person".into()), "{nobody}");
+        }
+        assert_eq!(act(json!({ "ids": [ALARM1], "action": "priority", "priority": "p-low", "comment": "Known" })).await.0, 200);
+        assert_eq!(act(json!({ "ids": [ALARM2], "action": "priority", "priority": "p-low" })).await.0, 403);
+        assert_eq!(act(json!({ "ids": [ALARM1], "action": "priority", "priority": "p-none" })).await, (400, "This is not one of the priorities Milestone has".into()));
+        // The priority it has already: nothing is sent and nothing written down.
+        assert_eq!(act(json!({ "ids": [ALARM1], "action": "priority", "priority": "p-high" })).await.0, 200);
+        let sent: Vec<(Value, Value)> = patched.lock().unwrap().iter().map(|(_, b)| serde_json::from_str::<Value>(b).unwrap()).map(|b| (b["assignedTo.displayName"].clone(), b["priority"].clone())).collect();
+        assert_eq!(sent, [(json!("anna ([basic]\\anna)"), json!("p-high")), (json!(""), json!("p-high")), (Value::Null, json!("p-low")), (Value::Null, json!("p-low"))]);
+        let entries = |action: &str| app.store.audit_page(action, 0, 10).0.into_iter().map(|a| (a.detail, a.success)).collect::<Vec<_>>();
+        let assigned = entries("Alarm assigned");
+        assert!(assigned.len() == 6 && assigned.contains(&("11 Door 11 to anna ([basic]\\anna)".into(), true)) && assigned.contains(&("11 Door 11 to nobody".into(), true)), "{assigned:?}");
+        assert!(assigned.contains(&("11 Door 11 to anna (This alarm cannot be assigned to this person)".into(), false)), "{assigned:?}");
+        let changed = entries("Alarm priority changed");
+        assert!(changed.len() == 2 && changed.contains(&("11 Door 11: High -> Low: comment “Known”".into(), true)) && changed.iter().any(|(d, ok)| !ok && d.starts_with("12 Door 12: High -> Low (Milestone does not allow")), "{changed:?}");
     }
 
     #[tokio::test]

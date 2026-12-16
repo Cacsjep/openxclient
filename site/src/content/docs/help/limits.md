@@ -82,7 +82,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | The list of alarms | 20 |
 | Activity, the log and Milestone's logs as CSV, together | 6 |
 | What changed in the alarms (the page asks every 5 seconds) | 30 |
-| One alarm with its history | 60 |
+| One alarm with its history, and the people alarms can be assigned to, together | 60 |
 | Changes of alarms (each change counts once, however many alarms) | 30 |
 | Triggers of a user-defined event | 30 |
 | Look-aheads of the rule wizard (each step asks Milestone what comes next) | 120 |

@@ -15,6 +15,7 @@ short line in plain words (what the user gets, not how).
 - Patrolling profiles of a PTZ camera are made of its presets, changed and deleted on the tab Presets of the camera page, and started and stopped from the menu of the live picture.
 - Archives of a recording storage are added, changed and deleted on the Storage tab of the recording server: size, retention time, daily schedule, reduced frame rate; whatever costs recordings is asked about first.
 - The Storage tab shows each storage as what happens to a recording: recorded, moved to its archives, deleted, with the time and the schedule at each step.
+- Alarms are assigned to anybody who may see them, or to nobody, and their priority is changed, for one alarm or several.
 - A sound for a new alarm, off unless you switch it on in the Client Settings.
 - Activity, Log and Milestone's audit and system log can be downloaded as CSV, with the search, filters, level and range that are set.
 - A basic user can be asked to set a new password at the next sign-in, and sets it on the sign-in page.
@@ -28,6 +29,7 @@ short line in plain words (what the user gets, not how).
 
 ### Fixed
 
+- The list of alarms no longer shows a change undone for a few seconds when an older answer came in late.
 - Removing a recording storage says what Milestone does: it deletes the storage's folder with the recordings in it, and its archives.
 
 ## [0.1.0] - 2026-12-16

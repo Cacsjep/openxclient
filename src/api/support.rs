@@ -1263,6 +1263,15 @@ pub(crate) fn named_in(action: &str, detail: &str) -> Vec<String> {
         out.extend(detail.split_once(" to ").map(|(name, _)| name.to_string()));
         return out;
     }
+    // "11 Door to anna ([basic]\\anna)": the alarm, and whom it was assigned to.
+    // The reason of a refusal may follow and have a " to " of its own.
+    let person = |who: &str| who.starts_with("nobody") || who.split_once(" (").and_then(|(_, account)| account.split_once(')')).is_some_and(|(account, _)| account.contains('\\'));
+    if let Some((alarm, who)) = detail.rmatch_indices(" to ").map(|(at, to)| (&detail[..at], &detail[at + to.len()..])).find(|(_, who)| action == "Alarm assigned" && person(who)) {
+        out.push(alarm.to_string());
+        out.extend(who.split_once(" (").map(|(name, _)| name.to_string()).filter(|name| name != "nobody"));
+        out.retain(|name| name.chars().count() >= 3);
+        return out;
+    }
     let head = detail.split(": ").next().unwrap_or(detail);
     // A sentence is not a name: a whole sentence as one stand-in would take what happened out of the entry.
     if head.chars().count() > 120 || (head.contains(", ") && action != "Archive viewed") {
@@ -1713,6 +1722,8 @@ pub(crate) mod tests {
         assert_eq!(c.clean("12 Gate: reason “False alarm”"), "12 Gate: reason “reason-3”");
         // Neither is a name of the alarm's entry.
         assert_eq!(named_in("Alarm closed", closed), ["11 Door 11"]);
+        assert_eq!(named_in("Alarm assigned", "12 Gate to anna ([basic]\\anna) (This alarm cannot be assigned to this person)"), ["12 Gate", "anna"]);
+        assert_eq!(named_in("Alarm assigned", "12 Gate to nobody"), ["12 Gate"]);
         assert_eq!(named_in("Alarm commented", "12 Gate: comment “Anna”"), ["12 Gate"]);
         // Without the tick all of it stays.
         let mut plain = Cleaner::new(false);

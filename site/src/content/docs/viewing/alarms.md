@@ -1,6 +1,6 @@
 ---
 title: Alarms
-description: The alarms of XProtect in the Viewing mode of OpenXClient. The list, the number of new alarms, an alarm and its cameras, acknowledge, put on hold, close, assign and comment.
+description: The alarms of XProtect in the Viewing mode of OpenXClient. The list, the number of new alarms, an alarm and its cameras, acknowledge, put on hold, close, assign, change the priority and comment.
 ---
 
 The alarms of XProtect are in the Viewing mode. The switch **Cameras** | **Alarms** at the bottom of the side
@@ -30,7 +30,7 @@ priority, state and source.
 | **Ctrl** + press, **Shift** + press | Add an alarm to the choice, or take a range. **Esc** empties the choice. |
 | Double press, **Enter** | The alarm opens. |
 | Arrow keys, **Home**, **End**, **Space** | Move in the list and choose. |
-| Right mouse button, or the menu key | **Acknowledge**, **Put on hold**, **Close…**, **Assign to me**, and **Open** for one alarm |
+| Right mouse button, or the menu key | **Acknowledge**, **Put on hold**, **Close…**, **Assign to me**, **Assign to…**, **Priority**, and **Open** for one alarm |
 
 The menu offers what still fits the chosen alarms: an alarm that is in progress is not acknowledged again, a closed
 one is not put on hold. With several alarms chosen an action is done to each chosen alarm it fits, with one question; when
@@ -47,13 +47,21 @@ dialog opens:
   [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, a reason is asked first.
 - **A dialog** shows its number, message, source, time, priority, state, who it is assigned to and
   its history (when, who, what changed, the comment), and the buttons **Acknowledge**, **Put on hold**,
-  **Close…**, **Assign to me** and **Comment**. What is typed into **Comment** goes along with any of them. The
+  **Close…**, **Assign to me** and **Comment**. **Change…** beside the priority and **Assign to…** beside the
+  person it is assigned to change these two. What is typed into **Comment** goes along with any of them. The
   dialog waits until Milestone has the change and then shows it.
 
 ![An alarm at the moment it was raised: two cameras, a short timeline, its facts, its history and the actions](../../../assets/screens/alarm-dialog.png)
 
 **Close…** asks for a comment and, when Milestone keeps reasons for closing, the **Reason for closing**. An alarm
 definition can make the reason or the comment necessary; the dialog says so before anything is sent.
+
+**Assign to…** lists the people whose role in Milestone may see the alarm, and **Nobody**. Administrators are in the list
+when the alarm definition has **Assignable to administrators** switched on. With several alarms chosen it lists who may
+see all of them. Members of a Windows group that is in a role are not listed: Milestone does not name them. When an
+alarm is assigned to nobody, its history has an entry with the time and who did it, but Milestone does not write what was changed.
+
+After a role was made in Milestone it can take about half an hour until its users can change alarms and are in this list.
 
 The address names the alarm (`#viewing/alarm/<id>`): a link opens it for whoever may see it.
 
@@ -73,11 +81,11 @@ Alarms that were there when the page was opened are not announced.
 ## What is written down
 
 Every change is an entry in Activity, also when Milestone refused it: "Alarm acknowledged", "Alarm put on hold",
-"Alarm closed" (with the reason), "Alarm assigned" and "Alarm commented", each with the number and name of the
+"Alarm closed" (with the reason), "Alarm assigned" (to whom), "Alarm priority changed" (from which to which) and "Alarm commented", each with the number and name of the
 alarm.
 
 ## Not built
 
 Alarm definitions are made under [Rules and events](../../guide/rules-events/#alarm-definitions) in the
 Configuration; priorities, states and reasons for closing are set up in the Management Client. Alarms are not
-deleted, their priority is not changed, they are assigned to yourself only, and there is no map of alarms.
+deleted, and there is no map of alarms.
