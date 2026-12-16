@@ -961,8 +961,8 @@ pub async fn remove_export(State(app): State<App>, Extension(me): Extension<Me>,
     done()
 }
 
-/// `GET /api/exports/{id}/file`: a finished export of the user, as a download: its one video
-/// file as it is, or a ZIP of its files (several cameras, parts, still images) with `export.txt`.
+/// `GET /api/exports/{id}/file`: a finished export of the user, as a download: a ZIP of its
+/// files with `export.txt`.
 /// It is sent piece by piece: an export can be larger than what the service should hold at once.
 /// **The download that took everything deletes the export** (`export::Reading`: when the
 /// answer is dropped, with the one entry "Export downloaded"); one that stopped before the end
