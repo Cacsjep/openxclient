@@ -836,6 +836,14 @@
   /* No transition of the colours: from dark to the accent it ran through a reddish brown. */
   .dial-row { position: relative; display: grid; place-items: center; width: var(--ctl); height: var(--ctl); padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 18px rgba(0, 0, 0, 0.45); color: var(--text); cursor: pointer; outline: 0; animation: dial-out var(--t2) var(--ease) calc(var(--n) * 35ms) backwards; }
   .dial-row svg { width: 20px; height: 20px; pointer-events: none; }
+  /* The tasks Milestone is working on: a number on the button, a card under the buttons (tasks.js). */
+  .dial-btn .dial-count { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--fill); color: var(--on-fill); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }
+  .dial-btn[aria-expanded='true'] .dial-count { opacity: 0; }
+  .task-card { width: 280px; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 18px rgba(0, 0, 0, 0.45); animation: dial-out var(--t2) var(--ease) backwards; }
+  .task-card .cap { margin: 0 0 6px; padding: 0; }
+  .task-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
+  .task-head { display: flex; gap: 8px; justify-content: space-between; } .task-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; } .task-bar i { display: block; height: 100%; background: var(--accent); }
   .dial-row::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; } /* no gap between two of them for the mouse to fall through */
   .dial-row:hover, .dial-row:focus-visible { background: color-mix(in srgb, var(--text) 24%, var(--panel)); } .dial-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .dial-row::after { content: attr(aria-label); position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 6px 10px; border-radius: 9px; background: var(--on-bg); color: var(--on-fg); font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; visibility: hidden; }

@@ -2049,6 +2049,17 @@ impl Milestone {
         Ok(list(&all).iter().map(|t| (t["relations"]["self"]["id"].as_str().unwrap_or("").to_string(), s(t, "taskType"), s(t, "state"), t["alreadyCleaned"].as_bool().unwrap_or(false))).filter(|t| !t.0.is_empty()).collect())
     }
 
+    /// The tasks Milestone is still working on, as this login may see them: the name Milestone gives the task, its
+    /// type, state and progress, nothing else (a record repeats what it was started with, passwords included).
+    /// A record not cleaned up whose state says it ended (`Success`, `Completed`, `Error`, …) is not working any more.
+    pub async fn running_tasks(&self) -> Res<Vec<Value>> {
+        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
+        const ENDED: &[&str] = &["success", "completed", "error", "failed", "stopped", "cancelled", "canceled"];
+        Ok(list(&all).iter().filter(|t| !t["alreadyCleaned"].as_bool().unwrap_or(false) && !ENDED.contains(&s(t, "state").to_lowercase().as_str()))
+            .map(|t| json!({ "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
+            .collect())
+    }
+
     /// Whether this login may edit anything of each kind: cameras, hardware, recording servers
     /// and the management server. Asked with its own effective permissions, one request per kind.
     /// `Some(true)`: at least one object has every bit of the Edit action (`GENERIC_WRITE`, by

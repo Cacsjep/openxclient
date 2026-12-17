@@ -808,7 +808,7 @@ fn shown_query(query: Option<&str>) -> String {
 
 /// What the page asks for every few seconds: a line only as detail, unless something is off.
 fn polled(method: &Method, path: &str) -> bool {
-    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall") || path.starts_with("/api/status/"))
+    *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/"))
 }
 
 /// Stands before every route. Gives the request its id (the one the page sent, or a new one),
@@ -3264,6 +3264,7 @@ pub fn routes() -> Router<App> {
         .route("/api/failover/servers/{id}/move", post(servers::move_failover_server))
         .route("/api/mobile/{id}", get(servers::mobile).put(servers::update_mobile))
         .route("/api/recorders/{id}/drivers", get(devadmin::drivers))
+        .route("/api/tasks", get(devadmin::running))
         .route("/api/recorders/{id}/scan", post(devadmin::scan))
         .route("/api/recorders/{id}/scan/express", post(devadmin::scan_express))
         .route("/api/recorders/{id}/hardware", post(devadmin::add_hardware))
@@ -6704,11 +6705,15 @@ mod tests {
         assert_eq!(milestone.lock().unwrap().sent, ["POST tasks/11?task=TaskCleanup", "POST tasks/16?task=TaskCleanup"]);
         let lines = crate::log::seen();
         assert!(lines.iter().any(|l| l.contains("cleaned up the record of task 16 (DeleteIdpUser) that a deleted user left")));
-        // A list that cannot be read: nothing is cleaned up by guessing.
+        // The current tasks: only the one still working, and of it only its name, type, state and progress.
+        let (status, body) = ask(at, "GET", "/api/tasks", &tester, "").await;
+        assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
+        // A list that cannot be read: nothing is cleaned up by guessing, and the page is told Milestone's refusal.
         milestone.lock().unwrap().sent.clear();
         milestone.lock().unwrap().tasks_hidden = true;
         assert_eq!(devadmin::clean_left_user_records(&app.store, &service, Duration::ZERO).await, 0);
         assert!(milestone.lock().unwrap().sent.is_empty());
+        assert_eq!(ask(at, "GET", "/api/tasks", &tester, "").await.0, 403);
     }
 
     #[tokio::test]
