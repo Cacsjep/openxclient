@@ -6075,7 +6075,11 @@ mod tests {
                 "tasks/41" => {
                     let asked = s.lock().unwrap().iter().rev().find(|x| x.contains("?task=")).cloned().unwrap_or_default();
                     let mut record = json!({ "state": "Success", "progress": 100 });
-                    if asked.contains("ActivateLicense") {
+                    // Refused, saying the login back as 2026 R2 does with passwords in other tasks.
+                    if asked.contains("Refused-Secret-7705") {
+                        record = json!({ "state": "Error", "userName": "owner@mail.example", "password": "Refused-Secret-7705", "errorText": "My Milestone refused owner@mail.example with Refused-Secret-7705." });
+                    }
+                    if asked.contains("ActivateLicense") && !asked.contains("Refused-Secret-7705") {
                         record["password"] = json!("Licence-Secret-7701");
                     }
                     if asked.contains("RequestLicense") && file {
@@ -6110,6 +6114,9 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/licenses/activate", &boss, "{\"userName\":\"x\"}").await, (400, "Give the user name and password of My Milestone.".into()));
         assert_eq!(ask(at, "POST", "/api/licenses/change", &boss, "{\"license\":\"not base64!\"}").await, (400, "The file did not arrive whole. Choose it again.".into()));
         assert_eq!(ask(at, "POST", "/api/licenses/truncate", &boss, "{}").await.0, 404);
+        for junk in ["====", "PGxpYz4===", "PG=xYz4=", "PGxpYz4"] {
+            assert_eq!(ask(at, "POST", "/api/licenses/change", &boss, &json!({ "license": junk }).to_string()).await.0, 400, "{junk}");
+        }
         assert!(sent.lock().unwrap().is_empty());
 
         // Online: the login goes to Milestone as it came, the record that repeats it is cleaned up, and the page is answered.
@@ -6135,12 +6142,20 @@ mod tests {
         for (action, detail) in [("Licence activated online", "automatic activation: on"), ("Licence request file made", ""), ("Automatic licence activation stopped", ""), ("Activated licence file taken", "5 bytes"), ("Licence file changed", "5 bytes")] {
             assert!(entries.iter().any(|(e, ok)| *ok && e == &format!("{action}: {detail}")), "{action}: {entries:?}");
         }
+        // Refused: the reason is said, without the login it repeats.
+        let refused = json!({ "userName": "owner@mail.example", "password": "Refused-Secret-7705" }).to_string();
+        let (status, said) = ask(at, "POST", "/api/licenses/activate", &boss, &refused).await;
+        assert!(status == 400 && said.contains("My Milestone refused") && !said.contains("owner@mail.example") && !said.contains("Refused-Secret-7705"), "{status} {said}");
+        assert!(app.store.audit_page("Licence activated online", 0, 5).0.iter().any(|a| !a.success && a.detail.contains("My Milestone refused")));
+        let entries: Vec<(String, bool)> = app.store.audit_page("licen", 0, 20).0.into_iter().map(|a| (format!("{}: {}", a.action, a.detail), a.success)).collect();
         let everything = format!("{entries:?}{:?}", crate::log::seen());
-        assert!(!everything.contains("Licence-Secret-7701") && !everything.contains("owner@mail.example"), "the login of My Milestone is nowhere");
+        for secret in ["Licence-Secret-7701", "Refused-Secret-7705", "owner@mail.example"] {
+            assert!(!everything.contains(secret), "the login of My Milestone is nowhere: {secret}");
+        }
 
         // A request that hands out no file says so, and Activity has it as not done.
         let (milestone, _) = licence_milestone(false);
-        sign_in(&app, "boss-licence-7704", "boss", true, &milestone);
+        sign_in(&app, "boss-licence-7704", "boss2", true, &milestone);
         let (status, said) = ask(at, "POST", "/api/licenses/request", &[("Cookie", "oxc_session=boss-licence-7704"), json], "{}").await;
         assert_eq!((status, said.as_str()), (502, "Milestone made the request but handed out no file. Make it in Management Client."));
         assert!(app.store.audit_page("Licence request file made", 0, 5).0.iter().any(|a| !a.success));

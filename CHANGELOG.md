@@ -9,7 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
-- Statistics: how fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the foot of the Overview, with their settings under System › OpenXClient.
+- Statistics: how fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the bottom of the Overview, with their settings under System › OpenXClient.
 - A failover server that stands in for a recording server is shown at work (in blue), and the recording server it stands in for with a warning, on the Overview, in the tree and on the Recording servers page.
 - Back and Forward of the browser go through the pages of the Configuration and in and out of the Viewing mode.
 - The Overview shows the failover and mobile servers with their state (a mobile server with its version), and of each recording server the bit rate it receives and the bit rate it records.

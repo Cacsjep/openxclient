@@ -372,7 +372,7 @@ impl Act {
                 if content.len() > FILE_AT_MOST {
                     return Err(bad("This file is too large for a licence file."));
                 }
-                if !content.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=') || !content.len().is_multiple_of(4) {
+                if !is_base64(&content) {
                     return Err(bad("The file did not arrive whole. Choose it again."));
                 }
                 Act::File { content, activated: what == "activated" }
@@ -424,7 +424,14 @@ impl Act {
 
 /// How large the file is that `content` (checked base64) holds.
 fn size(content: &str) -> usize {
-    content.len() / 4 * 3 - content.bytes().rev().take_while(|&b| b == b'=').count()
+    (content.len() / 4 * 3).saturating_sub(content.bytes().rev().take_while(|&b| b == b'=').count())
+}
+
+/// Whether `text` (without white space) is base64 as a file is written: whole groups of four, at most two `=`
+/// and only at the end, and something before them.
+fn is_base64(text: &str) -> bool {
+    let body = text.trim_end_matches('=');
+    !body.is_empty() && text.len() - body.len() <= 2 && text.len().is_multiple_of(4) && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
 }
 
 /// The request file in what a task answered: the longest text that is base64 of some length. [U] where
@@ -440,7 +447,7 @@ fn request_file(ended: &Value) -> Option<String> {
     }
     let mut found = vec![];
     walk(ended, &mut found);
-    found.into_iter().max_by_key(|s| s.len()).map(|s| s.chars().filter(|c| !c.is_ascii_whitespace()).collect())
+    found.into_iter().max_by_key(|s| s.len()).map(|s| s.chars().filter(|c| !c.is_ascii_whitespace()).collect::<String>()).filter(|s| is_base64(s))
 }
 
 /// `POST /api/licenses/{what}`: `activate` (`{userName, password, automatic}`), `stop-automatic`, `request`,
@@ -460,6 +467,13 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, axum::ext
         super::devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, TASK_WITHIN, act.doing(), (&me.user, "licence")).await
     }
     .await;
+    // Milestone may repeat the login in why it refused: the user name of My Milestone is not said either.
+    let done = done.map_err(|mut e| {
+        if let (Act::Online { user, .. }, Some(why)) = (&act, e.1["error"].as_str()) {
+            e.1["error"] = json!(why.replace(user.as_str(), "***"));
+        }
+        e
+    });
     // Whatever came of it, the licence may be another now.
     *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     app.conn.invalidate();

@@ -1,5 +1,5 @@
-// Statistics over time (crate::statistics of the service): the page Statistics (key `statistics`, the button at the
-// foot of the Overview) and its settings (key `statsettings`, under System › OpenXClient). For administrators.
+// Statistics over time (crate::statistics of the service): the page Statistics (key `statistics`, the button in the
+// notch at the bottom of the Overview) and its settings (key `statsettings`, under System › OpenXClient). For administrators.
 //
 //   statisticsPage(main, ctx)   four tabs: Milestone, Recording servers, Cameras, This service
 //   statisticsSettings(main, ctx)
@@ -8,7 +8,7 @@
 // under the pointer, the arrow keys move it too. Colours `--st-1` to `--st-4` (app.css), the same order everywhere.
 import { h, fill, icon, when, keep, kept, debounce, bitrate, bytes, plural, toast, byName, matches } from './util.js';
 import { get, put, del } from './api.js';
-import { downloadButton, momentField, confirmDialog, said, shareBar, run, keepFocus, sortable } from './ui.js';
+import { downloadButton, momentField, confirmDialog, said, shareBar, run, keepFocus, sortable, sortChoice } from './ui.js';
 import { card as settingsCard } from './sheet.js';
 
 const MIN = 60_000;
@@ -241,7 +241,7 @@ export function statisticsPage(main, { chrome }) {
         h('tbody', {}, (d.kinds || []).map((k) => h('tr', { tabindex: '0', class: chosen.kind === k.kind ? 'on' : null, dataset: { kind: k.kind }, 'aria-pressed': String(chosen.kind === k.kind) },
           h('td', { class: 'mono' }, k.kind), h('td', { class: 'num', dataset: { value: k.count } }, num(k.count)), h('td', { class: 'num', dataset: { value: k.median ?? '' } }, ms(k.median)),
           h('td', { class: 'num', dataset: { value: k.p95 ?? '' } }, ms(k.p95)), h('td', { class: 'num', dataset: { value: k.max ?? '' } }, ms(k.max)),
-          h('td', { class: 'num', dataset: { value: k.failed } }, k.failed ? said('warn', num(k.failed), 'warn') : '0')))));
+          h('td', { class: 'num', dataset: { value: k.failed ?? '' } }, k.failed ? said('warn', num(k.failed), 'warn') : '0')))));
       sortable(kinds, 'stats.kinds');
       const pick = (row) => { chosen.kind = chosen.kind === row.dataset.kind ? null : row.dataset.kind; read(); };
       kinds.addEventListener('click', (e) => { const row = e.target.closest('tr[data-kind]'); if (row) pick(row); });
@@ -285,13 +285,25 @@ export function statisticsPage(main, { chrome }) {
       const more = h('p', { class: 'sec st-more' });
       let camTable = null;
       const fillRows = () => {
+        // A part of the rows is shown: they are chosen by the order of the column a press chose, not cut first.
         const list = rows.filter((r) => matches(r.name, search));
+        const by = sortChoice('stats.cameras');
+        const field = by && ['name', 'online', 'lost', 'bps', 'fps', 'asked'][by.column];
+        if (field && list.length > ROWS) {
+          const value = (r) => r[field] ?? null;
+          list.sort((a, b) => {
+            const [x, y] = [value(a), value(b)];
+            if (x === null || y === null) return (x === null) - (y === null);
+            const r = typeof x === 'string' ? byName(x, y) : x - y;
+            return by.desc ? -r : r;
+          });
+        }
         const v = (x) => ({ value: x === null || x === undefined ? '' : x });
         fill(tbody, list.slice(0, ROWS).map((r) => h('tr', { tabindex: '0', class: chosen.camera === r.id ? 'on' : null, dataset: { id: r.id }, 'aria-pressed': String(chosen.camera === r.id) },
           h('td', {}, r.name), h('td', { class: 'num', dataset: v(r.online) }, r.online === null ? '–' : `${num(r.online, 1)} %`), h('td', { class: 'num', dataset: v(r.lost) }, r.lost ? said('warn', num(r.lost), 'warn') : '0'),
           h('td', { class: 'num', dataset: v(r.bps) }, rate(r.bps)), h('td', { class: 'num', dataset: v(r.fps) }, fps(r.fps)), h('td', { class: 'num', dataset: v(r.asked) }, fps(r.asked)), h('td', {}, spark(r.spark)))));
         more.textContent = list.length > ROWS ? `${num(list.length - ROWS)} more. Narrow the search to see them.` : '';
-        if (camTable) sortable(camTable, 'stats.cameras');
+        if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
       };
       fillRows();
       find.addEventListener('input', debounce(() => { search = find.value.trim(); fillRows(); }, 150));
@@ -308,7 +320,7 @@ export function statisticsPage(main, { chrome }) {
           rows.length ? (camTable = h('table', { class: 'st-table' },
             h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 6 ? 'num' : null, 'data-nosort': i === 6 ? '' : null }, x)))), tbody))
             : h('ak-empty', { heading: 'No cameras in this range' }), more))));
-      if (camTable) sortable(camTable, 'stats.cameras');
+      if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
     } else {
       const f = d.figures || {};
       kept(h('div', { class: 'st-tab' },
