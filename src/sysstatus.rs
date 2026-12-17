@@ -13,7 +13,7 @@
 //! Modelled on the System Status plugin of mscp (Background/SystemStatusBackgroundPlugin.Health.cs,
 //! HealthModels.cs): probe first, the same calls, the same thresholds for a full storage.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -569,6 +569,8 @@ struct Inner {
     /// A recording server did not answer: its address is asked of Milestone again within `INVENTORY_RETRY`, because a
     /// failover server that stands in for it changes the recording server's own address [M].
     address_doubted: bool,
+    /// Recording servers Milestone gives another address now: their waits after failures are forgotten at their next poll.
+    moved: HashSet<String>,
     token_error: Option<String>,
     rec: HashMap<String, RecLive>,
     dev: HashMap<String, DevLive>,
@@ -891,14 +893,13 @@ impl SysStatus {
         }
         let (recorders, cameras, hardware) = tokio::join!(conn.recorders(), ms.cameras_all(), ms.hardware_all());
         let read = recorders.and_then(|r| Ok((r, cameras?, hardware?)));
-        let mut moved = vec![];
         let mut inner = self.inner.lock().unwrap();
         match read {
             Ok((recorders, cameras, hardware)) => {
                 // A recording server reached at another address now starts afresh there.
                 for r in &recorders {
                     if inner.recorders.iter().any(|old| old.id.eq_ignore_ascii_case(&r.id) && old.uri != r.uri) {
-                        moved.push(r.id.clone());
+                        inner.moved.insert(r.id.to_lowercase());
                         if let Some(l) = inner.rec.get_mut(&r.id.to_lowercase()) {
                             (l.misses, l.state_tried) = (0, None);
                         }
@@ -958,6 +959,10 @@ impl SysStatus {
         let now = Instant::now();
         if r.uri.is_empty() {
             return self.live(r, |l| (l.down, l.misses) = (Some(format!("Milestone gives no address for {}.", r.name)), SHOWN_DOWN_AFTER));
+        }
+        // At a new address it starts afresh: the waits after failures at the old one are forgotten.
+        if self.inner.lock().unwrap().moved.remove(&r.id.to_lowercase()) {
+            recorders.forget_reach(&r.id);
         }
         // Left alone after failures, whoever noted them; a person who presses "Refresh" is answered.
         let reach = recorders.reach(&r.id);

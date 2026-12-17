@@ -177,7 +177,8 @@ export function when(v, how = 'full') {
   if (v === null || v === undefined || v === '') return '';
   const d = v instanceof Date ? v : new Date(v);
   if (Number.isNaN(d.getTime()) || d.getFullYear() < 1971) return '';
-  made[how] ||= new Intl.DateTimeFormat(undefined, FORMS[how] || FORMS.full);
+  // Always on a 24-hour clock, whatever the language (owner's decision, 2026-12-17).
+  made[how] ||= new Intl.DateTimeFormat(undefined, { ...(FORMS[how] || FORMS.full), ...((FORMS[how] || FORMS.full).hour ? { hourCycle: 'h23' } : {}) });
   return made[how].format(d);
 }
 /** A sentence of the service with the moments in it (written as ISO with an offset) shown as every other moment of the page. */

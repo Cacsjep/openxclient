@@ -5351,15 +5351,18 @@ mod tests {
         let (status, read, _) = ask_cookie(at, "GET", &format!("/api/statistics/service?from={}&to={}", (now - 3600) * 1000, now * 1000), &admin, "").await;
         assert_eq!((status, &read["figures"]["people"]), (200, &json!(3.0)), "{read}");
         assert_eq!(ask(at, "GET", "/api/statistics/nothing", &admin, "").await.0, 400);
+        assert_eq!(ask(at, "GET", "/api/statistics/service?from=NaN", &admin, "").await.0, 400, "a half-typed range is no range");
+        // A size out of bounds is refused, and said in Activity.
+        assert_eq!(ask(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":10}").await.0, 400);
+        assert_eq!(app.store.audit_page("Statistics settings changed", 0, 10).0.first().map(|a| a.success), Some(false));
         let (status, file) = ask(at, "GET", &format!("/api/statistics/service/csv?from={}&to={}", (now - 3600) * 1000, now * 1000), &admin, "").await;
         assert!(status == 200 && file.contains("People"), "{file}");
         assert_eq!(app.store.audit_page("Statistics downloaded", 0, 10).1, 1);
-        // Settings: within bounds, said once per change, and nothing for a save that changes nothing.
-        assert_eq!(ask(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":10}").await.0, 400);
+        // Settings: said once per change, and nothing for a save that changes nothing.
         let (status, set, _) = ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"keep\":false,\"maxMb\":2048}").await;
         assert_eq!((status, &set["keep"], &set["maxMb"]), (200, &json!(false), &json!(2048)), "{set}");
         ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"keep\":false}").await;
-        assert_eq!(app.store.audit_page("Statistics settings changed", 0, 10).1, 1);
+        assert_eq!(app.store.audit_page("Statistics settings changed", 0, 10).1, 2, "the refusal and the one change");
         // Delete all: gone, and in Activity.
         let (status, after, _) = ask_cookie(at, "DELETE", "/api/statistics", &admin, "").await;
         assert_eq!((status, &after["since"]), (200, &Value::Null), "{after}");

@@ -28,10 +28,8 @@ pub(super) async fn csv(State(app): State<App>, Extension(Who(who)): Extension<W
     let ask = Ask::parse(&part, &q, now).map_err(bad)?;
     let (from, to) = (ask.from, ask.to);
     let stats = app.statistics.clone();
-    let read = tokio::task::spawn_blocking(move || stats.csv_rows(&ask, now)).await.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The statistics could not be read: {e}")))?;
-    let mut rows = read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
-    let total = rows.len();
-    rows.truncate(CSV_ROWS_AT_MOST);
+    let read = tokio::task::spawn_blocking(move || stats.csv_rows(&ask, now, CSV_ROWS_AT_MOST)).await.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The statistics could not be read: {e}")))?;
+    let (rows, total) = read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
     let said = (total > rows.len()).then(|| format!("{} more rows were left out. Choose a shorter range.", logcsv::thousands((total - rows.len()) as u64)));
     app.store.audit(&who, "Statistics downloaded", &format!("{part}, {} to {}; {} rows as CSV", crate::models::moment(from * 1000), crate::models::moment(to * 1000), logcsv::thousands(rows.len() as u64)), true);
     Ok(logcsv::file(&format!("statistics-{part}"), &["Time", "Series", "Count", "Average", "Lowest", "Median", "95 % within", "Highest", "Failed"], logcsv::in_pieces(rows, |r| r), said))
@@ -49,10 +47,15 @@ fn settings_now(app: &AppState) -> Value {
     out
 }
 
+/// What the settings are now, read away from the request workers (the size is asked of the file).
+async fn answer_settings(app: &App) -> R {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || settings_now(&app)).await.map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The statistics could not be read: {e}")))
+}
+
 /// `GET /api/statistics/settings`: whether statistics are kept, how large they may get, how large they are.
-pub(super) async fn settings(State(app): State<App>) -> Json<Value> {
-    let app2 = app.clone();
-    Json(tokio::task::spawn_blocking(move || settings_now(&app2)).await.unwrap_or(Value::Null))
+pub(super) async fn settings(State(app): State<App>) -> R {
+    answer_settings(&app).await
 }
 
 #[derive(Deserialize)]
@@ -64,28 +67,37 @@ pub(super) struct Asked {
 
 /// `PUT /api/statistics/settings` `{keep, maxMb}`: a smaller size makes the file smaller at once.
 pub(super) async fn put_settings(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Asked>) -> R {
-    let was = Settings::read(&app.store);
     if let Some(mb) = asked.max_mb.filter(|mb| !(MB_LEAST..=MB_MOST).contains(mb)) {
-        return Err(bad(format!("The statistics may take from {MB_LEAST} MB to {} GB, not {mb} MB.", MB_MOST / 1024)));
+        let refused = bad(format!("The statistics may take from {MB_LEAST} MB to {} GB, not {mb} MB.", MB_MOST / 1024));
+        note_refused(&app, &who, "Statistics settings changed", &format!("at most: {mb} MB"), &refused);
+        return Err(refused);
     }
-    let now = Settings { keep: asked.keep.unwrap_or(was.keep), max_mb: asked.max_mb.unwrap_or(was.max_mb) };
-    let mut said = vec![];
-    if now.keep != was.keep {
-        said.push(format!("kept: {} -> {}", if was.keep { "on" } else { "off" }, if now.keep { "on" } else { "off" }));
-    }
-    if now.max_mb != was.max_mb {
-        said.push(format!("at most: {} MB -> {} MB", was.max_mb, now.max_mb));
-    }
+    // Read, changed and written as one: two administrators at once do not undo each other.
+    let (was, now, said, written) = {
+        let _editing = app.store.editing();
+        let was = Settings::read(&app.store);
+        let now = Settings { keep: asked.keep.unwrap_or(was.keep), max_mb: asked.max_mb.unwrap_or(was.max_mb) };
+        let mut said = vec![];
+        if now.keep != was.keep {
+            said.push(format!("kept: {} -> {}", if was.keep { "on" } else { "off" }, if now.keep { "on" } else { "off" }));
+        }
+        if now.max_mb != was.max_mb {
+            said.push(format!("at most: {} MB -> {} MB", was.max_mb, now.max_mb));
+        }
+        let written = if said.is_empty() { Ok(()) } else { kept(app.store.try_set_setting("statistics", &now.json().to_string())) };
+        (was, now, said, written)
+    };
     if !said.is_empty() {
-        kept(app.store.try_set_setting("statistics", &now.json().to_string()))?;
-        app.store.audit(&who, "Statistics settings changed", &said.join("; "), true);
+        note(&app, &who, "Statistics settings changed", &said.join("; "), &written);
+        written?;
         if now.max_mb < was.max_mb {
             let stats = app.statistics.clone();
-            let _ = tokio::task::spawn_blocking(move || stats.prune(chrono::Utc::now().timestamp(), now.max_mb.saturating_mul(1048576))).await;
+            if let Err(e) = tokio::task::spawn_blocking(move || stats.prune(chrono::Utc::now().timestamp(), now.max_mb.saturating_mul(1048576))).await {
+                crate::error!("the statistics were not made smaller {}", crate::log::kv("said", &e.to_string()));
+            }
         }
     }
-    let app2 = app.clone();
-    Ok(Json(tokio::task::spawn_blocking(move || settings_now(&app2)).await.unwrap_or(Value::Null)))
+    answer_settings(&app).await
 }
 
 /// `DELETE /api/statistics`: every statistic is deleted; if they are kept, new ones begin with the next sample.
@@ -94,6 +106,5 @@ pub(super) async fn delete_all(State(app): State<App>, Extension(Who(who)): Exte
     let (bytes, done) = tokio::task::spawn_blocking(move || (stats.usage().0, stats.delete_all())).await.unwrap_or_else(|e| (0, Err(e.to_string())));
     note(&app, &who, "Statistics deleted", &format!("{} MB", bytes.div_ceil(1048576)), &done);
     done.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
-    let app2 = app.clone();
-    Ok(Json(tokio::task::spawn_blocking(move || settings_now(&app2)).await.unwrap_or(Value::Null)))
+    answer_settings(&app).await
 }

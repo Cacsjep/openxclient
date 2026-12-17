@@ -823,16 +823,18 @@ fn management_host(base: &str) -> Option<String> {
 
 /// What a name resolved to, and when; a name that did not resolve too. Windows takes about 2.6 s to give up on a
 /// short name it does not know [M], and every call to a recording server reached through the management server's host
-/// paid that wait before. Keyed by name and port, forgotten after `RESOLVED_FOR`, at most `RESOLVED_AT_MOST` names.
+/// paid that wait before. Keyed by name and port, forgotten after `RESOLVED_FOR` (`UNRESOLVED_FOR` for a name that did not resolve), at most `RESOLVED_AT_MOST` names.
 type Resolved = HashMap<(String, u16), (Instant, Vec<SocketAddr>)>;
 static RESOLVED: LazyLock<Mutex<Resolved>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const RESOLVED_FOR: Duration = Duration::from_secs(300);
+/// A name that did not resolve is asked again sooner: one failed lookup must not hold a recording server back for long.
+const UNRESOLVED_FOR: Duration = Duration::from_secs(30);
 const RESOLVED_AT_MOST: usize = 256;
 
 async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
     let key = (host.to_lowercase(), port);
-    if let Some((at, found)) = RESOLVED.lock().unwrap().get(&key) {
-        if at.elapsed() < RESOLVED_FOR {
+    if let Some((at, found)) = RESOLVED.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        if at.elapsed() < if found.is_empty() { UNRESOLVED_FOR } else { RESOLVED_FOR } {
             return found.clone();
         }
     }
@@ -840,7 +842,7 @@ async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
         Ok(Ok(found)) => found.collect(),
         _ => vec![],
     };
-    let mut all = RESOLVED.lock().unwrap();
+    let mut all = RESOLVED.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|_, (at, _)| at.elapsed() < RESOLVED_FOR);
     if all.len() >= RESOLVED_AT_MOST {
         all.clear();
@@ -950,6 +952,11 @@ impl Recorders {
 
     pub fn reach(&self, id: &str) -> Reach {
         self.reach.lock().unwrap().get(&id.to_lowercase()).cloned().unwrap_or_default()
+    }
+
+    /// A recording server at a new address: what was learned at the old one does not hold it back.
+    pub fn forget_reach(&self, id: &str) {
+        self.reach.lock().unwrap().remove(&id.to_lowercase());
     }
 
     /// For whoever talked to a recording server: it answered.
