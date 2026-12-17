@@ -25,6 +25,7 @@ mod report;
 mod shifts;
 mod store;
 mod sync;
+mod statistics;
 mod sysstatus;
 mod tls;
 mod wall;
@@ -305,6 +306,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         secure: !plain,
         tls,
         place: api::Place::new(data.clone(), &listen),
+        statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
     });
     {
         let number = |key: &str, default: u64| store.setting(key).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(default);
@@ -342,6 +344,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     });
     tokio::spawn(reports.run());
     tokio::spawn(sysstatus::run(state.clone()));
+    tokio::spawn(statistics::run(state.clone()));
     tokio::spawn(api::keep_tidy(state.clone()));
     tokio::spawn(state.wall.clone().run());
     tokio::spawn(changes::run(state.conn.clone()));

@@ -93,6 +93,7 @@ extern "system" {
 extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
     fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut MemoryCounters, size: u32) -> i32;
+    fn GetProcessTimes(process: *mut c_void, created: *mut u64, ended: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     fn CloseHandle(handle: *mut c_void) -> i32;
     fn GetDriveTypeW(root: *const u16) -> u32;
     fn GetSystemWindowsDirectoryW(buffer: *mut u16, len: u32) -> u32;
@@ -133,6 +134,14 @@ pub fn process_memory() -> Option<(u64, u64, u64)> {
     // SAFETY: the handle of the own process needs no closing; `counters` has the size it says.
     let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.size) } != 0;
     ok.then_some((counters.working_set as u64, counters.peak_working_set as u64, counters.pagefile as u64))
+}
+
+/// The processor time this process used so far, kernel and user together, in seconds.
+pub fn process_cpu_seconds() -> Option<f64> {
+    let (mut created, mut ended, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+    // SAFETY: four FILETIMEs (64 bits each, in 100 ns) that the call fills; the handle of the own process needs no closing.
+    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut ended, &mut kernel, &mut user) } != 0;
+    ok.then(|| (kernel + user) as f64 / 10_000_000.0)
 }
 
 /// `machine`: sealed so that every account of this computer can read it, as earlier versions did.

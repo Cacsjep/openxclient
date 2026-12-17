@@ -50,7 +50,8 @@ mod overall;
 mod patrols;
 mod presets;
 pub(crate) mod reasons;
-mod servers;
+pub(crate) mod servers;
+mod statistics;
 mod streams;
 pub(crate) mod support;
 mod viewing;
@@ -378,6 +379,16 @@ pub struct AppState {
     pub tls: Option<Tls>,
     /// Where the service runs and since when, for the server report.
     pub place: Place,
+    /// Statistics over time, in a database of their own.
+    pub statistics: Arc<crate::statistics::Statistics>,
+}
+
+impl AppState {
+    /// How many people are signed in now: each counted once, however many sessions they have.
+    pub fn people(&self) -> usize {
+        let now = Instant::now();
+        self.sessions.lock().unwrap().values().filter(|s| !s.over(now)).map(|s| s.me.user.to_lowercase()).collect::<std::collections::HashSet<_>>().len()
+    }
 }
 
 /// The data folder, the address the page is served at, and when the service started.
@@ -692,7 +703,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -818,6 +829,9 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     let (response, me) = crate::log::with(rid.clone(), admit(&app, request, next, &path, &method)).await;
     let ms = started.elapsed().as_millis();
     let status = response.status().as_u16();
+    if !socket {
+        crate::statistics::route(ms as u64, status < 500);
+    }
     let said = response.extensions().get::<Said>().map(|s| s.0.clone());
     // An address is written as far as an address of this service can be long: the rest is somebody's filling.
     let shown = crate::models::cut(&path, PATH_SHOWN);
@@ -3321,6 +3335,10 @@ pub fn routes() -> Router<App> {
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
         .route("/api/log", get(log_view))
         .route("/api/log/csv", get(logcsv::log))
+        .route("/api/statistics", delete(statistics::delete_all))
+        .route("/api/statistics/settings", get(statistics::settings).put(statistics::put_settings))
+        .route("/api/statistics/{part}", get(statistics::read))
+        .route("/api/statistics/{part}/csv", get(statistics::csv))
         .route("/api/log/settings", get(get_log_settings).put(put_log_settings))
         .route("/api/clientlog", post(client_log))
         .route("/api/tour/shown", post(tour_shown))
@@ -3599,6 +3617,7 @@ mod tests {
             secure: false,
             tls: None,
             place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), "127.0.0.1:0"),
+            statistics: Arc::new(crate::statistics::Statistics::new(std::env::temp_dir().join(format!("oxc-test-statistics-{name}.db")))),
         });
         if let Some(base) = milestone {
             let service = ConnectionSettings { server_url: base.into(), username: "service".into(), password: Some("x".into()), ..Default::default() };
@@ -3755,7 +3774,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -5312,6 +5331,40 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/clientlog", &[cookie, json], "{\"message\":\"m\"}").await, (429, "Too many reports. Wait a minute".into()));
         let now = Instant::now();
         assert!(client_log_takes("a third", now) && client_log_takes("tester", now + Duration::from_secs(61)));
+    }
+
+    #[tokio::test]
+    async fn statistics_are_read_set_and_deleted_by_administrators_only_and_each_change_is_in_activity() {
+        use crate::statistics::{Point, Sample, Val};
+        let fake = fake_milestone();
+        let (app, at) = served("statistics", Some(&fake.base), true).await;
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let sub = log_in(at, "sub", "pw", false).await.2;
+        for (method, path, body) in [("GET", "/api/statistics/service", ""), ("GET", "/api/statistics/service/csv", ""), ("GET", "/api/statistics/settings", ""), ("PUT", "/api/statistics/settings", "{\"keep\":false}"), ("DELETE", "/api/statistics", "")] {
+            assert_eq!(ask(at, method, path, &[("Cookie", &sub), ("Content-Type", "application/json")], body).await.0, 403, "{method} {path}");
+        }
+        // Nothing written yet: the page says so.
+        let (status, read, _) = ask_cookie(at, "GET", "/api/statistics/service", &admin, "").await;
+        assert_eq!((status, &read["empty"]), (200, &json!(true)), "{read}");
+        let now = chrono::Utc::now().timestamp();
+        app.statistics.write(now - now % 30 - 60, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: true, val: Val::Gauge(3.0) }], states: None });
+        let (status, read, _) = ask_cookie(at, "GET", &format!("/api/statistics/service?from={}&to={}", (now - 3600) * 1000, now * 1000), &admin, "").await;
+        assert_eq!((status, &read["figures"]["people"]), (200, &json!(3.0)), "{read}");
+        assert_eq!(ask(at, "GET", "/api/statistics/nothing", &admin, "").await.0, 400);
+        let (status, file) = ask(at, "GET", &format!("/api/statistics/service/csv?from={}&to={}", (now - 3600) * 1000, now * 1000), &admin, "").await;
+        assert!(status == 200 && file.contains("People"), "{file}");
+        assert_eq!(app.store.audit_page("Statistics downloaded", 0, 10).1, 1);
+        // Settings: within bounds, said once per change, and nothing for a save that changes nothing.
+        assert_eq!(ask(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":10}").await.0, 400);
+        let (status, set, _) = ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"keep\":false,\"maxMb\":2048}").await;
+        assert_eq!((status, &set["keep"], &set["maxMb"]), (200, &json!(false), &json!(2048)), "{set}");
+        ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"keep\":false}").await;
+        assert_eq!(app.store.audit_page("Statistics settings changed", 0, 10).1, 1);
+        // Delete all: gone, and in Activity.
+        let (status, after, _) = ask_cookie(at, "DELETE", "/api/statistics", &admin, "").await;
+        assert_eq!((status, &after["since"]), (200, &Value::Null), "{after}");
+        assert_eq!(app.store.audit_page("Statistics deleted", 0, 10).1, 1);
+        assert_eq!(ask_cookie(at, "GET", "/api/statistics/service", &admin, "").await.1["empty"], json!(true));
     }
 
     #[tokio::test]

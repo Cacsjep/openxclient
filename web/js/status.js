@@ -495,7 +495,8 @@ export function statusPage(main, { chrome, options }) {
             line('go:users:warnings', mark(people.warnings ? 'warn' : 'check', people.warnings ? 'warn' : 'ok'), people.warnings ? (people.warnings === 1 ? 'One user has a warning' : `${n(people.warnings)} users have a warning`) : 'No warnings'))),
           card('Work schedules', null, h('div', { class: 'ov-rows' },
             line('go:works', null, 'Schedules', n(people.schedules)), line('go:works', null, 'On shift now', n(people.onShift)), line('go:works', null, 'Deactivated by a schedule', n(people.deactivated)),
-            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet')))) : null));
+            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet')))) : null),
+      S.admin ? h('div', { class: 'ov-foot' }, h('button', { class: 'pill', type: 'button', dataset: { act: 'go:statistics' } }, icon('chart'), 'Statistics')) : null);
     const had = body.firstElementChild;
     if (had?.classList.contains('ov')) morph(had, next); else fill(body, next);
     return EVERY;

@@ -171,6 +171,7 @@ function build() {
         { key: 'activity', kind: 'page', title: 'Activity', icon: 'history' },
         { key: 'log', kind: 'page', title: 'Log', icon: 'info' },
         { key: 'connection', kind: 'page', title: 'Connection', icon: 'cog' },
+        { key: 'statsettings', kind: 'page', title: 'Statistics', icon: 'chart' },
       ] }] : []),
       // Read live from Milestone (XProtect 2026 R1 and newer).
       { key: 'milestone', kind: 'category', title: 'Milestone', icon: 'folder', kids: [
@@ -259,7 +260,7 @@ export const allNodes = () => build();
 /** The area that holds a key: the first of the nodes above it, else the key itself; Overview is no area. */
 function areaOf(key, above) {
   const head = key.split('/')[0];
-  if (head === 'overview' || key === 'status') return '';
+  if (head === 'overview' || key === 'status' || head === 'statistics') return ''; // Statistics are opened from the Overview
   if (head === 'status') return 'servers';
   return above[0] || head;
 }
@@ -337,7 +338,7 @@ export function select(key, { follow = true } = {}) {
   if (!key.startsWith('many:')) picked.clear(); // the page of several cameras is about the chosen rows: they stay chosen
   const parts = key.split('/');
   const head = parts[0];
-  const above = head.startsWith('dev:') ? ['devices'] : head.startsWith('dg:') ? devGroupWay(head) : head.startsWith('users:') || head === 'groups' ? ['security', 'usersroot'] : head.startsWith('group:') ? ['security', 'usersroot', 'groups'] : head.startsWith('role:') || ['usersroot', 'roles', 'works', 'idp'].includes(head) ? ['security', ...(head.startsWith('role:') ? ['roles'] : [])] : head.startsWith('work:') ? ['security', 'works'] : ['activity', 'connection', 'reports', 'log'].includes(head) ? ['system', 'openxclient'] : head.startsWith('mslog:') || head === 'licenses' ? ['system', 'milestone']
+  const above = head.startsWith('dev:') ? ['devices'] : head.startsWith('dg:') ? devGroupWay(head) : head.startsWith('users:') || head === 'groups' ? ['security', 'usersroot'] : head.startsWith('group:') ? ['security', 'usersroot', 'groups'] : head.startsWith('role:') || ['usersroot', 'roles', 'works', 'idp'].includes(head) ? ['security', ...(head.startsWith('role:') ? ['roles'] : [])] : head.startsWith('work:') ? ['security', 'works'] : ['activity', 'connection', 'reports', 'log', 'statsettings'].includes(head) ? ['system', 'openxclient'] : head.startsWith('mslog:') || head === 'licenses' ? ['system', 'milestone']
     : ['recorders', 'failover', 'mobile'].includes(head) ? ['servers'] : head.startsWith('mobile:') ? ['servers', 'mobile'] : head.startsWith('fo:group:') ? ['servers', 'failover']
     : head.startsWith('fo:server:') ? ['servers', 'failover', failoverGroupOf(head.slice(10)) ? `fo:group:${failoverGroupOf(head.slice(10)).id}` : 'fo:none']
     : head.startsWith('rx:') ? ['rx', ...(EVENT_KINDS.has(head.slice(3)) ? [EVENTS_KEY] : [])] : [];

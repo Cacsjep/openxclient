@@ -1000,6 +1000,7 @@ impl Recorders {
             other => other,
         };
         let ms = started.elapsed().as_millis();
+        crate::statistics::recorder_call(&r.id, ms as u64, matches!(reply, Reply::State(_)));
         match reply {
             Reply::State(state) => {
                 crate::debug!("GetRecorderStatus ok recorder={} ms={ms} {} {}", r.id, crate::log::kv("attach", &state.attach.to_string()), crate::log::kv("connection", &state.connection.to_string()));
@@ -1092,6 +1093,7 @@ impl Recorders {
             }
         }
         let ms = started.elapsed().as_millis();
+        crate::statistics::recorder_call(&r.id, ms as u64, result.is_ok());
         match result {
             Ok(value) => {
                 if ms >= 1500 {
