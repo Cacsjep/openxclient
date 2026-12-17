@@ -1,6 +1,6 @@
 ---
-// The feature completeness sheet, drawn from src/data/features.json: the percentage and its rule, the counts, then a
-// table per area of what Milestone's clients offer, then what only OpenXClient has. Change the data file, not this.
+// The feature completeness sheet, drawn from src/data/features.json: the percentage and its rule, the counts, then one
+// table of what Milestone's clients offer (searched, filtered, grouped and sorted in the page), then what only OpenXClient has. Change the data file, not this.
 import StatusMark from './StatusMark.astro';
 import { data, rows, counted, percent, rule, kinds, efforts, type Row } from '../lib/features';
 
@@ -13,6 +13,7 @@ const plan = (p?: string) => (p ? data.plans[p as keyof typeof data.plans] ?? p 
 const source = (s?: string) => (s ?? '').split(';').map((x) => x.trim()).filter(Boolean)
 	.map((x) => data.sources[x as keyof typeof data.sources] ?? x).join('; ');
 const link = (docs?: string) => (docs ? `${base}${docs}` : '');
+const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.client === k));
 ---
 
 <div class="fs not-content">
@@ -43,38 +44,178 @@ const link = (docs?: string) => (docs ? `${base}${docs}` : '');
 	</details>
 </div>
 
-{data.areas.map((area) => (
-	<>
-		<h2 id={slug(area.title)}>{area.title}</h2>
-		<div class="fs-table not-content">
-			<table>
-				<thead>
-					<tr><th scope="col">In Milestone</th><th scope="col">Status</th><th scope="col">Effort</th><th scope="col">OpenXClient</th></tr>
-				</thead>
-				<tbody>
-					{(area.items as Row[]).map((r) => (
-						<tr>
-							<th scope="row">
-								{r.docs ? <a href={link(r.docs)}>{r.name}</a> : r.name}
-								<span class="fs-client">{client(r.client)}</span>
-							</th>
-							<td class="fs-st">
-								<StatusMark kind={r.status === 'missing' && r.plan === 'planned' ? 'planned' : r.status} label={status(r.status)} />
-								{r.plan && <span class="fs-plan">{plan(r.plan)}</span>}
-							</td>
-							<td class="fs-st">{r.effort ? <StatusMark kind={r.effort} label={effort(r.effort)} /> : <span class="fs-none" aria-label="Not applicable">–</span>}</td>
-							<td>
-								{r.text}
-								{r.where && <span class="fs-where"><code>{r.where}</code></span>}
-								{r.source && <span class="fs-source">Source: {source(r.source)}</span>}
-							</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
-	</>
-))}
+<h2 id="rows">Row by row</h2>
+<div class="fs-rows not-content">
+	<div class="fs-tools" hidden>
+		<input type="search" class="fs-find" placeholder="Search" aria-label="Search the rows" />
+		<label>Status <select data-f="status"><option value="">All</option>{Object.entries(data.statuses).map(([k, v]) => <option value={k}>{v.label}</option>)}</select></label>
+		<label>Plan <select data-f="plan"><option value="">All</option>{Object.entries(data.plans).map(([k, v]) => <option value={k}>{v}</option>)}</select></label>
+		<label>Effort <select data-f="effort"><option value="">All</option>{Object.entries(data.efforts).map(([k, v]) => <option value={k}>{v.label}</option>)}</select></label>
+		<label>Client <select data-f="client"><option value="">All</option>{clientKeys.map((k) => <option value={k}>{client(k)}</option>)}</select></label>
+		<label>Group by <select class="fs-group-by"><option value="area">Area</option><option value="status">Status</option><option value="effort">Effort</option><option value="client">Client</option><option value="">Nothing</option></select></label>
+		<span class="fs-shown" aria-live="polite"></span>
+	</div>
+	<div class="fs-table">
+		<table class="by-area">
+			<thead>
+				<tr>
+					<th scope="col" data-sort="name"><button type="button">In Milestone</button></th>
+					<th scope="col" data-sort="status"><button type="button">Status</button></th>
+					<th scope="col" data-sort="effort"><button type="button">Effort</button></th>
+					<th scope="col">OpenXClient</th>
+				</tr>
+			</thead>
+			<tbody>
+				{data.areas.map((area, a) => (
+					<>
+						<tr class="fs-group"><th colspan="4" scope="colgroup">{area.title}<span>{area.items.length}</span></th></tr>
+						{(area.items as Row[]).map((r) => (
+							<tr class="fs-row" data-area={a} data-name={r.name} data-status={r.status} data-plan={r.plan ?? ''} data-effort={r.effort ?? ''} data-client={r.client}>
+								<th scope="row">
+									{r.docs ? <a href={link(r.docs)}>{r.name}</a> : r.name}
+									<span class="fs-client">{client(r.client)}<span class="fs-area"> · {area.title}</span></span>
+								</th>
+								<td class="fs-st">
+									<StatusMark kind={r.status === 'missing' && r.plan === 'planned' ? 'planned' : r.status} label={status(r.status)} />
+									{r.plan && <span class="fs-plan">{plan(r.plan)}</span>}
+								</td>
+								<td class="fs-st">{r.effort ? <StatusMark kind={r.effort} label={effort(r.effort)} /> : <span class="fs-none" aria-label="Not applicable">–</span>}</td>
+								<td>
+									{r.text}
+									{r.where && <span class="fs-where"><code>{r.where}</code></span>}
+									{r.source && <span class="fs-source">Source: {source(r.source)}</span>}
+								</td>
+							</tr>
+						))}
+					</>
+				))}
+				<tr class="fs-empty" hidden><td colspan="4">No row matches.</td></tr>
+			</tbody>
+		</table>
+	</div>
+</div>
+
+<script>
+	// The table of all rows: search, filters, grouping and sorting in the page, kept in the address (?q=…&effort=…) so that
+	// a view can be shared. Without the script the rows stand grouped by area, as written.
+	const box = document.querySelector<HTMLElement>('.fs-rows');
+	if (box) {
+		const table = box.querySelector('table')!;
+		const body = table.tBodies[0];
+		const tools = box.querySelector<HTMLElement>('.fs-tools')!;
+		const find = box.querySelector<HTMLInputElement>('.fs-find')!;
+		const filters = [...box.querySelectorAll<HTMLSelectElement>('select[data-f]')];
+		const groupBy = box.querySelector<HTMLSelectElement>('.fs-group-by')!;
+		const shown = box.querySelector<HTMLElement>('.fs-shown')!;
+		const empty = body.querySelector<HTMLElement>('.fs-empty')!;
+		const rows = [...body.querySelectorAll<HTMLTableRowElement>('tr.fs-row')];
+		const areas = [...body.querySelectorAll<HTMLTableRowElement>('tr.fs-group')].map((g) => g.firstElementChild!.firstChild!.textContent ?? '');
+		const words = new Map(rows.map((r) => [r, (r.textContent ?? '').toLowerCase()]));
+		const place = new Map(rows.map((r, i) => [r, i]));
+		const text = (s: HTMLSelectElement, v: string) => [...s.options].find((o) => o.value === v)?.text ?? v;
+		const pick = (k: string) => filters.find((f) => f.dataset.f === k)!;
+
+		// Missing rows by their plan, so that "Status" lists what is closest to being built first.
+		const statusOf = (r: HTMLElement) => (r.dataset.status === 'missing' ? `missing ${r.dataset.plan}` : r.dataset.status!);
+		const STATUS = ['built', 'differ', 'missing planned', 'missing not planned', 'missing left out'];
+		const statusWord = (k: string) => (k.startsWith('missing ') ? `Missing, ${text(pick('plan'), k.slice(8)).toLowerCase()}` : text(pick('status'), k));
+		const EFFORT = [...pick('effort').options].map((o) => o.value).filter(Boolean);
+		const effortIndex = (r: HTMLElement) => (r.dataset.effort ? EFFORT.indexOf(r.dataset.effort) : EFFORT.length);
+		const CLIENT = [...pick('client').options].map((o) => o.value).filter(Boolean);
+		const groups: Record<string, { of: (r: HTMLElement) => number; word: (i: number) => string }> = {
+			area: { of: (r) => Number(r.dataset.area), word: (i) => areas[i] },
+			status: { of: (r) => STATUS.indexOf(statusOf(r)), word: (i) => statusWord(STATUS[i]) },
+			effort: { of: effortIndex, word: (i) => (i < EFFORT.length ? text(pick('effort'), EFFORT[i]) : 'No effort: built') },
+			client: { of: (r) => CLIENT.indexOf(r.dataset.client!), word: (i) => text(pick('client'), CLIENT[i]) },
+		};
+		const sorts: Record<string, (r: HTMLElement) => number | string> = {
+			name: (r) => r.dataset.name!.toLowerCase(),
+			status: (r) => STATUS.indexOf(statusOf(r)),
+			effort: effortIndex,
+		};
+		let sort = '';
+		let down = false;
+
+		const draw = () => {
+			const q = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+			const keep = rows.filter((r) => q.every((w) => words.get(r)!.includes(w))
+				&& filters.every((f) => !f.value || r.dataset[f.dataset.f!] === f.value));
+			const by = sorts[sort];
+			const g = groups[groupBy.value];
+			keep.sort((a, b) => {
+				const ga = g ? g.of(a) - g.of(b) : 0;
+				if (ga) return ga;
+				if (by) {
+					const x = by(a), y = by(b);
+					const c = typeof x === 'number' ? x - (y as number) : x.localeCompare(y as string, 'en', { numeric: true });
+					if (c) return down ? -c : c;
+				}
+				return place.get(a)! - place.get(b)!;
+			});
+			const out: HTMLTableRowElement[] = [];
+			let last = NaN;
+			for (const r of keep) {
+				if (g && g.of(r) !== last) {
+					last = g.of(r);
+					const head = document.createElement('tr');
+					head.className = 'fs-group';
+					const th = document.createElement('th');
+					th.colSpan = 4;
+					th.scope = 'colgroup';
+					const n = document.createElement('span');
+					n.textContent = String(keep.filter((x) => g.of(x) === last).length);
+					th.append(g.word(last), n);
+					head.append(th);
+					out.push(head);
+				}
+				out.push(r);
+			}
+			for (const r of rows) r.hidden = !keep.includes(r);
+			body.replaceChildren(...out, empty, ...rows.filter((r) => r.hidden));
+			empty.hidden = keep.length > 0;
+			table.classList.toggle('by-area', groupBy.value === 'area');
+			shown.textContent = keep.length === rows.length ? `${rows.length} rows` : `${keep.length} of ${rows.length} rows`;
+			for (const th of table.tHead!.querySelectorAll<HTMLElement>('th[data-sort]')) {
+				if (th.dataset.sort === sort) th.setAttribute('aria-sort', down ? 'descending' : 'ascending');
+				else th.removeAttribute('aria-sort');
+			}
+			const url = new URL(location.href);
+			const put = (k: string, v: string) => (v ? url.searchParams.set(k, v) : url.searchParams.delete(k));
+			put('q', find.value.trim());
+			for (const f of filters) put(f.dataset.f!, f.value);
+			put('group', groupBy.value === 'area' ? '' : groupBy.value || 'none');
+			put('sort', sort ? `${sort}${down ? '-desc' : ''}` : '');
+			history.replaceState(history.state, '', url);
+		};
+
+		const asked = new URLSearchParams(location.search);
+		find.value = asked.get('q') ?? '';
+		for (const f of filters) {
+			const v = asked.get(f.dataset.f!) ?? '';
+			if ([...f.options].some((o) => o.value === v)) f.value = v;
+		}
+		const group = asked.get('group');
+		if (group === 'none') groupBy.value = '';
+		else if (group && group in groups) groupBy.value = group;
+		const [s, d] = (asked.get('sort') ?? '').split('-');
+		if (s in sorts) { sort = s; down = d === 'desc'; }
+
+		find.addEventListener('input', draw);
+		for (const f of [...filters, groupBy]) f.addEventListener('change', draw);
+		for (const th of table.tHead!.querySelectorAll<HTMLElement>('th[data-sort]')) {
+			// Ascending, descending, then the order of the sheet again.
+			th.querySelector('button')!.addEventListener('click', () => {
+				const k = th.dataset.sort!;
+				if (sort !== k) { sort = k; down = false; }
+				else if (!down) down = true;
+				else sort = '';
+				draw();
+			});
+		}
+		tools.hidden = false;
+		draw();
+	}
+</script>
 
 <h2 id="only-in-openxclient">Only in OpenXClient</h2>
 <p>{data.extras.intro}</p>
@@ -250,6 +391,84 @@ const link = (docs?: string) => (docs ? `${base}${docs}` : '');
 		background: none;
 		padding: 0;
 		overflow-wrap: anywhere;
+	}
+	.fs-tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 0.9rem;
+		margin-top: 1rem;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-3);
+	}
+	.fs-tools[hidden] {
+		display: none;
+	}
+	.fs-tools label {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.fs-tools input, .fs-tools select {
+		font: inherit;
+		color: var(--sl-color-white);
+		background: var(--sl-color-gray-6);
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.3rem;
+		padding: 0.3rem 0.5rem;
+	}
+	.fs-tools input {
+		flex: 1 1 12rem;
+		min-width: 10rem;
+	}
+	.fs-tools input:focus-visible, .fs-tools select:focus-visible, .fs-table thead button:focus-visible {
+		outline: 2px solid var(--sl-color-text-accent);
+		outline-offset: 1px;
+	}
+	.fs-shown {
+		margin-left: auto;
+		font-variant-numeric: tabular-nums;
+	}
+	.fs-table thead button {
+		all: unset;
+		cursor: pointer;
+	}
+	.fs-table thead th[data-sort] button::after {
+		content: '↕';
+		margin-left: 0.3rem;
+		opacity: 0.35;
+	}
+	.fs-table thead th[aria-sort='ascending'] button::after {
+		content: '↑';
+		opacity: 1;
+	}
+	.fs-table thead th[aria-sort='descending'] button::after {
+		content: '↓';
+		opacity: 1;
+	}
+	.fs-table thead th[aria-sort] {
+		color: var(--sl-color-white);
+	}
+	/* The heads of the groups are made by the script, so the scoped rules do not reach them. */
+	.fs-table :global(tr.fs-group th) {
+		padding: 1.4rem 0.75rem 0.6rem;
+		border-bottom: 1px solid var(--sl-color-gray-5);
+		text-align: left;
+		font-size: var(--sl-text-base);
+		font-weight: 700;
+		color: var(--sl-color-white);
+	}
+	.fs-table :global(tr.fs-group span) {
+		margin-left: 0.5rem;
+		font-size: var(--sl-text-xs);
+		font-weight: 400;
+		color: var(--sl-color-gray-3);
+	}
+	.by-area .fs-area {
+		display: none;
+	}
+	.fs-empty td {
+		color: var(--sl-color-gray-3);
 	}
 	.fs-none {
 		color: var(--sl-color-gray-4);

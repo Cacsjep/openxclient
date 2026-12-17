@@ -7,6 +7,10 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+### Changed
+
+- The feature completeness page is one table that can be searched, filtered by status, plan, effort and client, grouped and sorted; the address keeps the choice, so a view can be shared.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
