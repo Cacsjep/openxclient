@@ -55,6 +55,7 @@ const CARDS = {
 const SHORT = [[/^At most \d+ people/, 'Too many viewers'], [/^At most \d+ camera streams/, 'Too many live views'], [/did not answer the request for video/, 'No answer from the recording server'], [/not running/i, 'Not running']];
 
 const HAS_CODECS = typeof window !== 'undefined' && 'VideoDecoder' in window && 'EncodedVideoChunk' in window;
+const LOOK_EVERY = 120_000; // a view that fell back to JPEG looks this often whether the video can be decoded now
 const refused = new Set(); // codecs this browser said it cannot decode: asked as JPEG at once
 const views = new Set(); // every view that was started and not destroyed
 // Cameras that were just added or enabled and are followed until their recording server runs them
@@ -172,6 +173,8 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   let cfg = null; // the last config message
   let mode = 'video'; // video | jpeg | asked (JPEG was asked for and has not begun)
   let onlyJpeg = !HAS_CODECS; // this view gave up on decoding
+  let given = ''; // the codec it gave up on
+  let nextLook = 0; // when it is looked whether the camera sends another one
   let ways = []; // how the stream can be decoded
   let way = 0;
   let cur = null; // { dec, config, prefixed }
@@ -366,10 +369,39 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   }
 
   function askJpeg(why) {
+    given = cfg?.codec || '';
+    nextLook = performance.now() + LOOK_EVERY;
     closeDecoder();
     mode = 'asked';
     say('fallback', why);
     send({ type: 'mode', want: 'jpeg' });
+  }
+
+  /**
+   * This view shows JPEG because this browser could not decode the video. Somebody may have set the
+   * camera to another codec since, and the JPEG pictures do not tell: a short second connection
+   * asks what the video is now. The pictures go on meanwhile.
+   */
+  function lookAgain() {
+    nextLook = performance.now() + LOOK_EVERY;
+    const mine = epoch;
+    let socket;
+    try { socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${tile ? 'tile' : 'full'}`)); } catch { return; }
+    const done = () => { clearTimeout(timer); socket.onmessage = null; try { socket.close(); } catch { /* gone already */ } };
+    const timer = setTimeout(done, 10_000);
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = async (e) => {
+      if (mine !== epoch || dead) return done();
+      let m = null;
+      try { m = typeof e.data === 'string' ? JSON.parse(e.data) : null; } catch { /* not for us */ }
+      if (m?.type !== 'config') return undefined;
+      done();
+      if (m.kind === 'jpeg' || m.codec === given || refused.has(m.codec) || !(await decodable(m)).length || mine !== epoch || dead || mode !== 'jpeg') return undefined;
+      onlyJpeg = false;
+      errors = [];
+      say('video again', m.codec);
+      return send({ type: 'mode', want: 'video' });
+    };
   }
 
   function openDecoder() {
@@ -651,6 +683,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (ws && phase === 'live' && now - aliveAt > STALL) return lost('no picture for 5 s');
     if (ws && phase === 'connecting' && now - connectAt > PATIENCE) return lost('nothing came');
     if (phase === 'live' && attempt && now - liveSince > HEALTHY) attempt = 0;
+    if (given && HAS_CODECS && phase === 'live' && mode === 'jpeg' && now >= nextLook) lookAgain();
     boxW = el.clientWidth;
     boxH = el.clientHeight;
     if (phase === 'waiting' || phase === 'retry') countdown();

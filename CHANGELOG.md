@@ -27,6 +27,7 @@ short line in plain words (what the user gets, not how).
 ### Fixed
 
 - The column filter of the Roles page no longer goes on filtering after the page was left and opened again with an empty field.
+- A live picture that fell back to JPEG because the browser cannot play the camera's codec goes back to video by itself when the camera is set to a codec it can play.
 - XVideo-Wall: cameras of an entry with “Into cell” are all shown, also when the grid that shows has fewer cells.
 
 ## [0.2.0] - 2026-12-16
