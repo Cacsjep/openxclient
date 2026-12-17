@@ -70,6 +70,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Viewing mode and views', slug: 'viewing/views' },
 						{ label: 'Live', slug: 'viewing/live' },
+						{ label: 'Latency', slug: 'viewing/latency' },
 						{ label: 'Archive', slug: 'viewing/archive' },
 						{ label: 'PTZ', slug: 'viewing/ptz' },
 						{ label: 'Snapshot and export', slug: 'viewing/export' },
