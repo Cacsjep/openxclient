@@ -1050,7 +1050,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
       // whatever its size, so that the picture stays; the cell asks for another stream once it rests (sharpen).
       for (const c of firstOf.values()) {
         const again = spare.get(c.cam.id);
-        if (again) { spare.delete(c.cam.id); c.live = again.live; c.size = again.size; c.box.prepend(again.live.el); } else liveInto(c, sizeOf(c));
+        if (again) {
+          spare.delete(c.cam.id);
+          c.live = again.live;
+          c.size = again.size;
+          again.live.el.classList.toggle('live-full', cells.length === 1); // the look of where it is now
+          again.live.el.classList.toggle('live-tile', cells.length !== 1);
+          c.box.prepend(again.live.el);
+        } else liveInto(c, sizeOf(c));
         // The live picture first, the tools of the cell over it (below).
       }
     } else if (withCam.length) {
@@ -1123,8 +1130,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     big = i;
     grid.classList.toggle('one-big', big !== null);
     for (const c of cells) { c.box.classList.toggle('big', c.index === big); const b = c.box.querySelector('.vw-tool.size'); if (b) { b.innerHTML = c.index === big ? I.small : I.large; b.dataset.tip = c.index === big ? 'Back to the grid (double click)' : 'Enlarge (double click)'; b.setAttribute('aria-label', b.dataset.tip); } }
-    // A live cell gets the full picture while it is large, and the small one again after.
-    if (mode === 'live' && cells.length > 1) for (const n of [was, big]) { const c = cells[n]?.same || cells[n]; if (c?.live && c.size !== sizeOf(c)) liveInto(c, sizeOf(c)); }
+    // A live cell asks at once for the stream its new size needs, when that is another step.
+    if (mode === 'live' && cells.length > 1) for (const n of [was, big]) { const c = cells[n]?.same || cells[n]; if (c?.live && !sameStep(c.size, sizeOf(c))) liveInto(c, sizeOf(c)); }
     if (big !== null) select(big);
     if (mode === 'archive' && line) line.cameras(rowsShown());
     paintFigures();

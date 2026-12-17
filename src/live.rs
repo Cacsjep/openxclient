@@ -291,6 +291,13 @@ pub enum Size {
 /// The longer side of a picture a page may ask for; beyond the last it asks for the full stream. Few, so
 /// that the viewers of a camera share their streams.
 pub const STEPS: [u16; 5] = [480, 640, 960, 1280, 1920];
+/// The shapes a page may ask in, as the shorter side of each step: 16:9, 4:3 and 1:1, either way up. Few too, so
+/// that nobody opens a stream of a camera per shape.
+fn shorter_sides(long: u16) -> [u16; 3] {
+    [long / 16 * 9, long / 4 * 3, long]
+}
+/// Streams of one camera one person may hold at once (cells of other sizes, a tile and the Viewing mode).
+const STREAMS_OF_A_CAMERA: usize = 4;
 
 impl Size {
     /// `full`, `tile` (what pages before the steps asked for: 480 × 270) or `<width>x<height>` with
@@ -302,7 +309,8 @@ impl Size {
             Some(t) => {
                 let (w, h) = t.split_once('x')?;
                 let (w, h) = (w.parse::<u16>().ok()?, h.parse::<u16>().ok()?);
-                (w > 0 && h > 0 && STEPS.contains(&w.max(h))).then_some(Size::Up(w, h))
+                let (long, short) = (w.max(h), w.min(h));
+                (STEPS.contains(&long) && shorter_sides(long).contains(&short)).then_some(Size::Up(w, h))
             }
         }
     }
@@ -988,6 +996,9 @@ impl Live {
             Some(stream) if full(stream) => return Err(format!("At most {} people can watch the same camera at once, and that many do. Try again when one of them has closed it.", self.limits.max_viewers)),
             Some(stream) => stream.clone(),
             None if streams.len() >= self.limits.max_upstreams => return Err(format!("At most {} camera streams can be open at once, and that many are. Close one of them to see this one.", self.limits.max_upstreams)),
+            None if streams.iter().filter(|(k, s)| k.camera == key.camera && s.people.lock().unwrap().contains_key(who)).count() >= STREAMS_OF_A_CAMERA => {
+                return Err(format!("You have {STREAMS_OF_A_CAMERA} streams of this camera open at once. Close one of them to open another."))
+            }
             None => {
                 let stream = Arc::new(Stream::new(key.clone(), &self.limits));
                 streams.insert(key.clone(), stream.clone());
@@ -1647,9 +1658,12 @@ pub(crate) mod tests {
         assert_eq!(Size::parse(Some("full")), Some(Size::Full));
         assert_eq!(Size::parse(Some("tile")), Some(Size::Up(480, 270)));
         assert_eq!(Size::parse(Some("960x720")), Some(Size::Up(960, 720)));
+        assert_eq!(Size::parse(Some("640x640")), Some(Size::Up(640, 640)));
+        assert_eq!(Size::parse(Some("1920x1080")), Some(Size::Up(1920, 1080)));
         // A camera turned upright: the longer side is the height.
         assert_eq!(Size::parse(Some("360x640")), Some(Size::Up(360, 640)));
-        for bad in ["huge", "1000x500", "0x480", "640x0", "x", "640x", "70000x480", "640x480x1", "2560x1440"] {
+        // Only the steps and their three shapes: odd shapes would each be a stream of their own.
+        for bad in ["huge", "1000x500", "0x480", "640x0", "x", "640x", "70000x480", "640x480x1", "2560x1440", "1920x1", "1920x1079", "640x400"] {
             assert_eq!(Size::parse(Some(bad)), None, "{bad}");
         }
         assert_eq!(key_of(CAMERA, Mode::Video, Size::Up(360, 640)).hint(), Some((360, 640)));
@@ -2645,6 +2659,17 @@ pub(crate) mod tests {
         let seen = one.until("key").await;
         assert!(ends_with(&seen, &["state:live", "key"]) && !words(&seen).contains(&"delta".to_string()), "{:?}", words(&seen));
         assert_eq!(b.fake.get(|s| s.connects.len()), before, "the socket was kept");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_person_holds_at_most_four_streams_of_one_camera() {
+        let b = bench(Limits::default()).await;
+        let sizes = [Size::Full, Size::Up(480, 270), Size::Up(640, 360), Size::Up(960, 540)];
+        let _held: Vec<_> = sizes.iter().map(|s| b.live.join(&key_of(CAMERA, Mode::Video, *s), "ann").unwrap()).collect();
+        assert_eq!(b.live.join(&key_of(CAMERA, Mode::Video, Size::Up(1280, 720)), "ann").err().unwrap(), "You have 4 streams of this camera open at once. Close one of them to open another.");
+        // A stream that is open already is joined, and somebody else is not held back.
+        let _again = b.live.join(&key_of(CAMERA, Mode::Video, Size::Up(640, 360)), "ann").unwrap();
+        let _bob = b.live.join(&key_of(CAMERA, Mode::Video, Size::Up(1280, 720)), "bob").unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

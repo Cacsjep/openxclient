@@ -417,7 +417,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       tools.hidden = true;
       lives = list.map((c) => liveView({ cameraId: c.id, name: c.name, size: 'tile', open: false }));
       fill(grid, ...lives.map((v) => h('div', { class: 'al-cell' }, v.el)));
-      for (const v of lives) v.start();
+      for (const v of lives) { v.sharpen(1, client.fit === 'fill'); v.start(); }
     };
     let why = null; // the reason given in this dialog, when one is asked (reasons.js): asked once
     // The service refused the recordings for want of a reason (asked since the dialog was opened): Live, and the question.
@@ -464,7 +464,10 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       askReason().then((given) => { if (!here()) return; if (given === null) { seg.value = 'live'; return; } why = given; if (seg.value === 'archive') recorded(); });
     });
     // The settings of this browser for the cells of the Viewing mode (client.js), as classes: no player is touched.
-    const dress = () => { el.classList.toggle('dots', client.dots); el.classList.toggle('fills', client.fit === 'fill'); el.classList.toggle('name-hover', client.name === 'hover'); };
+    const dress = () => {
+      el.classList.toggle('dots', client.dots); el.classList.toggle('fills', client.fit === 'fill'); el.classList.toggle('name-hover', client.name === 'hover');
+      for (const v of lives) v.sharpen(1, client.fit === 'fill'); // a filled picture needs more pixels, and asks for them
+    };
     const undress = onClient(dress);
     dress();
     live();

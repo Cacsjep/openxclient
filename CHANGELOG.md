@@ -10,7 +10,7 @@ short line in plain words (what the user gets, not how).
 ### Added
 
 - The smart bar changes each Viewing setting of the Client Settings at once: stream statistics, recording and motion dots, camera name, picture, adaptive streaming and the sound of a new alarm.
-- Client Setting **Adaptive streaming** (on): a live cell is sent the camera's smallest live stream that is large enough for it.
+- Client Setting **Adaptive streaming**, on by default: a live cell is sent the camera's smallest live stream that is large enough for it.
 
 ### Changed
 

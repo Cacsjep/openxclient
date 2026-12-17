@@ -123,7 +123,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		const CLIENT = [...pick('client').options].map((o) => o.value).filter(Boolean);
 		const groups: Record<string, { of: (r: HTMLElement) => number; word: (i: number) => string }> = {
 			area: { of: (r) => Number(r.dataset.area), word: (i) => areas[i] },
-			status: { of: (r) => STATUS.indexOf(statusOf(r)), word: (i) => statusWord(STATUS[i]) },
+			status: { of: (r) => STATUS.indexOf(statusOf(r)), word: (i) => (i < 0 ? 'Missing' : statusWord(STATUS[i])) },
 			effort: { of: effortIndex, word: (i) => (i < EFFORT.length ? text(pick('effort'), EFFORT[i]) : 'No effort: built or built differently') },
 			client: { of: (r) => CLIENT.indexOf(r.dataset.client!), word: (i) => text(pick('client'), CLIENT[i]) },
 		};

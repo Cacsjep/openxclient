@@ -45,6 +45,7 @@ const BLOCKED = new Set(['offline', 'unlicensed', 'disabled']); // by the status
 const WAITING = new Set(['offline', 'unlicensed', 'disabled', 'unavailable']); // the service keeps checking
 const FINAL = new Set(['masked', 'limit', 'error']); // asked again by itself after a minute
 const STEPS = [480, 640, 960, 1280, 1920]; // the longer side of a picture the service takes, as live.rs does
+const SHAPES = [16 / 9, 4 / 3, 1]; // the shapes it takes, either way up (shorter_sides of live.rs)
 const RESTS = 700; // a tile that needs another stream asks for it once its size rested this long
 
 /** Whether two sizes of streamFor are the same step. Only the step counts, not the shape: the streams of a camera may differ in
@@ -61,7 +62,10 @@ export function streamFor(boxes, aspect = 16 / 9, fill = false) {
   }
   const step = STEPS.find((s) => s >= need);
   if (!step) return 'full';
-  return aspect >= 1 ? `${step}x${Math.round(step / aspect)}` : `${Math.round(step * aspect)}x${step}`;
+  const wide = Math.max(aspect, 1 / aspect);
+  const r = SHAPES.reduce((best, x) => (Math.abs(Math.log(x / wide)) < Math.abs(Math.log(best / wide)) ? x : best));
+  const short = Math.round(step / r);
+  return aspect >= 1 ? `${step}x${short}` : `${short}x${step}`;
 }
 
 // What a state looks like: icon, tone, title, the sentence when the service gave none.
@@ -382,8 +386,9 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     try { ctx.drawImage(image, 0, 0, cw, ch); } catch { /* a picture the canvas refuses is skipped */ }
     image.close();
     stats.drew(w, ht);
-    if (w !== picW || ht !== picH) { picW = w; picH = ht; onSize?.(w, ht); }
-    if (!shape) shape = w / ht;
+    // The shape is learned of the video of a sized connection only: 'full' and JPEG pictures come of the default stream (6.12).
+    if (w !== picW || ht !== picH) { picW = w; picH = ht; if (mode === 'video') onSize?.(w, ht); }
+    if (!shape && mode === 'video' && ask !== 'full') shape = w / ht;
     const now = performance.now();
     aliveAt = now;
     seeded = false;
@@ -618,7 +623,10 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     motion = null;
     connectAt = performance.now();
     let socket;
-    if (auto) ask = need();
+    if (auto) {
+      if (el.clientWidth && el.clientHeight) { boxW = el.clientWidth; boxH = el.clientHeight; } // as it is now, not while it was hidden
+      ask = need();
+    }
     wantSince = 0;
     try {
       socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${ask}`));
