@@ -14,7 +14,7 @@ short line in plain words (what the user gets, not how).
 
 ### Changed
 
-- A live cell asks for its stream by its real size on the screen and the shape of the camera's picture, upright cameras too, not one small size for every cell in a grid.
+- A live cell asks for its stream by its real size on the screen and the shape of the camera's picture, upright cameras too, not one small size for every cell in a grid; the camera tiles of the Configuration and the alarm dialog as well.
 - The feature completeness page is one table that can be searched, filtered by status, plan, effort and client, grouped and sorted; the address keeps the choice, so a view can be shared.
 
 ## [0.3.0] - 2026-12-17
