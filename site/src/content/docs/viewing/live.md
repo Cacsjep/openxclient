@@ -19,6 +19,8 @@ path to the recording servers and no plug-in.
 - A camera is fetched once per page, however many cells show it, and once from the recording server, however
   many people watch.
 
+How long a picture takes from the camera to your screen, and what changes it: [Latency](../latency/).
+
 A cell shows the name of the camera. Two dots for **recording** (red) and **motion** (orange) can be switched on
 in the [Client Settings](../views/#client-settings).
 
