@@ -246,8 +246,9 @@ struct Db {
     /// Series by key: id and label.
     ids: HashMap<String, (i64, String)>,
     acc: HashMap<(i64, i64), Acc>,
-    /// The last state written of every recording server and camera, since the start.
+    /// The last state written of every recording server and camera (read from the file at the first sample).
     states: HashMap<String, String>,
+    states_read: bool,
     failed_said: bool,
 }
 
@@ -259,7 +260,7 @@ pub struct Statistics {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS series(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS points(series INTEGER NOT NULL, res INTEGER NOT NULL, t INTEGER NOT NULL, v REAL, lo REAL, hi REAL, hist BLOB, PRIMARY KEY(series, res, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS points(series INTEGER NOT NULL, res INTEGER NOT NULL, t INTEGER NOT NULL, v REAL, lo REAL, hi REAL, hist BLOB, n INTEGER, PRIMARY KEY(series, res, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS states(series INTEGER NOT NULL, t INTEGER NOT NULL, v TEXT NOT NULL, PRIMARY KEY(series, t)) WITHOUT ROWID;
 ";
 
@@ -267,10 +268,20 @@ CREATE TABLE IF NOT EXISTS states(series INTEGER NOT NULL, t INTEGER NOT NULL, v
 #[derive(Clone, Debug)]
 struct Row {
     t: i64,
+    /// The average of the samples behind the point (or, of an answer time, how many requests).
     v: f64,
     lo: f64,
     hi: f64,
     hist: Option<Hist>,
+    /// Samples behind the point: 1 for a point of 30 s.
+    n: f64,
+}
+
+impl Row {
+    /// What the samples behind the point add up to: a count per 30 s, over the whole point.
+    fn total(&self) -> f64 {
+        self.v * self.n
+    }
 }
 
 impl Statistics {
@@ -291,6 +302,11 @@ impl Statistics {
                 c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
                 c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
                 c.execute_batch(SCHEMA)?;
+                // A file of a build before `n` (samples behind a point) was there.
+                let has_n: bool = c.query_row("SELECT COUNT(*) FROM pragma_table_info('points') WHERE name = 'n'", [], |r| r.get::<_, i64>(0))? > 0;
+                if !has_n {
+                    c.execute_batch("ALTER TABLE points ADD COLUMN n INTEGER;")?;
+                }
                 Ok(c)
             };
             match made() {
@@ -349,9 +365,10 @@ impl Statistics {
                 }
                 for res in [300, 3600] {
                     let t = at - at.rem_euclid(res);
-                    let a = acc.entry((id, res)).or_insert_with(|| Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default() });
+                    let a = acc.entry((id, res)).or_insert_with(|| Acc { t: i64::MIN, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default() });
                     if a.t != t {
-                        *a = Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default() };
+                        // A new point, or the first after a start: what is stored of it already counts too.
+                        *a = stored(c, id, res, t)?;
                     }
                     a.n += 1;
                     match &p.val {
@@ -366,6 +383,20 @@ impl Statistics {
                 }
             }
             if let Some(states) = &sample.states {
+                if !db.states_read {
+                    // What was there when the service stopped: a thing deleted meanwhile is gone from now on.
+                    if let Some(c) = db.conn.as_ref() {
+                        let mut q = c.prepare("SELECT s.key, s.id, s.label, st.v FROM states st JOIN series s ON s.id = st.series WHERE st.t = (SELECT MAX(t) FROM states WHERE series = st.series)")?;
+                        let last: Vec<(String, i64, String, String)> = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+                        for (key, id, label, v) in last {
+                            if v != "gone" {
+                                db.ids.insert(key.clone(), (id, label));
+                                db.states.insert(key, v);
+                            }
+                        }
+                    }
+                    db.states_read = true;
+                }
                 let mut seen = HashSet::new();
                 for (key, label, state) in states {
                     seen.insert(key.clone());
@@ -394,6 +425,7 @@ impl Statistics {
                 let _ = c.map(|c| c.execute_batch("ROLLBACK"));
                 // What is kept in memory may not be in the file now: the next sample writes every state anew.
                 db.states.clear();
+                db.states_read = false;
                 db.ids.clear();
                 Err(e)
             }
@@ -411,38 +443,75 @@ impl Statistics {
     }
 
     /// What is too old for its fineness goes, then the oldest of all while the file is over `max_bytes`.
+    /// Each step is one transaction and lets the lock go after it, so that a sample or a reading waits for one
+    /// step only, never for the whole work.
     pub fn prune(&self, now: i64, max_bytes: u64) {
-        let mut db = self.lock();
-        let Some(c) = self.open(&mut db) else { return };
+        // One step under the lock, in a transaction: `Ok(false)` when there is nothing more to do.
+        let step = |work: &dyn Fn(&Connection) -> rusqlite::Result<bool>| -> rusqlite::Result<bool> {
+            let mut db = self.lock();
+            let Some(c) = self.open(&mut db) else { return Ok(false) };
+            c.execute_batch("BEGIN")?;
+            match work(c) {
+                Ok(more) => c.execute_batch("COMMIT").map(|_| more),
+                Err(e) => {
+                    let _ = c.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            }
+        };
         let pruned = (|| -> rusqlite::Result<u32> {
-            let ids: Vec<i64> = c.prepare("SELECT id FROM series")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-            for id in &ids {
-                c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, EVERY, now - FINE_FOR])?;
-                c.execute("DELETE FROM points WHERE series = ?1 AND res = 300 AND t < ?2", params![id, now - MIDDLE_FOR])?;
+            let ids: Vec<i64> = {
+                let mut db = self.lock();
+                let Some(c) = self.open(&mut db) else { return Ok(0) };
+                let mut q = c.prepare("SELECT id FROM series")?;
+                let ids = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                ids
+            };
+            for part in ids.chunks(200) {
+                step(&|c| {
+                    for id in part {
+                        c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, EVERY, now - FINE_FOR])?;
+                        c.execute("DELETE FROM points WHERE series = ?1 AND res = 300 AND t < ?2", params![id, now - MIDDLE_FOR])?;
+                    }
+                    Ok(true)
+                })?;
             }
             let mut days = 0;
-            while used(c) > max_bytes && days < 400 {
-                let since: i64 = c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional()?.and_then(|t| t.parse().ok()).unwrap_or(now);
-                if since >= now - EVERY {
+            while days < 400 {
+                let more = step(&|c| {
+                    let since: i64 = c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional()?.and_then(|t| t.parse().ok()).unwrap_or(now);
+                    if used(c) <= max_bytes || since >= now - EVERY {
+                        return Ok(false);
+                    }
+                    let cut = (since + 86400).min(now);
+                    for id in &ids {
+                        for res in [EVERY, 300, 3600] {
+                            c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
+                        }
+                        // The state at the cut stays, so that what follows it still has a beginning.
+                        c.execute("DELETE FROM states WHERE series = ?1 AND t < (SELECT COALESCE(MAX(t), 0) FROM states WHERE series = ?1 AND t <= ?2)", params![id, cut])?;
+                    }
+                    c.execute("UPDATE meta SET value = ?1 WHERE key = 'since'", params![cut.to_string()])?;
+                    Ok(true)
+                })?;
+                if !more {
                     break;
                 }
-                let cut = (since + 86400).min(now);
-                for id in &ids {
-                    for res in [EVERY, 300, 3600] {
-                        c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
-                    }
-                    // The state at the cut stays, so that what follows it still has a beginning.
-                    c.execute("DELETE FROM states WHERE series = ?1 AND t < (SELECT COALESCE(MAX(t), 0) FROM states WHERE series = ?1 AND t <= ?2)", params![id, cut])?;
+                // Out of the transaction: the pages freed are given back, so that the size reads right.
+                let mut db = self.lock();
+                if let Some(c) = self.open(&mut db) {
+                    c.execute_batch("PRAGMA incremental_vacuum;")?;
                 }
-                c.execute("UPDATE meta SET value = ?1 WHERE key = 'since'", params![cut.to_string()])?;
-                c.execute_batch("PRAGMA incremental_vacuum;")?;
                 days += 1;
             }
-            c.execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")?;
+            let mut db = self.lock();
+            if let Some(c) = self.open(&mut db) {
+                c.execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")?;
+            }
             Ok(days)
         })();
         match pruned {
-            Ok(days) if days > 0 => crate::info!("statistics made smaller days={days} {}", crate::log::kv("bytes", &used(c).to_string())),
+            Ok(days) if days > 0 => crate::info!("statistics made smaller days={days} {}", crate::log::kv("bytes", &self.usage().0.to_string())),
             Ok(_) => {}
             Err(e) => crate::log::trouble("statistics", "prune", &format!("statistics not made smaller {}", crate::log::kv("said", &e.to_string()))),
         }
@@ -464,13 +533,14 @@ impl Statistics {
     // ---------- reading
 
     fn read_rows(c: &Connection, id: i64, res: i64, from: i64, to: i64) -> rusqlite::Result<Vec<Row>> {
-        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t")?;
+        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist, n FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t")?;
         let rows = q.query_map(params![id, res, from, to], |r| {
             let v: Option<f64> = r.get(1)?;
             let lo: Option<f64> = r.get(2)?;
             let hi: Option<f64> = r.get(3)?;
             let hist: Option<Vec<u8>> = r.get(4)?;
-            Ok(Row { t: r.get(0)?, v: v.unwrap_or(0.0), lo: lo.or(v).unwrap_or(0.0), hi: hi.or(v).unwrap_or(0.0), hist: hist.as_deref().and_then(Hist::from_bytes) })
+            let n: Option<i64> = r.get(5)?;
+            Ok(Row { t: r.get(0)?, v: v.unwrap_or(0.0), lo: lo.or(v).unwrap_or(0.0), hi: hi.or(v).unwrap_or(0.0), hist: hist.as_deref().and_then(Hist::from_bytes), n: n.unwrap_or(1).max(1) as f64 })
         })?;
         rows.collect()
     }
@@ -516,10 +586,11 @@ impl Statistics {
     }
 
     /// The rows of a tab as CSV: time, series, then the value or the answer times.
-    pub fn csv_rows(&self, ask: &Ask, now: i64) -> Result<Vec<Vec<String>>, String> {
+    /// At most `most` rows, and how many there were in all (the rest is counted, not built).
+    pub fn csv_rows(&self, ask: &Ask, now: i64, most: usize) -> Result<(Vec<Vec<String>>, usize), String> {
         let mut db = self.lock();
         if !self.path.exists() {
-            return Ok(vec![]);
+            return Ok((vec![], 0));
         }
         let Some(c) = self.open(&mut db) else { return Err("The statistics cannot be read: the log of the service says why.".into()) };
         let frame = Frame::of(ask.from, ask.to, now);
@@ -529,12 +600,16 @@ impl Statistics {
             Part::Cameras => &["cam:", "sys."],
             Part::Service => &["svc."],
         };
-        let rows = (|| -> rusqlite::Result<Vec<Vec<String>>> {
-            let mut out = vec![];
+        let rows = (|| -> rusqlite::Result<(Vec<Vec<String>>, usize)> {
+            let (mut out, mut all) = (vec![], 0);
             for prefix in prefixes {
                 for (id, key, label) in Self::series(c, prefix)? {
                     let res = frame.res_for(&key);
                     for p in frame.merge(Self::read_rows(c, id, res, frame.from, frame.to)?) {
+                        all += 1;
+                        if out.len() >= most {
+                            continue;
+                        }
                         let at = chrono::DateTime::from_timestamp(p.t, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S%:z").to_string()).unwrap_or_default();
                         let name = named(&key, &label);
                         let row = match &p.hist {
@@ -545,7 +620,7 @@ impl Statistics {
                     }
                 }
             }
-            Ok(out)
+            Ok((out, all))
         })();
         rows.map_err(|e| format!("The statistics could not be read: {e}"))
     }
@@ -555,7 +630,6 @@ fn fmt(v: Option<f64>) -> String {
     v.map(|v| if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.2}") }).unwrap_or_default()
 }
 
-/// What a key measures, in words, for the CSV.
 /// The name of a series in a CSV file.
 fn named(key: &str, label: &str) -> String {
     let plain = match key {
@@ -612,13 +686,30 @@ fn used(c: &Connection) -> u64 {
     n("PRAGMA page_count").saturating_sub(n("PRAGMA freelist_count")).saturating_mul(n("PRAGMA page_size"))
 }
 
+/// The running sums of a point as stored, or empty.
+fn stored(c: &Connection, id: i64, res: i64, t: i64) -> rusqlite::Result<Acc> {
+    let mut q = c.prepare_cached("SELECT v, lo, hi, hist, n FROM points WHERE series = ?1 AND res = ?2 AND t = ?3")?;
+    let found = q.query_row(params![id, res, t], |r| {
+        let (v, lo, hi): (Option<f64>, Option<f64>, Option<f64>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        let hist: Option<Vec<u8>> = r.get(3)?;
+        let n: Option<i64> = r.get(4)?;
+        let n = u32::try_from(n.unwrap_or(1).max(1)).unwrap_or(1);
+        Ok(match hist.as_deref().and_then(Hist::from_bytes) {
+            Some(hist) => Acc { t, n, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist },
+            None => Acc { t, n, sum: v.unwrap_or(0.0) * f64::from(n), lo: lo.or(v).unwrap_or(f64::MAX), hi: hi.or(v).unwrap_or(f64::MIN), hist: Hist::default() },
+        })
+    }).optional()?;
+    Ok(found.unwrap_or(Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default() }))
+}
+
 fn put(c: &Connection, id: i64, res: i64, t: i64, val: &Val, acc: Option<&Acc>) -> rusqlite::Result<()> {
-    let mut q = c.prepare_cached("INSERT OR REPLACE INTO points(series, res, t, v, lo, hi, hist) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+    let mut q = c.prepare_cached("INSERT OR REPLACE INTO points(series, res, t, v, lo, hi, hist, n) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)")?;
+    let none = Option::<f64>::None;
     match (val, acc) {
-        (Val::Gauge(v), None) => q.execute(params![id, res, t, v, Option::<f64>::None, Option::<f64>::None, Option::<Vec<u8>>::None]),
-        (Val::Gauge(_), Some(a)) => q.execute(params![id, res, t, a.sum / f64::from(a.n.max(1)), a.lo, a.hi, Option::<Vec<u8>>::None]),
-        (Val::Hist(h), None) => q.execute(params![id, res, t, h.total() as f64, Option::<f64>::None, f64::from(h.max), h.bytes()]),
-        (Val::Hist(_), Some(a)) => q.execute(params![id, res, t, a.hist.total() as f64, Option::<f64>::None, f64::from(a.hist.max), a.hist.bytes()]),
+        (Val::Gauge(v), None) => q.execute(params![id, res, t, v, none, none, Option::<Vec<u8>>::None, 1]),
+        (Val::Gauge(_), Some(a)) => q.execute(params![id, res, t, a.sum / f64::from(a.n.max(1)), a.lo, a.hi, Option::<Vec<u8>>::None, a.n]),
+        (Val::Hist(h), None) => q.execute(params![id, res, t, h.total() as f64, none, f64::from(h.max), h.bytes(), 1]),
+        (Val::Hist(_), Some(a)) => q.execute(params![id, res, t, a.hist.total() as f64, none, f64::from(a.hist.max), a.hist.bytes(), a.n]),
     }
     .map(|_| ())
 }
@@ -653,9 +744,10 @@ impl Ask {
             "service" => Part::Service,
             _ => return Err("There are no such statistics.".into()),
         };
-        let moment = |key: &str| q.get(key).and_then(|v| v.parse::<i64>().ok()).map(|ms| ms.div_euclid(1000));
-        let to = moment("to").unwrap_or(now).min(now + 60);
-        let from = moment("from").unwrap_or(to - 86400);
+        // Left out is now and a day before; given but no number is a range nobody can show.
+        let moment = |key: &str| q.get(key).map(|v| v.parse::<i64>().map(|ms| ms.div_euclid(1000)).map_err(|_| "The range is not one the statistics can show: its moments are no numbers.".to_string())).transpose();
+        let to = moment("to")?.unwrap_or(now).min(now + 60);
+        let from = moment("from")?.unwrap_or(to - 86400);
         if from >= to || to - from > RANGE_MOST || from < 946_684_800 {
             return Err("The range is not one the statistics can show: at most a year, its end after its beginning.".into());
         }
@@ -710,30 +802,32 @@ impl Frame {
         (i < self.count()).then_some(i)
     }
 
-    /// Rows merged into the points of the step: averages of averages, lowest of the lowest, highest of the highest.
+    /// Rows merged into the points of the step: averages weighted by their samples, lowest of the lowest,
+    /// highest of the highest; answer times added up.
     fn merge(&self, rows: Vec<Row>) -> Vec<Row> {
-        let mut out: BTreeMap<usize, (Row, u32)> = BTreeMap::new();
+        let mut out: BTreeMap<usize, Row> = BTreeMap::new();
         for r in rows {
             let Some(i) = self.at(r.t) else { continue };
             match out.get_mut(&i) {
                 None => {
                     let t = self.from + i as i64 * self.step;
-                    out.insert(i, (Row { t, ..r }, 1));
+                    let v = if r.hist.is_none() { r.total() } else { r.v };
+                    out.insert(i, Row { t, v, ..r });
                 }
-                Some((m, n)) => {
-                    m.v += r.v;
+                Some(m) => {
+                    m.v += if r.hist.is_none() { r.total() } else { r.v };
                     m.lo = m.lo.min(r.lo);
                     m.hi = m.hi.max(r.hi);
                     if let (Some(a), Some(b)) = (m.hist.as_mut(), r.hist.as_ref()) {
                         a.merge(b);
                     }
-                    *n += 1;
+                    m.n += r.n;
                 }
             }
         }
-        out.into_values().map(|(mut r, n)| {
+        out.into_values().map(|mut r| {
             if r.hist.is_none() {
-                r.v /= f64::from(n);
+                r.v /= r.n.max(1.0);
             }
             r
         }).collect()
@@ -818,7 +912,7 @@ fn milestone(c: &Connection, frame: &Frame, kind: Option<&str>) -> rusqlite::Res
         None => Value::Null,
     };
     Ok(json!({
-        "figures": { "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "requests": all.total(), "failed": all.failed, "worstAt": worst.map(|(t, f)| json!({ "t": t * 1000, "failed": f })), "heldBack": held.iter().map(|r| r.v).sum::<f64>().round() },
+        "figures": { "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "requests": all.total(), "failed": all.failed, "worstAt": worst.map(|(t, f)| json!({ "t": t * 1000, "failed": f })), "heldBack": held.iter().map(Row::total).sum::<f64>().round() },
         "answer": timing(frame, &answer),
         "requests": { "all": per_minute(frame, &answer, Hist::total), "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
         "wait": frame.line(&wait, |r| Some(r.hi)),
@@ -844,11 +938,20 @@ fn sweep(frame: &Frame, alive: &[Row], entities: &[Entity], names_of: impl Fn(&s
     let mut counts = [vec![0u32; n], vec![0u32; n], vec![0u32; n]];
     let mut names: [Vec<Vec<String>>; 3] = [vec![vec![]; n], vec![vec![]; n], vec![vec![]; n]];
     for (_, label, changes) in entities {
+        // The changes are oldest first: one walk through them for all points.
+        let mut at = 0;
         for i in 0..n {
             let (start, end) = (frame.from + i as i64 * frame.step, frame.from + (i as i64 + 1) * frame.step);
+            while at < changes.len() && changes[at].0 <= start {
+                at += 1;
+            }
             // The state at the start of the point, then every change within it.
-            let before = changes.iter().rev().find(|(t, _)| *t <= start).map(|(_, v)| v.as_str());
-            let within = changes.iter().filter(|(t, _)| *t > start && *t < end).map(|(_, v)| v.as_str());
+            let before = at.checked_sub(1).map(|b| changes[b].1.as_str());
+            let mut upto = at;
+            while upto < changes.len() && changes[upto].0 < end {
+                upto += 1;
+            }
+            let within = changes[at..upto].iter().map(|(_, v)| v.as_str());
             let worst = before.into_iter().chain(within).filter_map(|v| rank(v).map(|r| (r, v))).max_by_key(|(r, _)| *r);
             if let Some((r, v)) = worst {
                 counts[r as usize][i] += 1;
@@ -970,7 +1073,7 @@ fn service(c: &Connection, frame: &Frame) -> rusqlite::Result<Value> {
     let (people, live, archive, exports, sent, memory, cpu, routes, warnings, errors) = (r("svc.people")?, r("svc.live")?, r("svc.archive")?, r("svc.exports")?, r("svc.sent")?, r("svc.memory")?, r("svc.cpu")?, r("svc.route")?, r("svc.warnings")?, r("svc.errors")?);
     let most = |rows: &[Row]| rows.iter().map(|x| x.hi).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
     let at_most = |rows: &[Row]| rows.iter().max_by(|a, b| a.hi.partial_cmp(&b.hi).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.t * 1000);
-    let sum = |rows: &[Row]| rows.iter().map(|x| x.v * (frame.step / frame.res).max(1) as f64).sum::<f64>().round();
+    let sum = |rows: &[Row]| rows.iter().map(Row::total).sum::<f64>().round();
     let all = merged(&routes);
     Ok(json!({
         "figures": {
@@ -1127,7 +1230,9 @@ pub async fn run(app: Arc<AppState>) {
         let w = take();
         let settings = Settings::read(&app.store);
         if !settings.keep {
-            k.held = None;
+            // What happened meanwhile is no figure of the first sample once they are kept again.
+            (k.held, k.cpu) = (None, None);
+            (k.sent, k.warnings, k.errors) = (SENT.load(Relaxed), WARNINGS.load(Relaxed), ERRORS.load(Relaxed));
             continue;
         }
         // Read all the time while statistics are kept, not only while somebody looks at the status.
@@ -1238,9 +1343,32 @@ mod tests {
     }
 
     #[test]
+    fn after_a_restart_a_point_goes_on_with_what_it_held_and_a_thing_deleted_meanwhile_is_gone() {
+        let s = temp("restart");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let states = |list: &[(&str, &str)]| Some(list.iter().map(|(k, v)| (k.to_string(), format!("name of {k}"), v.to_string())).collect());
+        s.write(t0, Sample { points: vec![point("svc.errors", true, 4.0)], states: states(&[("cam:a", "off"), ("cam:b", "on")]) });
+        s.write(t0 + 30, Sample { points: vec![point("svc.errors", true, 2.0)], states: states(&[("cam:a", "off"), ("cam:b", "on")]) });
+        // The service starts anew: nothing in memory, the file as it was. Camera a was deleted meanwhile.
+        let s = Statistics::new(s.path.clone());
+        s.write(t0 + 90, Sample { points: vec![point("svc.errors", true, 6.0)], states: states(&[("cam:b", "on")]) });
+        let db = s.lock();
+        let c = db.conn.as_ref().unwrap();
+        let id = c.query_row("SELECT id FROM series WHERE key = 'svc.errors'", [], |r| r.get::<_, i64>(0)).unwrap();
+        let hour = Statistics::read_rows(c, id, 3600, t0, t0 + 3600).unwrap();
+        assert_eq!((hour.len(), hour[0].total(), hour[0].lo, hour[0].hi), (1, 12.0, 2.0, 6.0), "all three samples, also those before the start");
+        // Counts add up whatever the fineness that is read.
+        let frame = Frame::of(t0, t0 + 86400, t0 + 86400);
+        assert_eq!(frame.merge(Statistics::read_rows(c, id, frame.res, t0, t0 + 86400).unwrap()).iter().map(Row::total).sum::<f64>(), 12.0);
+        let all = Statistics::states_of(c, "cam:", t0, t0 + 100).unwrap();
+        assert_eq!(all[0].2.last(), Some(&(t0 + 90, "gone".to_string())));
+        assert_eq!(all[1].2, vec![(t0, "on".to_string())], "unchanged after the start: nothing written");
+    }
+
+    #[test]
     fn the_worst_state_within_a_point_counts_and_names_who_had_it() {
         let frame = Frame { from: 0, to: 300, res: 30, step: 100 };
-        let alive: Vec<Row> = [0, 100, 200].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, hist: None }).collect();
+        let alive: Vec<Row> = [0, 100, 200].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, hist: None, n: 1.0 }).collect();
         let entities = vec![
             ("cam:a".to_string(), "Gate".to_string(), vec![(0, "on".to_string()), (150, "off".to_string()), (160, "on".to_string())]),
             ("cam:b".to_string(), "Yard".to_string(), vec![(0, "on".to_string())]),

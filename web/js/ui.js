@@ -638,7 +638,7 @@ export function filterMenu({ store, offer, label, build, removed }) {
  */
 export function momentField({ label, value = null, date = false }) {
   const D2 = '2-digit';
-  const form = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: D2, day: D2, ...(date ? {} : { hour: D2, minute: D2, second: D2 }), calendar: 'gregory', numberingSystem: 'latn' });
+  const form = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: D2, day: D2, ...(date ? {} : { hour: D2, minute: D2, second: D2, hourCycle: 'h23' }), calendar: 'gregory', numberingSystem: 'latn' });
   const NAMES = { day: 'Day', month: 'Month', year: 'Year', hour: 'Hour', minute: 'Minute', second: 'Second' };
   const STEP = { second: 1000, minute: 60000, hour: 3600000, day: 86400000 };
   const period = (hour) => form.formatToParts(new Date(2026, 0, 1, hour)).find((p) => p.type === 'dayPeriod')?.value || '';

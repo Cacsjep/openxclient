@@ -1199,10 +1199,11 @@ Rules and alarm definitions in detail:
   mark for Excel, times ISO with the offset of the service's clock. At most 50,000 rows of Activity and of the log (its
   newest 16 MB, as on the page), 20,000 of a log of Milestone; when something is left out, the last line of the file
   says so and a toast says the same (`X-Left-Out`).
-- **Dates and times only through `when()`**, which follows the browser's locale. A date and time to
+- **Dates and times only through `when()`**, which follows the browser's locale for the order of the parts and
+  is **always on a 24-hour clock** (owner's decision, 2026-12-17). A date and time to
   type is `momentField`, never a native `datetime-local` (Chrome writes that by the operating system's
-  language). `momentField`: one small field per part, in the order and 12/24 hours of the browser's
-  language; a pasted whole moment is taken apart; `change` only when a moment was taken; Escape sends
+  language). `momentField`: one small field per part, in the order of the browser's
+  language, hours 0 to 23; a pasted whole moment is taken apart; `change` only when a moment was taken; Escape sends
   `input`; arrows clamp day and year and count through the doubled hour when clocks go back; `date: true`
   leaves the time out (a day of a time profile's calendar). (The kit's
   `ak-date` stays for the time of the daily report and the hours of a work schedule.)

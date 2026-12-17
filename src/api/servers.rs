@@ -78,7 +78,8 @@ async fn answers(url: &str) -> Result<(), String> {
 fn failover_service(f: &Value) -> String {
     let named = f["hostName"].as_str().filter(|h| !h.trim().is_empty()).map(str::to_string);
     let host = named.or_else(|| reqwest::Url::parse(f["webServerUri"].as_str()?).ok()?.host_str().map(str::to_string));
-    host.map(|h| format!("http://{}:8990/", h.trim())).unwrap_or_default()
+    // An address of IPv6 stands in brackets in a URL.
+    host.map(|h| h.trim().trim_matches(|c| c == '[' || c == ']').to_string()).map(|h| if h.contains(':') { format!("http://[{h}]:8990/") } else { format!("http://{h}:8990/") }).unwrap_or_default()
 }
 
 /// Where a mobile server answers whoever asks, without a login.
@@ -154,7 +155,9 @@ pub(super) async fn mobile_items(client: &Milestone) -> Result<Vec<(Value, Strin
 /// `GET /api/servers`: what the tree shows under "Failover servers" and "Mobile servers". A part
 /// that cannot be read (no permission) is empty and says why.
 pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> Json<Value> {
-    let (failover, mobile, recorders) = tokio::join!(failover_all(&me.client), mobile_items(&me.client), app.conn.recorders());
+    let (failover, mobile, recorders, sees) = tokio::join!(failover_all(&me.client), mobile_items(&me.client), app.conn.recorders(), me.sees(&app, false));
+    // Which recording server a failover server stands in for names only those this user may see.
+    let recorders: Option<Vec<_>> = recorders.ok().map(|all| all.into_iter().filter(|r| sees.as_ref().is_none_or(|v| v.recorders.contains(&r.id.to_lowercase()))).collect());
     let mut out = json!({});
     match failover {
         Ok(mut f) => {

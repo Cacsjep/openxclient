@@ -330,7 +330,8 @@ export function statisticsPage(main, { chrome }) {
     typed.hidden = range !== 'own';
     again();
   });
-  const take = debounce(() => { if (over || range !== 'own') return; own = { from: begin.value, to: end.value }; again(); }, 400);
+  // Only a whole range is asked for: a moment half typed is no range yet.
+  const take = debounce(() => { if (over || range !== 'own' || !(Number.isFinite(begin.value) && Number.isFinite(end.value) && end.value > begin.value)) return; own = { from: begin.value, to: end.value }; again(); }, 400);
   for (const f of [begin, end]) f.addEventListener('change', take);
   seg.addEventListener('change', (e) => { if (e.target !== seg) return; tab = e.detail; keep('oxc.stats.tab', tab); again(); });
   const redraw = debounce(() => charts.forEach((c) => c.draw()), 150);
@@ -339,8 +340,8 @@ export function statisticsPage(main, { chrome }) {
 
   main.classList.add('st-page');
   fill(main, h('div', { class: 'st' },
-    h('div', { class: 'st-head' }, choice, typed, h('span', { class: 'grow' }), usage, csv),
-    seg, failed, body));
+    h('div', { class: 'st-head' }, seg, choice, typed, h('span', { class: 'grow' }), usage, csv),
+    failed, body));
   readUsage();
   again();
   return {

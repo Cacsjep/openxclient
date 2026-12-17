@@ -1470,6 +1470,5 @@
   .st-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .st-spark { display: block; } .st-find { max-width: 280px; margin-bottom: 6px; }
   .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
-  .ov-foot { display: flex; justify-content: center; padding-top: 4px; }
   @container (max-width: 900px) { .st-grid { grid-template-columns: minmax(0, 1fr); } .st-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 }
