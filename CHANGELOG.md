@@ -7,10 +7,13 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
 - The smart bar changes each Viewing setting of the Client Settings at once: stream statistics, recording and motion dots, camera name, picture, adaptive streaming and the sound of a new alarm.
 - Client Setting **Adaptive streaming**, on by default: a live cell is sent the camera's smallest live stream that is large enough for it.
+- The documentation has a page on how long a live picture takes from the camera to the screen, as measured.
 
 ### Changed
 
