@@ -40,6 +40,7 @@ mod devadmin;
 mod alarmdefs;
 pub(crate) mod external;
 mod events;
+mod eventlog;
 mod timeprofiles;
 mod roles;
 mod rules;
@@ -703,7 +704,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -3222,6 +3223,9 @@ pub fn routes() -> Router<App> {
         .route("/api/milestone/logs/{kind}", get(milestone_log))
         .route("/api/milestone/logs/{kind}/facets", get(milestone_log_facets))
         .route("/api/milestone/logs/{kind}/csv", get(logcsv::milestone))
+        .route("/api/milestone/events", get(eventlog::page))
+        .route("/api/milestone/events/values", get(eventlog::values))
+        .route("/api/milestone/events/csv", get(eventlog::csv))
         .route("/api/milestone/recorders", get(milestone_recorders))
         .route("/api/cameras/{id}", get(camera).put(update_camera))
         .route("/api/cameras/{id}/{part}", put(update_camera_part))
@@ -3775,7 +3779,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -4224,6 +4228,13 @@ mod tests {
                     (200, (number("offset")..1200.min(number("offset") + number("limit"))).map(|n| json!({ "_time": (newest - chrono::Duration::seconds(n)).to_rfc3339(), "Description": format!("=Many {n}"), "Resource ID": "hidden" }).to_string() + "\n").collect())
                 }
                 p if p.starts_with("/API/logs/v1/") => if admin { (200, String::new()) } else { forbidden() },
+                // The event log: two events of a camera and one of a recording server, the last page.
+                "eventTypes" => (200, json!({ "array": [{ "id": "6EB95DD6-7CCC-4BCE-99F8-AF0D0B582D77", "displayName": "Motion Started" }] }).to_string()),
+                p if p.starts_with("events?") => (200, json!({ "array": [
+                    { "type": "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77", "source": format!("cameras/{CAM1}"), "sourceName": "Gate", "message": "Motion Started", "time": "2026-12-10T12:00:02Z", "localId": 3, "id": "e3" },
+                    { "type": "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77", "source": format!("cameras/{CAM1}"), "sourceName": "Gate", "message": "=Motion Started", "time": "2026-12-10T12:00:01Z", "localId": 2, "id": "e2" },
+                    { "type": "1dd4f1ab-3cda-4f5c-93d7-b0c78d2bc6ad", "source": "recordingServers/0b4e2a51-6a01-4e8f-9b0a-3b7c4f1e2d90", "sourceName": "Recorder", "message": "Database", "time": "2026-12-10T12:00:00Z", "localId": 1, "id": "e1" }],
+                    "_links": { "prev": null, "next": null } }).to_string()),
                 // The sub-administrator reads both cameras, watches the first, plays back and moves the second
                 // (no export, no presets), and has bits on a third it may not read.
                 p if p == format!("effectivePermissions/{CAMERA_NS}") => masks(&[(CAM1, 5), (CAM2, 1 + 16 + 128 + 8388608), ("cccccccc-0000-4000-8000-000000000003", 4 + 16 + 512)]),
@@ -6931,6 +6942,34 @@ mod tests {
         let entry = &app.store.audit_page("Milestone log downloaded sub", 0, 5).0[0];
         assert!(!entry.success && entry.detail.ends_with("(Milestone does not allow you to read the audit log)"), "{}", entry.detail);
         assert_eq!(ask(at, "GET", "/api/milestone/logs/rules/csv", &[("Cookie", &boss)], "").await, (404, "There is no such log".into()));
+    }
+
+    #[tokio::test]
+    async fn the_event_log_of_milestone_is_read_by_administrators_only_with_its_filters_and_as_csv() {
+        let fake = fake_milestone();
+        let (app, at) = served("eventlog", Some(&fake.base), true).await;
+        let boss = log_in(at, "boss", "pw", false).await.2;
+        let (status, page, _) = ask_cookie(at, "GET", &format!("/api/milestone/events?from=2026-12-10T00:00:00Z&to=2026-12-11T00:00:00Z&q=it%27s&event=6eb95dd6-7ccc-4bce-99f8-af0d0b582d77&source=cameras/{CAM1}&count=true"), &[("Cookie", &boss)], "").await;
+        assert_eq!(status, 200, "{page}");
+        assert!(page["rows"][0]["event"] == "Motion Started" && page["rows"][0]["device"] == "Gate" && page["rows"][0]["kind"] == "Camera" && page["rows"][2]["event"] == "Unknown event" && page["more"] == false, "{page}");
+        // The search and the filters went to Milestone as values, read with the administrator's own login.
+        let line = fake.asked.lock().unwrap().iter().find(|(who, l)| who == "boss" && l.contains("/events?")).unwrap().1.clone();
+        assert!(line.contains("message=contains%3A%27it%27%27s%27") && line.contains("type=equals%3A%276eb95dd6") && line.contains(&format!("source.id=equals%3A%27cameras%2F{CAM1}%27")), "{line}");
+        let entry = &app.store.audit_page("Milestone log read", 0, 5).0[0];
+        assert!(entry.detail.starts_with("Event log, 2026-12-1") && entry.detail.ends_with(", search 'it's', event: Motion Started, device: Gate"), "{}", entry.detail);
+        let (_, values, _) = ask_cookie(at, "GET", "/api/milestone/events/values", &[("Cookie", &boss)], "").await;
+        assert!(values["whole"] == true && values["devices"].as_array().unwrap().iter().any(|d| d["label"] == "Gate" && d["hits"] == 2), "{values}");
+        let (status, _, body) = ask_whole(at, "GET", "/api/milestone/events/csv", &[("Cookie", &boss)], "").await;
+        let text = unchunked(&body);
+        assert!(status == 200 && text.starts_with("\u{feff}Time,Event,Device,Kind,Message,Number\r\n") && text.contains(",Gate,Camera,'=Motion Started,2") && text.lines().count() == 4, "{text}");
+        assert!(app.store.audit_page("Milestone log downloaded", 0, 5).0[0].detail.ends_with("; 3 entries as CSV"));
+        // Not for who is no administrator, whatever Milestone would let them read.
+        let sub = log_in(at, "sub", "pw", false).await.2;
+        for path in ["/api/milestone/events", "/api/milestone/events/values", "/api/milestone/events/csv"] {
+            assert_eq!(ask(at, "GET", path, &[("Cookie", &sub)], "").await.0, 403, "{path}");
+        }
+        assert_eq!(fake.asked_by("sub", "GET /api/rest/v1/events"), 0);
+        assert_eq!(ask(at, "GET", "/api/milestone/events?source=cameras/x%27", &[("Cookie", &boss)], "").await.0, 400);
     }
 
     // ---------- alarms

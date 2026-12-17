@@ -466,9 +466,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
       ctx.fill();
       ctx.clip();
       const mine = marksOf(r.id);
+      // Two colours: recorded without motion, and with motion over it, the whole height (owner's choice, 2026-12-17).
       drawRuns(ctx, data, mine?.bars, x, w, y, s.bar, rec);
-      // Motion is a thinner stripe inside the bar of the recording, so a camera that records on motion only still shows both.
-      drawRuns(ctx, data, mine?.stripes, x, w, y + s.bar / 4, s.bar / 2, motion);
+      drawRuns(ctx, data, mine?.stripes, x, w, y, s.bar, motion);
       ctx.restore();
     });
     // The span marked for an export: tinted over all rows, with a bracket at each end.
@@ -729,7 +729,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
       ctx.clip();
       const mine = data?.of.get(r.id.toLowerCase());
       drawRuns(ctx, data, mine?.bars, x, w, y, BAR, colour('--tl-rec'));
-      drawRuns(ctx, data, mine?.stripes, x, w, y + BAR / 4, BAR / 2, colour('--tl-motion'));
+      drawRuns(ctx, data, mine?.stripes, x, w, y, BAR, colour('--tl-motion'));
       ctx.restore();
     });
     // The scale: a mark at every step, the time at every second mark.
