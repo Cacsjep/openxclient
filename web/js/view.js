@@ -1094,13 +1094,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const hidden = ids.map((id) => (id && cams.has(id) ? null : id || 'hidden'));
     const into = beforeWall && s.cell ? beforeWall : null;
     if (into) {
-      const n = placesOf(into);
+      // The cameras begin at the cell the entry names. Where the grid has too few from there on, it becomes
+      // one of equal cells with room for all: none is left out.
+      const had = placesOf(into);
+      const from = Math.min(Math.max(1, s.cell), had) - 1;
+      const n = Math.max(had, from + ids.length);
       const cells = Array.from({ length: n }, (_, i) => into.cells[i] ?? null);
       const unseen = Array.from({ length: n }, (_, i) => into.unseen?.[i] ?? null);
       const other = Array.from({ length: n }, (_, i) => into.other?.[i] ?? null);
-      const from = Math.min(Math.max(1, s.cell), n) - 1;
-      ids.forEach((_, k) => { const i = from + k; if (i < n) { cells[i] = seen[k]; unseen[i] = hidden[k]; other[i] = null; } });
-      return { ...base, layout: into.layout, grid: into.grid || null, rects: into.rects || null, cells, unseen, other };
+      ids.forEach((_, k) => { const i = from + k; cells[i] = seen[k]; unseen[i] = hidden[k]; other[i] = null; });
+      return { ...base, ...(n > had ? { layout: 'auto' } : { layout: into.layout, grid: into.grid || null, rects: into.rects || null }), cells, unseen, other };
     }
     return { ...base, layout: 'auto', cells: seen, unseen: hidden };
   }

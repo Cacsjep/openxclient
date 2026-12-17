@@ -7,6 +7,10 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+### Fixed
+
+- XVideo-Wall: cameras of an entry with “Into cell” are all shown, also when the grid that shows has fewer cells.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

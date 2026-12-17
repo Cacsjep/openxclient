@@ -33,7 +33,7 @@ to try it. **Delete** asks first.
 3. **Who**: users and [user groups](../user-groups/). The members of a user group are the ones it has when the
    event comes.
 4. **Shows**: **Cameras** (up to 16; with **Into cell** they go into that cell of the grid the user sees, and the
-   cells after it), an **Own view**, an **XProtect view**, **Nothing** (an empty grid), or **What showed before**
+   cells after it; a grid with too few cells grows), an **Own view**, an **XProtect view**, **Nothing** (an empty grid), or **What showed before**
    (the wall's tab goes).
 5. **For**: how many seconds it stays (5 seconds to a day). Without a number it stays until something else is shown.
 

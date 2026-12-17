@@ -1334,7 +1334,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   a toast ("… is in a tab of its own", "… is waiting in the Viewing mode"). When "For" ends the tab goes and the tab
   shown before comes back; the same entry again starts its time anew; "What showed before" takes the tab away at
   once. A sequence waits while the wall's tab shows. Cameras with "Into cell" go into the grid shown last, from that
-  cell on; cameras the user may not see are empty cells that say so; "Nothing" is one empty cell without text. The
+  cell on; where it has too few cells it becomes one of equal cells with room for all (none is dropped); cameras the user may not see are empty cells that say so; "Nothing" is one empty cell without text. The
   wall's tab takes no drops.
 
 **Alarms in the Viewing mode** (`alarms.js`):
