@@ -3019,31 +3019,33 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Exercised in a browser against a real system (2026-12): stream add and remove from the page, drag of
   a multi-selection onto a device group, a tick made just before Save in the role editor.
 
-**Planned, in backlog order** (chosen by the owner, 2026-12-16)
+**Planned** (chosen by the owner, 2026-12-16; the next plan 2026-12-17)
 
-To build:
-
-1. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`).
-2. Licence activation.
-3. Export: audio (no microphone of the test system records).
-
-Chosen next, one after the other (owner, 2026-12-16), in this order:
+The next plan, in this order:
 
 1. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
    one camera to its recordings, with a small timeline inside its cell. The Archive mode stays as it is.
-2. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
-3. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
+2. Roles: 2-step verification, and who authorises for dual authorization. No Management Client profile; no making of
+   Smart Client profiles.
+3. Roles: the time limits of playback, set in the role editor and then also kept by Archive and export.
+4. Alarm statistics by time, camera, priority and state, as a report too.
+5. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
+   its own storage to try it.
+
+After that:
+
+1. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
+2. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
    to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
    Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
-4. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
-5. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
-6. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
-    camera has a microphone (needs one switched on at the test system).
-7. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
-    dual authorization. No Management Client profile; no making of Smart Client profiles.
-8. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
-9. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-10. Alarm statistics by time, camera, priority and state, as a report too.
+3. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
+4. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
+5. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+   camera has a microphone (needs one switched on at the test system).
+6. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
+7. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+8. Licence activation.
+9. Export: audio (no microphone of the test system records).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
