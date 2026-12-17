@@ -30,7 +30,7 @@ With the [G2G Latency Meter](https://cacsjep.github.io/g2g-video-latency/), a sh
 | Camera | AXIS M3206, H.264, 60 frames a second, WDR off, low latency mode on |
 | Milestone | XProtect 2026 R2 |
 | Path | camera → recording server → OpenXClient service → browser, live view in the Viewing mode |
-| Browser | Chrome on Windows 10 (version 1809), decoding with WebCodecs, graphics card NVIDIA GeForce RTX 5070 Ti |
+| Browser | Chrome on Windows 10 (version 1809), graphics card NVIDIA GeForce RTX 5070 Ti |
 | Monitor | 1920 × 1080 at 240 Hz; Chrome painted at about 100 Hz on it, the rate of the main monitor (see below) |
 
 ## What changes the figure
