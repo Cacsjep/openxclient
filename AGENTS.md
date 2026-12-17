@@ -1278,8 +1278,8 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
 offered in the Viewing mode only (owner's decision), every switch at once: Theme; "Install as app" while
 the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
 focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
-`::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Stream
-statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player or connection, and
+`::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Adaptive
+streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player or connection, and
 **Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
 picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
 key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1
@@ -2238,6 +2238,13 @@ devices of an own simulated hardware, each read back):
 - [M] `connect` with `<connectparam>id=<camera-id>&amp;connectiontoken=<TOKEN#…></connectparam>`,
   `<alwaysstdjpeg>`, optional `<transcode>`. Then `live` (compression rate, send initial image,
   adaptive-streaming hint). `connectupdate` carries a renewed token.
+- **Adaptive streaming**: the hint is `widthhint` × `heighthint`, and the recording server sends the camera's smallest live stream
+  that covers it [M] (2026 R2, an AXIS camera with 640 × 480 at 15 fps and 1920 × 1080 at 60 fps: a grid cell got the first, the
+  enlarged cell the second); without a hint its default live stream. A Live cell asks for its picture as shown, in device pixels and in
+  the shape of the camera's last picture (16:9 before the first; upright cameras taller than wide), its longer side rounded up to
+  `STEPS` of `live.rs` (480, 640, 960, 1280, 1920; beyond: full), so that viewers share streams; the largest of the cells that show a camera
+  counts; zoomed, or with the Client Setting off, full. A cell that changes its size asks anew once it rests (700 ms). [U] how the
+  recording server chooses where no stream covers the hint, or where two do.
 - **Never declare the `privacymask` client capability**: the recorder then expects the client to apply
   masks itself.
 - [M] Frames: `ImageResponse` headers for JPEG; for video a 32-byte GenericByteData header with codec

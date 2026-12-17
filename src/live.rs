@@ -280,10 +280,41 @@ pub enum Mode {
     Jpeg,
 }
 
+/// What a page asks for: the camera's default live stream, or the smallest one that covers a picture of
+/// this many pixels, width and height as the camera's picture lies (a camera turned upright is taller than wide).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Size {
-    Tile,
     Full,
+    Up(u16, u16),
+}
+
+/// The longer side of a picture a page may ask for; beyond the last it asks for the full stream. Few, so
+/// that the viewers of a camera share their streams.
+pub const STEPS: [u16; 5] = [480, 640, 960, 1280, 1920];
+
+impl Size {
+    /// `full`, `tile` (what pages before the steps asked for: 480 × 270) or `<width>x<height>` with
+    /// the longer side one of `STEPS`.
+    pub fn parse(text: Option<&str>) -> Option<Size> {
+        match text {
+            None | Some("full") => Some(Size::Full),
+            Some("tile") => Some(Size::Up(480, 270)),
+            Some(t) => {
+                let (w, h) = t.split_once('x')?;
+                let (w, h) = (w.parse::<u16>().ok()?, h.parse::<u16>().ok()?);
+                (w > 0 && h > 0 && STEPS.contains(&w.max(h))).then_some(Size::Up(w, h))
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Size {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Size::Full => f.write_str("full"),
+            Size::Up(w, h) => write!(f, "{w}x{h}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -297,14 +328,18 @@ impl Key {
     fn picture(&self) -> Picture {
         match (self.mode, self.size) {
             (Mode::Video, _) => Picture::Raw,
-            (Mode::Jpeg, Size::Tile) => Picture::Jpeg { width: 640, height: 640 },
-            (Mode::Jpeg, Size::Full) => Picture::Jpeg { width: 1280, height: 1280 },
+            (Mode::Jpeg, Size::Up(w, h)) if w.max(h) <= 640 => Picture::Jpeg { width: 640, height: 640 },
+            (Mode::Jpeg, _) => Picture::Jpeg { width: 1280, height: 1280 },
         }
     }
 
-    /// For a tile the recording server is asked for the smallest stream of the camera that covers it.
+    /// For a picture of a known size the recording server is asked for the smallest stream of the camera that covers it
+    /// ([M] 2026 R2: 480 × 270 got the 640 × 480 stream of a camera that has it beside 1920 × 1080).
     fn hint(&self) -> Option<(u32, u32)> {
-        (self.mode == Mode::Video && self.size == Size::Tile).then_some((480, 270))
+        match (self.mode, self.size) {
+            (Mode::Video, Size::Up(w, h)) => Some((w.into(), h.into())),
+            _ => None,
+        }
     }
 }
 
@@ -1037,7 +1072,7 @@ impl Live {
     /// The life of one stream: tries, waits and tries again for as long as someone watches.
     async fn run(self: Arc<Self>, stream: Arc<Stream>) {
         let key = &stream.key;
-        crate::info!("live stream opening camera={} mode={:?} size={:?}", key.camera, key.mode, key.size);
+        crate::info!("live stream opening camera={} mode={:?} size={}", key.camera, key.mode, key.size);
         loop {
             tokio::select! {
                 _ = abandoned(&stream.viewers, self.pace.linger) => {}
@@ -1049,7 +1084,7 @@ impl Live {
                 break;
             }
         }
-        crate::info!("live stream closed camera={} mode={:?} size={:?} reason=\"nobody watches it any more\"", key.camera, key.mode, key.size);
+        crate::info!("live stream closed camera={} mode={:?} size={} reason=\"nobody watches it any more\"", key.camera, key.mode, key.size);
     }
 
     /// Never done by itself: it ends by being dropped.
@@ -1249,7 +1284,7 @@ impl Live {
 
 // ---------- the WebSocket
 
-/// `GET /api/live/{cameraId}?size=tile|full`, for a signed-in user: the WebSocket with the live
+/// `GET /api/live/{cameraId}?size=full|tile|<w>x<h>` (`Size::parse`), for a signed-in user: the WebSocket with the live
 /// video of one camera. Browsers let any page open a WebSocket to any server and send the cookies
 /// along, so a page of another site is told apart here as for a request that changes something
 /// (`same_origin` in api.rs). `secure`: the service serves HTTPS.
@@ -1261,11 +1296,7 @@ pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, h
         return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service");
     }
     let Ok(camera) = uuid::Uuid::parse_str(camera.trim()) else { return fail(StatusCode::BAD_REQUEST, "This is not the id of a camera") };
-    let size = match size {
-        None | Some("full") => Size::Full,
-        Some("tile") => Size::Tile,
-        Some(_) => return fail(StatusCode::BAD_REQUEST, "The size is 'tile' or 'full'"),
-    };
+    let Some(size) = Size::parse(size) else { return fail(StatusCode::BAD_REQUEST, "The size is 'full', or a width and height whose longer side is 480, 640, 960, 1280 or 1920") };
     // The browser only ever sends a few words.
     // The socket lives on after the request: what it logs carries the id of the request that opened it.
     let rid = crate::log::rid();
@@ -1336,7 +1367,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
     let mut page = Browser::new(sink, pace.send);
     let began = Instant::now();
     let mut door = live.sockets.enter();
-    crate::info!("live socket open camera={camera} size={} {}", if size == Size::Tile { "tile" } else { "full" }, crate::log::kv("user", &who));
+    crate::info!("live socket open camera={camera} size={size} {}", crate::log::kv("user", &who));
     // Why the socket ended, for the line at its end.
     let mut reason = "";
     // The name is asked for on the side, so that the picture does not wait for the activity log.
@@ -1596,6 +1627,23 @@ pub(crate) mod tests {
         assert!(note_watching(&noted, "anna", "cam-2", t0) && note_watching(&noted, "ben", "cam-1", t0), "another camera, another user");
         assert!(!note_watching(&noted, "anna", "cam-1", t0 + WATCH_NOTED - Duration::from_secs(1)));
         assert!(note_watching(&noted, "anna", "cam-1", t0 + WATCH_NOTED));
+    }
+
+    #[test]
+    fn a_page_asks_for_a_picture_of_a_step_in_the_shape_of_the_camera_or_for_the_full_stream() {
+        assert_eq!(Size::parse(None), Some(Size::Full));
+        assert_eq!(Size::parse(Some("full")), Some(Size::Full));
+        assert_eq!(Size::parse(Some("tile")), Some(Size::Up(480, 270)));
+        assert_eq!(Size::parse(Some("960x720")), Some(Size::Up(960, 720)));
+        // A camera turned upright: the longer side is the height.
+        assert_eq!(Size::parse(Some("360x640")), Some(Size::Up(360, 640)));
+        for bad in ["huge", "1000x500", "0x480", "640x0", "x", "640x", "70000x480", "640x480x1", "2560x1440"] {
+            assert_eq!(Size::parse(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(key_of(CAMERA, Mode::Video, Size::Up(360, 640)).hint(), Some((360, 640)));
+        assert_eq!(key_of(CAMERA, Mode::Video, Size::Full).hint(), None);
+        assert_eq!(key_of(CAMERA, Mode::Jpeg, Size::Up(960, 540)).hint(), None);
+        assert_eq!(Size::Up(360, 640).to_string(), "360x640");
     }
 
     #[test]
@@ -2519,7 +2567,7 @@ pub(crate) mod tests {
 
         // A token that stays refused is told, with what the recording server said, and not renewed over and over.
         b.fake.set(|s| s.refuse = Some("TOKEN#2#stand-in//ServerConnector#".into()));
-        let mut two = Watch::join(&b.live, &key_of(CAMERA, Mode::Video, Size::Tile));
+        let mut two = Watch::join(&b.live, &key_of(CAMERA, Mode::Video, Size::Up(480, 270)));
         let seen = two.until("state:error").await;
         assert_eq!(*state_of(seen.last().unwrap()), State { kind: Kind::Error, text: "Recorder refused the camera: Security token invalid.".into(), retry_in: Some(1) });
         let seen = [seen, two.during(fast().recheck * 2).await].concat();
@@ -2591,7 +2639,7 @@ pub(crate) mod tests {
         assert_eq!(b.live.join(&key, "cy").err().unwrap(), "At most 2 people can watch the same camera at once, and that many do. Try again when one of them has closed it.");
         drop(two);
         let _two = b.live.join(&key, "cy").unwrap();
-        let _tile = b.live.join(&key_of(CAMERA, Mode::Video, Size::Tile), "ann").unwrap();
+        let _tile = b.live.join(&key_of(CAMERA, Mode::Video, Size::Up(480, 270)), "ann").unwrap();
         assert_eq!(b.live.join(&key_of(CAMERA, Mode::Jpeg, Size::Full), "ann").err().unwrap(), "At most 2 camera streams can be open at once, and that many are. Close one of them to see this one.");
         // The tile asks for a small stream of the camera, once, with its `live`.
         b.fake.until("both streams", |s| s.lives.len() == 2).await;

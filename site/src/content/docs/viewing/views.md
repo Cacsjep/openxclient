@@ -156,6 +156,7 @@ are there after a reload.
 | **Camera name** | **Always**, or **On hover**: while the pointer is on the cell or the keyboard is in it. A cell without a picture always shows its name, in the middle above the reason. |
 | **Picture** | **Keep aspect ratio**, or **Fill the pane**: the picture is stretched to the whole cell |
 | **Recording and motion dots** | Off unless you switch them on |
+| **Adaptive streaming** | On: each cell is sent the camera's smallest live stream that is large enough for it, where the camera has several ([Live](../live/#how-the-video-gets-to-you)). Off: every cell gets the camera's default live stream |
 | **Stream statistics** | [Figures of the stream](../live/#stream-statistics) over every picture; off unless you switch them on |
 | **Sound for a new alarm** | Two short tones with the message of a [new alarm](../alarms/#new-alarms); off unless you switch it on, and heard once when you do |
 

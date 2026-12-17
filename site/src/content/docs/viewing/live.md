@@ -15,7 +15,10 @@ path to the recording servers and no plug-in.
 - **H.264, H.265 and AV1** are passed on as they are and decoded by the browser (WebCodecs).
 - Where the browser cannot decode the codec, OpenXClient sends **JPEG** pictures instead. The cell then carries
   the tag **JPEG** (with the stream statistics on, the codec says it).
-- A cell asks for the stream of the camera that fits its size.
+- A cell asks for the smallest live stream of the camera that is large enough for it, by its size on the screen and
+  the shape of the picture (an upright camera too). A camera with one live stream always sends that one; more
+  streams are set up in the Management Client. Enlarged or zoomed, a cell gets the larger stream once it rests.
+  The Client Setting **Adaptive streaming** switches this off.
 - A camera is fetched once per page, however many cells show it, and once from the recording server, however
   many people watch.
 
