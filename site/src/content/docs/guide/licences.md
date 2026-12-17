@@ -3,8 +3,17 @@ title: Licences
 description: What OpenXClient shows about the licences of an XProtect system. Licence information, device licences in use, cameras without a licence.
 ---
 
-**System > Milestone > License information** shows what *Basics > License Information* shows in Management
-Client:
+**System > Milestone > System information** has two tabs.
+
+## Site
+
+The site of the management server: its **name** and **description**, which you can change and save as on the
+other settings pages (Milestone lets nothing else of a site be changed), and to read its version, computer, time
+zone, the account it runs as and when it last reported its state. Every change is in Activity.
+
+## Licences
+
+The tab **Licences** shows what *Basics > License Information* shows in Management Client:
 
 ![License information](../../../assets/screens/licences.png)
 

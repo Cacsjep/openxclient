@@ -9,6 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- System information under System › Milestone: the tab Site (the site's name and description, which can be changed, its version, computer, time zone and service account) beside the tab Licences, which was the page License information.
 - The tasks Milestone is working on: their number on the round button of the corner, and a card of them with their progress while its menu is open.
 - Bookmarks on the timeline of the Archive: their header and time under the pointer, added at the time shown (B), changed and deleted with a double press, as far as the role allows.
 - Dashboards: administrators put buttons, a clock, the open alarms, states, an audio stream or a picture into a cell of an XProtect view; the dashboard is kept in the view at Milestone.
