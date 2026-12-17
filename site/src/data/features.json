@@ -199,7 +199,7 @@
         { "name": "Snapshot", "client": "sc", "status": "built", "text": "The picture a cell shows, live or from the archive, as a JPEG file.", "where": "/api/viewing/snapshot", "docs": "viewing/export/#snapshot" },
         { "name": "Cameras with a privacy mask", "client": "sc", "status": "missing", "plan": "planned", "effort": "high", "text": "Not shown, not played, not exported: the recording server sends the picture without the mask, and rather than show what the mask hides, nothing is shown. Painting the mask in the page would do for live and Archive; an export would need its video encoded again.", "source": "AGENTS.md 6.12" },
         { "name": "Start and stop recording by hand", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "Cameras have the tasks StartRecording and StopRecording in Config REST.", "source": "openapi" },
-        { "name": "Overlay buttons, outputs and events from a view", "client": "sc", "status": "missing", "plan": "planned", "effort": "medium", "text": "User-defined events are triggered from the Configuration only." }
+        { "name": "Overlay buttons, outputs and events from a view", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "User-defined events are triggered from the Configuration only." }
       ]
     },
     {

@@ -3034,18 +3034,17 @@ The next plan, in this order:
 
 After that:
 
-1. Buttons in the live picture: outputs switched and user-defined events triggered from a menu of the camera.
-2. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
+1. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
    to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
    Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
-3. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
-4. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
-5. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+2. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
+3. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
+4. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
    camera has a microphone (needs one switched on at the test system).
-6. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
-7. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-8. Licence activation.
-9. Export: audio (no microphone of the test system records).
+5. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
+6. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+7. Licence activation.
+8. Export: audio (no microphone of the test system records).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -3055,7 +3054,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
    stopped, once it is online.
 
-Not wanted for now: Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
+Not wanted for now: buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
