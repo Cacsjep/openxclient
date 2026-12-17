@@ -1964,6 +1964,8 @@ them.
   (an area missing under a role: not read yet; null: no overall security of it). [M] 2026 R2, 2026-12-16: 106
   roles × 31 areas, 3286 readings in 834 s, none refused or missing; plain reads of the management server
   (`sites`, `roles`) answered in 9 to 15 ms throughout.
+- Who may authorise a sign-in for dual authorization is no field of a role but the action `AUTHORIZE_USER` [M] (mask 64, "Authorize
+  users") of the Management Server area; who needs it is the role's `dualAuthorizationRequired`.
 - The keys of a role's overall security are an allow-list too: the area must be known to `catalog.rs`,
   the keys are those Milestone names for it (written back in its spelling), the values `Allow`, `Deny`
   or `None`, and everything is checked before the first write.
@@ -2154,6 +2156,10 @@ devices of an own simulated hardware, each read back):
   `mipKinds/9947f340-397c-483b-9e03-f27253f7f403/mipItems/<item-id>`, about 80 flat text properties,
   all `canSet:true` without types, two of them secrets (5.5). [M] A `PATCH` with a flat body of the
   changed properties works. The product edits an allow-list (`MOBILE`).
+- **2-step verification** is of the mobile server, not of a role: [D] its method (no login, none, e-mail with an address) is set per
+  user or group on the server's tab, Windows groups cannot have one, and it asks who signs in through the mobile server (Mobile,
+  Web Client). [M] 2026 R2: while nobody has a method the item has the general keys only. [U] the form of the keys per user: the plug-in's files
+  name `TwoStepsVerificationUserConfig.`, `…UsersConfigSid`, `…Type`, `…SelectedProvider`, `…ProviderData`; never written.
 - **Video Push channels of the mobile server** (measured with Video Push switched off):
   - [M] No resource and no task for channels: `mipKinds` has one kind of the mobile plug-in (the mobile
     server), the item has no `?resources` and `?tasks` is empty (no "add channel", no "find cameras").
@@ -3031,8 +3037,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 The next plan, in this order:
 
-1. Roles: 2-step verification, and who authorises for dual authorization. No Management Client profile; no making of
-   Smart Client profiles.
+1. The 2-step method of each user at the mobile server: waits for the owner's word, as its keys are not documented (6.10).
+   Who authorises for dual authorization is there (6.5). No Management Client profile; no making of Smart Client profiles.
 2. Roles: the time limits of playback, set in the role editor and then also kept by Archive and export.
 3. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
    beside the search of the alarm panel opens them in a tab of their own, with a time range; a press on a bar shows those
