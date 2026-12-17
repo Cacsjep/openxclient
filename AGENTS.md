@@ -2246,6 +2246,8 @@ devices of an own simulated hardware, each read back):
   takes it from Axis cameras since 2025 R3 with Device Pack 13.9. [U] with a real camera: built and tested with video of Chrome's
   own encoder, which has just that form. Status packages carry items: 1 started, 2 motion,
   3 recording, 5 connection lost, 6 database failed, 7 disk low.
+- **The amount of motion is not to be had**: Config REST has the settings only, the live status says motion yes or no. [D] The protocol
+  names a header `MotionLevel` "if requested" without saying how; [M] 2026 R2: seven likely spellings in `connect` and `live` did not bring it.
 - Relay (`live.rs`): one upstream per camera, mode and size; limits `liveMaxStreams` (64) and
   `liveMaxViewers` (8, counted in people: one person with the same camera in several cells or tabs
   counts once); browser protocol is JSON `state` / `config` / `status` plus binary frames with a 16-byte
@@ -3066,9 +3068,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 The next plan, in this order:
 
-1. Feedback of the motion detection on the camera page, as in the Management Client: a bar with how much motion there is beside
-   the threshold, and the motion painted over the picture (owner's wish, 2026-12-17). [U] whether an interface hands it out: find out first.
-2. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
+1. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
    its own storage to try it.
 
 After that:
@@ -3093,7 +3093,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
    stopped, once it is online.
 
-Not wanted for now: the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
+Not wanted for now: feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
