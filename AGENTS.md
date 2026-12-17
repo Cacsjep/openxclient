@@ -3028,7 +3028,9 @@ The next plan, in this order:
 2. Roles: 2-step verification, and who authorises for dual authorization. No Management Client profile; no making of
    Smart Client profiles.
 3. Roles: the time limits of playback, set in the role editor and then also kept by Archive and export.
-4. Alarm statistics by time, camera, priority and state, as a report too.
+4. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
+   beside the search of the alarm panel opens them in a tab of their own, with a time range; a press on a bar shows those
+   alarms in the list; saved as PDF or CSV from there. With the user's own login, as the alarms.
 5. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
    its own storage to try it.
 
