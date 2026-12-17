@@ -12,7 +12,7 @@ The key **L** switches too.
 The video comes from the recording server through the OpenXClient service to your browser. Your browser needs no
 path to the recording servers and no plug-in.
 
-- **H.264 and H.265** are passed on as they are and decoded by the browser (WebCodecs).
+- **H.264, H.265 and AV1** are passed on as they are and decoded by the browser (WebCodecs).
 - Where the browser cannot decode the codec, OpenXClient sends **JPEG** pictures instead. The cell then carries
   the tag **JPEG** (with the stream statistics on, the codec says it).
 - A cell asks for the stream of the camera that fits its size.

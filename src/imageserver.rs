@@ -296,10 +296,11 @@ impl Framer {
                 }
                 None => self.codec.unwrap_or(if code == 0x000A { Codec::H264 } else { Codec::H265 }),
             },
+            0x000F => Codec::Av1,
             other => Codec::Other(other),
         };
         let key = match codec {
-            Codec::H264 | Codec::H265 => h26x::is_key(&data, codec),
+            Codec::H264 | Codec::H265 | Codec::Av1 => h26x::is_key(&data, codec),
             _ => flags & 1 == 1,
         };
         Ok(Some(Event::Frame { codec, key, timestamp_ms, data }))

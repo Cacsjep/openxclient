@@ -322,7 +322,8 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
 | `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
-| `h26x.rs` | H.264 / H.265 bitstream helpers (parameter sets, codec strings, key frames). |
+| `h26x.rs` | H.264 / H.265 bitstream helpers (parameter sets, codec strings, key frames); the one door for every codec, `Codec::Av1` is answered by `av1.rs`. |
+| `av1.rs` | AV1: its units (OBUs), key frames, the sequence header (size, codec string, the `av1C` record), a picture as a file holds it (`sample`). |
 | `live.rs` | Live relay: one upstream per camera, mode and size, many viewers over WebSocket; `Recheck` of the viewer's right; `places` (a lock per camera); `Browser`, the sending end of the live, archive and PTZ sockets. |
 | `mslogs.rs` | Milestone audit and system logs through the API Gateway (LogsQL). |
 | `mslog_names.rs` | Translation of localised Milestone log field names back to English. |
@@ -1015,6 +1016,9 @@ Rules and alarm definitions in detail:
   events, exclude regions, masks, shortcut, relations). A value they do not share is the button "Different": who has what, "Use for all",
   "Another value…". Save asks once (each change with its number of cameras) and writes one camera after the other through the routes of one
   camera, only what it does not have; what a camera refused stays a change. The chosen rows stay chosen in the tree.
+- **A search ends when something is opened** (owner's decision, 2026-12-17): a plain press on a row, another page, area or mode empties the
+  search of the tree (both modes; `endSearch`) and shows the whole tree with the way to what was opened. Ctrl and Shift choose among the
+  hits and keep it. A search on a page is gone with its page; nothing filters while its field is empty.
 - Selection looks and behaves like Windows 11 lists (rule in `app.css` near the tree selection block).
   Tree: a plain press chooses and opens a row; Ctrl adds (the row opened by the plain press counts as
   chosen), Shift takes the range, Esc clears. Dragging one of several chosen rows takes all of its kind.
@@ -2200,7 +2204,10 @@ devices of an own simulated hardware, each read back):
 - **Never declare the `privacymask` client capability**: the recorder then expects the client to apply
   masks itself.
 - [M] Frames: `ImageResponse` headers for JPEG; for video a 32-byte GenericByteData header with codec
-  code 0x0001 JPEG, 0x000A H.264, 0x000E H.265. Status packages carry items: 1 started, 2 motion,
+  code 0x0001 JPEG, 0x000A H.264, 0x000E H.265, 0x000F AV1 [D].
+  **AV1** [D]: a packet is one temporal unit in the low-overhead format, with a sequence header in every key frame; XProtect
+  takes it from Axis cameras since 2025 R3 with Device Pack 13.9. [U] with a real camera: built and tested with video of Chrome's
+  own encoder, which has just that form. Status packages carry items: 1 started, 2 motion,
   3 recording, 5 connection lost, 6 database failed, 7 disk low.
 - Relay (`live.rs`): one upstream per camera, mode and size; limits `liveMaxStreams` (64) and
   `liveMaxViewers` (8, counted in people: one person with the same camera in several cells or tabs
@@ -2344,6 +2351,8 @@ every write answers at once, no task record):
   **without re-encoding**; timestamps are the pictures' own (1 ms scale); when the steps inside a group
   are erratic (≤ 0, or more than 3× / less than a third of the median) the group is spaced by the median
   step. A codec change inside the span ends the job with a sentence.
+- **AV1**: `V_AV1` in Matroska, `av01` in MP4, both with the `av1C` record; without the temporal delimiters, every unit with its
+  size. Chrome plays both files whole (made of video of its own encoder).
 - **Matroska** (`Mkv`): H.264 as `V_MPEG4/ISO/AVC` with an `avcC`, H.265 as `V_MPEGH/ISO/HEVC` with an
   `hvcC`, NAL units with a 4-byte length; a cluster per group (split after 30 s), a cue per key frame,
   SeekHead, duration and sizes patched at the end.
@@ -2989,6 +2998,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
+- Video of a camera in AV1: live, playback and export (6.12, 6.13).
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
 - The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).

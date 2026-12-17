@@ -17,7 +17,7 @@ An export writes a span of the recordings of **one or more cameras** into files,
 
 | Format | What you get | Plays in |
 | --- | --- | --- |
-| **MP4** (`.mp4`) | The camera's own video in H.264 or H.265, exactly as it was recorded | Windows (Films & TV, Media Player), browsers, phones, VLC |
+| **MP4** (`.mp4`) | The camera's own video in H.264, H.265 or AV1, exactly as it was recorded | Windows (Films & TV, Media Player), browsers, phones, VLC |
 | **Matroska** (`.mkv`) | The same video in a Matroska file | VLC, Chrome, most players |
 | **Still images** (`.jpg`) | One picture every 1, 5, 10, 30 or 60 seconds, converted to JPEG by the recording server | Any image viewer |
 

@@ -36,6 +36,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::av1;
 use crate::h26x::{self, Codec, Params, Sets};
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Live};
@@ -165,6 +166,11 @@ pub fn length_prefixed(annex_b: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A picture as a file holds it: NAL units behind their lengths, or the units of AV1.
+fn sample(codec: Codec, data: &[u8]) -> Vec<u8> {
+    if codec == Codec::Av1 { av1::sample(data) } else { length_prefixed(data) }
+}
+
 fn median(mut values: Vec<i64>) -> Option<i64> {
     values.sort_unstable();
     (!values.is_empty()).then(|| values[values.len() / 2])
@@ -222,14 +228,14 @@ impl Coded {
             }
             if !*key {
                 if started {
-                    pictures.push((*time, false, length_prefixed(data)));
+                    pictures.push((*time, false, sample(codec, data)));
                 }
                 continue;
             }
             let Some(params) = self.sets.build(codec) else { continue };
             // A key frame gets the parameter sets it does not carry: every one of them can be decoded from.
             let front = params.annex_b(carried);
-            pictures.push((*time, true, length_prefixed(&[&front[..], &data[..]].concat())));
+            pictures.push((*time, true, sample(codec, &[&front[..], &data[..]].concat())));
             if self.params.is_none() {
                 self.params = Some(params);
             }
@@ -287,7 +293,11 @@ impl Mkv {
         let date = (start - 978_307_200_000).saturating_mul(1_000_000);
         let info_body = [uint(0x2A_D7B1, 1_000_000), text(0x4D80, &self.app), text(0x5741, &self.app), el(0x4461, &date.to_be_bytes()), text(0x7BA9, &self.title), el(0x4489, &0f64.to_be_bytes())].concat();
         let info = el(INFO, &info_body);
-        let codec_id = if params.codec == Codec::H265 { "V_MPEGH/ISO/HEVC" } else { "V_MPEG4/ISO/AVC" };
+        let codec_id = match params.codec {
+            Codec::H265 => "V_MPEGH/ISO/HEVC",
+            Codec::Av1 => "V_AV1",
+            _ => "V_MPEG4/ISO/AVC",
+        };
         let video = el(0xE0, &[uint(0xB0, params.width as u64), uint(0xBA, params.height as u64)].concat());
         let entry = el(0xAE, &[uint(0xD7, 1), uint(0x73C5, 1), uint(0x83, 1), uint(0x9C, 0), text(0x86, codec_id), el(0x63A2, &params.description()), uint(0x23_E383, self.step.max(1) as u64 * 1_000_000), video].concat());
         let tracks = el(TRACKS, &entry);
@@ -419,8 +429,12 @@ impl Mp4 {
     }
 
     fn head(&mut self, params: &Params, start: i64) -> Vec<u8> {
-        let h265 = params.codec == Codec::H265;
-        let ftyp = boxed(b"ftyp", &[b"isom".as_slice(), &0x200u32.to_be_bytes(), b"isom", b"iso6", b"mp41", if h265 { b"hev1" } else { b"avc1" }].concat());
+        let (kind, record) = match params.codec {
+            Codec::H265 => (b"hev1", b"hvcC"),
+            Codec::Av1 => (b"av01", b"av1C"),
+            _ => (b"avc1", b"avcC"),
+        };
+        let ftyp = boxed(b"ftyp", &[b"isom".as_slice(), &0x200u32.to_be_bytes(), b"isom", b"iso6", b"mp41", kind].concat());
         let created = (start / 1000 + MP4_EPOCH_S).max(0) as u64;
         let matrix: Vec<u8> = MATRIX.iter().flat_map(|m| m.to_be_bytes()).collect();
         let mvhd = full(b"mvhd", 1, 0, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &1000u32.to_be_bytes(), &0u64.to_be_bytes(), &0x0001_0000u32.to_be_bytes(), &0x0100u16.to_be_bytes(), &[0u8; 10], &matrix, &[0u8; 24], &2u32.to_be_bytes()].concat());
@@ -429,8 +443,8 @@ impl Mp4 {
         let mdhd = full(b"mdhd", 1, 0, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &1000u32.to_be_bytes(), &0u64.to_be_bytes(), &0x55C4u16.to_be_bytes(), &[0u8; 2]].concat());
         let hdlr = full(b"hdlr", 0, 0, &[&[0u8; 4][..], b"vide", &[0u8; 12], b"VideoHandler\0"].concat());
         // The parameter sets go in front of key frames too (`Coded`): `hev1` is the HEVC entry that allows that; `avc1` allows it as it is.
-        let config = boxed(if h265 { b"hvcC" } else { b"avcC" }, &params.description());
-        let entry = boxed(if h265 { b"hev1" } else { b"avc1" }, &[&[0u8; 6][..], &1u16.to_be_bytes(), &[0u8; 16], &(w as u16).to_be_bytes(), &(h as u16).to_be_bytes(), &0x0048_0000u32.to_be_bytes(), &0x0048_0000u32.to_be_bytes(), &[0u8; 4], &1u16.to_be_bytes(), &[0u8; 32], &0x0018u16.to_be_bytes(), &0xFFFFu16.to_be_bytes(), &config].concat());
+        let config = boxed(record, &params.description());
+        let entry = boxed(kind, &[&[0u8; 6][..], &1u16.to_be_bytes(), &[0u8; 16], &(w as u16).to_be_bytes(), &(h as u16).to_be_bytes(), &0x0048_0000u32.to_be_bytes(), &0x0048_0000u32.to_be_bytes(), &[0u8; 4], &1u16.to_be_bytes(), &[0u8; 32], &0x0018u16.to_be_bytes(), &0xFFFFu16.to_be_bytes(), &config].concat());
         let stbl = boxed(b"stbl", &[full(b"stsd", 0, 0, &[&1u32.to_be_bytes()[..], &entry].concat()), full(b"stts", 0, 0, &[0u8; 4]), full(b"stsc", 0, 0, &[0u8; 4]), full(b"stsz", 0, 0, &[0u8; 8]), full(b"stco", 0, 0, &[0u8; 4])].concat());
         let dinf = boxed(b"dinf", &full(b"dref", 0, 0, &[&1u32.to_be_bytes()[..], &full(b"url ", 0, 1, &[])].concat()));
         let minf = boxed(b"minf", &[full(b"vmhd", 0, 1, &[0u8; 8]), dinf, stbl].concat());
@@ -1725,11 +1739,11 @@ impl Exports {
             let mut shots: Vec<Shot> = vec![];
             for picture in answer.pictures {
                 match picture {
-                    Event::Frame { codec: c @ (Codec::H264 | Codec::H265), key, timestamp_ms, data } => {
+                    Event::Frame { codec: c @ (Codec::H264 | Codec::H265 | Codec::Av1), key, timestamp_ms, data } => {
                         codec = Some(c);
                         shots.push((timestamp_ms as i64, key, data));
                     }
-                    Event::Frame { codec: c, .. } => return Err(Fault::Camera(format!("This camera records {}. Only H.264 and H.265 are exported as video: export it as still images.", c.name()))),
+                    Event::Frame { codec: c, .. } => return Err(Fault::Camera(format!("This camera records {}. Only H.264, H.265 and AV1 are exported as video: export it as still images.", c.name()))),
                     Event::Jpeg { .. } => return Err(Fault::Camera("This camera records JPEG pictures. Export it as still images.".into())),
                     _ => {}
                 }
@@ -1823,7 +1837,7 @@ impl Exports {
         let answer = tokio::time::timeout(self.limits.answer, open.client.group(request)).await.ok()?.ok()?;
         let mut sets = Sets::default();
         answer.pictures.iter().find_map(|p| match p {
-            Event::Frame { codec: codec @ (Codec::H264 | Codec::H265), data, .. } => {
+            Event::Frame { codec: codec @ (Codec::H264 | Codec::H265 | Codec::Av1), data, .. } => {
                 sets.take(data, *codec);
                 sets.build(*codec).map(|params| (params.width, params.height))
             }
@@ -2041,7 +2055,7 @@ pub(crate) mod tests {
                 let time = began + i16::from_be_bytes([d[1], d[2]]) as i64;
                 assert!(d[3] == 0x80 || d[3] == 0, "no lacing, key frame or not");
                 // The picture: NAL units behind their lengths, which add up to all of it.
-                let mut at = 4;
+                let mut at = if &b[track.child(0x86).data.clone()] == b"V_AV1" { d.len() } else { 4 };
                 while at < d.len() {
                     let length = u32::from_be_bytes(d[at..at + 4].try_into().unwrap()) as usize;
                     assert!(length > 0 && at + 4 + length <= d.len(), "a NAL unit of {length} bytes at {at} in a block of {}", d.len());
@@ -2079,6 +2093,30 @@ pub(crate) mod tests {
 
     fn h264_group(start: i64, pictures: i64, step: i64) -> Vec<Shot> {
         (0..pictures).map(|i| (start + i * step, i == 0, Bytes::from(if i == 0 { h264_key(1280, 720, 400) } else { h264_delta(100) }))).collect()
+    }
+
+    #[test]
+    fn av1_is_written_into_both_kinds_of_file_with_its_own_record() {
+        use crate::av1::samples::{bytes, DELTA, KEY};
+        let group = |start: i64| -> Vec<Shot> { vec![(start, true, bytes(KEY).into()), (start + 50, false, bytes(DELTA).into())] };
+        let record = av1::head(&av1::sequence(&bytes(KEY)).unwrap()).unwrap().record(&av1::sequence(&bytes(KEY)).unwrap());
+        for format in [Format::Mkv, Format::Mp4] {
+            let mut mux = format.mux("Gate");
+            let mut file = mux.group(Codec::Av1, &group(1000), Some(2000)).unwrap();
+            // The second key frame came without its sequence header: it gets the one seen before.
+            let key = bytes(KEY);
+            let bare: Bytes = [&key[..2], &key[16..]].concat().into();
+            file.extend(mux.group(Codec::Av1, &[(2000, true, bare), (2050, false, bytes(DELTA).into())], None).unwrap());
+            let (end, patches) = mux.finish().unwrap();
+            file.extend(end);
+            for (at, bytes) in patches {
+                file[at as usize..at as usize + bytes.len()].copy_from_slice(&bytes);
+            }
+            let read = if format == Format::Mkv { read_back(&file) } else { read_mp4(&file) };
+            assert_eq!((read.codec.as_str(), read.size, &read.private), (if format == Format::Mkv { "V_AV1" } else { "av01" }, (64, 48), &record));
+            let pictures: Vec<(i64, bool, &[u8])> = read.blocks.iter().map(|b| (b.0, b.1, &b.2[..])).collect();
+            assert_eq!(pictures, [(0, true, &key[2..]), (50, false, &bytes(DELTA)[2..]), (1000, true, &key[2..]), (1050, false, &bytes(DELTA)[2..])]);
+        }
     }
 
     #[test]
@@ -2566,7 +2604,7 @@ pub(crate) mod tests {
         match kind {
             b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"dinf" | b"mvex" | b"moof" | b"traf" | b"mfra" => Some(0),
             b"stsd" | b"dref" => Some(8),
-            b"avc1" | b"hev1" => Some(78),
+            b"avc1" | b"hev1" | b"av01" => Some(78),
             _ => None,
         }
     }
@@ -2621,7 +2659,7 @@ pub(crate) mod tests {
         let config = &entry.children[0];
         assert_eq!((be(b, entry.body.start + 24, 2), be(b, entry.body.start + 26, 2)), size);
         let codec = String::from_utf8_lossy(&entry.kind).to_string();
-        assert_eq!(&config.kind, if codec == "hev1" { b"hvcC" } else { b"avcC" });
+        assert_eq!(&config.kind, match codec.as_str() { "hev1" => b"hvcC", "av01" => b"av1C", _ => b"avcC" });
         let mvex = moov.child(b"mvex");
         assert_eq!(be(b, mvex.child(b"mehd").body.start + 4, 8), duration);
         let date_ms = (be(b, mvhd.body.start + 4, 8) as i64 - MP4_EPOCH_S) * 1000;
@@ -2647,7 +2685,7 @@ pub(crate) mod tests {
                 assert!(d >= 1 && (flags == SYNC || flags == NOT_SYNC));
                 let picture = &b[data..data + len];
                 let mut k = 0;
-                while k < picture.len() {
+                while codec != "av01" && k < picture.len() {
                     let l = u32::from_be_bytes(picture[k..k + 4].try_into().unwrap()) as usize;
                     assert!(l > 0 && k + 4 + l <= picture.len());
                     k += 4 + l;
