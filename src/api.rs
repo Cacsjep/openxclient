@@ -54,6 +54,7 @@ mod streams;
 pub(crate) mod support;
 mod viewing;
 mod walls;
+mod warnings;
 use roles::forget_group_values;
 
 /// Forgets what is kept of the configuration of the management server at `base` (`changes.rs`).
@@ -689,7 +690,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "viewing/viewgroups", "loginproviders"].into_iter().any(under)
+    unreadable_rule || ["settings", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -1772,23 +1773,6 @@ fn local_data(app: &AppState, admin: bool) -> Value {
     json!({ "groups": app.store.groups(), "now": time, "work": work_view(app) })
 }
 
-/// Per SID (capitals): the roles a user is in, and a warning when there is more than one.
-fn access(memberships: &[RoleMembership]) -> BTreeMap<String, Value> {
-    let mut roles: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for m in memberships {
-        roles.entry(m.sid.to_uppercase()).or_default().push(m.role_name.clone());
-    }
-    roles
-        .into_iter()
-        .map(|(sid, mut names)| {
-            names.sort_by_key(|n| n.to_lowercase());
-            names.dedup();
-            let warnings = if names.len() > 1 { vec![json!({ "kind": "MultipleRoles", "text": format!("In {} roles: {}. Milestone adds up the permissions of all of them.", names.len(), names.join(", ")) })] } else { vec![] };
-            (sid, json!({ "roles": names, "warnings": warnings }))
-        })
-        .collect()
-}
-
 /// What Milestone does not let somebody read who is no administrator is an empty list for them,
 /// not a failure of the page: every other failure, and every failure of an administrator, is told.
 fn as_far_as_shown<T: Default>(admin: bool, read: Result<T, MsError>) -> Result<T, MsError> {
@@ -1814,7 +1798,7 @@ async fn data(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Qu
     let (users, roles, memberships) = (as_far_as_shown(me.admin, me.users(&app).await)?, as_far_as_shown(me.admin, me.roles(&app).await)?, as_far_as_shown(me.admin, me.memberships(&app).await)?);
     // Read last: Milestone may take its time, and a change of our own things made meanwhile is in.
     let mut all = local_data(&app, me.admin);
-    all["access"] = json!(access(&memberships));
+    all["access"] = json!(warnings::access(&memberships, &warnings::dismissed(&app)));
     all["users"] = json!(users);
     all["roles"] = json!(roles);
     all["memberships"] = json!(memberships);
@@ -3326,6 +3310,7 @@ pub fn routes() -> Router<App> {
         .route("/api/walls/{id}", put(walls::change).delete(walls::remove))
         .route("/api/walls/{id}/show", post(walls::show_now))
         .route("/api/wall", get(walls::socket))
+        .route("/api/warnings/dismiss", post(warnings::dismiss))
         .route("/api/workschedules", post(save_work_schedule))
         .route("/api/workschedules/{id}", delete(delete_work_schedule))
         .route("/api/log", get(log_view))
@@ -3764,7 +3749,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/viewing/viewgroups", "/api/loginproviders"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -4905,6 +4890,34 @@ mod tests {
         let made = app.store.work_schedules().remove(0);
         assert_eq!(ask(at, "POST", "/api/workschedules", &tester, &json!({ "id": made.id, "name": "Guards 2" }).to_string()).await.0, 200);
         assert_eq!(app.store.work_schedules().iter().map(|w| (w.id, w.name.as_str())).collect::<Vec<_>>(), [(made.id, "Guards 2")]);
+    }
+
+    #[tokio::test]
+    async fn a_dismissed_warning_is_gone_for_every_administrator_and_said_in_activity() {
+        let base = stand_in(|head, _| {
+            let path = head.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let anna = json!({ "sid": "S-anna", "displayName": "Anna", "name": "anna", "identityType": "BasicUser", "status": "Enabled" });
+            let answer = match path.as_str() {
+                p if p.contains("/connect/token") => return (200, TOKEN.into()),
+                "roles" | "roles?includeChildren=users" => json!({ "array": [{ "id": GUARDS, "name": "Guards", "roleType": "UserDefined", "users": [anna] }, { "id": CAM1, "name": "Night", "roleType": "UserDefined", "users": [anna] }] }),
+                "basicUsers" => json!({ "array": [anna] }),
+                _ => json!({ "array": [] }),
+            };
+            (200, answer.to_string())
+        });
+        let (app, at) = served("dismiss-warning", Some(&base), true).await;
+        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let warned = || async { ask_cookie(at, "GET", "/api/data", &tester, "").await.1["access"]["S-ANNA"]["warnings"].as_array().map(Vec::len) };
+        assert_eq!(warned().await, Some(1));
+        assert_eq!(ask(at, "POST", "/api/warnings/dismiss", &tester, "{\"sids\":[]}").await.0, 400);
+        let before = app.store.changes();
+        for _ in 0..2 {
+            assert_eq!(ask(at, "POST", "/api/warnings/dismiss", &tester, "{\"sids\":[\"s-anna\",\"S-nobody\"]}").await.0, 200);
+        }
+        assert_eq!(warned().await, Some(0));
+        // Said once, and other pages are told to read again.
+        let said = app.store.audit_page("dismissed", 0, 10).0;
+        assert_eq!((said.len(), said[0].action.as_str(), said[0].detail.as_str(), app.store.changes()), (1, "Warning dismissed", "Anna", before + 1));
     }
 
     /// A stand-in for Milestone with one camera group that takes a device in `slow` milliseconds, and how many it took.

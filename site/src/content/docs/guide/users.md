@@ -72,6 +72,10 @@ list of basic users it deletes them, after the same question.
 A user in several roles gets a warning: "In N roles: …. Milestone adds up the permissions of all of them." This
 is easy to overlook: a user in a restricted role and in a generous one has the generous permissions.
 
+Where that is intended, an administrator takes the warning away: **Dismiss** on the page of the user, **Dismiss warning** in the
+menu of one or several users, or **Dismiss all…** on **Security › Warnings**. It is then gone for every administrator, and comes back
+only when the user gets another role.
+
 ## Users of an identity provider
 
 Somebody who signs in through an [external identity provider](../../start/external-identity-provider/) has a user in Milestone from

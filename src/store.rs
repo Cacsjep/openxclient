@@ -110,6 +110,11 @@ impl Store {
         }
     }
 
+    /// For a write outside those two tables that other pages show as well (a dismissed warning).
+    pub fn changed(&self) {
+        self.changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Goes up with every write of a user group or a work schedule.
     pub fn changes(&self) -> u64 {
         self.changes.load(std::sync::atomic::Ordering::Relaxed)

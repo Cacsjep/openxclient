@@ -304,6 +304,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\streams.rs` | The streams of a camera as one list (`PUT cameras/{id}/streams`: `{use: {streams, was}}`): checked as a whole (`checked`, `clash`), written (`write`: add, one `PATCH`, remove; a refused change takes the added ones out again), read back; one Activity entry (`words`). |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
+| `api\warnings.rs` | The warning on a user in several roles (`access`, part of `/api/data`) and what administrators dismissed (`dismiss`, `POST /api/warnings/dismiss`; setting `warningsDismissed`: per SID the role ids of then). It holds for every administrator until the user gets a role that was not among them. |
 | `datafolder.rs` | The data folder as the installer leaves it (`--prepare-data`): `prepare` (trusted, or set aside and made anew), `make`, `set_aside` (section 2.4). |
 | `migrate.rs` | Data of the earlier name: `take_over`, its checks (`Checks`), outcomes (`Taken`), `settled`, `first_setup_is_open` (section 2.4). |
 | `milestone.rs` | The Milestone client: token, Config REST calls, retry, pacing, the breaker, error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
@@ -479,6 +480,7 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
     Activity entry about an unwritable report folder was made), `vmsInstanceId`.
   - `tourShown`: `{time, user}` of the one showing of the first-start tour (4.5); written once
     (`Store::try_claim_setting`, `INSERT OR IGNORE`), never changed or removed by the service.
+  - `warningsDismissed`: per user (SID) the roles whose warning an administrator dismissed (`api\warnings.rs`).
   - `rules.unreadable`: ids of rules this service wrote that Milestone then could not read back; only
     these may be removed through SOAP (6.17).
   - Limits, read at the start: `liveMaxStreams` (64), `liveMaxViewers` (8, people per stream),
@@ -953,7 +955,7 @@ some failed; the page must show them.
 | Area | Entry names and details |
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
-| Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
@@ -1069,7 +1071,7 @@ Rules and alarm definitions in detail:
   between groups and before what deletes, disabled entries passed over by the keys, an arrow for a submenu. Over an
   open dialog the menu lies in that dialog, and Escape closes the menu only.
 - **A user's warning** is said on the user's row and under **Security › Warnings** (on top of Security, only while there
-  is one); folded groups and roles do not repeat it (owner's decision). Other problems (servers, cameras) are still
+  is one); folded groups and roles do not repeat it (owner's decision). An administrator dismisses it (user's page, menus, "Dismiss all…" on the list after a question); it is gone for all of them until the user gets another role. Other problems (servers, cameras) are still
   marked on a folded row.
 - **Roles** are one matrix with two lenses (owner's choice, draft "Lens"): Members (user groups as pies that
   unfold into their users) and Areas (the overall security of every role, filled in while the service reads it;
@@ -1569,7 +1571,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `warnings` (dismissing them), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
 open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
