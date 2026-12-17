@@ -82,6 +82,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Previous and next recording | 60 |
 | Refresh of the status | 60 |
 | The list of alarms | 20 |
+| Alarm statistics | 20; as a file 6 |
 | Activity, the log and Milestone's logs as CSV, together | 6 |
 | What changed in the alarms (the page asks every 5 seconds) | 30 |
 | One alarm with its history, and the people alarms can be assigned to, together | 60 |
@@ -119,7 +120,7 @@ More than this is refused, not cut:
 | Logins tried by a scan | 3 |
 | Name of a thing | 256 characters; a device group 200; a view 80 |
 | Devices in a device group | A warning from 400 (Milestone's advice) |
-| Alarms changed at once | 100 |
+| Alarms in the statistics | The newest 20,000 of a range of at most 366 days |
 | Alarms in the list | The newest 1000 of a state |
 | Comment on an alarm | 1000 characters |
 | XVideo-Wall | 200 entries; in one entry 64 sources, 500 users and user groups, 16 cameras; 8 open pages of one user follow it |

@@ -21,7 +21,7 @@ const PIECE: usize = 500;
 type Rows = Vec<Vec<String>>;
 
 /// 1234567 as "1,234,567".
-fn thousands(n: u64) -> String {
+pub(super) fn thousands(n: u64) -> String {
     let digits = n.to_string();
     digits.char_indices().flat_map(|(i, c)| (i > 0 && (digits.len() - i).is_multiple_of(3)).then_some(',').into_iter().chain([c])).collect()
 }
@@ -33,7 +33,7 @@ fn left_out(rows: u64, total: u64, which: &str, narrow: &str) -> Option<String> 
 
 /// The file, sent piece by piece, with the mark Excel wants to read it as UTF-8. A piece that
 /// cannot be read breaks the download off: a file that looks whole and is not would be worse.
-fn file(name: &str, head: &[&str], pieces: impl Iterator<Item = Result<Rows, String>> + Send + 'static, said: Option<String>) -> Response {
+pub(super) fn file(name: &str, head: &[&str], pieces: impl Iterator<Item = Result<Rows, String>> + Send + 'static, said: Option<String>) -> Response {
     let line = |rows: Rows| support::csv(&rows.into_iter().map(|row| row.iter().map(|cell| crate::log::scrub(cell).into_owned()).collect()).collect::<Rows>());
     let first = format!("\u{feff}{}", line(vec![head.iter().map(|h| h.to_string()).collect()]));
     let last = said.clone().map(|text| Ok(vec![vec![text]]));
@@ -47,7 +47,7 @@ fn file(name: &str, head: &[&str], pieces: impl Iterator<Item = Result<Rows, Str
 }
 
 /// Rows that are in memory already, a piece at a time.
-fn in_pieces<T: Send + 'static>(rows: Vec<T>, row: impl Fn(T) -> Vec<String> + Send + 'static) -> impl Iterator<Item = Result<Rows, String>> + Send + 'static {
+pub(super) fn in_pieces<T: Send + 'static>(rows: Vec<T>, row: impl Fn(T) -> Vec<String> + Send + 'static) -> impl Iterator<Item = Result<Rows, String>> + Send + 'static {
     let mut rows = rows.into_iter();
     std::iter::from_fn(move || {
         let piece: Rows = rows.by_ref().take(PIECE).map(&row).collect();
@@ -56,7 +56,7 @@ fn in_pieces<T: Send + 'static>(rows: Vec<T>, row: impl Fn(T) -> Vec<String> + S
 }
 
 /// A moment of Activity or of Milestone (UTC) with the offset of the service's clock, as in the log.
-fn local(time: &str) -> String {
+pub(super) fn local(time: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(time).map(|t| t.with_timezone(&Local).format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string()).unwrap_or_else(|_| time.to_string())
 }
 

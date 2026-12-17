@@ -979,9 +979,9 @@ fn excel_report(d: &Data, path: &Path) -> Result<(), XlsxError> {
 
 // ---------- PDF, written by hand: A4 across, the two standard Helvetica fonts, no other files.
 
-const W: f32 = 842.0;
-const H: f32 = 595.0;
-const M: f32 = 30.0;
+pub(crate) const W: f32 = 842.0;
+pub(crate) const H: f32 = 595.0;
+pub(crate) const M: f32 = 30.0;
 
 /// Widths of Helvetica for the characters 32 to 126, in thousandths of the font size.
 const WIDTHS: [u16; 95] = [
@@ -995,12 +995,12 @@ fn char_width(c: char) -> f32 {
     if (32..=126).contains(&n) { f32::from(WIDTHS[(n - 32) as usize]) } else { 580.0 }
 }
 
-fn text_width(text: &str, size: f32, bold: bool) -> f32 {
+pub(crate) fn text_width(text: &str, size: f32, bold: bool) -> f32 {
     text.chars().map(char_width).sum::<f32>() * size / 1000.0 * if bold { 1.07 } else { 1.0 }
 }
 
 /// Shortens a text with "…" so that it fits.
-fn fit(text: &str, size: f32, bold: bool, width: f32) -> String {
+pub(crate) fn fit(text: &str, size: f32, bold: bool, width: f32) -> String {
     if text_width(text, size, bold) <= width {
         return text.to_string();
     }
@@ -1043,13 +1043,13 @@ fn pdf_text(text: &str) -> Vec<u8> {
     out
 }
 
-struct Pdf {
+pub(crate) struct Pdf {
     pages: Vec<Vec<u8>>,
     y: f32,
 }
 
 impl Pdf {
-    fn new() -> Pdf {
+    pub(crate) fn new() -> Pdf {
         Pdf { pages: vec![Vec::new()], y: H - M }
     }
     fn page(&mut self) -> &mut Vec<u8> {
@@ -1070,20 +1070,20 @@ impl Pdf {
     fn raw(&mut self, ops: &str) {
         self.page().extend_from_slice(ops.as_bytes());
     }
-    fn text(&mut self, x: f32, y: f32, size: f32, bold: bool, gray: f32, text: &str) {
+    pub(crate) fn text(&mut self, x: f32, y: f32, size: f32, bold: bool, gray: f32, text: &str) {
         let font = if bold { "F2" } else { "F1" };
         self.raw(&format!("BT /{font} {size} Tf {gray} g {x:.1} {y:.1} Td "));
         let bytes = pdf_text(text);
         self.page().extend_from_slice(&bytes);
         self.raw(" Tj ET\n");
     }
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: (f32, f32, f32)) {
+    pub(crate) fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, rgb: (f32, f32, f32)) {
         self.raw(&format!("{} {} {} rg {x:.1} {y:.1} {w:.1} {h:.1} re f\n", rgb.0, rgb.1, rgb.2));
     }
-    fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, gray: f32) {
+    pub(crate) fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, gray: f32) {
         self.raw(&format!("{gray} G 0.4 w {x1:.1} {y1:.1} m {x2:.1} {y2:.1} l S\n"));
     }
-    fn finish(mut self, footer: &str) -> Vec<u8> {
+    pub(crate) fn finish(mut self, footer: &str) -> Vec<u8> {
         let count = self.pages.len();
         for (i, page) in self.pages.iter_mut().enumerate() {
             let right = format!("Page {} of {count}", i + 1);

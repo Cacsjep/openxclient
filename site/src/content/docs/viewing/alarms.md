@@ -1,6 +1,6 @@
 ---
 title: Alarms
-description: The alarms of XProtect in the Viewing mode of OpenXClient. The list, the number of new alarms, an alarm and its cameras, acknowledge, put on hold, close, assign, change the priority and comment.
+description: The alarms of XProtect in the Viewing mode of OpenXClient. The list, the number of new alarms, an alarm and its cameras, acknowledge, put on hold, close, assign, change the priority and comment, and the alarm statistics.
 ---
 
 The alarms of XProtect are in the Viewing mode. The switch **Cameras** | **Alarms** at the bottom of the side
@@ -36,6 +36,9 @@ The menu offers what still fits the chosen alarms: an alarm that is in progress 
 one is not put on hold. With several alarms chosen an action is done to each chosen alarm it fits, with one question; when
 Milestone refuses some, the message says how many were not changed and why.
 
+**Acknowledge all** and **Close all…** above the list do it to every alarm that is listed, as the state and the search are
+set, after a question that says how many. Many alarms take a while: Milestone changes them one by one.
+
 ## An alarm
 
 An alarm opens with a double press, **Enter**, **Open** in its menu or a press on the message of a new alarm. Its
@@ -65,6 +68,20 @@ After a role was made in Milestone it can take about half an hour until its user
 
 The address names the alarm (`#viewing/alarm/<id>`): a link opens it for whoever may see it.
 
+## Alarm statistics
+
+The chart icon beside the search opens the tab **Alarm statistics** (also in the smart bar, **Ctrl+K**): the alarms of a
+time range, closed ones too, by **Time**, **Cameras**, **Priority** and **State**. An alarm with several cameras counts
+for each of them.
+
+- The range is today, the last 24 hours, 7, 30 or 365 days, or **From … to …** with a begin and an end of your own.
+- A press on a bar shows its alarms in the list at the side, where you open, acknowledge or close them as always. The name of
+  the bar stands above the list; a press on it, or on the bar again, brings back the list of before.
+- **CSV** has a line per alarm (time, number, name, message, source, cameras, priority, state, who it is assigned to);
+  **PDF** has the four charts on one page. The times of both are those of the computer OpenXClient runs on.
+
+More than 20,000 alarms in a range are not counted: the newest ones are, and a sentence says so.
+
 ## New alarms
 
 The list follows XProtect every 5 seconds while the Viewing mode is on the screen and the browser tab is in sight.
@@ -82,7 +99,7 @@ Alarms that were there when the page was opened are not announced.
 
 Every change is an entry in Activity, also when Milestone refused it: "Alarm acknowledged", "Alarm put on hold",
 "Alarm closed" (with the reason), "Alarm assigned" (to whom), "Alarm priority changed" (from which to which) and "Alarm commented", each with the number and name of the
-alarm.
+alarm; "Alarm statistics downloaded" has the range and the number of alarms.
 
 ## Not built
 

@@ -3,7 +3,7 @@
 // and the timeline. Live cells are the live views of live.js, recordings come from archive.js,
 // a PTZ camera is moved through ptz.js. A part of a picture is shown larger by zoom.js, and what
 // arrives at a cell is counted by stats.js. What is shown is held by a tab of tabs.js.
-import { h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
+import { ic, h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
 import { liveView } from './live.js';
@@ -17,6 +17,7 @@ import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
 import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentField } from './ui.js';
 import { alarmCenter } from './alarms.js';
+import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 
 const I = {
@@ -232,7 +233,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // At the bottom of the side: the cameras and views, or the alarms of Milestone in their place.
   const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
   const sideSeg = h('ak-seg', { value: 'cameras', label: 'Cameras or alarms', class: 'vw-switch' }, h('option', { value: 'cameras' }, 'Cameras'), h('option', { value: 'alarms' }, 'Alarms'));
-  const alarms = alarmCenter({ cameras: () => cams, onCount: (n) => paintCount(n), onPanel: () => sideTo('alarms') });
+  const alarms = alarmCenter({ cameras: () => cams, onCount: (n) => paintCount(n), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list) });
+  const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) { if (side.hidden) fold(false); sideTo('alarms'); } } });
   const side = h('div', { class: 'pane side', density: 'compact' }, resizer, h('div', { class: 'surface' }, h('div', { class: 'side-in' }, camBox, alarms.el, sideSeg)));
   // The side folded away leaves a tab at the left edge, which comes when the pointer is near it.
   const unfold = h('button', { class: 'vw-unfold away', type: 'button', hidden: true, 'aria-label': 'Show cameras and views', 'data-tip': 'Show cameras and views', prop: { innerHTML: I.chevron }, onclick: (e) => { fold(false); if (!e.detail) resizer.focus(); } });
@@ -498,6 +500,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return { key: list.length === 1 ? key : 'picked', kind: 'cams', title: list.length === 1 ? cams.get(list[0])?.name || 'Camera' : 'Selection', layout: 'auto', cells: list, more };
   }
 
+  const statsShown = () => ({ key: 'alarmstats', kind: 'alarmstats', title: 'Alarm statistics', layout: '1', cells: [], more: 0, unseen: null, view: null });
+
   /** What a row of the tree shows, or null when it is gone. */
   function shownOfKey(key) {
     if (key === 'all' || key.startsWith('g:')) {
@@ -535,6 +539,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'group') return `group/${s.key === 'all' ? 'all' : s.key.slice(2)}`;
     if (s.kind === 'view') return `view/${s.view.id}`;
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
+    if (s.kind === 'alarmstats') return 'alarmstats';
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
   }
@@ -547,13 +552,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
       return cells.some(Boolean) ? { key: 'temp', kind: 'temp', title: String(t.title || 'Selection'), layout: t.layout || 'auto', grid: t.grid || null, rects: Array.isArray(t.rects) ? t.rects : null, cells, unseen: null, view: null, more: 0 } : null;
     }
     const [kind, id] = String(what || '').split('/');
+    if (kind === 'alarmstats') return statsShown();
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
     if (kind === 'view' && id) return shownOfKey(`v:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, view: I.grid, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall };
+  const KIND_ICON = { group: I.folder, view: I.grid, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart') };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
@@ -951,6 +957,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     delete said.dataset.own;
     said.textContent = '';
     big = null;
+    stats.shown(false);
     fill(grid);
     grid.classList.remove('one-big');
     document.title = shown ? `${shown.title} · OpenXClient` : 'Viewing · OpenXClient';
@@ -960,6 +967,17 @@ export function mountViewing({ tools, target = '', configure = null }) {
       for (const v of spare.values()) v.destroy();
       for (const p of plays.values()) p.destroy();
       fill(grid, h('ak-empty', { heading: 'Pick a camera, a group or a view' }));
+      paintBar();
+      return;
+    }
+    if (shown.kind === 'alarmstats') {
+      for (const v of spare.values()) v.destroy();
+      for (const p of plays.values()) p.destroy();
+      grid.classList.remove('lines');
+      mode = 'live';
+      modeSeg.value = mode;
+      fill(grid, stats.el);
+      stats.shown(true);
       paintBar();
       return;
     }
@@ -1101,7 +1119,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // A view of XProtect and a shared view of somebody else are shown as they are: nothing is dropped into them (they can be saved as a view of one's own).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && !(shown.kind === 'xview' && !shown.canEdit) && !(shown.kind === 'view' && !shown.view.canEdit);
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && !(shown.kind === 'xview' && !shown.canEdit) && !(shown.kind === 'view' && !shown.view.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1151,7 +1169,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function apply(next) {
     applied = true;
     shown = next;
-    if (next && next.kind !== 'wall') beforeWall = next;
+    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats') beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
     sel = 0;
     render();
@@ -1491,6 +1509,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // Only a time recordings can be of (the bounds of the service): the timeline of a time no date can be never comes to its end.
     startAt = Number(at) >= 946684800000 && Number(at) <= Date.now() + 86400000 ? Number(at) : 0;
     picked = [];
+    if (kind === 'alarmstats') return show(statsShown());
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);
       const mine = asked.filter((x) => cams.has(x));
@@ -1646,6 +1665,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       document.removeEventListener('visibilitychange', onVisible);
       exportsOf.destroy();
       alarms.destroy();
+      stats.destroy();
       tabs.destroy();
       document.removeEventListener('keydown', onKey);
       undress();
