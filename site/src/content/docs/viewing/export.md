@@ -95,7 +95,8 @@ Wait until it is done, or stop it."
 - Video of cameras that record JPEG pictures: export them as still images.
 - Cameras with a [privacy mask](../live/#privacy-masks).
 
-A time limit for playback that a role has in Milestone is not applied to exports.
+- A span that lies, whole or in part, outside the
+  [time limit for playback](../../guide/roles/#time-limits-for-playback) of your role.
 
 ### What is written down
 

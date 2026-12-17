@@ -12,6 +12,7 @@ short line in plain words (what the user gets, not how).
 - The settings of several cameras at once: choose them in the tree, or take a hardware, a device group or a recording server, and **Settings of N cameras…** in the menu. Where they differ it says so and shows who has what; only what you change is saved, and a camera that did not take it is named with the reason.
 - The warning on a user in several roles can be dismissed, for one user, the chosen ones or all; it comes back only when the user gets another role.
 - Playback of one camera in Live: a button beside the snapshot button plays its recordings in its own cell with a small timeline, while the other cameras stay live.
+- Time limits for playback of a role: the clock beside **Playback** in the role editor sets a time profile and “only the last” minutes, hours or days, on a device or a device group. Archive and export keep to them.
 - Video in AV1: live, recordings and export as MP4 or Matroska, as the camera sends it.
 
 ### Changed
@@ -20,7 +21,7 @@ short line in plain words (what the user gets, not how).
 - Settings of cameras, hardware, devices, recording, failover and mobile servers and the Connection page are cards side by side instead of long lists; what a switch turns off is hidden.
 - The settings of a camera are a table with a column per video stream in use; a press on a value changes it, and of several streams only what differs is shown at first.
 - What a stream is used for (live, recording, defaults, gaps filled from the camera) stands on the stream; the tab Streams is gone. Streams are added and removed with Save, and combinations Milestone refuses are not offered.
-
+- Recordings are played, looked up and exported with the login of the signed-in user, so that the recording server itself refuses what they may not play.
 - One person may have four views of recordings open (two before), everybody together 16 (eight before).
 
 ### Fixed

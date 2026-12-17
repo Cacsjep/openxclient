@@ -68,10 +68,27 @@ pub enum Event {
     /// Playback only: the header of a reply, before its pictures. The times are the starts of
     /// the group before, of this one and of the next; equal where the recordings end.
     Position { request: u32, prev: u64, current: u64, next: u64 },
+    /// Playback only: the picture a recording server sends in place of a recording the role may not play now.
+    Locked,
     /// Playback only: the reply is complete.
     End,
     /// The end of the connection, and why. Nothing follows it.
     Closed(String),
+}
+
+/// A recording outside the time limit of the user's role is answered with a picture of a lock and
+/// a clock instead of the video, always the same one, in the packet of a JPEG recording and with
+/// nothing that names it (measured on 2026 R2). Told by its length and CRC: should another
+/// version draw another one, it is shown as the picture it is.
+fn is_lock(data: &[u8]) -> bool {
+    if cfg!(test) && data.ends_with(b"LOCKED") {
+        return true; // the real one is Milestone's and not in this repository
+    }
+    data.len() == 14_395 && {
+        let mut crc = flate2::Crc::new();
+        crc.update(data);
+        crc.sum() == 0xC825_508A
+    }
 }
 
 /// Whether a `PrivacyMask` header says that there is a mask.
@@ -284,6 +301,9 @@ impl Framer {
         let timestamp_ms = if current > 0 { current } else { pictured };
         let data = body.slice(VIDEO_HEADER..VIDEO_HEADER + payload);
         if code == 0x0001 || data.starts_with(&[0xFF, 0xD8]) {
+            if self.playback && is_lock(&data) {
+                return Ok(Some(Event::Locked));
+            }
             return Ok(Some(Event::Jpeg { timestamp_ms, data }));
         }
         // The code says H.264 or H.265; which of the two is taken from the parameter sets, because
@@ -422,6 +442,8 @@ pub struct Group {
     pub current: u64,
     pub next: u64,
     pub mask: Option<String>,
+    /// The role of the user may not play it now: its time limits, kept by the recording server.
+    pub locked: bool,
     /// `Frame` and `Jpeg` events, in the order they came.
     pub pictures: Vec<Event>,
 }
@@ -460,6 +482,11 @@ impl Client {
                 Event::Mask(mask) => {
                     if let Some(g) = group.as_mut() {
                         g.mask = Some(mask);
+                    }
+                }
+                Event::Locked => {
+                    if let Some(g) = group.as_mut() {
+                        g.locked = true;
                     }
                 }
                 picture @ (Event::Frame { .. } | Event::Jpeg { .. }) => {

@@ -1,9 +1,10 @@
 // The role editor: general settings, overall security, permissions per device.
-import { h, fill, matches, plural, pool, byName, toast, findToggle } from './util.js';
+import { h, fill, icon, matches, plural, pool, byName, toast, findToggle } from './util.js';
 import { get, post, put } from './api.js';
 import { S, role as roleOf, reloadAll, sameId, onReset } from './state.js';
 import { chip, loading, about, formDialog, confirmDialog, working, progressDialog, field, menuAt, rowKeys } from './ui.js';
 import { go } from './nav.js';
+import { numberError } from './sheet.js';
 import * as dialogs from './dialogs.js';
 
 let lookups = null;
@@ -359,6 +360,26 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       g.values[key] = on;
       if (on && READ in g.values) g.values[READ] = true;
     };
+    // When and how far back the role may play what was recorded: kept by Milestone beside Playback,
+    // so it can be set where Playback itself is set, on a device or a group.
+    const timed = (x) => ['cameras', 'microphones', 'speakers', 'metadata'].includes(kind) && (x.deviceId && !x.own ? origin(x, 'PLAYBACK') === 'own' : !!(x.own || x.values)?.PLAYBACK && !!x.before?.PLAYBACK);
+    const limitButton = (x, name) => h('button', { class: 'limit', type: 'button', dataset: { limit: '' }, 'data-tip': 'Limit playback…', 'aria-label': `${name}: limit playback…` }, icon('clock'));
+    const limit = async (x) => {
+      const at = `roleeditor/roles/${listed.id}/playback/${x.deviceId ? kind : lookups.deviceKinds.find((k) => k.resource === kind).groups}/${x.deviceId || x.id}`;
+      let now = null;
+      if (!(await working('Reading the limit…', async () => { now = await get(at); })) || away()) return;
+      const unit0 = [1440, 60, 1].find((n) => now.back && now.back % n === 0) || 60;
+      const named = now.profiles.map((p) => ({ id: p.id, name: p.id === 'Default' ? 'Default time profile of the role' : p.name }));
+      const profile = h('ak-select', { value: now.profile, label: 'When' }, named.map((p) => h('option', { value: p.id }, p.name)));
+      const many = h('ak-field', { type: 'number', min: '1', value: now.back ? String(now.back / unit0) : '', placeholder: 'No limit', label: 'Only the last' });
+      const unit = h('ak-select', { value: String(unit0), label: 'Unit' }, [[1, 'Minutes'], [60, 'Hours'], [1440, 'Days']].map(([n, text]) => h('option', { value: String(n) }, text)));
+      if (await formDialog({ title: `Limit playback: ${x.deviceName || x.name}`, body: [profile, h('div', { class: 'limit-back' }, many, unit)], primary: { label: 'Save', run: async () => {
+        const typed = String(many.value).trim();
+        const why = typed ? numberError('The limit', { MinValue: 1, whole: true }, typed) : '';
+        if (why) throw new Error(why);
+        await put(at, { profile: profile.value, back: typed ? Number(typed) * Number(unit.value) : 0 });
+      } } }) === 'saved') toast(`Playback limit saved on “${x.deviceName || x.name}”`, { kind: 'ok' });
+    };
     const tips = {
       own: () => 'Set on this device itself',
       both: (d, k) => `Set on this device itself, and it also comes from ${from(d, k) || 'elsewhere'}. Unticking takes away only what is set here.`,
@@ -380,7 +401,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
             if (waits !== undefined) return h('td', { class: 'mid' }, h('ak-check', { checked: waits, label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }));
             return h('td', { class: `mid${o ? ` o-${o.replace('?', '')}` : ''}`, 'data-tip': o ? tips[o](d, k) : lost },
               o.startsWith('in') ? h('button', { class: 'inh', type: 'button', dataset: { key: k }, 'aria-label': `${d.deviceName}: ${label(k)}, ${tips[o](d, k)}` }, '✓')
-                : k in d.can || (d.own && k in d.own) ? h('ak-check', { checked: shows(d, k) || !!d.own?.[k], label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }) : null);
+                : k in d.can || (d.own && k in d.own) ? h('ak-check', { checked: shows(d, k) || !!d.own?.[k], label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }) : null, k === 'PLAYBACK' && timed(d) ? limitButton(d, d.deviceName) : null);
           }))))) : h('ak-empty', { heading: rows.length ? 'No device matches' : 'No devices of this type' }),
         shown.length > 400 ? h('p', { class: 'hint' }, `${shown.length - 400} more. Narrow the search to see them. Column headers still apply to all.`) : null);
     };
@@ -389,7 +410,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       fill(table, shown.length ? h('table', { class: 'matrix' }, head('Group'),
         h('tbody', {}, shown.map((g) => h('tr', { class: `${isChanged(g) ? 'changed' : ''}${g.id === focus ? ' focus' : ''}`, dataset: { group: g.id } },
           h('th', { scope: 'row', 'data-tip': `${g.path} · ${plural(g.devices.length, 'device')} directly in it` }, h('span', { style: `padding-left: ${g.depth * 18}px` }, g.name), h('span', { class: 'sub' }, ` ${g.devices.length}`)),
-          keys.map((k) => h('td', { class: 'mid', 'data-tip': g.failed || null }, g.values ? (k in g.values ? h('ak-check', { checked: g.values[k], label: `Group ${g.path}: ${label(k)}`, dataset: { key: k } }) : null) : g.failed ? '–' : '…')))))) : h('ak-empty', { heading: groups.length ? 'No group matches' : 'No device groups of this type' }));
+          keys.map((k) => h('td', { class: 'mid', 'data-tip': g.failed || null }, g.values ? k in g.values && [h('ak-check', { checked: g.values[k], label: `Group ${g.path}: ${label(k)}`, dataset: { key: k } }), k === 'PLAYBACK' && timed(g) ? limitButton(g, `Group ${g.path}`) : null] : g.failed ? '–' : '…')))))) : h('ak-empty', { heading: groups.length ? 'No group matches' : 'No device groups of this type' }));
       const at = focus && table.querySelector('tr.focus');
       if (at) { at.scrollIntoView({ block: 'center' }); focus = ''; }
     };
@@ -423,6 +444,11 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       mark();
     });
     table.addEventListener('click', async (e) => {
+      const lim = e.target.closest('button[data-limit]');
+      if (lim) {
+        const { id, group } = lim.closest('tr').dataset;
+        return limit(group ? groups.find((g) => g.id === group) : rows.find((d) => d.deviceId === id));
+      }
       const inh = e.target.closest('button.inh');
       const name = e.target.closest('button.rowname');
       if (inh || name) {

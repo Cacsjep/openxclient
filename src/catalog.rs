@@ -160,7 +160,7 @@ pub fn lookups() -> Value {
         // The page says how long saving device permissions will take (and reading them, where
         // Milestone has no effective permissions and they are read device by device).
         "permissionSeconds": crate::milestone::permission_seconds(1),
-        "deviceKinds": DEVICE_KINDS.iter().map(|k| json!({ "resource": k.0, "name": k.1 })).collect::<Vec<_>>(),
+        "deviceKinds": DEVICE_KINDS.iter().map(|k| json!({ "resource": k.0, "name": k.1, "groups": k.2 })).collect::<Vec<_>>(),
         "essentialKeys": ESSENTIAL,
         "labels": LABELS.iter().map(|l| (l.0.to_string(), Value::from(l.1))).collect::<serde_json::Map<_, _>>(),
         "templates": templates().iter().map(|t| json!({ "id": t.id, "name": t.name, "description": t.description })).collect::<Vec<_>>(),

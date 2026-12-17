@@ -1925,6 +1925,8 @@ pub(crate) mod tests {
         pub does: Does,
         /// The pictures carry a privacy mask: said with the first picture after it changed.
         pub mask: bool,
+        /// Recordings before this time are outside the time limit of the role.
+        pub locked_before: u64,
         /// The camera has lost its connection: status says so, and no pictures come.
         lost: bool,
         /// An open stream stops sending anything.
@@ -1974,7 +1976,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2156,7 +2158,9 @@ pub(crate) mod tests {
                             None => vec![], // nothing recorded: a real one says nothing either
                             Some(start) => {
                                 let (prev, next) = (script.recorded[at.saturating_sub(1)], script.recorded[(at + 1).min(last)]);
-                                if as_jpeg {
+                                if start < script.locked_before {
+                                    group(id, prev, start, next, "PrivacyMask: none\r\n", &[video(0x0001, true, start, b"\xFF\xD8 LOCKED")])
+                                } else if as_jpeg {
                                     let picture = jpeg(640, 360, 300);
                                     [format!("ImageResponse\r\nRequestId: {id}\r\nPrev: {prev}\r\nCurrent: {start}\r\nNext: {next}\r\nContent-length: {}\r\nContent-type: image/jpeg\r\n\r\n", picture.len()).into_bytes(), picture].concat()
                                 } else {
@@ -2295,6 +2299,18 @@ pub(crate) mod tests {
     struct Watch {
         viewer: Viewer,
         first: VecDeque<Item>,
+    }
+
+    /// The token of somebody who looks at recordings: here that of the service at the stand-in.
+    pub fn own(recorders: &Arc<Recorders>) -> crate::ptz::UserToken {
+        let recorders = recorders.clone();
+        Arc::new(move |fresh| {
+            let recorders = recorders.clone();
+            Box::pin(async move {
+                let token = recorders.token.get().await.map_err(|e| e.message)?;
+                if fresh { recorders.token.refused(&token).await.map_err(|e| e.message) } else { Ok(token) }
+            })
+        })
     }
 
     impl Watch {

@@ -151,7 +151,8 @@ struct Own {
     directory: Directory,
     sight: tokio::sync::Mutex<Option<Sight>>,
     /// The user's own token for recording servers (PTZ), and when a new one is asked for.
-    vms: tokio::sync::Mutex<Option<(String, Instant)>>,
+    /// With when it was got: many connections that were refused at once ask for one new token, not one each.
+    vms: tokio::sync::Mutex<Option<(String, Instant, Instant)>>,
     /// What the user may edit of each kind of thing, as Milestone last said, and until when it is kept.
     may: tokio::sync::Mutex<Option<(Value, Instant)>>,
 }
@@ -256,14 +257,14 @@ impl Me {
     /// and kept for the session until it is due for a new one. `fresh` asks now (it was refused).
     pub(crate) async fn vms_token(&self, fresh: bool) -> Result<String, String> {
         let mut kept = self.own.vms.lock().await;
-        if let Some((token, until)) = kept.as_ref() {
-            if !fresh && Instant::now() < *until {
+        if let Some((token, until, got)) = kept.as_ref() {
+            if Instant::now() < *until && (!fresh || got.elapsed() < Duration::from_secs(10)) {
                 return Ok(token.clone());
             }
         }
         // Every sign-in at the recording servers is one of its own: it never replaces the service's.
         let (token, good_for) = crate::recorders::user_login(&self.client, &Uuid::new_v4().to_string()).await.map_err(|e| e.message)?;
-        *kept = Some((token.clone(), Instant::now() + good_for));
+        *kept = Some((token.clone(), Instant::now() + good_for, Instant::now()));
         Ok(token)
     }
 
@@ -3198,6 +3199,7 @@ pub fn routes() -> Router<App> {
         .route("/api/roleeditor/devices/{resource}", get(roles::devices))
         .route("/api/roleeditor/roles/{id}/devices/{resource}", get(roles::get_effective_device_permissions).put(roles::put_device_permissions))
         .route("/api/roleeditor/roles/{id}/devices/{resource}/{device}", get(roles::get_device_permissions))
+        .route("/api/roleeditor/roles/{id}/playback/{resource}/{thing}", get(roles::get_playback_limit).put(roles::put_playback_limit))
         .route("/api/roleeditor/roles/{id}/groups/{resource}", get(roles::get_groups).put(roles::put_group_permissions))
         .route("/api/roleeditor/roles/{id}/groups/{resource}/{group}", get(roles::get_group_permissions))
         .route("/api/audit", get(audit))

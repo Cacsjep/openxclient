@@ -128,6 +128,13 @@ changes were not saved and keeps them marked.
 **Edit** cannot be given on a single device: Milestone takes it from the overall security only (Cameras >
 Edit), so the grid has no such column.
 
+#### Time limits for playback
+
+The clock beside a tick of **Playback** opens **Limit playback**: when the role may play recordings (always, the default
+time profile of the role, or a time profile) and **Only the last** minutes, hours or days. It is there where Playback
+is set on the device or the group itself, and for microphones, speakers and metadata too. The recording server keeps
+the limit, in OpenXClient and in Milestone's clients, from the next picture on.
+
 ### Device groups and inheritance
 
 Switch **Rows** from **Devices** to **Groups** to set what the role has on a device group itself. It then holds
@@ -168,6 +175,6 @@ Event, View Group, Servers, Matrix, Alarms, Access Control, LPR, Incidents and M
   column of the **Devices** tab.
 - The areas as a whole can be allowed or denied under **Overall security**.
 - Permissions per single view group, Smart Wall, alarm and so on: use Management Client.
-- Permissions that hold only during a time profile.
+- Permissions that hold only during a time profile, but for Playback.
 
 Which role may do what on which camera is also a [report](../reports/#camera-permissions).

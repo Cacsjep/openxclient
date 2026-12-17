@@ -40,6 +40,8 @@ use crate::av1;
 use crate::h26x::{self, Codec, Params, Sets};
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Live};
+use crate::ptz::UserToken;
+use crate::recorders::OwnToken;
 
 // ---------- limits
 
@@ -790,6 +792,8 @@ pub struct Job {
     pub created: DateTime<Utc>,
     pub status: Mutex<Status>,
     cancel: watch::Sender<bool>,
+    /// The token of its owner for the recording servers, while it is written.
+    token: Mutex<Option<UserToken>>,
     /// Downloads of its files that are on their way, whether one of them took everything, and
     /// whether its owner deleted it meanwhile: all are read and written while the list of the
     /// exports is held.
@@ -852,7 +856,7 @@ impl Job {
             [(_, first), more @ ..] => format!("{first} and {} more", more.len()),
             [] => String::new(),
         };
-        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: AtomicBool::new(false), dropped: AtomicBool::new(false) }
+        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: AtomicBool::new(false), dropped: AtomicBool::new(false) }
     }
 
     fn running(&self) -> bool {
@@ -1102,22 +1106,25 @@ enum Fault {
 /// How a camera of an export ended: all of its span, or a limit of the export was reached (the sentence) and nothing more is exported.
 type Ended = Result<Option<String>, Fault>;
 
+/// How often a running export looks whether its owner's token was renewed.
+const TOKEN_EVERY: Duration = Duration::from_secs(20);
+
 /// A connection for recordings of one camera, with the token it was opened with.
 struct Opened {
     client: Client,
-    token: String,
-    news: watch::Receiver<Option<String>>,
+    own: OwnToken,
     recorder: crate::recorders::Recorder,
 }
+
+/// The time limits of the role, kept by the recording server: nothing is exported with a hole nobody sees.
+const LOCKED: &str = "Your role in Milestone does not allow you to play all of this time.";
 
 impl Opened {
     /// Hands a renewed token to the recording server, when there is one.
     async fn renew(&mut self) -> Result<(), String> {
-        if self.news.has_changed().unwrap_or(false) {
-            let fresh = self.news.borrow_and_update().clone();
-            if let Some(fresh) = fresh.filter(|fresh| *fresh != self.token) {
-                self.token = fresh;
-                self.client.update_token(&self.token).await?;
+        if std::time::Instant::now() >= self.own.due(TOKEN_EVERY) {
+            if let Some(fresh) = self.own.renewed().await {
+                self.client.update_token(&fresh).await?;
             }
         }
         Ok(())
@@ -1198,7 +1205,7 @@ impl Exports {
     }
 
     /// Starts an export for a user who may export the cameras.
-    pub fn start(self: &Arc<Self>, who: &str, order: Order) -> Result<Arc<Job>, Refused> {
+    pub fn start(self: &Arc<Self>, who: &str, token: UserToken, order: Order) -> Result<Arc<Job>, Refused> {
         let wrong = |sentence: String| Refused { conflict: false, sentence };
         let busy = |sentence: String| Refused { conflict: true, sentence };
         let (from, to) = (order.from, order.to);
@@ -1240,10 +1247,15 @@ impl Exports {
             return Err(busy(format!("The disk of the service has less than {} free, so nothing is exported now.", size_text(self.limits.free_bytes))));
         }
         let job = Arc::new(Job::new(who, &order));
+        *job.token.lock().unwrap() = Some(token);
         jobs.insert(job.id, job.clone());
         drop(jobs);
         let (exports, running) = (self.clone(), job.clone());
-        crate::log::spawn(async move { exports.run(running).await });
+        crate::log::spawn(async move {
+            exports.run(running.clone()).await;
+            // The login of its owner is not held longer than it is needed.
+            *running.token.lock().unwrap() = None;
+        });
         Ok(job)
     }
 
@@ -1632,23 +1644,22 @@ impl Exports {
     }
 
     /// Opens a connection for recordings of a camera.
-    async fn open(&self, camera: &str, picture: Picture) -> Result<Opened, String> {
+    async fn open(&self, job: &Job, camera: &str, picture: Picture) -> Result<Opened, String> {
         let live = &self.live;
         let place = live.place(camera).await.map_err(|(_, text)| text)?;
         let r = place.recorder;
-        let mut news = live.recorders.token.subscribe();
-        let token = live.recorders.token.get().await.map_err(|e| e.message)?;
-        news.borrow_and_update();
+        let ask = job.token.lock().unwrap().clone().ok_or("The export has ended.")?;
+        let own = OwnToken::get(&ask).await?;
         let (addresses, _) = live.recorders.addresses(&r).await?;
         let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
         let mut client = Client::playback(io, camera, picture);
-        match tokio::time::timeout(live.pace.dial, client.connect(&token)).await {
-            Ok(Ok(Ok(()))) => Ok(Opened { client, token, news, recorder: r }),
+        match tokio::time::timeout(live.pace.dial, client.connect(&own.token)).await {
+            Ok(Ok(Ok(()))) => Ok(Opened { client, own, recorder: r }),
             Ok(Ok(Err(reason))) => {
                 if live::token_trouble(&reason) {
-                    let _ = live.recorders.token.refused(&token).await;
+                    own.refused().await;
                 }
-                Err(format!("{} refused the camera: {}.", r.name, reason.replace(&token, "<token>").trim_end_matches('.')))
+                Err(format!("{} refused the camera: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')))
             }
             Ok(Err(_)) => Err("The recording server has no recordings of this camera: the camera is disabled, or it closed the connection.".into()),
             Err(_) => Err(format!("{} did not answer the request for recordings.", r.name)),
@@ -1662,7 +1673,7 @@ impl Exports {
         match tokio::time::timeout(self.limits.answer, open.client.group(request)).await {
             Ok(answer) => answer,
             Err(_) if first => {
-                let listed = tokio::time::timeout(self.limits.answer, self.live.recorders.sequences_around(&open.recorder, camera, from, 1, 1)).await.ok().and_then(Result::ok);
+                let listed = tokio::time::timeout(self.limits.answer, self.live.recorders.sequences_around(&open.recorder, open.own.ask(), camera, from, 1, 1)).await.ok().and_then(Result::ok);
                 Err(silence(&open.recorder.name, self.limits.answer, listed.as_deref(), nothing))
             }
             Err(_) => Err(format!("{} stopped answering in the middle of the export.", open.recorder.name)),
@@ -1708,7 +1719,7 @@ impl Exports {
 
     /// The video of one camera: one file, or more when it passes the size of a file.
     async fn video(&self, job: &Job, camera: &str, name: &str, label: &str, dir: &Path) -> Ended {
-        let mut open = self.open(camera, Picture::Raw).await.map_err(Fault::Camera)?;
+        let mut open = self.open(job, camera, Picture::Raw).await.map_err(Fault::Camera)?;
         let nothing = || format!("This camera has no recordings between {} and {}.", moment(job.from), moment(job.to));
         let title = format!("{name} {}", job.span());
         let extension = job.format.extension();
@@ -1728,6 +1739,9 @@ impl Exports {
             let answer = self.answer(&mut open, request, before.is_none(), camera, job.from, nothing()).await.map_err(Fault::Camera)?;
             if answer.mask.as_deref().is_some_and(imageserver::masked) {
                 return Err(Fault::Camera("This camera has a privacy mask. OpenXClient does not export masked cameras.".into()));
+            }
+            if answer.locked && answer.current as i64 <= job.to && answer.current as i64 >= job.from {
+                return Err(Fault::Camera(LOCKED.into()));
             }
             // The same group again, or one before: the recordings end here.
             if before.is_some_and(|b| answer.current <= b) {
@@ -1831,8 +1845,8 @@ impl Exports {
 
     /// The size of the pictures a camera recorded around a time: from the parameter sets of a
     /// key frame, or the JPEG itself. One request on a connection of its own.
-    async fn size_of(&self, camera: &str, at: i64) -> Option<(u32, u32)> {
-        let mut open = self.open(camera, Picture::Raw).await.ok()?;
+    async fn size_of(&self, job: &Job, camera: &str, at: i64) -> Option<(u32, u32)> {
+        let mut open = self.open(job, camera, Picture::Raw).await.ok()?;
         let request = open.client.goto(at.max(0) as u64).await.ok()?;
         let answer = tokio::time::timeout(self.limits.answer, open.client.group(request)).await.ok()?.ok()?;
         let mut sets = Sets::default();
@@ -1852,8 +1866,8 @@ impl Exports {
     async fn stills(&self, job: &Job, camera: &str, label: &str, every: i64, dir: &Path) -> Ended {
         // As large as the camera recorded it. Measured on 2026 R2: the recording server enlarges a
         // picture to the size asked for, `allowupsizing` or not, so the size is read first.
-        let (width, height) = self.size_of(camera, job.from).await.unwrap_or((1920, 1080));
-        let mut open = self.open(camera, Picture::Jpeg { width, height }).await.map_err(Fault::Camera)?;
+        let (width, height) = self.size_of(job, camera, job.from).await.unwrap_or((1920, 1080));
+        let mut open = self.open(job, camera, Picture::Jpeg { width, height }).await.map_err(Fault::Camera)?;
         let nothing = || format!("This camera has no recordings between {} and {}.", moment(job.from), moment(job.to));
         let mut looked = std::time::Instant::now();
         let mut at = job.from;
@@ -1867,6 +1881,9 @@ impl Exports {
             first = false;
             if answer.mask.as_deref().is_some_and(imageserver::masked) {
                 return Err(Fault::Camera("This camera has a privacy mask. OpenXClient does not export masked cameras.".into()));
+            }
+            if answer.locked && answer.current as i64 <= job.to && answer.current as i64 >= job.from {
+                return Err(Fault::Camera(LOCKED.into()));
             }
             crate::debug!("export still asked={at} prev={} current={} next={} pictures={}", answer.prev, answer.current, answer.next, answer.pictures.len());
             let picture = answer.pictures.into_iter().find_map(|p| match p {
@@ -1941,7 +1958,7 @@ fn silence(recorder: &str, waited: Duration, listed: Option<&[(i64, i64)]>, noth
 pub(crate) mod tests {
     use super::*;
     use crate::h26x::samples::{annex_b, h264_delta, h264_key, h264_pps, h264_sps, h265_pps, h265_sps, h265_vps};
-    use crate::live::tests::{bench, CAMERA};
+    use crate::live::tests::{bench, own, CAMERA};
 
     /// One camera's recordings as Matroska, as an export was before there were more ways.
     pub(crate) fn one(camera: &str, name: &str, from: i64, to: i64) -> Order {
@@ -2273,7 +2290,7 @@ pub(crate) mod tests {
         runtime.block_on(async {
             let b = bench(crate::live::Limits::default()).await;
             let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
-            let refused = |from: i64, to: i64| exports.start("ann", one(CAMERA, "Front door", from, to)).err().map(|r| (r.conflict, r.sentence)).unwrap();
+            let refused = |from: i64, to: i64| exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", from, to)).err().map(|r| (r.conflict, r.sentence)).unwrap();
             assert_eq!(refused(now - 1000, now - 2000), (false, "The end of the span must be after its begin".into()));
             assert_eq!(refused(now - 1000, now - 500), (false, "The span is shorter than a second".into()));
             assert_eq!(refused(now - 86_400_001 - 60_000, now - 60_000), (false, "One export holds at most 24 hours. Choose a shorter span.".into()));
@@ -2303,8 +2320,12 @@ pub(crate) mod tests {
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000]);
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder, Limits { answer: Duration::from_millis(500), ..Limits::default() });
-        let job = exports.start("ann", Order { reason: Some("Asked by the police".into()), ..one(CAMERA, "Gate", 10_000, 12_500) }).map_err(|r| r.sentence).unwrap();
+        let of_ann: UserToken = Arc::new(|_| Box::pin(async { Ok("TOKEN#of-ann#".to_string()) }));
+        let job = exports.start("ann", of_ann, Order { reason: Some("Asked by the police".into()), ..one(CAMERA, "Gate", 10_000, 12_500) }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&job).await.state, "done");
+        // With the token of who exports, never that of the service; the login is let go at the end.
+        let connects = b.fake.get(|s| s.connects.clone());
+        assert!(!connects.is_empty() && connects.iter().all(|c| c.contains("connectiontoken=TOKEN#of-ann#")), "{connects:?}");
         for _ in 0..200 {
             if b.store.audit_page("Export created", 0, 10).1 > 0 {
                 break;
@@ -2326,7 +2347,7 @@ pub(crate) mod tests {
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
 
         // From the middle of the second group to the middle of the fifth.
-        let job = exports.start("Ann", one(CAMERA, "Front: door?", 11_090, 14_100)).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("Ann", own(&b.live.recorders), one(CAMERA, "Front: door?", 11_090, 14_100)).map_err(|r| r.sentence).unwrap();
         assert_eq!(exports.list("ann")[0]["state"], "running");
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.codec.as_str()), ("done", "", "H.264"));
@@ -2361,12 +2382,12 @@ pub(crate) mod tests {
         // It is the user's own: nobody else lists, downloads or removes it.
         assert!(exports.list("bob").is_empty() && exports.file("bob", &job.id.to_string()).is_none() && exports.remove("bob", &job.id.to_string()).await.is_none());
         // Over the gap: the groups on both sides, with the gap between their times.
-        let gap = exports.start("ann", one(CAMERA, "Front door", 15_000, 60_500)).map_err(|r| r.sentence).unwrap();
+        let gap = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 15_000, 60_500)).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&gap).await.state, "done");
         let read = read_back(&file_of(&exports, &gap, 0));
         assert_eq!(read.blocks.iter().map(|b| b.0).filter(|t| t % 1000 == 0 || *t == 45_000).collect::<Vec<_>>(), [0, 45_000]);
         // A span in which nothing was recorded: said, and no file is left.
-        let empty = exports.start("ann", one(CAMERA, "Front door", 20_000, 50_000)).map_err(|r| r.sentence).unwrap();
+        let empty = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 20_000, 50_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&empty).await;
         assert_eq!(status.state, "failed");
         assert!(status.text.starts_with("This camera has no recordings between "), "{}", status.text);
@@ -2500,7 +2521,7 @@ pub(crate) mod tests {
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         // A file of at most 4000 bytes: about four of the stand-in's groups.
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 4000, per_user: 3, ..Limits::default() });
-        let job = exports.start("ann", one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         // The span does not fit one file: it is split into parts, each a whole file of whole groups, which go together into a ZIP.
         assert_eq!((status.state, status.text.as_str()), ("done", ""));
@@ -2521,9 +2542,9 @@ pub(crate) mod tests {
         // Two at once; a third is told to wait. (A stand-in that never answers keeps them running.)
         b.fake.set(|s| s.recorded = vec![]);
         let slow = Exports::with(b.live.clone(), folder.join("slow"), Limits { answer: Duration::from_secs(30), per_user: 3, ..Limits::default() });
-        let first = slow.start("ann", one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
-        let two = slow.start("bob", one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
-        let third = slow.start("cat", one(CAMERA, "Front door", 10_000, 20_000)).err().unwrap();
+        let first = slow.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
+        let two = slow.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
+        let third = slow.start("cat", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).err().unwrap();
         assert_eq!((third.conflict, third.sentence.as_str()), (true, "2 exports are being written already. Try again when one of them is done."));
         b.fake.until("both exports have their connection", |s| s.playing == 2).await;
         // Stopped: out of the list, the connection closed, no file left.
@@ -2537,10 +2558,10 @@ pub(crate) mod tests {
         // So many in the list per user, and no more.
         b.fake.set(|s| s.recorded = vec![10_000]);
         for _ in 0..2 {
-            let more = exports.start("ann", one(CAMERA, "Front door", 10_000, 11_000)).map_err(|r| r.sentence).unwrap();
+            let more = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 11_000)).map_err(|r| r.sentence).unwrap();
             finished(&more).await;
         }
-        assert_eq!(exports.start("ann", one(CAMERA, "Front door", 10_000, 11_000)).err().unwrap().sentence, "You have 3 exports in the list. Delete one you no longer need.");
+        assert_eq!(exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 11_000)).err().unwrap().sentence, "You have 3 exports in the list. Delete one you no longer need.");
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -2550,13 +2571,13 @@ pub(crate) mod tests {
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         // A stand-in that never answers keeps an export running.
         let slow = Exports::with(b.live.clone(), folder.join("slow"), Limits { answer: Duration::from_secs(30), ..Limits::default() });
-        let first = slow.start("ann", one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
-        let second = slow.start("ANN", one(CAMERA, "Front door", 30_000, 40_000)).err().unwrap();
+        let first = slow.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
+        let second = slow.start("ANN", own(&b.live.recorders), one(CAMERA, "Front door", 30_000, 40_000)).err().unwrap();
         assert_eq!((second.conflict, second.sentence.as_str()), (true, "An export of yours is being written already. Wait until it is done, or stop it."));
         // Somebody else still has the other place, and after the stop it is free for the user again.
-        let other = slow.start("bob", one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
+        let other = slow.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
         assert!(slow.remove("ann", &first.id.to_string()).await.unwrap().1);
-        let again = slow.start("ann", one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
+        let again = slow.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
         assert!(slow.remove("ann", &again.id.to_string()).await.unwrap().1 && slow.remove("bob", &other.id.to_string()).await.unwrap().1);
         // Stopped by the user: that is written down by who stopped it (the route), not here.
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2565,13 +2586,13 @@ pub(crate) mod tests {
         // All exports together hold 6000 bytes: the one that reaches that ends there, whole.
         b.fake.set(|s| s.recorded = (10..40).map(|i| i * 1000).collect());
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { total_bytes: 6000, ..Limits::default() });
-        let first = exports.start("ann", one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
+        let first = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&first).await;
         assert_eq!(status.state, "done");
         assert!(status.text.contains(": the exports of everyone together hold at most 6 KB. It has the recordings up to "), "{}", status.text);
         assert!(status.bytes > 2000 && status.bytes <= 6000 && read_back(&file_of(&exports, &first, 0)).blocks.len().is_multiple_of(5), "{} bytes", status.bytes);
         // The next one gets what is left, if a group fits into it at all.
-        let next = exports.start("bob", one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
+        let next = exports.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&next).await;
         assert!(status.state == "done" || status.text.starts_with("Nothing was exported: the exports of everyone together hold at most 6 KB"), "{status:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2579,11 +2600,11 @@ pub(crate) mod tests {
         assert!(on_disk(&folder) <= 6000, "{} bytes on the disk", on_disk(&folder));
         // When they are full, nothing is started; so it is when the disk has too little room.
         let full = Exports::with(b.live.clone(), folder.clone(), Limits { total_bytes: 1000, ..Limits::default() });
-        let refused = full.start("cat", one(CAMERA, "Front door", 10_000, 39_000)).err().unwrap();
+        let refused = full.start("cat", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).err().unwrap();
         assert!(refused.conflict && refused.sentence.starts_with("The exports of everyone together take ") && refused.sentence.contains(", and 1 KB is the most. Delete exports you no longer need"), "{}", refused.sentence);
         assert!(free_space(&folder).is_some_and(|free| free > 0) && free_space(&folder.join("not there")).is_none());
         let tight = Exports::with(b.live.clone(), folder.join("tight"), Limits { free_bytes: u64::MAX, ..Limits::default() });
-        let refused = tight.start("cat", one(CAMERA, "Front door", 10_000, 39_000)).err().unwrap();
+        let refused = tight.start("cat", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).err().unwrap();
         assert!(refused.conflict && refused.sentence.starts_with("The disk of the service has less than ") && refused.sentence.ends_with(" free, so nothing is exported now."), "{}", refused.sentence);
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -2832,7 +2853,7 @@ pub(crate) mod tests {
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000]);
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
-        let job = exports.start("ann", Order { reason: Some("Incident 42".into()), ..one(CAMERA, "Front door", 10_000, 13_500) }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { reason: Some("Incident 42".into()), ..one(CAMERA, "Front door", 10_000, 13_500) }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&job).await.state, "done");
         assert!(job.file_name().starts_with("Front door ") && job.file_name().ends_with(".zip"), "{}", job.file_name());
         let inside = unzip(&download(&exports, "ann", &job).await);
@@ -2850,7 +2871,7 @@ pub(crate) mod tests {
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
         // The camera of the far recording server cannot be reached; the other two are the same camera under two names that clash.
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "front door".to_string())];
-        let job = exports.start("ann", Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()) }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()) }).map_err(|r| r.sentence).unwrap();
         assert_eq!(job.name, "Front door and 2 more");
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
@@ -2882,7 +2903,7 @@ pub(crate) mod tests {
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with(&format!("on this port); SHA-256: {}, {}; reason: \"Incident 42\"", sha(&inside[1].1), sha(&inside[2].1))), "{}", created.detail);
 
         // Of two cameras one is left: the ZIP is named by its camera and says which one is missing; after a restart too.
-        let alone = exports.start("ann", Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
+        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&alone).await.state, "done");
         let note = folder.join(format!("{}.json", alone.id));
         until("the note of the export is written", || std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| Job::kept(&v)).is_some()).await;
@@ -2898,7 +2919,7 @@ pub(crate) mod tests {
         assert!(note.contains("Cameras: Front door\r\n") && note.contains("Note: Far camera: ") && note.contains(&format!("{}  Front door.mp4\r\n", sha(&inside[1].1))), "{note}");
 
         // Nothing of any camera: the export fails and says why for each.
-        let none = exports.start("ann", Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
+        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&none).await;
         assert!(status.state == "failed" && status.text.starts_with("Nothing was exported. Far camera: ") && status.text.contains("Front door: This camera has no recordings between "), "{}", status.text);
         let _ = std::fs::remove_dir_all(folder);
@@ -2913,7 +2934,7 @@ pub(crate) mod tests {
         // A file of at most 4000 bytes: about four of the stand-in's groups, so both cameras are split into parts.
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 4000, answer: Duration::from_millis(300), ..Limits::default() });
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (CAMERA.to_string(), "Back door".to_string())];
-        let job = exports.start("ann", Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
         assert!(status.files.len() >= 5);
@@ -2973,7 +2994,7 @@ pub(crate) mod tests {
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000, 14_000, 15_000, 60_000, 61_000]);
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
-        let job = exports.start("ann", Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.codec.as_str(), status.pictures), ("done", "", "JPEG", 8));
         // The size of the camera's pictures is read first (one group of its video), then a JPEG connection of that size, one `goto` a picture;
@@ -2993,7 +3014,7 @@ pub(crate) mod tests {
 
         // So many still images in an export, and no more.
         let few = Exports::with(b.live.clone(), folder.join("few"), Limits { stills: 3, ..Limits::default() });
-        let job = few.start("ann", Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None }).map_err(|r| r.sentence).unwrap();
+        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.files.len()), ("done", "The export stopped at 3 still images: an export holds at most 3 still images.", 3));
         let _ = std::fs::remove_dir_all(folder);
@@ -3076,7 +3097,7 @@ pub(crate) mod tests {
         let part = exports.path(job.id, "part");
         std::fs::create_dir_all(&part).unwrap();
         std::fs::write(part.join("0"), b"half a file").unwrap();
-        assert_eq!(exports.start("bob", one(CAMERA, "Front door", 10_000, 11_000)).err().unwrap().sentence, "1 exports are being written already. Try again when one of them is done.");
+        assert_eq!(exports.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 11_000)).err().unwrap().sentence, "1 exports are being written already. Try again when one of them is done.");
         exports.ended(&job, &part, faulty()).await;
         let status = job.status.lock().unwrap().clone();
         assert_eq!((status.state, status.text.as_str(), status.ended.is_some()), ("failed", "The export stopped unexpectedly: the service ran into a fault.", true));
@@ -3085,7 +3106,7 @@ pub(crate) mod tests {
         let (failed, count) = b.store.audit_page("Export failed", 0, 10);
         assert!(count == 1 && failed[0].user == "ann" && failed[0].detail.ends_with(": The export stopped unexpectedly: the service ran into a fault"), "{:?}", failed.iter().map(|f| &f.detail).collect::<Vec<_>>());
         assert_eq!(b.store.audit_page("Export created", 0, 10).1, 0);
-        let next = exports.start("bob", one(CAMERA, "Front door", 10_000, 11_000)).map_err(|r| r.sentence).unwrap();
+        let next = exports.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 11_000)).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&next).await.state, "done");
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -3101,7 +3122,7 @@ pub(crate) mod tests {
         let b = bench(crate::live::Limits::default()).await;
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(300), ..Limits::default() });
-        let job = exports.start("ann", one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 20_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert!(status.state == "failed" && status.text.starts_with("This camera has no recordings between "), "{}", status.text);
         assert!(b.fake.get(|s| s.commands.iter().any(|c| c.starts_with("SequencesGetAround "))));
@@ -3115,7 +3136,7 @@ pub(crate) mod tests {
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
         // One thread: the job has not run a single step when it is deleted.
-        let job = exports.start("ann", one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
         assert!(exports.remove("ann", &job.id.to_string()).await.unwrap().1);
         until("the job ended", || Arc::strong_count(&job) == 1).await;
         assert_eq!(b.fake.get(|s| s.asked.len()), 0, "no recording is asked for");
@@ -3134,5 +3155,19 @@ pub(crate) mod tests {
     fn a_camera_with_the_name_of_a_windows_device_gets_a_file_that_can_be_unpacked() {
         assert_eq!(["AUX", "nul", "Con.1", "COM1", "lpt9 ", "COM¹", "LPT³"].map(clean), ["_AUX", "_nul", "_Con.1", "_COM1", "_lpt9", "_COM¹", "_LPT³"]);
         assert_eq!(["Auxiliary", "COM10", "Gate COM1", "COM"].map(clean), ["Auxiliary", "COM10", "Gate COM1", "COM"]);
+    }
+
+    #[tokio::test]
+    async fn a_span_the_role_may_not_play_whole_is_not_exported() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| (s.recorded, s.locked_before) = (vec![10_000, 11_000, 12_000], 11_000));
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder, Limits { answer: Duration::from_millis(500), ..Limits::default() });
+        for format in [Format::Mp4, Format::Stills { every_ms: 1000 }] {
+            let job = exports.start("ann", own(&b.live.recorders), Order { format, ..one(CAMERA, "Gate", 10_000, 12_500) }).map_err(|r| r.sentence).unwrap();
+            let end = finished(&job).await;
+            assert!(end.state == "failed" && end.text.contains("does not allow you to play all of this time"), "{} {}", end.state, end.text);
+            assert!(end.files.is_empty());
+        }
     }
 }

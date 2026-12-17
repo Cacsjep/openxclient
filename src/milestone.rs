@@ -2243,6 +2243,23 @@ impl Milestone {
         Ok(read)
     }
 
+    /// What limits Playback that is set for a role on one device or group itself: the same paced
+    /// task. Milestone names the two values only while Playback is on there (measured on 2026 R2):
+    /// `None` without it.
+    pub async fn playback_limit(&self, resource: &str, id: &str, role_id: &str) -> Res<Option<PlaybackLimit>> {
+        let node = self.send(Method::POST, &format!("{resource}/{id}?task=ChangeSecurityPermissions&definitions"), Some(json!({ "userPath": { "type": "roles", "id": role_id } })), true).await?;
+        Ok(PlaybackLimit::read(&node))
+    }
+
+    /// Sets it, with nothing else: Milestone merges.
+    pub async fn set_playback_limit(&self, resource: &str, id: &str, role_id: &str, to: &PlaybackLimit) -> Res<()> {
+        let mut body = Map::new();
+        body.insert("userPath".into(), json!({ "type": "roles", "id": role_id }));
+        body.insert(to.keys.0.clone(), json!(to.profile));
+        body.insert(to.keys.1.clone(), json!(to.back));
+        self.post(&format!("{resource}/{id}?task=ChangeSecurityPermissions"), Value::Object(body)).await.map(|_| ())
+    }
+
     /// The permissions that can be set on a device of this kind, once the task was read for one.
     pub fn settable(&self, resource: &str) -> Option<Vec<String>> {
         self.settable.lock().unwrap_or_else(|e| e.into_inner()).get(resource).filter(|keys| !keys.is_empty()).cloned()
@@ -2259,6 +2276,29 @@ impl Milestone {
         }
         crate::info!("permissions sent {resource}/{device_id} role={role_id} {} {}", crate::log::kv("values", &values.iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(",")), self.tag());
         self.post(&format!("{resource}/{device_id}?task=ChangeSecurityPermissions"), Value::Object(body)).await.map(|_| ())
+    }
+}
+
+/// When and how far back recordings may be played, beside the permission Playback of a device or group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaybackLimit {
+    /// "Always", "Default" (the default time profile of the role) or "timeProfiles/<id>".
+    pub profile: String,
+    /// How many minutes back (measured on 2026 R2); 0 is no limit.
+    pub back: i64,
+    /// What `profile` may be, each with its name.
+    pub profiles: Vec<(String, String)>,
+    /// Both values as the task spells them ("DEVICEMICRECORDEDBROWSE", "dEVICEMICRECORDEDBROWSETimeBackward").
+    pub keys: (String, String),
+}
+
+impl PlaybackLimit {
+    pub fn read(node: &Value) -> Option<PlaybackLimit> {
+        let params = node["params"].as_object()?;
+        let key = |end: &str| params.keys().find(|k| k.to_uppercase().ends_with(end)).cloned();
+        let keys = (key("RECORDEDBROWSE")?, key("RECORDEDBROWSETIMEBACKWARD")?);
+        let profiles = node["definitions"][&keys.0]["options"].as_array()?.iter().map(|o| (s(o, "value"), s(o, "displayName"))).collect();
+        Some(PlaybackLimit { profile: params[&keys.0].as_str()?.to_string(), back: params[&keys.1].as_i64()?, profiles, keys })
     }
 }
 
