@@ -1,9 +1,10 @@
 // The licences of Milestone: the page "License information" (as Management Client has it), the
 // figure on the Overview and the line before a hardware is added. The software licence code comes
 // from the service in full only for administrators; the card and the line never get one.
-import { h, fill, icon, when } from './util.js';
-import { get } from './api.js';
-import { sortable } from './ui.js';
+import { h, fill, icon, ic, when, toast } from './util.js';
+import { get, post } from './api.js';
+import { sortable, formDialog, confirmDialog, menuAt, field } from './ui.js';
+import { S } from './state.js';
 
 const EVERY = 60000;
 /** A date of Milestone as a day; its words ("Unrestricted", "N/A") as they are, nothing as a dash. */
@@ -25,8 +26,74 @@ const dayOf = (text) => ({ text: day(text), date: text });
 /** A count that is a problem when it is not nothing. */
 const red = (n) => (n > 0 ? { bad: n } : n);
 
+/** A file as base64, for the service to hand to Milestone. */
+async function base64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+
+/**
+ * What an administrator does with the licence (section 6.9 of the guide): activate online with a login of My Milestone,
+ * or offline: a request file out, the activated file back in; another licence file; automatic activation stopped. Each
+ * goes to Milestone once; `shown` takes the page the service answers.
+ */
+function activation(last, shown) {
+  const send = (what, body) => post(`licenses/${what}`, body).then((page) => { shown(page); return page; });
+  const online = () => {
+    const user = field('User name of My Milestone', { autocomplete: 'username' });
+    const pass = field('Password', { type: 'password', autocomplete: 'current-password' });
+    const automatic = h('ak-check', { checked: last().product?.activationAutomatic === true || null }, 'Activate automatically from now on');
+    return formDialog({ title: 'Activate the licence online', body: [h('p', { class: 'ak-ask' }, 'The management server sends the licence to Milestone with this login and takes what comes back. The login is not kept.'), user, pass, automatic],
+      primary: { label: 'Activate', async run() {
+        if (!user.value.trim() || !pass.value) throw new Error('Give the user name and password of My Milestone.');
+        await send('activate', { userName: user.value.trim(), password: pass.value, automatic: !!automatic.checked });
+        pass.value = '';
+      } } }).then((how) => { if (how === 'saved') toast('The licence is activated', { kind: 'ok' }); });
+  };
+  const request = async () => {
+    const ok = await confirmDialog('', { title: 'Make a request file', ok: 'Make the file', body: h('p', { class: 'ak-ask' }, 'Activate it at My Milestone on a computer with internet, then take the activated file here.'),
+      run: async () => {
+        const page = await send('request', {});
+        const bytes = Uint8Array.from(atob(page.file), (c) => c.charCodeAt(0));
+        const a = h('a', { href: URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })), download: `${(page.product?.slc || 'licence').replace(/[^\w.-]+/g, '_')}.lrq` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      } });
+    if (ok) toast('The request file is downloaded', { kind: 'ok' });
+  };
+  const file = (activated) => {
+    const input = h('input', { type: 'file', accept: '.lic', class: 'cert-file' });
+    return formDialog({ title: activated ? 'Take the activated licence file' : 'Change the licence file', enter: false,
+      body: [h('p', { class: 'ak-ask' }, activated ? 'The file My Milestone gave for the request file of this management server.' : 'Another licence of Milestone takes the place of this one. Devices and products the new one does not cover lose their licence.'),
+        h('label', { class: 'cert-pick' }, h('span', {}, 'Licence file'), input)],
+      primary: { label: activated ? 'Take the file' : 'Change the licence', danger: !activated, async run() {
+        const f = input.files[0];
+        if (!f) throw new Error('Choose a licence file.');
+        if (f.size > 1024 * 1024) throw new Error('This file is too large for a licence file.');
+        await send(activated ? 'activated' : 'change', { license: await base64(f) });
+      } } }).then((how) => { if (how === 'saved') toast(activated ? 'The activated licence is taken' : 'The licence file is changed', { kind: 'ok' }); });
+  };
+  const stop = () => confirmDialog('', { title: 'Stop automatic activation', ok: 'Stop it', body: h('p', { class: 'ak-ask' }, 'Changes of devices are then activated by hand, online or with a request file.'),
+    run: () => send('stop-automatic', {}) }).then((ok) => { if (ok) toast('Automatic activation is stopped', { kind: 'ok' }); });
+  const more = h('button', { class: 'pill icon', type: 'button', 'aria-label': 'More about the licence', 'data-tip': 'More', prop: { innerHTML: ic('more') } });
+  more.addEventListener('click', () => {
+    const r = more.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4, [
+      { label: 'Make a request file…', icon: 'download', run: request },
+      { label: 'Take the activated file…', icon: 'upload', run: () => file(true) },
+      { sep: true },
+      { label: 'Change the licence file…', run: () => file(false) },
+      last().product?.activationAutomatic === true ? { label: 'Stop automatic activation…', run: stop } : null,
+    ].filter(Boolean), 'Licence');
+  });
+  return [h('button', { class: 'pill primary', type: 'button', onclick: online }, 'Activate online…'), more];
+}
+
 export function licensePage(main, { chrome }) {
-  chrome({ title: 'License information', icon: 'tag' });
+  let last = {};
+  chrome({ title: 'License information', icon: 'tag', actions: S.admin ? activation(() => last, (page) => show(page)) : [] });
   const box = h('div', {});
   fill(main, box);
   fill(box, h('ak-empty', { kind: 'loading', heading: 'Reading the licences' }));
@@ -35,6 +102,7 @@ export function licensePage(main, { chrome }) {
     const text = JSON.stringify(l);
     if (text === shown) return; // nothing new: nothing flickers
     shown = text;
+    last = l;
     const p = l.product;
     const row = (name, value, tip) => h('div', { class: 'row' }, h('span', { class: 'grow' }, name), h('span', { class: 'sec lic-v', 'data-tip': tip || null }, value || '–'));
     fill(box,
