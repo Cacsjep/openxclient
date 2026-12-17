@@ -550,21 +550,22 @@ fn dashboards_allowed(me: &Me, cells: &[Cell], before: &[Value]) -> Result<(), A
     Ok(())
 }
 
-/// The host the page was opened with: a dashboard never shows a page of it.
-fn own_host(headers: &HeaderMap) -> Option<String> {
-    let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
+/// The host the page was opened with: a dashboard never shows a page of it. Over HTTP/2 a browser sends no `Host`:
+/// the host is the authority of the address, as `same_origin` reads it.
+fn own_host(uri: &axum::http::Uri, headers: &HeaderMap) -> Option<String> {
+    let host = uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()))?;
     let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")) } else { host.split(':').next().map(str::to_string) };
     host.filter(|h| !h.is_empty())
 }
 
 /// `POST /api/viewing/xprotect/groups/{id}/views`: a new view of XProtect in a group. Milestone
 /// decides whether the user may write there.
-pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(group): Path<String>, headers: HeaderMap, Json(ask): Json<XViewAsked>) -> R {
+pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(group): Path<String>, uri: axum::http::Uri, headers: HeaderMap, Json(ask): Json<XViewAsked>) -> R {
     let group = super::devadmin::guid(group.trim(), "This view group")?;
     let name = xview_name(ask.name.as_deref().unwrap_or(""))?;
     let grid = ask.grid.ok_or_else(|| bad("A view needs a layout"))?;
     grid.check().map_err(bad)?;
-    let cells = cells_asked(ask.cells.unwrap_or_else(|| vec![Value::Null; grid.cells.len()]), grid.cells.len(), 0, own_host(&headers).as_deref())?;
+    let cells = cells_asked(ask.cells.unwrap_or_else(|| vec![Value::Null; grid.cells.len()]), grid.cells.len(), 0, own_host(&uri, &headers).as_deref())?;
     dashboards_allowed(&me, &cells, &[])?;
     super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
     // As the Smart Client keeps them: in the user's own private group or in a group inside a top
@@ -589,7 +590,7 @@ pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, 
 /// `PUT /api/viewing/xprotect/views/{id}`: a view of XProtect saved. Only another name is changed
 /// in place; another layout or other cells make the view anew under a new id, the old one is
 /// deleted after. When that delete fails both are there, and the answer and Activity say so.
-pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, headers: HeaderMap, Json(ask): Json<XViewAsked>) -> R {
+pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, uri: axum::http::Uri, headers: HeaderMap, Json(ask): Json<XViewAsked>) -> R {
     let id = super::devadmin::guid(id.trim(), "This view")?;
     let name = ask.name.as_deref().map(xview_name).transpose()?;
     if let Some(grid) = &ask.grid {
@@ -627,7 +628,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let before = old["viewItem"].as_array().cloned().unwrap_or_default();
     let places = old["layoutViewItems"].as_str().unwrap_or("").matches("<ViewItem>").count();
     let count = ask.grid.as_ref().map_or(places, |g| g.cells.len());
-    let cells = cells_asked(cells, count, before.len(), own_host(&headers).as_deref())?;
+    let cells = cells_asked(cells, count, before.len(), own_host(&uri, &headers).as_deref())?;
     dashboards_allowed(&me, &cells, &before).map_err(&refused)?;
     let client = Uuid::new_v4().to_string();
     let items = items_of(&app, &me, &cells, &before, &client).await?;
@@ -1092,6 +1093,18 @@ pub async fn ptz(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_host_the_page_was_opened_with_is_known_over_http2_without_a_host_header() {
+        let none = HeaderMap::new();
+        let mut host = HeaderMap::new();
+        host.insert(axum::http::header::HOST, "vms.example:5290".parse().unwrap());
+        // Over HTTP/2 the host is the authority of the address, and there is no Host header.
+        assert_eq!(own_host(&"https://vms.example:5290/api/viewing/xprotect/views/x".parse().unwrap(), &none).as_deref(), Some("vms.example"));
+        assert_eq!(own_host(&"https://[2001:db8::1]:5290/api".parse().unwrap(), &none).as_deref(), Some("[2001:db8::1]"));
+        assert_eq!(own_host(&"/api/viewing".parse().unwrap(), &host).as_deref(), Some("vms.example"));
+        assert_eq!(own_host(&"/api/viewing".parse().unwrap(), &none), None);
+    }
 
     fn asked(name: Option<&str>, layout: Option<&str>, cells: Option<Vec<Option<&str>>>, shared: Option<bool>) -> ViewAsked {
         ViewAsked { name: name.map(str::to_string), layout: layout.map(str::to_string), grid: None, cells: cells.map(|c| c.into_iter().map(|id| id.map(str::to_string)).collect()), shared, modified: None }

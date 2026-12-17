@@ -8758,6 +8758,11 @@ mod tests {
                 }
                 return match method.as_str() {
                     "Login" => (200, crate::recorders::tests::LOGIN_REPLY.into()),
+                    // "boss" has a full first page of newer locks: the one in the range is on the second page.
+                    "MarkedDataSearch" if user == "boss" && body.contains("<pageIndex>0</pageIndex>") => {
+                        let newer = one.replace("Case 12", "Later").replace("2026-12-17T19:30:00Z", "2026-12-18T10:00:00Z").replace("2026-12-17T19:40:00Z", "2026-12-18T10:10:00Z");
+                        (200, envelope(format!("<MarkedDataSearchResult>{}</MarkedDataSearchResult>", newer.repeat(500))))
+                    }
                     "MarkedDataSearch" => (200, envelope(format!("<MarkedDataSearchResult>{one}</MarkedDataSearchResult>"))),
                     "MarkedDataGet" => (200, envelope(format!("<MarkedDataGetResult>{}</MarkedDataGetResult>", one.trim_start_matches("<MarkedData>").trim_end_matches("</MarkedData>")))),
                     "MarkedDataGetNewReference" => (200, envelope("<MarkedDataGetNewReferenceResult><Reference>no.000013</Reference></MarkedDataGetNewReferenceResult>".into())),
@@ -8805,6 +8810,12 @@ mod tests {
         // A lock that does not touch the range is not handed out.
         assert_eq!(serde_json::from_str::<Value>(&go("viewer", "GET", format!("/api/locks?cameras={CAM1}&from=1797537000000&to=1797538000000"), String::new()).await.1).unwrap()["locks"], json!([]));
         assert_eq!(*sent.lock().unwrap(), vec![("viewer".to_string(), "MarkedDataSearch".to_string()), ("viewer".to_string(), "MarkedDataSearch".to_string())]);
+        // More locks than a page: the search goes on to the next page for an older range, and says the list is whole.
+        let (_, body) = go("boss", "GET", list.clone(), String::new()).await;
+        let read: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!((read["locks"].as_array().map(Vec::len), &read["locks"][0]["header"], &read["cut"]), (Some(1), &json!("Case 12"), &json!(false)));
+        assert_eq!(sent.lock().unwrap().iter().filter(|(u, _)| u == "boss").count(), 2);
+        sent.lock().unwrap().clear();
 
         let now = chrono::Utc::now().timestamp_millis();
         let new = json!({ "cameras": [CAM1], "header": "Gate <1>", "description": "", "begin": now - 600_000, "end": now - 540_000, "until": null }).to_string();

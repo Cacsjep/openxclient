@@ -51,13 +51,29 @@ async function press(w, button) {
   } catch (e) { toast(e.message, { kind: 'bad' }); } finally { button.disabled = false; }
 }
 
-/** Reads something every `every` ms while the page is in sight; stopped by the returned function. */
-function every(ms, job) {
-  let t = 0;
-  let gone = false;
-  const go = async () => { if (gone) return; if (!document.hidden) { try { await job(); } catch { /* the last state stays */ } } if (!gone) t = setTimeout(go, ms); };
-  go();
-  return () => { gone = true; clearTimeout(t); };
+
+// What several widgets show is read once for all of them: every Alarms widget of the page shares one reading of the open
+// alarms, every State widget one of the system status. The service limits the alarm list per user and minute (20) and
+// the alarm panel counts against the same limit, so a widget never asks for itself. After a refusal it waits a minute.
+const readings = new Map(); // path -> { takers: Set, timer, last }
+function share(path, ms, take) {
+  let r = readings.get(path);
+  if (!r) {
+    r = { takers: new Set(), timer: 0, last: undefined };
+    readings.set(path, r);
+    const round = async () => {
+      let wait = ms;
+      if (!document.hidden) {
+        try { r.last = await get(path); for (const t of r.takers) t(r.last); } catch (e) { if (e.status === 429) wait = 60000; /* the last state stays */ }
+      }
+      if (r.takers.size) r.timer = setTimeout(round, wait);
+    };
+    r.round = round;
+  }
+  r.takers.add(take);
+  if (r.last !== undefined) take(r.last);
+  if (r.takers.size === 1) r.round();
+  return () => { r.takers.delete(take); if (!r.takers.size) { clearTimeout(r.timer); readings.delete(path); } };
 }
 
 /** One widget as the Viewing mode draws it; `editing` draws it without anything live (no picture, sound or readings). */
@@ -87,7 +103,7 @@ function drawWidget(w, { editing = false } = {}) {
         h('span', { class: 'dw-dot' }), h('span', { class: 'dw-grow' }, [a.name, a.source].filter(Boolean).join(' – ')), h('span', { class: 'dw-sub' }, when(a.time, 'minute')))) : [h('div', { class: 'dw-sub' }, 'No open alarms')]));
     };
     if (editing) show([]);
-    else stops.push(every(10000, async () => { show((await get('alarms?state=open')).alarms || []); }));
+    else stops.push(share('alarms?state=open', 15000, (a) => show([...(a.alarms || [])])));
   } else if (w.kind === 'state') {
     const list = h('div', { class: 'dw-list' });
     box.append(title(w.of === 'cameras' ? 'Cameras' : 'Recording servers'), list);
@@ -98,7 +114,7 @@ function drawWidget(w, { editing = false } = {}) {
       if (w.of === 'cameras') list.replaceChildren(...[line('ok', 'done', `${c.online} online`), c.offline ? line('bad', 'error', `${c.offline} offline`) : null, c.unlicensed ? line('warn', 'error', `${c.unlicensed} not licensed`) : null, line('off', 'pulse', `${c.recording} recording`)].filter(Boolean));
       else list.replaceChildren(...(s.recorders || []).map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'done' : 'error', `${r.name}${r.ok ? '' : ' – not connected'}`)));
     };
-    if (!editing) stops.push(every(15000, async () => show(await get('status/system'))));
+    if (!editing) stops.push(share('status/system', 15000, show));
     else list.replaceChildren(h('div', { class: 'dw-sub' }, w.of === 'cameras' ? 'Online, offline, recording' : 'Connected or not'));
   } else {
     const bad = addressError(w.url);
