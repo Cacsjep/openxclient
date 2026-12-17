@@ -8,8 +8,8 @@ import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
 import { liveView } from './live.js';
 import { client, onClient } from './client.js';
-import { archiveSession, timeline, clockText, dayText } from './archive.js';
-import { reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
+import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
+import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
 import { presetMenu } from './presets.js';
 import { zoomer } from './zoom.js';
@@ -32,6 +32,7 @@ const I = {
   play: svg('M8,5.14V19.14L19,12.14L8,5.14Z'),
   back: svg('M16,18.86V4.86L5,11.86L16,18.86Z'),
   pause: svg('M14,19H18V5H14M6,19H10V5H6V19Z'),
+  replay: svg('M13,3A9,9 0 0,0 4,12H1L4.89,15.89L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3M12,8V13L16.28,15.54L17,14.33L13.5,12.25V8H12Z'),
   stepOn: svg('M5,5V19H8V5M10,5V19L21,12'),
   stepBack: svg('M19,5V19H16V5M14,5V19L3,12'),
   seqOn: svg('M16,18H18V6H16M6,18L14.5,12L6,6V18Z'),
@@ -814,11 +815,72 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function endCells() {
     cancelAnimationFrame(frame);
     clearInterval(figuresTimer);
-    for (const c of cells) { clearTimeout(c.resize); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
+    for (const c of cells) { clearTimeout(c.resize); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     line?.destroy();
     session = line = null;
     cells = [];
+  }
+
+  /** One camera of the Live grid plays its recordings in its own cell, on its own clock, with a short timeline at its foot. The live
+   *  picture goes on behind it (further cells of the camera show it, and it is there at once when the recordings are left). */
+  function playerOf(cam, why) {
+    const from = Date.now() - 30000;
+    const own = { cell: null, time: from };
+    const s = archiveSession({ cameras: [{ id: cam.id, name: cam.name }], time: from, play: 1, reason: why, onClock: (c) => { if (!c.playing) paintFigures(); },
+      onEnd: (text, state) => { if (state === 'reason') setTimeout(() => { const c = own.cell; if (dead || c?.own !== own) return; endPlay(c); replay(c, text); }); } });
+    own.session = s;
+    own.player = s.cells[0];
+    const line = momentTimeline({ moment: from, before: 8 * 60000, after: 2 * 60000, mark: false, cameras: [cam], now: () => s.now(), seek: (to, exact) => s.seek(to, exact) });
+    const button = h('button', { class: 'vw-tool', type: 'button', onclick: () => (s.playing ? s.pause() : s.play(1)) });
+    const clock = h('span', { class: 'vw-own-time' });
+    own.el = h('div', { class: 'vw-own' }, button, clock, line.el);
+    // Wheel and pointer are the timeline's here, not the zoom's of the cell; the arrows and Space not the page's.
+    for (const kind of ['wheel', 'pointerdown', 'dblclick']) own.el.addEventListener(kind, (e) => { e.stopPropagation(); if (kind === 'pointerdown' && own.cell) select(own.cell.index); });
+    own.el.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.stopPropagation(); });
+    let on = null;
+    const paint = () => {
+      if (on !== !!s.playing) { on = !!s.playing; button.innerHTML = on ? I.pause : I.play; button.dataset.tip = on ? 'Pause' : 'Play'; button.setAttribute('aria-label', button.dataset.tip); }
+      const t = s.now();
+      const text = dayText(t) === dayText(Date.now()) ? clockText(t) : `${dayText(t)} ${clockText(t)}`;
+      if (clock.textContent !== text) clock.textContent = text;
+    };
+    paint();
+    const timer = setInterval(paint, 250);
+    own.destroy = () => { clearInterval(timer); line.destroy(); s.close(); own.player.el.remove(); own.el.remove(); };
+    return own;
+  }
+  function putPlay(c, own) {
+    c.own = own;
+    own.cell = c;
+    if (c.ptz) { c.ptz.destroy(); c.ptz = null; const b = c.box.querySelector('.vw-tool.steer'); b?.classList.remove('on'); b?.setAttribute('aria-pressed', 'false'); }
+    c.box.prepend(own.player.el);
+    c.box.append(own.el);
+    playLooks(c);
+  }
+  function endPlay(c) {
+    c.own?.destroy();
+    c.own = null;
+    playLooks(c);
+  }
+  function playLooks(c) {
+    c.box.classList.toggle('replays', !!c.own);
+    const b = c.box.querySelector('.vw-tool.replay');
+    if (b) { b.classList.toggle('on', !!c.own); b.setAttribute('aria-pressed', String(!!c.own)); b.dataset.tip = c.own ? 'Back to live' : 'Play the recordings of this camera'; b.setAttribute('aria-label', b.dataset.tip); }
+    if (client.stats) c.read = meter(); // another player is counted from here on
+    c.zoom?.again();
+    paintFigures();
+  }
+  /** `refused`: the service's sentence when it has just refused for want of a reason. */
+  async function replay(c, refused = '') {
+    if (c.own) { endPlay(c); return; }
+    if (c.asking) return;
+    c.asking = true;
+    const why = await askReason({ refused: !!refused });
+    c.asking = false;
+    if (dead || !cells.includes(c) || mode !== 'live' || c.own || why === null) return;
+    if (refused && !why) { toast(refused, { kind: 'bad' }); return; } // no question came: it would be refused again
+    putPlay(c, playerOf(c.cam, why));
   }
 
   /** A further cell of a camera the view shows already: the same pictures, decoded once and drawn again. */
@@ -881,6 +943,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // A camera that is live in the grid before and after (another tab, another layout) keeps its connection.
     const spare = new Map();
     for (const c of cells) if (c.live && !c.same) { spare.set(`${c.cam.id} ${c.size}`, c.live); c.live = null; }
+    // So does one that plays its recordings here; XVideo-Wall shows its cameras live.
+    const plays = new Map();
+    if (wanted === 'live' && shown && shown.kind !== 'wall') for (const c of cells) if (c.own && !plays.has(c.cam.id)) { plays.set(c.cam.id, c.own); c.own = null; }
     endCells();
     for (const v of spare.values()) { const pic = v.el.querySelector('.live-pic'); if (pic) pic.style.transform = ''; v.el.remove(); }
     delete said.dataset.own;
@@ -893,6 +958,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     paintPick();
     if (!shown) {
       for (const v of spare.values()) v.destroy();
+      for (const p of plays.values()) p.destroy();
       fill(grid, h('ak-empty', { heading: 'Pick a camera, a group or a view' }));
       paintBar();
       return;
@@ -977,12 +1043,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
+        mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
-        mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name))) : null,
+        mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name)), ' preset') : null,
         cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
         shown.kind === 'view' && shown.view.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; autosave(); render(); }) : null,
         shown.kind === 'xview' && shown.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
+    for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); putPlay(c, p); } }
+    for (const p of plays.values()) p.destroy();
     if (!cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
     select(sel, true);
     paintBar();
@@ -1164,17 +1233,18 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (cells.some((c) => c.cam && !ids.includes(c.cam.id) && !about.has(c.cam.id))) readAbout(); // something else was picked meanwhile
   }
   function figuresOf(c) {
-    const player = mode === 'archive' ? c.player : (c.same || c).live;
-    const info = mode === 'archive' ? { config: player?.config } : player?.info;
+    const recorded = mode === 'archive' || !!c.own;
+    const player = c.own?.player || (recorded ? c.player : (c.same || c).live);
+    const info = recorded ? { config: player?.config } : player?.info;
     const t = player?.stats;
     if (!t?.got || !info?.config) return [];
-    const clock = session?.clock;
-    const still = mode === 'archive' && !clock?.playing;
-    const m = c.read(t, mode === 'archive' ? `${clock?.playing} ${clock?.speed}` : '');
+    const clock = (c.own?.session || session)?.clock;
+    const still = recorded && !clock?.playing;
+    const m = c.read(t, recorded ? `${clock?.playing} ${clock?.speed}` : '');
     const jpeg = info.config.kind === 'jpeg';
     const fps = (v) => (v === null || still ? '–' : (v < 9.5 ? String(Number(v.toFixed(1))) : String(Math.round(v))));
     // A recording has the bit rate it was recorded with, however fast it is played.
-    const rate = mode === 'archive' && !jpeg ? (t.group ? (t.group.bytes * 1000) / t.group.ms : null) : still ? null : m.bytesPerSecond;
+    const rate = recorded && !jpeg ? (t.group ? (t.group.bytes * 1000) / t.group.ms : null) : still ? null : m.bytesPerSecond;
     const r = about.get(c.cam.id);
     const size = t.width ? `${t.width}×${t.height}` : '';
     const codec = CODEC[info.config.kind] || String(info.config.kind).toUpperCase();
@@ -1184,7 +1254,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       ['Video', [[size, rate === null ? '' : bitrate(rate)].filter(Boolean).join(' @ '), codec].filter(Boolean).join(' · ')],
       ['Frames', `Dropped ${m.dropped}${jpeg ? '' : ` · Queued ${m.queue}`}`],
     ];
-    if (mode === 'archive') says.unshift(['Picture of', player.shownAt ? `${dayText(player.shownAt)} ${clockText(player.shownAt)}` : '–']);
+    if (recorded) says.unshift(['Picture of', player.shownAt ? `${dayText(player.shownAt)} ${clockText(player.shownAt)}` : '–']);
     if (!jpeg) says.push(['GOP', t.group ? `${plural(t.group.pictures, 'frame')} · ${bytes(t.group.bytes)}` : '–']);
     if (r) says.push(...[['Server', r.recorderName], ['Hardware', r.hardwareName], ['Address', r.address]].filter(([, v]) => v));
     return says;
@@ -1343,10 +1413,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   async function snapshot(c) {
     const of = c?.same || c;
-    const canvas = c?.player?.canvas || of?.live?.el.querySelector('canvas');
-    const has = c?.player ? c.player.shownAt > 0 : of?.live?.info.picture;
+    const player = c?.own?.player || c?.player;
+    const canvas = player?.canvas || of?.live?.el.querySelector('canvas');
+    const has = player ? player.shownAt > 0 : of?.live?.info.picture;
     if (!canvas || !has || canvas.width < 32) { toast('There is no picture of this camera to save right now.', { kind: 'bad' }); return; }
-    const at = c.player ? c.player.shownAt : Date.now();
+    const at = player ? player.shownAt : Date.now();
     const d = new Date(at);
     const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.92));
     if (!blob) { toast('The browser could not make a file of this picture.', { kind: 'bad' }); return; }
@@ -1357,7 +1428,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     a.click();
     setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 2000);
     toast(`Saved as ${name}`);
-    post('viewing/snapshot', { camera: c.cam.id, ...(c.player ? { time: at } : {}) }).catch(() => {});
+    post('viewing/snapshot', { camera: c.cam.id, ...(player ? { time: at } : {}) }).catch(() => {});
   }
 
   // ---------- keys

@@ -74,7 +74,8 @@ Recordings are played for 16 cameras at once (an administrator can set 1 to 64, 
 [Limits](../../help/limits/#video)). A view with more cells plays the first ones; the others say "Not played:
 recordings are played for N cameras at once, and this view has M."
 
-The service plays recordings for 8 sessions at once and 2 per person. A session is one browser tab in Archive.
+The service plays recordings for 16 sessions at once and 4 per person. A session is one browser tab in Archive, or one
+camera that [plays its recordings in Live](../live/#one-camera-back-in-time).
 
 ## What is written down
 

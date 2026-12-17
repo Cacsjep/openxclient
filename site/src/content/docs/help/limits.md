@@ -28,8 +28,8 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | --- | --- | --- |
 | Cameras relayed live at once, for everybody | 64 | yes |
 | People watching one camera live | 8 | yes |
-| Archive sessions at once, for everybody | 8 | yes |
-| Archive sessions of one person | 2 | yes |
+| Archive sessions at once, for everybody | 16 | yes |
+| Archive sessions of one person | 4 | yes |
 | Cameras one archive session plays | 16 | yes, 1 to 64 |
 | Cameras in a grid picked from the tree | 16 | no |
 | Rows of the [smart bar](../../start/smart-bar/) | 50 | no |
