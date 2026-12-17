@@ -2551,6 +2551,12 @@ every write answers at once, no task record):
   of the cells in thousandths of the view), `clientId`, `lastModified`, `viewItem` (`viewItemPosition`,
   read-only, and `viewItemDefinitionXml` whose `id` is the item's id; kinds seen: camera, empty, map,
   plug-in). `views/<id>?tasks` offers `ApplyViewToView`, `ClearView`, `ClearViewItem`: never called.
+- [M] A plug-in's cell is a `PlatformViewItem` (`VideoOS.RemoteClient.Application.MIP.PlatformViewItem, …`) whose
+  `iteminfo` holds an inner `viewitem` with the type of the plug-in's view item manager and a `<properties>` list. **Milestone
+  takes such a cell of a type no plug-in has** (2026-12-17, one view in a private group made with a script on the owner's
+  word, read and deleted): `POST` 201, read back byte for byte, a JSON value in a property (quotes, `&`, `<`, letters beyond
+  ASCII) whole, up to 3 MB of XML in one cell; the list and the tree read as before. [U] what the Smart Client shows for it.
+  The way to keep a dashboard of OpenXClient on Milestone's side (not built).
 - [M] `POST viewGroups/<id>/views` with the whole view, items included, answers 201 in about 10 to 40
   ms; `PATCH views/<id> {name}` 200; `DELETE views/<id>` 200 at once, no task record. **A group takes
   no second view of a name** (400 "View name already exists").
