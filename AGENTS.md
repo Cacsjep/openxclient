@@ -2167,6 +2167,14 @@ Administrators; the camera list is filtered to what the caller may read.
   [C] Blur is `<blur id level="1..10" …/>`; other levels are refused; `removable` is the liftable versus
   permanent switch. The page uses two brushes and shows solid as level 11.
 - [M] `failoverSetting`: `FullSupport`, `LiveOnly`, `Disabled`.
+- **Recordings on the camera's own storage** (not built): [M] 2026 R2, 2026-12-17: `edgeStorageEnabled` and
+  `edgeStoragePlaybackEnabled` are false on all 206 cameras of the test system, while `useEdge` reads true on the recorded
+  stream of each enabled one (it counts only with edge storage on); `cameras/<id>?tasks` lists `RetrieveEdgeStorage`.
+  [D] the OpenAPI: `POST cameras/<id>?task=RetrieveEdgeStorage {startTime, endTime, identifier (empty or a GUID),
+  relatedTasks (GUIDs of related retrievals)}` ("Retrieve recordings from edge storage"), a task record of the same fields with
+  `enabled`; the rule actions `RetrieveEdgeStorage` and `RetrieveEdgeStorageTimeOrMetadata` (6.17); the right "Retrieve remote
+  recordings" (`READ_REMOTE_RECORDINGS` 64) and, in `ServerCommandService`, `RetrieveEdgeRecordings`, `EdgeStorageSupported`
+  and `EdgeStoragePlayback` of a camera. [U] all of the call: never sent, as no camera records on its own storage.
 
 **Microphones, speakers, metadata, inputs and outputs** [M] (2026 R2, 2026-12-16; the writes through the product on the
 devices of an own simulated hardware, each read back):
@@ -3289,8 +3297,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 The next plan, in this order:
 
-1. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
-   its own storage to try it.
+1. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`, 6.8); needs a camera with recordings on
+   its own storage to try it, and the test system has none (2026-12-17).
 
 After that:
 
