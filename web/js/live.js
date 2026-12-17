@@ -1,6 +1,7 @@
 // Live video of one camera, as a tile or large.
 //
 //   const view = liveView({ cameraId, name, size: 'tile' | 'full' | '<w>x<h>', state: row });
+//                        'tile' asks for the stream its element needs (streamFor), and again when that changes
 //   box.append(view.el); view.start();
 //
 //   view.el              the element: a 16:9 box (tile) or one that fills its place (full)
@@ -17,6 +18,8 @@
 //                        taken out of the document destroys itself.
 //   openLive(row)        the camera large in a dialog, with its figures; Escape closes
 //   liveStats()          { views, sockets, decoders, ticking }: what is alive, for checks
+//   streamFor(boxes, aspect, fill)  what a picture shown in boxes of [width, height] asks for: the smallest step of the
+//                        service's (STEPS of live.rs) that covers it, in the picture's shape ('<w>x<h>'), or 'full'
 //
 // Options besides the four above: `open: false` (a tile that does not open the full view on a
 // press), `onSize(width, height)` (told the size of the picture when it is new or changes; a size
@@ -40,6 +43,21 @@ const QUEUE = 8; // frames the decoder may be behind before frames are dropped
 const BLOCKED = new Set(['offline', 'unlicensed', 'disabled']); // by the status row: no connection at all
 const WAITING = new Set(['offline', 'unlicensed', 'disabled', 'unavailable']); // the service keeps checking
 const FINAL = new Set(['masked', 'limit', 'error']); // asked again by itself after a minute
+const STEPS = [480, 640, 960, 1280, 1920]; // the longer side of a picture the service takes, as live.rs does
+const RESTS = 700; // a tile that needs another stream asks for it once its size rested this long
+
+export function streamFor(boxes, aspect = 16 / 9, fill = false) {
+  const dpr = window.devicePixelRatio || 1;
+  let need = 0; // the longer side of the picture as it is shown, in pixels of the screen
+  for (const [bw, bh] of boxes) {
+    if (!bw || !bh) continue;
+    const shownH = Math[fill ? 'max' : 'min']((bw * dpr) / aspect, bh * dpr);
+    need = Math.max(need, shownH * Math.max(aspect, 1));
+  }
+  const step = STEPS.find((s) => s >= need);
+  if (!step) return 'full';
+  return aspect >= 1 ? `${step}x${Math.round(step / aspect)}` : `${Math.round(step * aspect)}x${step}`;
+}
 
 // What a state looks like: icon, tone, title, the sentence when the service gave none.
 const CARDS = {
@@ -151,6 +169,9 @@ export async function decodable(cfg) {
 
 export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null }) {
   const tile = size !== 'full';
+  const auto = size === 'tile'; // asks by its own size
+  let ask = size; // what the connection asks for
+  let wantSince = 0; // since when it needs another one
   let row = state || {};
   let started = false;
   let dead = false;
@@ -199,7 +220,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   const stats = tally();
   let times = 1; // how many times as large the picture is shown
   let fills = false; // stretched to the element, not fitted into it
-  let picW = 0; // the size of the last picture, for onSize
+  let picW = 0; // the size of the last picture: its shape decides what a tile asks for
   let picH = 0;
 
   const say = (event, detail = '') => { if (log) log(event, detail); };
@@ -355,7 +376,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     try { ctx.drawImage(image, 0, 0, cw, ch); } catch { /* a picture the canvas refuses is skipped */ }
     image.close();
     stats.drew(w, ht);
-    if (onSize && (w !== picW || ht !== picH)) { picW = w; picH = ht; onSize(w, ht); }
+    if (w !== picW || ht !== picH) { picW = w; picH = ht; onSize?.(w, ht); }
     const now = performance.now();
     aliveAt = now;
     seeded = false;
@@ -391,7 +412,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     nextLook = performance.now() + LOOK_EVERY;
     const mine = epoch;
     let socket;
-    try { socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${size}`)); } catch { return; }
+    try { socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${ask}`)); } catch { return; }
     const done = () => { clearTimeout(timer); socket.onmessage = null; try { socket.close(); } catch { /* gone already */ } };
     const timer = setTimeout(done, 10_000);
     socket.binaryType = 'arraybuffer';
@@ -590,8 +611,10 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     motion = null;
     connectAt = performance.now();
     let socket;
+    if (auto) ask = need();
+    wantSince = 0;
     try {
-      socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${size}`));
+      socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${ask}`));
     } catch {
       phase = 'final';
       card = { kind: 'error', text: 'This browser did not open the connection for the live view.' };
@@ -691,9 +714,16 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (given && HAS_CODECS && phase === 'live' && mode === 'jpeg' && now >= nextLook) lookAgain();
     boxW = el.clientWidth;
     boxH = el.clientHeight;
+    if (auto && ws && phase === 'live' && need() !== ask) {
+      if (!wantSince) wantSince = now;
+      else if (now - wantSince > RESTS) { say('resize', need()); connect(); return undefined; }
+    } else wantSince = 0;
     if (phase === 'waiting' || phase === 'retry') countdown();
     return undefined;
   }
+
+  /** What this tile asks for now: its element, the picture's shape (16:9 before the first), zoomed or stretched. */
+  const need = () => (times > 1 ? 'full' : streamFor([[boxW, boxH]], picW && picH ? picW / picH : 16 / 9, fills));
 
   function start() {
     if (dead || started) return;

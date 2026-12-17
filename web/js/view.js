@@ -6,7 +6,7 @@
 import { ic, h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
-import { liveView } from './live.js';
+import { liveView, streamFor } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
@@ -948,21 +948,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function sizeOf(first) {
     const all = cells.filter((x) => (x.same || x) === first);
     if (!client.adaptive || all.some((x) => x.zoom?.z > 1)) return 'full';
-    const a = aspects.get(first.cam.id) || 16 / 9;
-    const dpr = window.devicePixelRatio || 1;
-    let need = 0; // the longer side of the picture as it is shown, in pixels of the screen
-    for (const x of all) {
-      const w = x.box.clientWidth * dpr;
-      const ht = x.box.clientHeight * dpr;
-      if (!w || !ht) continue;
-      const shownH = Math[client.fit === 'fill' ? 'max' : 'min'](w / a, ht);
-      need = Math.max(need, shownH * Math.max(a, 1));
-    }
-    const step = STEPS.find((s) => s >= need);
-    if (!step) return 'full';
-    return a >= 1 ? `${step}x${Math.round(step / a)}` : `${Math.round(step * a)}x${step}`;
+    return streamFor(all.map((x) => [x.box.clientWidth, x.box.clientHeight]), aspects.get(first.cam.id), client.fit === 'fill');
   }
-  const STEPS = [480, 640, 960, 1280, 1920]; // as live.rs takes them
   // A cell that changes its size (the window, an enlarged cell, the side) may need another stream; sharpen() waits until it rests.
   const resized = new ResizeObserver(() => { for (const c of cells) if (c.live && !c.same) sharpen(c); });
 

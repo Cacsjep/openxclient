@@ -2243,7 +2243,9 @@ devices of an own simulated hardware, each read back):
   enlarged cell the second); without a hint its default live stream. A Live cell asks for its picture as shown, in device pixels and in
   the shape of the camera's last picture (16:9 before the first; upright cameras taller than wide), its longer side rounded up to
   `STEPS` of `live.rs` (480, 640, 960, 1280, 1920; beyond: full), so that viewers share streams; the largest of the cells that show a camera
-  counts; zoomed, or with the Client Setting off, full. A cell that changes its size asks anew once it rests (700 ms). [U] how the
+  counts; zoomed, or with the Client Setting off, full. A cell that changes its size asks anew once it rests (700 ms). The tiles of the
+  Configuration and of the alarm dialog (`size: 'tile'`) ask the same way by their own element, whatever the Client Setting
+  (`streamFor` of `live.js`, shared with the grid). [U] how the
   recording server chooses where no stream covers the hint, or where two do.
 - **Never declare the `privacymask` client capability**: the recorder then expects the client to apply
   masks itself.
