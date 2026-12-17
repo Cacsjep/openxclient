@@ -70,7 +70,7 @@ Configuration:
 | Computer of the service | Windows 10 or Windows Server 2016 or newer, 64-bit |
 | Network | From the service to the management server, and to every recording server on its port (7563 unless changed) |
 | Service account | A Milestone basic user (or a Windows account) in the Administrators role |
-| Browser | A current Chrome or Edge (Firefox and Safari are not tried yet). Video in H.264 and H.265 needs WebCodecs; without it live pictures come as JPEG. |
+| Browser | A current Chrome or Edge (Firefox and Safari are not tried yet). Video in H.264, H.265 and AV1 needs WebCodecs; without it live pictures come as JPEG. |
 
 Next: [Installation](../installation/).
 

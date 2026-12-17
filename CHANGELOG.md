@@ -10,15 +10,18 @@ short line in plain words (what the user gets, not how).
 ### Added
 
 - The settings of several cameras at once: choose them in the tree, or take a hardware, a device group or a recording server, and **Settings of N cameras…** in the menu. Where they differ it says so and shows who has what; only what you change is saved, and a camera that did not take it is named with the reason.
+- Video in AV1: live, recordings and export as MP4 or Matroska, as the camera sends it.
 
 ### Changed
 
+- The search of the tree is emptied when something is opened or another area or mode is chosen, in both modes, so that the whole tree is there again.
 - Settings of cameras, hardware, devices, recording, failover and mobile servers and the Connection page are cards side by side instead of long lists; what a switch turns off is hidden.
 - The settings of a camera are a table with a column per video stream in use; a press on a value changes it, and of several streams only what differs is shown at first.
 - What a stream is used for (live, recording, defaults, gaps filled from the camera) stands on the stream; the tab Streams is gone. Streams are added and removed with Save, and combinations Milestone refuses are not offered.
 
 ### Fixed
 
+- The column filter of the Roles page no longer goes on filtering after the page was left and opened again with an empty field.
 - XVideo-Wall: cameras of an entry with “Into cell” are all shown, also when the grid that shows has fewer cells.
 
 ## [0.2.0] - 2026-12-16

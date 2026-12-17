@@ -504,7 +504,7 @@ impl Feed {
                 None
             }
             Event::Frame { .. } if stream.pictures_only() => None,
-            Event::Frame { codec: codec @ (Codec::H264 | Codec::H265), key, timestamp_ms, data } => {
+            Event::Frame { codec: codec @ (Codec::H264 | Codec::H265 | Codec::Av1), key, timestamp_ms, data } => {
                 if self.codec != Some(codec) {
                     (self.codec, self.sets, self.started) = (Some(codec), Sets::default(), false);
                 }
@@ -531,7 +531,8 @@ impl Feed {
                     kind: codec.kind(),
                     width: params.width,
                     height: params.height,
-                    description: Some(base64::engine::general_purpose::STANDARD.encode(params.description())),
+                    // WebCodecs takes AV1 as it is sent and has no second form for it.
+                    description: (codec != Codec::Av1).then(|| base64::engine::general_purpose::STANDARD.encode(params.description())),
                 });
                 if draft.is_some() {
                     self.shown = Some(Shown::Video(params));
@@ -1822,6 +1823,19 @@ pub(crate) mod tests {
         assert_eq!(feed.take(&stream, Event::Frame { codec: Codec::Other(4), key: true, timestamp_ms: 1, data: Bytes::from_static(&[1]) }), None);
         feed.take(&stream, Event::Jpeg { timestamp_ms: 2, data: jpeg(640, 360, 5).into() });
         assert_eq!(words(&drain(&mut rx)), ["state:live", "config:jpeg", "key"]);
+    }
+
+    #[test]
+    fn av1_is_handed_on_as_it_comes_from_its_first_key_frame() {
+        use crate::av1::samples::{bytes, DELTA, KEY};
+        let stream = stream_of(Mode::Video, &Limits::default());
+        let (mut feed, mut rx) = (Feed::default(), stream.subscribe().1);
+        let picture = |key: bool, at: u64| Event::Frame { codec: Codec::Av1, key, timestamp_ms: at, data: bytes(if key { KEY } else { DELTA }).into() };
+        for (key, at) in [(false, 1), (true, 2), (false, 3), (true, 4)] {
+            assert_eq!(feed.take(&stream, picture(key, at)), None);
+        }
+        let seen = drain(&mut rx);
+        assert_eq!(words(&seen), ["state:live", "config:av1", "key", "delta", "key"]);
     }
 
     #[test]

@@ -6,12 +6,18 @@
 //! Ported from MilestoneMobile, lib/milestone/h26x.dart, which plays the streams of a real
 //! XProtect. The codec strings and the configuration records are not in that program: they
 //! follow ISO/IEC 14496-15.
+//!
+//! AV1 has no NAL units and no parameter sets: what is asked here of a stream of that codec is
+//! answered by `av1.rs`, with its sequence header in the place of the SPS.
+
+use crate::av1;
 
 /// What a picture is coded in. `Other` carries the code of the recording server (MPEG-4, MxPEG…).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Codec {
     H264,
     H265,
+    Av1,
     Other(u16),
 }
 
@@ -21,6 +27,7 @@ impl Codec {
         match self {
             Codec::H264 => "h264",
             Codec::H265 => "h265",
+            Codec::Av1 => "av1",
             Codec::Other(_) => "other",
         }
     }
@@ -30,7 +37,7 @@ impl Codec {
         match self {
             Codec::H264 => "H.264".into(),
             Codec::H265 => "H.265".into(),
-            Codec::Other(0x000F) => "AV1".into(),
+            Codec::Av1 => "AV1".into(),
             Codec::Other(0x0080) => "MxPEG".into(),
             Codec::Other(code) => format!("a format of its own (0x{code:04X})"),
         }
@@ -89,11 +96,17 @@ fn classify(b: &[u8], h: usize, codec: Codec) -> (bool, bool) {
 
 /// Whether the picture is a key frame (IDR, or IRAP in H.265): its first slice says.
 pub fn is_key(b: &[u8], codec: Codec) -> bool {
+    if codec == Codec::Av1 {
+        return av1::is_key(b);
+    }
     nals(b).into_iter().map(|(_, h)| classify(b, h, codec)).find(|(vcl, _)| *vcl).is_some_and(|(_, key)| key)
 }
 
 /// Whether there is a picture in it at all: some cameras send the parameter sets on their own.
 pub fn has_picture(b: &[u8], codec: Codec) -> bool {
+    if codec == Codec::Av1 {
+        return av1::has_picture(b);
+    }
     nals(b).into_iter().any(|(_, h)| classify(b, h, codec).0)
 }
 
@@ -117,6 +130,12 @@ pub struct Carried {
 impl Sets {
     /// Takes over the parameter sets of a picture (the first of each kind) and says which it had.
     pub fn take(&mut self, b: &[u8], codec: Codec) -> Carried {
+        if codec == Codec::Av1 {
+            let seen = av1::sequence(b);
+            let carried = Carried { sps: seen.is_some(), ..Carried::default() };
+            self.sps = seen.or(self.sps.take());
+            return carried;
+        }
         let all = nals(b);
         let mut carried = Carried::default();
         for (i, (_, h)) in all.iter().enumerate() {
@@ -150,6 +169,11 @@ impl Sets {
 
     /// What a decoder needs, when the sets are complete (H.265 needs a VPS) and the SPS can be read.
     pub fn build(&self, codec: Codec) -> Option<Params> {
+        if codec == Codec::Av1 {
+            let sps = self.sps.clone()?;
+            let shape = av1::head(&sps)?.shape();
+            return Some(Params { codec, vps: None, sps, pps: vec![], width: shape.width, height: shape.height, chroma: shape.chroma, luma_depth: shape.luma_depth, chroma_depth: shape.chroma_depth });
+        }
         let (sps, pps) = (self.sps.clone()?, self.pps.clone()?);
         let vps = if codec == Codec::H265 { Some(self.vps.clone()?) } else { None };
         if sps.len() > 0xFFFF || pps.len() > 0xFFFF || vps.as_ref().is_some_and(|v| v.len() > 0xFFFF) {
@@ -179,13 +203,18 @@ impl Params {
     pub fn codec_string(&self) -> String {
         match self.codec {
             Codec::H265 => hevc_codec_string(&self.sps),
+            Codec::Av1 => av1::head(&self.sps).map(|head| head.codec_string()),
             _ => avc_codec_string(&self.sps),
         }
         .unwrap_or_default()
     }
 
-    /// Those parameter sets a key frame did not carry itself, as Annex B, to put in front of it.
+    /// Those parameter sets a key frame did not carry itself, as Annex B (of AV1 the sequence
+    /// header as it is), to put in front of it.
     pub fn annex_b(&self, carried: Carried) -> Vec<u8> {
+        if self.codec == Codec::Av1 {
+            return if carried.sps { vec![] } else { self.sps.clone() };
+        }
         let mut out = vec![];
         let sets = [(self.vps.as_deref(), carried.vps), (Some(self.sps.as_slice()), carried.sps), (Some(self.pps.as_slice()), carried.pps)];
         for set in sets.iter().filter(|(_, there)| !there).filter_map(|(set, _)| *set) {
@@ -195,9 +224,12 @@ impl Params {
         out
     }
 
-    /// The decoder configuration record: `avcC` for H.264, `hvcC` for H.265, with NAL lengths
+    /// The decoder configuration record: `av1C` for AV1, `avcC` for H.264, `hvcC` for H.265, with NAL lengths
     /// of four bytes. A decoder set up with it expects length-prefixed NALs, not Annex B.
     pub fn description(&self) -> Vec<u8> {
+        if self.codec == Codec::Av1 {
+            return av1::head(&self.sps).map(|head| head.record(&self.sps)).unwrap_or_default();
+        }
         let sized = |out: &mut Vec<u8>, nal: &[u8]| {
             out.extend_from_slice(&(nal.len() as u16).to_be_bytes());
             out.extend_from_slice(nal);
@@ -252,12 +284,12 @@ pub fn hevc_codec_string(sps: &[u8]) -> Option<String> {
     Some(out)
 }
 
-struct Shape {
-    width: u32,
-    height: u32,
-    chroma: u8,
-    luma_depth: u8,
-    chroma_depth: u8,
+pub struct Shape {
+    pub width: u32,
+    pub height: u32,
+    pub chroma: u8,
+    pub luma_depth: u8,
+    pub chroma_depth: u8,
 }
 
 fn shape(width: i64, height: i64, chroma: u32, luma_depth: u32, chroma_depth: u32) -> Option<Shape> {
@@ -376,17 +408,17 @@ fn unescape(nal: &[u8], header: usize) -> Vec<u8> {
 }
 
 /// Reads bits. None where the data ends: a cut-off SPS is no SPS.
-struct Bits<'a> {
+pub struct Bits<'a> {
     b: &'a [u8],
     at: usize,
 }
 
 impl<'a> Bits<'a> {
-    fn new(b: &'a [u8]) -> Bits<'a> {
+    pub fn new(b: &'a [u8]) -> Bits<'a> {
         Bits { b, at: 0 }
     }
 
-    fn u(&mut self, n: u32) -> Option<u32> {
+    pub fn u(&mut self, n: u32) -> Option<u32> {
         let mut v = 0u32;
         for _ in 0..n {
             let byte = *self.b.get(self.at >> 3)?;
@@ -396,12 +428,12 @@ impl<'a> Bits<'a> {
         Some(v)
     }
 
-    fn skip(&mut self, n: usize) -> Option<()> {
+    pub fn skip(&mut self, n: usize) -> Option<()> {
         self.at += n;
         (self.at <= self.b.len() * 8).then_some(())
     }
 
-    fn ue(&mut self) -> Option<u32> {
+    pub fn ue(&mut self) -> Option<u32> {
         let mut zeros = 0;
         while self.u(1)? == 0 {
             zeros += 1;

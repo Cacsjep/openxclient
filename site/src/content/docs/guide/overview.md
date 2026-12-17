@@ -87,7 +87,7 @@ It behaves like a list in Windows:
 | **F2** | Rename a hardware, a camera or a device group |
 | **Del** | Take users out of the group or role they are shown under, devices out of their group; remove hardware or delete groups, after a question |
 | **F5** | Read everything again from Milestone |
-| **Ctrl+F** | The search at the foot of the tree, which looks through every area |
+| **Ctrl+F** | The search at the foot of the tree, which looks through every area; it is emptied when you open something or choose another area |
 | **Ctrl+K** | The [smart bar](../../start/smart-bar/): a page, a camera or a view by its name, in both modes |
 | Drag | Users onto a user group or a role; cameras, devices or a hardware onto a device group; users and user groups onto the days of a work schedule. Dragging one of several chosen rows takes all of its kind. |
 

@@ -447,6 +447,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       keep('oxc.view.open', JSON.stringify([...open]));
       if (e.target.closest('.tw')) return paintTree();
     } else if (toggles) { open.add(key); keep('oxc.view.open', JSON.stringify([...open])); }
+    if (!(key.startsWith('c:') && (e.ctrlKey || e.metaKey || e.shiftKey))) endSearch(r); // rows taken with Ctrl or Shift are chosen out of what the search found
     if (key.startsWith('c:')) {
       const id = key.slice(2).split('@')[0];
       if (e.ctrlKey || e.metaKey) picked = picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id];
@@ -463,6 +464,21 @@ export function mountViewing({ tools, target = '', configure = null }) {
     picked = [];
     return openKey(key);
   });
+  /** Who opened something is done searching: the whole tree is there again, with the way to the row that was pressed. */
+  function endSearch(r = null) {
+    if (!term) return;
+    const rows = r ? [...treeBox.querySelectorAll('.tn')] : [];
+    let depth = r ? Number(r.style.getPropertyValue('--d')) : 0;
+    for (let i = rows.indexOf(r) - 1; i >= 0 && depth > 0; i -= 1) {
+      const d = Number(rows[i].style.getPropertyValue('--d'));
+      if (d < depth) { depth = d; open.add(rows[i].dataset.key); }
+    }
+    if (r) keep('oxc.view.open', JSON.stringify([...open]));
+    term = '';
+    search.value = '';
+    paintTree();
+    if (r) treeBox.querySelector(`.tn[data-key="${CSS.escape(r.dataset.key)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
   // The middle button opens a row in a tab of its own.
   treeBox.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.tn')) e.preventDefault(); });
   treeBox.addEventListener('auxclick', (e) => {
@@ -470,6 +486,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.button !== 1 || !r) return;
     e.preventDefault();
     const key = r.dataset.key;
+    if (key === 'all' || /^(c|g|v|xv):/.test(key)) endSearch(r);
     if (key.startsWith('c:')) show(camsShown([key.slice(2).split('@')[0]], key), true);
     else if (key === 'all' || /^(g|v|xv):/.test(key)) openKey(key, true);
   });
@@ -1133,7 +1150,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let lineCam = null; // the camera the timeline is of
   // The figures that lie over the pictures (setting "Stream statistics"): what arrives at each cell and what is drawn of it, once a second.
   // The first rows are the ones that stay when a cell is too small for all of them (app.css cuts whole rows off).
-  const CODEC = { h264: 'H.264', h265: 'H.265', jpeg: 'JPEG' };
+  const CODEC = { h264: 'H.264', h265: 'H.265', av1: 'AV1', jpeg: 'JPEG' };
   const about = new Map(); // the recording server, hardware and address of a camera: read once, when they are first to be shown
   let aboutBusy = false;
   async function readAbout() {
@@ -1397,6 +1414,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // a link of an alarm opened the mode: the grid shows its tab
       return undefined;
     }
+    endSearch();
     mode = wanted = wants === 'archive' ? 'archive' : 'live';
     if (wanted === 'live') forgetReason();
     // Only a time recordings can be of (the bounds of the service): the timeline of a time no date can be never comes to its end.

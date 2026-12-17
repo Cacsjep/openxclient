@@ -3,6 +3,7 @@
 
 mod api;
 mod archive;
+mod av1;
 mod catalog;
 mod changes;
 mod command;

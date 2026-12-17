@@ -21,7 +21,7 @@
 // Options besides the four above: `open: false` (a tile that does not open the full view on a
 // press) and `log(event, detail)` (told what happens, for tests).
 //
-// The service sends the camera's own video (H.264/H.265) in a WebSocket; WebCodecs decodes it and
+// The service sends the camera's own video (H.264, H.265, AV1) in a WebSocket; WebCodecs decodes it and
 // the newest picture is drawn on a canvas. Where the browser cannot decode it, the view asks for
 // JPEG images instead. A camera that is offline, not licensed or disabled is never connected to.
 import { h, fill, ic, icon, bitrate } from './util.js';
