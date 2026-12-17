@@ -2241,7 +2241,9 @@ devices of an own simulated hardware, each read back):
   `liveMaxViewers` (8, counted in people: one person with the same camera in several cells or tabs
   counts once); browser protocol is JSON `state` / `config` / `status` plus binary frames with a 16-byte
   header; the browser may send `{"type":"mode","want":"jpeg"|"video"}`. The page decodes with WebCodecs
-  and falls back to JPEG.
+  and falls back to JPEG. A codec changed while somebody watches is a new `config` with the next generation. A view on JPEG
+  because its browser cannot decode the codec asks every two minutes, on a short second connection, what the video is now
+  (`lookAgain` in `live.js`) and goes back to it.
 
 ### 6.13 Playback, sequences, timeline, PTZ, export (in the code)
 
