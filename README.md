@@ -9,9 +9,9 @@
 **OpenXClient is an independent open source project. Not affiliated with or endorsed by Milestone Systems A/S.
 Milestone and XProtect are trademarks of Milestone Systems A/S.**
 
-OpenXClient is a concept project for a new front end for **Milestone XProtect 2026**. Milestone's back end stays
+OpenXClient is an open source project for a new front end for **Milestone XProtect 2026**. Milestone's back end stays
 as it is; OpenXClient is only the front end, and it merges the Web Client, the administration client
-(Management Client) and the Smart Client into one single interface in the browser. It is open source (MIT), and
+(Management Client) and the Smart Client into a single interface in the browser. It is released under the MIT licence, and
 everyone is warmly invited to contribute: the goal is to build it together until it is feature complete. What is
 still missing is listed item by item on the
 [feature completeness](https://cacsjep.github.io/openxclient/project/feature-status/) page; how to help is in
