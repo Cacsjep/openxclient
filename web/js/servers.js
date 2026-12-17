@@ -4,7 +4,7 @@
 // recordings (a smaller storage) is asked about first; what Milestone refuses is said as it says it.
 import { h, fill, ic, bytes, plural, toast, matches, icon, arrow, byNameOf, findToggle, clock, minutes } from './util.js';
 import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog, working, progressDialog, menuAt, isMenuKey, said, shareBar } from './ui.js';
+import { formDialog, confirmDialog, working, progressDialog, menuAt, isMenuKey, said, shareBar, sortable } from './ui.js';
 import { go } from './nav.js';
 import { can, onReset, sameId } from './state.js';
 import { poll, settle, keeps, lastStatus, camerasIn } from './status.js';
@@ -298,8 +298,9 @@ function deviceFailover(cfg, x) {
     fill(body, shown().map((d) => {
       const tick = h('ak-check', { checked: picked.has(d.id) || null, 'aria-label': d.name });
       tick.addEventListener('change', () => { if (tick.checked) picked.add(d.id); else picked.delete(d.id); tell(); });
-      return h('tr', {}, h('td', { class: 'mid' }, tick), h('th', { 'data-tip': d.name }, d.name, d.enabled ? null : h('span', { class: 'sub' }, ' · disabled')), h('td', {}, DEVICE_WORD[d.kind] || d.kind), h('td', {}, DURING.find(([v]) => v === d.failoverSetting)?.[1] || d.failoverSetting || '–'));
+      return h('tr', {}, h('td', { class: 'mid' }, tick), h('th', { 'data-tip': d.name, dataset: { value: d.name } }, d.name, d.enabled ? null : h('span', { class: 'sub' }, ' · disabled')), h('td', {}, DEVICE_WORD[d.kind] || d.kind), h('td', {}, DURING.find(([v]) => v === d.failoverSetting)?.[1] || d.failoverSetting || '–'));
     }));
+    sortable(table, 'failover.devices');
     tell();
   };
   every.addEventListener('change', () => { for (const d of shown()) { if (every.checked) picked.add(d.id); else picked.delete(d.id); } paint(); });
@@ -312,11 +313,12 @@ function deviceFailover(cfg, x) {
   });
   const find = h('ak-field', { type: 'search', placeholder: 'Search devices…', 'aria-label': 'Search devices' });
   find.addEventListener('input', () => { term = find.value.trim(); paint(); });
+  const table = h('table', { class: 'matrix srv-fo' }, h('thead', {}, h('tr', {}, h('th', { class: 'mid' }, every), h('th', {}, 'Device'), h('th', {}, 'Kind'), h('th', {}, 'During failover'))), body);
   paint();
   const differ = all.filter((d) => d.failoverSetting && d.failoverSetting !== 'FullSupport').length;
   return h('details', { class: 'cam-fold srv-devices' }, h('summary', {}, icon('chevron', 'tw'), 'Per device', h('span', { class: 'tc' }, differ ? `${differ} of ${all.length} not on full support` : `${all.length} on full support`)),
     h('div', { class: 'bar srv-set' }, to, apply, findToggle(find, 'Search devices')),
-    h('div', { class: 'matrix-wrap srv-table' }, h('table', { class: 'matrix srv-fo' }, h('thead', {}, h('tr', {}, h('th', { class: 'mid' }, every), h('th', {}, 'Device'), h('th', {}, 'Kind'), h('th', {}, 'During failover'))), body)));
+    h('div', { class: 'matrix-wrap srv-table' }, table));
 }
 
 /** The settings of the recording server `id` to the right of `left` (its cameras). For recorderPage in status.js. */

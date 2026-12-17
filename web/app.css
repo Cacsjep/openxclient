@@ -1437,6 +1437,13 @@
   .tour-dots { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; padding-left: 6px; }
   .tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--text); opacity: 0.25; transition: opacity var(--t1) var(--ease); }
   .tour-dots i.on { background: var(--accent); opacity: 1; }
+  /* Heads of a plain table that sort it (sortable of ui.js), in the look of the kit's ak-table. */
+  th > .sort-head { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; margin: 0 -8px; padding: 2px 8px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; }
+  th.num > .sort-head, th[class*='num'] > .sort-head { flex-direction: row-reverse; }
+  th > .sort-head:hover { background: var(--surface); color: var(--text); } th > .sort-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  th > .sort-head .ak-ts { width: 14px; height: 14px; flex: none; opacity: 0; transition: transform var(--t2) var(--ease-out), opacity var(--t1) var(--ease); }
+  th[aria-sort='ascending'] > .sort-head .ak-ts { opacity: 1; transform: rotate(180deg); } th[aria-sort='descending'] > .sort-head .ak-ts { opacity: 1; }
+  th[aria-sort='ascending'], th[aria-sort='descending'] { color: var(--text); }
   /* Statistics (statistics.js): the categorical colours of the charts, in this order everywhere (validated for both themes). */
   :root { --st-1: #338ced; --st-2: #e76624; --st-3: #00a888; --st-4: #9887ef; }
   :root[data-theme='light'] { --st-1: #257de0; --st-2: #f47230; --st-3: #00b894; --st-4: #6a4ce2; }
@@ -1468,7 +1475,7 @@
   .st-table th { color: var(--sec); font-size: 12px; font-weight: 500; } .st-table .num { text-align: right; font-variant-numeric: tabular-nums; } .st-table td.mono { white-space: normal; word-break: break-all; }
   .st-table tbody tr[tabindex] { cursor: pointer; } .st-table tbody tr[tabindex]:hover { background: var(--group-hover); } .st-table tbody tr.on { background: var(--group-hover); box-shadow: inset 3px 0 0 var(--accent); }
   .st-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .st-spark { display: block; } .st-find { max-width: 280px; margin-bottom: 6px; }
+  .st-more:empty { display: none; } .st-spark { display: block; } .st-find { max-width: 280px; margin-bottom: 6px; }
   .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
   @container (max-width: 900px) { .st-grid { grid-template-columns: minmax(0, 1fr); } .st-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 }
