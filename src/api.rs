@@ -8021,13 +8021,17 @@ mod tests {
         const ARCHIVE: &str = "cccccccc-0000-4000-8000-0000000000a3";
         const GONE: &str = "cccccccc-0000-4000-8000-0000000000a4";
         const MONITOR: &str = "cccccccc-0000-4000-8000-0000000000a5";
+        const STORE1: &str = "cccccccc-0000-4000-8000-0000000000a6";
+        const STORE2: &str = "cccccccc-0000-4000-8000-0000000000a7";
         let (milestone, _asked) = counting_milestone(|_, path, _| match path {
             p if p == format!("monitors/{MONITOR}") => (200, json!({ "data": { "id": MONITOR, "name": "Left screen" } }).to_string()),
             // As 2026 R2 answers: layouts and archives are listed only under their group, server and storage.
             "layoutGroups?includeChildren=layouts(id,name)" => (200, json!({ "array": [{ "id": "g1", "name": "16:9", "layouts": [{ "id": LAYOUT, "name": "2 x 2" }] }, { "id": "g2", "name": "4:3" }] }).to_string()),
             "recordingServers" => (200, json!({ "array": [{ "id": SERVER, "name": "Recorder A" }] }).to_string()),
-            p if p == format!("recordingServers/{SERVER}/storages?includeChildren=archiveStorages") => (200, json!({ "array": [{ "id": "s1", "name": "Local default" },
-                { "id": "s2", "name": "Fast", "archiveStorages": [{ "id": ARCHIVE, "name": "Long term" }] }] }).to_string()),
+            // The list of storages leaves their archives out, also with `includeChildren=archiveStorages`; each storage names its own.
+            p if p.starts_with(&format!("recordingServers/{SERVER}/storages")) => (200, json!({ "array": [{ "id": STORE1, "name": "Local default" }, { "id": STORE2, "name": "Fast" }] }).to_string()),
+            p if p == format!("storages/{STORE1}/archiveStorages") => (200, json!({ "array": [] }).to_string()),
+            p if p == format!("storages/{STORE2}/archiveStorages") => (200, json!({ "array": [{ "id": ARCHIVE, "name": "Long term" }] }).to_string()),
             "matrix" => (200, json!({ "array": [{ "id": "m1", "name": "Front desk", "address": "192.0.2.7" }] }).to_string()),
             "rules?disabled" => (200, json!({ "array": [{ "id": "bbbbbbbb-0000-4000-8000-0000000000f1", "name": "Wall", "enabled": false, "startRuleType": "TimeInterval", "startActions": "VideoWallSetToCameras;ActivateArchiving",
                 "start.VideoWallSetToCameras.LayoutId": { "type": "layouts", "id": LAYOUT }, "start.VideoWallSetToCameras.MonitorId": { "type": "monitors", "id": MONITOR }, "start.ActivateArchiving.ArchiveIds": [{ "type": "archiveStorages", "id": ARCHIVE }, { "type": "archiveStorages", "id": GONE }] }] }).to_string()),
