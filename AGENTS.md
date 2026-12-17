@@ -1313,7 +1313,9 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   text"). Escape forgets the chosen, then the chip, then closes; its key again or a press beside closes.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
   (`#viewing/alarms`), Client Settings (Viewing mode only), Light / Dark theme, Full screen,
-  Documentation (when built in), Sign out. **Nothing that deletes or changes Milestone.**
+  Assistant (only when the page's host is `localhost`, `127.0.0.1` or `[::1]`: opens XProtect Assistant at
+  `http://127.0.0.1:8000/` in a new tab, `noopener`; the page does not ask whether it runs), Documentation (when
+  built in), Sign out. **Nothing that deletes or changes Milestone.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/views`, `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
   no route of its own.
@@ -3138,6 +3140,7 @@ hardware to another recording server and of hot standby.
 | A smart bar in both modes, Ctrl+K by default and a Client Setting; no Space alone as in the SmartBar plugin | Owner's wish, after the plugin; Space plays and pauses the Archive and types into fields. The key needs a modifier (or is an F key) and never one the page or the browser uses. |
 | The smart bar offers what the page shows the user already and has no route of its own | Rights stay where they are decided (the service's filtered reads and the tree); nothing new to guard. |
 | The smart bar never deletes or changes anything | A palette is pressed fast; what cannot be undone keeps its own dialog. |
+| The smart bar command Assistant opens XProtect Assistant (a separate app) in a new tab, offered only to a page opened on `localhost` (owner's decision, 2026-12-17) | XProtect Assistant serves its page to its own computer only, so the link works only in a browser there; the content security policy keeps the page from asking whether it runs, and the link needs no route. |
 | A change of an XProtect view other than its name makes it anew: new one first, under a name of its time, then the old one deleted, then the name | Owner's decision (`ApplyViewToView` is untried); a group takes no name twice, and a view that is never missing is worth a moment of two. |
 | Archive for everyone with Playback permission | Same rule as Milestone's own clients; time limits not enforced in v1. |
 | The Archive timeline has a row per camera, read with one request for the whole view | Where each camera has recordings is seen at a glance; per-camera requests would multiply with every drag. |

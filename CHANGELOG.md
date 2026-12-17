@@ -7,6 +7,10 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+### Added
+
+- The smart bar has the command Assistant, which opens XProtect Assistant in a new tab when OpenXClient is opened on the computer where both run.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
