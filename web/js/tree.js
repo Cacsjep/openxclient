@@ -22,6 +22,7 @@ let barred = new Set(); // the rows whose bar of the selection is shown already
 const CHOOSABLE = new Set(['user', 'camera', 'device', 'hardware', 'devgroup']);
 let current = '';
 let term = '';
+let emptied = () => {}; // tells the search field that the search is over
 let root = null;
 let go = () => {};
 let nodes = new Map();
@@ -288,6 +289,7 @@ function paintRail(all) {
 /** Presses a rail button: Overview opens its page, an area shows its tree beside the rail. */
 function pressArea(key) {
   if (key === 'overview') return go('overview');
+  endSearch(false);
   chooseArea(key);
   paint();
   return undefined;
@@ -331,6 +333,7 @@ export function select(key, { follow = true } = {}) {
   const hw = direct && hardwareIn(direct[1]).find((x) => x.cameraIds.includes(direct[2]));
   if (hw) key = `status/recorder:${direct[1]}/hw:${hw.id}/cam:${direct[2]}`;
   current = key;
+  if (follow && !key.startsWith('many:')) endSearch(false); // who opened something is done searching: the whole tree is there again
   if (!key.startsWith('many:')) picked.clear(); // the page of several cameras is about the chosen rows: they stay chosen
   const parts = key.split('/');
   const head = parts[0];
@@ -362,9 +365,18 @@ export function search(text) {
   paint();
 }
 
+/** Empties the search, the field too (`emptied` of `mount`). */
+export function endSearch(draw = true) {
+  if (!term) return;
+  term = '';
+  emptied();
+  if (draw) paint();
+}
+
 // ---------- what a press does
 
 function activate(n) {
+  if (term && n.key === current) return select(n.key); // open already: the search ends at its row all the same
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
   if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem') return go(n.key);
   // A folder opens its list on the right and its children here.
@@ -574,7 +586,8 @@ document.addEventListener('keydown', (e) => {
   rail.querySelector(`[data-area="${CSS.escape(b.dataset.area)}"]`)?.focus({ preventScroll: true });
 });
 
-export function mount(container, onOpen, railBox = null) {
+export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
+  emptied = onEmptied;
   // A new shell (somebody else signed in, or other rights): nothing of the search, the selection or the open row of the one before.
   picked.clear();
   barred = new Set();

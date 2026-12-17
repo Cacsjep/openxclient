@@ -179,7 +179,7 @@ export function pane(o) {
     if (el.isConnected) draw();
     return cfg;
   };
-  seg.addEventListener('change', (e) => { if (e.target !== seg) return; tab = e.detail; keep(o.store, tab); if (term) { term = ''; find.value = ''; } draw(); });
+  seg.addEventListener('change', (e) => { if (e.target !== seg) return; tab = e.detail; keep(o.store, tab); if (find.value) { term = ''; find.value = ''; } draw(); });
   const search = debounce(() => { const now = find.value.trim(); if (now !== term) { term = now; draw(); } }, 250);
   find.addEventListener('input', search);
   find.addEventListener('keydown', (e) => { if (e.key === 'Escape' && find.value) { e.preventDefault(); e.stopPropagation(); find.value = ''; term = ''; draw(); } });

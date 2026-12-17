@@ -471,6 +471,7 @@ async function shell({ fresh = false } = {}) {
       if (viewing || !S.user) return;
       keep(MODE, mode);
       rest();
+      tree.endSearch();
       config.hidden = true;
       viewing = mountViewing({ tools: corner('viewing'), target, configure: S.admin ? () => setMode('config') : null });
       app.append(viewing.el);
@@ -536,7 +537,7 @@ async function shell({ fresh = false } = {}) {
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
   onGo((key, options) => { if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });
-  tree.mount(treeBox, (key) => go(key), railBox);
+  tree.mount(treeBox, (key) => go(key), railBox, () => { search.value = ''; });
   whenRecordersChange(() => tree.paint()); // the recording servers and cameras under Servers
   whenServersChange(() => tree.paint()); // the failover and mobile servers
   watchServers();

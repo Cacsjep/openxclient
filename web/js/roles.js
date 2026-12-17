@@ -207,6 +207,7 @@ export function rolesPage(main, { chrome }) {
 
   const lens = h('ak-seg', { value: st.lens, label: 'Columns' }, [['members', 'Members'], ['areas', 'Areas']].map(([v, t]) => h('option', { value: v }, t)));
   lens.addEventListener('change', (e) => { if (e.target !== lens) return; st.lens = lens.value === 'areas' ? 'areas' : 'members'; st.colGroup = ''; keep('oxc.roles.lens', st.lens); paint(); readAreas(); });
+  st.colTerm = ''; // the field is empty when the page opens, so nothing is filtered
   const colField = h('ak-field', { type: 'search', placeholder: 'Filter columns…', class: 'mx-colfield', oninput: (e) => { st.colTerm = e.currentTarget.value.trim(); paint(); } });
   const search = h('ak-field', { type: 'search', placeholder: 'Search roles…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
 
