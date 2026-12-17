@@ -4,7 +4,7 @@
 import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, icon, arrow, byName, byNameOf } from './util.js';
 import { dragged } from './tree.js';
 import { get, post, put, del } from './api.js';
-import { formDialog, confirmDialog, keepFocus, working, progressDialog, field, menuAt, isMenuKey, rowKeys, said, enabledWord, shareBar } from './ui.js';
+import { formDialog, confirmDialog, keepFocus, working, progressDialog, field, menuAt, isMenuKey, rowKeys, said, enabledWord, shareBar, sortable } from './ui.js';
 import { stateWord } from './live.js';
 import { picker, pickDialog } from './picker.js';
 import { go } from './nav.js';
@@ -363,7 +363,7 @@ function groupTable({ tops, kindColumn = false }) {
   const body = h('tbody');
   const rowOf = new WeakMap(); // tr -> { kind, g, key, has }
   const table = h('table', { class: 'dg-table', role: 'treegrid', 'aria-label': 'Device groups' }, h('thead', {}, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Device group'), kindColumn ? h('th', { role: 'columnheader' }, 'Kind') : null,
-    h('th', { role: 'columnheader', class: 'num' }, 'Devices'), h('th', { role: 'columnheader', class: 'num' }, 'Groups'), h('th', { role: 'columnheader' }, 'State'))), body);
+    h('th', { role: 'columnheader', class: 'num' }, 'Devices'), h('th', { role: 'columnheader', class: 'num' }, 'Groups'), h('th', { role: 'columnheader', 'data-nosort': '' }, 'State'))), body);
   let term = '';
   const matchesAll = (g) => matches(g.name, term) || g.groups.some(matchesAll);
   const rows = (kind, g, depth) => {
@@ -387,6 +387,7 @@ function groupTable({ tops, kindColumn = false }) {
     const focused = body.contains(document.activeElement) ? rowOf.get(document.activeElement)?.key : '';
     const list = tops().filter(([, g]) => matchesAll(g));
     fill(body, list.flatMap(([kind, g]) => rows(kind, g, 0)));
+    sortable(table, kindColumn ? 'devgroups.all' : 'devgroups');
     if (focused) [...body.children].find((tr) => rowOf.get(tr)?.key === focused)?.focus();
     return list.length > 0;
   };
@@ -445,7 +446,7 @@ function cameraTable() {
   let anchor = '';
   let term = '';
   const isOpen = (key, top) => !!term || (top ? !devOpen.has(`-${key}`) : devOpen.has(key));
-  const table = h('table', { class: 'dg-table dv-table', role: 'treegrid', 'aria-label': 'Cameras', 'aria-multiselectable': 'true' }, h('thead', {}, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Recording server › hardware › camera'), h('th', { role: 'columnheader' }, 'Address'), h('th', { role: 'columnheader' }, 'State'))), body);
+  const table = h('table', { class: 'dg-table dv-table', role: 'treegrid', 'aria-label': 'Cameras', 'aria-multiselectable': 'true' }, h('thead', {}, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Recording server › hardware › camera'), h('th', { role: 'columnheader' }, 'Address'), h('th', { role: 'columnheader', 'data-nosort': '' }, 'State'))), body);
   const name = (depth, key, has, open, iconName, title, sub, tone = '') => h('span', { class: 'dg-name', style: `--d:${depth}` },
     h('button', { class: `dg-fold${has ? '' : ' none'}${open ? ' open' : ''}`, type: 'button', tabindex: '-1', 'aria-label': open ? `Fold “${title}”` : `Unfold “${title}”`, prop: { innerHTML: ic('chevron') } }),
     h('span', { class: `i${tone ? ` t-${tone}` : ''}`, prop: { innerHTML: ic(iconName) } }), h('span', { class: 'title' }, title), sub ? h('span', { class: 'dv-sub' }, sub) : null);
@@ -464,7 +465,7 @@ function cameraTable() {
     const all = hws.flatMap(({ own }) => own);
     const off = trouble(rec);
     return [row({ key: rKey, kind: 'recorder', node: rec, has: hws.length > 0, open, go: rKey }, 'd0',
-      h('td', { role: 'gridcell' }, name(0, rKey, hws.length > 0, open, 'server', rec.name, off || '', off ? 'bad' : '')),
+      h('td', { role: 'gridcell', dataset: { value: rec.name } }, name(0, rKey, hws.length > 0, open, 'server', rec.name, off || '', off ? 'bad' : '')),
       h('td', { role: 'gridcell', class: 'sec dv-addr' }, where(rec.uri)),
       h('td', { role: 'gridcell', class: 'dg-st-cell' }, rec.enabled === false ? said('minuscircle', 'Disabled', 'off') : stateOfDevices('cameras', all.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
     ...(open ? hws.flatMap(({ x, own }) => {
@@ -472,13 +473,13 @@ function cameraTable() {
       const hOpen = own.length > 0 && isOpen(hKey);
       const shown = term && !matches(`${x.name} ${x.address || ''} ${x.model || ''}`, term) ? own.filter((c) => matches(c.name, term)) : own;
       return [row({ key: hKey, kind: 'hardware', node: x, has: own.length > 0, open: hOpen, go: hKey }, `d1${x.enabled ? '' : ' is-off'}`,
-        h('td', { role: 'gridcell' }, name(1, hKey, own.length > 0, hOpen, 'chip', x.name, x.model)),
+        h('td', { role: 'gridcell', dataset: { value: x.name } }, name(1, hKey, own.length > 0, hOpen, 'chip', x.name, x.model)),
         h('td', { role: 'gridcell', class: 'sec dv-addr mono' }, where(x.address)),
         h('td', { role: 'gridcell', class: 'dg-st-cell' }, !x.enabled ? said('minuscircle', 'Hardware disabled', 'off') : stateOfDevices('cameras', own.map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }))))),
       ...(hOpen ? shown.map((c) => {
         const cKey = `${hKey}/cam:${c.id}`;
         return row({ key: cKey, kind: 'camera', node: c, has: false, open: false, go: cKey }, `d2${c.state === 'disabled' ? ' is-off' : ''}`,
-          h('td', { role: 'gridcell' }, name(2, cKey, false, false, 'cctv', c.name)),
+          h('td', { role: 'gridcell', dataset: { value: c.name } }, name(2, cKey, false, false, 'cctv', c.name)),
           h('td', { role: 'gridcell', class: 'sec dv-why' }, c.state === 'online' ? '' : c.reason || ''),
           h('td', { role: 'gridcell', class: 'dg-st-cell' }, stateWord(c)));
       }) : [])];
@@ -491,6 +492,7 @@ function cameraTable() {
     const rows = (lastStatus()?.recorders || []).flatMap(rowsOf);
     for (const k of [...picked]) if (!rowOf.has(k)) picked.delete(k);
     fill(body, rows);
+    sortable(table, 'cameras');
     if (focused) body.querySelector(`tr[data-key="${CSS.escape(focused)}"]`)?.focus();
     return rows.length > 0;
   };

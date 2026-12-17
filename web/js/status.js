@@ -5,7 +5,7 @@
 import { h, fill, icon, bytes, bitrate, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
-import { pager, menuAt, shareBar } from './ui.js';
+import { pager, menuAt, shareBar, sortable } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveTiles, openLive, stateWord, asShown, setStarting } from './live.js';
@@ -274,7 +274,7 @@ function deviceTable(withRecorder) {
     withRecorder ? null : { key: 'fps', label: 'fps', width: '36px', align: 'end', format: (v) => (v ? Math.round(v * 10) / 10 : '') },
     { key: 'bytesPerSecond', label: 'Bitrate', width: '84px', align: 'end', format: (v) => (v ? bitrate(v) : '') },
     { key: 'recording', label: 'Recording', width: '88px', render: (row) => (row.recording ? h('span', { class: 'rec-on' }, 'Recording') : '') },
-  ].filter(Boolean);
+  ].filter(Boolean).map((c) => ({ ...c, sort: true })); // every column sorts by a press on its head
   table.addEventListener('rowclick', (e) => openLive(e.detail));
   return table;
 }
@@ -375,16 +375,18 @@ function recorderRows(r) {
   const wrong = stos.filter((x) => x.level !== 'ok');
   const top = worst(stos);
   const why = !r.ok && r.enabled ? r.error || (r.attach && r.connection ? `It says it is ${r.attach} / ${r.connection}, not Attached / Connected.` : '') : '';
+  // What a column sorts by (sortable of ui.js), where the cell shows more than one figure.
   const cell = (cls, ...kids) => h('td', { class: cls || null, role: 'cell' }, kids);
+  const by = (value, td) => { td.dataset.value = value ?? ''; return td; };
   return [h('tr', { class: why ? 'has-why' : null, role: 'row' },
-    cell('', h('button', { class: 'ov-server', type: 'button', dataset: { act: `go:status/recorder:${r.id}` } }, mark(icon, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.name), h('small', {}, word)))),
-    cell('num', h('span', { class: 'ov-two' }, `${n(r.camerasOnline)} online`, r.camerasOffline ? h('small', {}, `${n(r.camerasOffline)} offline`) : null)),
+    by(r.name, cell('', h('button', { class: 'ov-server', type: 'button', dataset: { act: `go:status/recorder:${r.id}` } }, mark(icon, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.name), h('small', {}, word))))),
+    by(r.camerasOnline, cell('num', h('span', { class: 'ov-two' }, `${n(r.camerasOnline)} online`, r.camerasOffline ? h('small', {}, `${n(r.camerasOffline)} offline`) : null))),
     // What it receives from the cameras, and of that what it records; what goes out to clients Milestone does not tell.
-    cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–'),
-    cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–'),
-    cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–')),
+    by(r.ok ? r.bytesPerSecond : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–')),
+    by(r.ok && r.bytesPerSecond ? r.recordedBytesPerSecond || 0 : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–')),
+    by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–'))),
     cell('num ov-wide', r.version || '–')),
-  why ? h('tr', { class: 'ov-why', role: 'row' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null];
+  why ? h('tr', { class: 'ov-why', role: 'row', 'data-follows': '' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null];
 }
 
 /** The failover and mobile servers, as the tree last read them (servers.js): a row each, with its group or kind, how it is
@@ -496,6 +498,8 @@ export function statusPage(main, { chrome, options }) {
           card('Work schedules', null, h('div', { class: 'ov-rows' },
             line('go:works', null, 'Schedules', n(people.schedules)), line('go:works', null, 'On shift now', n(people.onShift)), line('go:works', null, 'Deactivated by a schedule', n(people.deactivated)),
             line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet')))) : null));
+    const sorted = next.querySelector('.ov-table');
+    if (sorted) sortable(sorted, 'overview.recorders');
     const had = body.firstElementChild;
     if (had?.classList.contains('ov')) morph(had, next); else fill(body, next);
     return EVERY;

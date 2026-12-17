@@ -3,13 +3,25 @@
 // from the service in full only for administrators; the card and the line never get one.
 import { h, fill, icon, when } from './util.js';
 import { get } from './api.js';
+import { sortable } from './ui.js';
 
 const EVERY = 60000;
 /** A date of Milestone as a day; its words ("Unrestricted", "N/A") as they are, nothing as a dash. */
 const day = (text) => (/^\d{4}-\d{2}-\d{2}/.test(text || '') ? when(`${text.slice(0, 10)}T00:00`, 'date') : text || '–');
-const table = (label, heads, rows) => h('div', { class: 'matrix-wrap' }, h('table', { class: 'matrix lic', 'aria-label': label },
-  h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))),
-  h('tbody', {}, rows.map(([first, ...rest]) => h('tr', {}, h('th', { scope: 'row' }, first), rest.map((v) => h('td', v?.bad ? { class: 'lic-bad' } : {}, String(v?.bad ?? v ?? ''))))))));
+/** A table of the page, its columns sorted by a press on their head; a date sorts by the date, not its words. */
+function table(label, heads, rows) {
+  const sortBy = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : undefined);
+  const el = h('table', { class: 'matrix lic', 'aria-label': label },
+    h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))),
+    h('tbody', {}, rows.map(([first, ...rest]) => h('tr', {}, h('th', { scope: 'row' }, first), rest.map((v) => {
+      const date = sortBy(v?.date);
+      return h('td', { class: v?.bad ? 'lic-bad' : null, dataset: date ? { value: date } : null }, String(v?.bad ?? v?.text ?? v ?? ''));
+    })))));
+  sortable(el, `licences.${label}`);
+  return h('div', { class: 'matrix-wrap' }, el);
+}
+/** A day shown as `day` does, sorted by the date. */
+const dayOf = (text) => ({ text: day(text), date: text });
 /** A count that is a problem when it is not nothing. */
 const red = (n) => (n > 0 ? { bad: n } : n);
 
@@ -34,7 +46,7 @@ export function licensePage(main, { chrome }) {
         row('Milestone Care', [p.careLevel, p.careId && `ID ${p.careId}`].filter(Boolean).join(' · ')),
         row('Activation', p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '')),
       h('div', { class: 'cap' }, 'Installed products'),
-      table('Installed products', ['Product', 'Software license code', 'Expiration date', 'Milestone Care Plus', 'Milestone Care Premium'], l.products.map((x) => [x.product, x.slc, day(x.expiration), day(x.carePlus), day(x.carePremium)])),
+      table('Installed products', ['Product', 'Software license code', 'Expiration date', 'Milestone Care Plus', 'Milestone Care Premium'], l.products.map((x) => [x.product, x.slc, dayOf(x.expiration), dayOf(x.carePlus), dayOf(x.carePremium)])),
       h('div', { class: 'cap' }, 'License overview – all sites'),
       table('License overview, all sites', ['License type', 'Activated'], l.overview.map((x) => [x.type, x.activated])),
       h('div', { class: 'cap' }, 'License details – current site'),

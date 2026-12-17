@@ -512,6 +512,70 @@ const keepJson = (key, value) => keep(key, JSON.stringify(value));
  * than 1000 px (a container query in app.css) every row puts it on a second line across the whole
  * width; the other columns share the first line by their widths, and the message's own width is not used.
  */
+/**
+ * The columns of a plain table sorted by a press on their head, in the look of the kit's `ak-table`. `key` keeps the
+ * choice in this browser (`oxc.sort.<key>`); a page calls it again whenever it drew the body anew, and the choice is
+ * applied again. A cell sorts by its `data-value` when it has one, else by its text, naturally; an empty cell (or
+ * "–") is last either way. Rows of a tree (`aria-level`) are sorted among their siblings, each with what is under
+ * it; a row with `data-follows` stays under the row before it. A head with `data-nosort`, or without text, is not
+ * offered. Without a choice the rows stay in the order they were drawn.
+ */
+export function sortable(table, key) {
+  const store = `oxc.sort.${key}`;
+  const head = table.tHead?.rows[0];
+  if (!head) return;
+  const [c, d] = kept(store).split(':');
+  let col = c === '' || c === undefined ? -1 : Number(c);
+  let dir = d === 'desc' ? 'desc' : 'asc';
+  const mark = () => [...head.cells].forEach((th, i) => { if (th.querySelector(':scope > .sort-head')) th.setAttribute('aria-sort', i === col ? (dir === 'desc' ? 'descending' : 'ascending') : 'none'); });
+  [...head.cells].forEach((th, i) => {
+    if (th.querySelector(':scope > .sort-head') || th.hasAttribute('data-nosort') || !th.textContent.trim()) return;
+    const b = h('button', { type: 'button', class: 'sort-head' }, ...th.childNodes, icon('down', 'ak-ts'));
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      [dir, col] = col === i ? [dir === 'asc' ? 'desc' : 'asc', i] : ['asc', i];
+      keep(store, `${col}:${dir}`);
+      mark();
+      apply();
+    });
+    th.append(b);
+  });
+  function apply() {
+    const body = table.tBodies[0];
+    if (!body || !(col >= 0)) return;
+    const root = { kids: [] };
+    const stack = [{ node: root, level: 0 }];
+    let last = null;
+    for (const tr of body.rows) {
+      if (tr.dataset.follows !== undefined && last) { last.tail.push(tr); continue; }
+      const level = Number(tr.getAttribute('aria-level')) || 1;
+      while (stack.length > 1 && stack[stack.length - 1].level >= level) stack.pop();
+      last = { tr, tail: [], kids: [] };
+      stack[stack.length - 1].node.kids.push(last);
+      stack.push({ node: last, level });
+    }
+    const value = (tr) => {
+      const td = tr.cells[col];
+      const v = td ? (td.dataset.value ?? td.textContent.trim()) : '';
+      return v === '' || v === '–' ? null : v;
+    };
+    const cmp = (a, b) => {
+      const [x, y] = [value(a.tr), value(b.tr)];
+      if (x === null || y === null) return (x === null) - (y === null);
+      const [nx, ny] = [Number(x), Number(y)];
+      const r = Number.isFinite(nx) && Number.isFinite(ny) ? nx - ny : byName(x, y);
+      return dir === 'desc' ? -r : r;
+    };
+    const order = [];
+    const walk = (n) => { for (const k of [...n.kids].sort(cmp)) { order.push(k.tr, ...k.tail); walk(k); } };
+    walk(root);
+    // Moved only when the order differs: a row that keeps its place keeps the focus.
+    if (order.some((tr, i) => body.rows[i] !== tr)) body.append(...order);
+  }
+  mark();
+  apply();
+}
+
 export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixed = [], message = null }) {
   table.classList.add('comfy');
   let all = []; // every column the page has, in its order

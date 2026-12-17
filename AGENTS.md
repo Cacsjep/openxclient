@@ -123,7 +123,7 @@ Installing or building a package runs its code with your rights.
   | elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
   | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField` (`ui.js`), `numberError` (`sheet.js`) |
   | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
-  | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
+  | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
   | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
   | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
   | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
@@ -1079,6 +1079,10 @@ Rules and alarm definitions in detail:
   polls rebuilds only the rows that changed, so a button under the pointer stays. An icon in a button
   takes no pointer events (`button svg { pointer-events: none }`) and is rewritten only when it
   changes: a press whose target is replaced before the release gets no `click`.
+- **A list as a table sorts by a press on a column head** (owner's wish, 2026-12-17): `ak-table` by its columns' `sort`, a plain
+  table by `sortable(table, key)` of `ui.js` (a cell's `data-value` before its text, natural order, empty last; rows of a tree among
+  their siblings; the choice kept in `oxc.sort.<key>`). Not sorted: tables whose rows are settings or permissions to tick (sheets,
+  streams, the role editor, the Roles matrix) and the four logs, which the service orders and pages.
 - **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
   chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
   and red always have the warning icon and words or the figure beside them.
