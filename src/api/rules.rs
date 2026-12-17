@@ -43,6 +43,7 @@ const LISTED: &[(&str, &str)] = &[
     ("mailNotificationProfiles", "mailNotificationProfiles"),
     ("videoWalls", "videoWalls"),
     ("childSites", "childSites"),
+    ("matrix", "matrix"),
     ("ptzPresets", "cameras/{of}/ptzPresets"),
     ("patrollingProfiles", "cameras/{of}/patrollingProfiles"),
     ("monitors", "videoWalls/{of}/monitors"),
@@ -58,6 +59,39 @@ fn flatten(list: &[Value], kind: &str, above: &str, out: &mut Vec<Value>) {
         out.push(json!({ "id": g["id"], "name": name, "sub": above }));
         let inside = if above.is_empty() { name.clone() } else { format!("{above} › {name}") };
         flatten(g[kind].as_array().map(Vec::as_slice).unwrap_or(&[]), kind, &inside, out);
+    }
+}
+
+/// Things Milestone lists only under something else, listed flat with `sub` saying where they are:
+/// layouts under their layout groups, archives under the storages of each recording server.
+/// Measured on 2026 R2: `GET layouts` and `GET archiveStorages` answer 400 and name the prefix they
+/// need; `layoutGroups?includeChildren=layouts(id,name)` names every layout in one request.
+/// `None` for any other kind.
+async fn nested(me: &Me, kind: &str) -> Option<Result<Vec<Value>, MsError>> {
+    let item = |x: &Value, sub: String| json!({ "id": x["id"], "name": x["name"].as_str().or(x["displayName"].as_str()).unwrap_or(""), "sub": sub, "off": false });
+    match kind {
+        "layouts" => Some(me.client.call(Method::GET, "layoutGroups?includeChildren=layouts(id,name)", None).await.map(|read| {
+            let groups = read["array"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            groups.iter().flat_map(|g| g["layouts"].as_array().into_iter().flatten().map(|l| item(l, g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("").to_string()))).collect()
+        })),
+        "archiveStorages" => Some(async {
+            let servers = me.client.call(Method::GET, "recordingServers", None).await?;
+            let servers = servers["array"].as_array().cloned().unwrap_or_default();
+            let reads = servers.iter().filter_map(|r| guid(r["id"].as_str()?, "a recording server").ok().map(|id| (r, id))).map(|(r, id)| async move {
+                let storages = me.client.call(Method::GET, &format!("recordingServers/{id}/storages?includeChildren=archiveStorages"), None).await?;
+                let server = r["name"].as_str().unwrap_or("");
+                Ok::<_, MsError>(storages["array"].as_array().into_iter().flatten().flat_map(|s| {
+                    let sub = format!("{server} › {}", s["name"].as_str().unwrap_or(""));
+                    s["archiveStorages"].as_array().into_iter().flatten().map(move |a| item(a, sub.clone()))
+                }).collect::<Vec<_>>())
+            });
+            let mut out = vec![];
+            for one in futures::future::join_all(reads).await {
+                out.extend(one?);
+            }
+            Ok(out)
+        }.await),
+        _ => None,
     }
 }
 
@@ -91,6 +125,9 @@ pub async fn things(Extension(me): Extension<Me>, Path(kind): Path<String>, Quer
             out.push(json!({ "id": x["id"], "name": x["name"], "sub": sub, "off": false }));
         }
         return Ok(Json(json!({ "items": out })));
+    }
+    if let Some(read) = nested(&me, &kind).await {
+        return Ok(Json(json!({ "items": read? })));
     }
     let (_, path) = LISTED.iter().find(|(k, _)| *k == kind).ok_or_else(|| bad("Milestone's list of these is not read here"))?;
     let path = if path.contains("{of}") {
@@ -134,7 +171,7 @@ fn one_of(kind: &str) -> &'static str {
         "genericEvents" => "generic event", "analyticsEvents" => "analytics event", "mailNotificationProfiles" => "notification profile", "videoWalls" => "video wall",
         "childSites" => "site", "cameraGroups" => "camera group", "microphoneGroups" => "microphone group", "speakerGroups" => "speaker group",
         "metadataGroups" => "metadata group", "inputEventGroups" => "input group", "outputGroups" => "output group", "mipKinds" => "plug-in kind",
-        "patrollingProfiles" => "patrolling profile",
+        "patrollingProfiles" => "patrolling profile", "layouts" => "layout", "archiveStorages" => "archive", "matrix" => "Matrix recipient", "monitors" => "monitor",
         "unknown" => "source", _ => "item",
     }
 }
@@ -155,20 +192,23 @@ pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Valu
             flatten(tree["array"].as_array().map(Vec::as_slice).unwrap_or(&[]), kind, "", &mut out);
             return Some((kind.clone(), out));
         }
-        // A patrolling profile is listed under its camera only; Milestone also gives it by its id.
-        if kind == "patrollingProfiles" {
-            let mut ids: Vec<String> = links.iter().filter(|l| l["type"] == "patrollingProfiles").filter_map(|l| guid(l["id"].as_str()?, "a profile").ok()).filter(|id| !BUILT_IN.contains(&id.as_str())).collect();
+        // A patrolling profile is listed under its camera only, a monitor under its video wall; Milestone also gives each by its id.
+        if kind == "patrollingProfiles" || kind == "monitors" {
+            let mut ids: Vec<String> = links.iter().filter(|l| l["type"] == kind.as_str()).filter_map(|l| guid(l["id"].as_str()?, "an item").ok()).filter(|id| !BUILT_IN.contains(&id.as_str())).collect();
             ids.sort();
             ids.dedup();
             let mut out = vec![];
             for id in ids {
-                match me.client.item("patrollingProfiles", &id).await {
+                match me.client.item(kind, &id).await {
                     Ok(item) => out.push(item),
                     Err(e) if e.status == Some(404) => {}
                     Err(_) => return None,
                 }
             }
             return Some((kind.clone(), out));
+        }
+        if let Some(read) = nested(me, kind).await {
+            return Some((kind.clone(), read.ok()?));
         }
         let read = me.client.call(Method::GET, list_of(kind)?, None).await.ok()?;
         Some((kind.clone(), read["array"].as_array().cloned().unwrap_or_default()))

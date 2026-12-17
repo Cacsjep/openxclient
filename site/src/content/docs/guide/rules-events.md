@@ -29,6 +29,8 @@ chosen in one kind of picker, the same as for users and devices elsewhere:
 - What is switched off in Milestone is hidden until **Show disabled**, which is offered only while the kind has
   such items.
 - A list shows at most 300 rows: "N more. Narrow the search to see them."
+- Layouts of a video wall stand beside the name of their layout group, archives beside their recording server and
+  storage.
 
 ## Rules
 
