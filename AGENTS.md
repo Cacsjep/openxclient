@@ -3185,6 +3185,8 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 3. Storage of a camera changed with its recordings.
 4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
    stopped, once it is online.
+5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
+   missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
 
 Not wanted for now: feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
