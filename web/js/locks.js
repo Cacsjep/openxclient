@@ -9,8 +9,10 @@ const MINUTE = 60000;
 const DAY = 86400000;
 
 /** The evidence locks of some cameras that touch a span: { list (one entry per camera row it holds), may: camera → {add, delete} }. */
+let cutSaid = false; // said once a page: the service read the newest 5000 locks and stopped there
 export async function readLocks(ids, from, to) {
   const got = await get(`locks?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}`);
+  if (got.cut && !cutSaid) { cutSaid = true; toast('These cameras have more evidence locks than are read at once. Older ones may be missing on the timeline.', { kind: 'warn' }); }
   const may = new Map(Object.entries(got.may || {}).map(([id, m]) => [id.toLowerCase(), m]));
   const list = [];
   for (const l of got.locks || []) for (const c of l.cameras || []) list.push({ ...l, kind: 'lock', camera: String(c).toLowerCase(), at: l.begin });

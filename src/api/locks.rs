@@ -25,6 +25,8 @@ const READS_A_MINUTE: u32 = 120;
 const CHANGES_A_MINUTE: u32 = 30;
 /// At most this many evidence locks are read for one timeline.
 const READ_AT_MOST: u32 = 500;
+/// Pages of `READ_AT_MOST` read at most for one timeline: the newest 5000 locks of its cameras.
+const PAGES_AT_MOST: u32 = 10;
 /// The longest a timeline asks about, and the longest an evidence lock set here spans.
 const RANGE_AT_MOST_MS: i64 = 400 * 86_400_000;
 const SPAN_AT_MOST_MS: i64 = 31 * 86_400_000;
@@ -205,15 +207,30 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     if readable.is_empty() {
         return Ok(Json(json!({ "locks": [], "may": rights })));
     }
-    // Every lock of these cameras, newest first; those that do not touch the range are left out here.
+    // The locks of these cameras, newest first, page by page, until a page is not full or its last lock begins so long
+    // before the range that no later one can reach into it (a lock made here spans 31 days at most; one longer, made
+    // elsewhere and beginning before that, is not looked for). Those that do not touch the range are left out here.
+    // The time filters of the search are left empty: what they compare was not measured.
     let min = "0001-01-01T00:00:00";
-    let inner = format!(
-        "<deviceIds>{}</deviceIds><createdFromTime>{min}</createdFromTime><createdToTime>{min}</createdToTime><markedDataFromTime>{min}</markedDataFromTime><markedDataToTime>{min}</markedDataToTime><tagTimeFromTime>{min}</tagTimeFromTime><tagTimeToTime>{min}</tagTimeToTime><retentionExpireFrom>{min}</retentionExpireFrom><retentionExpireTo>{min}</retentionExpireTo><pageIndex>0</pageIndex><pageSize>{READ_AT_MOST}</pageSize><sortOrder>StartTime</sortOrder><sortAscending>false</sortAscending>",
-        guids(&readable)
-    );
     let token = token(&me).await?;
-    let reply = server_command(&me.client, "MarkedDataSearch", &token, &inner, true).await.map_err(super::refused)?;
-    let found: Vec<Value> = locks_of(&reply)
+    let mut all: Vec<Lock> = vec![];
+    let mut cut = true;
+    for page in 0..PAGES_AT_MOST {
+        let inner = format!(
+            "<deviceIds>{}</deviceIds><createdFromTime>{min}</createdFromTime><createdToTime>{min}</createdToTime><markedDataFromTime>{min}</markedDataFromTime><markedDataToTime>{min}</markedDataToTime><tagTimeFromTime>{min}</tagTimeFromTime><tagTimeToTime>{min}</tagTimeToTime><retentionExpireFrom>{min}</retentionExpireFrom><retentionExpireTo>{min}</retentionExpireTo><pageIndex>{page}</pageIndex><pageSize>{READ_AT_MOST}</pageSize><sortOrder>StartTime</sortOrder><sortAscending>false</sortAscending>",
+            guids(&readable)
+        );
+        let reply = server_command(&me.client, "MarkedDataSearch", &token, &inner, true).await.map_err(super::refused)?;
+        let read = locks_of(&reply);
+        let full = read.len() >= READ_AT_MOST as usize;
+        let behind = read.last().is_some_and(|l| l.begin < from.saturating_sub(SPAN_AT_MOST_MS));
+        all.extend(read);
+        if !full || behind {
+            cut = false;
+            break;
+        }
+    }
+    let found: Vec<Value> = all
         .into_iter()
         .filter(|l| l.end >= from && l.begin <= to)
         .filter_map(|mut l| {
@@ -221,7 +238,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
             (!l.cameras.is_empty()).then(|| l.json())
         })
         .collect();
-    Ok(Json(json!({ "locks": found, "may": rights })))
+    Ok(Json(json!({ "locks": found, "may": rights, "cut": cut })))
 }
 
 /// `POST /api/locks`: a new evidence lock, `{cameras, header, description, begin, end, until}`.
