@@ -50,7 +50,7 @@ export const KIND_WORDS = {
   metadata: 'metadata', metadataGroups: 'metadata groups', inputEvents: 'inputs', inputEventGroups: 'input groups', outputs: 'outputs', outputGroups: 'output groups',
   recordingServers: 'recording servers', hardware: 'hardware', timeProfiles: 'time profiles', userDefinedEvents: 'user-defined events', genericEvents: 'generic events',
   analyticsEvents: 'analytics events', mailNotificationProfiles: 'notification profiles', ptzPresets: 'presets', patrollingProfiles: 'patrolling profiles', videoWalls: 'video walls',
-  monitors: 'monitors', videoWallPresets: 'video wall presets', childSites: 'sites', archiveStorages: 'archives', mipItems: 'plug-in items', mipKinds: 'plug-in kinds', layouts: 'layouts',
+  monitors: 'monitors', videoWallPresets: 'video wall presets', childSites: 'sites', archiveStorages: 'archives', mipItems: 'plug-in items', mipKinds: 'plug-in kinds', layouts: 'layouts', matrix: 'Matrix recipients',
 };
 const title = (k) => { const w = KIND_WORDS[k] || k; return w[0].toUpperCase() + w.slice(1); };
 
@@ -210,7 +210,7 @@ let era = 0; // a reading that answers after a sign-out teaches no names
 export const forgetThings = () => { era += 1; things.clear(); names.clear(); whyNot.clear(); };
 
 const KIND_ICONS = { cameras: 'cctv', microphones: 'mic', speakers: 'sound', metadata: 'tag', inputEvents: 'input', outputs: 'output', hardware: 'chip', recordingServers: 'server',
-  userDefinedEvents: 'bolt', genericEvents: 'bolt', analyticsEvents: 'bolt', timeProfiles: 'calendar', mailNotificationProfiles: 'mail', ptzPresets: 'pin', externals: 'bolt' };
+  userDefinedEvents: 'bolt', genericEvents: 'bolt', analyticsEvents: 'bolt', timeProfiles: 'calendar', mailNotificationProfiles: 'mail', ptzPresets: 'pin', externals: 'bolt', layouts: 'dashboard', archiveStorages: 'database', videoWalls: 'wall' };
 const kindIcon = (k) => KIND_ICONS[k] || (/Groups$/.test(k) ? 'folder' : '');
 
 /**

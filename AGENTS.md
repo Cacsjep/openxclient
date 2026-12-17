@@ -295,7 +295,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\bookmarks.rs` | Bookmarks of cameras (6.13), with the user's own token of `Login`: `list` (`BookmarkSearchTime2` for the cameras of a timeline, only those whose bookmarks the user may see, with `may` per camera), `create` (`BookmarkGetNewReference`, then `BookmarkCreate`), `change` and `remove` (each after `BookmarkGet`), the four rights of the camera asked first (`right`), times and texts checked (`checked`). |
 | `api\dashboards.rs` | Dashboards (4.5): the allow-list of a dashboard and its widgets (`checked`, `widget`, `address`: https only, no login in it, never loopback or the host the page was opened with), the view item it is kept in (`item`, `DASHBOARD_ITEM`) and its reading (`of_item`, checked again). Used by `viewing.rs` (`Cell::Dashboard`, `dashboards_allowed`: administrators only, and a save of somebody else keeps every dashboard). |
 | `api\eventlog.rs` | Milestone's event log (6.14), `admin_only`, with the administrator's own login: a page (`page`), the events and devices to filter by counted in the newest 2000 of the range (`values`), CSV of up to 20,000 (`csv`); `Ask` (range, search of the message, filters `event` and `source`, quoted by `address`). |
-| `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
+| `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too; layouts and archives under what holds them, `nested`), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
 | `api\rule_stops.json` | The 18 built-in stop actions of a rule as measured on 2026 R2, with parameters and defaults; plug-in actions are not in it (`plugin_stop` asks Milestone). |
 | `api\alarmstats.rs` | The alarm statistics: the alarms of a range (`read`, from its end backwards, 6.16), as rows for the page (`stats`), as CSV (`csv`, through `logcsv.rs`) and as one page of PDF (`pdf`, `Counts`, `draw`, by the clock of the service). |
 | `api\assignees.rs` | Who an alarm may be assigned to (6.16): `whom` (one alarm, also the check of `alarms::act`), `people` (`GET /api/alarms/people`, who may see all the alarms named), `among`. |
@@ -2892,8 +2892,19 @@ only.
   `PatrollingSchemaId`, `Priority` 10; stop `StopPatrolling` after 30 s) was read back as sent, and the picker lists the profiles of
   the camera. [U] never written: `TriggerEventOnRemoteSite` (nothing to name at hand),
   `DeviceChangeSettings` (`Settings`) and `RetrieveEdgeStorageTimeOrMetadata` (`StartTime`, `EndTime`): texts whose
-  form the definitions do not say. `VideoWallSetToCameras`, `VideoWallSetToText`, `ActivateArchiving` and
-  `SetMatrixView` cannot be completed in the product: `LISTED` has no list of `layouts`, `archiveStorages`, `matrix`.
+  form the definitions do not say.
+- [M] 2026-12-17: the look-ahead with `VideoWallSetToCameras`, `VideoWallSetToText`, `ActivateArchiving`, `SetMatrixView` asks
+  `start.VideoWallSetTo….{VideoWallId (path videoWalls), MonitorId (path monitors), LayoutId (path layouts), Position (int 0 to
+  998)}`, with `DeviceIds` (cameras, camera groups) or `Text`; `start.ActivateArchiving.ArchiveIds` (pathList archiveStorages);
+  `start.SetMatrixView.{Header, Description, MatrixId (pathList matrix), DeviceIds}`. `GET layouts` and `GET archiveStorages`
+  answer 400 and name the prefix they need (`layoutGroups/<id>/layouts`, `recordingServers/<id>/archiveStorages`, which itself
+  answers 400 "Invalid archive storage folder path"); `layoutGroups?includeChildren=layouts(id,name)` names every layout in one
+  request (4 groups, 44 layouts), `recordingServers/<id>/storages?includeChildren=archiveStorages` the archives of a server; `GET
+  matrix` answers a list (empty on the test system); `GET monitors/<id>` one monitor. So the picker lists layouts under their
+  group and archives under "<recording server> › <storage>" (`nested`), and a monitor is named by its id. A rule with
+  `VideoWallSetToCameras` and `VideoWallSetToText` (the video wall, monitor and layout of the test system) was made switched off
+  through the product, read back with its names and deleted; `rules?disabled` answered 200 afterwards. [U] a rule with
+  `ActivateArchiving` and `SetMatrixView` written (no archive and no Matrix recipient at hand; their lists are tested with stand-ins).
 - **Plug-in actions** (`MIPAction:<id>`, `MIPAction2:<id>`): the 11 of the test system were offered at
   start and stop alike, with the same parameters and definitions (`start.<a>.Delay` / `stop.<a>.Delay`,
   `.Items`, `.Items2`). So the product offers as stop actions the plug-in actions the start offers, with
@@ -3221,7 +3232,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
   system), hot standby (6.10), saving the position a
   PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol (the camera was offline, 6.13),
-  the rule actions new device settings, remote recordings between two times and event on another site (6.17), an
+  the rule actions new device settings, remote recordings between two times, event on another site, archiving and Matrix (6.17), an
   output switched by hand (only against a stand-in, 6.8).
 - Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
@@ -3247,9 +3258,8 @@ After that:
 2. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
 3. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
    camera has a microphone (needs one switched on at the test system).
-4. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
-5. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-6. Export: audio (no microphone of the test system records).
+4. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+5. Export: audio (no microphone of the test system records).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -3311,7 +3321,6 @@ hardware to another recording server and of hot standby.
 - The released MSI of 0.1.0 itself was tried by `release.yml` on a clean Windows runner; with a real Milestone system
   a build of the day before was installed and set up, not every line of the install test (`RELEASING.md`) was gone through.
 - "Edit" on a single device cannot be granted (6.5).
-- Rule actions that name a video wall layout, an archive or a Matrix cannot be completed (6.17).
 - Video Push of the mobile server: the switch and the number of channels only (6.10).
 - Work schedules do not treat daylight-saving changes specially.
 - A connection moved to another management server leaves the users a work schedule has locked at the old one locked

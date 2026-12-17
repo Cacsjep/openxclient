@@ -8012,6 +8012,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn layouts_archives_and_matrix_recipients_are_listed_for_the_picker_and_named_in_a_rule() {
+        const SERVER: &str = "cccccccc-0000-4000-8000-0000000000a1";
+        const LAYOUT: &str = "cccccccc-0000-4000-8000-0000000000a2";
+        const ARCHIVE: &str = "cccccccc-0000-4000-8000-0000000000a3";
+        const GONE: &str = "cccccccc-0000-4000-8000-0000000000a4";
+        const MONITOR: &str = "cccccccc-0000-4000-8000-0000000000a5";
+        let (milestone, _asked) = counting_milestone(|_, path, _| match path {
+            p if p == format!("monitors/{MONITOR}") => (200, json!({ "data": { "id": MONITOR, "name": "Left screen" } }).to_string()),
+            // As 2026 R2 answers: layouts and archives are listed only under their group, server and storage.
+            "layoutGroups?includeChildren=layouts(id,name)" => (200, json!({ "array": [{ "id": "g1", "name": "16:9", "layouts": [{ "id": LAYOUT, "name": "2 x 2" }] }, { "id": "g2", "name": "4:3" }] }).to_string()),
+            "recordingServers" => (200, json!({ "array": [{ "id": SERVER, "name": "Recorder A" }] }).to_string()),
+            p if p == format!("recordingServers/{SERVER}/storages?includeChildren=archiveStorages") => (200, json!({ "array": [{ "id": "s1", "name": "Local default" },
+                { "id": "s2", "name": "Fast", "archiveStorages": [{ "id": ARCHIVE, "name": "Long term" }] }] }).to_string()),
+            "matrix" => (200, json!({ "array": [{ "id": "m1", "name": "Front desk", "address": "192.0.2.7" }] }).to_string()),
+            "rules?disabled" => (200, json!({ "array": [{ "id": "bbbbbbbb-0000-4000-8000-0000000000f1", "name": "Wall", "enabled": false, "startRuleType": "TimeInterval", "startActions": "VideoWallSetToCameras;ActivateArchiving",
+                "start.VideoWallSetToCameras.LayoutId": { "type": "layouts", "id": LAYOUT }, "start.VideoWallSetToCameras.MonitorId": { "type": "monitors", "id": MONITOR }, "start.ActivateArchiving.ArchiveIds": [{ "type": "archiveStorages", "id": ARCHIVE }, { "type": "archiveStorages", "id": GONE }] }] }).to_string()),
+            "eventTypes" => (200, json!({ "array": [] }).to_string()),
+            _ => (404, json!({ "error": { "httpCode": 404, "details": [{ "errorText": "Path not found" }] } }).to_string()),
+        });
+        let (app, at) = served("rules-nested", Some(&milestone), true).await;
+        sign_in(&app, "tok-nested", "tester-nested", true, &milestone);
+        let me = [("Cookie", "oxc_session=tok-nested")];
+        let items = |list: &Value| list["items"].as_array().unwrap().iter().map(|x| format!("{} | {} | {}", x["id"].as_str().unwrap(), x["name"].as_str().unwrap(), x["sub"].as_str().unwrap())).collect::<Vec<_>>();
+        let (status, list) = ask_json(at, "GET", "/api/rules/things/layouts", &me, "").await;
+        assert_eq!((status, items(&list)), (200, vec![format!("{LAYOUT} | 2 x 2 | 16:9")]), "{list}");
+        let (status, list) = ask_json(at, "GET", "/api/rules/things/archiveStorages", &me, "").await;
+        assert_eq!((status, items(&list)), (200, vec![format!("{ARCHIVE} | Long term | Recorder A › Fast")]), "{list}");
+        let (status, list) = ask_json(at, "GET", "/api/rules/things/matrix", &me, "").await;
+        assert_eq!((status, items(&list)), (200, vec!["m1 | Front desk | 192.0.2.7".to_string()]), "{list}");
+        let (status, list) = ask_json(at, "GET", "/api/rules", &me, "").await;
+        assert_eq!(status, 200, "{list}");
+        assert_eq!((&list["names"][LAYOUT], &list["names"][ARCHIVE], &list["names"][GONE], &list["names"][MONITOR]), (&json!("2 x 2"), &json!("Long term"), &json!("Unknown archive"), &json!("Left screen")), "{list}");
+        assert_eq!(list["why"][GONE], json!("Milestone has no archive of this id: it was deleted, or you may not see it."));
+    }
+
+    #[tokio::test]
     async fn the_list_of_rules_hands_over_every_rule_whole_with_names_read_once_for_all_rules() {
         const KNOWN: &str = "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77";
         const LOST: &str = "7c36d32e-8313-434e-822a-f95f5f142d5b";
