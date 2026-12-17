@@ -883,6 +883,13 @@ impl Drop for Milestone {
     }
 }
 
+/// The streams of a camera: in use, in their order; offered as (reference, name); the recordings one can go to.
+pub struct CameraStreams {
+    pub used: Vec<Value>,
+    pub offered: Vec<(String, String)>,
+    pub tracks: Vec<String>,
+}
+
 impl Milestone {
     /// A client with the login of a signed-in user. It has its own token, never that of the service.
     pub fn for_user(settings: &ConnectionSettings) -> Res<Milestone> {
@@ -1577,11 +1584,12 @@ impl Milestone {
 
     /// The streams of a camera: the ones in use, in their order, and every stream the camera
     /// offers as (reference, name).
-    pub async fn camera_streams(&self, id: &str) -> Res<(Vec<Value>, Vec<(String, String)>)> {
+    pub async fn camera_streams(&self, id: &str) -> Res<CameraStreams> {
         let read = self.get(&format!("cameras/{id}/streams?definitions")).await?;
         let used = list(&read).first().and_then(|p| p["stream"].as_array()).cloned().unwrap_or_default();
         let offered = read["definitions"][0]["stream"][0]["streamReferenceId"]["options"].as_array().map(|o| o.iter().map(|x| (s(x, "value"), s(x, "displayName"))).collect()).unwrap_or_default();
-        Ok((used, offered))
+        let tracks = read["definitions"][0]["stream"][0]["recordTo"]["options"].as_array().map(|o| o.iter().map(|x| s(x, "value")).filter(|v| !v.is_empty()).collect()).unwrap_or_default();
+        Ok(CameraStreams { used, offered, tracks })
     }
 
     /// A task on the streams of a camera, sent once. Measured on 2026 R2: "AddStream" takes no

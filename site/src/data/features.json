@@ -91,7 +91,7 @@
     {
       "title": "Camera settings",
       "items": [
-        { "name": "Info, Streams, Motion, Events, Client, Privacy masking", "client": "mc", "status": "built", "text": "Every value Milestone lets be set; motion exclude regions and privacy masks painted on the live picture.", "where": "device.js, regions.js; /api/cameras/{id}/{part}, /api/cameras/{id}/streams/{what}", "docs": "guide/camera-settings/" },
+        { "name": "Info, Settings with streams, Motion, Events, Client, Privacy masking", "client": "mc", "status": "built", "text": "Every value Milestone lets be set; motion exclude regions and privacy masks painted on the live picture.", "where": "device.js, regions.js; /api/cameras/{id}/{part}, /api/cameras/{id}/streams/{what}", "docs": "guide/camera-settings/" },
         { "name": "Settings tab", "client": "mc", "status": "built", "text": "The driver's settings.", "where": "device.js", "docs": "guide/camera-settings/#settings" },
         { "name": "Image settings (brightness, contrast, white balance and the like), on-screen display, multicast", "client": "mc", "status": "missing", "plan": "left out", "effort": "low", "text": "Hidden from the Settings tab on purpose (device.js LEFT.camera)." },
         { "name": "Record tab", "client": "mc", "status": "built", "text": "Recording on or off, pre-buffer, frame rate, key frames only, the storage the camera records to.", "docs": "guide/camera-settings/#record" },

@@ -7,6 +7,7 @@ import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager
 import { go } from './nav.js';
 import { poll } from './status.js';
 import * as dialogs from './dialogs.js';
+import { card, cards } from './sheet.js';
 
 const empty = (heading, text = '') => h('ak-empty', { heading, text });
 
@@ -492,9 +493,10 @@ export function settingsPage(main, { chrome, signOut }) {
   chrome({ title: 'Connection', icon: 'cog' });
   const outcome = h('p', { class: 'hint' });
   const body = h('div', {});
-  const logging = h('div', { class: 'conn-sect' });
-  const support = h('div', { class: 'conn-sect' });
-  fill(main, body, outcome);
+  // Each part is a card that is filled by itself.
+  const part = () => h('div', { class: 'set-part' });
+  const [logging, support] = [part(), part()];
+  fill(main, body);
 
   // The recording servers are asked only when "Check" is pressed: opening this page costs Milestone nothing.
   const recorders = h('div', {});
@@ -524,26 +526,25 @@ export function settingsPage(main, { chrome, signOut }) {
   });
 
   // ---- the certificate of the page: which one is in use, an own one in its place, back to a self-signed one
-  const cert = h('div', { class: 'cert-box' });
+  const cert = part();
   const when = (iso) => whenText(iso, 'date');
   const certRows = (c) => [['Issued to', c.subject], ['Valid for', c.names.length ? c.names.join(', ') : 'No name'], ['Issued by', c.issuer], ['Valid from', when(c.notBefore)], ['Valid until', when(c.notAfter)],
     ['SHA-256 fingerprint', h('span', { class: 'mono cert-print' }, c.fingerprint)]].map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, k), h('span', { class: 'grow cert-value' }, v)));
   const base64 = async (file) => { const bytes = new Uint8Array(await file.arrayBuffer()); let out = ''; for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(out); };
   const showCert = (c) => {
-    if (!c.served) return fill(cert, h('div', { class: 'cap' }, 'Certificate'), h('p', { class: 'hint' }, c.note));
+    if (!c.served) return fill(cert, card('Certificate', h('p', { class: 'hint' }, c.note), { icon: 'lock' }));
     const info = c.certificate;
     const left = info ? Math.floor((new Date(info.notAfter) - Date.now()) / 86400000) : null;
-    return fill(cert, h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Certificate'), h('span', { class: `badge ${c.selfMade ? '' : 'on'}` }, c.error ? 'Not readable' : c.selfMade ? 'Self-signed by the service' : 'Your own')),
-      c.error ? h('ak-banner', { kind: 'bad' }, c.error) : null,
+    return fill(cert, card('Certificate', [c.error ? h('ak-banner', { kind: 'bad' }, c.error) : null,
       c.warning ? h('ak-banner', { kind: 'warn' }, c.warning) : null,
       left !== null && left < 30 ? h('ak-banner', { kind: left < 0 ? 'bad' : 'warn' }, left < 0 ? 'This certificate has expired.' : `This certificate expires in ${plural(left, 'day')}.`) : null,
-      info ? h('div', { class: 'group' }, certRows(info), info.chain > 1 ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Chain'), h('span', { class: 'grow cert-value' }, `${info.chain - 1} more ${info.chain === 2 ? 'certificate vouches' : 'certificates vouch'} for it`)) : null,
-        c.previousKeptUntil ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Previous certificate kept'), h('span', { class: 'grow cert-value' }, `as cert.pem.bak and key.pem.bak in ${c.folder}, until ${when(c.previousKeptUntil)}`)) : null) : null,
+      info ? [certRows(info), info.chain > 1 ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Chain'), h('span', { class: 'grow cert-value' }, `${info.chain - 1} more ${info.chain === 2 ? 'certificate vouches' : 'certificates vouch'} for it`)) : null,
+        c.previousKeptUntil ? h('div', { class: 'row' }, h('span', { class: 'sec cert-key' }, 'Previous certificate kept'), h('span', { class: 'grow cert-value' }, `as cert.pem.bak and key.pem.bak in ${c.folder}, until ${when(c.previousKeptUntil)}`)) : null] : null,
       h('div', { class: 'bar end' },
         info && !c.selfMade ? h('button', { class: 'pill', type: 'button', onclick: backToSelfSigned }, 'Back to self-signed…') : null,
-        h('button', { class: 'pill', type: 'button', onclick: uploadCert }, 'Use your own certificate…')));
+        h('button', { class: 'pill', type: 'button', onclick: uploadCert }, 'Use your own certificate…'))], { icon: 'lock', side: h('span', { class: `badge ${c.selfMade ? '' : 'on'}` }, c.error ? 'Not readable' : c.selfMade ? 'Self-signed by the service' : 'Your own') }));
   };
-  const loadCert = async () => { try { showCert(await get('settings/certificate')); } catch (e) { fill(cert, h('div', { class: 'cap' }, 'Certificate'), h('ak-banner', { kind: 'bad' }, e.message)); } };
+  const loadCert = async () => { try { showCert(await get('settings/certificate')); } catch (e) { fill(cert, card('Certificate', h('ak-banner', { kind: 'bad' }, e.message), { icon: 'lock' })); } };
   async function backToSelfSigned() {
     if (await confirmDialog('The service makes a new certificate of its own and uses it at once. Browsers warn about it until it is trusted on each computer. Your certificate is kept beside it as cert.pem.bak.', { title: 'Back to a self-signed certificate?', ok: 'Use a self-signed certificate', danger: true,
       run: async () => { const now = await post('settings/certificate/self-signed'); showCert(now); if (now.note) toast(now.note, { kind: 'warn' }); } })) toast('The page uses a self-signed certificate again', { kind: 'ok' });
@@ -612,24 +613,17 @@ export function settingsPage(main, { chrome, signOut }) {
         keepFocus(save);
       }
     });
-    fill(body, 
-      h('div', { class: 'cap' }, 'Service account'),
-      h('div', { class: 'group' },
+    fill(body, cards(
+      card('Service account', [
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Management server'), url),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'User'), name),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Password'), pass),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Accept untrusted certificates'), untrusted),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
-      ),
-      h('div', { class: 'bar end' }, save),
-      h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'Recording servers'), check),
-      recorders,
-      cert,
-      logging,
-      support,
-      h('div', { class: 'cap' }, 'Signed in'),
-      h('div', { class: 'group' }, h('div', { class: 'row' }, disc('user'), h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out'))),
-    );
+        outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
+      card('Recording servers', recorders, { icon: 'server', side: check }),
+      cert, logging, support,
+      card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' })));
   };
   // ---- the log: how much it says and how large it gets
   const loadLogging = async () => {
@@ -664,16 +658,13 @@ export function settingsPage(main, { chrome, signOut }) {
     };
     const counting = detailed ? setInterval(count, 5000) : null;
     if (detailed) count();
-    fill(logging,
-      h('div', { class: 'cap' }, 'Logging'),
-      h('div', { class: 'group' },
+    fill(logging, card('Logging', [
         h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', {}, 'Level'), back), level),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Detail of these parts'), detail),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'A new file after'), fileMb),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Keep files for'), keepDays),
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'All files together at most'), totalMb),
-      ),
-      h('div', { class: 'bar end' }, save));
+        h('div', { class: 'bar end' }, save)]));
   };
 
   // ---- the server report: one file with everything that helps to find a fault
@@ -696,13 +687,10 @@ export function settingsPage(main, { chrome, signOut }) {
     download.textContent = 'Download';
     download.classList.remove('busy');
   });
-  fill(support,
-    h('div', { class: 'cap' }, 'Server report'),
-    h('div', { class: 'group' },
+  fill(support, card('Server report', [
       h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Days of logs'), days),
       h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Anonymise names and addresses'), anonymise),
-    ),
-    h('div', { class: 'bar end' }, download));
+      h('div', { class: 'bar end' }, download)], { icon: 'output' }));
 
   run(load);
   loadCert();

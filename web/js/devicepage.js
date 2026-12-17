@@ -6,7 +6,8 @@ import { can, sameId } from './state.js';
 import { enabledWord } from './ui.js';
 import { go } from './nav.js';
 import { keeps, cameraById } from './status.js';
-import { pane, sheet, walked, chosen, rowsOf, eventEntries, eventsTab, section, fact, jump, yes, plain, pageOpened, LEFT, DURING, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
+import { walked, chosen, rowsOf, section, cards, grouped, groupCards, fact, jump, yes, plain, LEFT, DURING } from './sheet.js';
+import { pane, eventEntries, eventsTab, pageOpened, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
 import { DEVICE_KINDS, deviceInGroups, outputActions, loadGroups, whenGroupsChange } from './devadmin.js';
 
 const hasAny = (entries, tab) => entries.some((e) => e.tab === tab);
@@ -36,12 +37,12 @@ export function devicePage(main, { chrome, param }) {
     const dev = cfg.device || {};
     const [hw, st, recorder] = [cfg.hardware, cfg.storage, cfg.recorder];
     const entries = deviceEntries(cfg, x);
-    if (tab === 'settings') return sheet(cfg.settings, cfg.definitions?.settings, x.edit('settings'), undefined, LEFT.device);
+    if (tab === 'settings') return groupCards(grouped(entries.filter((e) => e.tab === 'Settings')), x);
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, cfg.definitions?.hardwareDeviceEvents, x);
     if (tab === 'record') {
-      return [section('Recording', rowsOf(entries, 'Record', 'Recording', x)), section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)),
+      return cards(section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording', rowsOf(entries, 'Record', 'Recording', x)),
         section('Storage', fact('Storage', st?.name), fact('Path', st?.diskPath), fact('Keeps', st?.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st?.maxSize ? bytes(st.maxSize * 1048576) : ''),
-          fact('Edge storage', yes(dev.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === dev.failoverSetting)?.[1] || plain(dev.failoverSetting)))];
+          fact('Edge storage', yes(dev.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === dev.failoverSetting)?.[1] || plain(dev.failoverSetting))));
     }
     if (tab === 'client') {
       const cameras = [...(cfg.cameras || [])].sort(byNameOf).map((c) => {
@@ -49,13 +50,13 @@ export function devicePage(main, { chrome, param }) {
         const inner = [h('span', { class: 'grow cam-key wide' }, c.name || 'Unknown camera'), c.enabled === false ? enabledWord(false) : null];
         return from ? h('button', { class: 'row', type: 'button', onclick: () => go(`status/recorder:${from}/cam:${c.id}`) }, inner, arrow()) : h('div', { class: 'row' }, inner);
       });
-      return [section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), section('Related cameras', cameras)];
+      return cards(section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), section('Related cameras', cameras));
     }
-    return [section('General', rowsOf(entries, 'Info', 'General', x)),
+    return cards(section('General', rowsOf(entries, 'Info', 'General', x)),
       section('Hardware', hw?.id && recorder?.id ? jump('Hardware', hw.name, `status/recorder:${recorder.id}/hw:${hw.id}`) : fact('Hardware', hw?.name), dev.channel === undefined || dev.channel === null ? null : fact('Port', String(dev.channel + 1)),
         fact('Model', hw?.model), fact('Address', hw?.address), fact('Enabled', hw ? yes(hw.enabled) : ''),
         recorder?.id ? jump('Recording server', recorder.name || '', `status/recorder:${recorder.id}`) : null),
-      section('Identity', fact('Id', dev.id || id, 'mono'))];
+      section('Identity', fact('Id', dev.id || id, 'mono')));
   }
 
   const base = `devices/${kind}/${encodeURIComponent(id)}`;

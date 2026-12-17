@@ -5,7 +5,7 @@ import { get, post, put, del } from './api.js';
 import { confirmDialog, field, formDialog, menuAt, rowKeys } from './ui.js';
 import { pickDialog } from './picker.js';
 import { forgetThings } from './fields.js';
-import { numberError } from './device.js';
+import { numberError } from './sheet.js';
 import { usedQuestion } from './rules.js';
 
 const STOPS_AT_MOST = 50;
