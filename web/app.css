@@ -787,7 +787,7 @@
   /* One camera that plays its recordings in Live: its player over the live picture, the short timeline at the foot of the cell. Over a picture, so in fixed colours. */
   .vw-cell.replays > .live ~ .live { visibility: hidden; } .vw-cell.replays > .vw-tools :is(.steer, .preset) { display: none; } .vw-cell.replays > .live .live-name { bottom: 40px; }
   .vw-own { position: absolute; left: 1px; right: 1px; bottom: 1px; z-index: 4; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 3px 8px 3px 5px; background: rgba(0, 0, 0, 0.72); color: #fff; container-type: inline-size; cursor: default; }
-  .vw-own .tline.mtl { flex: 1; min-width: 0; --text: #fff; --panel: #000; --tl-lane: rgba(255, 255, 255, 0.16); --tl-rec: rgba(255, 255, 255, 0.5); --tl-tick: rgba(255, 255, 255, 0.35); --tl-sec: rgba(255, 255, 255, 0.75); --tl-cursor: #fff; --tl-motion: #ffc93c; }
+  .vw-own .tline.mtl { flex: 1; min-width: 0; --text: #fff; --panel: #000; --tl-lane: rgba(255, 255, 255, 0.16); --tl-rec: #3a7a99; --tl-tick: rgba(255, 255, 255, 0.35); --tl-sec: rgba(255, 255, 255, 0.75); --tl-cursor: #fff; --tl-motion: #ff453a; }
   .vw-own-time { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; } @container (max-width: 260px) { .vw-own-time { display: none; } }
   .vw-cell.at-corner > .vw-tools, .vw-cell.big > .vw-tools { right: calc(var(--ctl) + var(--inset) + 10px); }
   .vw-tool { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; }
@@ -930,7 +930,7 @@
   /* The timeline: a thin row per camera (track, recordings, motion), the names in a column on the left, the scale beneath.
      Recordings are a quiet grey of the text colour and motion is the accent: two tones that differ in lightness as well as in hue,
      in both themes; red stays what it is elsewhere, a fault. Its height is set by archive.js from the number of rows. */
-  .tline { --tl-lane: color-mix(in srgb, var(--text) 8%, transparent); --tl-lane-on: color-mix(in srgb, var(--text) 18%, transparent); --tl-rec: color-mix(in srgb, var(--text) 40%, var(--panel)); --tl-motion: var(--accent); --tl-tick: color-mix(in srgb, var(--text) 22%, transparent); --tl-span: color-mix(in srgb, var(--blue) 30%, transparent); --tl-mark: var(--blue); --tl-text: var(--text); --tl-sec: var(--sec); --tl-cursor: var(--text); --tl-on-cursor: var(--panel); --tl-tip: var(--surface);
+  .tline { --tl-lane: color-mix(in srgb, var(--text) 8%, transparent); --tl-lane-on: color-mix(in srgb, var(--text) 18%, transparent); --tl-rec: color-mix(in srgb, var(--blue) 50%, var(--panel)); --tl-motion: var(--red); --tl-tick: color-mix(in srgb, var(--text) 22%, transparent); --tl-span: color-mix(in srgb, var(--blue) 30%, transparent); --tl-mark: var(--blue); --tl-text: var(--text); --tl-sec: var(--sec); --tl-cursor: var(--text); --tl-on-cursor: var(--panel); --tl-tip: var(--surface);
     position: relative; overflow: hidden; outline: 0; }
   .tl-names { position: absolute; left: 0; top: 0; bottom: 0; width: 160px; box-sizing: border-box; padding-right: 10px; font-size: 11px; color: var(--sec); text-align: right; user-select: none; }
   .tl-names > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tl-names > div.on { color: var(--text); }

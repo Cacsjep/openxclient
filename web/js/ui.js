@@ -487,8 +487,16 @@ export function pager(go, names = ['Previous page', 'Next page']) {
   next.addEventListener('click', () => go(at + 1));
   return {
     el,
-    set({ page, take, total }) {
+    /** `total`, or without one (null) `shown` rows on this page and whether there are `more`. */
+    set({ page, take, total, shown = 0, more = false }) {
       at = page;
+      if (total == null) {
+        text.textContent = shown ? `${(page * take + 1).toLocaleString()}–${(page * take + shown).toLocaleString()}` : '';
+        back.disabled = page <= 0;
+        next.disabled = !more;
+        el.hidden = !more && page === 0;
+        return;
+      }
       const first = total ? page * take + 1 : 0;
       text.textContent = `${first.toLocaleString()}–${Math.min(total, (page + 1) * take).toLocaleString()} of ${total.toLocaleString()}`;
       back.disabled = page <= 0;

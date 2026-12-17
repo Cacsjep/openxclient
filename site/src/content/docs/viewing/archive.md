@@ -14,7 +14,8 @@ You need *Playback* on a camera in Milestone. For the timeline and for previous 
 ## The timeline
 
 Every camera that is played has a thin row of its own, in the order of the cells: a bar where it has
-**recordings**, and a stripe in a second colour inside the bar where it saw **motion**. The moment that is shown
+**recordings** in blue, red where the recording has **motion**. A camera that records all the time is mostly blue;
+one that records on motion is mostly red, with blue for the seconds before and after. The moment that is shown
 stays in the middle, under a line through all rows with its time; the rows move under it. A row ends at the
 present, and the scale of the time stands beneath the rows.
 

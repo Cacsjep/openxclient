@@ -286,6 +286,105 @@ export function milestoneLogPage(main, { chrome, param }) {
   return { update: () => true }; // it reads its own data: when opened and when a filter changes
 }
 
+/**
+ * Milestone's event log (administrators): the events Milestone kept, read page by page. Search looks in the message; the
+ * filters Event and Device offer what the newest 2000 events of the range hold (with their numbers when that is all of
+ * the range). Milestone gives no total, so the pages say only where they are.
+ */
+export function eventLogPage(main, { chrome }) {
+  const title = 'Event log';
+  let minutes = 1440;
+  let term = '';
+  let order = 'new';
+  let page = 0;
+  let shown = 0;
+  let from = null;
+  let to = null;
+  let asked = 0;
+  let askedValues = 0;
+  const picked = { event: '', device: '' };
+  let values = null; // {events, devices, whole}
+  const COLS = [['time', 'Time', '170px'], ['event', 'Event', '230px'], ['device', 'Device', '200px'], ['kind', 'Kind', '130px'], ['message', 'Message', null], ['number', 'Number', '90px']];
+  const recordOf = (r) => ({ _time: r.time, Event: r.event, Device: r.device, Kind: r.kind, Message: r.message, Number: r.number == null ? '' : String(r.number) });
+  const table = h('ak-table', { density: 'compact', empty: 'Nothing matches', label: title, selectable: true, class: 'mslog' });
+  table.addEventListener('rowclick', (e) => logRecord(title, recordOf(e.detail), ['_time', 'Event', 'Device', 'Kind', 'Message', 'Number']));
+  const comfort = tableComfort(table, { hidden: 'oxc.mslog.hidden.events', widths: 'oxc.mslog.widths.events', fixed: ['time'], message: 'message' });
+  comfort.show(COLS.map(([key, label, width]) => ({ key, label, width, render: (row) => { const text = key === 'time' ? logTime(row.time) : row[key] == null ? '' : String(row[key]); return h('span', { 'data-tip': text.length > 60 ? text : null }, text); } })));
+  const body = h('div', {});
+  const pages = pager((at) => { page = at; load(false); }, BY_TIME);
+  pages.el.hidden = true;
+
+  const query = () => `from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&q=${encodeURIComponent(term)}&event=${encodeURIComponent(picked.event)}&source=${encodeURIComponent(picked.device)}`;
+  const FIELDS = { event: ['events', 'Event'], device: ['devices', 'Device'] };
+  const filters = filterMenu({
+    store: 'oxc.mslog.filters.events',
+    offer: () => Object.entries(FIELDS).map(([key, [, label]]) => ({ key, label })),
+    label: (key) => FIELDS[key][1],
+    build: (key) => {
+      const list = (values?.[FIELDS[key][0]] || []).slice().sort((a, b) => b.hits - a.hits || byName(a.label, b.label));
+      if (picked[key] && !list.some((v) => v.value === picked[key])) list.unshift({ value: picked[key], label: picked[`${key}Name`] || 'Chosen before', hits: 0 });
+      const select = h('ak-select', { label: FIELDS[key][1], value: picked[key] || '', placeholder: 'All', class: 'log-filter' });
+      select.options = list.map((v) => ({ value: v.value, label: `${v.label}${v.kind && key === 'device' ? ` · ${v.kind}` : ''}${values?.whole && v.hits ? ` (${v.hits.toLocaleString()})` : ''}` }));
+      select.addEventListener('change', (e) => { if (e.target === select && e.detail) { picked[key] = e.detail; picked[`${key}Name`] = list.find((v) => v.value === e.detail)?.label; load(true, false); } });
+      return select;
+    },
+    removed: (key) => { if (picked[key]) { picked[key] = ''; load(true, false); } },
+  });
+  const paintFilters = () => { if (!main.isConnected) return; if (filters.el.querySelector('[aria-expanded="true"]')) setTimeout(paintFilters, 400); else filters.paint(); };
+
+  // `fresh`: the range, the search or a filter changed, or the page was opened: the range moves to now and is written to
+  // Activity. `again`: the values to filter by are read anew too (not when only a filter changed: it offers what else there is).
+  async function load(fresh, again = true) {
+    const mine = ++asked;
+    if (fresh) {
+      page = 0;
+      to = new Date();
+      from = new Date(to.getTime() - minutes * 60000);
+      pages.el.hidden = true;
+      fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the event log of Milestone' }));
+      if (again) {
+        const v = ++askedValues;
+        get(`milestone/events/values?${query()}`).then((r) => { if (v === askedValues) { values = r; paintFilters(); } }, () => {});
+      }
+    }
+    try {
+      const r = await get(`milestone/events?${query()}&page=${page}&take=${PAGE}&order=${order}&count=${fresh}`);
+      if (mine !== asked) return;
+      if (!r.rows.length && page === 0) { pages.el.hidden = true; fill(body, h('ak-empty', { heading: term || picked.event || picked.device ? 'Nothing matches' : 'Milestone kept no events of this time range' })); return; }
+      if (!table.isConnected) fill(body, table);
+      table.rows = r.rows;
+      shown = r.page;
+      pages.set({ page: r.page, take: r.take, total: null, shown: r.rows.length, more: r.more });
+    } catch (e) {
+      if (mine !== asked) return;
+      if (table.isConnected && !fresh) { page = shown; toast(e.message, { kind: 'bad' }); return; }
+      pages.el.hidden = true;
+      fill(body, h('ak-banner', { kind: e.body?.reason === 'unavailable' ? 'warn' : 'bad' }, e.message));
+    }
+  }
+
+  const ranges = h('ak-select', { label: 'Time range', value: String(minutes), class: 'log-filter' }, LOG_RANGES.map(([v, t]) => h('option', { value: v }, t)));
+  ranges.addEventListener('change', (e) => { if (e.target === ranges) { minutes = Number(e.detail); load(true); } });
+  const orders = h('ak-seg', { value: order, label: 'Order' }, [['new', 'Newest first'], ['old', 'Oldest first']].map(([v, t]) => h('option', { value: v }, t)));
+  orders.addEventListener('change', (e) => { if (e.target === orders) { order = e.detail; page = 0; load(false); } });
+  let wait = null;
+  const search = h('ak-field', { type: 'search', placeholder: 'Search… (Enter)', class: 'grow' });
+  const find = () => {
+    clearTimeout(wait);
+    const text = search.value.trim();
+    if (text === term || !main.isConnected) return;
+    term = text;
+    load(true);
+  };
+  search.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(find, 600); });
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
+
+  chrome({ title, icon: 'pulse', actions: [csvButton('event log', () => { find(); return `milestone/events/csv?${query()}&order=${order}`; })] });
+  fill(main, h('div', { class: 'bar' }, ranges, search, filters.button, filters.el, orders, comfort.button, pages.el), body);
+  load(true);
+  return { update: () => true, stop: () => clearTimeout(wait) };
+}
+
 // ---------- user groups
 
 const round = (name) => icon(name, 'go lc-go');

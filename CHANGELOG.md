@@ -16,6 +16,8 @@ short line in plain words (what the user gets, not how).
 - The camera states of a recording server, a device group and the Cameras page say how many cameras are online beside those offline and disabled.
 - Tables of lists sort by a press on a column head: the statistics, the recording servers of the Overview, the cameras of a recording server, device groups, the Cameras page, the licences and the failover setting of devices. The choice is kept in the browser.
 - Times are always written on a 24-hour clock, whatever the language of the browser.
+- Milestone's event log for administrators under System › Milestone: the events Milestone keeps, with a time range, a search, the filters Event and Device, and CSV.
+- The Archive timeline shows recordings in blue and motion in red over them, so continuous recording and motion are told apart.
 - Licence activation for administrators on the page License information: online with a login of My Milestone (and automatically from then on), offline with a request file and the activated file, another licence file, and automatic activation stopped. Not yet tried against a real system.
 
 ### Fixed

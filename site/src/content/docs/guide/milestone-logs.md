@@ -43,6 +43,20 @@ Milestone writes every request for a log into its own audit log, under your name
   search, a filter or the order.
 - OpenXClient also writes each look and each download, with range and search, to [Activity](../activity-log/).
 
+## Event log
+
+Administrators also find the **Event log** there: the events XProtect kept, such as a live feed requested, communication
+lost, a recording server deleting recordings, an alarm changed, or a camera's motion. It works like the logs above, with
+these differences:
+
+- **Search** looks in the message of an event.
+- **Filter** offers **Event** and **Device**: the events and the devices of the time range, with how often each occurs (the
+  numbers are left out when the range holds more than the newest 2,000 events, of which the lists are made).
+- Milestone does not say how many events there are, so the pages say only which events they show.
+
+Milestone keeps an event only when its kind is kept for at least a day: in Management Client, **Tools > Options > Alarms
+and Events**. A kind that is kept 0 days never shows here.
+
 ## Not built
 
 - Rule-triggered logs.

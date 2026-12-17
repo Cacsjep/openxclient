@@ -383,6 +383,7 @@ function route(key) {
   if (key.startsWith('role:')) return [rolePage, key.slice(5)];
   // What OpenXClient keeps itself (user groups, work schedules, reports, Activity, the log, the connection) is for administrators: the others have no such page.
   if (key.startsWith('work:')) return S.admin ? [workPage, key.slice(5)] : [overview, ''];
+  if (key === 'mslog:events') return S.admin ? [pages.eventLogPage, ''] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   return [{ overview, status: overview, roles: rolesPage, licenses: licensePage, ...(S.admin ? { groups: pages.groupsPage, activity: pages.activityPage, reports: pages.reportsPage, works: workList, log: pages.logPage, connection: pages.settingsPage, statsettings: statisticsSettings, statistics: statisticsPage, idp: idp.mount } : {}) }[key] || overview, ''];
 }
