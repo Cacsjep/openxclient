@@ -128,7 +128,7 @@ fn standing_in(failover: &mut Value, recorders: &[crate::recorders::Recorder]) {
 }
 
 /// The failover groups in the order of their names, each with its servers in their order, and the servers in no group.
-pub(super) async fn failover_all(client: &Milestone) -> Result<Value, MsError> {
+pub(crate) async fn failover_all(client: &Milestone) -> Result<Value, MsError> {
     let (groups, loose) = tokio::join!(get(client, "failoverGroups?disabled"), get(client, "failoverRecorders?disabled"));
     let groups = groups?;
     // "includeChildren" gives nothing on the list of groups (measured): one request per group.

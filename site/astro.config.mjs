@@ -119,6 +119,7 @@ export default defineConfig({
 					collapsed: true,
 					items: [
 						{ label: 'Reports', slug: 'guide/reports' },
+						{ label: 'Statistics', slug: 'guide/statistics' },
 						{ label: 'Activity, log and server report', slug: 'guide/activity-log' },
 						{ label: 'Milestone logs', slug: 'guide/milestone-logs' },
 					],

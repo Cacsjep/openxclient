@@ -1,0 +1,1297 @@
+//! Statistics over time: what the service learns anyway (Milestone's answers, the recording servers and their
+//! cameras, its own work) written down every 30 s into a database of its own, `statistics.db` beside
+//! `openxclient.db`, so that an administrator can look back at it on the page Statistics.
+//!
+//! Every figure is a series under a key ("ms.answer", "rs:<id>.in", "cam:<id>.fps"). A series is written at three
+//! finenesses at once: every 30 s (kept 7 days; not for the series of single cameras, which would be the bulk), as
+//! 5-minute and as hourly aggregates (average with lowest and highest, or a histogram of answer times). States
+//! (a recording server connected, on failover or not connected; a camera online or offline) are written when they
+//! change. The file has an upper end (`maxMb` of the setting `statistics`, 1 GB by default): the oldest go first.
+//! While statistics are kept the system status is read all the time, not only while somebody looks at it.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+
+use crate::api::AppState;
+
+/// Seconds between two samples.
+pub const EVERY: i64 = 30;
+/// The 30-s points are kept this long, the 5-minute ones this long; hourly ones until the file is full.
+pub const FINE_FOR: i64 = 7 * 86400;
+pub const MIDDLE_FOR: i64 = 30 * 86400;
+pub const DEFAULT_MB: u64 = 1024;
+pub const MB_LEAST: u64 = 100;
+pub const MB_MOST: u64 = 100 * 1024;
+/// Kinds of Milestone requests kept apart in one window; more are not counted by kind.
+const KINDS_AT_MOST: usize = 300;
+const RECORDERS_AT_MOST: usize = 500;
+/// The failover servers are read this often, to know which recording server one stands in for.
+const FAILOVER_EVERY: Duration = Duration::from_secs(300);
+const PRUNE_EVERY: Duration = Duration::from_secs(600);
+/// A reading answers at most about this many points per line.
+const POINTS: i64 = 720;
+/// A range of the page is at most this long.
+pub const RANGE_MOST: i64 = 366 * 86400;
+
+// ---------- answer times as a histogram
+
+/// Upper ends of the buckets of an answer time in ms; the last bucket is everything above.
+const BOUNDS: [u32; 23] = [1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200, 300, 500, 700, 1000, 1500, 2000, 3000, 5000, 10000];
+const BUCKETS: usize = BOUNDS.len() + 1;
+
+/// Answer times as counts per bucket, with the failures and the slowest: two of them add up exactly, so a range of
+/// any length has its median and 95th percentile without keeping every request.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hist {
+    counts: [u32; BUCKETS],
+    failed: u32,
+    max: u32,
+}
+
+impl Hist {
+    pub fn add(&mut self, ms: u64, ok: bool) {
+        let ms = u32::try_from(ms).unwrap_or(u32::MAX);
+        let at = BOUNDS.iter().position(|b| ms <= *b).unwrap_or(BOUNDS.len());
+        self.counts[at] = self.counts[at].saturating_add(1);
+        if !ok {
+            self.failed = self.failed.saturating_add(1);
+        }
+        self.max = self.max.max(ms);
+    }
+
+    pub fn merge(&mut self, other: &Hist) {
+        self.counts.iter_mut().zip(other.counts).for_each(|(a, b)| *a = a.saturating_add(b));
+        self.failed = self.failed.saturating_add(other.failed);
+        self.max = self.max.max(other.max);
+    }
+
+    pub fn total(&self) -> u64 {
+        self.counts.iter().map(|c| u64::from(*c)).sum()
+    }
+
+    /// The time within which `q` of the answers came, read off the buckets (straight within one).
+    pub fn quantile(&self, q: f64) -> Option<f64> {
+        let total = self.total();
+        if total == 0 {
+            return None;
+        }
+        let want = q.clamp(0.0, 1.0) * total as f64;
+        let mut seen = 0.0;
+        for (at, count) in self.counts.iter().enumerate() {
+            let count = f64::from(*count);
+            if count > 0.0 && seen + count >= want {
+                let low = if at == 0 { 0.0 } else { f64::from(BOUNDS[at - 1]) };
+                let high = BOUNDS.get(at).map_or(f64::from(self.max), |b| f64::from(*b)).min(f64::from(self.max)).max(low);
+                return Some(low + (high - low) * ((want - seen) / count).clamp(0.0, 1.0));
+            }
+            seen += count;
+        }
+        Some(f64::from(self.max))
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        self.counts.iter().chain([&self.failed, &self.max]).flat_map(|n| n.to_le_bytes()).collect()
+    }
+
+    fn from_bytes(b: &[u8]) -> Option<Hist> {
+        if b.len() != (BUCKETS + 2) * 4 {
+            return None;
+        }
+        let n: Vec<u32> = b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+        let mut counts = [0u32; BUCKETS];
+        counts.copy_from_slice(&n[..BUCKETS]);
+        Some(Hist { counts, failed: n[BUCKETS], max: n[BUCKETS + 1] })
+    }
+}
+
+// ---------- what the rest of the service tells, between two samples
+
+#[derive(Default)]
+struct Window {
+    milestone: Hist,
+    kinds: HashMap<String, Hist>,
+    wait_most: u64,
+    recorders: HashMap<String, Hist>,
+    routes: Hist,
+}
+
+static WINDOW: LazyLock<Mutex<Window>> = LazyLock::new(Mutex::default);
+static WARNINGS: AtomicU64 = AtomicU64::new(0);
+static ERRORS: AtomicU64 = AtomicU64::new(0);
+static SENT: AtomicU64 = AtomicU64::new(0);
+
+fn window() -> std::sync::MutexGuard<'static, Window> {
+    WINDOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// One request to Milestone (`kind` as `milestone::endpoint` writes it), how long it took and waited for a slot.
+pub fn milestone_call(kind: &str, ms: u64, waited: u64, ok: bool) {
+    let mut w = window();
+    w.milestone.add(ms, ok);
+    w.wait_most = w.wait_most.max(waited);
+    if w.kinds.len() < KINDS_AT_MOST || w.kinds.contains_key(kind) {
+        w.kinds.entry(kind.to_string()).or_default().add(ms, ok);
+    }
+}
+
+/// One call of the status service of a recording server.
+pub fn recorder_call(id: &str, ms: u64, ok: bool) {
+    let mut w = window();
+    let id = id.to_lowercase();
+    if w.recorders.len() < RECORDERS_AT_MOST || w.recorders.contains_key(&id) {
+        w.recorders.entry(id).or_default().add(ms, ok);
+    }
+}
+
+/// One request of a page to this service (sockets are not counted: they last as long as they are open).
+pub fn route(ms: u64, ok: bool) {
+    window().routes.add(ms, ok);
+}
+
+/// A line of the log of this level. Atomic, not under a lock: whatever holds a lock may write a line.
+pub fn logged(level: crate::log::Level) {
+    match level {
+        crate::log::Level::Warn => WARNINGS.fetch_add(1, Relaxed),
+        crate::log::Level::Error => ERRORS.fetch_add(1, Relaxed),
+        _ => 0,
+    };
+}
+
+/// Bytes handed to a browser over a socket (live, recordings, PTZ, XVideo-Wall).
+pub fn sent(bytes: u64) {
+    SENT.fetch_add(bytes, Relaxed);
+}
+
+fn take() -> Window {
+    std::mem::take(&mut *window())
+}
+
+// ---------- one sample
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Val {
+    Gauge(f64),
+    Hist(Hist),
+}
+
+/// One value of a series. `fine`: written every 30 s too.
+#[derive(Debug, Clone)]
+pub struct Point {
+    pub key: String,
+    pub label: String,
+    pub fine: bool,
+    pub val: Val,
+}
+
+#[derive(Debug, Default)]
+pub struct Sample {
+    pub points: Vec<Point>,
+    /// Key, label and state of every recording server and camera there is: what is missing then is gone.
+    pub states: Option<Vec<(String, String, String)>>,
+}
+
+impl Sample {
+    fn gauge(&mut self, key: impl Into<String>, label: impl Into<String>, fine: bool, v: f64) {
+        if v.is_finite() {
+            self.points.push(Point { key: key.into(), label: label.into(), fine, val: Val::Gauge(v) });
+        }
+    }
+
+    fn hist(&mut self, key: impl Into<String>, label: impl Into<String>, fine: bool, h: Hist) {
+        self.points.push(Point { key: key.into(), label: label.into(), fine, val: Val::Hist(h) });
+    }
+}
+
+// ---------- the settings
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub keep: bool,
+    pub max_mb: u64,
+}
+
+impl Settings {
+    pub fn read(store: &crate::store::Store) -> Settings {
+        let v: Value = store.setting("statistics").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        Settings { keep: v["keep"].as_bool().unwrap_or(true), max_mb: v["maxMb"].as_u64().unwrap_or(DEFAULT_MB).clamp(MB_LEAST, MB_MOST) }
+    }
+
+    pub fn json(&self) -> Value {
+        json!({ "keep": self.keep, "maxMb": self.max_mb })
+    }
+}
+
+// ---------- the store
+
+/// Running aggregate of a 5-minute or hourly point, written anew at every sample.
+#[derive(Clone, Debug)]
+struct Acc {
+    t: i64,
+    n: u32,
+    sum: f64,
+    lo: f64,
+    hi: f64,
+    hist: Hist,
+}
+
+#[derive(Default)]
+struct Db {
+    conn: Option<Connection>,
+    /// Series by key: id and label.
+    ids: HashMap<String, (i64, String)>,
+    acc: HashMap<(i64, i64), Acc>,
+    /// The last state written of every recording server and camera, since the start.
+    states: HashMap<String, String>,
+    failed_said: bool,
+}
+
+pub struct Statistics {
+    path: PathBuf,
+    db: Mutex<Db>,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS series(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS points(series INTEGER NOT NULL, res INTEGER NOT NULL, t INTEGER NOT NULL, v REAL, lo REAL, hi REAL, hist BLOB, PRIMARY KEY(series, res, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS states(series INTEGER NOT NULL, t INTEGER NOT NULL, v TEXT NOT NULL, PRIMARY KEY(series, t)) WITHOUT ROWID;
+";
+
+/// One point as read back.
+#[derive(Clone, Debug)]
+struct Row {
+    t: i64,
+    v: f64,
+    lo: f64,
+    hi: f64,
+    hist: Option<Hist>,
+}
+
+impl Statistics {
+    pub fn new(path: PathBuf) -> Statistics {
+        Statistics { path, db: Mutex::new(Db::default()) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Db> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The open database, opened (and made) at its first use. A failure is said once until it works again.
+    fn open<'a>(&self, db: &'a mut Db) -> Option<&'a Connection> {
+        if db.conn.is_none() {
+            let made = || -> rusqlite::Result<Connection> {
+                let c = Connection::open(&self.path)?;
+                // Before the first table: a file that gives back what was deleted.
+                c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
+                c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+                c.execute_batch(SCHEMA)?;
+                Ok(c)
+            };
+            match made() {
+                Ok(c) => {
+                    db.conn = Some(c);
+                    db.failed_said = false;
+                }
+                Err(e) if !db.failed_said => {
+                    db.failed_said = true;
+                    crate::error!("the statistics cannot be kept {} {}", crate::log::kv("file", &self.path.display().to_string()), crate::log::kv("said", &e.to_string()));
+                }
+                Err(_) => {}
+            }
+        }
+        db.conn.as_ref()
+    }
+
+    fn series_id(db: &mut Db, key: &str, label: &str) -> rusqlite::Result<i64> {
+        if let Some((id, known)) = db.ids.get(key) {
+            if known == label {
+                return Ok(*id);
+            }
+        }
+        let Some(c) = db.conn.as_ref() else { return Err(rusqlite::Error::InvalidQuery) };
+        c.execute("INSERT INTO series(key, label) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET label = excluded.label", params![key, label])?;
+        let id: i64 = c.query_row("SELECT id FROM series WHERE key = ?1", params![key], |r| r.get(0))?;
+        db.ids.insert(key.to_string(), (id, label.to_string()));
+        Ok(id)
+    }
+
+    /// Writes one sample taken at `at` (seconds since 1970, a multiple of `EVERY`).
+    pub fn write(&self, at: i64, sample: Sample) {
+        let mut db = self.lock();
+        if self.open(&mut db).is_none() {
+            return;
+        }
+        if let Err(e) = Self::write_in(&mut db, at, sample) {
+            crate::log::trouble("statistics", "write", &format!("statistics not written {}", crate::log::kv("said", &e.to_string())));
+        } else {
+            crate::log::recovered("statistics", "write", "statistics written");
+        }
+    }
+
+    fn write_in(db: &mut Db, at: i64, sample: Sample) -> rusqlite::Result<()> {
+        db.conn.as_ref().map(|c| c.execute_batch("BEGIN")).transpose()?;
+        let done = (|| -> rusqlite::Result<()> {
+            if let Some(c) = db.conn.as_ref() {
+                c.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('since', ?1)", params![at.to_string()])?;
+            }
+            for p in &sample.points {
+                let id = Self::series_id(db, &p.key, &p.label)?;
+                let Db { conn, acc, .. } = &mut *db;
+                let Some(c) = conn.as_ref() else { break };
+                if p.fine {
+                    put(c, id, EVERY, at, &p.val, None)?;
+                }
+                for res in [300, 3600] {
+                    let t = at - at.rem_euclid(res);
+                    let a = acc.entry((id, res)).or_insert_with(|| Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default() });
+                    if a.t != t {
+                        *a = Acc { t, n: 0, sum: 0.0, lo: f64::MAX, hi: f64::MIN, hist: Hist::default() };
+                    }
+                    a.n += 1;
+                    match &p.val {
+                        Val::Gauge(v) => {
+                            a.sum += v;
+                            a.lo = a.lo.min(*v);
+                            a.hi = a.hi.max(*v);
+                        }
+                        Val::Hist(h) => a.hist.merge(h),
+                    }
+                    put(c, id, res, t, &p.val, Some(a))?;
+                }
+            }
+            if let Some(states) = &sample.states {
+                let mut seen = HashSet::new();
+                for (key, label, state) in states {
+                    seen.insert(key.clone());
+                    if db.states.get(key) != Some(state) {
+                        let id = Self::series_id(db, key, label)?;
+                        if let Some(c) = db.conn.as_ref() {
+                            c.execute("INSERT OR REPLACE INTO states(series, t, v) VALUES (?1, ?2, ?3)", params![id, at, state])?;
+                        }
+                        db.states.insert(key.clone(), state.clone());
+                    }
+                }
+                let gone: Vec<String> = db.states.keys().filter(|k| !seen.contains(*k)).cloned().collect();
+                for key in gone {
+                    db.states.remove(&key);
+                    if let (Some((id, _)), Some(c)) = (db.ids.get(&key), db.conn.as_ref()) {
+                        c.execute("INSERT OR REPLACE INTO states(series, t, v) VALUES (?1, ?2, 'gone')", params![id, at])?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let c = db.conn.as_ref();
+        match done {
+            Ok(()) => c.map(|c| c.execute_batch("COMMIT")).transpose().map(|_| ()),
+            Err(e) => {
+                let _ = c.map(|c| c.execute_batch("ROLLBACK"));
+                // What is kept in memory may not be in the file now: the next sample writes every state anew.
+                db.states.clear();
+                db.ids.clear();
+                Err(e)
+            }
+        }
+    }
+
+    /// Bytes the database holds (without the pages it has free), since when it holds them.
+    pub fn usage(&self) -> (u64, Option<i64>) {
+        let mut db = self.lock();
+        if !self.path.exists() {
+            return (0, None);
+        }
+        let Some(c) = self.open(&mut db) else { return (0, None) };
+        (used(c), c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|t| t.parse().ok()))
+    }
+
+    /// What is too old for its fineness goes, then the oldest of all while the file is over `max_bytes`.
+    pub fn prune(&self, now: i64, max_bytes: u64) {
+        let mut db = self.lock();
+        let Some(c) = self.open(&mut db) else { return };
+        let pruned = (|| -> rusqlite::Result<u32> {
+            let ids: Vec<i64> = c.prepare("SELECT id FROM series")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for id in &ids {
+                c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, EVERY, now - FINE_FOR])?;
+                c.execute("DELETE FROM points WHERE series = ?1 AND res = 300 AND t < ?2", params![id, now - MIDDLE_FOR])?;
+            }
+            let mut days = 0;
+            while used(c) > max_bytes && days < 400 {
+                let since: i64 = c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional()?.and_then(|t| t.parse().ok()).unwrap_or(now);
+                if since >= now - EVERY {
+                    break;
+                }
+                let cut = (since + 86400).min(now);
+                for id in &ids {
+                    for res in [EVERY, 300, 3600] {
+                        c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
+                    }
+                    // The state at the cut stays, so that what follows it still has a beginning.
+                    c.execute("DELETE FROM states WHERE series = ?1 AND t < (SELECT COALESCE(MAX(t), 0) FROM states WHERE series = ?1 AND t <= ?2)", params![id, cut])?;
+                }
+                c.execute("UPDATE meta SET value = ?1 WHERE key = 'since'", params![cut.to_string()])?;
+                c.execute_batch("PRAGMA incremental_vacuum;")?;
+                days += 1;
+            }
+            c.execute_batch("PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);")?;
+            Ok(days)
+        })();
+        match pruned {
+            Ok(days) if days > 0 => crate::info!("statistics made smaller days={days} {}", crate::log::kv("bytes", &used(c).to_string())),
+            Ok(_) => {}
+            Err(e) => crate::log::trouble("statistics", "prune", &format!("statistics not made smaller {}", crate::log::kv("said", &e.to_string()))),
+        }
+    }
+
+    /// Deletes every statistic: the file goes, and the next sample begins a new one.
+    pub fn delete_all(&self) -> Result<(), String> {
+        let mut db = self.lock();
+        *db = Db::default();
+        for end in ["", "-wal", "-shm"] {
+            let file = PathBuf::from(format!("{}{end}", self.path.display()));
+            if file.exists() {
+                std::fs::remove_file(&file).map_err(|e| format!("The statistics could not be deleted: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    // ---------- reading
+
+    fn read_rows(c: &Connection, id: i64, res: i64, from: i64, to: i64) -> rusqlite::Result<Vec<Row>> {
+        let mut q = c.prepare_cached("SELECT t, v, lo, hi, hist FROM points WHERE series = ?1 AND res = ?2 AND t >= ?3 AND t < ?4 ORDER BY t")?;
+        let rows = q.query_map(params![id, res, from, to], |r| {
+            let v: Option<f64> = r.get(1)?;
+            let lo: Option<f64> = r.get(2)?;
+            let hi: Option<f64> = r.get(3)?;
+            let hist: Option<Vec<u8>> = r.get(4)?;
+            Ok(Row { t: r.get(0)?, v: v.unwrap_or(0.0), lo: lo.or(v).unwrap_or(0.0), hi: hi.or(v).unwrap_or(0.0), hist: hist.as_deref().and_then(Hist::from_bytes) })
+        })?;
+        rows.collect()
+    }
+
+    fn series(c: &Connection, prefix: &str) -> rusqlite::Result<Vec<(i64, String, String)>> {
+        let mut q = c.prepare_cached("SELECT id, key, label FROM series WHERE key >= ?1 AND key < ?2 ORDER BY key")?;
+        let end = format!("{prefix}\u{10ffff}");
+        let rows = q.query_map(params![prefix, end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+
+    /// The changes of every state series under `prefix` within the range, each with the last one before it.
+    fn states_of(c: &Connection, prefix: &str, from: i64, to: i64) -> rusqlite::Result<Vec<Entity>> {
+        let mut out = vec![];
+        for (id, key, label) in Self::series(c, prefix)? {
+            let mut q = c.prepare_cached("SELECT t, v FROM states WHERE series = ?1 AND t >= (SELECT COALESCE(MAX(t), 0) FROM states WHERE series = ?1 AND t <= ?2) AND t < ?3 ORDER BY t")?;
+            let changes: Vec<(i64, String)> = q.query_map(params![id, from, to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+            if !changes.is_empty() {
+                out.push((key, label, changes));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Answers a reading of one tab of the page.
+    pub fn answer(&self, ask: &Ask, now: i64) -> Result<Value, String> {
+        let mut db = self.lock();
+        if !self.path.exists() {
+            return Ok(json!({ "empty": true }));
+        }
+        let Some(c) = self.open(&mut db) else { return Err("The statistics cannot be read: the log of the service says why.".into()) };
+        let frame = Frame::of(ask.from, ask.to, now);
+        let read = match ask.part {
+            Part::Milestone => milestone(c, &frame, ask.kind.as_deref()),
+            Part::Recorders => recorders(c, &frame, ask.recorder.as_deref()),
+            Part::Cameras => cameras(c, &frame, ask.camera.as_deref()),
+            Part::Service => service(c, &frame),
+        };
+        let mut out = read.map_err(|e| format!("The statistics could not be read: {e}"))?;
+        out["t"] = json!(frame.times());
+        out["step"] = json!(frame.step);
+        Ok(out)
+    }
+
+    /// The rows of a tab as CSV: time, series, then the value or the answer times.
+    pub fn csv_rows(&self, ask: &Ask, now: i64) -> Result<Vec<Vec<String>>, String> {
+        let mut db = self.lock();
+        if !self.path.exists() {
+            return Ok(vec![]);
+        }
+        let Some(c) = self.open(&mut db) else { return Err("The statistics cannot be read: the log of the service says why.".into()) };
+        let frame = Frame::of(ask.from, ask.to, now);
+        let prefixes: &[&str] = match ask.part {
+            Part::Milestone => &["ms."],
+            Part::Recorders => &["rs:", "st:"],
+            Part::Cameras => &["cam:", "sys."],
+            Part::Service => &["svc."],
+        };
+        let rows = (|| -> rusqlite::Result<Vec<Vec<String>>> {
+            let mut out = vec![];
+            for prefix in prefixes {
+                for (id, key, label) in Self::series(c, prefix)? {
+                    let res = frame.res_for(&key);
+                    for p in frame.merge(Self::read_rows(c, id, res, frame.from, frame.to)?) {
+                        let at = chrono::DateTime::from_timestamp(p.t, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%dT%H:%M:%S%:z").to_string()).unwrap_or_default();
+                        let name = named(&key, &label);
+                        let row = match &p.hist {
+                            Some(h) => vec![at, name, h.total().to_string(), String::new(), String::new(), fmt(h.quantile(0.5)), fmt(h.quantile(0.95)), h.max.to_string(), h.failed.to_string()],
+                            None => vec![at, name, String::new(), fmt(Some(p.v)), fmt(Some(p.lo)), String::new(), String::new(), fmt(Some(p.hi)), String::new()],
+                        };
+                        out.push(row);
+                    }
+                }
+            }
+            Ok(out)
+        })();
+        rows.map_err(|e| format!("The statistics could not be read: {e}"))
+    }
+}
+
+fn fmt(v: Option<f64>) -> String {
+    v.map(|v| if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.2}") }).unwrap_or_default()
+}
+
+/// What a key measures, in words, for the CSV.
+/// The name of a series in a CSV file.
+fn named(key: &str, label: &str) -> String {
+    let plain = match key {
+        "ms.answer" => "Answer time of Milestone, ms",
+        "ms.wait" => "Longest wait for a slot, ms",
+        "ms.held" => "Held back while Milestone did not answer",
+        "svc.route" => "Answer time of this service, ms",
+        "svc.people" => "People signed in",
+        "svc.live" => "Live streams",
+        "svc.archive" => "Archive sessions",
+        "svc.exports" => "Exports writing",
+        "svc.sent" => "Sent to browsers, bytes a second",
+        "svc.memory" => "Memory, MB",
+        "svc.cpu" => "Processor, percent",
+        "svc.warnings" => "Warnings in the log",
+        "svc.errors" => "Errors in the log",
+        "sys.online" => "Cameras online",
+        "sys.offline" => "Cameras offline",
+        "sys.unlicensed" => "Cameras not licensed",
+        _ => "",
+    };
+    if !plain.is_empty() {
+        return plain.into();
+    }
+    if let Some(kind) = key.strip_prefix("ms.kind:") {
+        return format!("{kind} (answer time, ms)");
+    }
+    let what = what_of(key);
+    match (label.is_empty(), what.is_empty()) {
+        (true, _) => key.into(),
+        (false, true) => label.into(),
+        (false, false) => format!("{label} ({what})"),
+    }
+}
+
+fn what_of(key: &str) -> &'static str {
+    let end = key.rsplit('.').next().unwrap_or("");
+    match end {
+        "answer" => "answer time, ms",
+        "in" => "incoming, bytes a second",
+        "rec" => "recorded, bytes a second",
+        "bps" => "bytes a second",
+        "fps" => "frames a second",
+        "asked" => "frames a second asked for",
+        "pct" => "percent full",
+        "online" => "cameras online",
+        "offline" => "cameras offline",
+        _ => "",
+    }
+}
+
+fn used(c: &Connection) -> u64 {
+    let n = |pragma: &str| c.query_row(pragma, [], |r| r.get::<_, i64>(0)).unwrap_or(0).max(0) as u64;
+    n("PRAGMA page_count").saturating_sub(n("PRAGMA freelist_count")).saturating_mul(n("PRAGMA page_size"))
+}
+
+fn put(c: &Connection, id: i64, res: i64, t: i64, val: &Val, acc: Option<&Acc>) -> rusqlite::Result<()> {
+    let mut q = c.prepare_cached("INSERT OR REPLACE INTO points(series, res, t, v, lo, hi, hist) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
+    match (val, acc) {
+        (Val::Gauge(v), None) => q.execute(params![id, res, t, v, Option::<f64>::None, Option::<f64>::None, Option::<Vec<u8>>::None]),
+        (Val::Gauge(_), Some(a)) => q.execute(params![id, res, t, a.sum / f64::from(a.n.max(1)), a.lo, a.hi, Option::<Vec<u8>>::None]),
+        (Val::Hist(h), None) => q.execute(params![id, res, t, h.total() as f64, Option::<f64>::None, f64::from(h.max), h.bytes()]),
+        (Val::Hist(_), Some(a)) => q.execute(params![id, res, t, a.hist.total() as f64, Option::<f64>::None, f64::from(a.hist.max), a.hist.bytes()]),
+    }
+    .map(|_| ())
+}
+
+// ---------- what a reading asks
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Milestone,
+    Recorders,
+    Cameras,
+    Service,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub part: Part,
+    pub from: i64,
+    pub to: i64,
+    pub kind: Option<String>,
+    pub recorder: Option<String>,
+    pub camera: Option<String>,
+}
+
+impl Ask {
+    /// `part` of the address; `from` and `to` in ms since 1970; `kind`, `recorder`, `camera` as they apply.
+    pub fn parse(part: &str, q: &HashMap<String, String>, now: i64) -> Result<Ask, String> {
+        let part = match part {
+            "milestone" => Part::Milestone,
+            "recorders" => Part::Recorders,
+            "cameras" => Part::Cameras,
+            "service" => Part::Service,
+            _ => return Err("There are no such statistics.".into()),
+        };
+        let moment = |key: &str| q.get(key).and_then(|v| v.parse::<i64>().ok()).map(|ms| ms.div_euclid(1000));
+        let to = moment("to").unwrap_or(now).min(now + 60);
+        let from = moment("from").unwrap_or(to - 86400);
+        if from >= to || to - from > RANGE_MOST || from < 946_684_800 {
+            return Err("The range is not one the statistics can show: at most a year, its end after its beginning.".into());
+        }
+        let id = |key: &str| q.get(key).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
+        let kind = q.get("kind").map(|k| k.trim().to_string()).filter(|k| !k.is_empty() && k.len() <= 300);
+        Ok(Ask { part, from, to, kind, recorder: id("recorder"), camera: id("camera") })
+    }
+}
+
+/// A recording server or camera of a reading: key, name and its states as (time, state), oldest first.
+type Entity = (String, String, Vec<(i64, String)>);
+
+/// The points of a reading: their base fineness and the step they are merged to.
+struct Frame {
+    from: i64,
+    to: i64,
+    res: i64,
+    step: i64,
+}
+
+impl Frame {
+    fn of(from: i64, to: i64, now: i64) -> Frame {
+        let span = to - from;
+        let res = if span <= 6 * 3600 && from >= now - FINE_FOR {
+            EVERY
+        } else if span <= 8 * 86400 && from >= now - MIDDLE_FOR {
+            300
+        } else {
+            3600
+        };
+        let step = ((span + POINTS - 1) / POINTS).max(res);
+        let step = (step + res - 1) / res * res;
+        let from = from - from.rem_euclid(step);
+        Frame { from, to, res, step }
+    }
+
+    /// The fineness for a key: single cameras have no 30-s points.
+    fn res_for(&self, key: &str) -> i64 {
+        if key.starts_with("cam:") { self.res.max(300) } else { self.res }
+    }
+
+    fn count(&self) -> usize {
+        usize::try_from((self.to - self.from + self.step - 1) / self.step).unwrap_or(0).min(POINTS as usize * 2)
+    }
+
+    fn times(&self) -> Vec<i64> {
+        (0..self.count()).map(|i| (self.from + i as i64 * self.step) * 1000).collect()
+    }
+
+    fn at(&self, t: i64) -> Option<usize> {
+        let i = usize::try_from((t - self.from).div_euclid(self.step)).ok()?;
+        (i < self.count()).then_some(i)
+    }
+
+    /// Rows merged into the points of the step: averages of averages, lowest of the lowest, highest of the highest.
+    fn merge(&self, rows: Vec<Row>) -> Vec<Row> {
+        let mut out: BTreeMap<usize, (Row, u32)> = BTreeMap::new();
+        for r in rows {
+            let Some(i) = self.at(r.t) else { continue };
+            match out.get_mut(&i) {
+                None => {
+                    let t = self.from + i as i64 * self.step;
+                    out.insert(i, (Row { t, ..r }, 1));
+                }
+                Some((m, n)) => {
+                    m.v += r.v;
+                    m.lo = m.lo.min(r.lo);
+                    m.hi = m.hi.max(r.hi);
+                    if let (Some(a), Some(b)) = (m.hist.as_mut(), r.hist.as_ref()) {
+                        a.merge(b);
+                    }
+                    *n += 1;
+                }
+            }
+        }
+        out.into_values().map(|(mut r, n)| {
+            if r.hist.is_none() {
+                r.v /= f64::from(n);
+            }
+            r
+        }).collect()
+    }
+
+    /// One line: a value per point, null where nothing was written.
+    fn line(&self, rows: &[Row], f: impl Fn(&Row) -> Option<f64>) -> Vec<Option<f64>> {
+        let mut out = vec![None; self.count()];
+        for r in rows {
+            if let Some(i) = self.at(r.t) {
+                out[i] = f(r).map(|v| (v * 100.0).round() / 100.0);
+            }
+        }
+        out
+    }
+}
+
+fn rows_of(c: &Connection, frame: &Frame, key: &str) -> rusqlite::Result<Vec<Row>> {
+    let id: Option<i64> = c.query_row("SELECT id FROM series WHERE key = ?1", params![key], |r| r.get(0)).optional()?;
+    match id {
+        Some(id) => Ok(frame.merge(Statistics::read_rows(c, id, frame.res_for(key), frame.from, frame.to)?)),
+        None => Ok(vec![]),
+    }
+}
+
+fn label_of(c: &Connection, key: &str) -> rusqlite::Result<String> {
+    Ok(c.query_row("SELECT label FROM series WHERE key = ?1", params![key], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
+}
+
+fn merged(rows: &[Row]) -> Hist {
+    let mut h = Hist::default();
+    rows.iter().filter_map(|r| r.hist.as_ref()).for_each(|x| h.merge(x));
+    h
+}
+
+fn round(v: Option<f64>) -> Value {
+    v.map_or(Value::Null, |v| json!((v * 10.0).round() / 10.0))
+}
+
+/// Answer times of a histogram series: median, 95 % within and the slowest per point.
+fn timing(frame: &Frame, rows: &[Row]) -> Value {
+    json!({
+        "median": frame.line(rows, |r| r.hist.as_ref()?.quantile(0.5)),
+        "p95": frame.line(rows, |r| r.hist.as_ref()?.quantile(0.95)),
+        "max": frame.line(rows, |r| r.hist.as_ref().filter(|h| h.total() > 0).map(|h| f64::from(h.max))),
+    })
+}
+
+fn per_minute(frame: &Frame, rows: &[Row], f: impl Fn(&Hist) -> u64) -> Vec<Option<f64>> {
+    frame.line(rows, |r| r.hist.as_ref().map(|h| f(h) as f64 * 60.0 / frame.step as f64))
+}
+
+// ---------- the four tabs
+
+fn milestone(c: &Connection, frame: &Frame, kind: Option<&str>) -> rusqlite::Result<Value> {
+    let answer = rows_of(c, frame, "ms.answer")?;
+    let wait = rows_of(c, frame, "ms.wait")?;
+    let held = rows_of(c, frame, "ms.held")?;
+    let all = merged(&answer);
+    let worst = answer.iter().filter_map(|r| r.hist.as_ref().map(|h| (r.t, h.failed))).max_by_key(|(_, f)| *f).filter(|(_, f)| *f > 0);
+    let mut kinds: Vec<Value> = vec![];
+    for (id, key, label) in Statistics::series(c, "ms.kind:")? {
+        let h = merged(&frame.merge(Statistics::read_rows(c, id, frame.res.max(300), frame.from, frame.to)?));
+        if h.total() > 0 {
+            kinds.push(json!({ "key": key, "kind": label, "count": h.total(), "median": round(h.quantile(0.5)), "p95": round(h.quantile(0.95)), "max": h.max, "failed": h.failed }));
+        }
+    }
+    kinds.sort_by(|a, b| b["p95"].as_f64().partial_cmp(&a["p95"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+    kinds.truncate(50);
+    let chosen = match kind {
+        Some(k) => {
+            let key = format!("ms.kind:{k}");
+            let id: Option<i64> = c.query_row("SELECT id FROM series WHERE key = ?1", params![key], |r| r.get(0)).optional()?;
+            match id {
+                Some(id) => {
+                    let rows = frame.merge(Statistics::read_rows(c, id, frame.res.max(300), frame.from, frame.to)?);
+                    json!({ "kind": k, "lines": timing(frame, &rows) })
+                }
+                None => Value::Null,
+            }
+        }
+        None => Value::Null,
+    };
+    Ok(json!({
+        "figures": { "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "requests": all.total(), "failed": all.failed, "worstAt": worst.map(|(t, f)| json!({ "t": t * 1000, "failed": f })), "heldBack": held.iter().map(|r| r.v).sum::<f64>().round() },
+        "answer": timing(frame, &answer),
+        "requests": { "all": per_minute(frame, &answer, Hist::total), "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
+        "wait": frame.line(&wait, |r| Some(r.hi)),
+        "kinds": kinds,
+        "chosen": chosen,
+    }))
+}
+
+/// How bad a state is, for "the worst within a point". Gone and unknown count as nothing.
+fn rank(state: &str) -> Option<u8> {
+    match state.split(':').next().unwrap_or("") {
+        "ok" | "on" => Some(0),
+        "fo" | "unl" => Some(1),
+        "down" | "off" => Some(2),
+        _ => None,
+    }
+}
+
+/// For every point the worst state of each entity within it: counts per state and the names of the bad ones.
+/// Points without a sample of the service (it was stopped, or kept no statistics) are null.
+fn sweep(frame: &Frame, alive: &[Row], entities: &[Entity], names_of: impl Fn(&str, &str) -> String) -> Value {
+    let n = frame.count();
+    let mut counts = [vec![0u32; n], vec![0u32; n], vec![0u32; n]];
+    let mut names: [Vec<Vec<String>>; 3] = [vec![vec![]; n], vec![vec![]; n], vec![vec![]; n]];
+    for (_, label, changes) in entities {
+        for i in 0..n {
+            let (start, end) = (frame.from + i as i64 * frame.step, frame.from + (i as i64 + 1) * frame.step);
+            // The state at the start of the point, then every change within it.
+            let before = changes.iter().rev().find(|(t, _)| *t <= start).map(|(_, v)| v.as_str());
+            let within = changes.iter().filter(|(t, _)| *t > start && *t < end).map(|(_, v)| v.as_str());
+            let worst = before.into_iter().chain(within).filter_map(|v| rank(v).map(|r| (r, v))).max_by_key(|(r, _)| *r);
+            if let Some((r, v)) = worst {
+                counts[r as usize][i] += 1;
+                if r > 0 && names[r as usize][i].len() < 12 {
+                    names[r as usize][i].push(names_of(label, v));
+                }
+            }
+        }
+    }
+    let live: HashSet<usize> = alive.iter().filter_map(|r| frame.at(r.t)).collect();
+    let shown = |line: &Vec<u32>| (0..n).map(|i| live.contains(&i).then_some(line[i])).collect::<Vec<_>>();
+    let said = |list: &Vec<Vec<String>>, line: &Vec<u32>| (0..n).map(|i| {
+        let more = line[i] as usize - list[i].len();
+        if list[i].is_empty() { String::new() } else if more > 0 { format!("{}, and {more} more", list[i].join(", ")) } else { list[i].join(", ") }
+    }).collect::<Vec<_>>();
+    json!({ "good": shown(&counts[0]), "middle": shown(&counts[1]), "bad": shown(&counts[2]), "middleNames": said(&names[1], &counts[1]), "badNames": said(&names[2], &counts[2]) })
+}
+
+fn recorders(c: &Connection, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Value> {
+    let alive = rows_of(c, frame, "svc.people")?;
+    let states = Statistics::states_of(c, "rs:", frame.from, frame.to)?;
+    let state = sweep(frame, &alive, &states, |name, v| match v.split_once(':') {
+        Some(("fo", by)) if !by.is_empty() => format!("{name}: {by} stands in"),
+        _ => name.to_string(),
+    });
+    let list: Vec<Value> = states.iter().map(|(key, label, _)| json!({ "id": key.trim_start_matches("rs:"), "name": label })).collect();
+    let id = chosen.map(str::to_string).or_else(|| {
+        let mut l: Vec<&Entity> = states.iter().collect();
+        l.sort_by_key(|(_, label, _)| crate::sysstatus::natural_key(label));
+        l.first().map(|(k, _, _)| k.trim_start_matches("rs:").to_string())
+    });
+    let mut one = Value::Null;
+    if let Some(id) = id {
+        let line = |end: &str, f: fn(&Row) -> Option<f64>| -> rusqlite::Result<Vec<Option<f64>>> { Ok(frame.line(&rows_of(c, frame, &format!("rs:{id}.{end}"))?, f)) };
+        let mut storages = vec![];
+        for (sid, key, label) in Statistics::series(c, &format!("st:{id}:"))? {
+            let rows = frame.merge(Statistics::read_rows(c, sid, frame.res, frame.from, frame.to)?);
+            if !rows.is_empty() {
+                storages.push(json!({ "key": key, "name": label, "pct": frame.line(&rows, |r| Some(r.v)) }));
+            }
+        }
+        one = json!({
+            "id": id, "name": label_of(c, &format!("rs:{id}"))?,
+            "incoming": line("in", |r| Some(r.v))?, "recorded": line("rec", |r| Some(r.v))?,
+            "answer": timing(frame, &rows_of(c, frame, &format!("rs:{id}.answer"))?),
+            "online": line("online", |r| Some(r.v))?, "offline": line("offline", |r| Some(r.v))?,
+            "storages": storages,
+        });
+    }
+    Ok(json!({ "state": state, "recorders": list, "chosen": one }))
+}
+
+/// How long within [from, to) an entity was in each state, and how often it went from online to offline.
+fn shares(changes: &[(i64, String)], from: i64, to: i64) -> (f64, f64, u32) {
+    let (mut on, mut known, mut lost) = (0.0, 0.0, 0);
+    let mut last: Option<&str> = None;
+    for (at, (t, v)) in changes.iter().enumerate() {
+        let start = (*t).max(from);
+        let end = changes.get(at + 1).map_or(to, |(n, _)| *n).min(to);
+        if end > start {
+            match v.as_str() {
+                "on" => on += (end - start) as f64,
+                "off" | "unl" => {}
+                _ => {
+                    last = Some(v);
+                    continue;
+                }
+            }
+            known += (end - start) as f64;
+        }
+        if *t >= from && last == Some("on") && v == "off" {
+            lost += 1;
+        }
+        last = Some(v);
+    }
+    (on, known, lost)
+}
+
+fn cameras(c: &Connection, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Value> {
+    let alive = rows_of(c, frame, "svc.people")?;
+    let states = Statistics::states_of(c, "cam:", frame.from, frame.to)?;
+    let offline = sweep(frame, &alive, &states, |name, _| name.to_string());
+    let now = chrono::Utc::now().timestamp();
+    let end = frame.to.min(now);
+    let mut rows = vec![];
+    for (key, label, changes) in states.iter().take(5000) {
+        let id = key.trim_start_matches("cam:");
+        let bps = rows_of(c, frame, &format!("cam:{id}.bps"))?;
+        let fps = rows_of(c, frame, &format!("cam:{id}.fps"))?;
+        let asked = rows_of(c, frame, &format!("cam:{id}.asked"))?;
+        let avg = |r: &[Row]| (!r.is_empty()).then(|| r.iter().map(|x| x.v).sum::<f64>() / r.len() as f64);
+        let (on, known, lost) = shares(changes, frame.from, end);
+        // 48 points at most for the small curve of a row.
+        let k = bps.len().div_ceil(48).max(1);
+        let spark: Vec<f64> = bps.chunks(k).map(|ch| (ch.iter().map(|x| x.v).sum::<f64>() / ch.len() as f64).round()).collect();
+        rows.push(json!({ "id": id, "name": label, "online": (known > 0.0).then(|| (on / known * 1000.0).round() / 10.0), "lost": lost, "bps": avg(&bps).map(f64::round), "fps": round(avg(&fps)), "asked": round(avg(&asked)), "spark": spark }));
+    }
+    let mut one = Value::Null;
+    if let Some(id) = chosen {
+        let mut streams = vec![];
+        for (sid, key, label) in Statistics::series(c, &format!("cam:{id}.s:"))? {
+            let r = frame.merge(Statistics::read_rows(c, sid, frame.res.max(300), frame.from, frame.to)?);
+            if !r.is_empty() {
+                streams.push(json!({ "key": key, "name": label, "bps": frame.line(&r, |x| Some(x.v)) }));
+            }
+        }
+        one = json!({
+            "id": id, "name": label_of(c, &format!("cam:{id}"))?,
+            "fps": frame.line(&rows_of(c, frame, &format!("cam:{id}.fps"))?, |r| Some(r.v)),
+            "asked": frame.line(&rows_of(c, frame, &format!("cam:{id}.asked"))?, |r| Some(r.v)),
+            "streams": streams,
+        });
+    }
+    Ok(json!({ "offline": offline, "cameras": rows, "chosen": one }))
+}
+
+fn service(c: &Connection, frame: &Frame) -> rusqlite::Result<Value> {
+    let r = |key: &str| rows_of(c, frame, key);
+    let (people, live, archive, exports, sent, memory, cpu, routes, warnings, errors) = (r("svc.people")?, r("svc.live")?, r("svc.archive")?, r("svc.exports")?, r("svc.sent")?, r("svc.memory")?, r("svc.cpu")?, r("svc.route")?, r("svc.warnings")?, r("svc.errors")?);
+    let most = |rows: &[Row]| rows.iter().map(|x| x.hi).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
+    let at_most = |rows: &[Row]| rows.iter().max_by(|a, b| a.hi.partial_cmp(&b.hi).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.t * 1000);
+    let sum = |rows: &[Row]| rows.iter().map(|x| x.v * (frame.step / frame.res).max(1) as f64).sum::<f64>().round();
+    let all = merged(&routes);
+    Ok(json!({
+        "figures": {
+            "people": most(&people), "peopleAt": at_most(&people), "live": most(&live), "liveAt": at_most(&live),
+            "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "warnings": sum(&warnings), "errors": sum(&errors),
+        },
+        "viewing": { "live": frame.line(&live, |x| Some(x.hi)), "archive": frame.line(&archive, |x| Some(x.hi)), "exports": frame.line(&exports, |x| Some(x.hi)) },
+        "sent": frame.line(&sent, |x| Some(x.v)),
+        "memory": frame.line(&memory, |x| Some(x.v)),
+        "cpu": frame.line(&cpu, |x| Some(x.v)),
+        "routes": timing(frame, &routes),
+    }))
+}
+
+// ---------- taking a sample
+
+/// What a sample needs that is not counted between samples: kept by the loop of `run`.
+struct Taking {
+    failover: Vec<(String, String)>,
+    failover_read: Option<Instant>,
+    cpu: Option<(Instant, f64)>,
+    sent: u64,
+    warnings: u64,
+    errors: u64,
+    held: Option<u64>,
+}
+
+fn gather(app: &AppState, w: Window, k: &mut Taking) -> Sample {
+    let mut s = Sample::default();
+    s.hist("ms.answer", "Milestone", true, w.milestone);
+    s.gauge("ms.wait", "Longest wait for a slot", true, w.wait_most as f64);
+    for (kind, h) in w.kinds {
+        s.hist(format!("ms.kind:{kind}"), kind, false, h);
+    }
+    // Counted by the client since the start of the service: written as the number within the sample.
+    let held = crate::milestone::stats()["requests"]["heldBack"].as_u64().unwrap_or(0);
+    s.gauge("ms.held", "Requests held back", true, held.saturating_sub(k.held.unwrap_or(held)) as f64);
+    k.held = Some(held);
+    s.hist("svc.route", "Pages", true, w.routes);
+    s.gauge("svc.people", "People signed in", true, app.people() as f64);
+    s.gauge("svc.live", "Live streams", true, app.live.figures()["streams"].as_f64().unwrap_or(0.0));
+    s.gauge("svc.archive", "Archive sessions", true, app.archive.open() as f64);
+    s.gauge("svc.exports", "Exports writing", true, app.exports.figures()["writing"].as_f64().unwrap_or(0.0));
+    let sent = SENT.load(Relaxed);
+    s.gauge("svc.sent", "Sent to browsers", true, sent.saturating_sub(k.sent) as f64 / EVERY as f64);
+    k.sent = sent;
+    let (warnings, errors) = (WARNINGS.load(Relaxed), ERRORS.load(Relaxed));
+    s.gauge("svc.warnings", "Warnings", true, warnings.saturating_sub(k.warnings) as f64);
+    s.gauge("svc.errors", "Errors", true, errors.saturating_sub(k.errors) as f64);
+    (k.warnings, k.errors) = (warnings, errors);
+    if let Some((now, _, _)) = crate::win::process_memory() {
+        s.gauge("svc.memory", "Memory", true, now as f64 / 1048576.0);
+    }
+    if let Some(busy) = crate::win::process_cpu_seconds() {
+        let at = Instant::now();
+        if let Some((then, before)) = k.cpu {
+            let cpus = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+            let wall = at.duration_since(then).as_secs_f64();
+            if wall > 0.0 {
+                s.gauge("svc.cpu", "Processor", true, ((busy - before) / wall / cpus * 100.0).clamp(0.0, 100.0));
+            }
+        }
+        k.cpu = Some((at, busy));
+    }
+    if let Some(status) = app.sysstatus.sampled() {
+        let mut states = vec![];
+        let (mut online, mut offline, mut unlicensed) = (0, 0, 0);
+        for r in &status.recorders {
+            let key = format!("rs:{}", r.id.to_lowercase());
+            let failover = k.failover.iter().find(|(host, _)| !host.is_empty() && host.eq_ignore_ascii_case(&r.host)).map(|(_, name)| name.clone());
+            let state = match (r.enabled, failover, r.ok, r.unreachable || r.attach.is_some()) {
+                (false, _, _, _) => "dis".to_string(),
+                (true, Some(by), _, _) => format!("fo:{by}"),
+                (true, None, true, _) => "ok".to_string(),
+                (true, None, false, true) => "down".to_string(),
+                _ => "unk".to_string(),
+            };
+            states.push((key.clone(), r.name.clone(), state));
+            if let Some(h) = w.recorders.get(&r.id.to_lowercase()) {
+                s.hist(format!("{key}.answer"), r.name.clone(), true, h.clone());
+            }
+            if let Some(b) = r.bytes_per_second {
+                s.gauge(format!("{key}.in"), r.name.clone(), true, b as f64);
+            }
+            if let Some(b) = r.recorded_bytes_per_second {
+                s.gauge(format!("{key}.rec"), r.name.clone(), true, b as f64);
+            }
+            if r.enabled {
+                s.gauge(format!("{key}.online"), r.name.clone(), true, r.cameras_online as f64);
+                s.gauge(format!("{key}.offline"), r.name.clone(), true, r.cameras_offline as f64);
+            }
+            for st in &r.storages {
+                if let Some(p) = st.percent {
+                    s.gauge(format!("st:{}:{}.pct", r.id.to_lowercase(), st.id.to_lowercase()), st.name.clone(), true, p);
+                }
+            }
+        }
+        for (row, streams) in &status.cameras {
+            let key = format!("cam:{}", row.id.to_lowercase());
+            let state = match row.state {
+                crate::sysstatus::CamState::Online => "on",
+                crate::sysstatus::CamState::Offline => "off",
+                crate::sysstatus::CamState::Unlicensed => "unl",
+                crate::sysstatus::CamState::Disabled => "dis",
+                crate::sysstatus::CamState::Unknown => "unk",
+            };
+            match row.state {
+                crate::sysstatus::CamState::Online => online += 1,
+                crate::sysstatus::CamState::Offline => offline += 1,
+                crate::sysstatus::CamState::Unlicensed => unlicensed += 1,
+                _ => {}
+            }
+            states.push((key.clone(), row.name.clone(), state.to_string()));
+            if !streams.is_empty() {
+                s.gauge(format!("{key}.bps"), row.name.clone(), false, streams.iter().map(|x| x.bps).sum::<u64>() as f64);
+                for x in streams {
+                    let what = match (x.recording, x.live) {
+                        (true, true) => "recorded and live",
+                        (true, false) => "recorded",
+                        (false, true) => "live",
+                        _ => "not used",
+                    };
+                    s.gauge(format!("{key}.s:{}", x.id.to_lowercase()), format!("{} ({what})", x.name), false, x.bps as f64);
+                }
+            }
+            if let Some(f) = row.fps {
+                s.gauge(format!("{key}.fps"), row.name.clone(), false, f);
+            }
+            if let Some(f) = row.fps_requested {
+                s.gauge(format!("{key}.asked"), row.name.clone(), false, f);
+            }
+        }
+        s.gauge("sys.online", "Cameras online", true, f64::from(online));
+        s.gauge("sys.offline", "Cameras offline", true, f64::from(offline));
+        s.gauge("sys.unlicensed", "Cameras not licensed", true, f64::from(unlicensed));
+        s.states = Some(states);
+    }
+    s
+}
+
+/// Seconds until the next multiple of `EVERY` on the clock.
+fn until_next() -> Duration {
+    let ms = chrono::Utc::now().timestamp_millis();
+    let every = EVERY * 1000;
+    Duration::from_millis(u64::try_from(every - ms.rem_euclid(every)).unwrap_or(1000).max(200))
+}
+
+/// Takes a sample every 30 s while statistics are kept, for as long as the service runs.
+pub async fn run(app: Arc<AppState>) {
+    let mut k = Taking { failover: vec![], failover_read: None, cpu: None, sent: SENT.load(Relaxed), warnings: WARNINGS.load(Relaxed), errors: ERRORS.load(Relaxed), held: None };
+    let mut pruned: Option<Instant> = None;
+    loop {
+        tokio::time::sleep(until_next()).await;
+        let w = take();
+        let settings = Settings::read(&app.store);
+        if !settings.keep {
+            k.held = None;
+            continue;
+        }
+        // Read all the time while statistics are kept, not only while somebody looks at the status.
+        app.sysstatus.touch();
+        if k.failover_read.is_none_or(|at| at.elapsed() >= FAILOVER_EVERY) {
+            k.failover_read = Some(Instant::now());
+            if let Some(ms) = app.conn.client() {
+                if let Ok(all) = crate::api::servers::failover_all(&ms).await {
+                    k.failover = failover_hosts(&all);
+                }
+            }
+        }
+        let sample = gather(&app, w, &mut k);
+        let at = chrono::Utc::now().timestamp();
+        let at = at - at.rem_euclid(EVERY);
+        let prune = pruned.is_none_or(|p| p.elapsed() >= PRUNE_EVERY);
+        if prune {
+            pruned = Some(Instant::now());
+        }
+        let stats = app.statistics.clone();
+        let wrote = tokio::task::spawn_blocking(move || {
+            stats.write(at, sample);
+            if prune {
+                stats.prune(at, settings.max_mb.saturating_mul(1048576));
+            }
+        })
+        .await;
+        if let Err(e) = wrote {
+            crate::error!("statistics stopped unexpectedly {}", crate::log::kv("said", &e.to_string()));
+        }
+    }
+}
+
+/// Host name and name of every failover server, out of what `failover_all` answers.
+fn failover_hosts(all: &Value) -> Vec<(String, String)> {
+    let rows = all["groups"].as_array().into_iter().flatten().flat_map(|g| g["servers"].as_array().into_iter().flatten()).chain(all["ungrouped"].as_array().into_iter().flatten());
+    rows.map(|f| (f["hostName"].as_str().unwrap_or("").trim().to_string(), f["name"].as_str().unwrap_or("").to_string())).filter(|(h, _)| !h.is_empty()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> Statistics {
+        let dir = std::env::temp_dir().join(format!("oxc-stats-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Statistics::new(dir.join("statistics.db"))
+    }
+
+    fn hist(times: &[u64]) -> Hist {
+        let mut h = Hist::default();
+        times.iter().for_each(|t| h.add(*t, true));
+        h
+    }
+
+    #[test]
+    fn answer_times_add_up_and_give_their_median_and_95th_percentile() {
+        let mut h = hist(&[10; 90]);
+        h.merge(&hist(&[2000; 10]));
+        h.add(40, false);
+        assert_eq!((h.total(), h.failed, h.max), (101, 1, 2000));
+        let median = h.quantile(0.5).unwrap();
+        assert!((7.0..=10.0).contains(&median), "{median}");
+        let p95 = h.quantile(0.95).unwrap();
+        assert!((1500.0..=2000.0).contains(&p95), "{p95}");
+        assert_eq!(Hist::from_bytes(&h.bytes()), Some(h.clone()));
+        assert_eq!(Hist::default().quantile(0.5), None);
+        assert!(Hist::from_bytes(&[1, 2, 3]).is_none());
+    }
+
+    fn point(key: &str, fine: bool, v: f64) -> Point {
+        Point { key: key.into(), label: key.into(), fine, val: Val::Gauge(v) }
+    }
+
+    #[test]
+    fn a_series_is_written_fine_and_as_five_minute_and_hourly_averages_with_lowest_and_highest() {
+        let s = temp("write");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        for (i, v) in [10.0, 20.0, 30.0].into_iter().enumerate() {
+            s.write(t0 + i as i64 * EVERY, Sample { points: vec![point("svc.people", true, v), point("cam:a.fps", false, v)], states: None });
+        }
+        let db = s.lock();
+        let c = db.conn.as_ref().unwrap();
+        let id = |key: &str| c.query_row("SELECT id FROM series WHERE key = ?1", [key], |r| r.get::<_, i64>(0)).unwrap();
+        let fine = Statistics::read_rows(c, id("svc.people"), EVERY, t0, t0 + 3600).unwrap();
+        assert_eq!(fine.iter().map(|r| r.v).collect::<Vec<_>>(), vec![10.0, 20.0, 30.0]);
+        let five = Statistics::read_rows(c, id("svc.people"), 300, t0, t0 + 3600).unwrap();
+        assert_eq!(five.len(), 1);
+        assert_eq!((five[0].v, five[0].lo, five[0].hi), (20.0, 10.0, 30.0));
+        assert_eq!(Statistics::read_rows(c, id("cam:a.fps"), EVERY, t0, t0 + 3600).unwrap().len(), 0, "a single camera has no 30-s points");
+        assert_eq!(Statistics::read_rows(c, id("cam:a.fps"), 3600, t0, t0 + 3600).unwrap()[0].hi, 30.0);
+    }
+
+    #[test]
+    fn a_state_is_written_when_it_changes_and_gone_when_its_thing_is() {
+        let s = temp("states");
+        let t0 = 1_800_000_000;
+        let states = |list: &[(&str, &str)]| Some(list.iter().map(|(k, v)| (k.to_string(), format!("name of {k}"), v.to_string())).collect());
+        s.write(t0, Sample { points: vec![], states: states(&[("cam:a", "on"), ("cam:b", "on")]) });
+        s.write(t0 + 30, Sample { points: vec![], states: states(&[("cam:a", "on"), ("cam:b", "off")]) });
+        s.write(t0 + 60, Sample { points: vec![], states: states(&[("cam:a", "on")]) });
+        let db = s.lock();
+        let c = db.conn.as_ref().unwrap();
+        let all = Statistics::states_of(c, "cam:", t0, t0 + 100).unwrap();
+        assert_eq!(all[0].2, vec![(t0, "on".to_string())]);
+        assert_eq!(all[1].2, vec![(t0, "on".into()), (t0 + 30, "off".into()), (t0 + 60, "gone".into())]);
+    }
+
+    #[test]
+    fn the_worst_state_within_a_point_counts_and_names_who_had_it() {
+        let frame = Frame { from: 0, to: 300, res: 30, step: 100 };
+        let alive: Vec<Row> = [0, 100, 200].iter().map(|t| Row { t: *t, v: 1.0, lo: 1.0, hi: 1.0, hist: None }).collect();
+        let entities = vec![
+            ("cam:a".to_string(), "Gate".to_string(), vec![(0, "on".to_string()), (150, "off".to_string()), (160, "on".to_string())]),
+            ("cam:b".to_string(), "Yard".to_string(), vec![(0, "on".to_string())]),
+        ];
+        let v = sweep(&frame, &alive[..2], &entities, |n, _| n.to_string());
+        assert_eq!(v["bad"], json!([0, 1, null]), "the point without a sample of the service is null");
+        assert_eq!(v["good"], json!([2, 1, null]));
+        assert_eq!(v["badNames"][1], json!("Gate"));
+    }
+
+    #[test]
+    fn online_time_and_outages_are_reckoned_from_the_changes() {
+        let changes = vec![(0, "on".to_string()), (100, "off".to_string()), (150, "on".to_string()), (200, "gone".to_string())];
+        let (on, known, lost) = shares(&changes, 50, 300);
+        assert_eq!((on, known, lost), (100.0, 150.0, 1));
+    }
+
+    #[test]
+    fn the_oldest_go_first_once_the_file_is_over_its_size() {
+        let s = temp("prune");
+        let day = 86400;
+        let t0 = 1_800_000_000 - 1_800_000_000 % day;
+        for d in 0..5 {
+            for i in 0..40 {
+                s.write(t0 + d * day + i * 3600, Sample { points: (0..40).map(|k| point(&format!("cam:{k}.fps"), false, 1.0)).collect(), states: None });
+            }
+        }
+        let (before, since) = s.usage();
+        assert_eq!(since, Some(t0));
+        s.prune(t0 + 5 * day, before / 2);
+        let (after, since) = s.usage();
+        assert!(after <= before / 2 && since.is_some_and(|s| s > t0), "{before} -> {after}, {since:?}");
+        s.delete_all().unwrap();
+        assert_eq!(s.usage(), (0, None));
+    }
+
+    #[test]
+    fn a_range_is_checked_and_its_points_are_at_most_some_hundreds() {
+        let now = 1_800_000_000;
+        let q = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        assert!(Ask::parse("nothing", &q(&[]), now).is_err());
+        assert!(Ask::parse("service", &q(&[("from", "2000"), ("to", "1000")]), now).is_err());
+        let a = Ask::parse("cameras", &q(&[("camera", "AB-12"), ("recorder", "x y")]), now).unwrap();
+        assert_eq!((a.camera.as_deref(), a.recorder.as_deref(), a.to - a.from), (Some("ab-12"), None, 86400));
+        let f = Frame::of(now - 86400, now, now);
+        assert_eq!((f.res, f.step), (300, 300));
+        assert!(f.count() <= POINTS as usize + 1);
+        let f = Frame::of(now - 3600, now, now);
+        assert_eq!((f.res, f.step), (EVERY, EVERY));
+        let f = Frame::of(now - 200 * 86400, now, now);
+        assert_eq!(f.res, 3600);
+        assert!(f.count() <= POINTS as usize + 1);
+    }
+}

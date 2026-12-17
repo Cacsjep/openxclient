@@ -1,6 +1,7 @@
 //! The system status: every recording server with its storages, and every camera with how it
-//! is, kept in memory and filled only while someone looks at it. A request for the status
-//! counts as looking for 90 seconds; after that nothing is asked any more, of anybody.
+//! is, kept in memory and filled only while someone looks at it, or while statistics are kept
+//! (statistics.rs touches it every 30 s). A request for the status counts as looking for 90
+//! seconds; after that nothing is asked any more, of anybody.
 //!
 //! What there is comes from the configuration API (three lists, every five minutes; never a
 //! task); how it is comes from each recording server itself, over SOAP (recorders.rs): its state
@@ -686,6 +687,12 @@ impl Inner {
     }
 }
 
+/// What the statistics take of the snapshot.
+pub struct Sampled {
+    pub recorders: Vec<RecorderOut>,
+    pub cameras: Vec<(DeviceRow, Vec<crate::recorders::StreamStatistics>)>,
+}
+
 /// The snapshot and what keeps it filled. One per service.
 pub struct SysStatus {
     inner: Mutex<Inner>,
@@ -724,6 +731,22 @@ impl SysStatus {
     pub fn device(&self, camera_id: &str) -> Option<DeviceRow> {
         let inner = self.inner.lock().unwrap();
         inner.by_id.get(&camera_id.to_lowercase()).and_then(|i| inner.cameras.get(*i)).map(|c| inner.row(c))
+    }
+
+    /// For the statistics: every recording server and camera as an administrator sees them, the cameras with the
+    /// streams their recording server named (only while it says how the camera is). None until a round finished.
+    pub fn sampled(&self) -> Option<Sampled> {
+        let inner = self.inner.lock().unwrap();
+        if !inner.ready || inner.of.is_none() {
+            return None;
+        }
+        let rows = inner.rows(None);
+        let recorders = inner.recorders.iter().map(|r| inner.recorder_out(r, &rows)).collect();
+        let cameras = rows.into_iter().map(|row| {
+            let streams = if row.bytes_per_second.is_some() { inner.dev.get(&row.id.to_lowercase()).and_then(|d| d.statistics.as_ref()).map(|s| s.streams.clone()).unwrap_or_default() } else { vec![] };
+            (row, streams)
+        }).collect();
+        Some(Sampled { recorders, cameras })
     }
 
     /// What `GET /api/status/system` answers.

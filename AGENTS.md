@@ -304,6 +304,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\servers.rs` | Recording server settings and parts, storages, failover servers and groups, mobile server. |
 | `api\streams.rs` | The streams of a camera as one list (`PUT cameras/{id}/streams`: `{use: {streams, was}}`): checked as a whole (`checked`, `clash`), written (`write`: add, one `PATCH`, remove; a refused change takes the added ones out again), read back; one Activity entry (`words`). |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
+| `api\statistics.rs` | The routes of the statistics, administrators only: a tab (`read`), its CSV (`csv`), the settings (`settings`, `put_settings`; setting `statistics`), `delete_all`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
 | `api\warnings.rs` | The warning on a user in several roles (`access`, part of `/api/data`) and what administrators dismissed (`dismiss`, `POST /api/warnings/dismiss`; setting `warningsDismissed`: per SID the role ids of then). It holds for every administrator until the user gets a role that was not among them. |
 | `datafolder.rs` | The data folder as the installer leaves it (`--prepare-data`): `prepare` (trusted, or set aside and made anew), `make`, `set_aside` (section 2.4). |
@@ -315,6 +316,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `models.rs` | Shared data types; `moment` (how a moment is written in a sentence, 4.4). |
 | `store.rs` | SQLite (`openxclient.db`, WAL): schema, settings, groups, views, audit, work schedules, open tasks. Writers named `try_…` report a failed write (routes answer 500); every failed write is an ERROR line. |
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
+| `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`). |
 | `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
 | `recorders.rs` | Recorder side: SOAP login for the recorder token, recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
@@ -395,6 +397,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `timeprofiles.js` | The calendar part of a time profile page (`calendarPart`, hung in by `thingPage` of `rules.js`): appointments under the day they start on, series as one sentence each (`seriesWords`, `daysWords`), add, change and remove dialogs; times on the management server's wall clock (`wall`, `stamp`). |
 | `tour.js` | The first-start tour (`offerTour`, called by `shell({fresh})` of `app.js`): five pages in one `ak-dialog`, one set for administrators and one for everybody else (`pages(admin)`), each a small drawing of lines and the accent (`ART`, classes `.tour-art` in `app.css`) over one or two paragraphs; × and Escape close, Skip, Back, Next, Done, ← →, dots. Rules in 4.5. |
 | `alarmdefs.js` | Alarm definitions: the parts Trigger / When / Handling (`parts`), the wizard of a new one, the page, copy (asks a name), delete, owner picker; the event as one tree of its groups (`eventControl`, `pickEvent`; the events of a group read by `alarmdefs/choices`, once per page or wizard).; the list: the chosen definition on the left, the definitions by event group on the right (owner's decision; stacked, list first, when narrow) (`defDetail`: trigger event and sources, then Active, Alarm, Time limit, Close, related cameras) |
+| `statistics.js` | Statistics: the page (`statisticsPage`, key `statistics`, from the button at the foot of the Overview): range, tabs Milestone, Recording servers, Cameras, This service; charts drawn here as SVG elements (`chart`: one measure per axis, crosshair and tip, arrow keys, colours `--st-1` to `--st-4` of `app.css`), tables. Its settings (`statisticsSettings`, key `statsettings`, under System › OpenXClient). |
 | `walls.js` | XVideo-Wall in the Configuration (kind `walls` of `rules.js`, administrators only): the list as strips Entry, When → Who → Shows, For (`strip`, `hooks.list`), the page as a card of those blocks (`card`, `entryPage`), each opening its step of the wizard Entry, When, Who, Shows, For (`edit`; the event and its sources by rule look-aheads, `pickEvent`), Show now (`showNow`, also in the menu by `hooks.more`), delete; names of XProtect views read once (`readXViews`). |
 
 **Page contract:** `mount(box, {chrome, param, options, signOut})` returns `{update, dirty, save, stop}`.
@@ -490,6 +493,10 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
     archive session plays), `exportsMaxTotalGb` (20, 1 to 10000: all exports together).
   - `logLevel` (`{level, parts}`; Detailed and parts are never stored) and `logLimits`
     (`{fileMb, keepDays, totalMb}`, defaults 20 MB a file, 30 days, 500 MB together).
+- `statistics.db` (+ WAL files): the statistics (`statistics.rs`), a SQLite file of its own so that its size is its
+  own: series, points at 30 s (7 days), 5 minutes (30 days) and an hour (until the size), states of recording servers
+  and cameras when they change. At most the size of the setting `statistics` (`{keep, maxMb}`, default on and 1024 MB,
+  100 MB to 100 GB); the oldest days go first. Deleted by "Delete all statistics…".
 - `openxclient.log` and rotated `openxclient-<day>-<time>.log` (section 2.7).
 - `support\`: a server report waiting for its one download (deleted when read, after 10 minutes, and
   anything left from an earlier run at the first tidy after the start).
@@ -582,12 +589,13 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 
    | Limit a minute | What |
    | --- | --- |
+   | 120 | tabs of the statistics |
    | 120 | PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
    | 60 | checks of the redirect address (page External identity provider); PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
    | 20 | external sign-ins begun, per address (100 for all); alarm statistics read; alarm list (newest 1000; changes 500) |
-   | 6 | Activity, Log and Milestone's logs as CSV (together); alarm statistics as a file |
+   | 6 | Activity, Log and Milestone's logs as CSV (together); alarm statistics as a file; statistics as CSV |
 
    Two give what there is instead of a 429: `data?refresh` (30 a minute throw the shared reading away,
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
@@ -650,7 +658,12 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   user-defined events were measured). Not tied to it: `places` of `live.rs` and the device groups of XVideo-Wall. Lines "configuration changes followed" / "… no longer followed
   changes=N", failures through `trouble` (part `changes`).
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
-  mode is open, 4.5).
+  mode is open, 4.5), **and all the time while statistics are kept**.
+- **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
+  answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
+  bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
+  thread for blocking work; the failover servers are read every 5 minutes (service account) to tell "on failover";
+  pruned every 10 minutes. Nothing is asked of Milestone only for statistics but those failover reads.
 - Background work logs with `rid=-`. What repeats is written with `log::trouble(part, key, text)`: WARN
   the first time, DEBUG while it lasts, and `log::recovered` writes one INFO line when it works again.
 
@@ -763,7 +776,8 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Roles, users, members (`Directory`) | login | 5 min | changes |
 | What a user sees (`Me::sees`) | session | 5 min | changes |
 | Recording servers (`Conn::recorders`) | one | 5 min | changes |
-| System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched |
+| System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched (never while statistics are kept) |
+| Statistics: the window of calls, the running averages of the coarse points, the failover hosts | one; series | 30 s; until their 5-minute or hour is over; 5 min | the sample, time |
 | Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
 | Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
 | Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
@@ -958,7 +972,7 @@ some failed; the page must show them.
 
 | Area | Entry names and details |
 | --- | --- |
-| Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
+| Own | "Statistics downloaded" (`<tab>, <from> to <to>; N rows as CSV`), "Statistics settings changed" (`kept: on -> off; at most: 1024 MB -> 2048 MB`), "Statistics deleted" (`N MB`), "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Playback limit changed" (`<role>: camera “x”: always → time profile “Day shift”, the last 4 hours`). "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
@@ -1592,7 +1606,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
-certificate included), `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
+certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
 `groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `warnings` (dismissing them), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
 open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
@@ -3044,6 +3058,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   an output activated, deactivated or triggered by hand.
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
   exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server.
+- Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
   server report for administrators (2.8), Milestone audit and system logs, own certificate, installer.
 - Viewing mode: tree of cameras, camera groups, own views (private or shared by an administrator) and

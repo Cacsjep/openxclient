@@ -571,6 +571,7 @@ impl Logger {
 pub fn emit(level: Level, part: &str, text: &str) {
     let now = chrono::Local::now();
     let line = line_of(now, level, part, &rid(), text);
+    crate::statistics::logged(level);
     show(&line);
     let Some(lock) = LOG.get() else { return };
     lock.lock().unwrap_or_else(|e| e.into_inner()).put(&line, now);

@@ -835,6 +835,7 @@ impl Browser {
         };
         let went = self.put(message).await;
         if went {
+            crate::statistics::sent(size as u64);
             (self.sent, self.bytes) = (self.sent + 1, self.bytes + size as u64);
         }
         went
