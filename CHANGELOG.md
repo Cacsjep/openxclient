@@ -7,6 +7,10 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+### Added
+
+- The smart bar changes each Viewing setting of the Client Settings at once: stream statistics, recording and motion dots, camera name, picture and the sound of a new alarm.
+
 ### Changed
 
 - The feature completeness page is one table that can be searched, filtered by status, plan, effort and client, grouped and sorted; the address keeps the choice, so a view can be shared.

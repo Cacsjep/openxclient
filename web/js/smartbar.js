@@ -12,7 +12,7 @@ import { h, ic, icon, svg, keep, kept, byName, toast, when } from './util.js';
 import { get } from './api.js';
 import { S, CAM_TONE, onReset } from './state.js';
 import { go, view } from './nav.js';
-import { client, comboOf, setTheme, theme } from './client.js';
+import { client, comboOf, setClient, setTheme, theme } from './client.js';
 import { allNodes as treeNodes } from './tree.js';
 import { lastStatus, rereadTree } from './status.js';
 import { serversData, rereadServers } from './servers.js';
@@ -160,6 +160,20 @@ async function goToTime(now) {
   } } });
 }
 
+// Each Viewing setting of Client Settings as the one command that changes it from how it is now (owner's wish), so the
+// dialog need not be opened. In the Viewing mode only, as the dialog.
+function viewingSettings(cmd) {
+  const set = (key, value) => () => setClient(key, value);
+  const words = 'client settings viewing';
+  return [
+    client.stats ? cmd('Hide stream statistics', ic('pulse'), set('stats', false), `${words} fps bitrate figures`) : cmd('Show stream statistics', ic('pulse'), set('stats', true), `${words} fps bitrate figures`),
+    client.dots ? cmd('Hide recording and motion dots', ic('camera'), set('dots', false), `${words} rec`) : cmd('Show recording and motion dots', ic('camera'), set('dots', true), `${words} rec`),
+    client.name === 'always' ? cmd('Camera name on hover', ic('tag'), set('name', 'hover'), `${words} title label`) : cmd('Camera name always', ic('tag'), set('name', 'always'), `${words} title label`),
+    client.fit === 'keep' ? cmd('Fill the pane', ic('square'), set('fit', 'fill'), `${words} picture aspect ratio stretch`) : cmd('Keep aspect ratio', ic('square'), set('fit', 'keep'), `${words} picture fill pane`),
+    client.sound ? cmd('Sound for a new alarm off', ic('bell'), set('sound', false), `${words} chime mute`) : cmd('Sound for a new alarm on', ic('bell'), set('sound', true), `${words} chime`),
+  ];
+}
+
 function commands() {
   const mode = shell?.mode();
   const now = shown();
@@ -173,6 +187,7 @@ function commands() {
     cmd('Alarms', ic('bell'), () => view('alarms'), 'panel'),
     cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
     mode === 'viewing' ? cmd('Client Settings', ic('tune'), () => shell.settings(), 'options preferences key') : null, // as in the corner: in the Viewing mode only (owner's decision)
+    ...(mode === 'viewing' ? viewingSettings(cmd) : []),
     theme() === 'light' ? cmd('Dark theme', ic('moon'), () => setTheme('dark'), 'colours') : cmd('Light theme', ic('sun'), () => setTheme('light'), 'colours'),
     full ? cmd('Leave full screen', FULL, () => document.exitFullscreen?.().catch(() => {}), 'fullscreen') : cmd('Full screen', FULL, () => document.documentElement.requestFullscreen?.().catch(() => toast('The browser did not allow full screen.', { kind: 'bad' })), 'fullscreen'),
     S.docs ? cmd('Documentation', ic('help'), () => window.open('docs/index.html', '_blank', 'noopener'), 'help manual') : null,

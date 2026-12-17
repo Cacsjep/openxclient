@@ -56,6 +56,7 @@ folders of a group or view).
 | **Go to a time…** | What the Viewing mode shows, in Archive at the date and time you type |
 | **Alarms** | The list of the alarms in the Viewing mode |
 | **Client Settings** | The [Client Settings](../../viewing/views/#client-settings), in the Viewing mode |
+| **Show stream statistics**, **Hide stream statistics**, **Show recording and motion dots**, **Hide recording and motion dots**, **Camera name always**, **Camera name on hover**, **Keep aspect ratio**, **Fill the pane**, **Sound for a new alarm on**, **Sound for a new alarm off** | Each Viewing setting of the Client Settings changed at once, without the dialog; the command offers the other value than the one set. In the Viewing mode |
 | **Light theme**, **Dark theme** | The other theme |
 | **Full screen**, **Leave full screen** | The whole screen for OpenXClient |
 | **Documentation** | This documentation, when the service carries it |
