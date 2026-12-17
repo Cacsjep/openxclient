@@ -64,7 +64,7 @@ async fn page(request: Request) -> Response {
                 [
                     (header::CONTENT_TYPE, content_type(path)),
                     (header::CACHE_CONTROL, "no-store".to_string()),
-                    (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
+                    (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
                 ],
                 file.data.into_owned(),

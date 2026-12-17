@@ -1,5 +1,5 @@
 //! Dashboards: a cell of a view of XProtect that shows widgets (buttons, a clock, alarms, states,
-//! an audio stream, a picture, a web page) instead of a camera. The whole dashboard is kept in the
+//! an audio stream, a picture) instead of a camera. The whole dashboard is kept in the
 //! view item itself, as a plug-in's cell is kept (6.13), so it lives at Milestone with the view.
 //! Only administrators put one into a view or change it (`viewing.rs`); everything read back from
 //! Milestone is checked again here, as anybody who may change the view elsewhere may change it.
@@ -42,9 +42,8 @@ fn id_of(v: Option<&Value>) -> Result<String, String> {
     v.and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or_else(|| "A button names what it does by its id.".to_string())
 }
 
-/// The address of an audio stream, a picture or a web page: https, a host, no login in it, and
-/// never this service or this computer (a page of the service in a frame could leave the sandbox;
-/// the page checks it again with the address it was opened with).
+/// The address of an audio stream or a picture: https, a host, no login in it, and never this
+/// service or this computer (the page checks it again with the address it was opened with).
 pub fn address(raw: &str, own_host: Option<&str>) -> Result<String, String> {
     let raw = raw.trim();
     if raw.len() > 2000 || raw.chars().any(char::is_control) {
@@ -108,7 +107,7 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
             let of = w.get("of").and_then(Value::as_str).filter(|s| ["recorders", "cameras"].contains(s)).ok_or("A state widget shows recording servers or cameras.")?;
             put("of", json!(of));
         }
-        "audio" | "image" | "web" => {
+        "audio" | "image" => {
             put("url", json!(address(w.get("url").and_then(Value::as_str).unwrap_or(""), own_host)?));
             put("title", json!(text(w, "title", 60, false)?));
             if kind == "image" {
@@ -181,7 +180,7 @@ mod tests {
         let d = checked(&json!({ "v": 1, "extra": 1, "widgets": [
             { "id": "a1", "kind": "button", "x": 0, "y": 0, "w": 6, "h": 4, "text": "Gate \"open\" <b>&", "colour": "red", "ask": "Sure?", "action": { "kind": "event", "id": "6EB95DD6-7CCC-4BCE-99F8-AF0D0B582D77", "name": "Gate", "more": 1 }, "onclick": "x" },
             { "kind": "clock", "x": 6, "y": 0, "w": 6, "h": 4, "note": "Night shift" },
-            { "kind": "web", "x": 0, "y": 4, "w": 24, "h": 20, "url": "https://example.com/a?b=1&c=<2>", "title": "Departures" } ] }), Some("oxc.example")).unwrap();
+            { "kind": "image", "x": 0, "y": 4, "w": 24, "h": 20, "url": "https://example.com/a?b=1&c=<2>", "title": "Departures", "every": 60 } ] }), Some("oxc.example")).unwrap();
         assert!(d.get("extra").is_none() && d["widgets"][0].get("onclick").is_none() && d["widgets"][0]["action"].get("more").is_none());
         assert_eq!(d["widgets"][0]["action"]["id"], "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77");
         let xml = item("i", "c", &d);
@@ -192,11 +191,12 @@ mod tests {
     }
 
     #[test]
-    fn a_dashboard_refuses_what_could_leave_its_frame_or_its_place() {
+    fn a_dashboard_refuses_what_could_leave_its_place_and_has_no_web_page() {
         for url in ["http://example.com/", "javascript:alert(1)", "https://user:pw@example.com/", "https://localhost/", "https://127.0.0.1:5290/", "https://[::1]/", "https://OXC.example./", "https://x.localhost/", "data:text/html,x", "https://"] {
-            assert!(one(json!({ "kind": "web", "url": url })).is_err(), "{url}");
+            assert!(one(json!({ "kind": "image", "url": url })).is_err(), "{url}");
         }
-        assert!(one(json!({ "kind": "web", "url": "https://example.com/" })).is_ok());
+        assert!(one(json!({ "kind": "image", "url": "https://example.com/" })).is_ok());
+        assert!(one(json!({ "kind": "web", "url": "https://example.com/" })).is_err(), "no web page (4.5)");
         assert!(one(json!({ "kind": "clock", "x": 20, "w": 6 })).is_err(), "outside");
         assert!(one(json!({ "kind": "script" })).is_err());
         assert!(one(json!({ "kind": "button", "text": "x", "colour": "pink", "action": { "kind": "event", "id": "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77" } })).is_err());
