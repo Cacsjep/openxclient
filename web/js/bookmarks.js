@@ -61,7 +61,7 @@ export async function bookmarkDialog({ b = null, camera, at = Date.now(), may = 
     title: adding ? 'Add bookmark' : b.header || 'Bookmark',
     body,
     enter: false,
-    cancel: editable ? 'Cancel' : 'Close',
+    cancel: editable ? 'Cancel' : null,
     primary: editable
       ? { label: adding ? 'Add' : 'Save', run: async () => { const v = values(); if (adding) await post('bookmarks', { camera: camera.id, ...v }); else await put(`bookmarks/${b.id}`, v); } }
       : { label: 'Close', run: async () => {} },

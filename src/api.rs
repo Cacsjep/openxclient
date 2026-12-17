@@ -42,6 +42,7 @@ pub(crate) mod external;
 mod events;
 mod eventlog;
 mod bookmarks;
+mod locks;
 mod dashboards;
 mod timeprofiles;
 mod roles;
@@ -3298,6 +3299,8 @@ pub fn routes() -> Router<App> {
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
         .route("/api/bookmarks/{id}", put(bookmarks::change).delete(bookmarks::remove))
+        .route("/api/locks", get(locks::list).post(locks::create))
+        .route("/api/locks/{id}", delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
         .route("/api/exports", get(viewing::exports).post(viewing::start_export))
         .route("/api/exports/{id}", delete(viewing::remove_export))
@@ -4805,7 +4808,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (3, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
@@ -8722,6 +8725,103 @@ mod tests {
             let entries = app.store.audit_page(action, 0, 10).0;
             assert!(entries.len() == 1 && entries[0].success && entries[0].detail.starts_with(detail), "{action}: {:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
         }
+    }
+
+    const LOCK: &str = "bbbbbbbb-0000-4000-8000-0000000000c1";
+
+    /// Milestone's `ServerCommandService` for evidence locks, with one lock on CAM1, and the rights of the camera:
+    /// "viewer" sees evidence locks, "keeper" may set and lift them, "nobody" nothing.
+    fn milestone_with_locks() -> (String, Sent) {
+        let sent = Arc::new(Mutex::new(vec![]));
+        let log = sent.clone();
+        let one = format!("<MarkedData><Created>2026-12-17T20:00:00Z</Created><Description>Gate</Description><DeviceIds xmlns:a=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\"><a:guid>{CAM1}</a:guid></DeviceIds><EndTime>2026-12-17T19:40:00Z</EndTime><Header>Case 12</Header><Id>{LOCK}</Id><Reference>no.000012</Reference><RetentionExpire>9999-12-31T23:59:59.9999999</RetentionExpire><RetentionOption><RetentionOptionType>Indefinite</RetentionOptionType><RetentionUnits>-1</RetentionUnits></RetentionOption><StartTime>2026-12-17T19:30:00Z</StartTime><UseRetention>true</UseRetention><User>[BASIC]\\anna</User></MarkedData>");
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/IDP/connect/token") {
+                let user = body.split('&').find_map(|pair| pair.strip_prefix("username=")).unwrap_or("").to_string();
+                return (200, json!({ "access_token": user, "expires_in": 3600 }).to_string());
+            }
+            let user = head.lines().find_map(|l| l.to_lowercase().starts_with("authorization:").then(|| l.rsplit(' ').next().unwrap_or("").trim().to_string())).unwrap_or_default();
+            if line.contains("ServerCommandServiceOAuth.svc") {
+                let method = head.lines().find_map(|l| l.to_lowercase().starts_with("soapaction:").then(|| l.rsplit('/').next().unwrap_or("").trim().trim_matches('"').to_string())).unwrap_or_default();
+                let envelope = |inner: String| format!("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><{method}Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\">{inner}</{method}Response></s:Body></s:Envelope>");
+                if method != "Login" {
+                    log.lock().unwrap().push((user.clone(), method.clone()));
+                }
+                // What a lock is made with is taken as Milestone's clients send it, or refused.
+                if method == "MarkedDataCreate" && !(body.contains("<markedDataType>2</markedDataType>") && body.contains("<useRetention>true</useRetention>") && body.contains("<reference>no.000013</reference>") && body.contains("<header>Gate &lt;1&gt;</header>")) {
+                    return (200, envelope("<MarkedDataCreateResult><Status>Failed</Status></MarkedDataCreateResult>".into()));
+                }
+                return match method.as_str() {
+                    "Login" => (200, crate::recorders::tests::LOGIN_REPLY.into()),
+                    "MarkedDataSearch" => (200, envelope(format!("<MarkedDataSearchResult>{one}</MarkedDataSearchResult>"))),
+                    "MarkedDataGet" => (200, envelope(format!("<MarkedDataGetResult>{}</MarkedDataGetResult>", one.trim_start_matches("<MarkedData>").trim_end_matches("</MarkedData>")))),
+                    "MarkedDataGetNewReference" => (200, envelope("<MarkedDataGetNewReferenceResult><Reference>no.000013</Reference></MarkedDataGetNewReferenceResult>".into())),
+                    "MarkedDataCreate" => (200, envelope(format!("<MarkedDataCreateResult><FaultDevices/>{one}<Status>Success</Status></MarkedDataCreateResult>"))),
+                    "MarkedDataDelete" => (200, envelope("<MarkedDataDeleteResult><MarkedDataResult><FaultDevices/><Status>Success</Status></MarkedDataResult></MarkedDataDeleteResult>".into())),
+                    _ => (500, envelope("<s:Fault><faultstring>Unknown</faultstring></s:Fault>".into())),
+                };
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let admin = user == "service" || user == "boss";
+            let mask = match user.as_str() { "viewer" => 1 + 32768, "keeper" => 1 + 16384 + 32768 + 65536, _ => 0 };
+            let answer = match path.as_str() {
+                "sites" => json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }),
+                "securitynamespaces" => json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "CREATE_EVIDENCE_LOCK", "securityMask": 16384 }, { "name": "READ_EVIDENCE_LOCK", "securityMask": 32768 }, { "name": "DELETE_EVIDENCE_LOCK", "securityMask": 65536 }] }] }),
+                p if p == format!("effectivePermissions/{CAMERA_NS}") => json!({ "data": { "isAdministrator": admin, "objectPermissions": if admin { vec![] } else { vec![json!({ "id": CAM1, "mask": mask })] } } }),
+                p if p.starts_with("effectivePermissions/") => json!({ "data": { "isAdministrator": admin, "objectPermissions": [] } }),
+                p if p == format!("cameras/{CAM1}") => json!({ "data": { "id": CAM1, "name": "Yard" } }),
+                _ => json!({ "array": [] }),
+            };
+            (200, answer.to_string())
+        });
+        (base, sent)
+    }
+
+    #[tokio::test]
+    async fn evidence_locks_are_read_set_and_lifted_with_the_users_own_login_only_by_who_may() {
+        let (base, sent) = milestone_with_locks();
+        let (app, at) = served("locks", Some(&base), true).await;
+        for (user, admin) in [("boss", true), ("keeper", false), ("viewer", false), ("nobody", false)] {
+            sign_in(&app, user, user, admin, &base);
+        }
+        let headers = |user: &str| [("Cookie".to_string(), format!("oxc_session={user}")), ("Content-Type".to_string(), "application/json".to_string())];
+        let go = |user: &'static str, method: &'static str, path: String, body: String| async move {
+            let h = headers(user);
+            let h: Vec<(&str, &str)> = h.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            ask(at, method, &path, &h, &body).await
+        };
+        let list = format!("/api/locks?cameras={CAM1}&from=1797535000000&to=1797537000000");
+        let (status, body) = go("viewer", "GET", list.clone(), String::new()).await;
+        let read: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!((&read["locks"][0]["header"], &read["locks"][0]["until"], &read["may"][CAM1]), (&json!("Case 12"), &Value::Null, &json!({ "add": false, "delete": false })));
+        // Who may not see the evidence locks of the camera gets none, and Milestone is not asked.
+        assert_eq!(serde_json::from_str::<Value>(&go("nobody", "GET", list.clone(), String::new()).await.1).unwrap()["locks"], json!([]));
+        // A lock that does not touch the range is not handed out.
+        assert_eq!(serde_json::from_str::<Value>(&go("viewer", "GET", format!("/api/locks?cameras={CAM1}&from=1797537000000&to=1797538000000"), String::new()).await.1).unwrap()["locks"], json!([]));
+        assert_eq!(*sent.lock().unwrap(), vec![("viewer".to_string(), "MarkedDataSearch".to_string()), ("viewer".to_string(), "MarkedDataSearch".to_string())]);
+
+        let now = chrono::Utc::now().timestamp_millis();
+        let new = json!({ "cameras": [CAM1], "header": "Gate <1>", "description": "", "begin": now - 600_000, "end": now - 540_000, "until": null }).to_string();
+        let one = format!("/api/locks/{LOCK}");
+        assert_eq!(go("viewer", "POST", "/api/locks".into(), new.clone()).await, (403, "You may not lock evidence of this camera.".into()));
+        assert_eq!(go("viewer", "DELETE", one.clone(), String::new()).await, (403, "You may not lift the evidence locks of this camera.".into()));
+        assert!(!sent.lock().unwrap().iter().any(|(_, m)| ["MarkedDataCreate", "MarkedDataDelete", "MarkedDataGetNewReference"].contains(&m.as_str())));
+        // A header of spaces, a span to come and a key Milestone does not get are refused before anything is sent.
+        assert_eq!(go("keeper", "POST", "/api/locks".into(), new.replace("\"Gate <1>\"", "\"  \"")).await.0, 400);
+        assert_eq!(go("keeper", "POST", "/api/locks".into(), new.replace(&format!("\"begin\":{}", now - 600_000), &format!("\"begin\":{}", now + 600_000))).await.0, 400);
+        assert_eq!(go("keeper", "POST", "/api/locks".into(), new.replace("\"until\":null", "\"until\":null,\"type\":1")).await.0, 422);
+
+        assert_eq!(go("keeper", "POST", "/api/locks".into(), new).await.0, 200);
+        assert_eq!(go("keeper", "DELETE", one, String::new()).await.0, 200);
+        let theirs: Vec<String> = sent.lock().unwrap().iter().filter(|(u, _)| u == "keeper").map(|(_, m)| m.clone()).collect();
+        assert_eq!(theirs, ["MarkedDataGetNewReference", "MarkedDataCreate", "MarkedDataGet", "MarkedDataDelete"]);
+        for (action, detail) in [("Evidence lock set", "Yard: “Gate <1>”, "), ("Evidence lock lifted", "Yard: “Case 12”, 2026-12-17T")] {
+            let entries: Vec<_> = app.store.audit_page(action, 0, 10).0.into_iter().filter(|e| e.action == action).collect();
+            assert!(entries.len() == 1 && entries[0].success && entries[0].detail.starts_with(detail), "{action}: {:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
+        }
+        assert!(app.store.audit_page("kept until it is lifted", 0, 10).0.iter().any(|e| e.action == "Evidence lock set"));
     }
 
     /// A write of a patrolling profile as 2026 R2 takes it: presets only through the two tasks and by their place in a `PATCH`,
