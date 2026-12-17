@@ -9,6 +9,7 @@ import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
 import { readBookmarks, bookmarkCard } from './bookmarks.js';
+import { readLocks, lockCard } from './locks.js';
 
 const HAS_CODECS = typeof window !== 'undefined' && 'VideoDecoder' in window && 'EncodedVideoChunk' in window;
 const BEHIND = 45; // pictures a decoder may be behind before it starts afresh at a key frame
@@ -353,7 +354,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let chosen = null; // the camera of the selected cell: jumps, the span of an export and `empty` are of it
   let data = null; // of readRows: more than is in sight, kept until newer came
   let books = { list: [], may: new Map() }; // of readBookmarks, for the same part as `data`
-  let cardOf = null; // the bookmark whose card shows
+  let locks = { list: [], may: new Map() }; // of readLocks: one entry per row an evidence lock holds
+  let cardOf = null; // the bookmark or evidence lock whose card shows
   let asked = '';
   let window_ = 0;
   let loadTimer = null;
@@ -385,13 +387,13 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   };
   /** The row at a height of the canvas, or nothing. */
   const rowAt = (y) => { const s = shape(); const i = Math.floor((y - TOP + s.gap / 2) / s.pitch); return y <= s.below + s.gap / 2 && rows[i] ? i : -1; };
-  /** The bookmark whose diamond is under a point, the nearest of its row within 7 px. */
+  /** The bookmark whose diamond (or the evidence lock whose square) is under a point, the nearest of its row within 7 px. */
   const bookAt = (px, py) => {
     const i = rowAt(py);
     if (i < 0) return null;
     const id = String(rows[i].id).toLowerCase();
     let best = null;
-    for (const b of books.list) if (b.camera === id && Math.abs(x(b.at) - px) <= 7 && (!best || Math.abs(x(b.at) - px) < Math.abs(x(best.at) - px))) best = b;
+    for (const b of [...books.list, ...locks.list]) if (b.camera === id && Math.abs(x(b.at) - px) <= 7 && (!best || Math.abs(x(b.at) - px) < Math.abs(x(best.at) - px))) best = b;
     return best;
   };
   /** Shows the card of a bookmark beside its diamond, or hides it. */
@@ -400,7 +402,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     cardOf = b;
     if (!b) { card.hidden = true; card.replaceChildren(); card.remove(); return; }
     const row = rows.find((r) => String(r.id).toLowerCase() === b.camera);
-    card.replaceChildren(bookmarkCard(b, rows.length > 1 ? row?.name : ''));
+    card.replaceChildren((b.kind === 'lock' ? lockCard : bookmarkCard)(b, rows.length > 1 ? row?.name : ''));
     card.hidden = false;
     // On the page itself, above the timeline: the timeline cuts off what sticks out of it.
     document.body.append(card);
@@ -437,11 +439,13 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     clearTimeout(again);
     try {
       // A mark per pixel for a few cameras, one per two pixels for many: the answer holds a line per camera.
-      // The bookmarks of the same part beside them; when they cannot be read the rows are drawn without them.
-      const [got, marked] = await Promise.all([readRows(ids, from, to, width() * (ids.length > 4 ? 2 : 4)), readBookmarks(ids, from, to).catch(() => null)]);
+      // The bookmarks and evidence locks of the same part beside them; when they cannot be read the rows are drawn without them.
+      const [got, marked, locked] = await Promise.all([readRows(ids, from, to, width() * (ids.length > 4 ? 2 : 4)), readBookmarks(ids, from, to).catch(() => null), readLocks(ids, from, to).catch(() => null)]);
       if (asked !== key || dead) return;
       data = got;
-      if (marked) { books = marked; booked(); }
+      if (locked) locks = locked;
+      if (marked) books = marked;
+      if (marked || locked) booked();
       failed = 0;
       delete el.dataset.error;
     } catch (e) {
@@ -526,6 +530,21 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       ctx.beginPath(); ctx.moveTo(m, y + s.bar / 2 - r); ctx.lineTo(m + r, y + s.bar / 2); ctx.lineTo(m, y + s.bar / 2 + r); ctx.lineTo(m - r, y + s.bar / 2); ctx.closePath();
       ctx.fill();
       if (b === cardOf) { ctx.strokeStyle = colour('--tl-text'); ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
+    // Evidence locks: their span as a thin line along the bottom of the row, their begin as a square on it.
+    const lockColour = colour('--tl-lock');
+    for (const l of locks.list) {
+      const i = rows.findIndex((r) => String(r.id).toLowerCase() === l.camera);
+      if (i < 0) continue;
+      const y = TOP + i * s.pitch;
+      const [a, z] = [x(l.begin), x(l.end)];
+      if (z < -8 || a > w + 8) continue;
+      ctx.fillStyle = lockColour;
+      ctx.fillRect(Math.max(0, a), y + s.bar, Math.max(2, Math.min(w, z) - Math.max(0, a)), 2);
+      const r = Math.max(3.5, s.bar / 2 + 1);
+      ctx.beginPath(); ctx.rect(a - r, y + s.bar / 2 - r, 2 * r, 2 * r);
+      ctx.fill();
+      if (l === cardOf) { ctx.strokeStyle = colour('--tl-text'); ctx.lineWidth = 1.5; ctx.stroke(); }
     }
     // The scale beneath the rows: a mark at every step, the day where it changes.
     const step = STEPS.find((st) => (st / span) * w >= 76) || STEPS[STEPS.length - 1];
@@ -670,7 +689,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     /** The time in the middle: what the clock says, or where the rows are being dragged to. */
     centre,
     /** The cameras that have a row, in the order of their cells: [{ id, name, look }]. One whose recordings may not be looked up (`look` false) has its row, and nothing is asked about it. */
-    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; books = { list: [], may: new Map() }; showCard(null); asked = ''; empty = false; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
+    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; books = { list: [], may: new Map() }; locks = { list: [], may: new Map() }; showCard(null); asked = ''; empty = false; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
     /** The camera of the selected cell; `begins` is where its recordings start, when known: no further back than that. */
     choose(id, begins = null) { if (id !== chosen) { chosen = id; first = begins; lay(); } else if (begins !== null) first = begins; paint(); },
     /** After a word about the clock: the rows are drawn anew. While they are dragged they stay where the pointer holds them
@@ -685,7 +704,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     marks(from, to) { span_ = { from, to }; paint(); },
     /** What the user may do with the bookmarks of a camera ({add, edit, delete}), or null while it is not known. */
     bookmarkRights(id) { return books.may.get(String(id || '').toLowerCase()) || null; },
-    /** Reads the rows and bookmarks again (after a bookmark was added, changed or deleted). */
+    /** What the user may do with the evidence locks of a camera ({add, delete}), or null while it is not known. */
+    lockRights(id) { return locks.may.get(String(id || '').toLowerCase()) || null; },
+    /** Reads the rows, bookmarks and evidence locks again (after a bookmark was added, changed or deleted). */
     reload() { showCard(null); load(true); },
     destroy() { dead = true; card.remove(); clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(again); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };

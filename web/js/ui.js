@@ -58,14 +58,15 @@ export const keepFocus = (button, panel = null) => setTimeout(() => {
  * While a job runs its button turns and the dialog cannot be closed: what was sent is not taken
  * for cancelled, and nothing is started twice. A job ends when Milestone has answered and the page
  * shows it; `say(text)` tells under the form how far it is. `enter: false` leaves saving to the
- * button alone. Passwords typed into it go when it closes.
+ * button alone. `cancel: null` leaves the second button out (a dialog that only shows).
+ * Passwords typed into it go when it closes.
  */
 export function formDialog({ title, wide = false, body, primary, remove = null, ready = null, enter = true, cancel: cancelText = 'Cancel' }) {
   return new Promise((resolve) => {
     const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
     const far = h('p', { class: 'form-busy', hidden: true, role: 'status' });
     const save = h('button', { slot: 'foot', class: `pill ${primary.danger ? 'danger' : 'primary'}`, type: 'button' }, primary.label);
-    const cancel = h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, cancelText);
+    const cancel = cancelText === null ? null : h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, cancelText); // none where the primary button only closes
     const gone = remove && h('button', { slot: 'foot', class: 'pill danger at-start', type: 'button', 'data-confirm': 'Press again to confirm' }, remove.label);
     const d = h('ak-dialog', { label: title, class: wide ? 'wide' : '' }, body, far, error, gone, cancel, save);
     let result = '';

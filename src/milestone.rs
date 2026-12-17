@@ -150,6 +150,10 @@ pub struct Visible {
     pub bookmark_add: std::collections::HashSet<String>,
     pub bookmark_edit: std::collections::HashSet<String>,
     pub bookmark_delete: std::collections::HashSet<String>,
+    /// Whose evidence locks it may see, set (and extend), and lift (and reduce).
+    pub locks: std::collections::HashSet<String>,
+    pub lock_add: std::collections::HashSet<String>,
+    pub lock_delete: std::collections::HashSet<String>,
     pub hardware: std::collections::HashSet<String>,
     pub recorders: std::collections::HashSet<String>,
 }
@@ -2232,7 +2236,7 @@ impl Milestone {
         let read = with(&cameras, "GENERIC_READ");
         // Watching needs reading too, as everything on a device does.
         let also = |action: &str| -> std::collections::HashSet<String> { with(&cameras, action).into_iter().filter(|id| read.contains(id)).collect() };
-        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), bookmarks: also("READ_BOOKMARKS"), bookmark_add: also("CREATE_BOOKMARKS"), bookmark_edit: also("EDIT_BOOKMARKS"), bookmark_delete: also("DELETE_BOOKMARKS"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ") })
+        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), bookmarks: also("READ_BOOKMARKS"), bookmark_add: also("CREATE_BOOKMARKS"), bookmark_edit: also("EDIT_BOOKMARKS"), bookmark_delete: also("DELETE_BOOKMARKS"), locks: also("READ_EVIDENCE_LOCK"), lock_add: also("CREATE_EVIDENCE_LOCK"), lock_delete: also("DELETE_EVIDENCE_LOCK"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ") })
     }
 
     /// The effective permissions of a role on every device of one kind ("cameras"), with the

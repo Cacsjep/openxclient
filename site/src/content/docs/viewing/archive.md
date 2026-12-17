@@ -32,6 +32,7 @@ enlarged, the timeline shows the row of that camera alone.
 | Shift + wheel | Move through time |
 | Press a bookmark | Go to its start |
 | Double press on a bookmark | Open it: change it or delete it |
+| Double press on an evidence lock | Open it: lift it |
 
 The mouse wheel on a picture is the [digital zoom](../live/#digital-zoom), as in Live; a zoom stays when you
 switch between Live and Archive.
@@ -50,6 +51,21 @@ What you see and do follows the four bookmark rights of your role on the camera 
 delete): without them the diamonds, the button or the buttons of the dialog are not there. Every bookmark added,
 changed or deleted is in Activity.
 
+## Evidence locks
+
+An **evidence lock** keeps recordings of one or more cameras from being deleted when their retention time is over, as
+in Milestone's own clients: an orange square on each locked camera's row at its begin, and a thin orange line along the
+time it spans. The pointer on a square shows its header, time, how long it is kept and who set it.
+
+**Lock evidence…** (the lock button) locks recordings of the selected camera: the span between the two export marks
+when both are set, else from a minute before the time shown to a minute after. In the dialog you can tick the other
+cameras shown, change the times (at most 31 days), and keep it until it is lifted or until a day you choose. A double
+press on a square opens the lock; **Lift**, pressed twice, takes it away.
+
+What you see and do follows the evidence lock rights of your role on the camera in Milestone (read, create and
+extend, delete and reduce), and Milestone applies the evidence lock profile of your role. A lock is lifted only by who
+may do that on every camera it holds. Every lock set or lifted is in Activity. A lock is not extended or shortened here.
+
 ## The control row
 
 From left to right:
@@ -61,7 +77,7 @@ From left to right:
 - **Play** / **Pause**, **One picture on**, **Next recording**,
 - the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
 - **Latest**: the newest recordings,
-- **Add a bookmark here**,
+- **Add a bookmark here**, **Lock evidence…**,
 - the two marks and **Export…** for an [export](../export/), and the list of your exports.
 
 Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in

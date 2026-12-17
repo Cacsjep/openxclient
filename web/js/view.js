@@ -10,6 +10,7 @@ import { liveView, streamFor, sameStep } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
 import { bookmarkDialog } from './bookmarks.js';
+import { lockDialog, lockView, firstSpan } from './locks.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
 import { presetMenu } from './presets.js';
@@ -46,6 +47,7 @@ const I = {
   small: svg('M14,14H19V16H16V19H14V14M5,14H10V19H8V16H5V14M8,5H10V10H5V8H8V5M19,8V10H14V5H16V8H19Z'),
   out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
   bookmark: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,7V9H9V11H11V13H13V11H15V9H13V7H11Z'),
+  lock: svg('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z'),
   markIn: svg('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z'),
   wall: svg('M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z'),
   markOut: svg('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z'),
@@ -232,7 +234,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
   const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
   bookBtn.hidden = true;
-  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, bookBtn, exportBox, exportsOf.button);
+  // An evidence lock for the span of the export marks (or a minute round the time shown), where the role lets the user set one.
+  const lockBtn = ctl(I.lock, 'Lock evidence…', () => addLock());
+  lockBtn.hidden = true;
+  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, bookBtn, lockBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
 
@@ -1109,7 +1114,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const first = firstOf.get(c.cam.id);
         if (first.player) { c.same = first; c.player = first.player; c.mirror = mirrorOf(c, first); c.box.prepend(c.mirror.el); } else c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), `Not played: recordings are played for ${playMost} cameras at once, and this view has ${once.length}.`));
       }
-      line = timeline({ now: () => session.now(), seek: (time, exact) => { session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => openBookmark(b), booked: () => paintMarks() });
+      line = timeline({ now: () => session.now(), seek: (time, exact) => { session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => (b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks() });
       // A row per camera that is played, in the order of the cells.
       lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
       line.cameras(rowsShown());
@@ -1445,6 +1450,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const cam = mode === 'archive' && session ? exportCam() : null;
     exportBox.hidden = !cam;
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
+    lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
     line?.marks(cam ? marks.from : null, cam ? marks.to : null);
     const whole = marks.from !== null && marks.to !== null;
     exportBtn.disabled = !whole;
@@ -1478,6 +1484,22 @@ export function mountViewing({ tools, target = '', configure = null }) {
   async function openBookmark(b) {
     const outcome = await bookmarkDialog({ b, camera: camOf(b.camera), may: line?.bookmarkRights(b.camera) || {} });
     if (outcome && !dead) line?.reload();
+  }
+
+  // ---------- evidence locks (AGENTS.md 4.5)
+
+  async function addLock() {
+    if (!session || !lineCam || !line?.lockRights(lineCam)?.add) return;
+    // The camera of the timeline first, then the others shown that may be locked too.
+    const ids = [lineCam, ...cells.map((c) => c.cam?.id).filter((id) => id && id !== lineCam && line.lockRights(id)?.add)];
+    const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
+    if ((await lockDialog({ cameras: [...new Set(ids)].map(camOf), ...span })) === 'saved' && !dead) { toast('Evidence locked', { kind: 'ok' }); line?.reload(); }
+  }
+  async function openLock(l) {
+    const names = (l.cameras || []).map((id) => camOf(id).name).join(', ');
+    // Lifting needs the right on every camera the lock holds.
+    const may = { delete: (l.cameras || []).every((id) => line?.lockRights(id)?.delete) };
+    if ((await lockView({ l, names, may })) && !dead) line?.reload();
   }
 
   const toLatest = () => { if (session) { session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };
