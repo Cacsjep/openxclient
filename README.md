@@ -71,7 +71,7 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | Own certificate, installable as an app | Built |
 | Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built |
 | XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |
-| Alarms in the Viewing mode: list, acknowledge, hold, close, assign, change the priority, comment | Built |
+| Alarms in the Viewing mode: list, acknowledge, hold, close, assign, change the priority, comment, statistics | Built |
 | Sign-in with Windows (AD) accounts | Built |
 | Smart Wall, client profiles | Not planned today |
 

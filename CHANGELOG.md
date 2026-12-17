@@ -7,8 +7,12 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
+- Alarm statistics in the Viewing mode: the chart icon beside the search of the alarms opens a tab with the alarms of a time range by time, camera, priority and state. A press on a bar lists its alarms; everything is saved as PDF or CSV.
+- **Acknowledge all** and **Close all…** above the list of alarms, for everything that is listed.
 - The settings of several cameras at once: choose them in the tree, or take a hardware, a device group or a recording server, and **Settings of N cameras…** in the menu. Where they differ it says so and shows who has what; only what you change is saved, and a camera that did not take it is named with the reason.
 - The warning on a user in several roles can be dismissed, for one user, the chosen ones or all; it comes back only when the user gets another role.
 - Playback of one camera in Live: a button beside the snapshot button plays its recordings in its own cell with a small timeline, while the other cameras stay live.
@@ -26,6 +30,7 @@ short line in plain words (what the user gets, not how).
 
 ### Fixed
 
+- More than 100 alarms can be acknowledged, closed, assigned and changed at once.
 - The column filter of the Roles page no longer goes on filtering after the page was left and opened again with an empty field.
 - A live picture that fell back to JPEG because the browser cannot play the camera's codec goes back to video by itself when the camera is set to a codec it can play.
 - XVideo-Wall: cameras of an entry with “Into cell” are all shown, also when the grid that shows has fewer cells.

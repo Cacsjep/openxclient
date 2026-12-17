@@ -1,9 +1,9 @@
 // The pages on the right: overview, a user, the roles, activity, log, the logs of Milestone, reports, connection.
 // A page is mount(main, ctx) and may answer { update() } to follow new data without being built again.
 import { h, fill, icon, disc, arrow, isoDay, short, wall, when as whenText, dated, plural, byName, matches, debounce, toast, findToggle } from './util.js';
-import { get, post, put, del, download } from './api.js';
+import { get, post, put, del } from './api.js';
 import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, groupUseText, isAdminUser, isOffShift, isDisabled, onShift, reloadAll, reloadLocal, refreshStatus } from './state.js';
-import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys } from './ui.js';
+import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys, downloadButton } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
 import { dismissWarnings } from './tree.js';
@@ -66,19 +66,7 @@ const PAGE = 100;
 /** The lists here are by time, newest first: what the two buttons of their pager are called. */
 const BY_TIME = ['Newer', 'Older'];
 
-/** The button of a log's page that downloads it as CSV: `path()` says the route with everything that is set at the press. */
-function csvButton(what, path) {
-  const b = h('button', { class: 'pill', type: 'button', 'aria-label': `Download the ${what} as CSV`, 'data-tip': `Download the ${what} as CSV` }, icon('download'), 'CSV');
-  b.addEventListener('click', async () => {
-    b.disabled = true;
-    let leftOut = '';
-    await working('Writing the CSV file…', async () => { leftOut = await download(path()); });
-    b.disabled = false;
-    keepFocus(b);
-    if (leftOut) toast(leftOut, { kind: 'warn' });
-  });
-  return b;
-}
+const csvButton = (what, path) => downloadButton('CSV', `${what} as CSV`, path);
 
 export function activityPage(main, { chrome }) {
   let term = '';

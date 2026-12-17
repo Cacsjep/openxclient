@@ -101,7 +101,7 @@ pub(super) fn not_this_one(e: MsError) -> ApiError {
 }
 
 /// What a list answers when Milestone does not give it.
-fn unreadable(e: MsError) -> ApiError {
+pub(super) fn unreadable(e: MsError) -> ApiError {
     match e.status {
         Some(403) | Some(401) if e.retry_in().is_none() => fail(StatusCode::FORBIDDEN, NOT_ALLOWED),
         Some(404) => fail(StatusCode::NOT_FOUND, NO_ALARMS),
@@ -124,8 +124,8 @@ pub(crate) struct Definition {
 #[derive(Default, Debug)]
 pub(crate) struct Book {
     /// (level, id, name) of every state and every priority.
-    states: Vec<(u64, String, String)>,
-    priorities: Vec<(u64, String, String)>,
+    pub(super) states: Vec<(u64, String, String)>,
+    pub(super) priorities: Vec<(u64, String, String)>,
     /// By the id of the definition, lower case.
     definitions: HashMap<String, Definition>,
     /// The reasons for closing, when Milestone has them switched on.
@@ -297,7 +297,7 @@ pub(super) fn definition_of(a: &Value) -> Option<String> {
     a["data"]["rules"][0]["id"].as_str().map(str::to_lowercase)
 }
 
-fn alarm_out(a: &Value, book: &Book, seen: &Option<Arc<Visible>>) -> Value {
+pub(super) fn alarm_out(a: &Value, book: &Book, seen: &Option<Arc<Visible>>) -> Value {
     json!({
         "id": a["id"].as_str().unwrap_or("").to_lowercase(), "localId": a["localId"], "name": a["name"], "message": a["message"], "source": a["sourceName"],
         "time": a["time"], "updated": a["lastUpdatedTime"],
@@ -311,7 +311,7 @@ fn cursor(list: &[Value], since: Option<DateTime<Utc>>) -> Option<DateTime<Utc>>
     list.iter().filter_map(|a| a["lastUpdatedTime"].as_str()).filter_map(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc)).chain(since).max()
 }
 
-fn listed(read: &Value) -> &[Value] {
+pub(super) fn listed(read: &Value) -> &[Value] {
     read["array"].as_array().map(|a| a.as_slice()).unwrap_or(&[])
 }
 

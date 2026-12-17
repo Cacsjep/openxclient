@@ -32,6 +32,7 @@ use crate::win;
 use crate::windows_login;
 
 mod alarms;
+mod alarmstats;
 mod assignees;
 mod archives;
 mod certificate;
@@ -3287,6 +3288,9 @@ pub fn routes() -> Router<App> {
         .route("/api/alarms/changes", get(alarms::changes))
         .route("/api/alarms/act", post(alarms::act))
         .route("/api/alarms/people", get(assignees::people))
+        .route("/api/alarms/stats", get(alarmstats::stats))
+        .route("/api/alarms/stats/csv", get(alarmstats::csv))
+        .route("/api/alarms/stats/pdf", get(alarmstats::pdf))
         .route("/api/alarms/{id}", get(alarms::one))
         .route("/api/ptz/{camera}", get(viewing::ptz))
         .route("/api/ptz/{camera}/capabilities", get(viewing::ptz_capabilities))

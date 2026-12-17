@@ -123,7 +123,7 @@ Installing or building a package runs its code with your rights.
   | elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
   | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField` (`ui.js`), `numberError` (`sheet.js`) |
   | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
-  | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `filterMenu`, `pager` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
+  | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
   | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
   | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
   | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
@@ -294,6 +294,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`). |
 | `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
 | `api\rule_stops.json` | The 18 built-in stop actions of a rule as measured on 2026 R2, with parameters and defaults; plug-in actions are not in it (`plugin_stop` asks Milestone). |
+| `api\alarmstats.rs` | The alarm statistics: the alarms of a range (`read`, from its end backwards, 6.16), as rows for the page (`stats`), as CSV (`csv`, through `logcsv.rs`) and as one page of PDF (`pdf`, `Counts`, `draw`, by the clock of the service). |
 | `api\assignees.rs` | Who an alarm may be assigned to (6.16): `whom` (one alarm, also the check of `alarms::act`), `people` (`GET /api/alarms/people`, who may see all the alarms named), `among`. |
 | `api\alarmdefs.rs` | Alarm definitions (section 6.17): list (every definition whole, with `names` of sources, cameras, priorities, event groups and events from shared readings: `groups_and_priorities`, `events_of_group`), one with names and choices, template, what an event group offers (`choices`), new (`make`), `look_ahead`, change, copy, delete; operator time limits (`TIME_LIMITS`), Milestone's form of an owner (`owner_text`). |
 | `api\events.rs` | The plain kinds of "Rules and events" (`THINGS`: user-defined events, time profiles, notification profiles, analytics events, generic events): list (with `used_by`), template, one, new, change, delete, `trigger`; `value_ok` (check of one value by its definition, also used by rules and alarm definitions); `choice_words` / `chosen` (a choice in words for Activity); `hidden` / `without_hidden` (keys named like a secret, section 5.5). |
@@ -383,7 +384,8 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `ptz.js` | PTZ layer over a live picture: ring, zoom, click to centre, presets (`presetMenu`; `go(name)` through its socket, after a stop), home; stops asking after a refusal. |
 | `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, the patrolling profiles, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetsPane` (the presets as rows with a ⋯ menu, below them the patrolling profiles: the content of the dialog "Edit presets…" and the tab Presets of a camera page). |
 | `patrols.js` | Patrolling profiles: `patrolList` (a card per profile in the look of the Storage tab: preset → after N seconds → preset …, from the top again, what comes when it ends), the dialog of one (`profileDialog`: rows with a grip, dragged or moved with ↑ ↓; presets added through `pickDialog`, several at once), `patrolEntries` (Start and Stop patrolling for the menu of a live cell; waits 1.5 s at most for `running`). |
-| `alarms.js` | Alarm panel of the Viewing mode (`alarmCenter`, `alarmPictures`; 4.5). |
+| `alarms.js` | Alarm panel of the Viewing mode (`alarmCenter`, `alarmPictures`; 4.5); more than 100 alarms go out in parts of 100 (`inParts`). |
+| `alarmstats.js` | The tab Alarm statistics (`alarmStats`): counts the rows of `alarms/stats` by time, camera, priority and state, by the clock of the browser. |
 | `exports.js` | Export dialog (`ask`, built of parts, each with its element and its share of the request) and the list of the user's exports with progress (`exportsCenter`). |
 | `reasons.js` | The reason before recordings are opened (5.7): `askReason`, `openArchive`, `reasonOwed`, `heldReason`, `forgetReason`, `whenAsked`, `reasonOf`. |
 | `fields.js` | Controls from Milestone's definitions for "Rules and events" (`control`: switch, select, chips of a `separator`, time, link picker for `path` / `pathList`, number, text, list), `pickLinks` (built on `pickDialog`: a tab per kind; "All …" of a kind where Milestone allows all items, and the built-in "All cameras" groups, on top of their kind and on the cameras tab when the link may name the group), `thingsOf`, words of a choice (`choiceWords`, table `CHOICE_WORDS` equal to the one in `events.rs`), names of links (`names`, `nameOf`, `learn`, `forgetThings`; `ALL_GROUPS`, `EVENT_DEVICE`), `rows`, `filler(box)` (draws a step anew and keeps the focus on its control), `wizard` (also the frame of "Add hardware"; a step may be skipped); a `separator` of the seven days of the week is short chips in the browser's language from its first day of the week, written in Milestone's order (`dayWord`, `firstDay`; the work schedules write their days with `dayWord` too). |
@@ -584,8 +586,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
    | 60 | checks of the redirect address (page External identity provider); PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
-   | 20 | external sign-ins begun, per address (100 for all); alarm list (newest 1000; changes 500) |
-   | 6 | Activity, Log and Milestone's logs as CSV (together) |
+   | 20 | external sign-ins begun, per address (100 for all); alarm statistics read; alarm list (newest 1000; changes 500) |
+   | 6 | Activity, Log and Milestone's logs as CSV (together); alarm statistics as a file |
 
    Two give what there is instead of a 429: `data?refresh` (30 a minute throw the shared reading away,
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
@@ -962,7 +964,7 @@ some failed; the page must show them.
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
 | Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in and kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
-| Alarms | "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
+| Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again). Details below. |
 | Alarm definitions, events | "Alarm definition created / changed / copied / deleted"; "<Kind> created / renamed / changed / deleted" for user-defined events, time profiles, notification profiles, analytics events and generic events (`name: "old" -> "new"`); "User-defined event triggered"; "Time profile changed" for its calendar, one entry per request and outcome: "<profile>: added the appointment “x”, 2026-12-17 10:00 to 2026-12-17 11:00; removed …" (a series in words: "every week on Monday and Friday, 08:00 for 01:00, from 2026-12-17, without end"; wall-clock times of the management server, no offset), with "not added" / "not removed … (why)" when `ok=false`, also for a refusal after the profile was read (not a Calendar profile, gone: the profile's id stands for its name then). A change whose old entry is gone already adds nothing (409, "This was changed meanwhile. …"). A change whose new entry was added and whose old one could not be removed answers 502 "… Both are in the calendar now; remove the one that is not wanted." with `both: true`, and the page reads the calendar again before it shows the sentence. Choices are written by their words, not ids (`events::chosen`: the option's `displayName`, an identifier such as "EventTriggered" as "Event triggered"). |
 
@@ -1377,7 +1379,14 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   time; priority, state and source in tip and `aria-label`. Selection, keys and menu as in the trees
   (Delete does nothing; the menu offers what fits one of the chosen, "Assign to…" (the one picker, "Nobody" on top) and the
   submenu Priority, a bell in the colour of each). A selection change marks rows; the
-  list is rebuilt only when its alarms changed.
+  list is rebuilt only when its alarms changed. Under the search stand "Acknowledge all" and "Close all…" (owner's wish): for
+  everything listed as it is filtered and searched, after a question that says how many.
+- **Alarm statistics** (`alarmstats.js`): the chart icon beside the search, the smart bar or `#viewing/alarmstats` opens them in a
+  tab of their own (kind `alarmstats`, no cameras, always Live, takes no drops, no place for a wall's cells). A range (kept in
+  `oxc.alarms.range`; 366 days at most), the number, CSV, PDF, then columns over the time (hours up to 48 h, days up to 93,
+  else months) and bars for cameras, priority and state, all in the accent. A press on a bar lists its alarms in the panel, under
+  a chip with its name (press: the panel's own list again), where everything is done to them as to others; a second press lets go.
+  Read again every minute while the range moves with the time; what the panel reads anew is taken in at once. An alarm with several cameras counts for each.
 - Opening (double press, Enter, Open, the toast, `#viewing/alarm/<id>`) shows the dialog (facts,
   history, comment, the five actions, small buttons beside the priority and the person it is assigned to; busy until Milestone answered and the list shows it), playing the
   alarm's cameras the user may see **inside the dialog** (four at most, `alarmPictures`: own live views,
@@ -2526,6 +2535,9 @@ through Config REST and the API Gateway.
 
 Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own login (`Me.client`).
 
+- [M] **Two filters of `time` do not work together**: `time=gt:…&time=lt:…` is a 400, `time=lt:…&time=gt:…` a 200 that keeps
+  only the first **without a word**. So a range is read with `time=lt:'<end>'&orderBy=desc:time` and stops at its begin. `size` is at
+  most 2000 (else 400), further pages by `page` from 0. The statistics read 10 pages (20,000 alarms) and say when there are more.
 - [M] `GET alarms?state.level=lt:11&orderBy=desc:time&size=1000` lists the open alarms (287 in 59 to
   91 ms); `state.level=1|4|9|11` one state. Envelope `{"array":[…]}`, a further page is named in
   `_links.next`. An alarm has `id`, `localId` (the number), `name`, `message`, `source`, `sourceName`,
@@ -3011,7 +3023,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Alarms in the Viewing mode (6.16): list, search, state filter, number of new ones on the switch, toast
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
   cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
-  somebody else or to nobody, change of the priority and comment for one or up to 100 alarms.
+  somebody else or to nobody, change of the priority and comment for one alarm or several.
 - Rules and events (6.17): rules (event, interval, recurring; the one-sentence page; copy, delete, made
   off without ever being live; an unreadable rule removed by an administrator), alarm definitions
   (three parts, wizard, copy, delete), user-defined events (with Trigger), time profiles (with the calendar
@@ -3024,6 +3036,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   users named. Seen working against a real system with a throwaway user-defined event (2026-12-16); views, a cell,
   nothing and "what showed before" with Show now.
 - Installable as an app (no service worker).
+- Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
 - Smart bar (Ctrl+K, key a Client Setting) in both modes.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
@@ -3053,9 +3066,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 The next plan, in this order:
 
-1. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
-   beside the search of the alarm panel opens them in a tab of their own, with a time range; a press on a bar shows those
-   alarms in the list; saved as PDF or CSV from there. With the user's own login, as the alarms.
+1. Feedback of the motion detection on the camera page, as in the Management Client: a bar with how much motion there is beside
+   the threshold, and the motion painted over the picture (owner's wish, 2026-12-17). [U] whether an interface hands it out: find out first.
 2. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
    its own storage to try it.
 
@@ -3091,6 +3103,7 @@ hardware to another recording server and of hot standby.
 - The redirect address of an external sign-in is entered in the Management Client, for each address the page is opened with (6.1).
 - Archives of a storage: weekly and monthly schedules are kept but not made here; the path is fixed; never tried with
   recordings in them (6.10).
+- Alarm statistics count at most the newest 20,000 alarms of a range and 366 days (6.16).
 - Alarms: at most the newest 1000 of a state are listed and counted; members of a Windows group are not
   offered as the person an alarm is assigned to; no deletion, a sound only while the tab is in sight, no map; the users of a new role
   cannot change alarms for up to about half an hour; which right a change needs is not settled (6.16).
@@ -3279,7 +3292,7 @@ signing, review of the "not planned" rows of the feature table.
 ## 10. Release, documentation site, offline documentation
 
 - The process is in **`RELEASING.md`**, with the order of a build that carries the documentation, the
-  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.2.0` (`Cargo.toml`, with
+  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.3.0` (`Cargo.toml`, with
   `license = "MIT"` and the repository address).
 - `release.yml`: tests, documentation, installer, release; started by hand it is a dry run that builds, installs
   and removes the MSI on the runner and publishes nothing. The MSI is unsigned; say so in release notes.

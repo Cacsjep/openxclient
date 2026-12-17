@@ -1,6 +1,7 @@
 // Pieces several views share: a dialog with a form, a menu at the pointer, tables that are comfortable to read.
 import { openPopup } from '../kit/kit.js';
 import { h, fill, ic, icon, toast, byName, kept, keep } from './util.js';
+import { download } from './api.js';
 import { isAdminUser, ADMIN_WHY } from './state.js';
 
 /** "AB" of "Anna Berg", "AN" of "anna": the initials a face shows. */
@@ -755,4 +756,18 @@ export function momentField({ label, value = null, date = false }) {
   el.set = (ms) => { if (ms !== shown || el.classList.contains('bad')) show(ms); };
   if (value !== null) show(value);
   return el;
+}
+
+/** A button that downloads a file of the service ("CSV", "PDF"): `path()` says the route with everything that is set at the press. */
+export function downloadButton(kind, what, path) {
+  const b = h('button', { class: 'pill', type: 'button', 'aria-label': `Download the ${what}`, 'data-tip': `Download the ${what}` }, icon('download'), kind);
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    let leftOut = '';
+    await working(`Writing the ${kind} file…`, async () => { leftOut = await download(path()); });
+    b.disabled = false;
+    keepFocus(b);
+    if (leftOut) toast(leftOut, { kind: 'warn' });
+  });
+  return b;
 }

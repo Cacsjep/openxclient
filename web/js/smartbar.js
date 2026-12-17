@@ -171,6 +171,7 @@ function commands() {
     now && !now.archive ? cmd('Archive', ic('history'), () => view(`${now.what}/archive`), 'recordings playback mode') : null,
     now ? cmd('Go to a time…', ic('clock'), () => goToTime(now), 'archive recordings playback date jump') : null,
     cmd('Alarms', ic('bell'), () => view('alarms'), 'panel'),
+    cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
     mode === 'viewing' ? cmd('Client Settings', ic('tune'), () => shell.settings(), 'options preferences key') : null, // as in the corner: in the Viewing mode only (owner's decision)
     theme() === 'light' ? cmd('Dark theme', ic('moon'), () => setTheme('dark'), 'colours') : cmd('Light theme', ic('sun'), () => setTheme('light'), 'colours'),
     full ? cmd('Leave full screen', FULL, () => document.exitFullscreen?.().catch(() => {}), 'fullscreen') : cmd('Full screen', FULL, () => document.documentElement.requestFullscreen?.().catch(() => toast('The browser did not allow full screen.', { kind: 'bad' })), 'fullscreen'),

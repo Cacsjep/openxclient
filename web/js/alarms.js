@@ -3,11 +3,13 @@
 // alarm), the dialog of one alarm, and what is done to one or several of them. What a user sees
 // and may change is Milestone's decision: the service asks with the user's own login.
 //
-//   alarmCenter({ cameras, onCount, onPanel })
+//   alarmCenter({ cameras, onCount, onPanel, onStats, onGiven, onChanged })
 //     .el            the panel (search, state filter, list)
 //     .open(id)      opens the dialog of an alarm: its cameras play inside it, the grid of the Viewing mode stays as it is
 //     .focus()       puts the cursor into the search
 //     .shown(on)     the panel is in sight (or not)
+//     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
+//                    (onGiven), null: its own list again. onChanged(alarms) gets what was read anew; onStats: the chart icon
 //     .destroy()
 import { h, fill, toast, when, matches, plural, ic, icon, keep, kept } from './util.js';
 import { get, post } from './api.js';
@@ -17,16 +19,19 @@ import { askReason } from './reasons.js';
 import { client, onClient } from './client.js';
 import { chimeFor } from './chime.js';
 import { pickDialog } from './picker.js';
-import { formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
+import { confirmDialog, formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
 const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*\)$/, '');
 
 const EVERY = 5000;
+const ROWS = 1000; // of what the statistics give
+const AT_ONCE = 100; // alarms the service takes in one request
+const inParts = (ids) => Array.from({ length: Math.ceil(ids.length / AT_ONCE) }, (_, i) => ids.slice(i * AT_ONCE, (i + 1) * AT_ONCE));
 const FILTERS = [['open', 'Open'], ['new', 'New'], ['inprogress', 'In progress'], ['onhold', 'On hold'], ['closed', 'Closed']];
 const LEVEL = { new: 1, inprogress: 4, onhold: 9, closed: 11 };
-const PRIORITY = { 1: 'high', 2: 'medium', 3: 'low' };
-const STATE_ICON = { 1: 'bell', 4: 'tick', 9: 'pause', 11: 'done' }; // New, In progress, On hold, Closed
+export const PRIORITY = { 1: 'high', 2: 'medium', 3: 'low' };
+export const STATE_ICON = { 1: 'bell', 4: 'tick', 9: 'pause', 11: 'done' }; // New, In progress, On hold, Closed
 const thisYear = new Date().getFullYear();
 const rowTime = (t) => when(t, new Date(t).getFullYear() === thisYear ? 'stamp' : 'near');
 const ACTS = { acknowledge: 'Acknowledge', hold: 'Put on hold', close: 'Close…', assign: 'Assign to me' };
@@ -40,9 +45,10 @@ function personItem(who) {
 /** What an action may be done to: not to what it would leave as it is. */
 const fits = (act, a) => (act === 'acknowledge' ? ![4, 11].includes(a.state.level) : act === 'hold' ? ![9, 11].includes(a.state.level) : act === 'close' ? a.state.level !== 11 : true);
 
-export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {} } = {}) {
+export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onPanel = () => {}, onStats = () => {}, onGiven = () => {}, onChanged = () => {} } = {}) {
   let dead = false;
   const open = new Map(); // id → alarm: the open ones, as read and then followed
+  let given = null; // { title, alarms }: what a bar of the statistics counts, listed instead of the panel's own
   let closed = null; // the closed ones while the filter asks for them
   let cursor = null;
   let priorities = []; // [{ id, level, name }]: what Milestone has, as the list of alarms says
@@ -65,13 +71,19 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   const search = h('ak-field', { type: 'search', placeholder: 'Search alarms…' });
   const state = h('ak-select', { value: filter, 'aria-label': 'State', class: 'al-filter' }, FILTERS.map(([v, text]) => h('option', { value: v }, text)));
+  const stats = h('button', { class: 'pill icon', type: 'button', 'aria-label': 'Alarm statistics', 'data-tip': 'Alarm statistics', onclick: () => onStats() }, icon('chart'));
+  const chip = h('button', { class: 'pill tiny al-given', type: 'button', hidden: true, onclick: () => { give(null); onGiven(); search.querySelector('input')?.focus(); } });
+  // For everything the list holds as it is filtered and searched now.
+  const ackAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => ackAsk(rows().filter((a) => fits('acknowledge', a))) }, icon('tick'), 'Acknowledge all');
+  const closeAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => closeAsk(rows().filter((a) => fits('close', a))) }, icon('done'), 'Close all…');
+  const allBar = h('div', { class: 'al-all', hidden: true }, ackAll, closeAll);
   const list = h('div', { class: 'tree al-list', role: 'listbox', 'aria-label': 'Alarms', 'aria-multiselectable': 'true', tabindex: '-1' });
-  const el = h('div', { class: 'al-panel', hidden: true }, h('div', { class: 'al-head' }, search, state), list);
+  const el = h('div', { class: 'al-panel', hidden: true }, h('div', { class: 'al-head' }, search, state, stats), chip, allBar, list);
 
-  const all = () => (filter === 'closed' ? closed || [] : [...open.values()].filter((a) => filter === 'open' || a.state.level === LEVEL[filter]));
+  const all = () => (given ? given.alarms : filter === 'closed' ? closed || [] : [...open.values()].filter((a) => filter === 'open' || a.state.level === LEVEL[filter]));
   const hit = (a) => !term || matches(`${a.name} ${a.message} ${a.source} ${a.localId}`, term);
   const rows = () => all().filter(hit).sort((x, y) => String(y.time).localeCompare(String(x.time)));
-  const byId = (id) => open.get(id) || closed?.find((a) => a.id === id) || null;
+  const byId = (id) => open.get(id) || closed?.find((a) => a.id === id) || given?.alarms.find((a) => a.id === id) || null;
 
   function row(a) {
     const level = PRIORITY[a.priority?.level] || 'low';
@@ -87,8 +99,11 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   function paint() {
     if (dead) return;
     const shown = rows();
+    ackAll.hidden = !shown.some((a) => fits('acknowledge', a));
+    closeAll.hidden = !shown.some((a) => fits('close', a));
+    allBar.hidden = ackAll.hidden && closeAll.hidden;
     // The same rows as before are left as they are: nothing is built anew under the pointer.
-    const sign = JSON.stringify([error, filter, term, closed === null, shown.map((a) => [a.id, a.state.level, a.priority?.level, a.assignedTo, a.name, a.source])]);
+    const sign = JSON.stringify([error, filter, term, given?.title, closed === null, shown.map((a) => [a.id, a.state.level, a.priority?.level, a.assignedTo, a.name, a.source])]);
     // Only the selection changed: the rows there are marked anew.
     if (sign === painted) {
       for (const r of list.querySelectorAll('.al-row')) { const on = picked.has(r.dataset.id); r.classList.toggle('sel', on); r.setAttribute('aria-selected', String(on)); }
@@ -97,7 +112,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     painted = sign;
     const had = list.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
     const top = list.scrollTop;
-    if (error) fill(list, h('ak-empty', { kind: 'error', heading: error }));
+    if (given) fill(list, ...(shown.length ? shown.slice(0, ROWS).map(row) : [h('ak-empty', { heading: 'No alarm matches the search' })]), shown.length > ROWS ? h('p', { class: 'al-rest' }, `${(shown.length - ROWS).toLocaleString()} more. Narrow the search to see them.`) : null);
+    else if (error) fill(list, h('ak-empty', { kind: 'error', heading: error }));
     else if (filter === 'closed' && closed === null) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the closed alarms' }));
     else if (first && !cursor) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the alarms' }));
     else if (!shown.length) fill(list, h('ak-empty', { heading: term ? 'No alarm matches the search' : filter === 'open' ? 'No open alarms' : `No alarms ${FILTERS.find(([v]) => v === filter)[1].toLowerCase()}` }));
@@ -106,6 +122,16 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const stop = (had && list.querySelector(`[data-id="${CSS.escape(had)}"]`)) || list.querySelector('.al-row.sel') || list.querySelector('.al-row');
     stop?.setAttribute('tabindex', '0');
     if (had) stop?.focus({ preventScroll: true });
+  }
+
+  function give(what) {
+    if (!what && !given) return;
+    given = what;
+    picked = new Set();
+    chip.hidden = !what;
+    state.hidden = !!what;
+    if (what) { fill(chip, what.title, icon('close')); chip.setAttribute('aria-label', `Show all alarms again, not only “${what.title}”`); }
+    paint();
   }
 
   search.addEventListener('input', () => { term = search.value.trim(); paint(); });
@@ -189,7 +215,19 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   async function send(alarms, action, extra = {}) {
     const ids = alarms.filter((a) => (action === 'priority' ? a.priority?.id !== extra.priority : action === 'comment' || fits(action, a))).map((a) => a.id);
     if (!ids.length) return;
-    const r = await post('alarms/act', { ids, action, ...extra });
+    const r = { done: 0, errors: [] };
+    for (const part of inParts(ids)) {
+      try {
+        const one = await post('alarms/act', { ids: part, action, ...extra });
+        r.done += one.done;
+        r.errors.push(...(one.errors || []));
+      } catch (e) {
+        // Nothing of this part was done, and nothing after it is sent.
+        if (ids.length === 1) throw e;
+        r.errors = Array.from({ length: ids.length - r.done }, () => ({ error: r.errors[0]?.error || e.message }));
+        break;
+      }
+    }
     await readChanges(true);
     if (filter === 'closed') await readClosed();
     if (r.errors?.length) {
@@ -203,7 +241,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   /** Whom the alarms are assigned to: somebody who may see all of them, or nobody. True once it is done. */
   async function assignAsk(alarms, comment = null) {
-    const { people } = await get(`alarms/people?ids=${alarms.map((a) => a.id).join(',')}`);
+    let people = null; // who may see all of them
+    for (const part of inParts(alarms.map((a) => a.id))) { const r = await get(`alarms/people?ids=${part.join(',')}`); people = people ? people.filter((p) => r.people.includes(p)) : r.people; }
     if (dead) return false;
     const now = alarms[0].assignedTo || '';
     const same = alarms.every((a) => (a.assignedTo || '') === now) && (!now || people.includes(now));
@@ -213,6 +252,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       primary: 'Assign', need: 'Choose a person.', run: ([who]) => send(alarms, 'assign', { to: who.id, comment }),
     });
   }
+
+  const ackAsk = (alarms) => confirmDialog(`${alarms.length === 1 ? `“${alarms[0].name}” is` : `${plural(alarms.length, 'alarm')} are`} set to In progress.`, { title: 'Acknowledge all', ok: 'Acknowledge', run: () => send(alarms, 'acknowledge') });
 
   /** The question before alarms are closed: a reason (when Milestone has reasons for closing) and a comment. */
   async function closeAsk(alarms, { comment = '', after = null } = {}) {
@@ -440,6 +481,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   /** Takes changed alarms in: open ones are kept, closed ones go (and join the closed list while it is shown). Answers the new ones. */
   function takeIn(alarms) {
+    if (given && alarms.length) { const now = new Map(alarms.map((a) => [a.id, a])); given.alarms = given.alarms.map((a) => now.get(a.id) || a); }
+    if (alarms.length) onChanged(alarms);
     const fresh = [];
     for (const a of alarms) {
       const known = open.has(a.id) || closed?.some((c) => c.id === a.id);
@@ -538,6 +581,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   return {
     el,
     open: openAlarm,
+    give,
     focus: () => search.querySelector('input')?.focus(),
     shown(on) { inSight = on; el.hidden = !on; if (on) paint(); },
     get inSight() { return inSight; },
