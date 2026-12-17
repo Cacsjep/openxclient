@@ -72,7 +72,8 @@ members and claims: it has full access.
 
 - **Name** and **Description**.
 - **Sign in**: whether members may sign in with **Smart Client**, **Web Client** and **Mobile**; **Allowed
-  during**, the time profile for signing in; **Dual authorization**.
+  during**, the time profile for signing in; **Dual authorization**: somebody else has to confirm each sign-in. Who may
+  confirm is set under **Overall security**: **Authorize users (dual authorization)** in the area Management Server.
 - **Client**: the **Smart Client profile**, the **Default time profile** and **Anonymous during PTZ sessions**.
 
 Time profiles and Smart Client profiles are chosen here. A [time profile](../rules-events/#time-profiles) is made under
