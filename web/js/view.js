@@ -9,6 +9,7 @@ import { S, CAM_TONE } from './state.js';
 import { liveView, streamFor, sameStep } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
+import { bookmarkDialog } from './bookmarks.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
 import { presetMenu } from './presets.js';
@@ -44,6 +45,7 @@ const I = {
   large: svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z'),
   small: svg('M14,14H19V16H16V19H14V14M5,14H10V19H8V16H5V14M8,5H10V10H5V8H8V5M19,8V10H14V5H16V8H19Z'),
   out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
+  bookmark: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,7V9H9V11H11V13H13V11H15V9H13V7H11Z'),
   markIn: svg('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z'),
   wall: svg('M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z'),
   markOut: svg('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z'),
@@ -227,7 +229,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
   const exportBtn = h('button', { class: 'pill', type: 'button', disabled: true, onclick: () => exportSpan() }, 'Export…');
   const exportBox = h('div', { class: 'vw-export', hidden: true, role: 'group', 'aria-label': 'Export' }, markIn, markOut, exportBtn);
-  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, exportBox, exportsOf.button);
+  // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
+  const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
+  bookBtn.hidden = true;
+  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, bookBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
 
@@ -1104,7 +1109,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const first = firstOf.get(c.cam.id);
         if (first.player) { c.same = first; c.player = first.player; c.mirror = mirrorOf(c, first); c.box.prepend(c.mirror.el); } else c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), `Not played: recordings are played for ${playMost} cameras at once, and this view has ${once.length}.`));
       }
-      line = timeline({ now: () => session.now(), seek: (time, exact) => { session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest() });
+      line = timeline({ now: () => session.now(), seek: (time, exact) => { session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => openBookmark(b), booked: () => paintMarks() });
       // A row per camera that is played, in the order of the cells.
       lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
       line.cameras(rowsShown());
@@ -1439,6 +1444,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function paintMarks() {
     const cam = mode === 'archive' && session ? exportCam() : null;
     exportBox.hidden = !cam;
+    bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
     line?.marks(cam ? marks.from : null, cam ? marks.to : null);
     const whole = marks.from !== null && marks.to !== null;
     exportBtn.disabled = !whole;
@@ -1459,6 +1465,19 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!cam || marks.from === null || marks.to === null) return;
     // The cameras shown beside it may go into the same export.
     if (await exportsOf.ask(cam, marks.from, marks.to, cells.map((c) => c.cam).filter((c) => c?.export))) { marks = { from: null, to: null }; paintMarks(); }
+  }
+
+  // ---------- bookmarks (AGENTS.md 4.5)
+
+  const camOf = (id) => { const c = cams.get(id) || [...cams.values()].find((x) => String(x.id).toLowerCase() === String(id).toLowerCase()); return { id: c?.id || id, name: c?.name || 'Camera' }; };
+  async function addBookmark() {
+    if (!session || !lineCam || !line?.bookmarkRights(lineCam)?.add) return;
+    const at = session.now();
+    if ((await bookmarkDialog({ camera: camOf(lineCam), at, may: line.bookmarkRights(lineCam) })) === 'saved' && !dead) { toast('Bookmark added', { kind: 'ok' }); line?.reload(); }
+  }
+  async function openBookmark(b) {
+    const outcome = await bookmarkDialog({ b, camera: camOf(b.camera), may: line?.bookmarkRights(b.camera) || {} });
+    if (outcome && !dead) line?.reload();
   }
 
   const toLatest = () => { if (session) { session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };
@@ -1532,6 +1551,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
       I: () => mark('from'),
       o: () => mark('to'),
       O: () => mark('to'),
+      b: () => addBookmark(),
+      B: () => addBookmark(),
       Home: () => sequence(1, 0),
       End: () => toLatest(),
     };

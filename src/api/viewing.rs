@@ -776,7 +776,7 @@ pub(super) async fn delete_view_group_of(app: &App, me: &Me, who: &str, role: &s
 // ---------- recordings
 
 /// The cameras of a request (`id,id`): ids of cameras, and no more of them than a layout has cells.
-fn cameras_asked(list: &str) -> Result<Vec<String>, ApiError> {
+pub(super) fn cameras_asked(list: &str) -> Result<Vec<String>, ApiError> {
     let ids: Vec<&str> = list.split(',').map(str::trim).filter(|id| !id.is_empty()).take(CELLS_AT_MOST + 1).collect();
     if ids.len() > CELLS_AT_MOST {
         return Err(bad(format!("At most {CELLS_AT_MOST} cameras can be asked for at once")));

@@ -425,6 +425,51 @@ async fn login(ms: &Milestone, instance_id: &str, current: &str) -> Res<(Login, 
     }
 }
 
+/// One call of the management server's `ServerCommandService` (bookmarks, 6.13) with the login of
+/// `ms` and `token`, the token of `Login` of that same login: so Milestone decides what it may do.
+/// Like any request to the management server: not sent while its breaker holds, one of the six
+/// places, 20 s at most, one log line (DEBUG for a read). Answers the reply, or Milestone's fault
+/// as the error, without the token in it.
+pub async fn server_command(ms: &Milestone, method: &str, token: &str, inner: &str, read: bool) -> Res<String> {
+    let url = format!("{}{LOGIN_PATH}", ms.base());
+    let body = format!("<s:Envelope xmlns:s=\"{SOAP}\"><s:Body><{method} xmlns=\"{COMMAND_NS}\"><token>{}</token>{inner}</{method}></s:Body></s:Envelope>", xml_escape(token));
+    let started = Instant::now();
+    let mut fresh = false;
+    let answer = loop {
+        if let Some(held) = held_back(ms) {
+            return Err(held);
+        }
+        let (access, _) = ms.token_expiring(fresh).await?;
+        let _slot = management_slot().await?;
+        let request = ms.http().post(&url).bearer_auth(access).header("Content-Type", "text/xml; charset=utf-8").header("SOAPAction", format!("{COMMAND_NS}/IServerCommandService/{method}")).body(body.clone());
+        let sent = tokio::time::timeout(Duration::from_secs(20), async {
+            let resp = request.send().await?;
+            let status = resp.status().as_u16();
+            Ok::<_, reqwest::Error>((status, resp.text().await?))
+        });
+        match sent.await {
+            Err(_) => break Err(MsError { message: "The management server did not answer in time".into(), status: Some(504), bad_login: false }),
+            Ok(Err(e)) => break Err(ms.unreachable(&e)),
+            Ok(Ok((401, _))) if !fresh => fresh = true,
+            Ok(Ok((status, text))) => {
+                let said = parse(&text).and_then(|d| fault(&d));
+                break match said {
+                    Some(said) => Err(MsError { message: said.replace(token, "<token>"), status: Some(if status == 200 { 500 } else { status }), bad_login: false }),
+                    None if status == 200 => Ok(text),
+                    None => Err(MsError { message: format!("the management server answered {status}"), status: Some(status), bad_login: false }),
+                };
+            }
+        }
+    };
+    let took = started.elapsed().as_millis();
+    match &answer {
+        Ok(_) if read => crate::debug!("SOAP {method} ok ms={took} {}", ms.tag()),
+        Ok(_) => crate::info!("SOAP {method} ok ms={took} {}", ms.tag()),
+        Err(e) => crate::warn!("SOAP {method} failed ms={took} {} {}", ms.tag(), crate::log::kv("said", &e.message)),
+    }
+    answer
+}
+
 // ---------- the recording servers and their addresses
 
 /// One recording server. `host`, `port` and `tls` are where it listens, for HTTP and for the

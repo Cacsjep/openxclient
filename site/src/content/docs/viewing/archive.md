@@ -30,9 +30,25 @@ enlarged, the timeline shows the row of that camera alone.
 | Double press on a recording of the selected camera | Go to its start |
 | Mouse wheel | Zoom, from 10 minutes to 7 days across the rows |
 | Shift + wheel | Move through time |
+| Press a bookmark | Go to its start |
+| Double press on a bookmark | Open it: change it or delete it |
 
 The mouse wheel on a picture is the [digital zoom](../live/#digital-zoom), as in Live; a zoom stays when you
 switch between Live and Archive.
+
+## Bookmarks
+
+A **bookmark** marks a moment of a camera's recordings, with a header and a description, as in Milestone's own
+clients: a yellow diamond on the camera's row at its moment, and a thin yellow line along the time it spans. The
+pointer on a diamond shows its header, time, description and who made it. Bookmarks set by a rule show the same way.
+
+**Add a bookmark here** (the bookmark button, or **B**) adds one to the selected camera at the time shown: from 10
+seconds before to 30 seconds after, which you can change before it is added. A double press on a diamond opens a
+bookmark to change its header, description and times, or to delete it.
+
+What you see and do follows the four bookmark rights of your role on the camera in Milestone (read, create, edit,
+delete): without them the diamonds, the button or the buttons of the dialog are not there. Every bookmark added,
+changed or deleted is in Activity.
 
 ## The control row
 
@@ -45,6 +61,7 @@ From left to right:
 - **Play** / **Pause**, **One picture on**, **Next recording**,
 - the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
 - **Latest**: the newest recordings,
+- **Add a bookmark here**,
 - the two marks and **Export…** for an [export](../export/), and the list of your exports.
 
 Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in
@@ -65,6 +82,7 @@ recording."
 | **+** / **−** | Faster or slower |
 | **Home** / **End** | The first recording, or the newest |
 | **I** / **O** | Start and end of an export span |
+| **B** | Add a bookmark here |
 | **Enter** / **Esc** | Enlarge a cell, back to the grid; with a [zoomed picture](../live/#digital-zoom) **Esc** first shows the whole picture |
 | **Ctrl+F** | Search in the tree |
 | **Ctrl+K** | The [smart bar](../../start/smart-bar/); its command **Go to a time…** jumps to a date and time |

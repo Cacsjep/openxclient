@@ -8,6 +8,7 @@ import { h, fill, when } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
+import { readBookmarks, bookmarkCard } from './bookmarks.js';
 
 const HAS_CODECS = typeof window !== 'undefined' && 'VideoDecoder' in window && 'EncodedVideoChunk' in window;
 const BEHIND = 45; // pictures a decoder may be behind before it starts afresh at a key frame
@@ -336,8 +337,9 @@ function seeker(seek) {
  * of 4 px without names (the row under the pointer says its camera), so that sixteen cameras take
  * no more height than eight. All rows are read with one request (`archive/timelines`).
  */
-export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
+export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened = () => {}, booked = () => {} }) {
   const canvas = h('canvas', { class: 'tl-canvas' });
+  const card = h('div', { class: 'tl-card-at', hidden: true });
   const names = h('div', { class: 'tl-names' });
   const band = h('div', { class: 'tl-band' }, canvas);
   const el = h('div', { class: 'tline', tabindex: '-1' }, names, band);
@@ -350,6 +352,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
   let rows = []; // the cameras, in the order of their cells: [{ id, name, look }]; `look`: its recordings may be looked up
   let chosen = null; // the camera of the selected cell: jumps, the span of an export and `empty` are of it
   let data = null; // of readRows: more than is in sight, kept until newer came
+  let books = { list: [], may: new Map() }; // of readBookmarks, for the same part as `data`
+  let cardOf = null; // the bookmark whose card shows
   let asked = '';
   let window_ = 0;
   let loadTimer = null;
@@ -381,6 +385,29 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
   };
   /** The row at a height of the canvas, or nothing. */
   const rowAt = (y) => { const s = shape(); const i = Math.floor((y - TOP + s.gap / 2) / s.pitch); return y <= s.below + s.gap / 2 && rows[i] ? i : -1; };
+  /** The bookmark whose diamond is under a point, the nearest of its row within 7 px. */
+  const bookAt = (px, py) => {
+    const i = rowAt(py);
+    if (i < 0) return null;
+    const id = String(rows[i].id).toLowerCase();
+    let best = null;
+    for (const b of books.list) if (b.camera === id && Math.abs(x(b.at) - px) <= 7 && (!best || Math.abs(x(b.at) - px) < Math.abs(x(best.at) - px))) best = b;
+    return best;
+  };
+  /** Shows the card of a bookmark beside its diamond, or hides it. */
+  const showCard = (b) => {
+    if (b === cardOf) return;
+    cardOf = b;
+    if (!b) { card.hidden = true; card.replaceChildren(); card.remove(); return; }
+    const row = rows.find((r) => String(r.id).toLowerCase() === b.camera);
+    card.replaceChildren(bookmarkCard(b, rows.length > 1 ? row?.name : ''));
+    card.hidden = false;
+    // On the page itself, above the timeline: the timeline cuts off what sticks out of it.
+    document.body.append(card);
+    const box = canvas.getBoundingClientRect();
+    card.style.left = `${Math.max(4, Math.min(innerWidth - card.offsetWidth - 4, box.left + x(b.at) - card.offsetWidth / 2))}px`;
+    card.style.top = `${Math.max(4, box.top - card.offsetHeight - 6)}px`;
+  };
   function lay() {
     const s = shape();
     el.style.height = `${s.below + 4 + SCALE}px`;
@@ -410,9 +437,11 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     clearTimeout(again);
     try {
       // A mark per pixel for a few cameras, one per two pixels for many: the answer holds a line per camera.
-      const got = await readRows(ids, from, to, width() * (ids.length > 4 ? 2 : 4));
+      // The bookmarks of the same part beside them; when they cannot be read the rows are drawn without them.
+      const [got, marked] = await Promise.all([readRows(ids, from, to, width() * (ids.length > 4 ? 2 : 4)), readBookmarks(ids, from, to).catch(() => null)]);
       if (asked !== key || dead) return;
       data = got;
+      if (marked) { books = marked; booked(); }
       failed = 0;
       delete el.dataset.error;
     } catch (e) {
@@ -483,6 +512,21 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
         ctx.fillRect(dir > 0 ? px : px - 6, rowsEnd - 2, 6, 2);
       }
     }
+    // Bookmarks: their span as a thin line along the top of the row, their moment as a diamond on it.
+    const bookColour = colour('--tl-book');
+    for (const b of books.list) {
+      const i = rows.findIndex((r) => String(r.id).toLowerCase() === b.camera);
+      if (i < 0) continue;
+      const y = TOP + i * s.pitch;
+      const [a, z, m] = [x(b.begin), x(b.end), x(b.at)];
+      if (z < -8 || a > w + 8) continue;
+      ctx.fillStyle = bookColour;
+      ctx.fillRect(Math.max(0, a), y - 2, Math.max(2, Math.min(w, z) - Math.max(0, a)), 2);
+      const r = Math.max(4, s.bar / 2 + 1.5);
+      ctx.beginPath(); ctx.moveTo(m, y + s.bar / 2 - r); ctx.lineTo(m + r, y + s.bar / 2); ctx.lineTo(m, y + s.bar / 2 + r); ctx.lineTo(m - r, y + s.bar / 2); ctx.closePath();
+      ctx.fill();
+      if (b === cardOf) { ctx.strokeStyle = colour('--tl-text'); ctx.lineWidth = 1.5; ctx.stroke(); }
+    }
     // The scale beneath the rows: a mark at every step, the day where it changes.
     const step = STEPS.find((st) => (st / span) * w >= 76) || STEPS[STEPS.length - 1];
     const zone = new Date(left).getTimezoneOffset() * MIN;
@@ -513,7 +557,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
       ctx.fillText(label, px + 4, labelY);
     }
     // Under the pointer: a thin line, and what the row there is (its camera where no names stand, "Motion" on a mark of it).
-    if (hover && !drag) {
+    if (hover && !drag && !cardOf) {
       ctx.fillStyle = colour('--tl-sec');
       ctx.fillRect(Math.round(hover.x), 0, 1, rowsEnd);
       const i = rowAt(hover.y);
@@ -557,6 +601,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     const box = canvas.getBoundingClientRect();
     const px = e.clientX - box.left;
     hover = { x: px, y: e.clientY - box.top };
+    showCard(drag?.moved ? null : bookAt(px, hover.y));
+    canvas.style.cursor = cardOf ? 'pointer' : '';
     if (drag && (drag.moved || Math.abs(px - drag.x) > 3)) {
       drag.moved = true;
       el.classList.add('panning');
@@ -575,9 +621,15 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
       held = null;
       // As far as the present is the newest recordings, not a time without pictures.
       if (to >= Date.now() - 1500) latest(); else seekSoon(to, true);
+    } else if (e.type === 'pointerup' && bookAt(was.x, e.clientY - canvas.getBoundingClientRect().top)) {
+      // A press on a bookmark goes to where it begins; a second one opens it.
+      const b = bookAt(was.x, e.clientY - canvas.getBoundingClientRect().top);
+      const again = lastPress && lastPress.book === b.id && performance.now() - lastPress.at < 400;
+      lastPress = again ? null : { at: performance.now(), time: b.begin, book: b.id };
+      if (again) { showCard(null); opened(b); } else { glide = { from: centre(), to: within(b.begin), t0: performance.now() }; seekSoon(within(b.begin), true); }
     } else if (e.type === 'pointerup') {
       const at = within(t(e.clientX - canvas.getBoundingClientRect().left));
-      const again = lastPress && performance.now() - lastPress.at < 400 ? lastPress : null;
+      const again = lastPress && !lastPress.book && performance.now() - lastPress.at < 400 ? lastPress : null;
       lastPress = again ? null : { at: performance.now(), time: at };
       const to = again ? again.time : at;
       const dir = again ? recordingAt(to) : 0;
@@ -588,7 +640,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', () => { hover = null; paint(); });
+  canvas.addEventListener('pointerleave', () => { hover = null; showCard(null); canvas.style.cursor = ''; paint(); });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
@@ -618,7 +670,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     /** The time in the middle: what the clock says, or where the rows are being dragged to. */
     centre,
     /** The cameras that have a row, in the order of their cells: [{ id, name, look }]. One whose recordings may not be looked up (`look` false) has its row, and nothing is asked about it. */
-    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; asked = ''; empty = false; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
+    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; books = { list: [], may: new Map() }; showCard(null); asked = ''; empty = false; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
     /** The camera of the selected cell; `begins` is where its recordings start, when known: no further back than that. */
     choose(id, begins = null) { if (id !== chosen) { chosen = id; first = begins; lay(); } else if (begins !== null) first = begins; paint(); },
     /** After a word about the clock: the rows are drawn anew. While they are dragged they stay where the pointer holds them
@@ -631,7 +683,11 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
     get error() { return el.dataset.error || ''; },
     /** The span marked for an export: its begin and its end, each null while it is not set. */
     marks(from, to) { span_ = { from, to }; paint(); },
-    destroy() { dead = true; clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(again); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+    /** What the user may do with the bookmarks of a camera ({add, edit, delete}), or null while it is not known. */
+    bookmarkRights(id) { return books.may.get(String(id || '').toLowerCase()) || null; },
+    /** Reads the rows and bookmarks again (after a bookmark was added, changed or deleted). */
+    reload() { showCard(null); load(true); },
+    destroy() { dead = true; card.remove(); clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(again); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };
 }
 
