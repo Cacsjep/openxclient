@@ -1,10 +1,13 @@
-// The licences of Milestone: the page "License information" (as Management Client has it), the
+// The page "System information": the tab Site (the site of the management server: name and description to change, the rest
+// to read) and the tab Licences (as Management Client's "License information" has them). Also the
 // figure on the Overview and the line before a hardware is added. The software licence code comes
 // from the service in full only for administrators; the card and the line never get one.
 import { h, fill, icon, ic, when, toast } from './util.js';
 import { get, post } from './api.js';
 import { sortable, formDialog, confirmDialog, menuAt, field } from './ui.js';
 import { S } from './state.js';
+import { chosen, rowsOf, section, cards, fact, day as dayAndTime } from './sheet.js';
+import { pane, NAME_AT_MOST } from './device.js';
 
 const EVERY = 60000;
 /** A date of Milestone as a day; its words ("Unrestricted", "N/A") as they are, nothing as a dash. */
@@ -91,48 +94,70 @@ function activation(last, shown) {
   return [h('button', { class: 'pill primary', type: 'button', onclick: online }, 'Activate online…'), more];
 }
 
+const SITE_FIELDS = [['Site', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Site', 'General', 'description', 'Description', { maxLength: 400 }]];
+
 export function licensePage(main, { chrome }) {
   let last = {};
-  chrome({ title: 'License information', icon: 'tag', actions: S.admin ? activation(() => last, (page) => show(page)) : [] });
-  const box = h('div', {});
-  fill(main, box);
-  fill(box, h('ak-empty', { kind: 'loading', heading: 'Reading the licences' }));
+  let failed = null; // why the licences could not be read
   let shown = '';
-  const show = (l) => {
+  const box = h('div', {});
+  const draw = () => {
+    if (failed) fill(box, failed.status === 403 ? h('ak-empty', { heading: 'Not for your account', text: failed.message }) : h('ak-empty', { kind: 'error', heading: 'Could not read the licences', text: failed.message }));
+    else if (shown) licences(box, last);
+    else fill(box, h('ak-empty', { kind: 'loading', heading: 'Reading the licences' }));
+    return box;
+  };
+  const entries = (cfg) => (cfg.site ? chosen(SITE_FIELDS, 'site', cfg.site, cfg.definitions?.site) : []);
+  const siteTab = (cfg, x) => cards(section('General', rowsOf(entries(cfg), 'Site', 'General', x)),
+    section('Management server', fact('Version', cfg.site.version), fact('Computer', cfg.site.computer), fact('Domain', cfg.site.domain), fact('Time zone', cfg.site.timeZone),
+      fact('Runs as', cfg.site.account), fact('Parent site', cfg.site.parent), fact('Last status handshake', dayAndTime(cfg.site.handshake)), fact('Changed', dayAndTime(cfg.site.modified))));
+  // A site that cannot be read leaves the licences: the tab Site is not there then.
+  const side = pane({ tabs: [['site', 'Site', (cfg) => !!cfg.site], ['licences', 'Licences']], store: 'oxc.system.tab', base: 'site', own: 'site', parts: new Set(), locked: false,
+    read: async () => { const [cfg] = await Promise.all([get('site').catch(() => ({ site: null })), readLicences()]); return cfg; },
+    entries, draw: (tab, cfg, x) => (tab === 'licences' || !cfg.site ? draw() : siteTab(cfg, x)) });
+  chrome({ title: 'System information', icon: 'info', actions: S.admin ? activation(() => last, (page) => { take(page); draw(); }) : [] });
+  fill(main, h('div', { class: 'srv-page' }, side.el));
+  // Answers whether the licences are other than shown.
+  const take = (l) => {
     const text = JSON.stringify(l);
-    if (text === shown) return; // nothing new: nothing flickers
+    if (text === shown) return false; // nothing new: nothing flickers
     shown = text;
     last = l;
-    const p = l.product;
-    const row = (name, value, tip) => h('div', { class: 'row' }, h('span', { class: 'grow' }, name), h('span', { class: 'sec lic-v', 'data-tip': tip || null }, value || '–'));
-    fill(box,
-      l.warnings.map((w) => h('ak-banner', { kind: w.level === 'bad' ? 'bad' : 'warn' }, w.text)),
-      h('div', { class: 'cap' }, 'Licensed to'),
-      h('div', { class: 'group' },
-        row('Product', p.name),
-        row('Software license code', p.slc, l.slcMasked ? 'Only administrators see the whole code.' : null),
-        row('Milestone Care', [p.careLevel, p.careId && `ID ${p.careId}`].filter(Boolean).join(' · ')),
-        row('Activation', p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '')),
-      h('div', { class: 'cap' }, 'Installed products'),
-      table('Installed products', ['Product', 'Software license code', 'Expiration date', 'Milestone Care Plus', 'Milestone Care Premium'], l.products.map((x) => [x.product, x.slc, dayOf(x.expiration), dayOf(x.carePlus), dayOf(x.carePremium)])),
-      h('div', { class: 'cap' }, 'License overview – all sites'),
-      table('License overview, all sites', ['License type', 'Activated'], l.overview.map((x) => [x.type, x.activated])),
-      h('div', { class: 'cap' }, 'License details – current site'),
-      table('License details, current site', ['License type', 'Activated', 'Changes without activation', 'In grace period', 'Grace period expired', 'Without license'],
-        l.details.map((x) => [x.type, x.activated, x.changesWithoutActivation, x.inGrace > 0 ? `${x.inGrace}${/^\d{4}-/.test(x.firstGraceExpiration) ? ` (first expires ${day(x.firstGraceExpiration)})` : ''}` : 0, red(x.graceExpired), red(x.notLicensed)])),
-      l.details.some((x) => x.note) ? h('p', { class: 'hint' }, l.details.filter((x) => x.note).map((x) => `${x.type}: ${x.note}`).join(' · ')) : null);
+    failed = null;
+    return true;
   };
-  const read = async () => {
-    try { show(await get('licenses')); } catch (e) {
-      if (!main.isConnected) return;
-      shown = '';
-      fill(box, e.status === 403 ? h('ak-empty', { heading: 'Not for your account', text: e.message }) : h('ak-empty', { kind: 'error', heading: 'Could not read the licences', text: e.message }));
-    }
-  };
-  // The page keeps itself current while it is open.
-  const timer = setInterval(() => { if (!main.isConnected) clearInterval(timer); else if (!document.hidden) read(); }, EVERY);
-  read();
-  return { update: () => true, stop: () => clearInterval(timer) };
+  async function readLicences() {
+    try { return take(await get('licenses')); } catch (e) { shown = ''; failed = e; return true; }
+  }
+  side.reload();
+  // The licences keep themselves current while the page is open; the fields of the site are left as they are.
+  const timer = setInterval(async () => {
+    if (!main.isConnected) { clearInterval(timer); return; }
+    if (!document.hidden && (await readLicences()) && main.isConnected && box.isConnected) draw();
+  }, EVERY);
+  return { update: () => true, dirty: side.dirty, save: side.save, stop: () => clearInterval(timer) };
+}
+
+/** The licences as the tab shows them. */
+function licences(box, l) {
+  const p = l.product;
+  const row = (name, value, tip) => h('div', { class: 'row' }, h('span', { class: 'grow' }, name), h('span', { class: 'sec lic-v', 'data-tip': tip || null }, value || '–'));
+  fill(box,
+    l.warnings.map((w) => h('ak-banner', { kind: w.level === 'bad' ? 'bad' : 'warn' }, w.text)),
+    h('div', { class: 'cap' }, 'Licensed to'),
+    h('div', { class: 'group' },
+      row('Product', p.name),
+      row('Software license code', p.slc, l.slcMasked ? 'Only administrators see the whole code.' : null),
+      row('Milestone Care', [p.careLevel, p.careId && `ID ${p.careId}`].filter(Boolean).join(' · ')),
+      row('Activation', p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '')),
+    h('div', { class: 'cap' }, 'Installed products'),
+    table('Installed products', ['Product', 'Software license code', 'Expiration date', 'Milestone Care Plus', 'Milestone Care Premium'], l.products.map((x) => [x.product, x.slc, dayOf(x.expiration), dayOf(x.carePlus), dayOf(x.carePremium)])),
+    h('div', { class: 'cap' }, 'License overview – all sites'),
+    table('License overview, all sites', ['License type', 'Activated'], l.overview.map((x) => [x.type, x.activated])),
+    h('div', { class: 'cap' }, 'License details – current site'),
+    table('License details, current site', ['License type', 'Activated', 'Changes without activation', 'In grace period', 'Grace period expired', 'Without license'],
+      l.details.map((x) => [x.type, x.activated, x.changesWithoutActivation, x.inGrace > 0 ? `${x.inGrace}${/^\d{4}-/.test(x.firstGraceExpiration) ? ` (first expires ${day(x.firstGraceExpiration)})` : ''}` : 0, red(x.graceExpired), red(x.notLicensed)])),
+    l.details.some((x) => x.note) ? h('p', { class: 'hint' }, l.details.filter((x) => x.note).map((x) => `${x.type}: ${x.note}`).join(' · ')) : null);
 }
 
 // ---------- the device licences in numbers (read by the service, never with a licence code)

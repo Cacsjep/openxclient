@@ -2032,6 +2032,18 @@ const RECORDER: Kind = Kind {
     parts: &["recordingServerFailovers", "recordingServerMulticasts"],
 };
 
+/// The site of the management server: Milestone lets its name and description be changed, nothing else (2026 R2).
+const SITE: Kind = Kind {
+    resource: "sites",
+    word: "site",
+    this: "This site",
+    audit: "Site changed",
+    text: &["name", "description"],
+    switch: &[],
+    number: &[],
+    parts: &[],
+};
+
 /// A failover server: as a recording server, with the port failover servers talk on and where its database is.
 const FAILOVER: Kind = Kind {
     resource: "failoverRecorders",
@@ -3265,6 +3277,7 @@ pub fn routes() -> Router<App> {
         .route("/api/mobile/{id}", get(servers::mobile).put(servers::update_mobile))
         .route("/api/recorders/{id}/drivers", get(devadmin::drivers))
         .route("/api/tasks", get(devadmin::running))
+        .route("/api/site", get(servers::site).put(servers::update_site))
         .route("/api/recorders/{id}/scan", post(devadmin::scan))
         .route("/api/recorders/{id}/scan/express", post(devadmin::scan_express))
         .route("/api/recorders/{id}/hardware", post(devadmin::add_hardware))
@@ -8539,6 +8552,45 @@ mod tests {
             (200, answer.to_string())
         });
         (base, kept, writes)
+    }
+
+    #[tokio::test]
+    async fn the_site_hands_over_only_what_it_shows_and_changes_only_its_name_and_description() {
+        const SITE_ID: &str = "aaaaaaaa-0000-4000-8000-0000000000a1";
+        let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(vec![]));
+        let log = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/IDP/connect/token") {
+                return (200, json!({ "access_token": "boss", "expires_in": 3600 }).to_string());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let site = json!({ "id": SITE_ID, "name": "North", "description": "", "version": "26.2.0.1", "computerName": "vms", "timeZone": "W. Europe Standard Time", "serviceAccount": "S-1-5-20", "platform": "[Not Available]", "physicalMemory": 0, "masterSiteAddress": "" });
+            if line.starts_with("PATCH ") {
+                log.lock().unwrap().push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
+                return (200, json!({ "data": site }).to_string());
+            }
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [site] }).to_string()),
+                p if p.starts_with(&format!("sites/{SITE_ID}")) => (200, json!({ "data": site, "definitions": { "name": { "canSet": true, "valueType": "string" }, "description": { "canSet": true, "valueType": "string" }, "version": { "canSet": false } } }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (app, at) = served("site", Some(&base), true).await;
+        sign_in(&app, "boss", "boss", true, &base);
+        let me = [("Cookie", "oxc_session=boss"), ("Content-Type", "application/json")];
+        let (status, body) = ask(at, "GET", "/api/site", &me, "").await;
+        let read: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!((&read["site"]["name"], &read["site"]["account"], &read["site"]["parent"]), (&json!("North"), &json!("Network Service"), &Value::Null));
+        assert!(read["site"].get("platform").is_none() && read["definitions"]["site"].get("version").is_none());
+        // What Milestone does not let be changed is refused before anything is sent.
+        assert_eq!(ask(at, "PUT", "/api/site", &me, "{\"version\":\"27\"}").await.0, 400);
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(ask(at, "PUT", "/api/site", &me, "{\"name\":\"South\",\"description\":\"HQ\"}").await.0, 200);
+        assert_eq!(*sent.lock().unwrap(), vec![(format!("sites/{SITE_ID}"), json!({ "name": "South", "description": "HQ" }))]);
+        let entries = app.store.audit_page("Site changed", 0, 10).0;
+        assert!(entries.len() == 1 && entries[0].success && entries[0].detail.contains("name: \"North\" -> \"South\""), "{:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
     }
 
     const BOOKMARK: &str = "bbbbbbbb-0000-4000-8000-0000000000b1";

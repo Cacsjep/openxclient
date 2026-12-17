@@ -178,7 +178,7 @@ function build() {
         { key: 'mslog:audit', kind: 'page', title: 'Audit log', icon: 'history' },
         { key: 'mslog:system', kind: 'page', title: 'System log', icon: 'info' },
         ...(S.admin ? [{ key: 'mslog:events', kind: 'page', title: 'Event log', icon: 'pulse' }] : []),
-        { key: 'licenses', kind: 'page', title: 'License information', icon: 'tag' },
+        { key: 'licenses', kind: 'page', title: 'System information', icon: 'info' },
       ] },
     ] },
   ];

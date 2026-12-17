@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::devadmin::{follow, guid, is_guid, lost};
-use super::{archives, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, STORAGE};
+use super::{archives, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
 use crate::milestone::{without_secrets, Milestone, MsError};
 
 const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
@@ -816,6 +816,44 @@ pub(crate) fn mobile_changes(item: &Value, asked: &Value) -> Result<Map<String, 
 async fn mobile_item(client: &Milestone, id: &str) -> Result<(Value, String), ApiError> {
     let items = mobile_items(client).await.map_err(|e| match e.status { Some(404) => not_found("This mobile server"), _ => e.into() })?;
     items.into_iter().find(|(item, _)| item["Id"].as_str().is_some_and(|x| same(x, id))).ok_or_else(|| not_found("This mobile server"))
+}
+
+// ---------- the site
+
+/// The site of the management server this service is connected to: the first `sites` lists (2026 R2 lists the own one).
+async fn own_site(client: &Milestone) -> Result<String, ApiError> {
+    let all = client.call(Method::GET, "sites", None).await.map_err(refused)?;
+    all["array"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()).filter(|id| is_guid(id)).map(String::from).ok_or_else(|| not_found("The site"))
+}
+
+/// The account the management server runs as, in words where it is one of Windows' own (Milestone names it by its SID).
+fn account_words(sid: &str) -> String {
+    match sid.to_ascii_uppercase().as_str() {
+        "S-1-5-18" => "Local System".into(),
+        "S-1-5-19" => "Local Service".into(),
+        "S-1-5-20" => "Network Service".into(),
+        _ => sid.to_string(),
+    }
+}
+
+/// `GET /api/site`: the site of the management server, with the user's own login: what may be changed (name,
+/// description, with Milestone's definitions of them) and what is only read. Nothing else is handed over.
+pub async fn site(Extension(me): Extension<Me>) -> R {
+    let id = own_site(&me.client).await?;
+    let read = get(&me.client, format!("sites/{id}?definitions")).await.map_err(gone(SITE.this))?;
+    let s = &read["data"];
+    let text = |key: &str| s[key].as_str().filter(|v| !v.trim().is_empty() && *v != "[Not Available]").map(|v| crate::models::cut(v, 400));
+    let site = json!({ "id": id, "name": text("name"), "description": s["description"].as_str().unwrap_or(""), "version": text("version"), "computer": text("computerName"),
+        "domain": text("domainName"), "timeZone": text("timeZone"), "account": text("serviceAccount").map(|a| account_words(&a)), "handshake": text("lastStatusHandshake"),
+        "modified": text("lastModified"), "parent": text("masterSiteAddress") });
+    let wanted = |key: &str| read["definitions"][key].clone();
+    Ok(Json(json!({ "site": site, "definitions": { "site": { "name": wanted("name"), "description": wanted("description") } } })))
+}
+
+/// `PUT /api/site` with `name` and `description`: written with the user's own login, one Activity entry.
+pub async fn update_site(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<Value>) -> R {
+    let id = own_site(&me.client).await?;
+    change_item(&app, &me, &SITE, &id, &asked).await
 }
 
 /// `GET /api/mobile/{id}`: the settings of a mobile server, and whether it answers right now.
