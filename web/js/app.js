@@ -477,7 +477,8 @@ async function shell({ fresh = false } = {}) {
       viewing = mountViewing({ tools: corner('viewing'), target, configure: S.admin ? () => setMode('config') : null });
       app.append(viewing.el);
       wallViewing(viewing.wall);
-      if (!location.hash.startsWith('#viewing')) history.replaceState(null, '', '#viewing');
+      // An entry of its own, so that Back returns to the page of the Configuration.
+      if (!location.hash.startsWith('#viewing')) history.pushState(null, '', '#viewing');
     } else {
       keep(MODE, mode);
       const was = viewing;
@@ -487,7 +488,7 @@ async function shell({ fresh = false } = {}) {
       config.hidden = false;
       if (was) wake();
       document.title = title.textContent === 'OpenXClient' || !title.textContent ? 'OpenXClient' : `${title.textContent} · OpenXClient`;
-      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      if (location.hash) history.replaceState({ oxc: page?.key || null }, '', location.pathname + location.search);
     }
   };
   function corner(mode) {
@@ -518,12 +519,15 @@ async function shell({ fresh = false } = {}) {
     actions.hidden = !shown.length;
   };
 
-  const open = async (key, options = {}, ask = true) => {
+  // Every page opened is an entry of the browser's history (`{oxc: key}`, the address stays), so Back and Forward go
+  // through the pages; `push` false for a page drawn anew or reached by Back itself.
+  const open = async (key, options = {}, ask = true, push = true) => {
     // A page with unsaved changes is not left without a word: save, discard or stay.
     if (ask && page?.view?.dirty?.() && page.key !== key) {
       const how = await unsavedDialog(!!page.view.save);
-      if (!how || (how === 'save' && !(await page.view.save()))) return;
+      if (!how || (how === 'save' && !(await page.view.save()))) return false;
     }
+    if (push && history.state?.oxc !== key) history[history.state?.oxc ? 'pushState' : 'replaceState']({ oxc: key }, '', location.pathname + location.search);
     try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
     const [mount, param] = route(key);
     keepPage(key);
@@ -535,6 +539,15 @@ async function shell({ fresh = false } = {}) {
     tree.select(key, { follow: !again }); // the same page drawn anew leaves the rail where the user put it
     // A late answer of a page that is gone puts no title and no buttons on the one that shows now.
     page.view = mount(box, { chrome: (x) => { if (box.isConnected) chrome(x); }, param, options, signOut }) || null;
+    return true;
+  };
+  // Back and Forward: the page of that entry. Kept from leaving unsaved changes, the entry of the page that stays comes back.
+  window.onpopstate = async (e) => {
+    const key = e.state?.oxc;
+    if (!S.user || !key) return; // the Viewing mode's own entries are its hash (onhashchange)
+    if (viewing) { page = { key, options: {}, view: null, asked: true }; setMode('config'); return; }
+    if (page?.key === key) return;
+    if (!(await open(key, {}, true, false)) && page) history.pushState({ oxc: page.key }, '', location.pathname + location.search);
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
   onGo((key, options) => { if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });

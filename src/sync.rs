@@ -163,6 +163,11 @@ impl Conn {
         self.state.write().unwrap().last_error = error;
     }
 
+    /// The recording servers are read again at the next asking; nothing else is.
+    pub fn recorders_again(&self) {
+        self.recorders_stale.store(true, Ordering::Relaxed);
+    }
+
     pub fn invalidate(&self) {
         self.recorders_stale.store(true, Ordering::Relaxed);
         self.changes.fetch_add(1, Ordering::Relaxed);

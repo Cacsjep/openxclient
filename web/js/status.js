@@ -9,6 +9,7 @@ import { pager, menuAt, shareBar } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
 import { liveTiles, openLive, stateWord, asShown, setStarting } from './live.js';
+import { serversData, reachOf, standInFor } from './servers.js';
 
 export const EVERY = 5000;
 
@@ -25,6 +26,8 @@ export function whenRecordersChange(fn) { changed = fn; }
 /** A word on what is wrong with a recording server, or nothing. */
 export function trouble(r) {
   if (!r.enabled) return '';
+  const fo = standInFor(r.id);
+  if (fo) return `failover ${fo.name} stands in`;
   if (!r.ok) return 'not connected';
   if ((r.storages || []).some((s) => s.available === false)) return 'storage missing';
   if ((r.storages || []).some((s) => s.level === 'bad')) return 'storage full';
@@ -320,11 +323,12 @@ function recorderFigure(recorders) {
   const ok = recorders.filter((r) => r.ok).length;
   const off = recorders.filter((r) => !r.enabled).length;
   const down = recorders.length - ok - off;
+  const covered = recorders.filter((r) => r.enabled && standInFor(r.id)).length;
   const traffic = recorders.reduce((sum, r) => sum + (r.bytesPerSecond || 0), 0);
   const note = !recorders.length ? 'Milestone lists no recording servers'
-    : [down ? `${n(down)} not connected` : traffic ? `${bitrate(traffic)} of video` : ok ? 'All connected' : null, off ? `${n(off)} disabled` : null].filter(Boolean).join(' · ');
+    : [down ? `${n(down)} not connected` : null, covered ? `${n(covered)} on failover` : null, !down && !covered ? (traffic ? `${bitrate(traffic)} of video` : ok ? 'All connected' : null) : null, off ? `${n(off)} disabled` : null].filter(Boolean).join(' · ');
   return figure('go:recorders', 'server', 'Recording servers', n(ok), `of ${n(recorders.length)} connected`,
-    shareBar([[ok, 'ok', 'Connected'], [down, 'bad', 'Not connected'], [off, 'off', 'Disabled']]), !recorders.length ? 'idle' : down ? 'bad' : ok ? 'ok' : 'off', note, note);
+    shareBar([[ok, 'ok', 'Connected'], [down, 'bad', 'Not connected'], [off, 'off', 'Disabled']]), !recorders.length ? 'idle' : down ? 'bad' : covered ? 'warn' : ok ? 'ok' : 'off', note, note);
 }
 
 function storageFigure(recorders) {
@@ -365,7 +369,8 @@ function storageOf(st, others) {
  * full (else the fullest one), and under a server that is not connected the reason the service has.
  */
 function recorderRows(r) {
-  const [tone, word, icon] = !r.enabled ? ['off', 'Disabled', 'pause'] : r.ok ? ['ok', 'Connected', 'check'] : ['bad', 'Not connected', 'warn'];
+  const fo = r.enabled && standInFor(r.id);
+  const [tone, word, icon] = !r.enabled ? ['off', 'Disabled', 'pause'] : fo ? ['warn', `Failover ${fo.name} stands in`, 'warn'] : r.ok ? ['ok', 'Connected', 'check'] : ['bad', 'Not connected', 'warn'];
   const stos = r.storages || [];
   const wrong = stos.filter((x) => x.level !== 'ok');
   const top = worst(stos);
@@ -374,10 +379,28 @@ function recorderRows(r) {
   return [h('tr', { class: why ? 'has-why' : null, role: 'row' },
     cell('', h('button', { class: 'ov-server', type: 'button', dataset: { act: `go:status/recorder:${r.id}` } }, mark(icon, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.name), h('small', {}, word)))),
     cell('num', h('span', { class: 'ov-two' }, `${n(r.camerasOnline)} online`, r.camerasOffline ? h('small', {}, `${n(r.camerasOffline)} offline`) : null)),
+    // What it receives from the cameras, and of that what it records; what goes out to clients Milestone does not tell.
     cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–'),
+    cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–'),
     cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–')),
     cell('num ov-wide', r.version || '–')),
   why ? h('tr', { class: 'ov-why', role: 'row' }, cell('', h('span', {}, mark('warn', 'bad'), h('span', {}, why)))) : null];
+}
+
+/** The failover and mobile servers, as the tree last read them (servers.js): a row each, with its group or kind, how it is
+ * and, of a mobile server, its version (a failover server tells none). None of them: no card. */
+function otherServersCard() {
+  const data = serversData();
+  const fo = data?.failover;
+  const all = [...(fo?.groups || []).flatMap((g) => g.servers.map((s) => [s, `Failover · ${g.name}`, `fo:server:${s.id}`])),
+    ...(fo?.ungrouped || []).map((s) => [s, 'Failover · Not in a group', `fo:server:${s.id}`]),
+    ...(data?.mobile || []).map((s) => [s, 'Mobile server', `mobile:${s.id}`])];
+  if (!all.length) return null;
+  const TONE_ICON = { ok: 'check', bad: 'warn', warn: 'warn', work: 'sync', off: 'pause' };
+  return card('Failover and mobile servers', null, h('div', { class: 'ov-rows' }, all.map(([s, what, key]) => {
+    const [tone, why] = reachOf(s);
+    return line(`go:${key}`, mark(TONE_ICON[tone] || 'clock', tone || 'idle'), h('span', { class: 'ov-two' }, h('strong', {}, s.name), h('small', {}, why ? `${what} · ${why}` : what)), s.version || null, 'ov-plain');
+  })));
 }
 
 const STATES = [['', 'All'], ['online', 'Online'], ['offline', 'Offline'], ['unlicensed', 'Not licensed'], ['disabled', 'Disabled']];
@@ -460,8 +483,9 @@ export function statusPage(main, { chrome, options }) {
         h('div', { class: 'ov-stack' },
           card('Recording servers', ['go:recorders', 'All servers'],
             recorders.length ? h('table', { class: 'ov-table', role: 'table' },
-              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Bit rate'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
+              h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
+          otherServersCard(),
           card('Cameras', ['go:dev:cameras', 'All cameras'],
             h('div', { class: 'ov-split' }, shareBar(parts.map((x) => [x.n, x.tone, x.label]))),
             h('div', { class: 'ov-legend' }, parts.map((x) => h('button', { class: 'ov-key', type: 'button', dataset: { act: `cams:${x.key}` } }, h('span', {}, mark(x.icon, x.tone), x.label), h('b', {}, n(x.n))))))),

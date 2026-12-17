@@ -92,21 +92,36 @@ pub fn english_row(row: Row) -> Row {
     out
 }
 
-/// What this server calls a field: the name it was seen to use, or the English one.
-fn server_name(seen: &BTreeSet<String>, english: &str) -> String {
-    seen.iter().find(|n| n.as_str() != english && names::english(n) == english).cloned().unwrap_or_else(|| english.to_string())
+/// Every name this server was seen to write a field under: a server whose language changed writes some records in one
+/// language and some in the other. The English name when it was seen under none.
+fn server_names(seen: &BTreeSet<String>, english: &str) -> Vec<String> {
+    let all: Vec<String> = seen.iter().filter(|n| names::english(n) == english).cloned().collect();
+    if all.is_empty() { vec![english.to_string()] } else { all }
 }
 
 /// The chosen filters in the words of the server. For whether access was granted, every
-/// language is asked for, since the language of the server is not known.
-fn server_filters(seen: &BTreeSet<String>, filters: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
-    filters
-        .iter()
-        .map(|(field, values)| {
-            let values = if field == names::ACCESS_FIELD { values.iter().flat_map(|v| names::access_variants(v)).collect() } else { values.clone() };
-            (server_name(seen, field), values)
-        })
-        .collect()
+/// language is asked for, since the language of the server is not known. A field the server writes under one name goes
+/// as JSON (`extra_filters`); one it writes under several must match under any of them, which JSON cannot say (its
+/// fields are all required): that is a LogsQL filter, each name and value through `quote`, for the end of the query.
+fn server_filters(seen: &BTreeSet<String>, filters: &BTreeMap<String, Vec<String>>) -> (BTreeMap<String, Vec<String>>, String) {
+    let mut json = BTreeMap::new();
+    let mut either = vec![];
+    for (field, values) in filters {
+        let values: Vec<String> = if field == names::ACCESS_FIELD { values.iter().flat_map(|v| names::access_variants(v)).collect() } else { values.clone() };
+        let named = server_names(seen, field);
+        if let [one] = named.as_slice() {
+            json.insert(one.clone(), values);
+            continue;
+        }
+        let list = values.iter().map(|v| quote(v)).collect::<Vec<_>>().join(", ");
+        either.push(format!("({})", named.iter().map(|n| format!("{}:in({list})", quote(n))).collect::<Vec<_>>().join(" or ")));
+    }
+    (json, either.join(" "))
+}
+
+/// The query with the filters `server_filters` could not send as JSON.
+fn and_also(query: String, either: &str) -> String {
+    if either.is_empty() { query } else { format!("{query} {either}") }
 }
 
 pub const TIME: &str = "_time";
@@ -405,6 +420,24 @@ pub fn parse_facets(body: &str) -> Vec<Facet> {
         })
         .filter(|f| !hidden(&f.field) && f.field != "Description")
         .collect();
+    // A field the server writes under two names (its language changed) is one field here, its counts added up.
+    let mut merged: Vec<Facet> = vec![];
+    for f in facets.drain(..) {
+        match merged.iter_mut().find(|m| m.field == f.field) {
+            Some(m) => {
+                for v in f.values {
+                    match m.values.iter_mut().find(|x| x.value == v.value) {
+                        Some(x) => x.hits = x.hits.saturating_add(v.hits),
+                        None => m.values.push(v),
+                    }
+                }
+                m.values.sort_by_key(|v| std::cmp::Reverse(v.hits));
+                m.values.truncate(FACET_VALUES);
+            }
+            None => merged.push(f),
+        }
+    }
+    let mut facets = merged;
     facets.sort_by_key(|f| (rank(&f.field), f.field.to_lowercase()));
     facets
 }
@@ -504,8 +537,9 @@ pub struct Page {
 }
 
 pub async fn read(ms: &Milestone, kind: Kind, ask: &Ask, count: bool) -> Res<Page> {
-    let query = query_for(ms, kind, ask).await?;
-    let ask = &Ask { filters: server_filters(&seen(&key(ms, kind)), &ask.filters), ..ask.clone() };
+    let (filters, either) = server_filters(&seen(&key(ms, kind)), &ask.filters);
+    let query = and_also(query_for(ms, kind, ask).await?, &either);
+    let ask = &Ask { filters, ..ask.clone() };
     let rows = async { post(ms, kind, "query", &rows_form(&query, ask)).await.map(|body| parse_raw(&body)) };
     let total = async {
         if !count {
@@ -524,8 +558,9 @@ pub async fn read(ms: &Milestone, kind: Kind, ask: &Ask, count: bool) -> Res<Pag
 
 /// The values to filter by, for what the range, the search and the chosen filters leave.
 pub async fn facets(ms: &Milestone, kind: Kind, ask: &Ask) -> Res<Vec<Facet>> {
-    let query = query_for(ms, kind, ask).await?;
-    let ask = &Ask { filters: server_filters(&seen(&key(ms, kind)), &ask.filters), ..ask.clone() };
+    let (filters, either) = server_filters(&seen(&key(ms, kind)), &ask.filters);
+    let query = and_also(query_for(ms, kind, ask).await?, &either);
+    let ask = &Ask { filters, ..ask.clone() };
     let mut form = form(query, ask, true);
     form.extend([("limit", FACET_VALUES.to_string()), ("max_values_per_field", "1000000".into()), ("max_value_len", "300".into()), ("keep_const_fields", "1".into())]);
     let body = post(ms, kind, "facets", &form).await?;
@@ -550,13 +585,28 @@ mod tests {
         assert_eq!(columns(&rows), ["_time", "Description", "Access granted", "User name"]);
 
         let seen: BTreeSet<String> = ["Beschreibung", "Benutzername", "severity"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(server_name(&seen, "User name"), "Benutzername");
-        assert_eq!(server_name(&seen, "Event type"), "Event type");
-        let asked = server_filters(&seen, &BTreeMap::from([("User name".to_string(), vec!["anna".to_string()]), ("Access granted".to_string(), vec!["Denied".to_string()])]));
-        assert_eq!(asked["Benutzername"], ["anna"]);
+        assert_eq!(server_names(&seen, "User name"), ["Benutzername"]);
+        assert_eq!(server_names(&seen, "Event type"), ["Event type"]);
+        let (asked, either) = server_filters(&seen, &BTreeMap::from([("User name".to_string(), vec!["anna".to_string()]), ("Access granted".to_string(), vec!["Denied".to_string()])]));
+        assert_eq!((asked["Benutzername"].as_slice(), either.as_str()), (["anna".to_string()].as_slice(), ""));
         assert!(asked["Access granted"].contains(&"Verweigert".to_string()) && asked["Access granted"].contains(&"Denied".to_string()));
         let fields = search_fields(&seen);
         assert!(fields.contains(&"Beschreibung".to_string()) && fields.contains(&"Benutzername".to_string()) && fields.contains(&"Description".to_string()));
+    }
+
+    #[test]
+    fn a_field_written_under_two_names_is_one_filter_that_matches_either() {
+        let seen: BTreeSet<String> = ["Benutzername", "User name", "severity"].iter().map(|s| s.to_string()).collect();
+        let (json, either) = server_filters(&seen, &BTreeMap::from([("User name".to_string(), vec!["anna".to_string(), "b\"o".to_string()]), ("severity".to_string(), vec!["Error".to_string()])]));
+        assert_eq!(json, BTreeMap::from([("severity".to_string(), vec!["Error".to_string()])]));
+        assert_eq!(either, r#"("Benutzername":in("anna", "b\"o") or "User name":in("anna", "b\"o"))"#, "names and values quoted");
+        assert_eq!(and_also("*".into(), &either), format!("* {either}"));
+        assert_eq!(and_also("*".into(), ""), "*");
+
+        let body = r#"{"facets":[{"field_name":"User name","values":[{"field_value":"anna","hits":3},{"field_value":"bob","hits":1}]},{"field_name":"Benutzername","values":[{"field_value":"anna","hits":2},{"field_value":"cy","hits":9}]}]}"#;
+        let facets = parse_facets(body);
+        assert_eq!(facets.len(), 1, "one entry, not two");
+        assert_eq!(facets[0].values.iter().map(|v| (v.value.as_str(), v.hits)).collect::<Vec<_>>(), [("cy", 9), ("anna", 5), ("bob", 1)]);
     }
 
     fn row(pairs: &[(&str, &str)]) -> Row {

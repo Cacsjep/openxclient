@@ -43,6 +43,8 @@ const INVENTORY_RETRY: Duration = Duration::from_secs(30);
 const STORAGE_CONFIG_EVERY: Duration = Duration::from_secs(1800);
 const STORAGE_CONFIG_RETRY: Duration = Duration::from_secs(300);
 const STATE_EVERY: Duration = Duration::from_secs(30);
+/// Failures in a row before a recording server is shown down: one refused call of a busy one is no outage.
+const SHOWN_DOWN_AFTER: u32 = 3;
 const STORAGE_EVERY: Duration = Duration::from_secs(60);
 const DEVICE_STATUS_EVERY: Duration = Duration::from_secs(15);
 const STATISTICS_EVERY: Duration = Duration::from_secs(30);
@@ -374,8 +376,10 @@ pub struct RecorderOut {
     pub cameras: usize,
     pub cameras_online: usize,
     pub cameras_offline: usize,
-    /// Of all streams of its cameras together. None while it does not answer.
+    /// Of all streams of its cameras together: what it receives. None while it does not answer.
     pub bytes_per_second: Option<u64>,
+    /// Of the streams it records, a part of the above. None while it does not answer.
+    pub recorded_bytes_per_second: Option<u64>,
     pub storages: Vec<StorageOut>,
     pub storages_at: Option<String>,
     /// It was asked and did not answer (as opposed to: switched off, or no token to ask with).
@@ -521,11 +525,23 @@ struct RecLive {
     checked: Option<Checked>,
     /// Why it does not answer now. None after a call that worked.
     down: Option<String>,
+    /// Failures in a row: one that answered before is shown down only from `SHOWN_DOWN_AFTER` on, so that one
+    /// refused call of a busy server does not paint it red.
+    misses: u32,
+    /// Whether it answered since the service started: one that never did is shown down at once.
+    answered: bool,
     storages: Vec<(StorageStatus, bool)>,
     storages_at: Option<DateTime<Utc>>,
     /// When it last said how its cameras are.
     status_at: Option<DateTime<Utc>>,
     config: HashMap<String, (Option<u64>, Option<u64>)>,
+}
+
+impl RecLive {
+    /// Why it is shown down: at once when it never answered, else once it failed often enough in a row.
+    fn shown_down(&self) -> Option<&String> {
+        self.down.as_ref().filter(|_| !self.answered || self.misses >= SHOWN_DOWN_AFTER)
+    }
 }
 
 #[derive(Default)]
@@ -549,6 +565,9 @@ struct Inner {
     inventory_error: Option<String>,
     /// When the lists were tried, at which count of `Conn::changes`, and whether it worked.
     inventory_tried: Option<(Instant, u64, bool)>,
+    /// A recording server did not answer: its address is asked of Milestone again within `INVENTORY_RETRY`, because a
+    /// failover server that stands in for it changes the recording server's own address [M].
+    address_doubted: bool,
     token_error: Option<String>,
     rec: HashMap<String, RecLive>,
     dev: HashMap<String, DevLive>,
@@ -566,7 +585,7 @@ impl Inner {
             (None, _) => Link::NoRecorder,
             (Some(r), _) if !r.enabled => Link::RecorderOff,
             _ if self.token_error.is_some() => Link::NoToken,
-            _ if rec.is_some_and(|r| r.down.is_some()) => Link::Down,
+            _ if rec.is_some_and(|r| r.shown_down().is_some()) => Link::Down,
             _ if rec.is_none_or(|r| r.status_at.is_none()) => Link::Waiting,
             (_, None) => Link::Missing,
             (_, Some((status, _))) => Link::Says(status),
@@ -613,10 +632,12 @@ impl Inner {
     fn recorder_out(&self, r: &Recorder, rows: &[DeviceRow]) -> RecorderOut {
         let live = self.rec.get(&r.id.to_lowercase());
         let state = live.and_then(|l| l.checked.as_ref()).and_then(|c| c.state.as_ref());
-        let down = live.and_then(|l| l.down.clone());
+        let down = live.and_then(|l| l.shown_down().cloned());
         let known = r.enabled && self.token_error.is_none() && down.is_none();
         let own = || rows.iter().filter(|row| row.recorder_id.eq_ignore_ascii_case(&r.id));
-        let bytes = || own().filter_map(|row| self.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter()).map(|s| s.bps).sum::<u64>();
+        let streams = || own().filter_map(|row| self.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter());
+        let bytes = || streams().map(|s| s.bps).sum::<u64>();
+        let recorded = || streams().filter(|s| s.recording).map(|s| s.bps).sum::<u64>();
         RecorderOut {
             id: r.id.clone(),
             name: r.name.clone(),
@@ -633,6 +654,7 @@ impl Inner {
             cameras_online: own().filter(|row| row.state == CamState::Online).count(),
             cameras_offline: own().filter(|row| row.state == CamState::Offline).count(),
             bytes_per_second: known.then(bytes),
+            recorded_bytes_per_second: known.then(recorded),
             storages: live.map(|l| l.storages.iter().map(|(s, archive)| storage_out(s, *archive, l.config.get(&s.id))).collect()).unwrap_or_default(),
             storages_at: live.and_then(|l| l.storages_at).map(|t| t.to_rfc3339()),
             unreachable: r.enabled && down.is_some(),
@@ -833,17 +855,32 @@ impl SysStatus {
         let (now, changes) = (Instant::now(), conn.changes());
         {
             let mut inner = self.inner.lock().unwrap();
-            let is_due = forced || inner.inventory_tried.is_none_or(|(at, of, ok)| of != changes || due(Some(at), if ok { INVENTORY_EVERY } else { INVENTORY_RETRY }, now));
+            let doubted = inner.address_doubted;
+            let is_due = forced || inner.inventory_tried.is_none_or(|(at, of, ok)| of != changes || due(Some(at), if ok && !doubted { INVENTORY_EVERY } else { INVENTORY_RETRY }, now));
             if !is_due {
                 return;
             }
             inner.inventory_tried = Some((now, changes, false));
+            if doubted {
+                inner.address_doubted = false;
+                conn.recorders_again();
+            }
         }
         let (recorders, cameras, hardware) = tokio::join!(conn.recorders(), ms.cameras_all(), ms.hardware_all());
         let read = recorders.and_then(|r| Ok((r, cameras?, hardware?)));
+        let mut moved = vec![];
         let mut inner = self.inner.lock().unwrap();
         match read {
             Ok((recorders, cameras, hardware)) => {
+                // A recording server reached at another address now starts afresh there.
+                for r in &recorders {
+                    if inner.recorders.iter().any(|old| old.id.eq_ignore_ascii_case(&r.id) && old.uri != r.uri) {
+                        moved.push(r.id.clone());
+                        if let Some(l) = inner.rec.get_mut(&r.id.to_lowercase()) {
+                            (l.misses, l.state_tried) = (0, None);
+                        }
+                    }
+                }
                 inner.cameras = join(&recorders, &hardware, &cameras);
                 inner.hardware = hardware_rows(&recorders, &hardware, &inner.cameras);
                 inner.by_id = inner.cameras.iter().enumerate().map(|(i, c)| (c.id.to_lowercase(), i)).collect();
@@ -897,7 +934,7 @@ impl SysStatus {
     async fn poll(&self, recorders: &Recorders, r: &Recorder, ids: &[String], forced: bool) {
         let now = Instant::now();
         if r.uri.is_empty() {
-            return self.live(r, |l| l.down = Some(format!("Milestone gives no address for {}.", r.name)));
+            return self.live(r, |l| (l.down, l.misses) = (Some(format!("Milestone gives no address for {}.", r.name)), SHOWN_DOWN_AFTER));
         }
         // Left alone after failures, whoever noted them; a person who presses "Refresh" is answered.
         let reach = recorders.reach(&r.id);
@@ -913,13 +950,19 @@ impl SysStatus {
             self.live(r, |l| {
                 l.state_tried = Some(now);
                 l.down = checked.error.clone();
-                l.checked = Some(checked);
+                l.misses = if failed { l.misses.saturating_add(1) } else { 0 };
+                l.answered |= !failed;
+                // Until it is shown down, what it said last stands.
+                if !failed || l.misses >= SHOWN_DOWN_AFTER || l.checked.is_none() {
+                    l.checked = Some(checked);
+                }
             });
             if failed {
+                self.inner.lock().unwrap().address_doubted = true;
                 return;
             }
         }
-        let fail = |said: String| self.live(r, |l| l.down = Some(said));
+        let fail = |said: String| self.live(r, |l| (l.down, l.misses) = (Some(said), l.misses.saturating_add(1)));
         if storage {
             self.live(r, |l| l.storage_tried = Some(now));
             let recording = match recorders.storage_status(r, false).await {
@@ -1212,7 +1255,7 @@ mod tests {
     }
 
     fn recorder_out(name: &str) -> RecorderOut {
-        RecorderOut { id: format!("id-{name}"), name: name.into(), host: "h".into(), uri: "http://h:7563/".into(), version: String::new(), enabled: true, ok: true, attach: Some("Attached".into()), connection: Some("Connected".into()), error: None, at: None, cameras: 10, cameras_online: 10, cameras_offline: 0, bytes_per_second: Some(0), storages: vec![], storages_at: None, unreachable: false }
+        RecorderOut { id: format!("id-{name}"), name: name.into(), host: "h".into(), uri: "http://h:7563/".into(), version: String::new(), enabled: true, ok: true, attach: Some("Attached".into()), connection: Some("Connected".into()), error: None, at: None, cameras: 10, cameras_online: 10, cameras_offline: 0, bytes_per_second: Some(0), recorded_bytes_per_second: Some(0), storages: vec![], storages_at: None, unreachable: false }
     }
 
     fn storage(name: &str, available: bool, used: u64) -> StorageOut {
@@ -1432,8 +1475,18 @@ mod tests {
         assert_eq!(page["rows"][1], json!(status.device(C2).unwrap()));
         assert_eq!(page["rows"][1]["fpsRequested"], json!(30.0));
 
-        // The recording server stops answering: what it said no longer counts, but its time stays.
+        // One or two failures in a row of a busy recording server are no outage: what it said stands.
         status.inner.lock().unwrap().rec.get_mut(R1).unwrap().down = Some("Rec one did not answer at http://rec:7563/ within 3 seconds.".into());
+        for misses in [1, 2] {
+            let mut inner = status.inner.lock().unwrap();
+            let one = inner.rec.get_mut(R1).unwrap();
+            (one.misses, one.answered) = (misses, true);
+            drop(inner);
+            assert_eq!(status.device(C1).unwrap().state, CamState::Online);
+            assert_eq!((&status.system(None)["recorders"][1]["ok"], status.system(None)["problems"].as_array().unwrap().iter().any(|p| p["kind"] == "recorderUnreachable")), (&json!(true), false));
+        }
+        // The third: it stops answering, what it said no longer counts, but its time stays.
+        status.inner.lock().unwrap().rec.get_mut(R1).unwrap().misses = 3;
         let door = status.device(C1).unwrap();
         assert_eq!((door.state, door.reason.as_str(), door.recording, door.bytes_per_second), (CamState::Unknown, "The recording server does not answer", false, None));
         assert!(door.at.is_some());
@@ -1537,6 +1590,7 @@ mod tests {
         let (gone, one) = (&all["recorders"][0], &all["recorders"][1]);
         assert_eq!((&one["id"], &one["ok"], &one["attach"], &one["connection"], &one["error"], &one["uri"]), (&json!(R1), &json!(true), &json!("Attached"), &json!("Connected"), &Value::Null, &json!(format!("{base}/"))));
         assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(868_400)));
+        assert_eq!(one["recordedBytesPerSecond"], json!(98_400), "of the streams it records only");
         assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320 }]));
         assert!(one["at"].is_string() && one["storagesAt"].is_string());
         assert_eq!((&gone["name"], &gone["ok"], &gone["attach"], &gone["cameras"]), (&json!("Rec gone"), &json!(false), &Value::Null, &json!(0)));

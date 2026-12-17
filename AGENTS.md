@@ -349,7 +349,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; `cameBack()` takes `code` and `state` of an external sign-in out of the address before anything else (the link open before is kept in `sessionStorage` `oxc.link`); the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
 | `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service; `download(path)` fetches a file and hands it to the browser, so that a refusal is a sentence and a download that breaks off saves nothing. |
 | `state.js` | Shared state `S` (session, `S.admin`, `S.may`, `S.docs`, tree data, caches); `can(what)`; `onReset(fn)` / `resetAll()`: every module that keeps something of a user registers how to forget it (`role.js`, `servers.js`, `status.js`, `devadmin.js`, `smartbar.js`, `reasons.js`, `rules.js`, `rulewiz.js`, `roles.js`; `tree.js` forgets in `mount`; `view.js` keys its browser storage by user: `oxc.view.last.<user>`, `oxc.view.tabs.<user>`). A 429 on a read of `data` means "use what there is" once something is loaded; on the very first read it shows the service's sentence. |
-| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash.** Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
+| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash**, but every page opened is an entry of the browser's history (`{oxc: key}`, the address stays; `open` of `app.js`, `onpopstate`), and the Viewing mode is one more (`#viewing`), so Back and Forward go through pages and modes (owner's wish, 2026-12-17). Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
 | `tree.js` | The side of the Configuration: a rail of the areas (`rail`; Overview, Servers, Rules, Devices, Security with Users, Roles and Work schedules, System; a button per area the user has, the chosen one with a quiet grey fill and no bar, a state icon when something inside is down or warns, never a number; Alt+1… by place, 1 is the Overview) and beside it the tree of the chosen area alone under its name (`area`, kept in `sessionStorage` `oxc.area`). `select(key)` switches the rail to the area that holds the key (`areaOf`). The Overview opens its page and leaves the tree of the last area beside the rail, whose button then has a faint tint only. A search looks through every area, hits under the name of their area. A folded row whose branch holds a problem has the state icon at its end (`marker`, `problemsIn`). Node kinds, lazy loading, multi-select (Ctrl, Shift, Esc), context menus, F2 / F5 / Del, drag and drop, `deleteUsers`. `allNodes()`: the rows of all areas as this user has them, unfiltered (used by the smart bar). |
 | `pages.js` | The simpler pages (overview, user groups as cards (`groupsPage`: members as faces, "Asks for a reason", the work schedules that name it as chips), users, audit, logs, reports (`reportsPage`: three control cards, daily report, folder with its `folderError`, camera permissions, then the reports under the day they were written), settings). |
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
@@ -770,6 +770,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
+| Names of recording servers looked up (`RESOLVED`, `recorders.rs`), failed lookups too | name and port | 5 min, 256 names | time |
 | Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
 | External sign-ins on their way | state | 10 min, 20 an address, 500 in all; good once | its use, time, another server |
 | Providers, issuer and keys of Milestone's identity server | one | 60 s (a failure too); a redirect address it takes 60 s | own writes, another server |
@@ -1113,7 +1114,8 @@ Rules and alarm definitions in detail:
   the round button and the row of tabs (owner's decision), the newest last, each with the icon of its kind (tick, bell,
   triangle, error, info).
 - Configuration has no router, but the open page is kept in `sessionStorage` and reopened after a
-  reload.
+  reload, and Back and Forward of the browser go through the pages opened (2.3). A page with unsaved changes asks first;
+  Stay keeps it, and its entry comes back.
 
 **Saying things once**
 
@@ -1196,7 +1198,9 @@ queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 38
 version, "Updated <time>"); **one band of four figures of one anatomy** (label with icon, number with
 unit, thin meter, a state line with icon): cameras online of the enabled, recording servers connected,
 fullest storage, device licences; then "Recording servers" (a row per server with every storage gone or
-nearly full, else its fullest; the reason under one not connected) and "Cameras" (bar and a key per
+nearly full, else its fullest; Incoming and Recorded, the bit rates of all its streams and of the recorded ones; the reason under one not connected),
+"Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
+a failover server has none in Milestone) and "Cameras" (bar and a key per
 state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with
 numbers, for others the two system cards side by side. **No "Needs attention" list**: what is wrong is
 said where it belongs (figure state, server or storage row, camera keys, warning row; a source that is
@@ -2175,6 +2179,18 @@ devices of an own simulated hardware, each read back):
 - [M] Failover: `failoverGroups` with child `failoverRecorders`; ungrouped servers in top-level
   `failoverRecorders` (use `?disabled`). A failover server does not name its group. [D] Order and
   membership through `MoveFailoverGroup {failoverGroup, failoverServer, position}`.
+- **Whether a failover server is well** (`failover_service`, `reach`): [D] Milestone's port list (2024 R1) has the Failover
+  Server service answer HTTP on **8990**, where the management server monitors it; the service asks there (any answer counts,
+  3 s, no redirect), never at its recording server port, where nothing needs to listen in standby. [M] 2026 R2: a failover server
+  in standby has `activeWebServerUri` `""`, answers a GET on 8990 with 404 in 6 ms and nothing on 7563 (which the product asked
+  before, and so showed every failover server in standby as not answering). **Standing in** [M] (2026 R2, 2026-12-17, the
+  recording server's service stopped by the owner): within about a minute Milestone gives the **recording server** the failover
+  server's `hostName` and `webServerUri` (`http://<failover>:7563/`); `activeWebServerUri` of both stays `""`, and the failover item
+  does not change. So the service matches a failover server to the recording servers that carry its host name (`standing_in`,
+  `standsInFor` of `GET /api/servers`). The page shows the recording server with a warning ("Failover <name> stands in") and the
+  failover server at work, in blue ("Stands in for <name>"). A recording server that does not answer has its address asked of
+  Milestone again within 30 s (`address_doubted` of `sysstatus.rs`), and one at a new address starts without the waits of before.
+  [M] Milestone's failover item has no version, and its service on 8990 answers a bare 404, so no version is shown for it.
 - [M] **Mobile server** is not a REST resource but a MIP item:
   `mipKinds/9947f340-397c-483b-9e03-f27253f7f403/mipItems/<item-id>`, about 80 flat text properties,
   all `canSet:true` without types, two of them secrets (5.5). [M] A `PATCH` with a flat body of the
@@ -2221,12 +2237,16 @@ devices of an own simulated hardware, each read back):
 
 ### 6.11 Recorder status (SOAP)
 
-- [M] Recorder address: `activeWebServerUri`, else `webServerUri`, else `http://{hostName}:7563/`.
+- [M] Recorder address: `activeWebServerUri`, else `webServerUri`, else `http://{hostName}:7563/`. A name this computer
+  cannot resolve is reached at the management server's host; [M] Windows took 2.6 s to give up on such a name at every
+  call until lookups were kept (2.9).
 - [M] `RecorderStatusService2.asmx`, namespace `http://videoos.net/2/XProtectCSRecorderStatus2`, token
   in the body only: `GetRecorderStatus`, `GetRecordingStorageStatus`, `GetArchiveStorageStatus`,
   `GetCurrentDeviceStatus` (at most 500 ids per call), `GetVideoDeviceStatistics` (bit rate, frames per
   second, resolution, format per stream).
-- [C] The recorder leaves out devices it is not running. Back-off after failures 30, 60, 300 s.
+- [C] The recorder leaves out devices it is not running. Back-off after failures 10, 20, 60, then 300 s. One that answered
+  since the start is shown down only after three failures in a row (`SHOWN_DOWN_AFTER` of `sysstatus.rs`): a busy recording
+  server (status calls of 2.7 s) once refused one connection and answered again 32 s later.
 - [M] The events WebSocket `/api/ws/events/v1` is used by XVideo-Wall (6.18). Also measured but **not used by
   the code**: its `getState`, `alarmStatistics?include=byState`, `alarmStates`,
   `stateGroups`, `eventTypes` (the product reads `alarmStates` and `eventTypes/<id>` through Config REST,
@@ -2535,7 +2555,10 @@ every write answers at once, no task record):
   languages back to English.
 - Limits of the product: 31 days, 500 rows, offset up to 50,000, two requests at a time. Filter field
   names are words of at most 100 characters and never a technical field; names and values travel as
-  JSON (`extra_filters`), never inside the LogsQL text. A CSV file is **one** request for up to 20,000 rows (and one
+  JSON (`extra_filters`), but for a field the server writes under several names (a server whose language changed
+  writes records under both): JSON can only require every field, so that one is a LogsQL filter at the end of the
+  query, every name and value through `quote` (`server_filters`, `and_also`). The filter list shows such a field once,
+  its counts added (`parse_facets`). A CSV file is **one** request for up to 20,000 rows (and one
   for the count): [M] read in pages of 500, records of the same moment are lost and doubled where two pages meet (2 of
   2832, 4 of 4074), each request is an entry in Milestone's audit log, and 13,169 records in one answer took 0.2 s.
 - The rule log and the legacy log API are not used. A refusal by Milestone comes back as 502 with the

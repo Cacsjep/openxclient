@@ -1061,7 +1061,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
                 cleaner.name("server", item["Name"].as_str().unwrap_or(""));
                 cleaner.host_of(address);
             }
-            milestone["mobileServers"] = items.iter().map(|(item, address)| json!({ "name": item["Name"], "address": address, "answers": servers::reach(address, true) })).collect();
+            milestone["mobileServers"] = items.iter().map(|(item, address)| json!({ "name": item["Name"], "address": address, "answers": servers::reach(&servers::mobile_service(address)) })).collect();
         }
         if options.anonymise {
             // The names of everything else Milestone has that the log may name.

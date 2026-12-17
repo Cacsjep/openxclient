@@ -37,7 +37,9 @@ let watching = 0; // grows with every start and stop: a round of an earlier watc
 export function watchServers() {
   clearTimeout(timer);
   const mine = ++watching;
-  const round = async () => { if (!document.hidden) await rereadServers(); if (mine === watching) timer = setTimeout(round, data ? 30000 : 5000); };
+  // Whether a server answers is asked in the background: while that is not known yet, soon again.
+  const unknown = () => [...(data?.failover?.groups || []).flatMap((g) => g.servers), ...(data?.failover?.ungrouped || []), ...(data?.mobile || [])].some((x) => x.enabled !== false && x.answers == null);
+  const round = async () => { if (!document.hidden) await rereadServers(); if (mine === watching) timer = setTimeout(round, data && !unknown() ? 30000 : 5000); };
   round();
 }
 /** Ends it: while the Viewing mode is on the screen, and when nobody is signed in. */
@@ -45,8 +47,12 @@ export function stopServers() { watching++; clearTimeout(timer); }
 let asked = 0;
 onReset(() => { asked++; stopServers(); data = null; sign = ''; });
 export const failoverGroupOf = (serverId) => data?.failover?.groups?.find((g) => g.servers.some((s) => sameId(s.id, serverId)));
-/** How a failover or mobile server is, for its icon: [tone, why]. */
-export const reachOf = (s) => (s.enabled === false ? ['off', 'Disabled'] : s.answers === true ? ['ok', 'Answers'] : s.answers === false ? ['bad', 'Does not answer'] : ['', '']);
+/** The failover server that stands in for a recording server now, or nothing. */
+export const standInFor = (recorderId) => [...(data?.failover?.groups || []).flatMap((g) => g.servers), ...(data?.failover?.ungrouped || [])]
+  .find((s) => (s.standsInFor || []).some((r) => sameId(r.id, recorderId)));
+/** How a failover or mobile server is, for its icon: [tone, why]. A failover server is asked at its failover service; one that
+ * stands in for a recording server is at work (blue), not in trouble: the recording server it covers has the warning. */
+export const reachOf = (s) => (s.enabled === false ? ['off', 'Disabled'] : s.standsInFor?.length ? ['work', `Stands in for ${s.standsInFor.map((r) => r.name).join(', ')}`] : s.answers === true ? ['ok', 'Answers'] : s.answers === false ? ['bad', 'Does not answer'] : ['', '']);
 
 // ---------- pieces
 
@@ -365,7 +371,7 @@ export function recorderFrame(left, id, o = {}) {
 
 // ---------- the folders: recording servers, failover servers, mobile servers
 
-const tone = ([t, why]) => (why ? said(t === 'ok' ? 'done' : t === 'bad' ? 'error' : 'minuscircle', why, t === 'ok' ? 'on' : t) : null);
+const tone = ([t, why]) => (why ? said(t === 'ok' ? 'done' : t === 'bad' ? 'error' : t === 'warn' ? 'warn' : t === 'work' ? 'sync' : 'minuscircle', why, t === 'ok' ? 'on' : t) : null);
 /** The host of a server for the line under its name: not when it is the name. */
 const hostOf = (s) => (s.hostName && s.hostName !== s.name ? s.hostName : '');
 const serverRow = (s, key, sub) => h('button', { class: 'row', type: 'button', onclick: () => go(key) }, h('span', { class: 'grow' }, h('span', { class: 'title' }, s.name), sub ? h('span', { class: 'sub' }, sub) : null), tone(reachOf(s)), arrow());
@@ -412,7 +418,8 @@ function storageStrip(st) {
 }
 
 function recorderStrip(r) {
-  const [iconName, text, tone] = r.enabled === false ? ['minuscircle', 'Disabled', 'off'] : r.ok ? ['done', 'Connected', 'on'] : ['error', 'Not connected', 'bad'];
+  const fo = r.enabled !== false && standInFor(r.id);
+  const [iconName, text, tone] = r.enabled === false ? ['minuscircle', 'Disabled', 'off'] : fo ? ['warn', `Failover ${fo.name} stands in`, 'warn'] : r.ok ? ['done', 'Connected', 'on'] : ['error', 'Not connected', 'bad'];
   const why = r.enabled !== false && !r.ok ? r.error || (r.attach && r.connection ? `It says it is ${r.attach} / ${r.connection}, not Attached / Connected.` : '') : '';
   const cams = camerasIn(r.id).map((c) => ({ id: c.id, enabled: c.state !== 'disabled' }));
   return h('div', { class: `rs-strip${r.enabled === false ? ' is-off' : ''}`, tabindex: '0', role: 'button', dataset: { id: r.id } },

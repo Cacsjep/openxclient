@@ -65,32 +65,29 @@ type Reach = (Option<bool>, Option<Instant>, bool);
 static REACH: LazyLock<Mutex<HashMap<String, Reach>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const REACH_FOR: Duration = Duration::from_secs(60);
 
-/// Whether anything listens at the host and port of `url`: one connection, two seconds at most.
-async fn listens(url: &str) -> Result<(), String> {
-    let parsed = reqwest::Url::parse(url).map_err(|_| "Milestone names no address for it".to_string())?;
-    let (host, port) = (parsed.host_str().unwrap_or("").to_string(), parsed.port_or_known_default().unwrap_or(80));
-    match tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect((host.as_str(), port))).await {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(format!("{host}:{port} does not answer ({})", if e.kind() == std::io::ErrorKind::ConnectionRefused { "connection refused".to_string() } else { e.to_string().split(" (os error").next().unwrap_or("").trim_end_matches('.').to_lowercase() })),
-        Err(_) => Err(format!("{host}:{port} does not answer (no reply in 2 seconds)")),
-    }
-}
-
-/// Whether the mobile server at `address` answers: any answer to a GET counts, no login is sent.
-/// It believes any certificate, so it goes nowhere else: a redirect is an answer and is not followed.
-async fn mobile_answers(address: &str) -> Result<(), String> {
+/// Whether a web service answers at `url`: any answer to a GET counts, no login is sent. It believes any
+/// certificate, so it goes nowhere else: a redirect is an answer and is not followed.
+async fn answers(url: &str) -> Result<(), String> {
     static HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| reqwest::Client::builder().danger_accept_invalid_certs(true).redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(3)).build().ok());
-    let url = format!("{}/XProtectMobile/Communication", address.trim_end_matches('/'));
     let http = HTTP.as_ref().ok_or("No request can be made")?;
-    http.get(&url).send().await.map(|_| ()).map_err(|e| format!("{} does not answer ({})", address.trim_end_matches('/'), if e.is_timeout() { "no reply in 3 seconds" } else { "no connection" }))
+    http.get(url).send().await.map(|_| ()).map_err(|e| format!("{url} does not answer ({})", if e.is_timeout() { "no reply in 3 seconds" } else { "no connection" }))
 }
 
-async fn answers(address: &str, mobile: bool) -> Result<(), String> {
-    if mobile { mobile_answers(address).await } else { listens(address).await }
+/// Where the Failover Server service of a failover server answers: port 8990, where the management server asks
+/// it how it is [D]. Not its recording server port: in standby nothing needs to listen there.
+fn failover_service(f: &Value) -> String {
+    let named = f["hostName"].as_str().filter(|h| !h.trim().is_empty()).map(str::to_string);
+    let host = named.or_else(|| reqwest::Url::parse(f["webServerUri"].as_str()?).ok()?.host_str().map(str::to_string));
+    host.map(|h| format!("http://{}:8990/", h.trim())).unwrap_or_default()
+}
+
+/// Where a mobile server answers whoever asks, without a login.
+pub(super) fn mobile_service(address: &str) -> String {
+    if address.is_empty() { String::new() } else { format!("{}/XProtectMobile/Communication", address.trim_end_matches('/')) }
 }
 
 /// What is known about an address without waiting: asks in the background when that is older than a minute.
-pub(super) fn reach(address: &str, mobile: bool) -> Option<bool> {
+pub(super) fn reach(address: &str) -> Option<bool> {
     if address.is_empty() {
         return None;
     }
@@ -102,7 +99,7 @@ pub(super) fn reach(address: &str, mobile: bool) -> Option<bool> {
         let address = address.to_string();
         // Asked for by the request that reads the tree: its id goes along.
         crate::log::spawn(async move {
-            let ok = answers(&address, mobile).await.is_ok();
+            let ok = answers(&address).await.is_ok();
             REACH.lock().unwrap_or_else(|e| e.into_inner()).insert(address, (Some(ok), Some(Instant::now()), false));
         });
     }
@@ -112,7 +109,22 @@ pub(super) fn reach(address: &str, mobile: bool) -> Option<bool> {
 // ---------- the tree: failover groups with their servers, and the mobile servers
 
 fn failover_row(f: &Value) -> Value {
-    json!({ "id": f["id"], "name": f["name"], "enabled": f["enabled"], "hostName": f["hostName"], "position": f["position"], "answers": reach(f["webServerUri"].as_str().unwrap_or(""), false) })
+    json!({ "id": f["id"], "name": f["name"], "enabled": f["enabled"], "hostName": f["hostName"], "position": f["position"], "answers": reach(&failover_service(f)), "standsInFor": [] })
+}
+
+/// Which recording servers each failover server stands in for. [M] 2026 R2: while it does, Milestone gives the
+/// recording server the failover server's host name and address (`activeWebServerUri` of both stays empty).
+fn standing_in(failover: &mut Value, recorders: &[crate::recorders::Recorder]) {
+    let Some(all) = failover.as_object_mut() else { return };
+    let (mut groups, mut loose) = (all.remove("groups").unwrap_or_default(), all.remove("ungrouped").unwrap_or_default());
+    let rows = groups.as_array_mut().into_iter().flatten().flat_map(|g| g["servers"].as_array_mut().into_iter().flatten()).chain(loose.as_array_mut().into_iter().flatten());
+    for f in rows {
+        let host = f["hostName"].as_str().unwrap_or("").trim().to_string();
+        let covered: Vec<Value> = recorders.iter().filter(|r| !host.is_empty() && r.host.eq_ignore_ascii_case(&host)).map(|r| json!({ "id": r.id.to_lowercase(), "name": r.name })).collect();
+        f["standsInFor"] = json!(covered);
+    }
+    all.insert("groups".into(), groups);
+    all.insert("ungrouped".into(), loose);
 }
 
 /// The failover groups in the order of their names, each with its servers in their order, and the servers in no group.
@@ -141,15 +153,18 @@ pub(super) async fn mobile_items(client: &Milestone) -> Result<Vec<(Value, Strin
 
 /// `GET /api/servers`: what the tree shows under "Failover servers" and "Mobile servers". A part
 /// that cannot be read (no permission) is empty and says why.
-pub async fn list(Extension(me): Extension<Me>) -> Json<Value> {
-    let (failover, mobile) = tokio::join!(failover_all(&me.client), mobile_items(&me.client));
+pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> Json<Value> {
+    let (failover, mobile, recorders) = tokio::join!(failover_all(&me.client), mobile_items(&me.client), app.conn.recorders());
     let mut out = json!({});
     match failover {
-        Ok(f) => out["failover"] = f,
+        Ok(mut f) => {
+            standing_in(&mut f, &recorders.unwrap_or_default());
+            out["failover"] = f;
+        }
         Err(e) => out["failover"] = json!({ "groups": [], "ungrouped": [], "error": super::said(&e) }),
     }
     match mobile {
-        Ok(items) => out["mobile"] = items.iter().map(|(item, address)| json!({ "id": item["Id"].as_str().map(str::to_lowercase), "name": item["Name"], "address": address, "answers": reach(address, true) })).collect(),
+        Ok(items) => out["mobile"] = items.iter().map(|(item, address)| json!({ "id": item["Id"].as_str().map(str::to_lowercase), "name": item["Name"], "address": address, "answers": reach(&mobile_service(address)), "version": item["Version"] })).collect(),
         Err(e) => {
             out["mobile"] = json!([]);
             out["mobileError"] = json!(super::said(&e));
@@ -976,27 +991,52 @@ mod tests {
         assert_eq!(what, ["TwoStepsVerificationEMailProviderPassword: (changed)", "WatchDogTimeOut: \"30\" -> \"45\""]);
     }
 
+    #[test]
+    fn a_failover_server_is_asked_at_its_failover_service_and_a_mobile_server_at_its_own() {
+        assert_eq!(failover_service(&json!({ "hostName": "spare", "webServerUri": "https://other:7563/" })), "http://spare:8990/");
+        assert_eq!(failover_service(&json!({ "hostName": "", "webServerUri": "https://spare.example:7563/" })), "http://spare.example:8990/");
+        assert_eq!(failover_service(&json!({})), "");
+        assert_eq!(mobile_service("https://mob:8082/"), "https://mob:8082/XProtectMobile/Communication");
+        assert_eq!(mobile_service(""), "");
+    }
+
+    #[test]
+    fn a_failover_server_stands_in_for_the_recording_servers_milestone_gave_its_host_name() {
+        let at = |id: &str, host: &str| crate::recorders::Recorder { id: id.into(), name: format!("Rec {id}"), enabled: true, host: host.into(), port: 7563, uri: format!("http://{host}:7563/"), tls: false, version: String::new() };
+        let mut f = json!({ "groups": [{ "servers": [{ "hostName": "Spare" }, { "hostName": "idle" }] }], "ungrouped": [{ "hostName": "" }] });
+        standing_in(&mut f, &[at("A", "spare"), at("b", "rec2")]);
+        assert_eq!(f["groups"][0]["servers"][0]["standsInFor"], json!([{ "id": "a", "name": "Rec A" }]));
+        assert_eq!(f["groups"][0]["servers"][1]["standsInFor"], json!([]));
+        assert_eq!(f["ungrouped"][0]["standsInFor"], json!([]), "no host name stands in for nobody");
+    }
+
     #[tokio::test]
     async fn a_server_that_does_not_listen_is_said_plainly() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(listens(&format!("https://127.0.0.1:{port}/")).await.is_ok());
+        let url = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
         drop(listener);
-        let said = listens(&format!("https://127.0.0.1:{port}/")).await.unwrap_err();
-        assert!(said.starts_with(&format!("127.0.0.1:{port} does not answer (")), "{said}");
+        assert_eq!(answers(&url).await, Err(format!("{url} does not answer (no connection)")));
     }
 
     #[tokio::test]
     async fn what_is_known_about_an_address_is_asked_in_the_background_and_never_reckoned_back_from_now() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
-        assert_eq!((reach("", false), reach(&address, false)), (None, None), "not known yet: asked now, in the background");
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut head = [0u8; 2048];
+                let _ = socket.read(&mut head).await;
+                let _ = socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            }
+        });
+        assert_eq!((reach(""), reach(&address)), (None, None), "not known yet: asked now, in the background");
         assert_eq!(REACH.lock().unwrap().get(&address).map(|e| (e.1, e.2)), Some((None, true)));
         for _ in 0..100 {
-            if reach(&address, false).is_some() { break; }
+            if reach(&address).is_some() { break; }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(reach(&address, false), Some(true));
+        assert_eq!(reach(&address), Some(true), "any answer counts, a 404 too");
         assert!(REACH.lock().unwrap().get(&address).is_some_and(|e| e.1.is_some() && !e.2), "kept with its time, and not asked again within the minute");
     }
 
@@ -1015,7 +1055,7 @@ mod tests {
                 let _ = socket.write_all(format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{to}/away\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
             }
         });
-        assert_eq!(mobile_answers(&address).await, Ok(()), "a redirect is an answer");
+        assert_eq!(answers(&address).await, Ok(()), "a redirect is an answer");
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(elsewhere.accept().is_err(), "and nobody went where it points");
     }

@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::error::Error as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -542,13 +542,15 @@ impl Trust {
 
 // ---------- whether a recording server could be reached
 
-/// How long a recording server is left alone after this many failures in a row: 30 seconds,
-/// a minute, then five minutes.
+/// How long a recording server is left alone after this many failures in a row: 10 and 20 seconds,
+/// so that a busy one is asked again soon (the system status shows it down only after three, 2.6),
+/// then a minute, then five minutes.
 pub fn back_off(failures: u32) -> Duration {
     Duration::from_secs(match failures {
         0 => 0,
-        1 => 30,
-        2 => 60,
+        1 => 10,
+        2 => 20,
+        3 => 60,
         _ => 300,
     })
 }
@@ -819,11 +821,32 @@ fn management_host(base: &str) -> Option<String> {
     reqwest::Url::parse(base).ok()?.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string()).filter(|h| !h.is_empty())
 }
 
+/// What a name resolved to, and when; a name that did not resolve too. Windows takes about 2.6 s to give up on a
+/// short name it does not know [M], and every call to a recording server reached through the management server's host
+/// paid that wait before. Keyed by name and port, forgotten after `RESOLVED_FOR`, at most `RESOLVED_AT_MOST` names.
+type Resolved = HashMap<(String, u16), (Instant, Vec<SocketAddr>)>;
+static RESOLVED: LazyLock<Mutex<Resolved>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const RESOLVED_FOR: Duration = Duration::from_secs(300);
+const RESOLVED_AT_MOST: usize = 256;
+
 async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
-    match tokio::time::timeout(PROBE_TIMEOUT, tokio::net::lookup_host((host, port))).await {
+    let key = (host.to_lowercase(), port);
+    if let Some((at, found)) = RESOLVED.lock().unwrap().get(&key) {
+        if at.elapsed() < RESOLVED_FOR {
+            return found.clone();
+        }
+    }
+    let found: Vec<SocketAddr> = match tokio::time::timeout(PROBE_TIMEOUT, tokio::net::lookup_host((host, port))).await {
         Ok(Ok(found)) => found.collect(),
         _ => vec![],
+    };
+    let mut all = RESOLVED.lock().unwrap();
+    all.retain(|_, (at, _)| at.elapsed() < RESOLVED_FOR);
+    if all.len() >= RESOLVED_AT_MOST {
+        all.clear();
     }
+    all.insert(key, (Instant::now(), found.clone()));
+    found
 }
 
 /// One recording server as it was checked: the address that was asked, and the state or why
@@ -1387,13 +1410,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_recording_server_that_fails_is_left_alone_longer_each_time() {
-        assert_eq!([0, 1, 2, 3, 4, 99].map(|n| back_off(n).as_secs()), [0, 30, 60, 300, 300, 300]);
+        assert_eq!([0, 1, 2, 3, 4, 99].map(|n| back_off(n).as_secs()), [0, 10, 20, 60, 300, 300]);
         let mut reach = Reach::default();
         assert!(reach.wait().is_none() && reach.last_ok.is_none() && reach.last_error.is_none());
         reach.failed("first");
-        assert!(reach.wait().is_some_and(|w| w > Duration::from_secs(28) && w <= Duration::from_secs(30)));
+        assert!(reach.wait().is_some_and(|w| w > Duration::from_secs(8) && w <= Duration::from_secs(10)));
         reach.failed("second");
-        assert!(reach.wait().is_some_and(|w| w > Duration::from_secs(58) && w <= Duration::from_secs(60)));
+        assert!(reach.wait().is_some_and(|w| w > Duration::from_secs(18) && w <= Duration::from_secs(20)));
         reach.failed("third");
         reach.failed("fourth");
         assert!(reach.wait().is_some_and(|w| w > Duration::from_secs(298) && w <= Duration::from_secs(300)));
@@ -1401,7 +1424,7 @@ pub(crate) mod tests {
         reach.ok();
         assert!(reach.wait().is_none() && reach.last_error.is_none() && reach.last_ok.is_some());
         reach.failed("again");
-        assert!(reach.wait().is_some_and(|w| w <= Duration::from_secs(30)), "after a success the steps start over");
+        assert!(reach.wait().is_some_and(|w| w <= Duration::from_secs(10)), "after a success the steps start over");
         assert!(reach.last_ok.is_some(), "the last success stays known");
     }
 
@@ -1625,6 +1648,20 @@ pub(crate) mod tests {
         let base = stand_in(|line, _| (200, if line.contains("/connect/token") { r#"{"access_token":"t","expires_in":3600}"# } else { r#"{"array":[]}"# }.into()));
         conn.connect(ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).await.unwrap();
         assert_eq!(recorders.addresses(&at("recorder.invalid")).await, Ok((here, Some("127.0.0.1".into()))), "its own port, at the host of the management server");
+    }
+
+    #[tokio::test]
+    async fn a_name_is_looked_up_once_for_a_while_not_at_every_call() {
+        let store = temp_store("resolved");
+        let recorders = Recorders::new(Arc::new(Conn::new(store.clone())), store);
+        let at = |host: &str| Recorder { id: "r".into(), name: "Recorder 1".into(), enabled: true, host: host.into(), port: 7563, uri: format!("http://{host}:7563/"), tls: false, version: String::new() };
+        // A name nobody can resolve, as if it had resolved a moment ago: what was found stands, nothing is asked again.
+        let known: Vec<SocketAddr> = vec!["192.0.2.7:7563".parse().unwrap()];
+        RESOLVED.lock().unwrap().insert(("kept.invalid".into(), 7563), (Instant::now(), known.clone()));
+        assert_eq!(recorders.addresses(&at("KEPT.invalid")).await, Ok((known, None)));
+        // A lookup that failed is kept as well, so the next call does not wait for it again.
+        assert!(recorders.addresses(&at("gone.invalid")).await.is_err());
+        assert_eq!(RESOLVED.lock().unwrap().get(&("gone.invalid".to_string(), 7563)).map(|(_, f)| f.len()), Some(0));
     }
 
     #[tokio::test]
