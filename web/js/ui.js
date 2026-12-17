@@ -502,25 +502,20 @@ const keptJson = (key, none) => { try { return JSON.parse(kept(key, 'null')) ?? 
 const keepJson = (key, value) => keep(key, JSON.stringify(value));
 
 /**
- * Comfort for a table with many columns or long lines: it scrolls inside itself both ways with its
- * head in place (the class `comfy`), "Columns" chooses which columns are shown, and the width of a
- * column is dragged at the right edge of its head (a double click gives it back to the table).
- * The choice and the widths are kept in this browser under the keys `hidden` and `widths`.
- * `show(columns)` is how the page gives the table its columns from then on; `button` goes into its bar.
- * `fixed`: keys of columns that are always shown.
- * `message`: the key of the column that holds the message of a row. While the table is narrower
- * than 1000 px (a container query in app.css) every row puts it on a second line across the whole
- * width; the other columns share the first line by their widths, and the message's own width is not used.
- */
-/**
  * The columns of a plain table sorted by a press on their head, in the look of the kit's `ak-table`. `key` keeps the
  * choice in this browser (`oxc.sort.<key>`); a page calls it again whenever it drew the body anew, and the choice is
  * applied again. A cell sorts by its `data-value` when it has one, else by its text, naturally; an empty cell (or
  * "–") is last either way. Rows of a tree (`aria-level`) are sorted among their siblings, each with what is under
  * it; a row with `data-follows` stays under the row before it. A head with `data-nosort`, or without text, is not
- * offered. Without a choice the rows stay in the order they were drawn.
+ * offered. Without a choice the rows stay in the order they were drawn. `changed(column, desc)` is told of a press, for a
+ * page that shows only a part of its rows and must choose them anew by the order (`sortChoice` reads the choice).
  */
-export function sortable(table, key) {
+export function sortChoice(key) {
+  const [c, d] = kept(`oxc.sort.${key}`).split(':');
+  return c === '' || c === undefined || !(Number(c) >= 0) ? null : { column: Number(c), desc: d === 'desc' };
+}
+
+export function sortable(table, key, changed = null) {
   const store = `oxc.sort.${key}`;
   const head = table.tHead?.rows[0];
   if (!head) return;
@@ -537,6 +532,7 @@ export function sortable(table, key) {
       keep(store, `${col}:${dir}`);
       mark();
       apply();
+      changed?.(col, dir === 'desc');
     });
     th.append(b);
   });
@@ -576,6 +572,17 @@ export function sortable(table, key) {
   apply();
 }
 
+/**
+ * Comfort for a table with many columns or long lines: it scrolls inside itself both ways with its
+ * head in place (the class `comfy`), "Columns" chooses which columns are shown, and the width of a
+ * column is dragged at the right edge of its head (a double click gives it back to the table).
+ * The choice and the widths are kept in this browser under the keys `hidden` and `widths`.
+ * `show(columns)` is how the page gives the table its columns from then on; `button` goes into its bar.
+ * `fixed`: keys of columns that are always shown.
+ * `message`: the key of the column that holds the message of a row. While the table is narrower
+ * than 1000 px (a container query in app.css) every row puts it on a second line across the whole
+ * width; the other columns share the first line by their widths, and the message's own width is not used.
+ */
 export function tableComfort(table, { hidden: hiddenKey, widths: widthsKey, fixed = [], message = null }) {
   table.classList.add('comfy');
   let all = []; // every column the page has, in its order
@@ -705,23 +712,17 @@ export function momentField({ label, value = null, date = false }) {
   const form = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: D2, day: D2, ...(date ? {} : { hour: D2, minute: D2, second: D2, hourCycle: 'h23' }), calendar: 'gregory', numberingSystem: 'latn' });
   const NAMES = { day: 'Day', month: 'Month', year: 'Year', hour: 'Hour', minute: 'Minute', second: 'Second' };
   const STEP = { second: 1000, minute: 60000, hour: 3600000, day: 86400000 };
-  const period = (hour) => form.formatToParts(new Date(2026, 0, 1, hour)).find((p) => p.type === 'dayPeriod')?.value || '';
-  const [AM, PM] = [period(1), period(13)];
   const at = {};
   let shown = NaN;
   const el = h('span', { class: 'vw-when', role: 'group', 'aria-label': label });
   for (const part of form.formatToParts(new Date(2026, 10, 22, 13, 44, 55))) {
     if (NAMES[part.type]) at[part.type] = el.appendChild(h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: part.type === 'year' ? 4 : 2, class: part.type === 'year' ? 'y' : '', 'aria-label': NAMES[part.type], dataset: { part: part.type } }));
-    else if (part.type === 'dayPeriod') at.period = el.appendChild(h('button', { type: 'button', class: 'ap', 'aria-label': 'a.m. or p.m.', dataset: { part: 'period' } }));
     else if (part.type === 'literal') el.append(h('span', { 'aria-hidden': 'true' }, part.value.replace(/\s+/g, ' ')));
   }
-  const fields = [...el.querySelectorAll('input, button')];
+  const fields = [...el.querySelectorAll('input')];
   const read = () => {
     const n = (name) => (!at[name] ? 0 : /^\d+$/.test(at[name].value.trim()) ? Number(at[name].value) : NaN);
-    const [y, mo, d, mi, s] = [n('year'), n('month'), n('day'), n('minute'), n('second')];
-    let hr = n('hour');
-    if (at.period) { if (!(hr >= 0 && hr <= 12)) return NaN; hr = (hr % 12) + (at.period.textContent === PM ? 12 : 0); }
-    return moment(y, mo, d, hr, mi, s);
+    return moment(n('year'), n('month'), n('day'), n('hour'), n('minute'), n('second'));
   };
   const moment = (y, mo, d, hr, mi, s) => {
     const made = new Date(y, mo - 1, d, hr, mi, s);
@@ -732,8 +733,7 @@ export function momentField({ label, value = null, date = false }) {
     shown = ms;
     el.classList.remove('bad');
     for (const part of form.formatToParts(new Date(ms))) {
-      if (part.type === 'dayPeriod' && at.period) at.period.textContent = part.value;
-      else if (at[part.type] && at[part.type].value !== part.value) at[part.type].value = part.value;
+      if (at[part.type] && at[part.type].value !== part.value) at[part.type].value = part.value;
     }
   };
   const take = () => {
@@ -760,9 +760,10 @@ export function momentField({ label, value = null, date = false }) {
     if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(text)) ms = /T/.test(text) ? Date.parse(text) : moment(n[0], n[1], n[2], n[3], n[4], n[5] || 0);
     else {
       const got = {};
-      fields.map((f) => f.dataset.part).filter((p) => p !== 'period').forEach((p, k) => { got[p] = n[k] ?? 0; });
-      const half = [[PM, 12], [AM, 0]].find(([t]) => t && text.toLowerCase().includes(t.toLowerCase())) || (/\bp\.?\s?m\b/i.test(text) ? [PM, 12] : /\ba\.?\s?m\b/i.test(text) ? [AM, 0] : null);
-      ms = moment(got.year, got.month, got.day, half ? (got.hour % 12) + half[1] : got.hour, got.minute, got.second);
+      fields.forEach((f, k) => { got[f.dataset.part] = n[k] ?? 0; });
+      // The field is on a 24-hour clock; a moment pasted from elsewhere may still say a.m. or p.m.
+      const half = /\bp\.?\s?m\b/i.test(text) ? 12 : /\ba\.?\s?m\b/i.test(text) ? 0 : null;
+      ms = moment(got.year, got.month, got.day, half === null ? got.hour : (got.hour % 12) + half, got.minute, got.second);
     }
     if (!(ms >= Date.UTC(1971, 0, 2))) return;
     ms = Math.floor(ms / 1000) * 1000;
@@ -777,7 +778,6 @@ export function momentField({ label, value = null, date = false }) {
     el.classList.toggle('bad', Number.isNaN(read()));
     if (i.value.length >= i.maxLength && i.selectionStart === i.value.length) go(i, 1);
   });
-  at.period?.addEventListener('click', () => { at.period.textContent = at.period.textContent === PM ? AM : PM; take(); });
   el.addEventListener('keydown', (e) => {
     const i = e.target;
     const part = i.dataset?.part;
@@ -801,7 +801,7 @@ export function momentField({ label, value = null, date = false }) {
         d.setFullYear(y, m);
         d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
       } else if (part === 'day') d.setDate(d.getDate() + by); // a calendar day, also the day the clocks go back
-      else d.setTime(now + by * (part === 'period' ? 12 * STEP.hour : STEP[part]));
+      else d.setTime(now + by * STEP[part]);
       if (d.getFullYear() < 1971) return;
       show(d.getTime());
       i.select?.();
@@ -813,7 +813,6 @@ export function momentField({ label, value = null, date = false }) {
     if (e.key.startsWith('Arrow')) { e.stopPropagation(); return; }
     // The sign between two parts goes on to the next one, as in a native field.
     if (i.tagName === 'INPUT' && e.key.length === 1 && /[^\d]/.test(e.key)) { e.preventDefault(); if (i.value) go(i, 1); }
-    if (part === 'period' && e.key.length === 1) { const want = [AM, PM].find((t) => t.toLowerCase().startsWith(e.key.toLowerCase())); if (want) { at.period.textContent = want; take(); } }
   });
   Object.defineProperty(el, 'value', { get: read });
   Object.defineProperty(el, 'editing', { get: () => el.contains(document.activeElement) });

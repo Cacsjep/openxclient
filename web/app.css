@@ -901,9 +901,9 @@
   .rights-note { position: fixed; z-index: 2147483000; left: 50%; bottom: 64px; transform: translateX(-50%); box-shadow: 0 2px 12px rgb(0 0 0 / .35); pointer-events: none; }
   /* The date and time to type (momentField in ui.js): one small field per part, in the order of the browser's language. */
   .vw-when { flex: none; display: inline-flex; align-items: center; height: var(--ctl-s, 32px); box-sizing: border-box; padding: 0 10px; border-radius: 999px; background: var(--group); color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; white-space: pre; }
-  .vw-when input, .vw-when .ap { width: 2.4ch; box-sizing: content-box; margin: 0; padding: 2px 1px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; text-align: center; outline: 0; }
-  .vw-when input.y { width: 4.6ch; } .vw-when .ap { width: auto; padding: 2px 4px; cursor: pointer; }
-  .vw-when input:focus, .vw-when .ap:focus-visible { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  .vw-when input { width: 2.4ch; box-sizing: content-box; margin: 0; padding: 2px 1px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; text-align: center; outline: 0; }
+  .vw-when input.y { width: 4.6ch; }
+  .vw-when input:focus { background: color-mix(in srgb, var(--accent) 30%, transparent); }
   .vw-when > span { color: var(--sec); }
   .vw-when:focus-within { box-shadow: 0 0 0 2px var(--accent); }
   .vw-when.bad, .vw-when.bad:focus-within { box-shadow: 0 0 0 2px var(--red); }

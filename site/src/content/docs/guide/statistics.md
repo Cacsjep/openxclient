@@ -9,7 +9,7 @@ page and its settings are for members of the Administrators role only.
 
 ## The page
 
-The button **Statistics** at the foot of the Overview opens it. Above it stand the time range (the last hour,
+The button **Statistics** at the bottom of the Overview opens it. Its head is one row: the tabs, the time range (the last hour,
 24 hours, 7 or 30 days, 365 days, or **From … to …**), how much is kept and since when, and **CSV**, which
 downloads every series of the open tab in that range.
 

@@ -309,8 +309,12 @@ fn reason(ended: &Value) -> &str {
 }
 
 /// The same without the login the task holds: Milestone repeats it in its `errorText`.
+/// Also without a user name that is an e-mail address: the login of My Milestone of a licence activation, which a
+/// reason written later ("Task ended") must not carry. The login of a device ("root") stays: it says which one failed.
 fn reason_without_secrets(ended: &Value) -> String {
-    secret_values(ended).iter().fold(reason(ended).to_string(), |why, secret| why.replace(secret.as_str(), "***"))
+    let mut out = secret_values(ended);
+    out.extend(ended["userName"].as_str().filter(|u| u.contains('@')).map(str::to_string));
+    out.iter().fold(reason(ended).to_string(), |why, secret| why.replace(secret.as_str(), "***"))
 }
 
 /// A task is asked about often while it is young and once a second after ten seconds.
@@ -1165,6 +1169,8 @@ mod tests {
         let ended = json!({ "state": "Error", "userName": "root", "password": "plain-word-7781", "errorText": "The device did not take plain-word-7781 for root." });
         assert_eq!(reason_without_secrets(&ended), reason(&ended).replace("plain-word-7781", "***"));
         assert!(reason_without_secrets(&ended).contains("did not take *** for root"), "{}", reason_without_secrets(&ended));
+        let licence = json!({ "state": "Error", "userName": "owner@mail.example", "errorText": "My Milestone refused owner@mail.example." });
+        assert_eq!(reason_without_secrets(&licence), "My Milestone refused ***.");
     }
 
     #[test]

@@ -276,6 +276,10 @@ function deviceTable(withRecorder) {
     { key: 'recording', label: 'Recording', width: '88px', render: (row) => (row.recording ? h('span', { class: 'rec-on' }, 'Recording') : '') },
   ].filter(Boolean).map((c) => ({ ...c, sort: true })); // every column sorts by a press on its head
   table.addEventListener('rowclick', (e) => openLive(e.detail));
+  // The column it is sorted by is kept in this browser, as that of the plain tables (`sortable`).
+  const store = 'oxc.sort.cameras.recorder';
+  if (kept(store)) table.setAttribute('sort', kept(store));
+  table.addEventListener('click', (e) => { if (e.target.closest('th [data-sort]')) setTimeout(() => keep(store, table.getAttribute('sort') || '')); });
   return table;
 }
 
@@ -382,7 +386,7 @@ function recorderRows(r) {
     by(r.name, cell('', h('button', { class: 'ov-server', type: 'button', dataset: { act: `go:status/recorder:${r.id}` } }, mark(icon, tone), h('span', { class: 'ov-two' }, h('strong', {}, r.name), h('small', {}, word))))),
     by(r.camerasOnline, cell('num', h('span', { class: 'ov-two' }, `${n(r.camerasOnline)} online`, r.camerasOffline ? h('small', {}, `${n(r.camerasOffline)} offline`) : null))),
     // What it receives from the cameras, and of that what it records; what goes out to clients Milestone does not tell.
-    by(r.ok ? r.bytesPerSecond : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–')),
+    by(r.ok && r.bytesPerSecond ? r.bytesPerSecond : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.bytesPerSecond) : '–')),
     by(r.ok && r.bytesPerSecond ? r.recordedBytesPerSecond || 0 : null, cell('num ov-wide', r.ok && r.bytesPerSecond ? bitrate(r.recordedBytesPerSecond || 0) : '–')),
     by(Math.max(-1, ...stos.map((x) => x.percent ?? -1)) >= 0 ? Math.max(...stos.map((x) => x.percent ?? -1)) : null, cell('', wrong.length ? h('span', { class: 'ov-stos' }, wrong.map((x) => storageOf(x, 0))) : top ? storageOf(top, stos.length - 1) : h('span', { class: 'sec' }, '–'))),
     cell('num ov-wide', r.version || '–')),
