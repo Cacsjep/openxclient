@@ -348,6 +348,7 @@ export function stateOfDevices(kind, devices) {
   const words = [t.bad ? said('error', `${t.bad} offline`, 'bad') : null, t.nolic ? said('warn', `${t.nolic} not licensed`, 'warn') : null,
     t.off ? said('minuscircle', `${t.off} disabled`, 'off') : null].filter(Boolean);
   if (!words.length && kind === 'cameras' && t.on === devices.length) words.push(said('done', 'All online', 'on'));
+  else if (kind === 'cameras' && t.on) words.unshift(said('done', `${t.on} online`, 'on')); // beside what is wrong, how many work
   if (!words.length && kind !== 'cameras') words.push(said('done', 'All enabled', 'off'));
   return h('span', { class: 'dg-state' },
     shareBar([[t.on, 'ok', 'Online'], [t.bad, 'bad', 'Offline'], [t.nolic, 'warn', 'Not licensed'], [t.off, 'off', 'Disabled'], [t.quiet, 'fill', kind === 'cameras' ? 'Not known yet' : 'Enabled']]),

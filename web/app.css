@@ -108,7 +108,7 @@
   .tn .tb { flex: none; display: grid; place-items: center; width: 14px; height: 14px; color: var(--sec); animation: ak-turn 0.8s linear infinite; } .tn .tb svg { width: 14px; height: 14px; }
   /* A user that can log in to Milestone; a deactivated one keeps the grey icon. */
   .tn.on .ti { color: var(--accent); }
-  .tn.is-ok .ti { color: var(--green); }
+  .tn.is-ok .ti { color: var(--green); } .tn.is-work .ti { color: var(--blue); }
   .tn.is-bad .ti, .tn.is-bad .ts { color: var(--red); }
   .tn.is-off .ti, .tn.is-off .tt { opacity: 0.55; }
   /* The rail of the areas beside the tree: a button per area, icon over a 10 px word. The chosen one is marked as the open row of
@@ -274,7 +274,7 @@
   /* One look each (ui.js): a state with its icon and word (said), a chip that names a thing (tag, tags), a thin bar of parts (shareBar). */
   .said { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
   .said > .i { flex: none; display: grid; } .said svg { width: 14px; height: 14px; }
-  .said.t-on > .i { color: var(--green); } .said.t-warn > .i { color: var(--orange); } .said.t-bad > .i { color: var(--red); } .said.t-acc > .i { color: var(--accent); } .said.t-off { color: var(--sec); }
+  .said.t-on > .i { color: var(--green); } .said.t-warn > .i { color: var(--orange); } .said.t-bad > .i { color: var(--red); } .said.t-acc > .i { color: var(--accent); } .said.t-work > .i { color: var(--blue); } .said.t-off { color: var(--sec); }
   td .said { vertical-align: middle; }
   .said.wraps { align-items: flex-start; white-space: normal; font-weight: 400; } .said.wraps > .i { margin-top: 1px; }
   .tag-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -290,11 +290,12 @@
   .ov-card h3 { margin: 0; font-size: 13px; font-weight: 600; }
   .ov-more { margin-left: auto; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--sec); font: inherit; font-size: 12px; cursor: pointer; } .ov-more:hover { color: var(--text); }
   .ov-i { display: inline-grid; flex: none; } .ov-i svg { width: 16px; height: 16px; }
-  .ov-i.is-ok { color: var(--green); } .ov-i.is-warn { color: var(--orange); } .ov-i.is-bad { color: var(--red); } .ov-i.is-off, .ov-i.is-idle, .ov-go { color: color-mix(in srgb, var(--text) 42%, transparent); }
+  .ov-i.is-ok { color: var(--green); } .ov-i.is-work { color: var(--blue); } .ov-i.is-warn { color: var(--orange); } .ov-i.is-bad { color: var(--red); } .ov-i.is-off, .ov-i.is-idle, .ov-go { color: color-mix(in srgb, var(--text) 42%, transparent); }
   .ov-rows { display: grid; padding: 6px 6px 0; }
   .ov-row { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: var(--r); background: none; color: var(--text); font: inherit; text-align: left; }
   .ov-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .ov-val { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .ov-plain .ov-val { font-weight: 400; color: var(--sec); } /* a version, not a figure */
   .ov-row.quiet .ov-what { color: var(--sec); }
   button.ov-row, .ov-fig, .ov-key { cursor: pointer; }
   button.ov-row:hover, .ov-fig:hover, .ov-key:hover { background: var(--group-hover); }
@@ -312,7 +313,7 @@
   .ov-stack { display: grid; gap: 14px; min-width: 0; align-items: start; }
   .ov.solo .ov-cols { grid-template-columns: minmax(0, 1fr); } .ov.solo .ov-stack { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
   /* The table is a grid whose rows share its columns: a row can be pressed as a whole, a line under it reaches across, and a narrow page drops columns. */
-  .ov-table { display: grid; grid-template-columns: minmax(0, 25fr) minmax(0, 12fr) minmax(0, 12fr) minmax(0, 35fr) minmax(0, 16fr); margin-top: 8px; }
+  .ov-table { display: grid; grid-template-columns: minmax(0, 24fr) minmax(0, 12fr) minmax(0, 12fr) minmax(0, 12fr) minmax(0, 27fr) minmax(0, 15fr); margin-top: 8px; }
   .ov-table :is(thead, tbody) { display: contents; }
   .ov-table tr { position: relative; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
   .ov-table tbody tr:not(.ov-why) { border-top: 1px solid var(--sep); } .ov-table tbody tr:hover, .ov-table tbody tr.has-why:hover + .ov-why, .ov-table tbody tr:has(+ .ov-why:hover) { background: var(--group-hover); }
@@ -348,7 +349,7 @@
     .ov-side { grid-template-columns: minmax(0, 1fr); }
     .ov-legend, .ov.solo .ov-legend { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ov-fig { padding: 14px 14px 16px; } .ov-num { min-height: 30px; } .ov-num b { font-size: 28px; }
-    .ov-card > header { padding: 12px 14px 0; } .ov-table :is(th, td):first-child { padding-left: 14px; } .ov-table :is(th, td):last-child, .ov-table :is(th, td):nth-child(4) { padding-right: 14px; }
+    .ov-card > header { padding: 12px 14px 0; } .ov-table :is(th, td):first-child { padding-left: 14px; } .ov-table :is(th, td):last-child, .ov-table :is(th, td):nth-child(5) { padding-right: 14px; }
   }
   @container ov (max-width: 380px) {
     .ov-figs { grid-template-columns: minmax(0, 1fr); } .ov-fig:nth-child(even) { box-shadow: none; } .ov-fig + .ov-fig { border-top: 1px solid var(--sep); }

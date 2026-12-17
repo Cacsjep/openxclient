@@ -123,7 +123,9 @@ no status, no picture, no recording and no PTZ for its cameras.
 - **System > OpenXClient > Connection**, **Recording servers**, **Check** says which servers are reached.
 - The service uses the address Milestone has for the recording server. From the computer of the service that
   name must resolve and the port must be open.
-- After failures the service waits before it tries again: 30 seconds, a minute, five minutes.
+- A server that answered before is shown **Not connected** only after three failures in a row, so that one
+  refused call of a busy server is no outage; one that has not answered since the service started is shown at once.
+- After failures the service waits before it tries again: 10 and 20 seconds, a minute, then five minutes.
 
 ## No picture
 
