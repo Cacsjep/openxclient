@@ -65,7 +65,8 @@ function every(ms, job) {
 function drawWidget(w, { editing = false } = {}) {
   const box = h('div', { class: `dw dw-${w.kind}`, style: `left:${(w.x / COLS) * 100}%;top:${(w.y / ROWS) * 100}%;width:${(w.w / COLS) * 100}%;height:${(w.h / ROWS) * 100}%` });
   const stops = [];
-  const title = (text) => (text ? h('div', { class: 'dw-title' }, text) : null);
+  // No title is an empty text: append() would write a null as "null".
+  const title = (text) => (text ? h('div', { class: 'dw-title' }, text) : '');
   if (w.kind === 'button') {
     const b = h('button', { type: 'button', class: `dw-button c-${w.colour}`, title: doesWords(w.action) }, w.text);
     if (!editing) b.addEventListener('click', (e) => { e.stopPropagation(); press(w, b); });
@@ -276,7 +277,7 @@ function settingsOf(w, changed) {
   }
   const url = text('Address', 'url', 2000, { placeholder: 'https://' });
   const said = h('div', { class: 'form-error', role: 'alert' });
-  const check = () => { said.textContent = w.url ? addressError(w.url) : ''; };
+  const check = () => { said.textContent = w.url ? addressError(w.url) : ''; said.hidden = !said.textContent; };
   url.addEventListener('input', check);
   check();
   const out = [head, url, said, text('Title', 'title', 60)];

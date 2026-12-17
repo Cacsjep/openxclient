@@ -1481,7 +1481,7 @@
 
   /* Dashboards: a cell of a view of XProtect with widgets on a grid of 24 × 24 (dashboard.js). */
   .dash { position: absolute; inset: 0; background: var(--panel); container-type: size; }
-  .dw { position: absolute; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
+  .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
   .dw > * { min-height: 0; }
   .dw-text, .dw-alarms .dw-list, .dw-state .dw-list { overflow: hidden; }
   .dw { overflow: hidden; }
