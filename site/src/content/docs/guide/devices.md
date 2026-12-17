@@ -83,7 +83,7 @@ the page of a [recording server](../servers/#the-cameras); the camera groups are
 The menu of a camera in the tree: **Open**, **Rename…**, **Enabled**, **Add to group…** and, under a group,
 **Remove from "…"** with the name of the group.
 
-With several cameras chosen the menu has **Add N … to a group…**, **Enable N** and **Disable N**.
+With several cameras chosen the menu has **[Settings of N cameras…](../camera-settings/#several-cameras-at-once)**, **Add N … to a group…**, **Enable N** and **Disable N**.
 
 ## Microphones, speakers, metadata, inputs and outputs
 

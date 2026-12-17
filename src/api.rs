@@ -2293,8 +2293,9 @@ async fn change_part(app: &App, me: &Me, kind: &Kind, id: &str, part: &str, chan
     done()
 }
 
-async fn camera(Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
-    Ok(Json(me.client.camera_details(&item_id(&CAMERA, &id)?).await.map_err(gone(CAMERA.this))?))
+/// `?many`: the camera as one of several that are set together, without what that page does not show.
+async fn camera(Extension(me): Extension<Me>, Path(id): Path<String>, Query(how): Query<HashMap<String, String>>) -> R {
+    Ok(Json(me.client.camera_details(&item_id(&CAMERA, &id)?, how.contains_key("many")).await.map_err(gone(CAMERA.this))?))
 }
 
 async fn update_camera(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(asked): Json<Value>) -> R {

@@ -109,3 +109,23 @@ These tabs of Management Client are missing. Use Management Client for them.
 
 The other kinds of devices have a page too, see
 [Microphones, speakers, metadata, inputs and outputs](../devices/#microphones-speakers-metadata-inputs-and-outputs).
+
+## Several cameras at once
+
+Choose cameras in the tree with **Ctrl** or **Shift**, open the menu with the right mouse button and take
+**Settings of N cameras…**. The menu of a hardware, a device group of cameras and a recording server has the same
+entry, for all the cameras below it.
+
+- A value all of them have is shown as on the page of one camera. Where they do not agree it says **Different**: press
+  it to see which camera has what, then take one of these values for all, or **Another value…**.
+- **Settings** (the streams and what the driver offers) goes by model: with several models, choose one above the table.
+  **Record**, **Motion** and **Client** are for all the cameras together.
+- When the streams of the cameras are not used alike, **Used for** says **Different**. Take the streams of one camera
+  for all of them first; then they can be changed like those of one camera.
+- **Save** asks once, with every change and the number of cameras it is for. Only what you changed is written, and only
+  to cameras that do not have it yet.
+- A camera that does not take a change is named with the reason, and the change stays: **Save** again sends it to that
+  camera only.
+
+Names, addresses, the recording storage, events, exclude regions, privacy masks, shortcuts and related devices belong to
+one camera and are set on its own page.

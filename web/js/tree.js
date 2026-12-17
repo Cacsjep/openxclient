@@ -331,7 +331,7 @@ export function select(key, { follow = true } = {}) {
   const hw = direct && hardwareIn(direct[1]).find((x) => x.cameraIds.includes(direct[2]));
   if (hw) key = `status/recorder:${direct[1]}/hw:${hw.id}/cam:${direct[2]}`;
   current = key;
-  picked.clear();
+  if (!key.startsWith('many:')) picked.clear(); // the page of several cameras is about the chosen rows: they stay chosen
   const parts = key.split('/');
   const head = parts[0];
   const above = head.startsWith('dev:') ? ['devices'] : head.startsWith('dg:') ? devGroupWay(head) : head.startsWith('users:') || head === 'groups' ? ['security', 'usersroot'] : head.startsWith('group:') ? ['security', 'usersroot', 'groups'] : head.startsWith('role:') || ['usersroot', 'roles', 'works', 'idp'].includes(head) ? ['security', ...(head.startsWith('role:') ? ['roles'] : [])] : head.startsWith('work:') ? ['security', 'works'] : ['activity', 'connection', 'reports', 'log'].includes(head) ? ['system', 'openxclient'] : head.startsWith('mslog:') || head === 'licenses' ? ['system', 'milestone']

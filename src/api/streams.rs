@@ -373,4 +373,25 @@ mod tests {
         let list = [Stream { name: "Front".into(), live_mode: "Always".into(), ..now[0].clone() }, stream(3, false, SECOND, false)];
         assert_eq!(words(&now, &list, PRIMARY), ["Stream 1: name: \"Stream 1\" -> \"Front\"", "Front: liveMode: \"WhenNeeded\" -> \"Always\"", "Stream 3 added", "Stream 3: recording: none -> secondary", "Stream 2 removed"]);
     }
+
+    #[tokio::test]
+    async fn one_of_many_cameras_is_read_without_what_their_page_does_not_show() {
+        let asked = Arc::new(Mutex::new(vec![]));
+        let log = asked.clone();
+        let base = stand_in(move |head, _| {
+            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+            if path.contains("connect/token") {
+                return (200, json!({ "access_token": "t", "expires_in": 3600 }).to_string());
+            }
+            log.lock().unwrap().push(path);
+            (200, json!({ "data": { "name": "Gate", "relations": { "parent": { "type": "hardware", "id": "hw" } }, "recordingStorage": { "type": "storages", "id": "st" } } }).to_string())
+        });
+        let client = client(base);
+        client.camera_details("cam", true).await.unwrap();
+        let few = std::mem::take(&mut *asked.lock().unwrap());
+        assert_eq!(few.len(), 6, "{few:?}");
+        assert!(!few.iter().any(|p| ["storages", "privacyProtections", "hardwareDeviceEvents", "microphones"].iter().any(|part| p.contains(part))), "{few:?}");
+        client.camera_details("cam", false).await.unwrap();
+        assert!(asked.lock().unwrap().iter().any(|p| p.contains("storages/st")));
+    }
 }

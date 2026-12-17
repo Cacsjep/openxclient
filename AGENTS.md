@@ -354,6 +354,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `util.js` | `h()` DOM builder; natural sort (`byName`, `byNameOf`), formatting, **`when(v, how)`: the one way a date or time is written**, `dated(text)` (ISO moments in a service sentence shown with `when`), `debounce` with `flush`, `findToggle(field, label)` (4.5); `toast(text, {kind})` (4.5: top right, icon of its kind `ok` tick, `alarm` bell, `warn` triangle, `bad` error circle, none info).; `morph(old, next)` (new content in the elements that are there), `kept` / `keep` (a small choice of this browser, the one guarded way to its storage), `icon`, `svg`, `clock` / `minutes` (a time of day "HH:MM" in words and as a number); `choiceChips` (one of several chips, the first is All) |
 | `sheet.js` | What Milestone's `?definitions` become on a page: `control` (one value), `chosen` / `walked` (the entries of a part), `LEFT`, `HIDDEN`, `DURING` (the failover setting in words), and the two looks: cards (`section`, `card`, `cards`, `groupCards`) and tables (`cell`, `groupTables`). `UNDER`: which value counts only while another is on; `HEADS`: which switch stands in the head of its card; `CARD_ICONS`. |
 | `streams.js` | The streams of a camera (`streamTable`, `streamEntries` for the search, `streamChanges` for the save bar): a column per stream in use, what it is used for above its settings; `afterChange`, `whyStays`, `without` keep to the rules of 6.8. |
+| `many.js` | Several cameras set at once (`manyPage`, key `many:<ids>`; `manyKey`): reads each with `cameras/{id}?many`, lays them over each other (`merged`, `leaf`: `MIXED` of `sheet.js` where they differ, choices all have, tightest limits), driver settings and streams per hardware model (`modelSheet`), `choose` (who has what), `requests` (what one camera still needs, in the form it writes values). |
 | `device.js` | `pane` (tabs, search, changes, save bar), camera and hardware pages; `CAMERA_GROUPS`, `HARDWARE_GROUPS`: the driver's settings put together by what their keys are like. `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). What `devicepage.js` shares is exported from here, never the other way round (the modules would wait for each other). |
 | `devicepage.js` | The page of a microphone, speaker, metadata device, input or output (`devicePage`, key `…/dev:<kind>:<id>` under its device group or its hardware): `pane` of `device.js` without a picture, only the tabs Milestone has something for (Info, Settings, Record, Events, Client). |
 | `devadmin.js` | Add-hardware wizard, device groups, the menu of a device of another kind than cameras (`deviceActions`; `outputActions`: Activate…, Deactivate…, Trigger…), replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` is shared with `servers.js` |
@@ -1009,6 +1010,11 @@ Rules and alarm definitions in detail:
 - Fields come from `?definitions` (`canSet`, `valueType` enum / bool / int / double / slider / string);
   sections sorted naturally with **General first**; lists sorted with the natural collator ("Camera 2"
   before "Camera 10").
+- **Several cameras at once** (`many.js`): "Settings of N cameras…" in the menu of chosen rows, a hardware, a device group and a recording
+  server, for two cameras or more. Left the cameras, right their shared sheet without what belongs to one camera (name, address, storage,
+  events, exclude regions, masks, shortcut, relations). A value they do not share is the button "Different": who has what, "Use for all",
+  "Another value…". Save asks once (each change with its number of cameras) and writes one camera after the other through the routes of one
+  camera, only what it does not have; what a camera refused stays a change. The chosen rows stay chosen in the tree.
 - Selection looks and behaves like Windows 11 lists (rule in `app.css` near the tree selection block).
   Tree: a plain press chooses and opens a row; Ctrl adds (the row opened by the plain press counts as
   chosen), Shift takes the range, Esc clears. Dragging one of several chosen rows takes all of its kind.
@@ -2015,6 +2021,7 @@ Administrators; the camera list is filtered to what the caller may read.
 
 ### 6.8 Cameras
 
+- The page of several cameras needs 6 a camera (`?many`; [M] 2026 R2: 206 cameras in about 3.5 s, four at a time).
 - [C] The camera page needs 13 requests; parts `streams`, `settings`, `motionDetections`,
   `privacyProtections`, `clientSettings`, `hardwareDeviceEvents`.
 - [M] Streams: `cameras/<id>/streams` → one object with `stream:[{name, streamReferenceId, liveDefault, liveMode ("Always"|"Never"|"WhenNeeded"), recordTo, defaultPlayback, useEdge}]`.
@@ -2939,6 +2946,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Hardware: add wizard with manual scan and Express scan (the
   factory-default login is not offered by the page), settings, removal with a confirm
   dialog and no typing, password.
+- Several cameras set at once (4.5), exercised on own test cameras of two models (2026-12-17).
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
   settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8);
   an output activated, deactivated or triggered by hand.
@@ -3015,16 +3023,15 @@ Chosen next, one after the other (owner, 2026-12-16), in this order:
 3. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
    to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
    Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
-4. Several cameras set at once: what all the chosen ones have; at the end which did not take it.
-5. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
-6. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
-7. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+4. Bookmarks in the Archive: on the timeline and in a list; searched, set, changed, deleted.
+5. Evidence locks: set, seen, lifted (measure first which interface sets one; ask the owner when it is not clean).
+6. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
     camera has a microphone (needs one switched on at the test system).
-8. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
+7. Roles: time limits of playback (then also kept by Archive and export), 2-step verification, who authorises for
     dual authorization. No Management Client profile; no making of Smart Client profiles.
-9. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
-10. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-11. Alarm statistics by time, camera, priority and state, as a report too.
+8. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
+9. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+10. Alarm statistics by time, camera, priority and state, as a report too.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -3217,6 +3224,7 @@ hardware to another recording server and of hot standby.
 | XVideo-Wall listens with the service account, one events socket, only while somebody of an entry views | One connection whatever the number of pages; nothing is held open for nobody. What is shown is read with each user's own login, so the wall adds no right. |
 | Activity names Milestone's reason on every refused write (owner's decision, 2026-12-16) | "It failed" sends the administrator to the log; the reason is known at that moment. |
 | Settings pages are cards; the settings of a camera are a table with a column per stream; the tab Streams is gone, its uses stand on the stream, and only streams in use are shown | Owner's choice out of five drafts (2026-12-17): the long flat lists were hard to read, and a camera that offers eight streams mostly uses one. |
+| Several cameras are set together by choosing them in the tree; a device group is one way to choose | Owner's decision (2026-12-17): Milestone's way makes a group necessary for a single change. |
 | `AGENTS.md` and `CLAUDE.md` in sync, without private details | One source of truth, readable by everyone. |
 | npm scripts are off for the site (`ignore-scripts`) and globally on every computer that works here | Owner's decision: a package that is taken over runs its code at the installation; nothing here needs such a script. |
 | The rules for contributors and their agents stand first in this file (section 0), and a script checks what a script can | OpenXClient is written almost wholly with agents and open to everybody; some tools load only the beginning of a long file, and a rule that is checked needs no reviewer's memory. |

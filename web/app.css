@@ -179,7 +179,7 @@
   .cam-key.wide { flex: 1; max-width: none; color: var(--text); } .cam-pair { flex: none; }
   .cam-save { position: sticky; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 12px 10px 16px; border-radius: var(--pr); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); box-shadow: var(--shadow); font-size: 13px; font-weight: 600; }
   .cam-value, .cam-value .title, .cam-value .pill { font-size: 13px; } .cam-value { text-align: right; overflow-wrap: anywhere; } .cam-value.mono { font-family: var(--mono, monospace); font-size: 11px; }
-  @media (max-width: 1100px) { .cam { grid-template-columns: 1fr; } .cam-stage { position: static; } .cam-split { display: none; } }
+  @media (max-width: 1100px) { .cam { grid-template-columns: 1fr; } .cam-stage { position: static; } .cam-split { display: none; } .many-stage { max-height: 30vh; } }
   /* Settings as cards side by side (sheet.js): an icon and a name in the head, at its end the switch the card goes by. */
   .cam-conf, .set-host { container-type: inline-size; }
   .set-cards { columns: 3 340px; column-gap: 12px; margin-top: 12px; }
@@ -204,6 +204,9 @@
   .set-val:hover { background: color-mix(in srgb, var(--text) 8%, transparent); } .set-val:focus-visible, .set-x:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .set-streams tbody tr:not(.use) .set-val, .set-streams tbody tr:not(.use) .set-said { color: var(--sec); } .set-streams tbody td.other :is(.set-val, .set-said) { color: var(--text) !important; font-weight: 600; } .set-streams td.other .set-val { background: color-mix(in srgb, var(--text) 6%, transparent); }
   .set-table .set-val.changed { color: var(--accent) !important; } .set-table thead .set-val { color: inherit; font-weight: inherit; }
+  /* several cameras at once (many.js): who they are, and who has which value */
+  @media (min-width: 1101px) { .many-stage { max-height: calc(100vh - 110px); } } .many-list { overflow-y: auto; margin: 0; } .many-list .row { flex: none; } .many-list .row:disabled { opacity: 1; cursor: default; } .many-model { display: block; max-width: 420px; margin: 0 0 12px; }
+  .set-mixed { background: color-mix(in srgb, var(--text) 8%, transparent); } .many-values { max-height: 60vh; overflow-y: auto; } .many-values .sub { white-space: normal; } .many-line { display: block; }
   .set-said, .set-one { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; overflow-wrap: anywhere; } .set-one .i { display: grid; color: var(--accent); } .set-one svg { width: 16px; height: 16px; }
   .set-th { display: inline-flex; align-items: center; gap: 2px; } .set-x { display: grid; padding: 3px; border: 0; border-radius: 6px; background: none; color: var(--sec); cursor: pointer; } .set-x svg { width: 16px; height: 16px; pointer-events: none; } .set-x:hover { color: var(--text); } .set-x[aria-disabled] { opacity: .35; cursor: default; }
   .set-more { border: 0; background: none; padding: 8px 14px 2px; font: inherit; font-size: 13px; color: var(--sec); cursor: pointer; } .set-more:hover { color: var(--text); }

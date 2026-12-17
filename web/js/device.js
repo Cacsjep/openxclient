@@ -77,6 +77,22 @@ export function eventsTab(part, data, defs, x) {
 
 // ---------- the right column: tabs, search, the chosen tab, the save bar
 
+/** The changes ({ part, path, value }) as one body per part. In a list the place counts: the ones before are empty objects. */
+export function bodiesOf(changes) {
+  const bodies = {};
+  for (const { part, path, value } of changes) {
+    let at = (bodies[part] ||= {});
+    const steps = path.slice(1); // the first step is the part itself (there is one of each)
+    steps.forEach((step, i) => {
+      if (i === steps.length - 1) { at[step] = value; return; }
+      if (at[step] === undefined) at[step] = typeof steps[i + 1] === 'number' ? [] : {};
+      at = at[step];
+    });
+  }
+  const fix = (v) => (Array.isArray(v) ? Array.from(v, (one) => (one === undefined ? {} : fix(one))) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, one]) => [k, fix(one)])) : v);
+  return fix(bodies);
+}
+
 /**
  * `o.tabs` [[value, title, shown(cfg)]] (a tab with the third is there only while it answers yes), `o.store` (where the chosen tab is kept), `o.base` ("cameras/<id>"),
  * `o.own` (the name of the part that is the item itself, saved with PUT base), `o.parts` (the parts
@@ -86,7 +102,8 @@ export function eventsTab(part, data, defs, x) {
  * follows from it with `raw.set` and answers whether anything did). `x` is { edit(part), redraw(),
  * reload(), changed(part) }. `o.clear()` is called before every drawing. A save that answers with a
  * `note` has it shown. `o.many(change)` says how many changes one of them is. `o.asks(changes)` answers a sentence when saving these changes ({ part, path,
- * value }) has a consequence to agree to first: it is asked before anything is sent.
+ * value }) has a consequence to agree to first: it is asked before anything is sent. `o.write(changes)` saves
+ * them in the pane's place (several cameras at once) and answers whether all of it went well: else they stay changes.
  */
 export function pane(o) {
   let cfg = null;
@@ -177,20 +194,17 @@ export function pane(o) {
     if (!sent.length) return true;
     const consequence = o.asks?.(sent.map(([, d]) => d));
     if (consequence && !(await confirmDialog(consequence, { title: 'Save these changes?', ok: 'Save' }))) return false;
+    if (o.write) {
+      const ok = await o.write(sent.map(([, d]) => d));
+      if (ok === null) return false; // not agreed to
+      if (ok) for (const [key] of sent) dirty.delete(key);
+      await reload();
+      count();
+      return ok;
+    }
     for (const [key] of sent) flight.add(key);
     const saved = new Set();
-    // In a list the place counts: the ones before are empty objects.
-    const bodies = {};
-    for (const [, { part, path, value }] of sent) {
-      let at = (bodies[part] ||= {});
-      const steps = path.slice(1); // the first step is the part itself (there is one of each)
-      steps.forEach((step, i) => {
-        if (i === steps.length - 1) { at[step] = value; return; }
-        if (at[step] === undefined) at[step] = typeof steps[i + 1] === 'number' ? [] : {};
-        at = at[step];
-      });
-    }
-    const fix = (v) => (Array.isArray(v) ? Array.from(v, (one) => (one === undefined ? {} : fix(one))) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, one]) => [k, fix(one)])) : v);
+    const bodies = bodiesOf(sent.map(([, d]) => d));
     // The button turns until Milestone has answered and the page and the tree show what it has now.
     saveButton.disabled = drop.disabled = true;
     saveButton.classList.add('busy');
@@ -198,7 +212,7 @@ export function pane(o) {
     let own = false;
     try {
       for (const [part, body] of Object.entries(bodies)) {
-        const said = await put(part === o.own ? o.base : `${o.base}/${part}`, fix(body));
+        const said = await put(part === o.own ? o.base : `${o.base}/${part}`, body);
         if (said?.note) toast(said.note, { kind: 'warn' });
         own = own || part === o.own;
         // Switched on: shown as starting until the recording server runs it, not as the "disabled" of a moment ago.
@@ -290,7 +304,7 @@ export const CAMERA_FIELDS = [
 const named = (...pairs) => ({ options: pairs.map(([value, displayName]) => ({ value, displayName })) });
 // Motion detection as Management Client's Motion tab has it. Milestone's Fast, Optimized and Normal
 // are the detection resolutions Management Client calls 12 %, 25 % and 100 %.
-const MOTION_FIELDS = [['Motion', 'Motion detection', 'enabled', 'Motion detection'], ['Motion', 'Motion detection', 'hardwareAccelerationMode', 'Hardware acceleration'],
+export const MOTION_FIELDS = [['Motion', 'Motion detection', 'enabled', 'Motion detection'], ['Motion', 'Motion detection', 'hardwareAccelerationMode', 'Hardware acceleration'],
   ['Motion', 'Sensitivity', 'manualSensitivityEnabled', 'Manual sensitivity', { tip: 'Off: Milestone finds the sensitivity itself' }],
   ['Motion', 'Sensitivity', 'manualSensitivity', 'Sensitivity', { slider: true, MinValue: 0, MaxValue: 765, tip: 'How much a pixel must change to count. Used when manual sensitivity is on.' }],
   ['Motion', 'Sensitivity', 'threshold', 'Threshold', { slider: true, MinValue: 0, MaxValue: 10000, tip: 'How much of the picture must change to count as motion' }],
@@ -305,10 +319,10 @@ export const CLIENT_FIELDS = [['Client', 'Client settings', 'shortcut', 'Shortcu
 const KINDS = { cameras: 'Cameras', microphones: 'Microphones', speakers: 'Speakers', metadata: 'Metadata', inputEvents: 'Inputs', outputs: 'Outputs' };
 
 // How the settings of a driver are put together: by what their keys are like. The rest stays under the name Milestone gives.
-const CAMERA_GROUPS = [['Recording in the camera', 'database', /^(recorder|edgeStorage)/i], ['Connection', 'repeat', /^(rtsp|transport|delivery|keepAlive|retrieval|connection)/i], ['Pan, tilt, zoom', 'search', /ptz/i]];
+export const CAMERA_GROUPS = [['Recording in the camera', 'database', /^(recorder|edgeStorage)/i], ['Connection', 'repeat', /^(rtsp|transport|delivery|keepAlive|retrieval|connection)/i], ['Pan, tilt, zoom', 'search', /ptz/i]];
 const HARDWARE_GROUPS = [['Edge recordings', 'database', /^edge/i], ['Sound', 'mic', /^audio/i], ['Metadata', 'tag', /metadata/i], ['Video', 'cctv', /^(video|syncFirstStream|rotation|fps$)/i], ['Inputs', 'input', /^input/i], ['HTTPS', 'lock', /^(https|authentication)/i], ['Management', 'shield', /^(user|network|firmwareUpgrade)/i]];
 /** The settings that are not those of a stream: these are in the table of the streams. */
-const cameraSettings = (cfg) => walked('Settings', 'settings', cfg.settings, cfg.definitions?.settings, LEFT.camera).filter((e) => e.path[1] !== 'stream');
+export const cameraSettings = (cfg) => walked('Settings', 'settings', cfg.settings, cfg.definitions?.settings, LEFT.camera).filter((e) => e.path[1] !== 'stream');
 
 function cameraEntries(cfg, x) {
   const d = cfg.definitions || {};
