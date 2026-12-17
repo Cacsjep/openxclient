@@ -418,6 +418,21 @@ export async function deleteUsers(users) {
   if (!failed.length && !left) toast(`Deleted ${users.length} basic users`, { kind: 'ok' });
 }
 
+/** The warning of these users is taken off, for every administrator, until one of them gets another role. */
+export async function dismissWarnings(users) {
+  const sids = [...new Set(users.map((u) => u.sid))];
+  if (!sids.length) return;
+  await working('Dismissing…', async () => {
+    for (let i = 0; i < sids.length; i += 500) await post('warnings/dismiss', { sids: sids.slice(i, i + 500) }); // as many as the service takes at once
+    await reloadAll();
+  }, sids.length === 1 ? `Dismissed the warning of ${users[0].displayName}` : `Dismissed the warnings of ${sids.length} users`);
+}
+
+export async function dismissAllWarnings() {
+  const users = S.data.users.filter((u) => warningsOf(u.sid).length);
+  if (await confirmDialog('A user who gets another role has a warning again.', { title: users.length === 1 ? `Dismiss the warning of ${users[0].displayName}?` : `Dismiss the warnings of ${users.length} users?`, ok: 'Dismiss' })) await dismissWarnings(users);
+}
+
 const deleteRole = (r) => dialogs.deleteRole(r, () => current.split('/')[0] === `role:${r.id}`);
 
 export async function deleteWork(w) {
@@ -451,7 +466,7 @@ function actions(n) {
   const own = S.admin;
   switch (n.kind) {
     case 'usersroot': return [own && newUser, own && newWindows, own && newGroup];
-    case 'category': return n.menu === 'basic' ? [own && newUser] : n.menu === 'windows' ? [own && newWindows] : [];
+    case 'category': return n.key === 'users:warnings' ? [own && { label: 'Dismiss all warnings…', icon: 'check', run: dismissAllWarnings }] : n.menu === 'basic' ? [own && newUser] : n.menu === 'windows' ? [own && newWindows] : [];
     case 'status': return n.recorder ? devadmin.recorderActions(n.recorder) : [];
     case 'serverfolder': return n.key === 'failover' && can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }] : [];
     case 'fogroup': return can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteFailoverGroup(n.foGroup) }] : [];
@@ -469,6 +484,7 @@ function actions(n) {
       { label: n.user.kind === 'Windows' ? 'Edit groups…' : 'Edit user…', icon: 'edit', run: () => dialogs.basicUser({ existing: n.user }) },
       n.inGroup && { label: `Remove from “${n.inGroup.name}”`, icon: 'minus', run: () => removeFromGroup(n.user, n.inGroup) },
       n.inRole && { label: `Remove from “${n.inRole.name}”`, icon: 'minus', run: () => removeFromRole(n.user, n.inRole) },
+      warningsOf(n.user.sid).length && { label: 'Dismiss warning', icon: 'check', run: () => dismissWarnings([n.user]) },
       n.user.kind !== 'Windows' && { label: 'Delete user…', icon: 'trash', danger: true, run: () => deleteUser(n.user) },
     ];
     case 'role': return !own ? [] : [{ label: 'Members…', icon: 'group', run: () => dialogs.roleMembers(n.role) }, !isAdminRole(n.role) && { label: 'Delete role…', icon: 'trash', danger: true, run: () => deleteRole(n.role) }];
@@ -497,6 +513,7 @@ function actionsOfMany(list) {
   if (list.every((n) => n.kind === 'user')) {
     const all = S.admin && list.every((n) => n.inGroup || n.inRole);
     return [all && { label: `Remove ${plural(list.length, 'user')} from where they are shown`, icon: 'minus', run: () => removeUsers(list) },
+      S.admin && list.every((n) => warningsOf(n.user.sid).length) && { label: 'Dismiss warnings', icon: 'check', run: () => dismissWarnings(list.map((n) => n.user)) },
       S.admin && list.every((n) => n.user.kind !== 'Windows') && { label: `Delete ${plural(new Set(list.map((n) => n.user.sid)).size, 'user')}…`, icon: 'trash', danger: true, run: () => deleteUsers(list.map((n) => n.user)) }];
   }
   return devadmin.bulkActions(list, { done: forget });

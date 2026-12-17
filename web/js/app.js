@@ -288,7 +288,7 @@ function userList(main, { chrome, param }) {
   // The list has no row of its own for the search: its icon stands with the buttons of the page.
   const search = h('ak-field', { type: 'search', placeholder: 'Search users…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
   const find = findToggle(search, 'Search users');
-  chrome({ title, icon: iconName, actions: param === 'windows' ? (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => (S.data.groups.length ? dialogs.windowsAccounts() : toast('Create a user group first', { kind: 'bad' })) }, 'Add Windows accounts')] : [find]) : (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.basicUser({}) }, 'New basic user')] : [find]) });
+  chrome({ title, icon: iconName, actions: param === 'warnings' && S.admin ? [find, h('button', { class: 'pill', type: 'button', onclick: tree.dismissAllWarnings }, 'Dismiss all…')] : param === 'windows' ? (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => (S.data.groups.length ? dialogs.windowsAccounts() : toast('Create a user group first', { kind: 'bad' })) }, 'Add Windows accounts')] : [find]) : (S.admin ? [find, h('button', { class: 'pill primary', type: 'button', onclick: () => dialogs.basicUser({}) }, 'New basic user')] : [find]) });
   let all = sortedUsers(S.data.users.filter(test));
   let term = '';
   let shown = [];
@@ -343,6 +343,7 @@ function userList(main, { chrome, param }) {
     menuAt(x, y, [
       one && { label: 'Open', icon: 'next', key: 'Enter', run: () => go(`users:${param}/user:${one.sid}`) },
       one && S.admin && { label: one.kind === 'Windows' ? 'Edit groups…' : 'Edit user…', icon: 'edit', run: () => dialogs.basicUser({ existing: one }) },
+      S.admin && list.every((u) => warningsOf(u.sid).length) && { label: one ? 'Dismiss warning' : 'Dismiss warnings', icon: 'check', run: () => tree.dismissWarnings(list) },
       deletable(list) && { label: one ? 'Delete user…' : `Delete ${plural(list.length, 'user')}…`, icon: 'trash', danger: true, key: param === 'basic' ? 'Del' : null, run: () => tree.deleteUsers(list) },
     ], one ? one.displayName : plural(list.length, 'user'));
   };

@@ -6,6 +6,7 @@ import { S, now, user, group, groupsOf, membershipsOf, warningsOf, schedulesOf, 
 import { run, chip, menuAt, formDialog, confirmDialog, keepFocus, working, pager, tableComfort, filterMenu, faces, said, tag, tags, rowKeys } from './ui.js';
 import { go } from './nav.js';
 import { poll } from './status.js';
+import { dismissWarnings } from './tree.js';
 import * as dialogs from './dialogs.js';
 import { card, cards } from './sheet.js';
 
@@ -49,7 +50,7 @@ export function userPage(main, { chrome, param }) {
     isAdminUser(u.sid) ? h('ak-banner', { kind: 'info' }, 'In an administrator role: never deactivated, and cannot be added to user groups or work schedules.') : null,
     isOffShift(u.sid) ? h('ak-banner', { kind: 'warn' }, 'Off shift: a work schedule has deactivated this user in Milestone until the next shift starts.') : shift ? h('ak-banner', { kind: 'info' }, `On shift now (${shift}).`) : null,
     u.kind !== 'Windows' && isDisabled(u.sid) && !isOffShift(u.sid) ? h('ak-banner', { kind: 'warn' }, 'Deactivated: this user cannot sign in to Milestone. Activate it under Edit user.') : null,
-    warningsOf(u.sid).map((w) => h('ak-banner', { kind: 'warn' }, w.text)),
+    warningsOf(u.sid).map((w) => h('ak-banner', { kind: 'warn' }, w.text, S.admin ? h('button', { class: 'pill tiny', type: 'button', onclick: () => dismissWarnings([u]) }, 'Dismiss') : null)),
     S.admin ? [h('div', { class: 'caprow' }, h('span', { class: 'cap' }, 'User groups'), adder),
       mine.length ? h('div', { class: 'group' }, mine.map((g) => h('div', { class: 'row' }, disc('group'), h('span', { class: 'grow' }, h('span', { class: 'title' }, g.name), h('span', { class: 'sub' }, groupUseText(g))), h('button', { class: 'pill', type: 'button', onclick: () => leave(g) }, 'Remove')))) : empty('Not in any group')] : null,
     h('div', { class: 'cap' }, 'Roles'),

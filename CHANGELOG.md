@@ -10,6 +10,7 @@ short line in plain words (what the user gets, not how).
 ### Added
 
 - The settings of several cameras at once: choose them in the tree, or take a hardware, a device group or a recording server, and **Settings of N cameras…** in the menu. Where they differ it says so and shows who has what; only what you change is saved, and a camera that did not take it is named with the reason.
+- The warning on a user in several roles can be dismissed, for one user, the chosen ones or all; it comes back only when the user gets another role.
 - Video in AV1: live, recordings and export as MP4 or Matroska, as the camera sends it.
 
 ### Changed
