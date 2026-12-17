@@ -41,6 +41,7 @@ mod alarmdefs;
 pub(crate) mod external;
 mod events;
 mod eventlog;
+mod dashboards;
 mod timeprofiles;
 mod roles;
 mod rules;
@@ -6533,6 +6534,37 @@ mod tests {
             }
         });
         (base, state)
+    }
+
+    #[tokio::test]
+    async fn a_dashboard_goes_into_a_view_of_xprotect_by_an_administrator_and_stays_when_others_save_it() {
+        let (base, milestone) = views_milestone();
+        let (app, at) = served("dashboards", Some(&base), true).await;
+        sign_in(&app, "plain", "plain user", false, &base);
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let plain = [("Cookie", "oxc_session=plain"), ("Content-Type", "application/json")];
+        let grid = json!({ "cols": 2, "rows": 1, "cells": [{ "x": 0, "y": 0, "w": 1, "h": 1 }, { "x": 1, "y": 0, "w": 1, "h": 1 }] });
+        let new_view = format!("/api/viewing/xprotect/groups/{XV_GROUP}/views");
+        let dashboard = json!({ "widgets": [{ "kind": "clock", "note": "Night <b>shift</b>" }, { "kind": "web", "x": 4, "w": 8, "url": "https://example.com/departures" }] });
+        // A page of this computer is never shown, and who is no administrator puts in no dashboard.
+        let local = json!({ "widgets": [{ "kind": "web", "url": "https://127.0.0.1:5290/" }] });
+        assert_eq!(ask(at, "POST", &new_view, &admin, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": local }, null] }).to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", &new_view, &plain, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": dashboard }, null] }).to_string()).await, (403, "Only members of the Administrators role in Milestone may put dashboards into views.".into()));
+        assert!(milestone.lock().unwrap().sent.is_empty());
+        let (status, made, _) = ask_cookie(at, "POST", &new_view, &admin, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": dashboard }, null] }).to_string()).await;
+        assert_eq!(status, 200, "{made}");
+        assert_eq!(made["view"]["cells"][0]["dashboard"]["widgets"][0]["note"], "Night <b>shift</b>");
+        assert!(made["view"]["cells"][0].get("other").is_none());
+        let xml = milestone.lock().unwrap().bodies[0]["viewItem"][0]["viewItemDefinitionXml"].as_str().unwrap().to_string();
+        assert!(xml.contains(dashboards::DASHBOARD_ITEM) && !xml.contains("<b>"), "{xml}");
+        assert!(app.store.audit_page("XProtect view created", 0, 10).0.iter().any(|e| e.action == "XProtect view created" && e.detail.contains("1 dashboard saved")));
+        // Somebody else saves the view: the dashboard stays where it was, and may not be taken out.
+        let id = made["view"]["id"].as_str().unwrap().to_string();
+        let one = format!("/api/viewing/xprotect/views/{id}");
+        assert_eq!(ask(at, "PUT", &one, &plain, &json!({ "cells": [null, null] }).to_string()).await.0, 403);
+        let (status, kept, _) = ask_cookie(at, "PUT", &one, &plain, &json!({ "cells": [{ "keep": 0 }, null] }).to_string()).await;
+        assert_eq!(status, 200, "{kept}");
+        assert_eq!(kept["view"]["cells"][0]["dashboard"], made["view"]["cells"][0]["dashboard"]);
     }
 
     #[tokio::test]

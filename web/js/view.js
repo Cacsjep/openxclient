@@ -19,6 +19,7 @@ import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentF
 import { alarmCenter } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
+import { dashboardCell, editDashboard } from './dashboard.js';
 
 const I = {
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
@@ -245,7 +246,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
     h('div', { class: 'pane' }, tabs.el, h('div', { class: 'surface' }, h('div', { class: 'vw-main' }, stage, bar)), h('div', { class: 'notch tr' }, tools), tab));
   const pane = el.lastElementChild;
   // The pictures have the menu of what is shown: a grid that has no row in the tree (cameras dropped into cells) is kept as a view from here.
-  grid.addEventListener('contextmenu', (e) => { if (!keepable()) return; e.preventDefault(); menuAt(e.clientX, e.clientY, [{ label: 'Save as view…', run: keepShown }], shown.title); });
+  // A cell of a view of XProtect takes a dashboard instead of a camera; administrators put one in, change it and take it out.
+  grid.addEventListener('contextmenu', (e) => {
+    const i = Number(e.target.closest('.vw-cell')?.dataset.cell);
+    const dash = shown?.kind === 'xview' && shown.canEdit && S.admin && Number.isInteger(i) && !shown.cells[i] ? dashEntries(i) : [];
+    const items = [...dash, ...(keepable() ? [...(dash.length ? [{ sep: true }] : []), { label: 'Save as view…', run: keepShown }] : [])];
+    if (!items.length) return;
+    e.preventDefault();
+    menuAt(e.clientX, e.clientY, items, shown.title);
+  });
   let tabTimer = null;
   const touch = window.matchMedia?.('(hover: none)').matches;
   const tabShow = (on) => { clearTimeout(tabTimer); if (on || touch || mode === 'archive') tab.classList.remove('away'); else tabTimer = setTimeout(() => { if (!tab.matches(':focus-within') && mode !== 'archive') tab.classList.add('away'); }, 1500); };
@@ -521,7 +530,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || null), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || null), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     return null;
   }
@@ -710,6 +719,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   /** What a cell of a view of XProtect is to show, as the service takes it: a camera put in, nothing, or what cell n showed before. */
   const xcellsOf = (s) => s.cells.map((id, i) => {
+    if (s.dash?.[i] && s.dashChanged?.[i]) return { dashboard: s.dash[i] };
     const was = s.from[i];
     if (id) return was !== null && s.view.cells[was]?.camera === id ? { keep: was } : id;
     return was !== null ? { keep: was } : null;
@@ -732,6 +742,26 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** A failed save that left both views says so, and shows the one that was made. */
   async function failedX(e, oldId) {
     if (e.body?.made?.id) { try { await afterX({ view: { id: e.body.made.id }, replaced: oldId }, oldId); } catch { /* shown as it is */ } }
+  }
+  /** The entries of the menu of an empty cell or a dashboard cell of a view of XProtect. */
+  function dashEntries(i) {
+    const s = shown;
+    const box = cells[i]?.box;
+    const edit = async () => {
+      const d = await editDashboard(s.dash[i], { title: `Dashboard in ${s.title}`, aspect: box && box.clientHeight > 20 ? box.clientWidth / box.clientHeight : 16 / 9 });
+      if (!d || shown !== s) return;
+      s.dash[i] = d; s.dashChanged[i] = true; s.other[i] = null;
+      xautosave();
+      render();
+    };
+    if (s.dash?.[i]) return [{ label: 'Change the dashboard…', icon: 'dashboard', run: edit }, { label: 'Take the dashboard out', danger: true, run: async () => {
+      if (!(await confirmDialog('The dashboard and its widgets are gone from this view. The view is saved at once.', { title: 'Take the dashboard out?', ok: 'Take it out', danger: true }))) return;
+      if (shown !== s) return;
+      s.dash[i] = null; s.dashChanged[i] = false; s.from[i] = null;
+      xautosave();
+      render();
+    } }];
+    return s.other?.[i] || s.unseen?.[i] ? [] : [{ label: 'Put a dashboard here…', icon: 'dashboard', run: edit }];
   }
   // Cameras dropped into a view of XProtect, or taken out of it, are saved at once, one save after the other.
   let xsaving = Promise.resolve();
@@ -823,7 +853,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     cancelAnimationFrame(frame);
     clearInterval(figuresTimer);
     resized.disconnect();
-    for (const c of cells) { clearTimeout(c.resize); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
+    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     line?.destroy();
     session = line = null;
@@ -1027,6 +1057,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const box = h('div', { class: 'vw-cell', tabindex: '0', dataset: { cell: i }, style: lines ? `grid-area:${lines.cells[i].y + 1} / ${lines.cells[i].x + 1} / span ${lines.cells[i].h} / span ${lines.cells[i].w}` : `left:${p.x * 100}%;top:${p.y * 100}%;width:${p.w * 100}%;height:${p.h * 100}%` });
       if (tabs.el.hidden && p.y < 0.001 && p.x + p.w > 0.999) box.classList.add('at-corner'); // the round button of the corner lies over it: its tools stand beside that
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
+      if (!cam && shown.dash?.[i]) { c.dash = dashboardCell(shown.dash[i]); box.append(c.dash.el); } else
       if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
       box.addEventListener('pointerdown', () => select(i));
       box.addEventListener('focus', () => select(i));
@@ -1164,7 +1195,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     } else if (shown.kind === 'xview') {
       // Into a view of XProtect: what the cells showed before gives way to the cameras put in, and the view is saved (made anew).
       const touched = (n) => next[n] !== shown.cells[n];
-      shown = { ...shown, cells: next, unseen: shown.unseen.map((id, n) => (touched(n) ? null : id)), other: shown.other.map((o, n) => (touched(n) ? null : o)), from: shown.from.map((f, n) => (touched(n) ? null : f)) };
+      shown = { ...shown, cells: next, unseen: shown.unseen.map((id, n) => (touched(n) ? null : id)), other: shown.other.map((o, n) => (touched(n) ? null : o)), dash: shown.dash?.map((o, n) => (touched(n) ? null : o)), from: shown.from.map((f, n) => (touched(n) ? null : f)) };
       xautosave();
     }
     // Anything else is a grid for now: it stays until something else is picked, or it is saved as a view.

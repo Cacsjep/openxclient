@@ -112,6 +112,9 @@ menu of the view. **+** beside "XProtect views" makes a new view in Private. A c
 makes the view anew in XProtect: Smart Client shows it as a new view of the same name. When somebody changed
 the view meanwhile, the change is refused and the view is shown as it is now.
 
+Administrators can put a [dashboard](../dashboards/) into a cell of an XProtect view: widgets
+instead of a camera.
+
 Without the permission to read them, the tree says "Milestone does not let you read the views of XProtect."
 
 ## The layout editor

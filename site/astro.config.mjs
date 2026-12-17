@@ -75,6 +75,7 @@ export default defineConfig({
 						{ label: 'PTZ', slug: 'viewing/ptz' },
 						{ label: 'Snapshot and export', slug: 'viewing/export' },
 						{ label: 'Alarms', slug: 'viewing/alarms' },
+						{ label: 'Dashboards', slug: 'viewing/dashboards' },
 					],
 				},
 				{

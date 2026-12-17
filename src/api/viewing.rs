@@ -250,6 +250,11 @@ pub(crate) fn xprotect_view(v: &Value) -> Value {
     for item in v["viewItem"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let Some(cell) = item["viewItemPosition"].as_u64().and_then(|at| cells.get_mut(at as usize)) else { continue };
         let xml = item["viewItemDefinitionXml"].as_str().unwrap_or("");
+        match super::dashboards::of_item(xml) {
+            Some(Ok(dashboard)) => { cell["dashboard"] = dashboard; cell["camera"] = Value::Null; continue; }
+            Some(Err(why)) => { cell["other"] = json!(why); cell["camera"] = Value::Null; continue; }
+            None => {}
+        }
         let camera = item_camera(xml);
         if camera.is_none() && !matches!(item_kind(xml), "EmptyViewItem" | "" | "CameraViewItem") {
             cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(unescape).unwrap_or_else(|| item_kind(xml).to_string()));
@@ -393,8 +398,9 @@ fn layout_icon(grid: &Grid) -> String {
 pub struct XViewAsked {
     name: Option<String>,
     grid: Option<Grid>,
-    /// One per cell: a camera's id, null for an empty cell, or `{"keep": n}` for what the cell n of
-    /// the view showed before (a map, a camera with its settings, one the user may not see).
+    /// One per cell: a camera's id, null for an empty cell, `{"keep": n}` for what the cell n of
+    /// the view showed before (a map, a camera with its settings, one the user may not see), or
+    /// `{"dashboard": {...}}` (administrators only).
     cells: Option<Vec<Value>>,
     /// Milestone's time of the last change of the view as the page had it: another change since is a conflict.
     seen: Option<String>,
@@ -406,9 +412,10 @@ enum Cell {
     Empty,
     Camera(String),
     Keep(usize),
+    Dashboard(Value),
 }
 
-fn cells_asked(cells: Vec<Value>, count: usize, before: usize) -> Result<Vec<Cell>, ApiError> {
+fn cells_asked(cells: Vec<Value>, count: usize, before: usize, own_host: Option<&str>) -> Result<Vec<Cell>, ApiError> {
     if cells.len() != count {
         return Err(bad(format!("This layout has {count} cells, and {} were sent", cells.len())));
     }
@@ -416,6 +423,7 @@ fn cells_asked(cells: Vec<Value>, count: usize, before: usize) -> Result<Vec<Cel
         Value::Null => Ok(Cell::Empty),
         Value::String(id) if id.trim().is_empty() => Ok(Cell::Empty),
         Value::String(id) => camera_id(&id).map(Cell::Camera),
+        Value::Object(o) if o.len() == 1 && o.contains_key("dashboard") => super::dashboards::checked(&o["dashboard"], own_host).map(Cell::Dashboard).map_err(bad),
         Value::Object(o) => match o.get("keep").and_then(Value::as_u64) {
             Some(n) if (n as usize) < before && o.len() == 1 => Ok(Cell::Keep(n as usize)),
             _ => Err(bad("A cell keeps only what a cell of the view showed before")),
@@ -451,6 +459,7 @@ async fn items_of(app: &App, me: &Me, cells: &[Cell], before: &[Value], client: 
         let xml = match c {
             Cell::Empty => empty_item(&id, client),
             Cell::Camera(camera) => camera_item(&id, camera, names.get(camera).ok_or_else(|| not_found("A camera of this view"))?, client),
+            Cell::Dashboard(d) => super::dashboards::item(&id, client, d),
             Cell::Keep(n) => before.iter().find(|i| i["viewItemPosition"].as_u64() == Some(*n as u64)).and_then(|i| i["viewItemDefinitionXml"].as_str()).map(|xml| kept_item(xml, &id)).unwrap_or_else(|| empty_item(&id, client)),
         };
         Ok(json!({ "viewItemDefinitionXml": xml }))
@@ -518,18 +527,45 @@ async fn drop_xview(app: &App, me: &Me, who: &str, id: &str, name: &str) -> Resu
 fn what_it_holds(cells: &[Cell]) -> String {
     let cameras = cells.iter().filter(|c| matches!(c, Cell::Camera(_))).count();
     let kept = cells.iter().filter(|c| matches!(c, Cell::Keep(_))).count();
+    let dashboards = cells.iter().filter(|c| matches!(c, Cell::Dashboard(_))).count();
     let some = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
-    format!("{}, {} put in{}", some(cells.len(), "cell"), some(cameras, "camera"), if kept > 0 { format!(", {kept} kept") } else { String::new() })
+    format!("{}, {} put in{}{}", some(cells.len(), "cell"), some(cameras, "camera"), if dashboards > 0 { format!(", {} saved", some(dashboards, "dashboard")) } else { String::new() }, if kept > 0 { format!(", {kept} kept") } else { String::new() })
+}
+
+/// Dashboards are put in and changed by administrators only, and a save of somebody else keeps
+/// every dashboard the view had, in a cell of its own.
+fn dashboards_allowed(me: &Me, cells: &[Cell], before: &[Value]) -> Result<(), ApiError> {
+    if me.admin {
+        return Ok(());
+    }
+    if cells.iter().any(|c| matches!(c, Cell::Dashboard(_))) {
+        return Err(fail(StatusCode::FORBIDDEN, "Only members of the Administrators role in Milestone may put dashboards into views."));
+    }
+    let had = before.iter().filter(|i| i["viewItemDefinitionXml"].as_str().is_some_and(|x| x.contains(super::dashboards::DASHBOARD_ITEM))).filter_map(|i| i["viewItemPosition"].as_u64());
+    for n in had {
+        if !cells.iter().any(|c| matches!(c, Cell::Keep(k) if *k as u64 == n)) {
+            return Err(fail(StatusCode::FORBIDDEN, "Only members of the Administrators role in Milestone may take a dashboard out of a view."));
+        }
+    }
+    Ok(())
+}
+
+/// The host the page was opened with: a dashboard never shows a page of it.
+fn own_host(headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
+    let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")) } else { host.split(':').next().map(str::to_string) };
+    host.filter(|h| !h.is_empty())
 }
 
 /// `POST /api/viewing/xprotect/groups/{id}/views`: a new view of XProtect in a group. Milestone
 /// decides whether the user may write there.
-pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(group): Path<String>, Json(ask): Json<XViewAsked>) -> R {
+pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(group): Path<String>, headers: HeaderMap, Json(ask): Json<XViewAsked>) -> R {
     let group = super::devadmin::guid(group.trim(), "This view group")?;
     let name = xview_name(ask.name.as_deref().unwrap_or(""))?;
     let grid = ask.grid.ok_or_else(|| bad("A view needs a layout"))?;
     grid.check().map_err(bad)?;
-    let cells = cells_asked(ask.cells.unwrap_or_else(|| vec![Value::Null; grid.cells.len()]), grid.cells.len(), 0)?;
+    let cells = cells_asked(ask.cells.unwrap_or_else(|| vec![Value::Null; grid.cells.len()]), grid.cells.len(), 0, own_host(&headers).as_deref())?;
+    dashboards_allowed(&me, &cells, &[])?;
     super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
     // As the Smart Client keeps them: in the user's own private group or in a group inside a top
     // group, never directly in a top group (a role's group, or another user's private one).
@@ -553,7 +589,7 @@ pub async fn create_xview(State(app): State<App>, Extension(me): Extension<Me>, 
 /// `PUT /api/viewing/xprotect/views/{id}`: a view of XProtect saved. Only another name is changed
 /// in place; another layout or other cells make the view anew under a new id, the old one is
 /// deleted after. When that delete fails both are there, and the answer and Activity say so.
-pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<XViewAsked>) -> R {
+pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, headers: HeaderMap, Json(ask): Json<XViewAsked>) -> R {
     let id = super::devadmin::guid(id.trim(), "This view")?;
     let name = ask.name.as_deref().map(xview_name).transpose()?;
     if let Some(grid) = &ask.grid {
@@ -591,7 +627,8 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let before = old["viewItem"].as_array().cloned().unwrap_or_default();
     let places = old["layoutViewItems"].as_str().unwrap_or("").matches("<ViewItem>").count();
     let count = ask.grid.as_ref().map_or(places, |g| g.cells.len());
-    let cells = cells_asked(cells, count, before.len())?;
+    let cells = cells_asked(cells, count, before.len(), own_host(&headers).as_deref())?;
+    dashboards_allowed(&me, &cells, &before).map_err(&refused)?;
     let client = Uuid::new_v4().to_string();
     let items = items_of(&app, &me, &cells, &before, &client).await?;
     let mut body = json!({ "name": new_name, "shortcut": old["shortcut"].as_str().unwrap_or(""), "clientId": client, "viewItem": items });
@@ -1192,10 +1229,10 @@ mod tests {
 
     #[test]
     fn a_cell_of_a_view_of_xprotect_is_a_camera_nothing_or_what_it_showed() {
-        let cells = cells_asked(vec![json!(CAM.to_uppercase()), Value::Null, json!({ "keep": 1 }), json!("")], 4, 2).unwrap();
+        let cells = cells_asked(vec![json!(CAM.to_uppercase()), Value::Null, json!({ "keep": 1 }), json!("")], 4, 2, None).unwrap();
         assert_eq!(cells, [Cell::Camera(CAM.into()), Cell::Empty, Cell::Keep(1), Cell::Empty]);
-        assert_eq!(cells_asked(vec![Value::Null], 2, 0).unwrap_err().1["error"], "This layout has 2 cells, and 1 were sent");
-        assert!(cells_asked(vec![json!({ "keep": 2 })], 1, 2).is_err() && cells_asked(vec![json!({ "keep": 0, "xml": "<x/>" })], 1, 2).is_err() && cells_asked(vec![json!("no camera")], 1, 0).is_err() && cells_asked(vec![json!(5)], 1, 0).is_err());
+        assert_eq!(cells_asked(vec![Value::Null], 2, 0, None).unwrap_err().1["error"], "This layout has 2 cells, and 1 were sent");
+        assert!(cells_asked(vec![json!({ "keep": 2 })], 1, 2, None).is_err() && cells_asked(vec![json!({ "keep": 0, "xml": "<x/>" })], 1, 2, None).is_err() && cells_asked(vec![json!("no camera")], 1, 0, None).is_err() && cells_asked(vec![json!(5)], 1, 0, None).is_err());
         // A camera's item as the Smart Client writes it, its name made safe for the XML; what is kept gets an id of its own.
         let item = camera_item("i1", CAM, "Gate \"North\" <1> & 2", "c1");
         assert!(item.contains(&format!("cameraid=\"{CAM}\"")) && item.contains("lastknowncameradisplayname=\"Gate &quot;North&quot; &lt;1&gt; &amp; 2\"") && item.contains("smartClientId=\"c1\""));
