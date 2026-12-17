@@ -282,7 +282,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
 | `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\certificate.rs` | Own certificate: read, check, replace (PEM or PFX), back to self-signed. Administrators only. |
-| `api\devadmin.rs` | Device groups; the devices of the other kinds than cameras (`edited`: the allow-list of a kind; `device`, `update_device`, `update_device_part`; 6.8); an output switched by hand (`switch_output`; 6.8); hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up. |
+| `api\devadmin.rs` | Device groups; the devices of the other kinds than cameras (`edited`: the allow-list of a kind; `device`, `update_device`, `update_device_part`; 6.8); an output switched by hand (`switch_output`; 6.8); hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up, the tasks Milestone is working on (`running`). |
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
 | `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / priority / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
 | `api\overall.rs` | The overall security of every role for the lens Areas of the Roles page (6.5): one reading per login and management server in the background (`Readings::answer`), paced for the whole service (`EVERY`), kept (`KEEP`), paused while nobody asks (`UNWATCHED`), forgotten for a role by every route that changes its overall security or makes or deletes a role (`forget_role`). |
@@ -380,6 +380,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `chime.js` | The sound of a new alarm, made with WebAudio (no file): `chime()` once, silent when the browser holds sound back; `chimeFor(ids)` unless a window of this browser played it for these alarms (`oxc.alarms.heard`, the last 200 ids). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `setClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
 | `smartbar.js` | The smart bar (4.5): `smartBar(how)`, `openSmartBar()`, `closeSmartBar()`, key listened for on `window` (capture), ranking (`score`), recent picks. |
+| `tasks.js` | The tasks Milestone is working on (4.5): `startTasks` / `stopTasks` (sign-in, `leave()`), `taskCount` (the number on the round button), `taskCard` (the card in its open menu). |
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `clock` of `util.js`, days in the browser's language (`dayWord` of `fields.js`). |
 | `view.js` | Viewing mode: tree of cameras, own and XProtect views, grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). XProtect views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`); a dashboard in a cell of one (`dashEntries`, the menu of the cell; `shown.dash`, sent as `{dashboard}` only when it changed, else kept). |
@@ -595,7 +596,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | Limit a minute | What |
    | --- | --- |
    | 120 | tabs of the statistics |
-   | 120 | bookmarks read; PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
+   | 120 | current tasks (`GET /api/tasks`, the round button asks every 10 s); bookmarks read; PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
    | 60 | checks of the redirect address (page External identity provider); values of the filters of the event log; PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | bookmarks added, changed and deleted (together); outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
@@ -1329,7 +1330,10 @@ Down, Ctrl+A / C / V / X / Y / Z, Ctrl+W / T / N, F11, F12). It works in both mo
 **The corner holds one round button** (`dial.js`): hover or press shows below it the other mode, "Smart
 bar (Ctrl+K)" (the key set), Client Settings (Viewing mode only), Documentation and Sign out, each with
 its word as tooltip. Opened by hover it closes 350 ms after the mouse leaves and takes no focus; a press
-keeps it open. New corner things go into this menu; what shows a state or progress does not. Escape
+keeps it open. New corner things go into this menu; what shows a state or progress does not, but for the tasks
+Milestone is working on (owner's wish, 2026-12-17; `tasks.js`): their number on the button (hidden at 0) and, while the
+menu is open, a card of them under its buttons (name, progress or state). Read every 10 s while the tab is in sight
+(`GET /api/tasks`, the user's own login); after a 403 not again until the next sign-in. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
 
 **Tabs of the Viewing mode** (`tabs.js`, owner's wish):
@@ -1948,6 +1952,10 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - In the code: poll every 400 ms for 10 s, then every second; remember open ids; clean by timer with
   the service account (2.6).
 - [M] Durations: scan starts in about 0.3 s; `AddHardware` about 1 s; hardware removal about 6.6 s.
+- `GET /api/tasks` of the service (`devadmin::running`, `Milestone::running_tasks`) hands over the records that are not
+  cleaned up and whose state says nothing of an end (not `Success`, `Completed`, `Error`, …), with their `displayName`,
+  `taskType`, `state` and `progress` only: a record repeats what it was started with, passwords included. [U] how a
+  running record looks: the product cleans up what it starts as soon as it ends, and none was seen running.
 - [M] `GET tasks` lists the records still there (`taskType`, `state`, `progress`, `alreadyCleaned`; the
   id only under `relations.self.id`). **Deleting a basic user leaves a record `DeleteIdpUser` in state
   `Success`** although the DELETE answered at once; `TaskCleanup` by the service account removes it

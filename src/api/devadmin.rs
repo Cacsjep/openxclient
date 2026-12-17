@@ -636,6 +636,19 @@ pub(super) fn purge_factory(now: Instant) {
     FACTORY.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| now.saturating_duration_since(k.at) < FACTORY_KEPT);
 }
 
+/// What the page asks every 10 s while it is in sight, for the number on the round button.
+const RUNNING_A_MINUTE: u32 = 120;
+/// The tasks a list hands over at most; the number counts them all.
+const RUNNING_SHOWN: usize = 50;
+
+/// The tasks Milestone is working on (the Management Client's "Current tasks"), with the user's own login:
+/// Milestone decides who sees which.
+pub async fn running(Extension(me): Extension<Me>) -> R {
+    not_too_often(&me.user, "current tasks", RUNNING_A_MINUTE)?;
+    let all = me.client.running_tasks().await.map_err(refused)?;
+    Ok(Json(json!({ "count": all.len(), "tasks": all.into_iter().take(RUNNING_SHOWN).collect::<Vec<_>>() })))
+}
+
 pub async fn drivers(Extension(me): Extension<Me>, Path(recorder): Path<String>) -> R {
     let recorder = guid(&recorder, "This recording server")?;
     let node = me.client.call(Method::GET, &format!("recordingServers/{recorder}/hardwareDrivers"), None).await.map_err(gone("This recording server"))?;

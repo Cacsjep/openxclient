@@ -10,6 +10,7 @@ import { smartBar, openSmartBar, closeSmartBar } from './smartbar.js';
 import { dial, closeDial } from './dial.js';
 import { offerTour } from './tour.js';
 import { startWall, stopWall, wallViewing } from './wall.js';
+import { startTasks, stopTasks, taskCount, taskCard } from './tasks.js';
 import * as tree from './tree.js';
 import * as pages from './pages.js';
 import { rolesPage } from './roles.js';
@@ -56,6 +57,7 @@ function leave() {
   viewing?.destroy();
   viewing = null;
   stopWall();
+  stopTasks();
   stopTree();
   stopServers();
   closeDialogs();
@@ -399,6 +401,7 @@ async function shell({ fresh = false } = {}) {
   // A link that names something (more than the mode) brought the user for that: the first-start tour waits for a start without one.
   const linked = location.hash.length > 1 && location.hash !== '#viewing';
   startWall();
+  startTasks();
   const search = h('ak-field', { type: 'search', placeholder: 'Search users, groups, roles… (Ctrl+F)' });
   const treeBox = h('div', { class: 'tree' });
   const railBox = h('div', { class: 'rail' }); // the areas; the tree beside it shows the chosen one
@@ -503,7 +506,7 @@ async function shell({ fresh = false } = {}) {
       mode === 'viewing' ? { label: 'Client Settings', icon: 'tune', run: () => openSettings({ install: installPrompt ? installApp : null }) } : null,
       S.docs ? { label: 'Documentation', icon: 'help', href: 'docs/index.html' } : null,
       { label: `Sign out ${S.user || ''}`.trim(), icon: 'logout', run: signOut },
-    ]);
+    ], { badge: taskCount(), card: taskCard });
   }
   onView((target) => setMode('viewing', target));
   // The smart bar works in both modes: it switches the mode, opens the settings and signs out as the corner does.
