@@ -29,6 +29,8 @@ use tokio::time::Instant;
 
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Allowed, Browser, Config, Draft, Feed, Live, Noted, Out, Sink};
+use crate::ptz::UserToken;
+use crate::recorders::OwnToken;
 
 // ---------- limits and timing
 
@@ -80,6 +82,7 @@ pub const SPEEDS: [f64; 8] = [0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 
 const NO_LONGER: &str = "The view has ended: you are signed out, or Milestone no longer allows you to play back one of its cameras.";
 const BLANK: &str = "No recording at this time";
+const LOCKED: &str = "Your role in Milestone does not allow you to play this time.";
 
 // ---------- the clock
 
@@ -381,6 +384,8 @@ struct Shared {
 
 struct Cell {
     archive: Arc<Archive>,
+    /// Of the person who looks (`OwnToken`).
+    token: UserToken,
     index: usize,
     camera: String,
     clock: watch::Receiver<Clock>,
@@ -443,7 +448,7 @@ impl Cell {
                     self.report(Report { out: true, ..Report::default() });
                     // Looked at again every few seconds: written down when it changes, or after it had worked.
                     let plain = crate::log::without_numbers(&text);
-                    if said != plain || matches!(self.state.as_str(), "ok" | "blank") {
+                    if said != plain || matches!(self.state.as_str(), "ok" | "blank" | "locked") {
                         crate::warn!("archive camera not shown camera={} state={state} again_in_s={} {}", self.camera, wait.as_secs(), crate::log::kv("said", &text));
                         said = plain;
                     }
@@ -475,12 +480,10 @@ impl Cell {
             Err((_, text)) => return Ended::Problem("error", text, recheck),
         };
         let r = &place.recorder;
-        let mut news = live.recorders.token.subscribe();
-        let mut token = match live.recorders.token.get().await {
-            Ok(token) => token,
-            Err(e) => return Ended::Problem("error", e.message, recheck),
+        let mut own = match OwnToken::get(&self.token).await {
+            Ok(own) => own,
+            Err(text) => return Ended::Problem("error", text, recheck),
         };
-        news.borrow_and_update();
         let (addresses, _) = match live.recorders.addresses(r).await {
             Ok(found) => found,
             Err(text) => {
@@ -496,13 +499,13 @@ impl Cell {
             }
         };
         let mut client = Client::playback(io, &self.camera, if jpeg { Picture::Jpeg { width: 1280, height: 1280 } } else { Picture::Raw });
-        match tokio::time::timeout(live.pace.dial, client.connect(&token)).await {
+        match tokio::time::timeout(live.pace.dial, client.connect(&own.token)).await {
             Ok(Ok(Ok(()))) => {}
             Ok(Ok(Err(reason))) => {
                 if live::token_trouble(&reason) {
-                    let _ = live.recorders.token.refused(&token).await;
+                    own.refused().await;
                 }
-                return Ended::Problem("error", format!("{} refused the camera: {}.", r.name, reason.replace(&token, "<token>").trim_end_matches('.')), recheck);
+                return Ended::Problem("error", format!("{} refused the camera: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')), recheck);
             }
             // What a recording server does for a camera that is disabled or that it does not know.
             Ok(Err(_)) => return Ended::Problem("empty", "The recording server has no recordings of this camera to show: the camera is disabled, or it closed the connection.".into(), recheck),
@@ -537,6 +540,28 @@ impl Cell {
                 };
                 if answer.mask.as_deref().is_some_and(imageserver::masked) {
                     return Ended::Problem("masked", "This camera has a privacy mask. OpenXClient does not show masked cameras.".into(), live.pace.masked);
+                }
+                if answer.locked {
+                    // Every picture is answered like that, one by one: not asked for at the pace of
+                    // the video, but again each second while it plays.
+                    (group, sent) = (None, None);
+                    self.report(Report { epoch: clock.epoch, covered: true, ..Report::default() });
+                    if !self.say("locked", LOCKED).await {
+                        return Ended::Closed;
+                    }
+                    let (wanted, bit) = (jpeg, 1u64 << self.index);
+                    tokio::select! {
+                        _ = async { if clock.playing { tokio::time::sleep(pace.edge).await } else { std::future::pending().await } } => {}
+                        changed = self.clock.changed() => if changed.is_err() { return Ended::Closed },
+                        _ = self.out.closed() => return Ended::Closed,
+                        _ = async { let _ = self.pictures.wait_for(|bits| (*bits & bit != 0) != wanted).await; } => return Ended::Mode,
+                        _ = tokio::time::sleep_until(own.due(recheck).into()) => if let Some(fresh) = own.renewed().await {
+                            if let Err(why) = client.update_token(&fresh).await {
+                                return Ended::Problem("error", why, live.pace.steps[0]);
+                            }
+                        },
+                    }
+                    continue;
                 }
                 let mut shots = vec![];
                 feed.reset();
@@ -629,23 +654,17 @@ impl Cell {
                 event = client.next() => match event {
                     Event::Closed(why) => return Ended::Problem("connecting", format!("{}. Connecting again…", why.trim_end_matches('.')), live.pace.steps[0]),
                     Event::Reply { connected: Some(false), reason, .. } => {
-                        let _ = live.recorders.token.refused(&token).await;
-                        return Ended::Problem("error", format!("{} did not take the renewed token: {}.", r.name, reason.replace(&token, "<token>").trim_end_matches('.')), live.pace.steps[0]);
+                        own.refused().await;
+                        return Ended::Problem("error", format!("{} did not take the renewed token: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')), live.pace.steps[0]);
                     }
                     _ => {}
                 },
-                changed = news.changed() => {
-                    if changed.is_err() {
-                        return Ended::Problem("error", "The service is no longer signed in at the recording servers.".into(), recheck);
+                // Looked for here and not beside the pictures: each of them would break the question off.
+                _ = tokio::time::sleep_until(own.due(recheck).into()) => if let Some(fresh) = own.renewed().await {
+                    if let Err(why) = client.update_token(&fresh).await {
+                        return Ended::Problem("error", why, live.pace.steps[0]);
                     }
-                    let fresh = news.borrow_and_update().clone();
-                    if let Some(fresh) = fresh.filter(|fresh| *fresh != token) {
-                        token = fresh;
-                        if let Err(why) = client.update_token(&token).await {
-                            return Ended::Problem("error", why, live.pace.steps[0]);
-                        }
-                    }
-                }
+                },
             }
         }
     }
@@ -724,8 +743,8 @@ pub struct Asked {
 
 /// `GET /api/archive?cameras=id,id,…&time=ms`, for a signed-in user: the WebSocket with the
 /// recordings of these cameras in step. `allowed` is asked now and then while it is open.
-#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
-pub fn upgrade(archive: Arc<Archive>, who: String, cameras: Vec<Asked>, time_ms: i64, reason: Option<String>, headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
+#[allow(clippy::too_many_arguments)] // all of one view
+pub fn upgrade(archive: Arc<Archive>, who: String, token: UserToken, cameras: Vec<Asked>, time_ms: i64, reason: Option<String>, headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: String| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
         return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service".into());
@@ -737,7 +756,7 @@ pub fn upgrade(archive: Arc<Archive>, who: String, cameras: Vec<Asked>, time_ms:
         return fail(StatusCode::BAD_REQUEST, "This is not the id of a camera".into());
     }
     let rid = crate::log::rid();
-    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(archive, socket, who, cameras, time_ms, reason, allowed)))
+    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(archive, socket, who, token, cameras, time_ms, reason, allowed)))
 }
 
 /// The close code of a view that is refused because a reason was not given: the page asks for
@@ -770,7 +789,8 @@ pub fn refuse_without_reason(who: String, sentence: &'static str, headers: &Head
 
 use crate::models::moment as local;
 
-async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: Vec<Asked>, time_ms: i64, given: Option<String>, allowed: Allowed) {
+#[allow(clippy::too_many_arguments)] // the same
+async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: UserToken, cameras: Vec<Asked>, time_ms: i64, given: Option<String>, allowed: Allowed) {
     let (sink, mut source) = socket.split();
     let pace = archive.pace.clone();
     let mut page = Browser::new(sink, archive.live.pace.send);
@@ -823,7 +843,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, cameras: V
             continue;
         }
         // What a cell writes to the log carries the id of the request that opened the view.
-        cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new() }.run()));
+        cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), token: token.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new() }.run()));
     }
     drop((out_tx, clock_rx, pictures_rx));
     let clock = clock_tx.borrow().json(Instant::now(), None);
@@ -1134,10 +1154,15 @@ mod tests {
     }
 
     async fn served(archive: Arc<Archive>, allowed: bool) -> std::net::SocketAddr {
+        let own = crate::live::tests::own(&archive.live.recorders);
+        served_as(archive, allowed, own).await
+    }
+
+    async fn served_as(archive: Arc<Archive>, allowed: bool, own: UserToken) -> std::net::SocketAddr {
         use axum::extract::{Query, State as Hub};
         let route = move |Hub(archive): Hub<Arc<Archive>>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade| async move {
             let cameras = q.get("cameras").map(|c| c.split(',').map(|id| Asked { camera: id.to_string(), allowed: allowed || id != CAMERA }).collect()).unwrap_or_default();
-            upgrade(archive, q.get("who").cloned().unwrap_or("tester".into()), cameras, q.get("time").and_then(|t| t.parse().ok()).unwrap_or(0), q.get("reason").cloned(), &headers, false, Arc::new(|| Box::pin(async { true })), ws)
+            upgrade(archive, q.get("who").cloned().unwrap_or("tester".into()), own.clone(), cameras, q.get("time").and_then(|t| t.parse().ok()).unwrap_or(0), q.get("reason").cloned(), &headers, false, Arc::new(|| Box::pin(async { true })), ws)
         };
         let app = axum::Router::new().route("/api/archive", axum::routing::get(route)).with_state(archive);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1385,6 +1410,32 @@ mod tests {
             }
         };
         assert_eq!(closed, Some(CloseCode::Away));
+    }
+
+    #[tokio::test]
+    async fn a_time_the_role_may_not_play_is_said_and_not_shown_as_a_picture() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| (s.recorded, s.locked_before) = (RECORDED.to_vec(), 11_000));
+        let archive = Archive::with(b.live.clone(), Limits::default(), Pace::default());
+        let at = served(archive, true).await;
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] == "locked").await;
+        assert!(seen.last().unwrap()["text"].as_str().unwrap().contains("does not allow you to play this time"));
+        assert!(!seen.iter().any(|v| v["picture"].is_u64()), "{seen:?}");
+        ws.send(tokio_tungstenite::tungstenite::Message::Text(json!({ "type": "seek", "time": 11_000 }).to_string().into())).await.unwrap();
+        until(&mut ws, |v| v["type"] == "cell" && v["state"] == "ok").await;
+    }
+
+    #[tokio::test]
+    async fn recordings_are_played_with_the_token_of_who_plays_them() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = RECORDED.to_vec());
+        let archive = Archive::with(b.live.clone(), Limits::default(), Pace::default());
+        let at = served_as(archive, true, Arc::new(|_| Box::pin(async { Ok("TOKEN#of-ann#".to_string()) }))).await;
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        until(&mut ws, |v| v["picture"].is_u64() && v["hidden"] == false).await;
+        let connects = b.fake.get(|s| s.connects.clone());
+        assert!(!connects.is_empty() && connects.iter().all(|c| c.contains("connectiontoken=TOKEN#of-ann#")), "{connects:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

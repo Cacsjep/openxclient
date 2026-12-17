@@ -60,7 +60,9 @@ name is written, and a login that failed as a Windows account is never tried as 
 
 - What you read and change on Milestone's things goes to Milestone **with your login**. A refusal by Milestone
   is passed on to you as a sentence. Milestone's audit log shows your name.
-- What everybody shares (the tree, the status, video) is read once with the service account and then **cut down
+- Recordings are played, looked up and exported **with your login** too: the recording server itself refuses what you
+  may not play.
+- What everybody shares (the tree, the status, live video) is read once with the service account and then **cut down
   to what you may see** in Milestone. Video permissions are checked again every 20 seconds while a picture
   runs.
 - **Administrators only**: Activity, reports, user groups, work schedules, XVideo-Wall entries, the log, the connection, the

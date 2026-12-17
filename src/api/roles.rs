@@ -420,6 +420,81 @@ pub(super) async fn put_group_permissions(State(app): State<App>, Extension(Who(
     Ok(Json(json!({ "saved": changes.len() - errors.len(), "errors": errors })))
 }
 
+/// The kinds whose recordings can be limited, with the resource of their groups.
+fn limited(resource: &str) -> Result<(&'static str, &'static str), ApiError> {
+    catalog::DEVICE_KINDS.iter().filter(|k| matches!(k.0, "cameras" | "microphones" | "speakers" | "metadata")).find_map(|k| {
+        let groups = catalog::group_resource(k.0)?;
+        if resource == k.0 { Some((k.0, device_word(k.0))) } else { (resource == groups).then_some((groups, "group")) }
+    }).ok_or_else(|| bad("This kind of device has no recordings."))
+}
+
+const NO_PLAYBACK_HERE: &str = "Playback is not set here for this role, so there is nothing to limit.";
+
+/// `GET …/roles/{id}/playback/{resource}/{thing}`: when and how far back the role may play what a
+/// device, or the devices of a group (`cameraGroups`), recorded. One paced request.
+pub(super) async fn get_playback_limit(Extension(me): Extension<Me>, Path((id, resource, thing)): Path<(String, String, String)>) -> R {
+    let (resource, _) = limited(&resource)?;
+    let (id, thing) = (role_id(&id)?, devadmin::guid(&thing, "This device")?);
+    let l = me.client.playback_limit(resource, &thing, &id).await.map_err(gone("This device"))?.ok_or_else(|| conflict(NO_PLAYBACK_HERE))?;
+    Ok(Json(json!({ "profile": l.profile, "back": l.back, "profiles": l.profiles.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>() })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct LimitAsked {
+    profile: String,
+    back: i64,
+}
+
+/// `PUT` of the same: both values, read back.
+pub(super) async fn put_playback_limit(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, resource, thing)): Path<(String, String, String)>, Json(asked): Json<LimitAsked>) -> R {
+    let (resource, word) = limited(&resource)?;
+    let (id, thing) = (role_id(&id)?, devadmin::guid(&thing, "This device")?);
+    let client = me.client.clone();
+    let was = client.playback_limit(resource, &thing, &id).await.map_err(gone("This device"))?.ok_or_else(|| conflict(NO_PLAYBACK_HERE))?;
+    if !was.profiles.iter().any(|(id, _)| *id == asked.profile) {
+        return Err(bad("This time profile is not one Milestone offers here."));
+    }
+    if !(0..=BACK_AT_MOST).contains(&asked.back) {
+        return Err(bad("Playback can be limited to the last minute at least and the last ten years at most."));
+    }
+    let to = crate::milestone::PlaybackLimit { profile: asked.profile, back: asked.back, ..was.clone() };
+    if to == was {
+        return Ok(Json(json!({ "ok": true })));
+    }
+    let result = async {
+        client.set_playback_limit(resource, &thing, &id, &to).await?;
+        match client.playback_limit(resource, &thing, &id).await? {
+            Some(now) if (&now.profile, now.back) == (&to.profile, to.back) => Ok(()),
+            _ => Err(ApiError::from(crate::milestone::MsError::new("Milestone answered that the limit is set, but it is not."))),
+        }
+    }
+    .await;
+    let role = client.role(&id).await.map(|r| r.name).unwrap_or(id);
+    let name = client.named(resource).await.ok().and_then(|all| all.into_iter().find(|x| x.id.eq_ignore_ascii_case(&thing))).map_or(thing, |x| x.name);
+    note(&app, &who, "Playback limit changed", &format!("{role}: {word} “{name}”: {} → {}", limit_said(&was), limit_said(&to)), &result);
+    result?;
+    done()
+}
+
+/// "time profile “Day shift”, the last 4 hours" for Activity.
+fn limit_said(l: &crate::milestone::PlaybackLimit) -> String {
+    let when = match l.profile.as_str() {
+        "Always" => "always".to_string(),
+        "Default" => "the default time profile of the role".to_string(),
+        id => format!("time profile “{}”", l.profiles.iter().find(|p| p.0 == id).map_or(id, |p| p.1.as_str())),
+    };
+    let (n, unit) = match l.back {
+        0 => return when,
+        n if n % 1440 == 0 => (n / 1440, "day"),
+        n if n % 60 == 0 => (n / 60, "hour"),
+        n => (n, "minute"),
+    };
+    format!("{when}, the last {n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Ten years, in minutes.
+const BACK_AT_MOST: i64 = 5_256_000;
+
 /// Without the names the task takes nothing is written: Milestone ignores a permission that is spelled otherwise.
 const NO_KEYS: &str = "Milestone did not say which permissions can be set here, so nothing was changed.";
 const NO_EFFECTIVE: &str = "Device permissions need Milestone XProtect 2025 R3 or newer.";
@@ -491,5 +566,17 @@ mod tests {
             assert!(permission_changes(&direct, &map(&[(wrong, true)]), None).is_err(), "{wrong:?}");
         }
         assert_eq!(changes_said(&had, &map(&[("VIEW_LIVE", false), ("PLAYBACK", true)])), "Playback ? → on, Live on → off");
+    }
+
+    #[test]
+    fn a_playback_limit_is_read_by_its_kind_and_said_in_words() {
+        let node = json!({ "params": { "PLAYBACK": true, "DEVICEMICRECORDEDBROWSE": "timeProfiles/7", "dEVICEMICRECORDEDBROWSETimeBackward": 240 },
+            "definitions": { "DEVICEMICRECORDEDBROWSE": { "options": [{ "value": "Always", "displayName": "Always" }, { "value": "timeProfiles/7", "displayName": "Day shift" }] } } });
+        let l = crate::milestone::PlaybackLimit::read(&node).unwrap();
+        assert_eq!(limit_said(&l), "time profile “Day shift”, the last 4 hours");
+        assert_eq!(limit_said(&crate::milestone::PlaybackLimit { profile: "Always".into(), back: 1440, ..l.clone() }), "always, the last 1 day");
+        assert_eq!(limit_said(&crate::milestone::PlaybackLimit { profile: "Default".into(), back: 0, ..l }), "the default time profile of the role");
+        // Without Playback on the thing itself Milestone names neither.
+        assert_eq!(crate::milestone::PlaybackLimit::read(&json!({ "params": { "PLAYBACK": false } })), None);
     }
 }

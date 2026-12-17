@@ -247,12 +247,11 @@ impl Recorders {
         })
     }
 
-    /// The same with the token of the service, for what is read for everyone: a token that is
-    /// refused is renewed once.
-    async fn command_as_service(&self, r: &Recorder, method: &str, inner: &str) -> Result<String, String> {
-        let token = self.token.get().await.map_err(|e| e.message)?;
+    /// The same with the token of whoever asks: one that is refused is renewed once.
+    async fn command_as(&self, r: &Recorder, ask: &crate::ptz::UserToken, method: &str, inner: &str) -> Result<String, String> {
+        let token = ask(false).await?;
         match self.command(r, &token, method, inner).await {
-            Err(Failed::Token(said)) => match self.token.refused(&token).await {
+            Err(Failed::Token(said)) => match ask(true).await {
                 Ok(fresh) if fresh != token => self.command(r, &fresh, method, inner).await.map_err(|e| e.sentence().to_string()),
                 _ => Err(said),
             },
@@ -261,14 +260,14 @@ impl Recorders {
     }
 
     /// Where a camera has recordings and motion: `count` marks of `interval_ms` from `begin_ms` on.
-    pub async fn timeline(&self, r: &Recorder, camera: &str, begin_ms: i64, interval_ms: i64, count: u32) -> Result<Timeline, String> {
-        let body = self.command_as_service(r, "TimeLineInformationGet", &timeline_xml(camera, begin_ms, interval_ms, count)).await?;
+    pub async fn timeline(&self, r: &Recorder, ask: &crate::ptz::UserToken, camera: &str, begin_ms: i64, interval_ms: i64, count: u32) -> Result<Timeline, String> {
+        let body = self.command_as(r, ask, "TimeLineInformationGet", &timeline_xml(camera, begin_ms, interval_ms, count)).await?;
         Ok(read_timeline(&body, begin_ms, interval_ms, count))
     }
 
     /// The sequences of recordings around a time: at most `before` that begin before it and `after` after it.
-    pub async fn sequences_around(&self, r: &Recorder, camera: &str, center_ms: i64, before: u32, after: u32) -> Result<Vec<(i64, i64)>, String> {
-        let body = self.command_as_service(r, "SequencesGetAround", &around_xml(camera, center_ms, before, after)).await?;
+    pub async fn sequences_around(&self, r: &Recorder, ask: &crate::ptz::UserToken, camera: &str, center_ms: i64, before: u32, after: u32) -> Result<Vec<(i64, i64)>, String> {
+        let body = self.command_as(r, ask, "SequencesGetAround", &around_xml(camera, center_ms, before, after)).await?;
         Ok(read_sequences(&body))
     }
 

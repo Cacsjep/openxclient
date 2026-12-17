@@ -338,6 +338,45 @@ pub async fn user_login(ms: &Milestone, instance_id: &str) -> Res<(String, Durat
     Ok((login.token, renew_after(login.ttl, login_expires.saturating_duration_since(Instant::now()))))
 }
 
+/// The token of one connection for recordings: that of the person who looks at them, so that the
+/// recording server applies what their roles allow (how far back, at which hours).
+pub struct OwnToken {
+    ask: crate::ptz::UserToken,
+    pub token: String,
+    looked: Instant,
+}
+
+impl OwnToken {
+    pub async fn get(ask: &crate::ptz::UserToken) -> Result<OwnToken, String> {
+        Ok(OwnToken { token: ask(false).await?, ask: ask.clone(), looked: Instant::now() })
+    }
+
+    /// When it is looked again whether the token was renewed.
+    pub fn due(&self, every: Duration) -> Instant {
+        self.looked + every
+    }
+
+    /// The renewed token, when there is one. One that cannot be had now is looked for again: the
+    /// token of the connection is good for a while yet, and the pictures do not wait long for it.
+    pub async fn renewed(&mut self) -> Option<String> {
+        self.looked = Instant::now();
+        let fresh = tokio::time::timeout(Duration::from_secs(5), (self.ask)(false)).await.ok()?.ok()?;
+        (fresh != self.token).then(|| {
+            self.token = fresh.clone();
+            fresh
+        })
+    }
+
+    pub fn ask(&self) -> &crate::ptz::UserToken {
+        &self.ask
+    }
+
+    /// The recording server refused it: the next connection gets another one.
+    pub async fn refused(&self) {
+        let _ = (self.ask)(true).await;
+    }
+}
+
 /// A place among the six requests the management server gets at once (`MAX_PARALLEL` of
 /// milestone.rs), held until it is dropped: the sign-in for the recording servers counts
 /// among them like every other request.

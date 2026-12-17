@@ -475,6 +475,13 @@
   .matrix .mid { text-align: center; }
   .matrix tr.changed th { color: var(--accent); }
   .matrix ak-check { justify-content: center; }
+  /* The time limits of Playback, beside its tick: quiet until the row is under the pointer. */
+  .matrix td:has(> .limit) { white-space: nowrap; }
+  .matrix td:has(> .limit) ak-check { display: inline-flex; vertical-align: middle; margin-left: 24px; }
+  .matrix .limit { width: 20px; height: 20px; margin-left: 4px; padding: 2px; border: 0; border-radius: 6px; background: none; color: var(--sec); cursor: pointer; vertical-align: middle; }
+  .matrix .limit svg { width: 16px; height: 16px; display: block; pointer-events: none; }
+  .matrix .limit:is(:hover, :focus-visible) { color: var(--accent); background: var(--panel); }
+  .limit-back { display: grid; grid-template-columns: 1fr 140px; gap: 10px; align-items: end; }
   /* Where a tick of the role editor comes from: a group or the overall security (it cannot be unticked on the device), or both. */
   .matrix td.o-in, .matrix td.o-both, .o-key { background: color-mix(in srgb, var(--accent) 13%, transparent); }
   .matrix td.o-both { box-shadow: inset 0 -2px 0 var(--accent); }

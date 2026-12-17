@@ -280,7 +280,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | --- | --- |
 | `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start, TLS listener, static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
 | `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
-| `api\roles.rs` | Roles: members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
+| `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\certificate.rs` | Own certificate: read, check, replace (PEM or PFX), back to self-signed. Administrators only. |
 | `api\devadmin.rs` | Device groups; the devices of the other kinds than cameras (`edited`: the allow-list of a kind; `device`, `update_device`, `update_device_part`; 6.8); an output switched by hand (`switch_output`; 6.8); hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up. |
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
@@ -955,7 +955,7 @@ some failed; the page must show them.
 | Area | Entry names and details |
 | --- | --- |
 | Own | "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
-| Users and roles | "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Users and roles | "Playback limit changed" (`<role>: camera “x”: always → time profile “Day shift”, the last 4 hours`). "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
@@ -1559,7 +1559,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
 | Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
-| Recorder token for live view and playback | SOAP login of the service; the user's right is checked first and again every 20 s |
+| Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
+| Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |
 | PTZ, where a camera stands | the user's own VMS token (6.13) |
 | PTZ presets: list, make, change, default, delete | the user's own login; the right is asked first (`Visible.preset`, `preset_edit`, `preset_lock`) |
 | Patrolling profiles: list, make, change, delete; start and stop | the user's own login, and their own VMS token for start, stop and what runs; `Visible.preset` to start and stop, `preset_edit` to change (Milestone has one right for presets and patrolling profiles) |
@@ -1936,6 +1937,18 @@ them.
 - [M] Keys for cameras: the namespace's action names without `GENERIC_WRITE`, `DELETE_RECORDINGS`,
   `LIFT_PRIVACY_MASKING`, `ADMIN_SECURITY`, plus `DEVICEPTZPRIORITY`. **Spelling quirk**: the task says
   `ptz_CONTROL` where the namespace says `PTZ_CONTROL`; write back the task's spelling.
+- [M] **Time limits of playback** (2026 R2, 2026-12-17, on a throwaway role and user): where `PLAYBACK` is set on the device or
+  group itself the task also has `DEVICERECORDEDBROWSE` ("Playback within time profile": `Always`, `Default` or
+  `timeProfiles/<id>`) and `dEVICERECORDEDBROWSETimeBackward` ("Limit playback to last", in **minutes**, 0 is none); without it
+  they are left out. The choices come with `&definitions`. For microphones, speakers and metadata the names differ
+  (`DEVICEMICRECORDEDBROWSE`, …, by the translations [U]: found by their end, `PlaybackLimit::read`). Live has the same
+  with `DEVICELIVEVIEW` [D], not built.
+  - **The recording server keeps them, at once, for the token of the user**: a time outside is answered with the right times but,
+    in place of the group of pictures, one JPEG of a lock and a clock (14,395 bytes, always the same, in a video packet of code
+    1), one per recorded picture. Nothing names it, so `is_lock` (`imageserver.rs`) knows it by length and CRC; [U] other versions.
+    **A picture that came is no proof that a recording came: compare what is in it.** With the service's token nothing is limited.
+  - 2 minutes on a group held for a camera whose own Playback had no limit. [U] other combinations.
+  - The timeline shows all recordings all the same. Without Playback the recording server closes the connection at `connect`.
 - [C] **Edit cannot be set per device**: `GENERIC_WRITE` in the task answers 200 and sets nothing. Edit
   on devices comes only from the role's overall security (`ChangeOverallSecurityPermissions`). The
   service refuses such a key instead of pretending.
@@ -2251,8 +2264,9 @@ devices of an own simulated hardware, each read back):
   calls `flush()` and feeds the group again before the next picture.
 - Limits: `archiveMaxSessions` 16, `archiveMaxPerUser` 4, `archiveMaxCells` 16 cameras per session. A
   layout may have 64 cells; cameras beyond the limit say "Not played: recordings are played for N
-  cameras at once". Needs the user's Playback permission per camera; time limits of a role are not
-  enforced. The start time must lie between 2000-01-01 and a day ahead; the cameras are camera ids, at
+  cameras at once". Needs the user's Playback permission per camera; outside the time limits of their role
+  a cell says so (state `locked`, asked again every second while it plays; 6.5) and an export fails with a sentence, also when
+  only a part of its span is outside. The start time must lie between 2000-01-01 and a day ahead; the cameras are camera ids, at
   most 64. Live, archive and PTZ ask Milestone about the viewer's right **beside** the socket loop
   (`live::Recheck`): the last answer holds while Milestone is slow, and nothing waits for it.
 
@@ -3037,13 +3051,10 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 The next plan, in this order:
 
-1. The 2-step method of each user at the mobile server: waits for the owner's word, as its keys are not documented (6.10).
-   Who authorises for dual authorization is there (6.5). No Management Client profile; no making of Smart Client profiles.
-2. Roles: the time limits of playback, set in the role editor and then also kept by Archive and export.
-3. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
+1. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
    beside the search of the alarm panel opens them in a tab of their own, with a time range; a press on a bar shows those
    alarms in the list; saved as PDF or CSV from there. With the user's own login, as the alarms.
-4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
+2. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
    its own storage to try it.
 
 After that:
@@ -3068,7 +3079,8 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
    stopped, once it is online.
 
-Not wanted for now: buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
+Not wanted for now: the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
+profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
@@ -3096,7 +3108,6 @@ hardware to another recording server and of hot standby.
   AVI, burnt-in timestamps or cameras side by side (6.13).
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
-- Playback time limits of a role are not enforced by the archive view or an export.
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking
   plays on until its socket connects again (5.7).
 - A multi-selection in the Viewing tree is its own grid; into an open view cameras are dragged one at a
@@ -3189,7 +3200,8 @@ hardware to another recording server and of hot standby.
 | The smart bar offers what the page shows the user already and has no route of its own | Rights stay where they are decided (the service's filtered reads and the tree); nothing new to guard. |
 | The smart bar never deletes or changes anything | A palette is pressed fast; what cannot be undone keeps its own dialog. |
 | A change of an XProtect view other than its name makes it anew: new one first, under a name of its time, then the old one deleted, then the name | Owner's decision (`ApplyViewToView` is untried); a group takes no name twice, and a view that is never missing is worth a moment of two. |
-| Archive for everyone with Playback permission | Same rule as Milestone's own clients; time limits not enforced in v1. |
+| Archive for everyone with Playback permission | Same rule as Milestone's own clients. |
+| Recordings are played, looked up and exported with the user's own recorder token, live view with that of the service | Owner's decision (2026-12-17): Milestone itself then decides who plays what, the time limits of a role included (it keeps them for the user's token only). A live connection is shared by everybody who sees the camera. |
 | The Archive timeline has a row per camera, read with one request for the whole view | Where each camera has recordings is seen at a glance; per-camera requests would multiply with every drag. |
 | PTZ v1: basics only; recording dot on tiles stays | Ship the useful core first. |
 | PTZ presets are made, changed and deleted here, and a PTZ camera in Live has an icon with a menu that sends it to one (2026-12-16) | Owner's wish; it replaces "presets are used, never changed". |

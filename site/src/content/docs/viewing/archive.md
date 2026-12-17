@@ -85,9 +85,10 @@ leave, "Archive viewed" with camera and span.
 A [user group](../../guide/user-groups/#ask-for-a-reason) can ask its members for a reason before Archive opens:
 "Why do you open the recordings?". **Cancel** stays in Live; the reason is written into "Archive opened".
 
-## Not enforced
+## What you may play
 
-A time limit for playback that a role has in Milestone (for example "the last 24 hours only") is not applied
-here.
+A [time limit for playback](../../guide/roles/#time-limits-for-playback) that your role has in Milestone (for example
+"the last 24 hours only") holds here too: outside it the cell says "Your role in Milestone does not allow you to play
+this time." The timeline still shows that something was recorded.
 
 Cameras with a [privacy mask](../live/#privacy-masks) are not played.

@@ -767,6 +767,7 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
     let seen = me.sees(&app, false).await;
     let cameras: Vec<crate::archive::Asked> = ids.iter().map(|id| crate::archive::Asked { camera: id.clone(), allowed: may(&seen, id, |s| &s.playback) }).collect();
     let token = cookie(&headers);
+    let own = super::presets::token_of(&me);
     let app_of = app.clone();
     let allowed: crate::live::Allowed = Arc::new(move || {
         let (app, me, ids, token, seen) = (app_of.clone(), me.clone(), ids.clone(), token.clone(), seen.clone());
@@ -776,7 +777,7 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
             signed_in && me.sees(&app, false).await.is_none_or(|now| ids.iter().all(|id| !seen.as_ref().is_some_and(|then| then.playback.contains(id)) || now.playback.contains(id)))
         })
     });
-    crate::archive::upgrade(app.archive.clone(), who, cameras, time, reason, &headers, app.secure, allowed, ws)
+    crate::archive::upgrade(app.archive.clone(), who, own, cameras, time, reason, &headers, app.secure, allowed, ws)
 }
 
 /// `GET /api/archive/timelines?cameras=id,id&from=ms&to=ms&count=n`: where each of these cameras
@@ -801,8 +802,9 @@ pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Que
         return Err(bad("These are not the times of a timeline"));
     }
     let interval = (((to - from) / count as f64).ceil() as i64).max(1);
+    let own = super::presets::token_of(&me);
     let lines: Vec<Value> = futures::stream::iter(ids.into_iter().map(|id| {
-        let (app, seen) = (app.clone(), seen.clone());
+        let (app, seen, own) = (app.clone(), seen.clone(), own.clone());
         async move {
             let marks = async {
                 if !may(&seen, &id, |s| &s.playback) {
@@ -812,7 +814,7 @@ pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Que
                     return Err(NO_SEQUENCES.to_string());
                 }
                 let place = app.live.place(&id).await.map_err(|(_, text)| if text == crate::live::NO_SUCH_CAMERA { "This camera no longer exists".to_string() } else { text })?;
-                app.recorders.timeline(&place.recorder, &id, from as i64, interval, count).await
+                app.recorders.timeline(&place.recorder, &own, &id, from as i64, interval, count).await
             };
             match marks.await {
                 Ok(line) => json!({ "camera": id, "recorded": line.recorded, "motion": line.motion }),
@@ -845,11 +847,12 @@ pub async fn sequence(State(app): State<App>, Extension(me): Extension<Me>, Quer
     if ids.is_empty() && !asked.is_empty() {
         return Err(fail(StatusCode::FORBIDDEN, if asked.iter().any(|id| may(&seen, id, |s| &s.playback)) { NO_SEQUENCES } else { NO_PLAYBACK }));
     }
+    let own = super::presets::token_of(&me);
     let found = futures::future::join_all(ids.iter().map(|id| {
-        let app = app.clone();
+        let (app, own) = (app.clone(), own.clone());
         async move {
             let place = app.live.place(id).await.ok()?;
-            let all = app.recorders.sequences_around(&place.recorder, id, time, 3, 3).await.ok()?;
+            let all = app.recorders.sequences_around(&place.recorder, &own, id, time, 3, 3).await.ok()?;
             neighbour(&all, time, forward)
         }
     }))
@@ -949,7 +952,7 @@ pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, 
         cameras.push((id, name));
     }
     let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason };
-    let job = app.exports.start(&me.user, order).map_err(|r| if r.conflict { conflict(r.sentence) } else { bad(r.sentence) })?;
+    let job = app.exports.start(&me.user, super::presets::token_of(&me), order).map_err(|r| if r.conflict { conflict(r.sentence) } else { bad(r.sentence) })?;
     Ok(Json(json!({ "ok": true, "export": job.json() })))
 }
 
@@ -1046,11 +1049,7 @@ pub async fn ptz(State(app): State<App>, Extension(Who(who)): Extension<Who>, Ex
             (signed_in && may(&seen, &id, |s| &s.ptz), may(&seen, &id, |s| &s.preset))
         })
     });
-    let token: crate::ptz::UserToken = Arc::new(move |fresh| {
-        let me = me.clone();
-        Box::pin(async move { me.vms_token(fresh).await })
-    });
-    crate::ptz::upgrade(app.ptz.clone(), who, &id, &headers, app.secure, token, rights, ws)
+    crate::ptz::upgrade(app.ptz.clone(), who, &id, &headers, app.secure, super::presets::token_of(&me), rights, ws)
 }
 
 #[cfg(test)]
