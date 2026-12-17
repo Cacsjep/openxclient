@@ -373,7 +373,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
 | `chime.js` | The sound of a new alarm, made with WebAudio (no file): `chime()` once, silent when the browser holds sound back; `chimeFor(ids)` unless a window of this browser played it for these alarms (`oxc.alarms.heard`, the last 200 ids). |
-| `client.js` | Settings of this browser (`client`, `onClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
+| `client.js` | Settings of this browser (`client`, `onClient`, `setClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
 | `smartbar.js` | The smart bar (4.5): `smartBar(how)`, `openSmartBar()`, `closeSmartBar()`, key listened for on `window` (capture), ranking (`score`), recent picks. |
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `clock` of `util.js`, days in the browser's language (`dayWord` of `fields.js`). |
@@ -1343,7 +1343,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   at its foot** (Move, Open, Settings, Choose, Only, Close; owner's wish, an exception to "no extra
   text"). Escape forgets the chosen, then the chip, then closes; its key again or a press beside closes.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
-  (`#viewing/alarms`), Client Settings (Viewing mode only), Light / Dark theme, Full screen,
+  (`#viewing/alarms`), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
   Documentation (when built in), Sign out. **Nothing that deletes or changes Milestone.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/views`, `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;

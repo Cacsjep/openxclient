@@ -5,6 +5,7 @@
 //   client.keys                          the key that opens the smart bar ("Ctrl+K"), comboOf(event) writes a key press the same way
 //   theme() / setTheme(value)            the theme of the page
 //   onClient(fn)                         told after a change; answers how to end that
+//   setClient(key, value)                a change from elsewhere (the smart bar), as the dialog makes it
 //   openSettings({ install })            opens the settings as a dialog
 //   closeSettings()
 import { h, toast, keep, kept } from './util.js';
@@ -64,6 +65,12 @@ function change(key, value) {
   client[key] = value;
   keep(KEY, JSON.stringify(client));
   for (const fn of told) fn(key);
+}
+
+/** A setting changed from outside the dialog; the sound is heard once when it is switched on, as in the dialog. */
+export function setClient(key, value) {
+  change(key, value);
+  if (key === 'sound' && value) chime();
 }
 
 export const theme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
