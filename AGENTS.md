@@ -2247,7 +2247,8 @@ devices of an own simulated hardware, each read back):
   - `GET` / `POST storages/<id>/archiveStorages`, `GET` / `PATCH archiveStorages/<id>`,
     `DELETE storages/<id>/archiveStorages/<id>`, `archiveStorageInformation/<id>` (`anyTablesWithData`, `usedSpace`,
     `lockedUsedSpace`, `isAvailable`). All answer at once (`state` "Success"), no task record. The list has
-    `definitions` only when there is an archive. `?includeChildren=archiveStorages` leaves the schedule out.
+    `definitions` only when there is an archive. `?includeChildren=archiveStorages` on one storage leaves the schedule out,
+    on the list of storages the archives too.
   - Settable: `name` (unique on the recording server), `description`, `maxSize` (MB), `retainMinutes`,
     `framerateReductionEnabled`, `targetFramerate` (0.00028 to 100), `archiveSchedule`; `diskPath` only in the `POST`.
     A path that is not there: 400 "The path is invalid" for a missing drive; a missing folder is made.
@@ -2259,7 +2260,11 @@ devices of an own simulated hardware, each read back):
     `frequencySubDayType` (Once, Hour), `frequencySubDayInterval` (hours), `activeStartTimeOfDay`, `activeEndTimeOfDay`
     (seconds of the day). The product writes Daily with `frequencyInterval` 1, Once or Hour, all eight values. [U] what
     `frequencyInterval` means for Weekly, Monthly and MonthlyRelative (neither the OpenAPI nor Milestone's
-    `translations?language=en-US` says it): not offered, shown as "Schedule of the Management Client" and kept.
+    `translations?language=en-US` says it): not offered, shown as "Schedule of the Management Client" and kept. [M] 2026-12-17,
+    on a throwaway archive: its `?definitions` give `frequencyInterval` as an int from 0 to 9, "Recurrence pattern on days",
+    "always interpreted relative to the value of the Recurrence pattern" (the wording of SQL Server Agent's property), so it
+    cannot be SQL Server Agent's day mask (1 to 127) or day of the month (1 to 31); the tooltips name no value. Settling it
+    needs a schedule made in the Management Client and read here.
   - The archives are a chain by `retainMinutes`: longer than the storage, no two alike, a change only between its
     neighbours, the storage's shorter than the first archive's; all refused with 400. A new one may be put between
     two. **Only the last one can be deleted** (400).
@@ -2933,12 +2938,14 @@ only.
   `start.SetMatrixView.{Header, Description, MatrixId (pathList matrix), DeviceIds}`. `GET layouts` and `GET archiveStorages`
   answer 400 and name the prefix they need (`layoutGroups/<id>/layouts`, `recordingServers/<id>/archiveStorages`, which itself
   answers 400 "Invalid archive storage folder path"); `layoutGroups?includeChildren=layouts(id,name)` names every layout in one
-  request (4 groups, 44 layouts), `recordingServers/<id>/storages?includeChildren=archiveStorages` the archives of a server; `GET
+  request (4 groups, 44 layouts), `storages/<id>/archiveStorages` the archives of a storage (the list of a server's storages leaves them out, with
+  `includeChildren=archiveStorages` too; one storage read with it names them); `GET
   matrix` answers a list (empty on the test system); `GET monitors/<id>` one monitor. So the picker lists layouts under their
   group and archives under "<recording server> › <storage>" (`nested`), and a monitor is named by its id. A rule with
   `VideoWallSetToCameras` and `VideoWallSetToText` (the video wall, monitor and layout of the test system) was made switched off
-  through the product, read back with its names and deleted; `rules?disabled` answered 200 afterwards. [U] a rule with
-  `ActivateArchiving` and `SetMatrixView` written (no archive and no Matrix recipient at hand; their lists are tested with stand-ins).
+  through the product, read back with its names and deleted; `rules?disabled` answered 200 afterwards. The picker listed the
+  archive of a throwaway storage made and removed through the product. [U] a rule with `ActivateArchiving` and `SetMatrixView`
+  written (no Matrix recipient at hand; that list is tested with a stand-in).
 - **Plug-in actions** (`MIPAction:<id>`, `MIPAction2:<id>`): the 11 of the test system were offered at
   start and stop alike, with the same parameters and definitions (`start.<a>.Delay` / `stop.<a>.Delay`,
   `.Items`, `.Items2`). So the product offers as stop actions the plug-in actions the start offers, with

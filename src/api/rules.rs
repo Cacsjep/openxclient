@@ -77,13 +77,19 @@ async fn nested(me: &Me, kind: &str) -> Option<Result<Vec<Value>, MsError>> {
         "archiveStorages" => Some(async {
             let servers = me.client.call(Method::GET, "recordingServers", None).await?;
             let servers = servers["array"].as_array().cloned().unwrap_or_default();
+            // Measured on 2026 R2: `includeChildren=archiveStorages` on the list of storages leaves the archives out, so each
+            // storage is asked for its own.
             let reads = servers.iter().filter_map(|r| guid(r["id"].as_str()?, "a recording server").ok().map(|id| (r, id))).map(|(r, id)| async move {
-                let storages = me.client.call(Method::GET, &format!("recordingServers/{id}/storages?includeChildren=archiveStorages"), None).await?;
+                let storages = me.client.call(Method::GET, &format!("recordingServers/{id}/storages"), None).await?;
                 let server = r["name"].as_str().unwrap_or("");
-                Ok::<_, MsError>(storages["array"].as_array().into_iter().flatten().flat_map(|s| {
+                let mut out = vec![];
+                for s in storages["array"].as_array().into_iter().flatten() {
+                    let Some(sid) = s["id"].as_str().and_then(|sid| guid(sid, "a storage").ok()) else { continue };
+                    let archives = me.client.call(Method::GET, &format!("storages/{sid}/archiveStorages"), None).await?;
                     let sub = format!("{server} › {}", s["name"].as_str().unwrap_or(""));
-                    s["archiveStorages"].as_array().into_iter().flatten().map(move |a| item(a, sub.clone()))
-                }).collect::<Vec<_>>())
+                    out.extend(archives["array"].as_array().into_iter().flatten().map(|a| item(a, sub.clone())));
+                }
+                Ok::<_, MsError>(out)
             });
             let mut out = vec![];
             for one in futures::future::join_all(reads).await {
