@@ -17,7 +17,8 @@ path to the recording servers and no plug-in.
   the tag **JPEG** (with the stream statistics on, the codec says it).
 - A cell asks for the smallest live stream of the camera that is large enough for it, by its size on the screen and
   the shape of the picture (an upright camera too). A camera with one live stream always sends that one; more
-  streams are set up in the Management Client. Enlarged or zoomed, a cell gets the larger stream once it rests.
+  streams are added on the camera's Settings page. A cell that grows (enlarged, a larger window) asks again once it rests;
+  zoomed, or larger than 1920 pixels, it gets the camera's default live stream.
   The Client Setting **Adaptive streaming** switches this off.
 - A camera is fetched once per page, however many cells show it, and once from the recording server, however
   many people watch.

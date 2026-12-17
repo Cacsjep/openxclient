@@ -5,7 +5,6 @@ import StatusMark from './StatusMark.astro';
 import { data, rows, counted, percent, rule, kinds, efforts, type Row } from '../lib/features';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
-const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const status = (s: string) => data.statuses[s as keyof typeof data.statuses]?.label ?? s;
 const effort = (e: string) => data.efforts[e as keyof typeof data.efforts]?.label ?? e;
 const client = (c: string) => data.clients[c as keyof typeof data.clients] ?? c;
@@ -68,7 +67,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 			<tbody>
 				{data.areas.map((area, a) => (
 					<>
-						<tr class="fs-group"><th colspan="4" scope="colgroup">{area.title}<span>{area.items.length}</span></th></tr>
+						<tr class="fs-group"><th colspan="4" scope="rowgroup">{area.title}<span>{area.items.length}</span></th></tr>
 						{(area.items as Row[]).map((r) => (
 							<tr class="fs-row" data-area={a} data-name={r.name} data-status={r.status} data-plan={r.plan ?? ''} data-effort={r.effort ?? ''} data-client={r.client}>
 								<th scope="row">
@@ -125,7 +124,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		const groups: Record<string, { of: (r: HTMLElement) => number; word: (i: number) => string }> = {
 			area: { of: (r) => Number(r.dataset.area), word: (i) => areas[i] },
 			status: { of: (r) => STATUS.indexOf(statusOf(r)), word: (i) => statusWord(STATUS[i]) },
-			effort: { of: effortIndex, word: (i) => (i < EFFORT.length ? text(pick('effort'), EFFORT[i]) : 'No effort: built') },
+			effort: { of: effortIndex, word: (i) => (i < EFFORT.length ? text(pick('effort'), EFFORT[i]) : 'No effort: built or built differently') },
 			client: { of: (r) => CLIENT.indexOf(r.dataset.client!), word: (i) => text(pick('client'), CLIENT[i]) },
 		};
 		const sorts: Record<string, (r: HTMLElement) => number | string> = {
@@ -161,7 +160,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 					head.className = 'fs-group';
 					const th = document.createElement('th');
 					th.colSpan = 4;
-					th.scope = 'colgroup';
+					th.scope = 'rowgroup';
 					const n = document.createElement('span');
 					n.textContent = String(keep.filter((x) => g.of(x) === last).length);
 					th.append(g.word(last), n);
@@ -196,9 +195,9 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		}
 		const group = asked.get('group');
 		if (group === 'none') groupBy.value = '';
-		else if (group && group in groups) groupBy.value = group;
+		else if (group && Object.hasOwn(groups, group)) groupBy.value = group;
 		const [s, d] = (asked.get('sort') ?? '').split('-');
-		if (s in sorts) { sort = s; down = d === 'desc'; }
+		if (Object.hasOwn(sorts, s)) { sort = s; down = d === 'desc'; }
 
 		find.addEventListener('input', draw);
 		for (const f of [...filters, groupBy]) f.addEventListener('change', draw);
@@ -434,16 +433,16 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		cursor: pointer;
 	}
 	.fs-table thead th[data-sort] button::after {
-		content: '↕';
+		content: '↕' / '';
 		margin-left: 0.3rem;
 		opacity: 0.35;
 	}
 	.fs-table thead th[aria-sort='ascending'] button::after {
-		content: '↑';
+		content: '↑' / '';
 		opacity: 1;
 	}
 	.fs-table thead th[aria-sort='descending'] button::after {
-		content: '↓';
+		content: '↓' / '';
 		opacity: 1;
 	}
 	.fs-table thead th[aria-sort] {

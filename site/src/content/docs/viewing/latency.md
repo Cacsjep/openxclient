@@ -28,6 +28,7 @@ With the [G2G Latency Meter](https://cacsjep.github.io/g2g-video-latency/), a sh
 | | |
 | --- | --- |
 | Camera | AXIS M3206, H.264, 60 frames a second, WDR off, low latency mode on |
+| Stream | 1920 × 1080 at 60 frames a second, the camera's only live stream at the time |
 | Milestone | XProtect 2026 R2 |
 | Path | camera → recording server → OpenXClient service → browser, live view in the Viewing mode |
 | Browser | Chrome on Windows 10 (version 1809), graphics card NVIDIA GeForce RTX 5070 Ti |
@@ -37,9 +38,9 @@ With the [G2G Latency Meter](https://cacsjep.github.io/g2g-video-latency/), a sh
 
 - **The camera**: WDR and other image processing hold frames back; a low latency mode, as on this
   camera, sends them as soon as they are encoded. More frames a second also shorten the wait for the next frame.
-- **The monitor**: a decoded frame waits for the next refresh of the screen, up to 10 ms at 100 Hz and about 4 ms at
-  240 Hz. Windows 10 before version 2004 paces the whole desktop at the rate of the main monitor, so a 240 Hz monitor
-  beside a 100 Hz main one gets about 100 frames a second in a browser. In this measurement that was the case.
+- **The monitor**: a decoded frame waits for the next refresh of the screen, up to 10 ms at 100 Hz and up to about 4 ms
+  at 240 Hz. On the computer of this measurement (Windows 10, version 1809) Chrome painted about 100 frames a second on
+  the 240 Hz monitor, the rate of the 100 Hz main monitor beside it.
 - **The network** between camera, recording server, OpenXClient and the browser.
 
 OpenXClient passes the camera's video on as it is, without coding it anew; the browser decodes it.

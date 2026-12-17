@@ -790,6 +790,7 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | Smart bar lists | 15 s to 2 min | age |
 | Definitions, event lists of a wizard | while it lives | closing it |
 | Stop actions, link names, XProtect view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
+| Shape of each camera's live picture (`aspects`, `view.js`) | while the Viewing mode lives | leaving it |
 | `localStorage` `oxc.*`: looks, filters (never their values), last view, tabs and recent picks per user, the last 200 alarms a sound was played for | for good | the user |
 
 **Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is
@@ -1279,7 +1280,7 @@ offered in the Viewing mode only (owner's decision), every switch at once: Theme
 the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
 focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
 `::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Adaptive
-streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player or connection, and
+streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player; Adaptive streaming and Picture may ask for another stream (`sizeOf`), and
 **Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
 picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
 key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1
@@ -1315,8 +1316,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Keys: arrows, Home, End, Delete in the row; Alt+1…9 anywhere in the mode (9 the last; AltGr is
   Ctrl+Alt and not taken; Ctrl+Tab and Ctrl+PageUp/Down are the browser's).
 - **Live / Archive is one for all tabs**; Archive carries its moment to the next tab. A tab switch
-  rebuilds the grid as a pick does, but **a camera live before and after (same size) keeps its
-  connection** (`render`); others are closed. Zoom and enlargement go. A sequence step or tab choice
+  rebuilds the grid as a pick does, but **a camera live before and after keeps its
+  connection** (`render`, whatever size it asked for; the cell asks for another stream once it rests); others are closed. Zoom and enlargement go. A sequence step or tab choice
   changes only the row's marks (`on`, `tabindex`, `aria-selected`, the line); the row is rebuilt only
   when its tabs changed.
 - Kept per user in `oxc.view.tabs.<user>` (`{at, tabs:[{what, title, kind, pinned}]}`, `what` as the
@@ -2240,10 +2241,13 @@ devices of an own simulated hardware, each read back):
   adaptive-streaming hint). `connectupdate` carries a renewed token.
 - **Adaptive streaming**: the hint is `widthhint` × `heighthint`, and the recording server sends the camera's smallest live stream
   that covers it [M] (2026 R2, an AXIS camera with 640 × 480 at 15 fps and 1920 × 1080 at 60 fps: a grid cell got the first, the
-  enlarged cell the second); without a hint its default live stream. A Live cell asks for its picture as shown, in device pixels and in
-  the shape of the camera's last picture (16:9 before the first; upright cameras taller than wide), its longer side rounded up to
+  enlarged cell the second); without a hint (`full`) its **default** live stream, which may be the smaller one. A Live cell asks for its
+  picture as shown, in device pixels and in the shape of the camera's first picture of a sized connection (16:9 before it; upright cameras
+  taller than wide; never learned of `full`, whose default stream may have another shape), its longer side rounded up to
   `STEPS` of `live.rs` (480, 640, 960, 1280, 1920; beyond: full), so that viewers share streams; the largest of the cells that show a camera
-  counts; zoomed, or with the Client Setting off, full. A cell that changes its size asks anew once it rests (700 ms). The tiles of the
+  counts; zoomed, or with the Client Setting off, full. A cell asks anew, once its size rested 700 ms, only when the step changes (`sameStep`): [M] 2026 R2, a camera turned to 90° with a
+  9:16 and a 3:4 stream, asked in 9:16 got the 3:4 one and asked in 3:4 the 9:16 one, so a shape that followed each picture flapped
+  between them every 0.7 s. A JPEG stream is keyed by its two picture sizes, not the step (`Size::for_mode`). The tiles of the
   Configuration and of the alarm dialog (`size: 'tile'`) ask the same way by their own element, whatever the Client Setting
   (`streamFor` of `live.js`, shared with the grid). [U] how the
   recording server chooses where no stream covers the hint, or where two do.

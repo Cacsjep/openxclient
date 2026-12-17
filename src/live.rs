@@ -308,6 +308,18 @@ impl Size {
     }
 }
 
+impl Size {
+    /// The size as a stream of this mode is keyed: JPEG pictures come in two sizes only (`Key::picture`), so the steps of
+    /// one of them share one stream.
+    fn for_mode(self, mode: Mode) -> Size {
+        match (mode, self) {
+            (Mode::Jpeg, Size::Up(w, h)) if w.max(h) <= 640 => Size::Up(640, 640),
+            (Mode::Jpeg, _) => Size::Full,
+            _ => self,
+        }
+    }
+}
+
 impl std::fmt::Display for Size {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1411,7 +1423,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                     break;
                 }
             }
-            match live.join(&Key { camera: camera.clone(), mode, size }, &who) {
+            match live.join(&Key { camera: camera.clone(), mode, size: size.for_mode(mode) }, &who) {
                 Ok(mut joined) => {
                     relay = Relay::default();
                     let mut moved = false;
@@ -1644,6 +1656,12 @@ pub(crate) mod tests {
         assert_eq!(key_of(CAMERA, Mode::Video, Size::Full).hint(), None);
         assert_eq!(key_of(CAMERA, Mode::Jpeg, Size::Up(960, 540)).hint(), None);
         assert_eq!(Size::Up(360, 640).to_string(), "360x640");
+        // JPEG pictures come in two sizes: the steps of each share one stream.
+        assert_eq!(Size::Up(480, 270).for_mode(Mode::Jpeg), Size::Up(640, 640));
+        assert_eq!(Size::Up(360, 640).for_mode(Mode::Jpeg), Size::Up(640, 640));
+        assert_eq!(Size::Up(960, 540).for_mode(Mode::Jpeg), Size::Full);
+        assert_eq!(Size::Up(1920, 1080).for_mode(Mode::Jpeg), Size::Full);
+        assert_eq!(Size::Up(960, 540).for_mode(Mode::Video), Size::Up(960, 540));
     }
 
     #[test]

@@ -18,7 +18,7 @@ export default {
 	github: offline ? '' : repoUrl,
 	issues: offline ? '' : `${repoUrl}/issues`,
 	license: 'MIT',
-	about: 'A concept project for one front end for Milestone XProtect™ in the browser: the Web Client, the Management Client and the Smart Client in one interface. Open source, built together.',
+	about: 'An open source project for one front end for Milestone XProtect™ in the browser: the Web Client, the Management Client and the Smart Client in one interface, built together.',
 	requirements: 'Milestone XProtect 2026 · the service on Windows 10 or Server 2016 and newer, 64-bit · people on any system with a current browser',
 	note: 'OpenXClient is an independent open source project, not affiliated with or endorsed by Milestone Systems A/S. Milestone and XProtect are trademarks of Milestone Systems A/S.',
 	columns: [
