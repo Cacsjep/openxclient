@@ -20,9 +20,10 @@
 //   liveStats()          { views, sockets, decoders, ticking }: what is alive, for checks
 //   streamFor(boxes, aspect, fill)  what a picture shown in boxes of [width, height] asks for: the smallest step of the
 //                        service's (STEPS of live.rs) that covers it, in the picture's shape ('<w>x<h>'), or 'full'
+//   sameStep(a, b)       whether two such answers are one step: only then a connection stays as it is
 //
 // Options besides the four above: `open: false` (a tile that does not open the full view on a
-// press), `onSize(width, height)` (told the size of the picture when it is new or changes; a size
+// press), `large` (looks like the full view, whatever it asks for), `onSize(width, height)` (told the size of the picture when it is new or changes; a size
 // '<w>x<h>' asks for the smallest stream that covers that many pixels, a tile without a press) and
 // `log(event, detail)` (told what happens, for tests).
 //
@@ -45,6 +46,10 @@ const WAITING = new Set(['offline', 'unlicensed', 'disabled', 'unavailable']); /
 const FINAL = new Set(['masked', 'limit', 'error']); // asked again by itself after a minute
 const STEPS = [480, 640, 960, 1280, 1920]; // the longer side of a picture the service takes, as live.rs does
 const RESTS = 700; // a tile that needs another stream asks for it once its size rested this long
+
+/** Whether two sizes of streamFor are the same step. Only the step counts, not the shape: the streams of a camera may differ in
+ *  shape (an upright main stream beside a 4:3 one), and a shape that followed each picture would ask for one stream, then the other. */
+export const sameStep = (a, b) => a === b || (a !== 'full' && b !== 'full' && Math.max(...a.split('x').map(Number)) === Math.max(...b.split('x').map(Number)));
 
 export function streamFor(boxes, aspect = 16 / 9, fill = false) {
   const dpr = window.devicePixelRatio || 1;
@@ -167,8 +172,8 @@ export async function decodable(cfg) {
   return ok;
 }
 
-export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null }) {
-  const tile = size !== 'full';
+export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null, large = size === 'full' }) {
+  const tile = !large;
   const auto = size === 'tile'; // asks by its own size
   let ask = size; // what the connection asks for
   let wantSince = 0; // since when it needs another one
@@ -220,8 +225,9 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   const stats = tally();
   let times = 1; // how many times as large the picture is shown
   let fills = false; // stretched to the element, not fitted into it
-  let picW = 0; // the size of the last picture: its shape decides what a tile asks for
+  let picW = 0; // the size of the last picture, for onSize
   let picH = 0;
+  let shape = 0; // width / height of the first picture: what a tile asks for is in this shape (sameStep says why it stays)
 
   const say = (event, detail = '') => { if (log) log(event, detail); };
 
@@ -377,6 +383,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     image.close();
     stats.drew(w, ht);
     if (w !== picW || ht !== picH) { picW = w; picH = ht; onSize?.(w, ht); }
+    if (!shape) shape = w / ht;
     const now = performance.now();
     aliveAt = now;
     seeded = false;
@@ -714,16 +721,16 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (given && HAS_CODECS && phase === 'live' && mode === 'jpeg' && now >= nextLook) lookAgain();
     boxW = el.clientWidth;
     boxH = el.clientHeight;
-    if (auto && ws && phase === 'live' && need() !== ask) {
+    if (auto && ws && phase === 'live' && !sameStep(need(), ask)) {
       if (!wantSince) wantSince = now;
-      else if (now - wantSince > RESTS) { say('resize', need()); connect(); return undefined; }
+      else if (now - wantSince > RESTS) { say('resize', need()); connect(); seeded = hasPic; return undefined; } // the picture stays, without a veil, until the new one comes
     } else wantSince = 0;
     if (phase === 'waiting' || phase === 'retry') countdown();
     return undefined;
   }
 
   /** What this tile asks for now: its element, the picture's shape (16:9 before the first), zoomed or stretched. */
-  const need = () => (times > 1 ? 'full' : streamFor([[boxW, boxH]], picW && picH ? picW / picH : 16 / 9, fills));
+  const need = () => (times > 1 ? 'full' : streamFor([[boxW, boxH]], shape || 16 / 9, fills));
 
   function start() {
     if (dead || started) return;

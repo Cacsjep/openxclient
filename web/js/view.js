@@ -6,7 +6,7 @@
 import { ic, h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
-import { liveView, streamFor } from './live.js';
+import { liveView, streamFor, sameStep } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
@@ -171,7 +171,7 @@ function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
 export function mountViewing({ tools, target = '', configure = null }) {
   let dead = false;
   let cams = new Map(); // id → { id, name, ptz, live, playback, move, preset }
-  const aspects = new Map(); // camera id → width / height of its live picture, as it came last (a camera turned upright is below 1)
+  const aspects = new Map(); // camera id → width / height of its first live picture (a camera turned upright is below 1); kept, see sameStep
   let groups = [];
   let views = [];
   let xgroups = null; // null: not read yet
@@ -923,8 +923,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function liveInto(c, size) {
     const before = c.live?.el.querySelector('canvas');
     const poster = before && before.width > 16 ? before : null;
-    const onSize = (w, ht) => { if (Math.abs(w / ht - (aspects.get(c.cam.id) || 0)) > 0.01) { aspects.set(c.cam.id, w / ht); sharpen(c); } };
-    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster, onSize });
+    // The shape is learned once, of a sized stream: 'full' is the camera's default live stream, which may have another shape (6.12).
+    const onSize = size === 'full' ? null : (w, ht) => {
+      if (aspects.has(c.cam.id)) return;
+      aspects.set(c.cam.id, w / ht);
+      const now = cells.find((x) => x.live === next); // a connection kept for another tab or layout is in another cell by now
+      if (now) sharpen(now);
+    };
+    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster, onSize, large: cells.length === 1 });
     if (c.live) { c.live.el.replaceWith(next.el); c.live.destroy(); } else c.box.prepend(next.el);
     c.live = next;
     c.size = size;
@@ -940,7 +946,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!first.live) return;
     first.live.sharpen(Math.max(1, ...cells.filter((x) => (x.same || x) === first).map((x) => x.zoom?.z || 1)), client.fit === 'fill');
     clearTimeout(first.resize);
-    if (sizeOf(first) !== first.size) first.resize = setTimeout(() => { if (cells.includes(first) && sizeOf(first) !== first.size) liveInto(first, sizeOf(first)); }, 700);
+    if (!sameStep(sizeOf(first), first.size)) first.resize = setTimeout(() => { if (cells.includes(first) && !sameStep(sizeOf(first), first.size)) liveInto(first, sizeOf(first)); }, 700);
   }
   /** What the live connection of a camera asks for: the smallest stream that covers its picture as the cells of the camera show it, in the
    *  camera's own shape (16:9 until a picture said otherwise), on steps the viewers share; the full stream while zoomed, beyond the last step
@@ -960,12 +966,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const zoomed = cells.filter((c) => c.zoom?.z > 1).map((c) => [c.index, c.cam.id, c.zoom.state]);
     // A camera that is live in the grid before and after (another tab, another layout) keeps its connection.
     const spare = new Map();
-    for (const c of cells) if (c.live && !c.same) { spare.set(`${c.cam.id} ${c.size}`, c.live); c.live = null; }
+    for (const c of cells) if (c.live && !c.same) { spare.set(c.cam.id, { live: c.live, size: c.size }); c.live = null; }
     // So does one that plays its recordings here; XVideo-Wall shows its cameras live.
     const plays = new Map();
     if (wanted === 'live' && shown && shown.kind !== 'wall') for (const c of cells) if (c.own && !plays.has(c.cam.id)) { plays.set(c.cam.id, c.own); c.own = null; }
     endCells();
-    for (const v of spare.values()) { const pic = v.el.querySelector('.live-pic'); if (pic) pic.style.transform = ''; v.el.remove(); }
+    for (const { live: v } of spare.values()) { const pic = v.el.querySelector('.live-pic'); if (pic) pic.style.transform = ''; v.el.remove(); }
     delete said.dataset.own;
     said.textContent = '';
     big = null;
@@ -976,14 +982,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     el.classList.toggle('has-tabs', !tabs.el.hidden);
     paintPick();
     if (!shown) {
-      for (const v of spare.values()) v.destroy();
+      for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       fill(grid, h('ak-empty', { heading: 'Pick a camera, a group or a view' }));
       paintBar();
       return;
     }
     if (shown.kind === 'alarmstats') {
-      for (const v of spare.values()) v.destroy();
+      for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       grid.classList.remove('lines');
       mode = 'live';
@@ -1039,9 +1045,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
         if (!c.cam.live) { c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), NO_LIVE)); continue; }
         if (firstOf.has(c.cam.id)) { c.same = firstOf.get(c.cam.id); c.mirror = mirrorOf(c, c.same); c.box.prepend(c.mirror.el); continue; }
         firstOf.set(c.cam.id, c);
-        const size = sizeOf(c);
-        const again = spare.get(`${c.cam.id} ${size}`);
-        if (again) { spare.delete(`${c.cam.id} ${size}`); c.live = again; c.size = size; c.box.prepend(again.el); } else liveInto(c, size);
+      }
+      // All cells of a camera are known now: its stream is the size the largest of them needs. A connection of before is kept
+      // whatever its size, so that the picture stays; the cell asks for another stream once it rests (sharpen).
+      for (const c of firstOf.values()) {
+        const again = spare.get(c.cam.id);
+        if (again) { spare.delete(c.cam.id); c.live = again.live; c.size = again.size; c.box.prepend(again.live.el); } else liveInto(c, sizeOf(c));
         // The live picture first, the tools of the cell over it (below).
       }
     } else if (withCam.length) {
@@ -1065,7 +1074,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
       frame = requestAnimationFrame(tick);
     }
-    for (const v of spare.values()) v.destroy();
+    for (const v of spare.values()) v.live.destroy();
     for (const c of withCam) {
       // While the PTZ layer is open the wheel and the pointer are the camera's own.
       c.zoom = zoomer(c.box, { picture: () => c.box.querySelector(':scope > .live > .live-pic'), fills: () => client.fit === 'fill', allowed: () => !c.ptz, onChange: () => sharpen(c) });
