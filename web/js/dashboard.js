@@ -1,5 +1,5 @@
 // Dashboards: a cell of a view of XProtect that shows widgets instead of a camera (buttons, a clock, alarms, states, an
-// audio stream, a picture, a web page). The whole dashboard is kept in the view item at Milestone; administrators make and
+// audio stream, a picture). The whole dashboard is kept in the view item at Milestone; administrators make and
 // change it (the service refuses others). Everything is drawn as text through h(); what comes from Milestone is checked
 // by the service, and an address is checked here again with the address this page was opened with.
 import { h, icon, toast, when } from './util.js';
@@ -19,12 +19,11 @@ export const KINDS = {
   state: { word: 'State', icon: 'server', w: 8, h: 5 },
   audio: { word: 'Audio stream', icon: 'mic', w: 8, h: 3 },
   image: { word: 'Image', icon: 'image', w: 8, h: 6 },
-  web: { word: 'Web page', icon: 'web', w: 12, h: 10 },
 };
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
 
 /** Why an address is not shown, or '' when it may be: https, a host, no login in it, never this service or this computer
- * (a page of the service in a frame could leave the sandbox). Checked again where it is drawn: the page may be opened by another name. */
+ * Checked again where it is drawn: the page may be opened by another name. */
 export function addressError(raw) {
   let u;
   try { u = new URL(String(raw || '').trim()); } catch { return 'This is not an address of a page.'; }
@@ -61,7 +60,7 @@ function every(ms, job) {
   return () => { gone = true; clearTimeout(t); };
 }
 
-/** One widget as the Viewing mode draws it; `editing` draws it without anything live (no frame, sound or readings). */
+/** One widget as the Viewing mode draws it; `editing` draws it without anything live (no picture, sound or readings). */
 function drawWidget(w, { editing = false } = {}) {
   const box = h('div', { class: `dw dw-${w.kind}`, style: `left:${(w.x / COLS) * 100}%;top:${(w.y / ROWS) * 100}%;width:${(w.w / COLS) * 100}%;height:${(w.h / ROWS) * 100}%` });
   const stops = [];
@@ -107,17 +106,13 @@ function drawWidget(w, { editing = false } = {}) {
       box.append(title(w.title || hostOf(w.url)), bad || editing ? h('div', { class: 'dw-sub' }, bad || hostOf(w.url)) : h('audio', { controls: true, preload: 'none', src: w.url, referrerpolicy: 'no-referrer' }));
     } else if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, bad));
     else if (editing) box.append(title(w.title || KINDS[w.kind].word), h('div', { class: 'dw-sub dw-said' }, icon(KINDS[w.kind].icon), hostOf(w.url)));
-    else if (w.kind === 'image') {
+    else {
       const img = h('img', { class: 'dw-img', alt: w.title || hostOf(w.url), referrerpolicy: 'no-referrer' });
       const load = () => { const u = new URL(w.url); u.searchParams.set('_', Date.now()); img.src = u.toString(); };
       load();
       const t = setInterval(() => { if (!document.hidden) load(); }, w.every * 1000);
       stops.push(() => clearInterval(t));
       box.append(img, h('div', { class: 'dw-host' }, w.title || hostOf(w.url)));
-    } else {
-      // Sandboxed: scripts, its own cookies and forms of its own; never this page, pop-ups, downloads or devices. No referrer.
-      box.append(h('iframe', { class: 'dw-frame', src: w.url, sandbox: 'allow-scripts allow-same-origin allow-forms', referrerpolicy: 'no-referrer', loading: 'lazy', title: w.title || hostOf(w.url) }),
-        h('div', { class: 'dw-host' }, hostOf(w.url)));
     }
   }
   return { el: box, stop: () => stops.forEach((s) => s()) };
@@ -229,13 +224,13 @@ export async function editDashboard(start, { title = 'Dashboard', aspect = 16 / 
 
 /** What a new widget of a kind holds before it is set. */
 function fresh(kind) {
-  return { button: { text: 'Button', colour: 'grey', ask: '', action: null }, clock: { note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, audio: { url: '', title: '' }, image: { url: '', title: '', every: 30 }, web: { url: '', title: '' } }[kind];
+  return { button: { text: 'Button', colour: 'grey', ask: '', action: null }, clock: { note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, audio: { url: '', title: '' }, image: { url: '', title: '', every: 30 } }[kind];
 }
 
 /** Why a widget cannot be kept as it is, or ''. */
 function whyNot(w) {
   if (w.kind === 'button') return !w.text?.trim() ? 'A button needs its text.' : !w.action?.id ? `The button “${w.text}” needs something to do.` : '';
-  if (['audio', 'image', 'web'].includes(w.kind)) return addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
+  if (['audio', 'image'].includes(w.kind)) return addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
   return '';
 }
 

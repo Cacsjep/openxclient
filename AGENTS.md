@@ -583,7 +583,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    audit entry for every change (with the outcome, also when Milestone refused) and answers JSON. Names
    in an audit entry are looked up by id on the server, never taken from the request.
 4. Static files come from the embedded `web\` (with `docs/` when the build has it) with
-   `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; frame-src https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
+   `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
 5. Fairness: lists in a request are capped before they are looked at (500 members or devices, 64
    cameras, 100 drivers, 3 express logins, 16 cameras of an export; XVideo-Wall: 200 entries, 64 sources, 500 users
    and groups, 16 cameras an entry, 8 page sockets a user; more is refused, not cut). What
@@ -1412,14 +1412,15 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Widgets: Button (text, one of five colours, a question first, a user-defined event triggered or an output activated,
   deactivated or triggered, through their routes with the viewer's own login), Clock and text, Alarms (the open ones, highest
   priority first, a press opens it), State (recording servers or cameras, of `status/system`), Audio stream, Image (loaded
-  again every 5 s to an hour), Web page. 40 widgets at most.
-- **Pages of other sites** (owner's decision): the browser loads them itself, never the service (no proxy, no check of the
-  site's headers: that would be a call to an address from a request, 0.7). Only `https`; never an address of this
-  computer or of the host the page was opened with (checked at the save and again before it is drawn: a frame of our
-  origin could leave the sandbox). A web page is an `iframe` with `sandbox="allow-scripts allow-same-origin allow-forms"`
-  (no top navigation, pop-ups or downloads), no `allow` (no camera, microphone, location), `referrerpolicy="no-referrer"`,
-  and the site's host in a corner. The content security policy allows `frame-src`, `img-src` and `media-src` of `https:`.
-  A site that refuses to be framed shows the browser's own message; the documentation says why (`viewing/dashboards`).
+  again every 5 s to an hour). 40 widgets at most.
+- **Pictures and audio of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
+  call to an address from a request, 0.7), with `referrerpolicy="no-referrer"` and the site's host in a corner. Only `https`;
+  never an address of this computer or of the host the page was opened with (checked at the save and again before it is
+  drawn). The content security policy allows `img-src` and `media-src` of `https:`, no `frame-src`.
+- **No web page widget** (owner's decision, 2026-12-17): most sites refuse to be framed by another page, a frame inside the
+  page needs loosening the content security policy and a sandbox whose edges are easy to get wrong, and a snapshot made on
+  the server would run foreign pages on the management server and reach into its network. The documentation says why
+  (`viewing/dashboards`).
 
 **Alarms in the Viewing mode** (`alarms.js`):
 
@@ -3402,7 +3403,7 @@ hardware to another recording server and of hot standby.
 | Settings pages are cards; the settings of a camera are a table with a column per stream; the tab Streams is gone, its uses stand on the stream, and only streams in use are shown | Owner's choice out of five drafts (2026-12-17): the long flat lists were hard to read, and a camera that offers eight streams mostly uses one. |
 | Milestone's event log for administrators only, with every event Milestone keeps (live feeds too); the Archive timeline in blue (recorded) and red (motion) | Owner's decisions (2026-12-17): the event log is for finding out what devices did; a quiet blue and a strong red tell continuous recording from motion at a glance, where a grey looked like nothing. |
 | A dashboard is a cell of an XProtect view, kept whole in it at Milestone; administrators only; no Dashboards node | Owner's decision (2026-12-17): it goes with the view, its rights and its backup, and nothing of it is kept twice. |
-| Pages of other sites in a dashboard are loaded by the viewer's browser in a sandboxed frame, never fetched or checked by the service | Owner's decision (2026-12-17): a proxy would run the site as our page and fetch addresses inside the network; a site that refuses framing is the site owner's choice, and the documentation says so. |
+| A dashboard has no web page widget; pictures and audio of other sites are loaded by the viewer's browser, never fetched by the service | Owner's decision (2026-12-17): most sites refuse to be framed, a frame in the page weakens its protections for little use, and a snapshot or proxy on the server would run foreign pages there and reach into its network. |
 | Several cameras are set together by choosing them in the tree; a device group is one way to choose | Owner's decision (2026-12-17): Milestone's way makes a group necessary for a single change. |
 | `AGENTS.md` and `CLAUDE.md` in sync, without private details | One source of truth, readable by everyone. |
 | npm scripts are off for the site (`ignore-scripts`) and globally on every computer that works here | Owner's decision: a package that is taken over runs its code at the installation; nothing here needs such a script. |

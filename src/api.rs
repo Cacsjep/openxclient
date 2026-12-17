@@ -6545,9 +6545,9 @@ mod tests {
         let plain = [("Cookie", "oxc_session=plain"), ("Content-Type", "application/json")];
         let grid = json!({ "cols": 2, "rows": 1, "cells": [{ "x": 0, "y": 0, "w": 1, "h": 1 }, { "x": 1, "y": 0, "w": 1, "h": 1 }] });
         let new_view = format!("/api/viewing/xprotect/groups/{XV_GROUP}/views");
-        let dashboard = json!({ "widgets": [{ "kind": "clock", "note": "Night <b>shift</b>" }, { "kind": "web", "x": 4, "w": 8, "url": "https://example.com/departures" }] });
+        let dashboard = json!({ "widgets": [{ "kind": "clock", "note": "Night <b>shift</b>" }, { "kind": "image", "x": 4, "w": 8, "url": "https://example.com/radar.png" }] });
         // A page of this computer is never shown, and who is no administrator puts in no dashboard.
-        let local = json!({ "widgets": [{ "kind": "web", "url": "https://127.0.0.1:5290/" }] });
+        let local = json!({ "widgets": [{ "kind": "image", "url": "https://127.0.0.1:5290/" }] });
         assert_eq!(ask(at, "POST", &new_view, &admin, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": local }, null] }).to_string()).await.0, 400);
         assert_eq!(ask(at, "POST", &new_view, &plain, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": dashboard }, null] }).to_string()).await, (403, "Only members of the Administrators role in Milestone may put dashboards into views.".into()));
         assert!(milestone.lock().unwrap().sent.is_empty());
