@@ -12,6 +12,7 @@ import { licenceNote } from './licenses.js';
 import { S, CAM_TONE, can, reloadAll, refreshStatus, onReset } from './state.js';
 import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting } from './status.js';
 import { unsavedOn, forgetChanges, changeHardwarePassword, NAME_AT_MOST } from './device.js';
+import { manyKey } from './many.js';
 
 const stop = (sentence) => { throw new Error(sentence); };
 /** Milestone's manual advises fewer devices than this in one group. */
@@ -230,12 +231,22 @@ export async function removeDevices(kind, g) {
   await pickDevices({ title: `Remove ${kindOf(kind).title.toLowerCase()} from “${g.name}”`, kind, devices: g.devices, label: 'Remove from group', run: (chosen) => removeMembers(kind, g, chosen) });
 }
 
+/** The entry that opens the settings of several cameras together (many.js), or nothing for fewer than two. */
+export function manyEntry(ids) {
+  const all = [...new Set(ids)];
+  return all.length > 1 && can('cameras') && { label: `Settings of ${plural(all.length, 'camera')}…`, icon: 'tune', run: () => go(manyKey(all)) };
+}
+/** The cameras a chosen row stands for: itself, those of a hardware, those of a group and of the groups below it. */
+const camerasOf = (n) => (n.kind === 'hardware' ? n.hardware.cameraIds || hardwareById(n.hardware.id)?.cameraIds || []
+  : kindOfNode(n) !== 'cameras' ? [] : n.kind === 'devgroup' ? below(n.devGroup).map((x) => x.device.id) : n.kind === 'camera' || n.kind === 'device' ? [deviceOf(n).id] : []);
+
 /** What the menu of a group offers, in the tree and on its page. */
 export function groupActions(kind, g) {
   const word = kindOf(kind).title.toLowerCase();
   // Device groups are changed by who may edit the management server in Milestone; the permissions of a role by administrators only.
   const edit = can('management');
   return [
+    kind === 'cameras' && manyEntry(below(g).map((x) => x.device.id)),
     edit && { label: `Add ${word}…`, icon: 'plus', run: () => addDevices(kind, g) },
     edit && { label: 'New subgroup…', icon: 'folder', run: () => newGroup(kind, g) },
     edit && !g.builtIn && { label: 'Rename…', icon: 'edit', run: () => renameGroup(kind, g) },
@@ -933,6 +944,7 @@ export async function hardwareActions(hw, { open = true } = {}) {
   const path = `hardware/${encodeURIComponent(hw.id)}`;
   return [
     toOpen,
+    manyEntry(hw.cameraIds || hardwareById(hw.id)?.cameraIds || []),
     // What Milestone offers for this hardware could not be asked: said in the menu, with the reason behind it.
     unread && { label: 'Update, move and replace could not be asked for', icon: 'info', run: () => toast(unread, { kind: 'bad' }) },
     { label: 'Rename…', icon: 'edit', run: () => renameItem(path, hw, 'hardware') },
@@ -1008,6 +1020,7 @@ export function deviceActions(kind, d, key) {
 /** What the menu of a recording server offers. */
 export const recorderActions = (r) => [
   { label: 'Open', icon: 'next', run: () => go(`status/recorder:${r.id}`) },
+  manyEntry(camerasIn(r.id).map((c) => c.id)),
   can('addHardware') && { label: 'Add hardware…', icon: 'plus', run: () => addHardware(r.id) },
 ];
 
@@ -1075,6 +1088,7 @@ export function bulkActions(list, how = {}) {
     return moveHardware(list.map((x) => x.hardware), recorders, how);
   };
   const items = [
+    manyEntry(list.flatMap(camerasOf)),
     kind && inGroups && { label: `Add ${count(kind, n)} to a group…`, icon: 'folder', run: () => bulkAddToGroup(kind, list.map(deviceOf), null, how) },
     kind && group && inGroups && { label: `Remove ${count(kind, n)} from “${group.name}”`, icon: 'minus', run: () => bulkRemoveFromGroup(kind, group, list.map(deviceOf), how) },
     switched && edits && { label: `Enable ${n}`, icon: 'check', run: () => bulkEnable(list, true, how) },

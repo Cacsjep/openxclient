@@ -19,6 +19,8 @@ export function label(key) {
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[\s_]+/).filter(Boolean);
   return words.map((w, i) => UPPER.get(w.toLowerCase()) || (/^[A-Z0-9]+$/.test(w) ? w : i === 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())).join(' ');
 }
+/** The value of several things that do not have the same one. Its definition brings `differ(text, def)`, which asks for one, and `common`, the value most of them have. */
+export const MIXED = '≠ different';
 export const yes = (v) => (v === undefined || v === null ? '' : v ? 'Yes' : 'No');
 export const day = (iso) => when(iso, 'near');
 // A value of Milestone as a short text: what is nested or empty is left out.
@@ -114,10 +116,19 @@ export function cell(e, x, after = () => {}) {
   if (!edit.can || !settable(e.v, e.def)) return h('span', { class: 'set-said' }, e.def?.secret ? 'Not shown' : shown(e.v, e.def));
   if (e.def.valueType === 'bool' || typeof e.v === 'boolean') return control(e.k, e.v, e.def, e.path, edit, e.text);
   const box = h('span', { class: 'set-cell' });
-  const button = () => h('button', { class: `set-val${edit.get(e.path) === undefined ? '' : ' changed'}`, type: 'button', 'aria-label': `${e.text}: ${shown(at(), e.def)}`, 'data-tip': e.def?.tip || null, onclick: () => open() }, shown(at(), e.def));
+  const button = () => h('button', { class: `set-val${at() === MIXED ? ' set-mixed' : edit.get(e.path) === undefined ? '' : ' changed'}`, type: 'button', 'aria-label': `${e.text}: ${shown(at(), e.def)}`, 'data-tip': e.def?.tip || null, onclick: () => (at() === MIXED ? ask() : open()) }, shown(at(), e.def));
+  async function ask() {
+    const r = await e.def.differ(e.text, e.def);
+    if (!r) return;
+    if (r.other) return void show(open());
+    edit.set(e.path, r.value, e.v);
+    fill(box, button());
+    box.firstChild.focus();
+    after();
+  }
   function open() {
     const before = edit.get(e.path);
-    const el = control(e.k, e.v, e.def, e.path, edit, e.text);
+    const el = control(e.k, e.v, { ...e.def, open: true }, e.path, edit, e.text);
     const close = (focus) => {
       if (!box.contains(el) || edit.typed?.(e.path) !== undefined) return; // a number it does not take stays in sight
       fill(box, button());
@@ -168,6 +179,7 @@ const settable = (v, def) => !!def?.canSet && SETTABLE.includes(def.valueType) &
 /** "true" and "false" as a choice of the driver are Yes and No, whatever it calls them. */
 const optionName = (o) => (/^(true|false)$/i.test(String(o.displayName ?? o.value)) ? yes(truth(String(o.value))) : o.displayName || String(o.value) || 'None');
 export const shown = (v, def) => {
+  if (v === MIXED) return 'Different';
   if (typeof v === 'boolean') return yes(v);
   if (v === null || v === '' || v === undefined) return '–';
   if (driverXml(v, def)) return v.trim().length < 40 ? v.trim() : '(set by the driver)';
@@ -191,6 +203,10 @@ export function numberError(text, def, typed) {
  */
 export function control(k, v, def, path, edit, text = label(k)) {
   if (!edit.can || !settable(v, def)) return h('span', { class: 'grow cam-value' }, def?.secret ? 'Not shown' : shown(v, def));
+  if (v === MIXED) {
+    if (!def.open && edit.get(path) === undefined && edit.typed?.(path) === undefined) return different(k, def, path, edit, text);
+    return control(k, def.common, def, path, { ...edit, set: (p, value) => edit.set(p, value, MIXED) }, text);
+  }
   const kind = def.valueType;
   const now = edit.get(path);
   const cur = now === undefined ? v : now;
@@ -237,6 +253,20 @@ export function control(k, v, def, path, edit, text = label(k)) {
   const half = numeric ? edit.typed?.(path) : undefined;
   if (half !== undefined) { el.value = half; el.error = numberError(text, def, half); }
   return h('span', { class: 'grow cam-ctl' }, el);
+}
+
+/** "Different": a press shows who has what, and takes one of these values or opens the field for another. */
+function different(k, def, path, edit, text) {
+  const box = h('span', { class: 'grow cam-ctl' }, h('button', { class: 'set-val set-mixed', type: 'button', 'aria-label': `${text}: Different`, onclick: async () => {
+    const r = await def.differ(text, def);
+    if (!r) return;
+    if (!r.other) edit.set(path, r.value, MIXED);
+    const next = control(k, MIXED, r.other ? { ...def, open: true } : def, path, edit, text);
+    box.replaceWith(next);
+    next.dispatchEvent(new Event('change', { bubbles: true })); // the rows that go by this one
+    requestAnimationFrame(() => next.querySelector('input, button, [tabindex]')?.focus());
+  } }, 'Different'));
+  return box;
 }
 
 // What is not shown at all, per kind of page: values few people need. A text matches the key or its

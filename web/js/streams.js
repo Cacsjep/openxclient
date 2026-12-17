@@ -27,6 +27,17 @@ function savedOf(cfg) {
   if (!read.has(cfg)) read.set(cfg, { streams: (first(cfg) || []).map((s) => Object.fromEntries(KEYS.filter((k) => s[k] !== undefined).map((k) => [k, s[k] ?? '']))), was: (first(cfg) || []).map((s) => s.streamReferenceId) });
   return read.get(cfg);
 }
+/** What a stream is used for, in words. */
+export function useWords(cfg, s) {
+  const words = [s.liveDefault ? 'default for live' : '', s.liveMode === 'WhenNeeded' ? '' : `live ${(LIVE.find(([v]) => v === s.liveMode)?.[1] || String(s.liveMode)).toLowerCase()}`,
+    s.recordTo ? `${sameId(s.recordTo, primaryOf(cfg)) ? 'primary' : 'secondary'} recording` : '', s.defaultPlayback ? 'default for playback' : '', s.useEdge ? 'fills gaps from the camera' : ''].filter(Boolean);
+  return words.join(', ') || 'live when needed';
+}
+/**
+ * Several cameras in one table (many.js) whose streams are not used alike: `cfg.uses.differ()` asks for the list
+ * of one of them. Until one is taken only the settings can be changed, not the streams.
+ */
+const apart = (cfg, x) => !!cfg.uses && !x.edit('streams').get(PATH);
 /** The streams in use as they are on the page now. */
 const listOf = (cfg, x) => (x.edit('streams').get(PATH) || savedOf(cfg)).streams;
 const primaryOf = (cfg) => { const t = tracksOf(cfg); return t.find((v) => sameId(v, PRIMARY)) || t[0] || PRIMARY; };
@@ -142,7 +153,7 @@ export function streamEntries(cfg, x, left) {
   const list = listOf(cfg, x);
   return list.flatMap((s, i) => {
     const group = titleOf(cfg, s, i);
-    const use = uses(cfg, x, () => x.redraw()).filter(([, , of]) => of(s, i)).map(([k, text, of]) => ({ tab: 'Settings', group, part: 'streams', path: [0, 'use', i, k], k, text, v: k === 'liveMode' ? LIVE.find(([v]) => v === s[k])?.[1] : k === 'recordTo' ? (!s[k] ? 'None' : sameId(s[k], primaryOf(cfg)) ? 'Primary' : 'Secondary') : s[k] ? 'Yes' : 'No', def: null, ctl: () => of(s, i) }));
+    const use = apart(cfg, x) ? [] : uses(cfg, x, () => x.redraw()).filter(([, , of]) => of(s, i)).map(([k, text, of]) => ({ tab: 'Settings', group, part: 'streams', path: [0, 'use', i, k], k, text, v: k === 'liveMode' ? LIVE.find(([v]) => v === s[k])?.[1] : k === 'recordTo' ? (!s[k] ? 'None' : sameId(s[k], primaryOf(cfg)) ? 'Primary' : 'Secondary') : s[k] ? 'Yes' : 'No', def: null, ctl: () => of(s, i) }));
     return [...use, ...settingEntries(cfg, s, list.length === 1, left).map((e) => ({ ...e, tab: 'Settings', group }))];
   });
 }
@@ -158,13 +169,14 @@ export function streamTable(cfg, x, left) {
     const was = go || document.activeElement?.closest?.('.set-streams [data-at]')?.dataset.at;
     const list = listOf(cfg, x);
     const offered = offeredBy(cfg);
+    const mixed = apart(cfg, x);
     const free = offered.filter((o) => !list.some((s) => sameId(s.streamReferenceId, o.ref)));
     const add = (o) => { put(cfg, x, [...list, savedOf(cfg).streams.find((s) => sameId(s.streamReferenceId, o.ref) && !s.liveDefault && !s.recordTo) || { streamReferenceId: o.ref, name: o.title, liveMode: 'WhenNeeded', liveDefault: false, recordTo: '', defaultPlayback: false, useEdge: false }]); paint(`${list.length}|liveMode`); };
     // Streams that differ by their number only are alike: the next one is taken. Else the camera's names are offered.
     const alike = new Set(free.map((o) => o.title.replace(/\d+/g, ''))).size < 2;
-    const addButton = edit.can && free.length ? h('button', { class: 'pill tiny', type: 'button', 'data-at': 'add', onclick: (e) => { if (alike) return add(free[0]); const r = e.currentTarget.getBoundingClientRect(); return menuAt(r.left, r.bottom + 4, free.map((o) => ({ label: o.title, run: () => add(o) })), 'Add stream'); } }, 'Add stream') : null;
+    const addButton = edit.can && !mixed && free.length ? h('button', { class: 'pill tiny', type: 'button', 'data-at': 'add', onclick: (e) => { if (alike) return add(free[0]); const r = e.currentTarget.getBoundingClientRect(); return menuAt(r.left, r.bottom + 4, free.map((o) => ({ label: o.title, run: () => add(o) })), 'Add stream'); } }, 'Add stream') : null;
     const remove = (s, i) => {
-      if (!edit.can || (list.length < 2 && offered.length < 2)) return null;
+      if (!edit.can || mixed || (list.length < 2 && offered.length < 2)) return null;
       const why = whyStays(list, s, primary);
       const name = titleOf(cfg, s, i);
       return h('button', { class: 'set-x', type: 'button', 'aria-disabled': why ? 'true' : null, 'data-tip': why || 'Remove stream', 'aria-label': `Remove ${name}${why ? `: ${why}` : ''}`, onclick: () => {
@@ -176,6 +188,7 @@ export function streamTable(cfg, x, left) {
       } }, icon('minuscircle'));
     };
     const name = (s, i) => {
+      if (mixed) return h('span', { class: 'set-said' }, titleOf(cfg, s, i));
       const e = { part: 'streams', path: ['name', i], k: 'name', text: 'Name', v: titleOf(cfg, s, i), def: { canSet: defsOf(cfg).name?.canSet !== false, valueType: 'string', own: true, maxLength: 200 } };
       let typed;
       const own = { edit: () => ({ can: edit.can, get: () => typed?.trim() || undefined, set: (_, v) => { typed = v; } }) };
@@ -185,14 +198,17 @@ export function streamTable(cfg, x, left) {
     const keys = [...new Set(each.flat().map((e) => e.k))].sort((a, b) => place(a) - place(b) || byName(label(a), label(b)));
     const now = (e) => (e ? shown(x.edit('settings').get(e.path) ?? e.v, e.def) : '');
     const rows = keys.map((k) => [k, each.map((es) => es.find((e) => e.k === k))]);
-    const some = rows.filter(([, es]) => list.length < 2 || !differ || es.some((e) => now(e) !== now(es[0]) || (e && x.edit('settings').typed(e.path) !== undefined)));
+    const some = rows.filter(([, es]) => list.length < 2 || !differ || es.some((e) => now(e) !== now(es[0]) || now(e) === 'Different' || (e && x.edit('settings').typed(e.path) !== undefined)));
     // After a setting only the marks follow: the row stays where it is, and so does what the pointer is on its way to.
     const marks = () => { for (const [k, es] of some) es.forEach((e, i) => box.querySelector(`[data-at="${i}|${k}"]`)?.classList.toggle('other', !!(i && e && now(e) !== now(es[0])))); };
     const td = (key, i, inner, cls = '') => h('td', { class: cls, 'data-at': `${i}|${key}` }, inner);
     fill(box, h('div', { class: 'set-scroll' }, h('table', { class: `set-table${list.length < 4 ? ' few' : ''}` },
       h('thead', {}, h('tr', {}, h('th', {}, 'Video stream'), list.map((s, i) => h('th', { scope: 'col' }, h('span', { class: 'set-th' }, name(s, i), remove(s, i)))), h('th', { class: 'end' }, addButton))),
       h('tbody', {},
-        uses(cfg, x, () => paint()).map(([k, text, of]) => [k, text, list.map(of)]).filter(([, , cells]) => cells.some(Boolean)).map(([k, text, cells]) => h('tr', { class: 'use' }, h('th', { scope: 'row' }, text), cells.map((c, i) => td(k, i, c)), h('td', {}))),
+        mixed ? h('tr', { class: 'use' }, h('th', { scope: 'row' }, 'Used for'), h('td', { colspan: String(list.length), 'data-at': 'uses' }, edit.can ? h('button', { class: 'set-val set-mixed', type: 'button', 'aria-label': 'Used for: Different', onclick: async () => {
+          const taken = await cfg.uses.differ();
+          if (taken) { put(cfg, x, taken.map((s) => ({ ...s }))); paint('0|liveMode'); }
+        } }, 'Different') : h('span', { class: 'set-said' }, 'Different')), h('td', {})) : uses(cfg, x, () => paint()).map(([k, text, of]) => [k, text, list.map(of)]).filter(([, , cells]) => cells.some(Boolean)).map(([k, text, cells]) => h('tr', { class: 'use' }, h('th', { scope: 'row' }, text), cells.map((c, i) => td(k, i, c)), h('td', {}))),
         some.map(([k, es]) => h('tr', {}, h('th', { scope: 'row' }, label(k)), es.map((e, i) => td(k, i, e ? cell(e, x, marks) : null, i && e && now(e) !== now(es[0]) ? 'other' : '')), h('td', {})))))),
       list.length > 1 && keys.length ? h('button', { class: 'link set-more', type: 'button', 'data-at': 'more', onclick: () => { differ = !differ; paint('more'); } }, differ ? 'Show what is the same too' : 'Show only what differs') : null);
     if (was) { const at = [...box.querySelectorAll('[data-at]')].find((el) => el.dataset.at === was) || box.querySelector('[data-at="add"]'); (at?.matches('button') ? at : at?.querySelector('button, ak-switch [tabindex], input'))?.focus(); }

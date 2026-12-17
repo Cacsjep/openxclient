@@ -1501,8 +1501,9 @@ impl Milestone {
     /// small requests. The camera first, then the rest four at a time (170 ms one after the other
     /// on 2026 R2, about half of that so). The parts that cannot be read are null; only the camera
     /// itself must be there. Its own definitions (which of its properties can be set) are under
-    /// `definitions.camera`.
-    pub async fn camera_details(&self, id: &str) -> Res<Value> {
+    /// `definitions.camera`. `few`: six requests, without storage, events, privacy masks and the
+    /// devices it can be related to, for a page that reads many cameras at once.
+    pub async fn camera_details(&self, id: &str, few: bool) -> Res<Value> {
         let one = |v: Value| v.get("data").cloned().unwrap_or(v);
         let parent = |v: &Value, kind: &str| (v["relations"]["parent"]["type"] == kind).then(|| v["relations"]["parent"]["id"].as_str().unwrap_or("").to_string()).filter(|id| !id.is_empty());
         let read = self.get(&format!("cameras/{id}?definitions")).await?;
@@ -1521,16 +1522,16 @@ impl Milestone {
         if let Some(h) = parent(&camera, "hardware") {
             paths.push(("hardware", format!("hardware/{h}")));
         }
-        if let Some(s) = camera["recordingStorage"]["id"].as_str().filter(|s| !s.is_empty()) {
+        if let Some(s) = camera["recordingStorage"]["id"].as_str().filter(|s| !few && !s.is_empty()) {
             paths.push(("storage", format!("storages/{s}")));
         }
-        for part in PARTS {
+        for part in PARTS.into_iter().filter(|p| !few || !matches!(*p, "privacyProtections" | "hardwareDeviceEvents")) {
             // Motion detection and privacy masking that are switched off are left out of the list
             // unless "disabled" is asked for too (measured on 2026 R2).
             let off = if matches!(part, "motionDetections" | "privacyProtections") { "disabled&" } else { "" };
             paths.push((part, format!("cameras/{id}/{part}?{off}definitions")));
         }
-        for kind in RELATED {
+        for kind in RELATED.into_iter().filter(|_| !few) {
             paths.push((kind, format!("{kind}?disabled")));
         }
         // The storages of the recording server need the hardware first: its request is the first
@@ -1541,7 +1542,7 @@ impl Milestone {
             let _turn = four.acquire().await;
             let read = self.get(path).await;
             let storages = match (what, &read) {
-                ("hardware", Ok(v)) => match parent(&one(v.clone()), "recordingServers") {
+                ("hardware", Ok(v)) if !few => match parent(&one(v.clone()), "recordingServers") {
                     // The ones the camera could record to instead.
                     Some(r) => self.recorder_storages(&r).await.map(|all| all.iter().map(|x| json!({ "id": x["id"], "name": x["name"], "diskPath": x["diskPath"], "isDefault": x["isDefault"] })).collect::<Value>()).unwrap_or(Value::Null),
                     None => Value::Null,
