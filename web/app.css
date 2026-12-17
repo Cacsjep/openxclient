@@ -938,6 +938,15 @@
   .tline[data-names='no'] .tl-names { display: none; } .tline[data-names='no'] .tl-band { left: 0; }
   .tl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
   .tline.panning .tl-canvas { cursor: grabbing; }
+  .tline { --tl-book: var(--accent); }
+  /* The card of a bookmark under the pointer, above the timeline. */
+  .tl-card-at { position: fixed; z-index: 50; pointer-events: none; max-width: 320px; }
+  .tl-card { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); border: 1px solid var(--sep); font-size: 12px; }
+  .tl-card .sec { color: var(--sec); }
+  .tl-card-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+  .bm-form { display: flex; flex-direction: column; gap: 10px; }
+  .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
+  .bm-span > div { display: flex; flex-direction: column; gap: 4px; }
 
   /* The side of the Viewing mode: the cameras and views, or the alarms in their place; the switch between them at its bottom. */
   .vw-cams, .al-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }

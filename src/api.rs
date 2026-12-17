@@ -41,6 +41,7 @@ mod alarmdefs;
 pub(crate) mod external;
 mod events;
 mod eventlog;
+mod bookmarks;
 mod dashboards;
 mod timeprofiles;
 mod roles;
@@ -3281,6 +3282,8 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/archive", get(viewing::archive))
         .route("/api/archive/sequence", get(viewing::sequence))
+        .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
+        .route("/api/bookmarks/{id}", put(bookmarks::change).delete(bookmarks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
         .route("/api/exports", get(viewing::exports).post(viewing::start_export))
         .route("/api/exports/{id}", delete(viewing::remove_export))
@@ -4788,7 +4791,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (3, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
@@ -8531,6 +8534,101 @@ mod tests {
             (200, answer.to_string())
         });
         (base, kept, writes)
+    }
+
+    const BOOKMARK: &str = "bbbbbbbb-0000-4000-8000-0000000000b1";
+
+    /// Milestone's `ServerCommandService` for bookmarks, with one bookmark on CAM1 as 2026 R2 writes it, and the rights of
+    /// the cameras: "viewer" sees bookmarks, "keeper" may do everything with them, "nobody" nothing. Answers what was sent (user, method).
+    /// What a stand-in was sent: (user, method).
+    type Sent = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn milestone_with_bookmarks() -> (String, Sent) {
+        let sent = Arc::new(Mutex::new(vec![]));
+        let log = sent.clone();
+        let one = |header: &str| format!("<Description>Gate &lt;b&gt;open&lt;/b&gt;</Description><DeviceId>{CAM1}</DeviceId><Header>{header}</Header><Id>{BOOKMARK}</Id><Reference>no.000181</Reference><TimeBegin>2026-12-17T19:36:48.3289052Z</TimeBegin><TimeEnd>2026-12-17T19:37:28.3289052Z</TimeEnd><TimeTrigged>2026-12-17T19:36:58.3289052Z</TimeTrigged><User>NT AUTHORITY\\NETWORK SERVICE</User>");
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/IDP/connect/token") {
+                let user = body.split('&').find_map(|pair| pair.strip_prefix("username=")).unwrap_or("").to_string();
+                return (200, json!({ "access_token": user, "expires_in": 3600 }).to_string());
+            }
+            let user = head.lines().find_map(|l| l.to_lowercase().starts_with("authorization:").then(|| l.rsplit(' ').next().unwrap_or("").trim().to_string())).unwrap_or_default();
+            if line.contains("ServerCommandServiceOAuth.svc") {
+                let method = head.lines().find_map(|l| l.to_lowercase().starts_with("soapaction:").then(|| l.rsplit('/').next().unwrap_or("").trim().trim_matches('"').to_string())).unwrap_or_default();
+                let envelope = |inner: String| format!("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>{inner}</s:Body></s:Envelope>");
+                if method != "Login" {
+                    log.lock().unwrap().push((user.clone(), method.clone()));
+                }
+                return match method.as_str() {
+                    "Login" => (200, crate::recorders::tests::LOGIN_REPLY.into()),
+                    "BookmarkSearchTime2" => (200, envelope(format!("<BookmarkSearchTime2Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkSearchTime2Result><Bookmark>{}</Bookmark></BookmarkSearchTime2Result></BookmarkSearchTime2Response>", one("Night shift")))),
+                    "BookmarkGet" => (200, envelope(format!("<BookmarkGetResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkGetResult>{}</BookmarkGetResult></BookmarkGetResponse>", one("Night shift")))),
+                    "BookmarkGetNewReference" => (200, envelope("<BookmarkGetNewReferenceResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkGetNewReferenceResult><Reference>no.000184</Reference></BookmarkGetNewReferenceResult></BookmarkGetNewReferenceResponse>".into())),
+                    "BookmarkCreate" | "BookmarkUpdate" => (200, envelope(format!("<{method}Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><{method}Result>{}</{method}Result></{method}Response>", one("Gate")))),
+                    "BookmarkDelete" => (200, envelope("<BookmarkDeleteResponse xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"/>".into())),
+                    _ => (500, envelope("<s:Fault><faultstring>Unknown</faultstring></s:Fault>".into())),
+                };
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let admin = user == "service" || user == "boss";
+            let mask = match user.as_str() { "viewer" => 1 + 2048, "keeper" => 1 + 1024 + 2048 + 4096 + 8192, _ => 0 };
+            let answer = match path.as_str() {
+                "sites" => json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }),
+                "securitynamespaces" => json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "CREATE_BOOKMARKS", "securityMask": 1024 }, { "name": "READ_BOOKMARKS", "securityMask": 2048 }, { "name": "EDIT_BOOKMARKS", "securityMask": 4096 }, { "name": "DELETE_BOOKMARKS", "securityMask": 8192 }] }] }),
+                p if p == format!("effectivePermissions/{CAMERA_NS}") => json!({ "data": { "isAdministrator": admin, "objectPermissions": if admin { vec![] } else { vec![json!({ "id": CAM1, "mask": mask })] } } }),
+                p if p.starts_with("effectivePermissions/") => json!({ "data": { "isAdministrator": admin, "objectPermissions": [] } }),
+                p if p == format!("cameras/{CAM1}") => json!({ "data": { "id": CAM1, "name": "Yard" } }),
+                _ => json!({ "array": [] }),
+            };
+            (200, answer.to_string())
+        });
+        (base, sent)
+    }
+
+    #[tokio::test]
+    async fn bookmarks_are_read_added_changed_and_deleted_with_the_users_own_login_only_by_who_may() {
+        let (base, sent) = milestone_with_bookmarks();
+        let (app, at) = served("bookmarks", Some(&base), true).await;
+        for (user, admin) in [("boss", true), ("keeper", false), ("viewer", false), ("nobody", false)] {
+            sign_in(&app, user, user, admin, &base);
+        }
+        let headers = |user: &str| [("Cookie".to_string(), format!("oxc_session={user}")), ("Content-Type".to_string(), "application/json".to_string())];
+        let go = |user: &'static str, method: &'static str, path: String, body: String| async move {
+            let h = headers(user);
+            let h: Vec<(&str, &str)> = h.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            ask(at, method, &path, &h, &body).await
+        };
+        let list = format!("/api/bookmarks?cameras={CAM1}&from=1797535000000&to=1797537000000");
+        let (status, body) = go("viewer", "GET", list.clone(), String::new()).await;
+        let read: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!((&read["bookmarks"][0]["header"], &read["bookmarks"][0]["description"], &read["may"][CAM1]), (&json!("Night shift"), &json!("Gate <b>open</b>"), &json!({ "add": false, "edit": false, "delete": false })));
+        // Who may not see the bookmarks of the camera gets none, and Milestone is not asked.
+        assert_eq!(serde_json::from_str::<Value>(&go("nobody", "GET", list.clone(), String::new()).await.1).unwrap()["bookmarks"], json!([]));
+        assert_eq!(*sent.lock().unwrap(), vec![("viewer".to_string(), "BookmarkSearchTime2".to_string())]);
+
+        let at_ = 1797535707536i64;
+        let new = json!({ "camera": CAM1, "header": "Gate", "description": "", "begin": at_ - 10000, "at": at_, "end": at_ + 30000 }).to_string();
+        let change = json!({ "header": "Gate", "begin": at_ - 10000, "at": at_, "end": at_ + 30000 }).to_string();
+        let one = format!("/api/bookmarks/{BOOKMARK}");
+        assert_eq!(go("viewer", "POST", "/api/bookmarks".into(), new.clone()).await, (403, "You may not add bookmarks to this camera.".into()));
+        assert_eq!(go("viewer", "PUT", one.clone(), change.clone()).await, (403, "You may not change the bookmarks of this camera.".into()));
+        assert_eq!(go("viewer", "DELETE", one.clone(), String::new()).await, (403, "You may not delete the bookmarks of this camera.".into()));
+        assert!(!sent.lock().unwrap().iter().any(|(_, m)| ["BookmarkCreate", "BookmarkUpdate", "BookmarkDelete", "BookmarkGetNewReference"].contains(&m.as_str())));
+        // A header that is only spaces, and a moment outside its span, are refused before anything is sent.
+        assert_eq!(go("keeper", "POST", "/api/bookmarks".into(), new.replace("\"Gate\"", "\"  \"")).await.0, 400);
+        assert_eq!(go("keeper", "POST", "/api/bookmarks".into(), new.replace(&format!("\"at\":{at_}"), &format!("\"at\":{}", at_ + 60000))).await.0, 400);
+
+        assert_eq!(go("keeper", "POST", "/api/bookmarks".into(), new).await.0, 200);
+        assert_eq!(go("keeper", "PUT", one.clone(), change).await.0, 200);
+        assert_eq!(go("keeper", "DELETE", one, String::new()).await.0, 200);
+        let theirs: Vec<String> = sent.lock().unwrap().iter().filter(|(u, _)| u == "keeper").map(|(_, m)| m.clone()).collect();
+        assert_eq!(theirs, ["BookmarkGetNewReference", "BookmarkCreate", "BookmarkGet", "BookmarkUpdate", "BookmarkGet", "BookmarkDelete"]);
+        for (action, detail) in [("Bookmark added", "Yard: “Gate”, "), ("Bookmark changed", "Yard: “Night shift”; header: \"Night shift\" -> \"Gate\", description: \"Gate <b>open</b>\" -> \"\""), ("Bookmark deleted", "Yard: “Night shift”, ")] {
+            let entries = app.store.audit_page(action, 0, 10).0;
+            assert!(entries.len() == 1 && entries[0].success && entries[0].detail.starts_with(detail), "{action}: {:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
+        }
     }
 
     /// A write of a patrolling profile as 2026 R2 takes it: presets only through the two tasks and by their place in a `PATCH`,
