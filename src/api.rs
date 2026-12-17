@@ -3264,6 +3264,7 @@ pub fn routes() -> Router<App> {
         .route("/api/hardware/{id}/{part}", put(update_hardware_part))
         .route("/api/licenses", get(licenses::get_page))
         .route("/api/licenses/devices", get(licenses::get_devices))
+        .route("/api/licenses/{what}", post(licenses::act))
         .route("/api/viewing/cameras", get(viewing::cameras))
         .route("/api/viewing/views", get(viewing::views).post(viewing::create_view))
         .route("/api/viewing/views/{id}", put(viewing::update_view).delete(viewing::delete_view))
@@ -5533,7 +5534,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821"];
+        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822"];
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -5568,6 +5569,7 @@ mod tests {
             ("POST", "/api/settings/certificate".into(), json!({ "certificate": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", "key": "-----BEGIN PRIVATE KEY-----\nKEYMATERIAL8810\n-----END PRIVATE KEY-----" }).to_string()),
             ("POST", "/api/settings/certificate".into(), json!({ "pfx": "S0VZTUFURVJJQUw4ODEw", "password": "Pfx-Secret-8809" }).to_string()),
             ("GET", "/api/licenses".into(), String::new()),
+            ("POST", "/api/licenses/activate".into(), json!({ "userName": "owner@mail.example", "password": "Licence-Secret-8822", "automatic": true }).to_string()),
             ("GET", "/api/audit?password=Query-Secret-8812&access_token=Query-Secret-8812".into(), String::new()),
             ("POST", "/api/clientlog".into(), json!({ "message": "the page saw Authorization: Bearer Report-Secret-8811 and pwd=Report-Secret-8811" }).to_string()),
             ("GET", "/api/events/notificationprofiles".into(), String::new()),
@@ -5586,9 +5588,10 @@ mod tests {
             let (status, said) = ask(at, method, path, &[me[0], me[1], ("X-Request-Id", &format!("rid0secret{n:02}"))], body).await;
             assert!(status != 401 && status != 404 && status != 405, "{method} {path}: {status} {said}");
             // What the page is told has none of them either (the licence page shows the code to an administrator: that is its purpose).
-            if path != "/api/licenses" {
+            if !path.starts_with("/api/licenses") {
                 answers.push_str(&format!("{status} {said}\n"));
             }
+            assert!(!said.contains("Licence-Secret-8822"), "{path}: {said}");
             assert!(!lines_of(&format!("rid0secret{n:02}")).is_empty(), "{method} {path} left no line");
         }
         // A server report is made of all of it.
@@ -6044,6 +6047,103 @@ mod tests {
         assert_eq!((without_why("Gate"), without_why("Gate)"), without_why("")), ("Gate", "Gate)", ""));
         let long = with_why("Gate", &format!("({})", "ü".repeat(2000)));
         assert!(long.chars().count() < 620 && without_why(&long) == "Gate", "{long}");
+    }
+
+    /// The licence tasks as the OpenAPI text describes them: a task answered with its record, which
+    /// repeats the password of My Milestone until it is cleaned up. `file`: whether RequestLicense hands one out.
+    fn licence_milestone(file: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let s = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            const ID: &str = "11111111-2222-4333-8444-555555555555";
+            if line.starts_with("POST ") {
+                s.lock().unwrap().push(format!("{path} {body}"));
+            }
+            let answer = match path.as_str() {
+                "licenseInformations" => json!({ "array": [{ "slc": "M01-C01-262-01-AB12CD", "displayName": "XProtect", "activationAutomatic": true, "relations": { "self": { "type": "licenseInformations", "id": ID } } }] }),
+                p if p.starts_with(&format!("licenseInformations/{ID}?task=")) => {
+                    let mut echo: Value = serde_json::from_str(body).unwrap_or_default();
+                    echo["state"] = json!("Idle");
+                    echo["path"] = json!({ "type": "tasks", "id": "41" });
+                    json!({ "result": echo })
+                }
+                "tasks/41" => {
+                    let asked = s.lock().unwrap().iter().rev().find(|x| x.contains("?task=")).cloned().unwrap_or_default();
+                    let mut record = json!({ "state": "Success", "progress": 100 });
+                    if asked.contains("ActivateLicense") {
+                        record["password"] = json!("Licence-Secret-7701");
+                    }
+                    if asked.contains("RequestLicense") && file {
+                        record["license"] = json!("PD94bWwgdmVyc2lvbj0iMS4wIj8+PGxpY2Vuc2VSZXF1ZXN0Pjwvc2xjPk0wMS1DMDEtMjYyLTAxLUFCMTJDRDwvc2xjPjwvbGljZW5zZVJlcXVlc3Q+");
+                    }
+                    json!({ "data": record })
+                }
+                "tasks/41?task=TaskCleanup" => json!({ "result": { "state": "Success" } }),
+                _ if line.starts_with("GET ") => json!({ "array": [] }),
+                _ => return (404, String::new()),
+            };
+            (200, answer.to_string())
+        });
+        (base, sent)
+    }
+
+    #[tokio::test]
+    async fn the_licence_is_activated_requested_and_changed_by_administrators_only_without_the_login_of_my_milestone_anywhere() {
+        let (milestone, sent) = licence_milestone(true);
+        let (app, at) = served("licence-tasks", None, true).await;
+        // The service account cleans up the records of tasks.
+        app.conn.connect(ConnectionSettings { server_url: milestone.clone(), username: "service".into(), password: Some("x".into()), ..Default::default() }).await.expect("the stand-in answers");
+        sign_in(&app, "boss-licence-7702", "boss", true, &milestone);
+        sign_in(&app, "sub-licence-7703", "sub", false, &milestone);
+        let json = ("Content-Type", "application/json");
+        let boss = [("Cookie", "oxc_session=boss-licence-7702"), json];
+        let activate = json!({ "userName": "owner@mail.example", "password": "Licence-Secret-7701", "automatic": true }).to_string();
+        // Not for who is no administrator, and nothing sent for them.
+        assert_eq!(ask(at, "POST", "/api/licenses/activate", &[("Cookie", "oxc_session=sub-licence-7703"), json], &activate).await, (403, licenses::ADMINS_ONLY.into()));
+        assert!(sent.lock().unwrap().is_empty());
+        // Checked before anything goes out.
+        assert_eq!(ask(at, "POST", "/api/licenses/activate", &boss, "{\"userName\":\"x\"}").await, (400, "Give the user name and password of My Milestone.".into()));
+        assert_eq!(ask(at, "POST", "/api/licenses/change", &boss, "{\"license\":\"not base64!\"}").await, (400, "The file did not arrive whole. Choose it again.".into()));
+        assert_eq!(ask(at, "POST", "/api/licenses/truncate", &boss, "{}").await.0, 404);
+        assert!(sent.lock().unwrap().is_empty());
+
+        // Online: the login goes to Milestone as it came, the record that repeats it is cleaned up, and the page is answered.
+        let (status, said) = ask(at, "POST", "/api/licenses/activate", &boss, &activate).await;
+        assert_eq!(status, 200, "{said}");
+        assert!(!said.contains("Licence-Secret-7701") && said.contains("\"slc\""), "{said}");
+        {
+            let sent = sent.lock().unwrap();
+            assert!(sent.iter().any(|x| x.starts_with("licenseInformations/11111111-2222-4333-8444-555555555555?task=ActivateLicense ") && x.contains("\"activationAutomatic\":true") && x.contains("\"userName\":\"owner@mail.example\"")), "{sent:?}");
+            assert!(sent.iter().any(|x| x.starts_with("tasks/41?task=TaskCleanup")), "the record with the password is cleaned up: {sent:?}");
+        }
+        // The other ways: each its task, each its entry.
+        let (status, said) = ask(at, "POST", "/api/licenses/request", &boss, "{}").await;
+        let file: Value = serde_json::from_str(&said).unwrap();
+        assert!(status == 200 && file["file"].as_str().is_some_and(|f| f.starts_with("PD94bWwg")), "{said}");
+        assert_eq!(ask(at, "POST", "/api/licenses/stop-automatic", &boss, "{}").await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/licenses/activated", &boss, "{\"license\":\"PGxpYz4=\"}").await.0, 200);
+        assert_eq!(ask(at, "POST", "/api/licenses/change", &boss, "{\"license\":\"PGxp\\nYz4=\"}").await.0, 200);
+        let tasks: Vec<String> = sent.lock().unwrap().iter().filter_map(|x| x.split_once("?task=").map(|(_, t)| t.split(' ').next().unwrap_or("").to_string())).filter(|t| t != "TaskCleanup").collect();
+        assert_eq!(tasks, ["ActivateLicense", "RequestLicense", "StopAutomaticLicenseActivation", "UpdateLicense", "ChangeLicense"]);
+        assert!(sent.lock().unwrap().iter().any(|x| x.contains("ChangeLicense {\"license\":\"PGxpYz4=\"}")), "the file without its line breaks");
+        let entries: Vec<(String, bool)> = app.store.audit_page("licen", 0, 20).0.into_iter().map(|a| (format!("{}: {}", a.action, a.detail), a.success)).collect();
+        for (action, detail) in [("Licence activated online", "automatic activation: on"), ("Licence request file made", ""), ("Automatic licence activation stopped", ""), ("Activated licence file taken", "5 bytes"), ("Licence file changed", "5 bytes")] {
+            assert!(entries.iter().any(|(e, ok)| *ok && e == &format!("{action}: {detail}")), "{action}: {entries:?}");
+        }
+        let everything = format!("{entries:?}{:?}", crate::log::seen());
+        assert!(!everything.contains("Licence-Secret-7701") && !everything.contains("owner@mail.example"), "the login of My Milestone is nowhere");
+
+        // A request that hands out no file says so, and Activity has it as not done.
+        let (milestone, _) = licence_milestone(false);
+        sign_in(&app, "boss-licence-7704", "boss", true, &milestone);
+        let (status, said) = ask(at, "POST", "/api/licenses/request", &[("Cookie", "oxc_session=boss-licence-7704"), json], "{}").await;
+        assert_eq!((status, said.as_str()), (502, "Milestone made the request but handed out no file. Make it in Management Client."));
+        assert!(app.store.audit_page("Licence request file made", 0, 5).0.iter().any(|a| !a.success));
     }
 
     // ---------- the server report

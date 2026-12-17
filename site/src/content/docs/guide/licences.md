@@ -30,6 +30,16 @@ its last four characters.
 - When you [replace a hardware](../hardware/#replace), the dialog reminds you that a device with another MAC
   address counts as new hardware for the licence.
 
-## Not built
+## Activating
 
-Activating, requesting and changing licences is <span class="oxc-planned">Planned</span>. Use Management Client.
+Members of the Administrators role activate the licence on the same page:
+
+- **Activate online…**: the user name and password of My Milestone. The management server sends the licence to
+  Milestone and takes what comes back; the login is not kept, and Activity does not name it. Tick **Activate
+  automatically from now on** to have changes of devices activated by themselves.
+- Without internet at the management server, the menu **⋯**: **Make a request file…** downloads a file to activate
+  at My Milestone on another computer, and **Take the activated file…** takes the file you get back.
+- **Change the licence file…** puts another licence of Milestone in the place of this one.
+- **Stop automatic activation…** (while it is on): changes are then activated by hand.
+
+Each of these is one entry in [Activity](../activity-log/).

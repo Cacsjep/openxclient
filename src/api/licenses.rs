@@ -5,8 +5,14 @@
 //! be "N/A". The page is read with the login of who looks, and the software licence code leaves
 //! the service in full only for a built-in administrator. The figures of the device licences are
 //! also read with the login of the service, for the Overview and for adding a hardware: those
-//! never carry a licence code. Activation is not built: Milestone offers the tasks for it
-//! (ActivateLicense, RequestLicense, ChangeLicense, UpdateLicense, StopAutomaticLicenseActivation).
+//! never carry a licence code.
+//!
+//! Activation (`act`, administrators only, with their own login): online with a login of My Milestone
+//! (ActivateLicense, the login passed through and never kept), automatic activation stopped
+//! (StopAutomaticLicenseActivation), a request file for activation elsewhere (RequestLicense), the file
+//! activated elsewhere taken (UpdateLicense) and another licence file (ChangeLicense). [D] from the
+//! OpenAPI text: none of these tasks was ever called (section 6.9 of the guide); the answer of
+//! ActivateLicense repeats the password, so a task's answer never leaves the service as it came.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -17,7 +23,7 @@ use axum::http::{Method, StatusCode};
 use axum::{Extension, Json};
 use serde_json::{json, Value};
 
-use super::{fail, ApiError, App, Me, R};
+use super::{bad, fail, note, not_too_often, ApiError, App, Me, R};
 use crate::milestone::{Milestone, MsError};
 
 /// How Milestone calls the licences of cameras and other devices.
@@ -323,6 +329,161 @@ pub async fn get_devices(State(app): State<App>) -> Json<Value> {
     view["warnings"] = warnings(&details).into_iter().map(|(level, text)| json!({ "level": level, "text": text })).collect();
     *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((client.base().to_string(), changes, Instant::now(), view.clone()));
     Json(view)
+}
+
+/// Who may activate: what Milestone's Management Client asks too. Not the sentence of OpenXClient's own areas (5.4).
+pub(crate) const ADMINS_ONLY: &str = "Only members of the Administrators role in Milestone may activate or change the licence.";
+
+/// The licence file of a request, in base64: at most 1 MiB of file.
+const FILE_AT_MOST: usize = 1_400_000;
+/// How long a licence task is followed; activation online asks Milestone's own servers.
+const TASK_WITHIN: Duration = Duration::from_secs(120);
+
+/// What an administrator asks to be done with the licence, checked.
+enum Act {
+    Online { user: String, password: String, automatic: bool },
+    StopAutomatic,
+    Request,
+    /// `activated`: the file Milestone activated elsewhere (UpdateLicense); else another licence (ChangeLicense).
+    File { content: String, activated: bool },
+}
+
+impl Act {
+    fn checked(what: &str, body: &Value) -> Result<Act, ApiError> {
+        let text = |key: &str| body[key].as_str().map(str::trim).unwrap_or("");
+        Ok(match what {
+            "activate" => {
+                let (user, password) = (text("userName"), body["password"].as_str().unwrap_or(""));
+                if user.is_empty() || password.is_empty() {
+                    return Err(bad("Give the user name and password of My Milestone."));
+                }
+                if user.chars().count() > 256 || password.chars().count() > 256 || user.chars().any(char::is_control) {
+                    return Err(bad("This user name or password is too long."));
+                }
+                Act::Online { user: user.to_string(), password: password.to_string(), automatic: body["automatic"].as_bool().unwrap_or(false) }
+            }
+            "stop-automatic" => Act::StopAutomatic,
+            "request" => Act::Request,
+            "activated" | "change" => {
+                let content: String = text("license").chars().filter(|c| !c.is_ascii_whitespace()).collect();
+                if content.is_empty() {
+                    return Err(bad("Choose a licence file."));
+                }
+                if content.len() > FILE_AT_MOST {
+                    return Err(bad("This file is too large for a licence file."));
+                }
+                if !content.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=') || !content.len().is_multiple_of(4) {
+                    return Err(bad("The file did not arrive whole. Choose it again."));
+                }
+                Act::File { content, activated: what == "activated" }
+            }
+            _ => return Err(fail(StatusCode::NOT_FOUND, "There is no such thing to do with the licence.")),
+        })
+    }
+
+    fn task(&self) -> &'static str {
+        match self {
+            Act::Online { .. } => "ActivateLicense",
+            Act::StopAutomatic => "StopAutomaticLicenseActivation",
+            Act::Request => "RequestLicense",
+            Act::File { activated: true, .. } => "UpdateLicense",
+            Act::File { activated: false, .. } => "ChangeLicense",
+        }
+    }
+
+    fn body(&self) -> Value {
+        match self {
+            Act::Online { user, password, automatic } => json!({ "activationAutomatic": automatic, "userName": user, "password": password }),
+            Act::File { content, .. } => json!({ "license": content }),
+            Act::StopAutomatic | Act::Request => json!({}),
+        }
+    }
+
+    /// What the task does, for a sentence of how it failed.
+    fn doing(&self) -> &'static str {
+        match self {
+            Act::Online { .. } => "Activating the licence online",
+            Act::StopAutomatic => "Stopping automatic activation",
+            Act::Request => "Making the request file",
+            Act::File { activated: true, .. } => "Taking the activated licence file",
+            Act::File { activated: false, .. } => "Changing the licence file",
+        }
+    }
+
+    /// The entry of Activity: action and detail.
+    fn words(&self) -> (&'static str, String) {
+        match self {
+            Act::Online { automatic, .. } => ("Licence activated online", format!("automatic activation: {}", if *automatic { "on" } else { "off" })),
+            Act::StopAutomatic => ("Automatic licence activation stopped", String::new()),
+            Act::Request => ("Licence request file made", String::new()),
+            Act::File { content, activated: true } => ("Activated licence file taken", format!("{} bytes", size(content))),
+            Act::File { content, activated: false } => ("Licence file changed", format!("{} bytes", size(content))),
+        }
+    }
+}
+
+/// How large the file is that `content` (checked base64) holds.
+fn size(content: &str) -> usize {
+    content.len() / 4 * 3 - content.bytes().rev().take_while(|&b| b == b'=').count()
+}
+
+/// The request file in what a task answered: the longest text that is base64 of some length. [U] where
+/// Milestone puts it is not documented; the names of what came are written to the log when none is found.
+fn request_file(ended: &Value) -> Option<String> {
+    fn walk<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+        match v {
+            Value::String(s) if s.len() >= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=\r\n".contains(&b)) => out.push(s),
+            Value::Object(o) => o.values().for_each(|v| walk(v, out)),
+            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut found = vec![];
+    walk(ended, &mut found);
+    found.into_iter().max_by_key(|s| s.len()).map(|s| s.chars().filter(|c| !c.is_ascii_whitespace()).collect())
+}
+
+/// `POST /api/licenses/{what}`: `activate` (`{userName, password, automatic}`), `stop-automatic`, `request`,
+/// `activated` and `change` (`{license}`: the file in base64). Administrators only, with their own login; each
+/// task is sent once and followed to its end, then the licence is read again and the page answered (a request
+/// also with `file`). One Activity entry per outcome; the login of My Milestone is in none of it.
+pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, axum::extract::Path(what): axum::extract::Path<String>, Json(body): Json<Value>) -> R {
+    if !me.admin {
+        return Err(fail(StatusCode::FORBIDDEN, ADMINS_ONLY));
+    }
+    let act = Act::checked(&what, &body)?;
+    not_too_often(&me.user, "licence changes", 6)?;
+    let (action, detail) = act.words();
+    let done: Result<Value, ApiError> = async {
+        let (id, _) = licence_id(&me.client).await?;
+        let started = me.client.call_once(Method::POST, &format!("licenseInformations/{id}?task={}", act.task()), act.body()).await?;
+        super::devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, TASK_WITHIN, act.doing(), (&me.user, "licence")).await
+    }
+    .await;
+    // Whatever came of it, the licence may be another now.
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    app.conn.invalidate();
+    let file = match (&act, &done) {
+        (Act::Request, Ok(ended)) => match request_file(ended) {
+            Some(file) => Some(file),
+            None => {
+                let keys: Vec<&str> = ended.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+                crate::warn!("the licence request answered no file keys={}", keys.join(","));
+                const NO_FILE: &str = "Milestone made the request but handed out no file. Make it in Management Client.";
+                note(&app, &me.user, action, &detail, &Err::<(), _>(NO_FILE.to_string()));
+                return Err(fail(StatusCode::BAD_GATEWAY, NO_FILE));
+            }
+        },
+        _ => None,
+    };
+    note(&app, &me.user, action, &detail, &done);
+    done?;
+    let [info, products, overview, details] = read(&me.client, true).await?;
+    let mut answer = page(&info, &products, &overview, &details, true);
+    if let Some(file) = file {
+        answer["file"] = json!(file);
+    }
+    Ok(Json(answer))
 }
 
 #[cfg(test)]

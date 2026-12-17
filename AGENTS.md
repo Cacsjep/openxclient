@@ -291,7 +291,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\logcsv.rs` | Activity, the log and Milestone's logs as CSV (`audit/csv`, `log/csv`, `milestone/logs/{kind}/csv`): the filtering of the pages (`Store::audit_below`, `log_filter`, `mslogs::read`), the upper ends, `file` (sent piece by piece, every cell through `log::scrub` and `csv_cell`, `X-Left-Out`). |
 | `api\external.rs` | Sign-in through an external identity provider (5.8): `Flows` (sign-ins on their way, what is known of Milestone's identity server: `known`, `taken`), routes `signin/providers`, `start`, `finish`; `own_address` (where the browser comes back to), `for_browser` (Milestone's address as the browser reaches it), `check_id_token`, `name_here`. |
 | `api\loginproviders.rs` | The provider, its registered claims and the claims of a role at Milestone (6.1), `admin_only`, with the user's own login: allow-list `Asked` / `wanted`, the redirect addresses (`address`), which roles go by a claim (`list`). |
-| `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`). |
+| `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`).; activation by an administrator, `act`: online, stop automatic, request file, activated file, another licence file, 6.9). |
 | `api\rules.rs` | Rules (section 6.17): look-ahead (`draft`, `look_ahead`, `undo_look_ahead`), check of a whole rule (`checked_rule`, `each_once`: an action named twice is refused, `plugin_stop`, route `draft/stop`), making one switched off (`make`, `held_back`, `finish_off`), read-back after every write (`read_back`), readings before a write that blame no rule (`read_rule`, `rules_readable`, `cannot_read`), failure after a new rule (`after_made`), plug-ins of `…PluginOnDevices` (`plugin_choices`), change, make anew (`replace`), copy, delete, `remove_unreadable` (SOAP, administrators only). Also what a link may name (`things`; plug-in items and kinds too), names of links and why one has none (`names_and_why`, `one_of`, `BUILT_IN`; plug-in items and kinds of `plugin_things`, `plugin_name`, `plugin_of`; `why_no_event`), real kinds of `mipItems` (`items_known`, `real_kinds`), event names (`event_name`, the kept `eventTypes` of `event_types`; `kept`: what many lists share, five minutes per login that read it, `failed_lately`: a failed reading kept a minute; `shared`: that login is the service account's; `keeps_anything`, `forget_kept_of` for `changes.rs`). The list (`list`) hands every rule over whole with `names`, `events` and `why` (6.17). |
 | `api\rule_stops.json` | The 18 built-in stop actions of a rule as measured on 2026 R2, with parameters and defaults; plug-in actions are not in it (`plugin_stop` asks Milestone). |
 | `api\alarmstats.rs` | The alarm statistics: the alarms of a range (`read`, from its end backwards, 6.16), as rows for the page (`stats`), as CSV (`csv`, through `logcsv.rs`) and as one page of PDF (`pdf`, `Counts`, `draw`, by the clock of the service). |
@@ -369,7 +369,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `role.js` | Role editor: members, overall security, device permissions with origin, Clear dialogs. |
 | `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`; `storageTab` draws each storage as what happens to a recording, Record → Archive → Deleted, with the time and the schedule at each arrow), failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `idp.js` | The page External identity provider (Security, administrators; `mount`, so that it can become a tab): the settings with a save bar (`pageEdits`), Claims, Redirect addresses. Claims of a role are the tab Claims of `role.js`. |
-| `licenses.js` | Licence pages; `deviceLicences()` for the Overview figure. |
+| `licenses.js` | Licence pages; `deviceLicences()` for the Overview figure; for administrators "Activate online…" and a menu with the request file, the activated file, another licence file and stopping automatic activation (`activation`). |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
@@ -595,7 +595,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | 60 | checks of the redirect address (page External identity provider); PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
    | 20 | external sign-ins begun, per address (100 for all); alarm statistics read; alarm list (newest 1000; changes 500) |
-   | 6 | Activity, Log and Milestone's logs as CSV (together); alarm statistics as a file; statistics as CSV |
+   | 6 | Activity, Log and Milestone's logs as CSV (together); alarm statistics as a file; statistics as CSV; licence tasks (all five together) |
 
    Two give what there is instead of a 429: `data?refresh` (30 a minute throw the shared reading away,
    more get the cached answer) and `?fresh` of a device status (240, then the snapshot). **So no page
@@ -972,6 +972,7 @@ some failed; the page must show them.
 
 | Area | Entry names and details |
 | --- | --- |
+| Licence | "Licence activated online" (`automatic activation: on`), "Automatic licence activation stopped", "Licence request file made", "Activated licence file taken" / "Licence file changed" (`N bytes`); never the login of My Milestone. |
 | Own | "Statistics downloaded" (`<tab>, <from> to <to>; N rows as CSV`), "Statistics settings changed" (`kept: on -> off; at most: 1024 MB -> 2048 MB`), "Statistics deleted" (`N MB`), "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
 | Users and roles | "Playback limit changed" (`<role>: camera “x”: always → time profile “Day shift”, the last 4 hours`). "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
@@ -1654,6 +1655,8 @@ code is shown in full to administrators and as dots plus the last four character
   field (`{"field":["sentence"]}`) never names a field named like a secret (`milestone::validation`),
   and a SOAP fault says only its own sentence, cut before any markup and scrubbed (`remove_rule`).
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
+- The login of My Milestone for licence activation (6.9) goes to Milestone once and is never kept, logged or written to
+  Activity, nor its user name.
 
 ### 5.6 Certificate
 
@@ -1925,7 +1928,7 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 | Basic user | `ChangePasswordBasicUser` | [C] |
 | Failover groups | `MoveFailoverGroup` | [D] and code |
 | Time profile (Calendar) | `AddAppointment`, `AddRecurringAppointment`, `RemoveAppointment`, `RemoveRecurringAppointment` (a body that lacks keys runs with defaults; 6.17) | [M] |
-| Licence | `ActivateLicense`, `RequestLicense`, `ChangeLicense`, `UpdateLicense`, `StopAutomaticLicenseActivation` | [D], not built |
+| Licence | `ActivateLicense`, `RequestLicense`, `ChangeLicense`, `UpdateLicense`, `StopAutomaticLicenseActivation` | [D], built, never called (6.9) |
 
 ### 6.5 Permissions
 
@@ -2150,7 +2153,17 @@ devices of an own simulated hardware, each read back):
   **it shows no more than the Management Client**; an add-on row appears only when something of it is
   in use, in grace or without a licence. Rows the client adds from its own plug-ins (for example
   "Arcules Camera") are not in the API and not on the page.
-- Never show the licence code to non-administrators (5.4). Activation is not built.
+- Never show the licence code to non-administrators (5.4).
+- **Activation** (`POST /api/licenses/{what}`, administrators only, with their own login; owner's decision 2026-12-17: built
+  from the OpenAPI text, tried by the owner in the page). [D] all five are tasks of `licenseInformations/<id>`:
+  `ActivateLicense {activationAutomatic, userName, password}` (a login of My Milestone; the task's answer repeats the
+  password, so it goes through `devadmin::follow`, which takes secrets out and cleans the record up), `RequestLicense` (no body),
+  `UpdateLicense {license}` and `ChangeLicense {license}` (the file in base64), `StopAutomaticLicenseActivation`. Each is sent
+  once and followed for 120 s; then the licence is read again. [U] everything about the calls: whether they answer at once or
+  with a task, where RequestLicense puts the file (the service takes the longest base64 text of the answer, `request_file`, and
+  writes the names of the keys to the log when there is none), which of `UpdateLicense` and `ChangeLicense` takes the file of
+  a request, the name of a request file (the page writes `<code>.lrq`), and what Milestone needs of the computer for online
+  activation.
 - [M] An unlicensed camera is Enabled, not Started, with `ErrorNotLicensed`; [C] the recorder closes
   the video socket right after `live` for it.
 
@@ -2985,7 +2998,7 @@ A test system is somebody's working video system. These rules are not optional.
      even without counts).
    - `UpdateFirmwareHardware`, `ReplaceHardware`, `MoveHardware`, `ChangePasswordHardware` with
      `updatePasswordOnDevice`.
-   - Licence tasks (`ActivateLicense`, `ChangeLicense`, …).
+   - Licence tasks (`ActivateLicense`, `ChangeLicense`, …): only the owner, through the page (6.9).
    - `DELETE` of hardware, storages (their archives go too), archives, roles, users, recording servers.
 4. **Reducing a storage's size or retention deletes or archives recordings at once.** So does removing
    hardware.
@@ -3064,6 +3077,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
   exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server.
 - Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).
+- Licence activation online and offline, another licence file, automatic activation stopped (6.9).
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
   server report for administrators (2.8), Milestone audit and system logs, own certificate, installer.
 - Viewing mode: tree of cameras, camera groups, own views (private or shared by an administrator) and
@@ -3114,6 +3128,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol (the camera was offline, 6.13),
   the rule actions new device settings, remote recordings between two times and event on another site (6.17), an
   output switched by hand (only against a stand-in, 6.8).
+- Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
@@ -3140,8 +3155,7 @@ After that:
    camera has a microphone (needs one switched on at the test system).
 5. The lists for the rule actions that name a video wall layout, an archive or a Matrix.
 6. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-7. Licence activation.
-8. Export: audio (no microphone of the test system records).
+7. Export: audio (no microphone of the test system records).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
