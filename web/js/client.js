@@ -1,7 +1,7 @@
 // What this browser shows and how: the theme of the page and how the cells of the Viewing mode look.
 // Kept in the browser, for whoever signs in at it, and changed from the "Client Settings" button in the corner.
 //
-//   client.stats | name | dots | fit | sound     how it is now
+//   client.stats | name | dots | fit | sound | adaptive     how it is now
 //   client.keys                          the key that opens the smart bar ("Ctrl+K"), comboOf(event) writes a key press the same way
 //   theme() / setTheme(value)            the theme of the page
 //   onClient(fn)                         told after a change; answers how to end that
@@ -13,7 +13,7 @@ import { chime } from './chime.js';
 
 const KEY = 'oxc.client';
 const THEME = 'oxc.theme'; // read by web\theme.js before the page is drawn
-const VALUES = { stats: [false, true], name: ['always', 'hover'], dots: [false, true], fit: ['keep', 'fill'], sound: [false, true] }; // the first is the default
+const VALUES = { stats: [false, true], name: ['always', 'hover'], dots: [false, true], fit: ['keep', 'fill'], sound: [false, true], adaptive: [true, false] }; // the first is the default
 
 const KEYS = 'Ctrl+K'; // the smart bar's key unless another was chosen
 
@@ -123,6 +123,7 @@ export function openSettings({ install = null } = {}) {
     oneOf('Camera name', client.name, [['always', 'Always'], ['hover', 'On hover']], (v) => change('name', v)),
     oneOf('Picture', client.fit, [['keep', 'Keep aspect ratio'], ['fill', 'Fill the pane']], (v) => change('fit', v)),
     onOff('Recording and motion dots', 'dots'),
+    onOff('Adaptive streaming', 'adaptive'),
     onOff('Stream statistics', 'stats'),
     onOff('Sound for a new alarm', 'sound'));
   d.addEventListener('close', (e) => {

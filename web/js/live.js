@@ -1,6 +1,6 @@
 // Live video of one camera, as a tile or large.
 //
-//   const view = liveView({ cameraId, name, size: 'tile' | 'full', state: row });
+//   const view = liveView({ cameraId, name, size: 'tile' | 'full' | '<w>x<h>', state: row });
 //   box.append(view.el); view.start();
 //
 //   view.el              the element: a 16:9 box (tile) or one that fills its place (full)
@@ -19,7 +19,9 @@
 //   liveStats()          { views, sockets, decoders, ticking }: what is alive, for checks
 //
 // Options besides the four above: `open: false` (a tile that does not open the full view on a
-// press) and `log(event, detail)` (told what happens, for tests).
+// press), `onSize(width, height)` (told the size of the picture when it is new or changes; a size
+// '<w>x<h>' asks for the smallest stream that covers that many pixels, a tile without a press) and
+// `log(event, detail)` (told what happens, for tests).
 //
 // The service sends the camera's own video (H.264, H.265, AV1) in a WebSocket; WebCodecs decodes it and
 // the newest picture is drawn on a canvas. Where the browser cannot decode it, the view asks for
@@ -147,7 +149,7 @@ export async function decodable(cfg) {
   return ok;
 }
 
-export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null }) {
+export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null }) {
   const tile = size !== 'full';
   let row = state || {};
   let started = false;
@@ -197,6 +199,8 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   const stats = tally();
   let times = 1; // how many times as large the picture is shown
   let fills = false; // stretched to the element, not fitted into it
+  let picW = 0; // the size of the last picture, for onSize
+  let picH = 0;
 
   const say = (event, detail = '') => { if (log) log(event, detail); };
 
@@ -351,6 +355,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     try { ctx.drawImage(image, 0, 0, cw, ch); } catch { /* a picture the canvas refuses is skipped */ }
     image.close();
     stats.drew(w, ht);
+    if (onSize && (w !== picW || ht !== picH)) { picW = w; picH = ht; onSize(w, ht); }
     const now = performance.now();
     aliveAt = now;
     seeded = false;
@@ -386,7 +391,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     nextLook = performance.now() + LOOK_EVERY;
     const mine = epoch;
     let socket;
-    try { socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${tile ? 'tile' : 'full'}`)); } catch { return; }
+    try { socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${size}`)); } catch { return; }
     const done = () => { clearTimeout(timer); socket.onmessage = null; try { socket.close(); } catch { /* gone already */ } };
     const timer = setTimeout(done, 10_000);
     socket.binaryType = 'arraybuffer';
@@ -586,7 +591,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     connectAt = performance.now();
     let socket;
     try {
-      socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${tile ? 'tile' : 'full'}`));
+      socket = new WebSocket(socketUrl(`live/${encodeURIComponent(cameraId)}?size=${size}`));
     } catch {
       phase = 'final';
       card = { kind: 'error', text: 'This browser did not open the connection for the live view.' };

@@ -10,9 +10,11 @@ short line in plain words (what the user gets, not how).
 ### Added
 
 - The smart bar changes each Viewing setting of the Client Settings at once: stream statistics, recording and motion dots, camera name, picture and the sound of a new alarm.
+- Client Setting **Adaptive streaming** (on): a live cell is sent the camera's smallest live stream that is large enough for it.
 
 ### Changed
 
+- A live cell asks for its stream by its real size on the screen and the shape of the camera's picture, upright cameras too, not one small size for every cell in a grid.
 - The feature completeness page is one table that can be searched, filtered by status, plan, effort and client, grouped and sorted; the address keeps the choice, so a view can be shared.
 
 ## [0.3.0] - 2026-12-17

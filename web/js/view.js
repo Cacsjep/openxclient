@@ -171,6 +171,7 @@ function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
 export function mountViewing({ tools, target = '', configure = null }) {
   let dead = false;
   let cams = new Map(); // id → { id, name, ptz, live, playback, move, preset }
+  const aspects = new Map(); // camera id → width / height of its live picture, as it came last (a camera turned upright is below 1)
   let groups = [];
   let views = [];
   let xgroups = null; // null: not read yet
@@ -821,6 +822,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function endCells() {
     cancelAnimationFrame(frame);
     clearInterval(figuresTimer);
+    resized.disconnect();
     for (const c of cells) { clearTimeout(c.resize); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     line?.destroy();
@@ -921,7 +923,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function liveInto(c, size) {
     const before = c.live?.el.querySelector('canvas');
     const poster = before && before.width > 16 ? before : null;
-    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster });
+    const onSize = (w, ht) => { if (Math.abs(w / ht - (aspects.get(c.cam.id) || 0)) > 0.01) { aspects.set(c.cam.id, w / ht); sharpen(c); } };
+    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster, onSize });
     if (c.live) { c.live.el.replaceWith(next.el); c.live.destroy(); } else c.box.prepend(next.el);
     c.live = next;
     c.size = size;
@@ -939,7 +942,29 @@ export function mountViewing({ tools, target = '', configure = null }) {
     clearTimeout(first.resize);
     if (sizeOf(first) !== first.size) first.resize = setTimeout(() => { if (cells.includes(first) && sizeOf(first) !== first.size) liveInto(first, sizeOf(first)); }, 700);
   }
-  const sizeOf = (first) => (cells.length === 1 || cells.some((x) => (x.same || x) === first && (x.index === big || x.zoom?.z > 1)) ? 'full' : 'tile');
+  /** What the live connection of a camera asks for: the smallest stream that covers its picture as the cells of the camera show it, in the
+   *  camera's own shape (16:9 until a picture said otherwise), on steps the viewers share; the full stream while zoomed, beyond the last step
+   *  and with the Client Setting "Adaptive streaming" off. */
+  function sizeOf(first) {
+    const all = cells.filter((x) => (x.same || x) === first);
+    if (!client.adaptive || all.some((x) => x.zoom?.z > 1)) return 'full';
+    const a = aspects.get(first.cam.id) || 16 / 9;
+    const dpr = window.devicePixelRatio || 1;
+    let need = 0; // the longer side of the picture as it is shown, in pixels of the screen
+    for (const x of all) {
+      const w = x.box.clientWidth * dpr;
+      const ht = x.box.clientHeight * dpr;
+      if (!w || !ht) continue;
+      const shownH = Math[client.fit === 'fill' ? 'max' : 'min'](w / a, ht);
+      need = Math.max(need, shownH * Math.max(a, 1));
+    }
+    const step = STEPS.find((s) => s >= need);
+    if (!step) return 'full';
+    return a >= 1 ? `${step}x${Math.round(step / a)}` : `${Math.round(step * a)}x${step}`;
+  }
+  const STEPS = [480, 640, 960, 1280, 1920]; // as live.rs takes them
+  // A cell that changes its size (the window, an enlarged cell, the side) may need another stream; sharpen() waits until it rests.
+  const resized = new ResizeObserver(() => { for (const c of cells) if (c.live && !c.same) sharpen(c); });
 
   function render() {
     // Recordings stay where they were when the grid is built again (another layout, a camera dropped in, another view): the time, and playing.
@@ -1019,6 +1044,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       return c;
     });
     grid.append(...cells.map((c) => c.box));
+    for (const c of cells) resized.observe(c.box);
     const withCam = cells.filter((c) => c.cam);
     if (mode === 'live') {
       const firstOf = new Map(); // a camera is watched once, however many cells show it
@@ -1026,7 +1052,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         if (!c.cam.live) { c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), NO_LIVE)); continue; }
         if (firstOf.has(c.cam.id)) { c.same = firstOf.get(c.cam.id); c.mirror = mirrorOf(c, c.same); c.box.prepend(c.mirror.el); continue; }
         firstOf.set(c.cam.id, c);
-        const size = cells.length === 1 ? 'full' : 'tile';
+        const size = sizeOf(c);
         const again = spare.get(`${c.cam.id} ${size}`);
         if (again) { spare.delete(`${c.cam.id} ${size}`); c.live = again; c.size = size; c.box.prepend(again.el); } else liveInto(c, size);
         // The live picture first, the tools of the cell over it (below).

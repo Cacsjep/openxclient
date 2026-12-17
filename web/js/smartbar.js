@@ -170,6 +170,7 @@ function viewingSettings(cmd) {
     client.dots ? cmd('Hide recording and motion dots', ic('camera'), set('dots', false), `${words} rec`) : cmd('Show recording and motion dots', ic('camera'), set('dots', true), `${words} rec`),
     client.name === 'always' ? cmd('Camera name on hover', ic('tag'), set('name', 'hover'), `${words} title label`) : cmd('Camera name always', ic('tag'), set('name', 'always'), `${words} title label`),
     client.fit === 'keep' ? cmd('Fill the pane', ic('square'), set('fit', 'fill'), `${words} picture aspect ratio stretch`) : cmd('Keep aspect ratio', ic('square'), set('fit', 'keep'), `${words} picture fill pane`),
+    client.adaptive ? cmd('Adaptive streaming off', ic('pulse'), set('adaptive', false), `${words} stream resolution bandwidth full`) : cmd('Adaptive streaming on', ic('pulse'), set('adaptive', true), `${words} stream resolution bandwidth small`),
     client.sound ? cmd('Sound for a new alarm off', ic('bell'), set('sound', false), `${words} chime mute`) : cmd('Sound for a new alarm on', ic('bell'), set('sound', true), `${words} chime`),
   ];
 }
