@@ -643,9 +643,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {} }) {
  * pointer (20 s to 6 h in sight); the arrow keys go 5 s (Shift: 30 s). When the clock plays out of sight the band follows
  * it. `now()` is the time of the clock, `seek(time, exact)` goes there; `home()` shows the span round the moment again.
  * The rows of what is in sight and as much on both sides are read with one request (`archive/timelines`), once the
- * band has rested 120 ms.
+ * band has rested 120 ms. Without a `mark` (one camera played in a live cell) the moment is only where the band begins.
  */
-export function momentTimeline({ moment, cameras, now, seek, before = MIN, after = 2 * MIN }) {
+export function momentTimeline({ moment, cameras, now, seek, before = MIN, after = 2 * MIN, mark = true }) {
   const canvas = h('canvas', { class: 'tl-canvas' });
   const el = h('div', { class: 'tline mtl', tabindex: '0', role: 'slider', 'aria-label': 'Time of the recordings' }, h('div', { class: 'tl-band' }, canvas));
   const ctx = canvas.getContext('2d');
@@ -757,7 +757,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     // The moment: a mark through the rows with a small flag above; out of sight, its flag stands dimmed at the edge it lies beyond.
     const mx = Math.round(x(moment));
     ctx.fillStyle = colour('--mtl-moment');
-    if (mx >= 0 && mx <= w) {
+    if (!mark) { /* no moment to show */ } else if (mx >= 0 && mx <= w) {
       ctx.fillRect(mx - 1, 0, 2, below + 3);
       ctx.beginPath(); ctx.moveTo(mx - 5, 0); ctx.lineTo(mx + 5, 0); ctx.lineTo(mx, 5); ctx.closePath(); ctx.fill();
     } else {

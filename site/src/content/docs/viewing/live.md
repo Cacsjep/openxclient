@@ -40,6 +40,19 @@ comes into the cell or you pick something else in the tree.
 
 While **PTZ control** is on, the wheel and the pointer move the camera, and the picture is shown whole.
 
+## One camera back in time
+
+Something happened a moment ago and the other cameras should stay live: move over the picture and press
+**Play the recordings of this camera**, beside the button that saves the picture. This cell plays from 30 seconds ago, with
+play and pause, the time and a small timeline at its foot:
+
+- press the timeline to go to a time, drag it to move along, use the wheel or two fingers to zoom it;
+- drag the line of the clock to search through the recording;
+- ← and → go five seconds, with Shift 30 seconds, once the timeline was pressed.
+
+The same button brings the live picture back. PTZ is not offered meanwhile. Up to four cameras of one person play this way at once. The
+button needs the **Playback** permission of the camera; whoever is asked for a reason in Archive is asked here too.
+
 ## Stream statistics
 
 Switch on **Stream statistics** in the [Client Settings](../views/#client-settings), and every cell shows over its picture what

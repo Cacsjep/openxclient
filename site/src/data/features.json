@@ -206,7 +206,7 @@
       "title": "Playback and investigation",
       "items": [
         { "name": "Playback with a timeline", "client": "sc", "status": "built", "text": "Up to 16 cameras on one clock (a setting, up to 64), a row per camera with recordings and motion, ¼× to 32×, backwards, single pictures, previous and next recording, a moment to type.", "where": "archive.rs, archive.js; /api/archive, /api/archive/timelines", "docs": "viewing/archive/" },
-        { "name": "Independent playback per camera", "client": "sc", "status": "missing", "plan": "planned", "effort": "medium", "text": "All cameras of a view play on one clock." },
+        { "name": "Independent playback per camera", "client": "sc", "status": "built", "text": "In Live: a button on the picture plays the recordings of that camera in its own cell, with a small timeline; up to four at once.", "where": "view.js, archive.js" },
         { "name": "Bookmarks: see, make, change, delete", "client": "sc", "status": "missing", "plan": "planned", "effort": "high", "text": "Milestone documents bookmark management in its Server Command service (SOAP), which OpenXClient uses already for other calls. A rule can set a bookmark.", "source": "Milestone documentation" },
         { "name": "Search: motion, smart search, people and vehicles", "client": "sc", "status": "missing", "plan": "not planned", "effort": "extreme", "text": "No documented protocol for it was found; Smart Client does it through Milestone's .NET libraries (not verified in detail)." },
         { "name": "Sequence explorer", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The recordings of a camera are read already (previous and next recording)." },

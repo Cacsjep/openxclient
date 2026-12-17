@@ -379,7 +379,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `view.js` | Viewing mode: tree of cameras, own and XProtect views, grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). XProtect views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`). |
 | `tabs.js` | Tabs of the Viewing mode (`tabStrip`): row, pin, close, reorder, menu with "Sequence", the sequence (it waits while the wall's tab shows), the one tab of XVideo-Wall (`wall(shown, open)`, `unwall()` back to the tab before), Alt+1…9, keeping tabs in the browser (4.5). |
 | `wall.js` | The page's XVideo-Wall socket for the whole session (`startWall` after the sign-in, `stopWall` in `leave()`), reconnecting 2 s to 60 s, not after 4401; tells the service whether the Viewing mode shows (`wallViewing(handler)`); a word that comes while the Configuration shows waits (a toast) and is handed to the Viewing mode when it opens within the entry's time. |
-| `archive.js` | Archive: session socket (`archiveSession`), one WebCodecs player per cell, the timeline (`timeline()`, `cameras(list)`, `choose(id, begins)`, `marks(from, to)`; all rows in one request, `archive/timelines`). While rows are dragged the pointer owns the clock (`held`; `show()` leaves it alone), and while answers to seeks are on their way the clock keeps the time asked last (`owed`). `momentTimeline({moment, cameras, now, seek})`: the short timeline of the alarm dialog's "At the alarm" (a minute before to two after; press seeks, drag of the band pans, drag of the clock line scrubs, wheel and two fingers zoom 20 s to 6 h towards the pointer, arrows step 5 s / 30 s; the moment a blue mark, an arrow at the edge while out of sight; one `archive/timelines` request after the band rests 120 ms, only when the view leaves what was read or the zoom changes 1.5×; `home()`). |
+| `archive.js` | Archive: session socket (`archiveSession`), one WebCodecs player per cell, the timeline (`timeline()`, `cameras(list)`, `choose(id, begins)`, `marks(from, to)`; all rows in one request, `archive/timelines`). While rows are dragged the pointer owns the clock (`held`; `show()` leaves it alone), and while answers to seeks are on their way the clock keeps the time asked last (`owed`). `momentTimeline({moment, cameras, now, seek})`: the short timeline of the alarm dialog's "At the alarm" (a minute before to two after; press seeks, drag of the band pans, drag of the clock line scrubs, wheel and two fingers zoom 20 s to 6 h towards the pointer, arrows step 5 s / 30 s; the moment a blue mark, an arrow at the edge while out of sight; one `archive/timelines` request after the band rests 120 ms, only when the view leaves what was read or the zoom changes 1.5×; `home()`); with `mark: false` the one in a live cell that plays its recordings. |
 | `ptz.js` | PTZ layer over a live picture: ring, zoom, click to centre, presets (`presetMenu`; `go(name)` through its socket, after a stop), home; stops asking after a refusal. |
 | `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, the patrolling profiles, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetsPane` (the presets as rows with a ⋯ menu, below them the patrolling profiles: the content of the dialog "Edit presets…" and the tab Presets of a camera page). |
 | `patrols.js` | Patrolling profiles: `patrolList` (a card per profile in the look of the Storage tab: preset → after N seconds → preset …, from the top again, what comes when it ends), the dialog of one (`profileDialog`: rows with a grip, dragged or moved with ↑ ↓; presets added through `pickDialog`, several at once), `patrolEntries` (Start and Stop patrolling for the menu of a live cell; waits 1.5 s at most for `running`). |
@@ -484,7 +484,7 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   - `rules.unreadable`: ids of rules this service wrote that Milestone then could not read back; only
     these may be removed through SOAP (6.17).
   - Limits, read at the start: `liveMaxStreams` (64), `liveMaxViewers` (8, people per stream),
-    `archiveMaxSessions` (8), `archiveMaxPerUser` (2), `archiveMaxCells` (16, 1 to 64: cameras one
+    `archiveMaxSessions` (16), `archiveMaxPerUser` (4), `archiveMaxCells` (16, 1 to 64: cameras one
     archive session plays), `exportsMaxTotalGb` (20, 1 to 10000: all exports together).
   - `logLevel` (`{level, parts}`; Detailed and parts are never stored) and `logLimits`
     (`{fileMb, keepDays, totalMb}`, defaults 20 MB a file, 30 days, 500 MB together).
@@ -1236,6 +1236,13 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   "Edit presets…" for who may change them. The layer's button opens the same menu. Between the two stand the patrolling
   profiles of the camera: "Start patrolling “x”" (a submenu from two on), and "Stop patrolling “x”" while one runs, for every
   profile when the recording server does not say whether one does. A profile is shown from top to bottom like a storage.
+- **One camera plays its recordings in Live** (owner's decision: a button beside the snapshot button, the Archive mode stays as it
+  is): `replay` in `view.js`, shown with the Playback permission. The cell gets an archive session of its own (one camera, its own
+  clock, from 30 s ago, playing) over the live picture, and at its foot play / pause, the time and `momentTimeline` without a
+  mark (8 minutes before to 2 after). The live connection goes on behind it: further cells of the camera stay live, and the
+  button is back at once. It goes along with the camera when the grid is built again (tab, layout, drop), but not into the
+  tab of XVideo-Wall; Archive ends it. PTZ and presets are not offered meanwhile. Snapshot, zoom and statistics are those of the
+  recording. A reason (5.7) is asked at every press. Each such cell is one of the user's archive sessions (6.13).
 - Live tiles have no retry button: a waiting tile, or one in a final state, asks again by itself.
 - A layout is `{cols, rows, cells:[{x,y,w,h}]}` (at most 64 cells), checked by `Grid::check`; cameras
   keep their place by cell order. A layout with fewer cells says how many cameras "do not fit" before it
@@ -2236,7 +2243,7 @@ devices of an own simulated hardware, each read back):
   clock, and the page drops frames of an older one), time in ms (u64).
 - [M] A WebCodecs decoder **holds its last frames**: when nothing follows (pause, one step) the page
   calls `flush()` and feeds the group again before the next picture.
-- Limits: `archiveMaxSessions` 8, `archiveMaxPerUser` 2, `archiveMaxCells` 16 cameras per session. A
+- Limits: `archiveMaxSessions` 16, `archiveMaxPerUser` 4, `archiveMaxCells` 16 cameras per session. A
   layout may have 64 cells; cameras beyond the limit say "Not played: recordings are played for N
   cameras at once". Needs the user's Playback permission per camera; time limits of a role are not
   enforced. The start time must lie between 2000-01-01 and a day ahead; the cameras are camera ids, at
@@ -2971,6 +2978,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Archive: playback of up to `archiveMaxCells` cameras on one clock with a timeline (recordings,
   motion), speeds, reverse, single pictures, previous and next recording.
 - PTZ: move, zoom, click to centre, presets, home; dead-man stop; back-off after a refusal.
+- Playback of one camera in its live cell, with a short timeline, while the others stay live (4.5).
 - PTZ presets (6.13): a menu on the live cell and in the PTZ layer, made, renamed, set to another position, made the
   default, locked and deleted there and on the tab Presets of the camera page.
 - Patrolling profiles (6.13): made of presets, changed and deleted on the tab Presets of the camera page and in the dialog
@@ -3023,15 +3031,13 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 
 The next plan, in this order:
 
-1. Independent playback, **in Live only**: a button beside the snapshot button (shown under the mouse) switches that
-   one camera to its recordings, with a small timeline inside its cell. The Archive mode stays as it is.
-2. Roles: 2-step verification, and who authorises for dual authorization. No Management Client profile; no making of
+1. Roles: 2-step verification, and who authorises for dual authorization. No Management Client profile; no making of
    Smart Client profiles.
-3. Roles: the time limits of playback, set in the role editor and then also kept by Archive and export.
-4. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
+2. Roles: the time limits of playback, set in the role editor and then also kept by Archive and export.
+3. Alarm statistics by time, camera, priority and state, in the Viewing mode (owner's decision, 2026-12-17): a chart icon
    beside the search of the alarm panel opens them in a tab of their own, with a time range; a press on a bar shows those
    alarms in the list; saved as PDF or CSV from there. With the user's own login, as the alarms.
-5. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
+4. Recordings fetched from the camera's own storage for a span (`RetrieveEdgeStorage`); needs a camera with recordings on
    its own storage to try it.
 
 After that:

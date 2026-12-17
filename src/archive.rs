@@ -46,7 +46,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { max_sessions: 8, max_per_user: 2, max_cells: 16 }
+        Limits { max_sessions: 16, max_per_user: 4, max_cells: 16 }
     }
 }
 
@@ -681,7 +681,7 @@ impl Drop for Seat {
 impl Archive {
     pub fn new(live: Arc<Live>) -> Arc<Archive> {
         let number = |key: &str, default: usize| live.store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=64).contains(n)).unwrap_or(default);
-        let limits = Limits { max_sessions: number("archiveMaxSessions", 8), max_per_user: number("archiveMaxPerUser", 2), max_cells: number("archiveMaxCells", 16) };
+        let limits = Limits { max_sessions: number("archiveMaxSessions", 16), max_per_user: number("archiveMaxPerUser", 4), max_cells: number("archiveMaxCells", 16) };
         Archive::with(live, limits, Pace::default())
     }
 
