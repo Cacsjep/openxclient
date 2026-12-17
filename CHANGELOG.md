@@ -7,7 +7,14 @@ short line in plain words (what the user gets, not how).
 
 ## [Unreleased]
 
+### Changed
+
+- Settings of cameras, hardware, devices, recording, failover and mobile servers and the Connection page are cards side by side instead of long lists; what a switch turns off is hidden.
+- The settings of a camera are a table with a column per video stream in use; a press on a value changes it, and of several streams only what differs is shown at first.
+- What a stream is used for (live, recording, defaults, gaps filled from the camera) stands on the stream; the tab Streams is gone. Streams are added and removed with Save, and combinations Milestone refuses are not offered.
+
 ### Fixed
+
 
 - XVideo-Wall: cameras of an entry with “Into cell” are all shown, also when the grid that shows has fewer cells.
 

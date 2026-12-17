@@ -1,12 +1,12 @@
 ---
 title: Camera settings
-description: The page of a camera in OpenXClient, tab by tab. Info, settings, streams, record, motion, events, client and privacy masks.
+description: The page of a camera in OpenXClient, tab by tab. Info, settings with the video streams, record, motion, events, client and privacy masks.
 ---
 
 Press a camera in the tree. On the left is its live picture with resolution, codec, frame rate and bitrate; on
 the right are the tabs of Management Client. Drag the line between the two to change the widths.
 
-![A camera with its tabs, Streams open](../../../assets/screens/camera-settings.png)
+![A camera with its tabs](../../../assets/screens/camera-settings.png)
 
 - Every value Milestone lets be set is a field, edited where it is shown. What Milestone only shows, is shown.
 - The search icon beside the tabs opens **Search settings…**, which finds a setting in any tab.
@@ -27,19 +27,26 @@ recording server (a link) and the id.
 
 ## Settings
 
-The settings of the driver for this camera, grouped as the driver gives them, General first.
+A table with one column per **video stream** in use, and below it the other settings of the driver in small tables.
+Press a value to change it; Enter or leaving the field keeps it, Escape puts it back.
+
+Above the settings of a stream stands what it is used for:
+
+- **Live**: When needed, Always or Never, and **Default for live**.
+- **Recording**: Primary, Secondary or None, and **Default for playback**.
+- **Fill gaps from the camera**: recordings missing on the server are fetched from the camera's own storage.
+
+With several streams only what differs is shown; **Show what is the same too** opens the rest. **Add stream** takes
+the next stream the camera offers, the small button beside a stream's name removes it. Both are kept until **Save**,
+like any other change.
+
+Some combinations Milestone does not take, so they are not offered: one stream is the default for live and is live,
+one stream is the primary recording, a recording belongs to one stream only, and every stream is live or recorded.
+A stream that takes over a default or a recording takes it from the one that had it.
 
 Left out on purpose, because they change the picture on the device itself: brightness, sharpness, contrast,
 saturation, white balance, black and white mode, the on-screen display and multicast. Set those in Management
 Client or on the camera.
-
-## Streams
-
-One block per stream: its name, the **stream of the camera**, **Live mode** (Always, Never, When needed),
-**Default live stream**, **Recording**, **Default playback** and **Use edge recordings**.
-
-Adding and removing a stream act at once, without the save bar. Milestone adds the next stream the camera
-offers that is not in use; the last stream cannot be removed.
 
 ## Record
 

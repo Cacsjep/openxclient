@@ -2,224 +2,18 @@
 // Client has for it. What Milestone lets be set is a field right in its tab; the changes are kept
 // until "Save" (a bar at the bottom), also while another tab or the search is shown. The fields are
 // built from Milestone's own "?definitions": whether a value can be set, its kind, its choices.
-import { h, fill, bytes, debounce, truth, boolAs, numAs, toast, labelled, when, findToggle, icon, arrow, kept, keep, byName, byNameOf } from './util.js';
+import { h, fill, bytes, debounce, toast, labelled, findToggle, arrow, kept, keep, byName, byNameOf } from './util.js';
 import { get, post, put } from './api.js';
 import { presetsPane } from './presets.js';
 import { can as allowed, sameId } from './state.js';
 import { formDialog, confirmDialog, divider, enabledWord, keepFocus } from './ui.js';
 import { pickDialog } from './picker.js';
 import { go, view as openViewing } from './nav.js';
+import { HIDDEN, LEFT, DURING, label, yes, day, plain, fact, jump, control, chosen, walked, rowsOf, found, section, cards, grouped, groupCards, groupTables } from './sheet.js';
+import { streamTable, streamEntries, streamChanges } from './streams.js';
 import { liveView, liveTiles, stateWord, figures } from './live.js';
 import { EVERY, poll, tell, keeps, lastStatus, rereadTree, hardwareById, starting, startingHardware, notStarting } from './status.js';
 import { painter, twoMasks, masksXml, SOLID, regionsParse, regionsText, resample, GRIDS, gridOf, gridName } from './regions.js';
-
-const HIDDEN = new Set(['id', 'relations', 'displayName', 'lastModified', 'createdDate', 'streamReferenceId', 'edgeTrackId']);
-// Short words that are written in capitals wherever a key has them ("ptzCOMPort" is "PTZ COM port").
-const ACRONYMS = ['PTZ', 'FPS', 'COM', 'OSD', 'GOP', 'TTL', 'SSM', 'HTTPS', 'HTTP', 'MAC', 'IP', 'ID', 'URL', 'TCP', 'UDP', 'RTSP', 'RTP', 'TLS', 'SRTP', 'NTP', 'DNS', 'IR', 'WDR', 'JPEG', 'MJPEG', 'MPEG', 'H264', 'H265', 'PIR', 'LED', 'API', 'XML', 'GUID', 'SD', 'HDMI', 'USB', 'ONVIF', 'DHCP'];
-const UPPER = new Map(ACRONYMS.map((a) => [a.toLowerCase(), a]));
-/**
- * A key of Milestone as a label: "ptzEnabled" is "PTZ enabled", "zFpsMode" is "Zipstream FPS mode",
- * "maxGOPSize" is "Max GOP size". A key that starts with an abbreviation has its first letter
- * small ("hTTPSPort", "mACAddress", "fPS"): that letter belongs to the capitals after it. Only
- * the keys of Zipstream start with a "z" that means it; "zOrder" is "Z order".
- */
-export function label(key) {
-  const words = key.replace(/^([a-z])(?=[A-Z]{2})/, (c) => c.toUpperCase()).replace(/^httpS(?=[A-Z])/, 'HTTPS').replace(/^z(?=Fps|Gop|Strength|Profile)/, 'Zipstream')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[\s_]+/).filter(Boolean);
-  return words.map((w, i) => UPPER.get(w.toLowerCase()) || (/^[A-Z0-9]+$/.test(w) ? w : i === 0 ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())).join(' ');
-}
-export const yes = (v) => (v === undefined || v === null ? '' : v ? 'Yes' : 'No');
-export const day = (iso) => when(iso, 'near');
-// A value of Milestone as a short text: what is nested or empty is left out.
-/** What a device does while a failover server stands in for its recording server. */
-export const DURING = [['FullSupport', 'Full support'], ['LiveOnly', 'Live only'], ['Disabled', 'Disabled']];
-export const plain = (v) => (v === null || v === undefined || v === '' || typeof v === 'object' ? '' : typeof v === 'boolean' ? yes(v) : String(v));
-export const fact = (text, value, cls = '') => (value === null || value === undefined || value === '' ? null : h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: `grow cam-value ${cls}` }, value)));
-export const jump = (text, value, key) => h('button', { class: 'row', type: 'button', onclick: () => go(key) }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-value' }, value), arrow());
-export const section = (title, ...rows) => (rows.flat().some(Boolean) ? [h('div', { class: 'cap' }, title), h('div', { class: 'group' }, rows)] : null);
-const SETTABLE = ['enum', 'bool', 'int', 'double', 'slider', 'string'];
-/**
- * Whether a value is a document of the driver (what a PTZ camera can do, its presets): a text
- * that starts with "<" and ends with ">", however short or odd. Milestone marks those as not
- * settable; one it does not mark stays read-only all the same, never a one-line field. A text
- * with a "<" somewhere in it ("Gate <north>") is none, and a property of the item itself (its
- * name, its description: `def.own`) never is, whatever it holds.
- */
-function driverXml(v, def) {
-  if (def?.own || typeof v !== 'string') return false;
-  const t = v.trim();
-  return t.length > 1 && t.startsWith('<') && t.endsWith('>');
-}
-const settable = (v, def) => !!def?.canSet && SETTABLE.includes(def.valueType) && !driverXml(v, def);
-/** "true" and "false" as a choice of the driver are Yes and No, whatever it calls them. */
-const optionName = (o) => (/^(true|false)$/i.test(String(o.displayName ?? o.value)) ? yes(truth(String(o.value))) : o.displayName || String(o.value) || 'None');
-const shown = (v, def) => {
-  if (typeof v === 'boolean') return yes(v);
-  if (v === null || v === '' || v === undefined) return '–';
-  if (driverXml(v, def)) return v.trim().length < 40 ? v.trim() : '(set by the driver)';
-  const option = def?.options?.find((o) => String(o.value) === String(v));
-  return option ? optionName(option) : def?.valueType === 'enum' && /^(true|false)$/i.test(String(v)) ? yes(truth(String(v))) : String(v);
-};
-/** Why a typed number cannot be saved, as a sentence, or nothing: the definition's least and largest value (text in the server's language too: "0,01"), and whole numbers where it takes only those. */
-export function numberError(text, def, typed) {
-  const n = Number(typed);
-  if (String(typed).trim() === '' || !Number.isFinite(n)) return 'Type a number.';
-  const [min, max] = [def?.MinValue, def?.MaxValue].map((x) => { const b = x === undefined || x === null || x === '' ? NaN : Number(String(x).replace(',', '.')); return Number.isFinite(b) ? b : null; });
-  if ((min !== null && n < min) || (max !== null && n > max)) return min !== null && max !== null ? `${text} must be between ${min} and ${max}.` : min !== null ? `${text} must be at least ${min}.` : `${text} must be at most ${max}.`;
-  if ((def?.whole || def?.valueType === 'int') && !Number.isInteger(n)) return `${text} takes whole numbers only.`;
-  return '';
-}
-
-/**
- * One value: a field when Milestone lets it be set and this page saves its part, else a text.
- * `edit.get(path)` and `edit.set(path, value, original)` keep what was changed; `edit.bad(path, on)`
- * says that a field shows no number. A value goes back as it came: "30" as a text, "False" as "True".
- */
-function control(k, v, def, path, edit, text = label(k)) {
-  if (!edit.can || !settable(v, def)) return h('span', { class: 'grow cam-value' }, def?.secret ? 'Not shown' : shown(v, def));
-  const kind = def.valueType;
-  const now = edit.get(path);
-  const cur = now === undefined ? v : now;
-  if (def.slider) {
-    const el = labelled(h('ak-slider', { value: String(cur ?? def.MinValue), min: String(def.MinValue), max: String(def.MaxValue), step: String(def.StepValue || 1), class: 'cam-slide', 'data-tip': `${def.MinValue} to ${def.MaxValue}` }), text);
-    el.addEventListener('change', (e) => { if (e.target === el) edit.set(path, numAs(v, Number(e.detail ?? el.value)), v); });
-    return h('span', { class: 'grow cam-ctl' }, el);
-  }
-  if (kind === 'bool' || typeof v === 'boolean') {
-    const el = h('ak-switch', { checked: truth(cur), 'aria-label': text });
-    el.addEventListener('change', () => edit.set(path, boolAs(v, !!el.checked), v));
-    return h('span', { class: 'grow cam-ctl' }, el);
-  }
-  if (kind === 'enum') {
-    const options = [...(def.options || [])];
-    // A value that is none of the choices is one more choice; no value at all (null) is "Not set".
-    const unset = v === null || v === undefined;
-    if (!options.some((o) => String(o.value) === String(cur))) options.unshift({ value: cur, displayName: cur === null || cur === undefined ? 'Not set' : String(cur) });
-    const el = h('ak-select', { value: String(cur), 'aria-label': text, class: 'cam-in' }, options.map((o) => h('option', { value: String(o.value) }, optionName(o))));
-    el.addEventListener('change', (e) => {
-      if (e.target !== el) return;
-      const picked = String(e.detail ?? el.value);
-      // "Not set" chosen again is the value as it came (null), not the text "null".
-      edit.set(path, unset && picked === String(v) ? v : typeof v === 'number' ? Number(picked) : picked, v);
-    });
-    return h('span', { class: 'grow cam-ctl' }, el);
-  }
-  const numeric = kind !== 'string';
-  const none = v === null || v === undefined || v === '';
-  const el = labelled(h('ak-field', { type: numeric ? 'number' : def.secret ? 'password' : 'text', autocomplete: def.secret ? 'new-password' : null, placeholder: def.secret ? 'Leave empty to keep' : null, value: String(cur ?? ''), 'aria-label': text, class: `cam-in${numeric ? '' : ' text'}`, min: def.MinValue ?? null, max: def.MaxValue ?? null, step: numeric ? (kind === 'double' ? 'any' : def.StepValue || '1') : null,
-    maxlength: numeric ? null : def.maxLength ?? null, 'data-tip': def.tip || (numeric && def.MinValue !== undefined && def.MaxValue !== undefined ? `${def.MinValue} to ${def.MaxValue}` : null) }), text);
-  el.addEventListener('input', () => {
-    const t = String(el.value ?? '');
-    if (!numeric || (none && t.trim() === '')) { el.error = ''; edit.bad?.(path, false); edit.set(path, none && t === '' ? v : t, v); return; }
-    // A number that may be left out (`def.optional`) is taken away by emptying its field: sent as null.
-    if (def.optional && t.trim() === '') { el.error = ''; edit.bad?.(path, false); edit.set(path, null, v); return; }
-    // An emptied field is not the old number, and a number Milestone would refuse is not sent: the
-    // field is marked and says why, and nothing is saved until it is put right.
-    const why = numberError(text, def, t);
-    el.error = why;
-    edit.bad?.(path, !!why, t);
-    if (!why) edit.set(path, numAs(v, t), v);
-  });
-  const half = numeric ? edit.typed?.(path) : undefined;
-  if (half !== undefined) { el.value = half; el.error = numberError(text, def, half); }
-  return h('span', { class: 'grow cam-ctl' }, el);
-}
-
-// What is not shown at all, per kind of page: values few people need. A text matches the key or its
-// label, whatever the case; a pattern matches a part of either (both in small letters). Nothing is
-// written for them and the search does not find them.
-const among = (list) => (k) => { const key = k.toLowerCase(), text = label(k).toLowerCase(); return list.some((m) => (m instanceof RegExp ? m.test(key) || m.test(text) : key === m.toLowerCase() || text === m.toLowerCase())); };
-// What a driver says its PTZ can do ("PTZ home support": yes or no) is no setting: PTZ control reads it from Milestone itself.
-const PTZ_CAN = [/^ptzcenteronpositioninview$/, /^ptzcenterandzoomtorectangle$/, /^ptz\w*support$/, /^ptzipix$/, /^ptzuseptzdeviceid$/];
-export const LEFT = {
-  hardware: among([...PTZ_CAN, /multicast/, 'Absolute time', 'Zipstream Supported Type', 'OSD Metadata Type', 'Bandwidth', 'Serial number', 'Detected Model Name']),
-  device: among([/multicast/]),
-  camera: among([/^brightness$/, /^sharpness$/, /^contrast$/, /^saturation$/, /^white ?balance/, /^black ?and ?white ?mode$/, /^osd/, /multicast/, ...PTZ_CAN]),
-};
-// Sections by name, "General" first; the entries of a list keep their place (streams are told apart by it).
-const sectionOrder = (a, b) => Number(b === 'General') - Number(a === 'General') || byName(a, b);
-const NONE_LEFT = () => false;
-
-/** A part of the configuration as folding groups, however Milestone nests it. `left(key)` says what is not shown (one of LEFT). */
-export function sheet(part, defs, edit, none = 'Nothing configured', left = NONE_LEFT) {
-  if (part === null || part === undefined) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give this part to the service.' });
-  const items = Array.isArray(part) ? part : [part];
-  if (!items.length) return h('ak-empty', { heading: none });
-  const seen = (k, def) => !HIDDEN.has(k) && !def?.hidden && !left(k);
-  const leaves = (x, d) => Object.entries(x).filter(([kk, vv]) => kk !== 'name' && seen(kk, d[kk]) && (vv === null || typeof vv !== 'object'));
-  const group = (title, o, d, path, open) => {
-    d = d || {};
-    const flat = Object.entries(o).filter(([k, v]) => seen(k, d[k]) && (v === null || typeof v !== 'object')).sort(([a], [b]) => byName(label(a), label(b)));
-    const titleOf = ([k, v]) => (Array.isArray(v) ? label(k) : v.displayName || v.name || label(k));
-    const nested = Object.entries(o).filter(([k, v]) => seen(k, d[k]) && v && typeof v === 'object' && !(Array.isArray(v) && v.every((x) => !x || typeof x !== 'object' || ('type' in x && 'id' in x && Object.keys(x).length === 2)))).sort((a, b) => sectionOrder(titleOf(a), titleOf(b)));
-    const rows = flat.map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, label(k)), control(k, v, d[k], [...path, k], edit)));
-    const inner = nested.flatMap(([k, v], at) => {
-      // The first group under a part that has no values of its own is open (of a list: the only one): nobody has to press to see anything.
-      if (!Array.isArray(v)) return [group(v.displayName || v.name || label(k), v, d[k], [...path, k], !title && !rows.length && at === 0)];
-      const list = v.map((x, i) => [x, i]).filter(([x]) => x && typeof x === 'object');
-      const dk = Array.isArray(d[k]) ? d[k] : [];
-      const of = (i) => dk[i] || dk[0] || {};
-      // Many small things: one row each, not a group each.
-      if (list.length > 3 && list.every(([x, i]) => leaves(x, of(i)).length <= 2)) {
-        return [h('div', { class: 'group' }, list.map(([x, i]) => h('div', { class: 'row' }, h('span', { class: 'grow cam-key wide' }, x.displayName || x.name || `${label(k)} ${i + 1}`),
-          leaves(x, of(i)).map(([kk, vv]) => h('span', { class: 'cam-pair', 'data-tip': label(kk) }, control(kk, vv, of(i)[kk], [...path, k, i, kk], edit))))))];
-      }
-      return list.map(([x, i]) => group(x.displayName || x.name || `${label(k)} ${i + 1}`, x, of(i), [...path, k, i], !title && !rows.length && nested.length === 1 && list.length === 1));
-    });
-    if (!rows.length && !inner.length) return null;
-    if (!title && !rows.length) return inner;
-    return h('details', { class: 'cam-fold', open: open || null }, h('summary', {}, icon('chevron', 'tw'), title || 'General', h('span', { class: 'tc' }, rows.length ? String(rows.length) : '')), rows.length ? h('div', { class: 'group' }, rows) : null, inner);
-  };
-  const out = items.map((o, i) => group(items.length > 1 ? o.displayName || o.name || `${i + 1}` : '', o, Array.isArray(defs) ? defs[i] || defs[0] : defs, [i], true)).flat().filter(Boolean);
-  return out.length ? out : h('ak-empty', { heading: none });
-}
-
-// ---------- every value as an entry { tab, group, part, path, k, text, v, def }: what the purpose-made tabs and the search are built from
-
-/** The entries of chosen properties: `spec` rows are [tab, group, key, text, what to add to the definition]. */
-export function chosen(spec, part, o, defs, path = [0]) {
-  return spec.filter(([, , key]) => o && o[key] !== undefined).map(([tab, group, key, text, over]) => ({ tab, group, part, path: [...path, key], k: key, text, v: o[key], def: { ...(defs || {})[key], own: true, ...over } }));
-}
-
-/** The entries of a whole part, however it is nested: the group is the way to the value. */
-export function walked(tab, part, data, defs, left = NONE_LEFT) {
-  const out = [];
-  const walk = (o, d, path, group) => {
-    for (const [k, v] of Object.entries(o || {})) {
-      const def = (d || {})[k];
-      if (HIDDEN.has(k) || def?.hidden || left(k)) continue;
-      const under = (x, i) => [group, x.displayName || x.name || (i === undefined ? label(k) : `${label(k)} ${i + 1}`)].filter(Boolean).join(' › ');
-      if (v === null || typeof v !== 'object') out.push({ tab, group, part, path: [...path, k], k, text: label(k), v, def });
-      else if (!Array.isArray(v)) walk(v, def, [...path, k], under(v));
-      else v.forEach((x, i) => { if (x && typeof x === 'object' && !('type' in x && 'id' in x && Object.keys(x).length === 2)) walk(x, (Array.isArray(def) ? def[i] || def[0] : null), [...path, k, i], under(x, i)); });
-    }
-  };
-  (Array.isArray(data) ? data : []).forEach((o, i) => walk(o, Array.isArray(defs) ? defs[i] || defs[0] : defs, [i], ''));
-  return out;
-}
-
-/** The label with the part that matches the search marked. */
-function marked(text, low) {
-  const at = low ? text.toLowerCase().indexOf(low) : -1;
-  return at < 0 ? text : [text.slice(0, at), h('mark', {}, text.slice(at, at + low.length)), text.slice(at + low.length)];
-}
-
-const line = (e, x, low = '') => h('div', { class: 'row' }, h('span', { class: 'sec cam-key', 'data-tip': e.def?.tip || null }, marked(e.text, low)), control(e.k, e.v, e.def, e.path, x.edit(e.part), e.text));
-/** The entries of one group of a tab as rows. */
-export const rowsOf = (entries, tab, group, x) => entries.filter((e) => e.tab === tab && e.group === group).map((e) => line(e, x));
-/** The entries of the stream at one place of the list: two streams may have the same name. */
-const streamRows = (entries, i, x) => entries.filter((e) => e.part === 'streams' && e.path[1] === 'stream' && e.path[2] === i).map((e) => line(e, x));
-
-/** What the search found over all tabs: one list, grouped by tab and group, every hit still a field. */
-function found(entries, term, x) {
-  const low = term.toLowerCase();
-  const hits = entries.filter((e) => [e.text, e.k, shown(x.edit(e.part).get(e.path) ?? e.v, e.def)].some((t) => String(t).toLowerCase().includes(low)));
-  if (!hits.length) return h('p', { class: 'hint cam-none' }, 'No setting matches');
-  const groups = new Map();
-  for (const e of hits.slice(0, 200)) { const where = [e.tab, e.group].filter(Boolean).join(' › '); if (!groups.has(where)) groups.set(where, []); groups.get(where).push(e); }
-  return [[...groups].map(([where, list]) => [h('div', { class: 'cap' }, where), h('div', { class: 'group' }, list.map((e) => line(e, x, low)))]),
-    hits.length > 200 ? h('p', { class: 'hint' }, `${hits.length - 200} more. Narrow the search.`) : null];
-}
 
 // ---------- events, as Management Client has them: the ones in use, "Add…", and a way to take one out
 
@@ -291,7 +85,7 @@ export function eventsTab(part, data, defs, x) {
  * itself was saved), `o.linked(part, path, value, was, cfg, raw)` (after a value was set: sets what
  * follows from it with `raw.set` and answers whether anything did). `x` is { edit(part), redraw(),
  * reload(), changed(part) }. `o.clear()` is called before every drawing. A save that answers with a
- * `note` has it shown. `o.asks(changes)` answers a sentence when saving these changes ({ part, path,
+ * `note` has it shown. `o.many(change)` says how many changes one of them is. `o.asks(changes)` answers a sentence when saving these changes ({ part, path,
  * value }) has a consequence to agree to first: it is asked before anything is sent.
  */
 export function pane(o) {
@@ -318,7 +112,8 @@ export function pane(o) {
   const bar = h('div', { class: 'cam-save', hidden: true }, changes, drop, saveButton);
   const count = () => {
     bar.hidden = !dirty.size && !invalid.size;
-    const text = [dirty.size === 1 ? 'One change not saved' : dirty.size ? `${dirty.size} changes not saved` : null, invalid.size === 1 ? 'one field cannot be saved as it is' : invalid.size ? `${invalid.size} fields cannot be saved as they are` : null].filter(Boolean).join(' · ');
+    const n = [...dirty.values()].reduce((sum, d) => sum + (o.many?.(d) ?? 1), 0); // one value may hold several changes (the list of streams)
+    const text = [n === 1 ? 'One change not saved' : n ? `${n} changes not saved` : null, invalid.size === 1 ? 'one field cannot be saved as it is' : invalid.size ? `${invalid.size} fields cannot be saved as they are` : null].filter(Boolean).join(' · ');
     changes.textContent = text.replace(/^./, (ch) => ch.toUpperCase());
   };
   const edit = (part) => {
@@ -483,7 +278,7 @@ export const forgetChanges = (hardwareId) => openOn(hardwareId)?.discard();
 
 /** The longest name of a hardware or a device: Milestone cuts a longer one off without a word. The service refuses more. */
 export const NAME_AT_MOST = 256;
-const CAMERA_TABS = [['info', 'Info'], ['settings', 'Settings'], ['streams', 'Streams'], ['record', 'Record'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy'], ['presets', 'Presets', (cfg) => cfg.camera?.ptzEnabled === true]];
+const CAMERA_TABS = [['info', 'Info'], ['settings', 'Settings'], ['record', 'Record'], ['motion', 'Motion'], ['events', 'Events'], ['client', 'Client'], ['privacy', 'Privacy'], ['presets', 'Presets', (cfg) => cfg.camera?.ptzEnabled === true]];
 // [tab, group, key, text, what to add to Milestone's definition]: the camera's own properties, as fields.
 export const CAMERA_FIELDS = [
   ['Info', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Info', 'General', 'shortName', 'Short name', { maxLength: 400 }], ['Info', 'General', 'description', 'Description', { maxLength: 400 }], ['Info', 'General', 'enabled', 'Enabled'],
@@ -493,11 +288,6 @@ export const CAMERA_FIELDS = [
   ['Record', 'Recording frame rate', 'recordingFramerate', 'Frame rate (fps)', { MinValue: 0, MaxValue: 120 }], ['Record', 'Recording frame rate', 'recordKeyframesOnly', 'Key frames only'],
 ];
 const named = (...pairs) => ({ options: pairs.map(([value, displayName]) => ({ value, displayName })) });
-// A stream in use is an entry of a list; which stream of the camera it is can be chosen (measured).
-// "recordTo" holds the id of the track: Milestone names them Primary recording, Secondary recording
-// and, for an empty text, No recording.
-const STREAM_FIELDS = [['Streams', '', 'name', 'Name'], ['Streams', '', 'streamReferenceId', 'Stream of the camera'], ['Streams', '', 'liveMode', 'Live mode', named(['Always', 'Always'], ['Never', 'Never'], ['WhenNeeded', 'When needed'])],
-  ['Streams', '', 'liveDefault', 'Default live stream'], ['Streams', '', 'recordTo', 'Recording'], ['Streams', '', 'defaultPlayback', 'Default playback'], ['Streams', '', 'useEdge', 'Use edge recordings']];
 // Motion detection as Management Client's Motion tab has it. Milestone's Fast, Optimized and Normal
 // are the detection resolutions Management Client calls 12 %, 25 % and 100 %.
 const MOTION_FIELDS = [['Motion', 'Motion detection', 'enabled', 'Motion detection'], ['Motion', 'Motion detection', 'hardwareAccelerationMode', 'Hardware acceleration'],
@@ -514,40 +304,17 @@ const PRIVACY_FIELDS = [['Privacy', 'Privacy masking', 'enabled', 'Privacy maski
 export const CLIENT_FIELDS = [['Client', 'Client settings', 'shortcut', 'Shortcut (number)', { MinValue: 0, whole: true, optional: true, tip: 'Empty for none' }], ['Client', 'Client settings', 'multicastEnabled', 'Live multicast']];
 const KINDS = { cameras: 'Cameras', microphones: 'Microphones', speakers: 'Speakers', metadata: 'Metadata', inputEvents: 'Inputs', outputs: 'Outputs' };
 
-const streamTitle = (s, i) => s.displayName || s.name || `Stream ${i + 1}`;
-/** The title of a stream for the search: two of the same name are told apart by their place. */
-const streamGroup = (list, i) => { const t = streamTitle(list[i], i); return list.some((s, j) => j !== i && streamTitle(s, j) === t) ? `${t} · ${i + 1}` : t; };
+// How the settings of a driver are put together: by what their keys are like. The rest stays under the name Milestone gives.
+const CAMERA_GROUPS = [['Recording in the camera', 'database', /^(recorder|edgeStorage)/i], ['Connection', 'repeat', /^(rtsp|transport|delivery|keepAlive|retrieval|connection)/i], ['Pan, tilt, zoom', 'search', /ptz/i]];
+const HARDWARE_GROUPS = [['Edge recordings', 'database', /^edge/i], ['Sound', 'mic', /^audio/i], ['Metadata', 'tag', /metadata/i], ['Video', 'cctv', /^(video|syncFirstStream|rotation|fps$)/i], ['Inputs', 'input', /^input/i], ['HTTPS', 'lock', /^(https|authentication)/i], ['Management', 'shield', /^(user|network|firmwareUpgrade)/i]];
+/** The settings that are not those of a stream: these are in the table of the streams. */
+const cameraSettings = (cfg) => walked('Settings', 'settings', cfg.settings, cfg.definitions?.settings, LEFT.camera).filter((e) => e.path[1] !== 'stream');
 
 function cameraEntries(cfg, x) {
   const d = cfg.definitions || {};
-  const list = cfg.streams?.[0]?.stream || [];
-  // A stream of the camera is offered where it is not in use by another entry.
-  const free = (def, s) => ({ ...def, options: (def?.options || []).filter((o) => sameId(o.value, s.streamReferenceId) || !list.some((other) => sameId(other.streamReferenceId, o.value))) });
-  const streams = list.flatMap((s, i) => chosen(STREAM_FIELDS, 'streams', s, d.streams?.[0]?.stream?.[i] || d.streams?.[0]?.stream?.[0], [0, 'stream', i])
-    .map((e) => ({ ...e, group: streamGroup(list, i), def: e.k === 'streamReferenceId' ? free(e.def, s) : e.def })));
-  return [...chosen(CAMERA_FIELDS, 'camera', cfg.camera, d.camera), ...walked('Settings', 'settings', cfg.settings, d.settings, LEFT.camera), ...streams,
+  return [...chosen(CAMERA_FIELDS, 'camera', cfg.camera, d.camera), ...streamEntries(cfg, x, LEFT.camera), ...cameraSettings(cfg),
     ...chosen(MOTION_FIELDS, 'motionDetections', cfg.motionDetections?.[0], d.motionDetections?.[0]), ...eventEntries('Events', 'hardwareDeviceEvents', cfg.hardwareDeviceEvents, d.hardwareDeviceEvents, x),
     ...chosen(CLIENT_FIELDS, 'clientSettings', cfg.clientSettings?.[0], d.clientSettings?.[0]), ...chosen(PRIVACY_FIELDS, 'privacyProtections', cfg.privacyProtections?.[0], d.privacyProtections?.[0])];
-}
-
-/**
- * What follows from a value of a stream. Milestone takes one default live stream, one default
- * playback stream and one stream per recording track (measured: it refuses two), so the stream that
- * had it gives it up: the default goes off, the track is swapped.
- */
-function streamLinks(part, path, value, was, cfg, raw) {
-  if (part !== 'streams' || path[1] !== 'stream') return false;
-  const [, , at, k] = path;
-  const one = k === 'liveDefault' || k === 'defaultPlayback' ? value === true : k === 'recordTo' && !!value;
-  if (!one) return false;
-  let moved = false;
-  (cfg?.streams?.[0]?.stream || []).forEach((s, j) => {
-    const p = [0, 'stream', j, k];
-    if (j === at || (raw.get(p) ?? s[k]) !== value) return;
-    raw.set(p, k === 'recordTo' ? (was === value ? '' : was) : false, s[k]);
-    moved = true;
-  });
-  return moved;
 }
 
 // ---------- picture areas: where motion is not detected, and the privacy masks
@@ -660,15 +427,6 @@ function storagePicker(cfg, x, mem) {
   return [line('Storage', pick), to ? line('Move the recordings made so far', move) : null];
 }
 
-/** The dialog that offers the streams of the camera that are not in use. Answers whether one was added. */
-async function addStream(id, free, shown) {
-  const pick = h('ak-select', { value: String(free[0].value), label: 'Stream of the camera' }, free.map((o) => h('option', { value: String(o.value) }, o.displayName || String(o.value))));
-  const how = await formDialog({ title: 'Add stream', body: [pick, h('p', { class: 'ak-ask' }, 'The stream is added to Milestone at once. It starts as a live stream that is not recorded.')],
-    // The dialog stays until the stream is in the list of the page.
-    primary: { label: 'Add', run: async () => { await post(`cameras/${encodeURIComponent(id)}/streams/add`, { streamReferenceId: pick.value }); await shown(); } } });
-  return how === 'saved';
-}
-
 export function cameraPage(main, { chrome, param }) {
   const id = param;
   // Recordings, the timeline, snapshots and PTZ of this camera are in the Viewing mode.
@@ -691,13 +449,6 @@ export function cameraPage(main, { chrome, param }) {
   const mem = { pen: 1, brush: 1, size: 8, blur: { 1: SOLID, 2: 3 }, move: true };
   const picture = () => view?.el.querySelector('canvas.live-pic') || null;
 
-  /** Adds or removes a stream at once (a task of Milestone, not a value): only with no stream changes waiting, since the places in the list move. */
-  async function streamTask(x, job, said) {
-    if (x.changed('streams')) { toast('Save or discard the changes to the streams first.', { kind: 'warn' }); return; }
-    // The job is a dialog whose button does it and reads the page again (`shown`) before it closes.
-    try { if (await job(() => x.reload())) toast(said, { kind: 'ok' }); } catch (e) { toast(e.message, { kind: 'bad' }); }
-  }
-
   function draw(tab, cfg, x) {
     const c = cfg.camera || {};
     const hw = cfg.hardware || null;
@@ -707,30 +458,18 @@ export function cameraPage(main, { chrome, param }) {
     const recorderId = hw?.relations?.parent?.type === 'recordingServers' ? hw.relations.parent.id : row?.recorderId || '';
     const recorderName = lastStatus()?.recorders?.find((r) => r.id === recorderId)?.name || row?.recorderName || '';
     if (tab === 'info') {
-      return [section('General', rowsOf(entries, 'Info', 'General', x)),
+      return cards(section('General', rowsOf(entries, 'Info', 'General', x)),
         section('Hardware',
           hw?.id && recorderId ? jump('Hardware', hw.name, `status/recorder:${recorderId}/hw:${hw.id}`) : fact('Hardware', hw?.name || row?.hardwareName),
           fact('Model', hw?.model), fact('Address', hw?.address || row?.address), fact('Enabled', hw ? yes(hw.enabled) : ''),
           recorderId ? jump('Recording server', recorderName, `status/recorder:${recorderId}`) : null),
-        section('Identity', fact('Id', c.id || id, 'mono'))];
+        section('Identity', fact('Id', c.id || id, 'mono')));
     }
     if (tab === 'record') {
-      return [section('Recording', rowsOf(entries, 'Record', 'Recording', x)), section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording frame rate', rowsOf(entries, 'Record', 'Recording frame rate', x)),
+      return cards(section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording', rowsOf(entries, 'Record', 'Recording', x)), section('Recording frame rate', rowsOf(entries, 'Record', 'Recording frame rate', x)),
         section('Storage', storagePicker(cfg, x, mem), fact('Path', st ? st.diskPath : ''), fact('Used by this camera', row?.usedBytes ? bytes(row.usedBytes) : ''),
           fact('Keeps', st && st.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st && st.maxSize ? bytes(st.maxSize * 1048576) : ''),
-          fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === c.failoverSetting)?.[1] || plain(c.failoverSetting)))];
-    }
-    if (tab === 'streams') {
-      const list = cfg.streams?.[0]?.stream;
-      if (!Array.isArray(list)) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the streams to the service.' });
-      const offered = d.streams?.[0]?.stream?.[0]?.streamReferenceId?.options || [];
-      const free = offered.filter((o) => !list.some((s) => sameId(s.streamReferenceId, o.value)));
-      const can = x.edit('streams').can;
-      // Milestone refuses to remove the last stream; one that is a default or recorded is not removed here, see streamTask.
-      const remove = (s, i) => (can && list.length > 1 ? h('button', { class: 'pill tiny', type: 'button', 'aria-label': `Remove ${streamTitle(s, i)}`, onclick: () => streamTask(x, (shown) => confirmDialog(`The stream is removed from ${c.name ? `“${c.name}”` : 'the camera'} in Milestone at once, with what was set for it. This cannot be undone.`, { title: `Remove “${streamTitle(s, i)}”?`, ok: 'Remove stream', danger: true,
-        run: async () => { await post(`cameras/${encodeURIComponent(id)}/streams/remove`, { streamReferenceId: s.streamReferenceId }); await shown(); } }), `Removed stream “${streamTitle(s, i)}”`) }, 'Remove…') : null);
-      return [list.map((s, i) => [h('div', { class: 'caprow' }, h('span', { class: 'cap' }, streamTitle(s, i)), remove(s, i)), h('div', { class: 'group' }, streamRows(entries, i, x))]),
-        can && free.length ? h('div', { class: 'bar end' }, h('button', { class: 'pill tiny', type: 'button', onclick: () => streamTask(x, (shown) => addStream(id, free, shown), 'Added the stream') }, 'Add stream…')) : null];
+          fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === c.failoverSetting)?.[1] || plain(c.failoverSetting))));
     }
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, d.hardwareDeviceEvents, x);
     if (tab === 'client') {
@@ -739,22 +478,21 @@ export function cameraPage(main, { chrome, param }) {
       return [section('Client settings', rowsOf(entries, 'Client', 'Client settings', x)), relatedDevices(cs, cfg, x, d.clientSettings?.[0]?.related)];
     }
     if (tab === 'presets') return (mem.presets ||= presetsPane({ id, name: c.name || '' }));
-    if (tab === 'settings') return sheet(cfg.settings, d.settings, x.edit('settings'), undefined, LEFT.camera);
+    if (tab === 'settings') return [streamTable(cfg, x, LEFT.camera), groupTables(grouped(cameraSettings(cfg), CAMERA_GROUPS), x)];
     if (tab === 'motion') {
       const m = cfg.motionDetections?.[0];
       if (!m) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the motion detection to the service.' });
       const areas = typeof m.excludeRegions === 'string' ? paintOn(motionAreas(m, x, mem, picture)) : null;
-      return [['Motion detection', 'Sensitivity', 'Detection'].map((g) => section(g, rowsOf(entries, 'Motion', g, x))),
-        h('div', { class: 'cap' }, 'Exclude regions'), h('div', { class: 'group' }, rowsOf(entries, 'Motion', 'Exclude regions', x), areas?.rows)];
+      return cards(['Motion detection', 'Sensitivity', 'Detection'].map((g) => section(g, rowsOf(entries, 'Motion', g, x))), section('Exclude regions', rowsOf(entries, 'Motion', 'Exclude regions', x), areas?.rows));
     }
     const pp = cfg.privacyProtections?.[0];
     if (!pp) return h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the privacy masking to the service.' });
     const masks = paintOn(privacyAreas(pp, x, mem, picture));
-    return [masks.note, h('div', { class: 'cap' }, 'Privacy masking'), h('div', { class: 'group' }, rowsOf(entries, 'Privacy', 'Privacy masking', x), masks.rows)];
+    return [masks.note, cards(section('Privacy masking', rowsOf(entries, 'Privacy', 'Privacy masking', x), masks.rows))];
   }
 
   const side = pane({ tabs: CAMERA_TABS, store: 'oxc.camera.tab', base: `cameras/${encodeURIComponent(id)}`, own: 'camera', parts: new Set(['settings', 'streams', 'clientSettings', 'hardwareDeviceEvents', 'motionDetections', 'privacyProtections', 'storage']),
-    locked: !allowed('cameras'), read: () => get(`cameras/${encodeURIComponent(id)}`), draw, entries: cameraEntries, linked: streamLinks, clear: paintOff, changed: () => loop?.now(),
+    locked: !allowed('cameras'), read: () => get(`cameras/${encodeURIComponent(id)}`), draw, entries: cameraEntries, many: (d) => (d.part === 'streams' ? streamChanges(d.value, d.original) : 1), clear: paintOff, changed: () => loop?.now(),
     switched: (on) => (on ? starting([{ id, name: named, hardware: side.cfg()?.hardware?.id || '' }]) : notStarting([id])) });
 
   const show = (r) => {
@@ -844,15 +582,17 @@ export function hardwarePage(main, { chrome, param }) {
     const driver = cfg.driver || null;
     if (tab === 'info') {
       const web = /^https?:\/\//i.test(hw.address || '') ? h('a', { class: 'row', href: hw.address, target: '_blank', rel: 'noopener noreferrer' }, h('span', { class: 'sec cam-key' }, 'Web page of the device'), h('span', { class: 'grow cam-value' }, 'Open in browser'), arrow()) : null;
-      return [section('General', rowsOf(entries, 'Info', 'General', x), fact('Model', hw.model), fact('MAC address', plain(general.macAddress)), fact('Firmware version', plain(general.firmwareVersion)),
+      return cards(section('General', rowsOf(entries, 'Info', 'General', x), fact('Model', hw.model), fact('MAC address', plain(general.macAddress)), fact('Firmware version', plain(general.firmwareVersion)),
         fact('Driver', driver ? [driver.name, driver.driverVersion].filter(Boolean).join(' · ') : '')),
         section('Network', rowsOf(entries, 'Info', 'Network', x),
           allowed('hardware') ? h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, 'Password'), h('span', { class: 'grow cam-ctl' }, h('button', { class: 'pill tiny', type: 'button', onclick: async () => { if (await changePassword(id, hw.name)) { toast(`Changed the password of “${hw.name}”`, { kind: 'ok' }); x.reload(); } } }, 'Change password…'))) : null,
           web, fact('Password last changed', day(hw.passwordLastModified)), fact('Changed', day(hw.lastModified))),
-        section('Belongs to', cfg.recorder?.id ? jump('Recording server', cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '', `status/recorder:${cfg.recorder.id}`) : null, fact('Id', hw.id || id, 'mono'))];
+        section('Belongs to', cfg.recorder?.id ? jump('Recording server', cfg.recorder.name || lastStatus()?.recorders?.find((r) => r.id === cfg.recorder.id)?.name || '', `status/recorder:${cfg.recorder.id}`) : null, fact('Id', hw.id || id, 'mono')));
     }
-    if (tab === 'settings') return sheet(cfg.hardwareDriverSettings, d.hardwareDriverSettings, x.edit('hardwareDriverSettings'), 'No settings', LEFT.hardware);
-    if (tab === 'ptz') return sheet(cfg.hardwarePtzSettings, d.hardwarePtzSettings, x.edit('hardwarePtzSettings'), 'No PTZ on this hardware', LEFT.hardware);
+    if (tab === 'settings' || tab === 'ptz') {
+      const list = entries.filter((e) => e.tab === (tab === 'ptz' ? 'PTZ' : 'Settings'));
+      return list.length ? groupCards(grouped(list, tab === 'ptz' ? [] : HARDWARE_GROUPS), x) : h('ak-empty', { heading: tab === 'ptz' ? 'No PTZ on this hardware' : 'No settings' });
+    }
     if (tab === 'events') return eventsTab('hardwareDeviceEvents', cfg.hardwareDeviceEvents, d.hardwareDeviceEvents, x);
     const devices = cfg.devices || {};
     const state = new Map((rows || []).map((r) => [r.id, r]));

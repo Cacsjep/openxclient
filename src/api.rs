@@ -50,6 +50,7 @@ mod patrols;
 mod presets;
 pub(crate) mod reasons;
 mod servers;
+mod streams;
 pub(crate) mod support;
 mod viewing;
 mod walls;
@@ -1980,7 +1981,7 @@ const CAMERA: Kind = Kind {
     switch: &["enabled", "recordingEnabled", "recordKeyframesOnly", "recordOnRelatedDevices", "prebufferEnabled", "prebufferInMemory", "manualRecordingTimeoutEnabled"],
     number: &[("recordingFramerate", 0.0, 120.0, false), ("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true),
         ("coverageDirection", 0.0, 360.0, false), ("coverageFieldOfView", 0.0, 360.0, false), ("coverageDepth", 0.0, 100_000.0, false)],
-    parts: &["settings", "streams", "clientSettings", "hardwareDeviceEvents", "motionDetections", "privacyProtections"],
+    parts: &["settings", "clientSettings", "hardwareDeviceEvents", "motionDetections", "privacyProtections"],
 };
 
 /// What Activity calls a change of a device of any kind made where all kinds are treated alike.
@@ -2306,53 +2307,6 @@ async fn update_camera_part(State(app): State<App>, Extension(me): Extension<Me>
     }
     let name = me.camera_name(&app, &id).await;
     change_part(&app, &me, &CAMERA, &id, &part, changes, name).await
-}
-
-/// Why a stream that is in use cannot be taken out, when `used` streams are in use; nothing when it can.
-fn stream_stays(used: usize, stream: &Value) -> Option<&'static str> {
-    if used <= 1 {
-        Some("A camera needs one stream: the last one cannot be removed.")
-    } else if stream["liveDefault"] == true {
-        Some("This is the default live stream. Make another stream the default and save, then remove it.")
-    } else if stream["defaultPlayback"] == true || stream["recordTo"].as_str().is_some_and(|r| !r.is_empty()) {
-        Some("This stream is recorded. Set its recording to none and save, then remove it.")
-    } else {
-        None
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StreamAsk {
-    stream_reference_id: String,
-}
-
-/// `POST /api/cameras/{id}/streams/add` and `…/streams/remove` with `{ "streamReferenceId" }`:
-/// puts one of the streams the camera offers in use, or takes one out. Not the last one (Milestone
-/// refuses that), and not one that is recorded or the default for live or playback: Milestone
-/// would quietly move the default to another stream, so that is changed and saved first.
-async fn camera_stream(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path((id, what)): Path<(String, String)>, Json(ask): Json<StreamAsk>) -> R {
-    let id = item_id(&CAMERA, &id)?;
-    if !matches!(what.as_str(), "add" | "remove") {
-        return Err(fail(StatusCode::NOT_FOUND, "Streams can be added and removed, nothing else."));
-    }
-    let client = me.client.clone();
-    let (used, offered) = client.camera_streams(&id).await.map_err(gone(CAMERA.this))?;
-    let same = |r: &str| r.eq_ignore_ascii_case(ask.stream_reference_id.trim());
-    let (reference, title) = offered.iter().find(|(r, _)| same(r)).cloned().ok_or_else(|| bad("The camera does not offer this stream."))?;
-    let mine = used.iter().find(|s| s["streamReferenceId"].as_str().is_some_and(same));
-    let name = me.camera_name(&app, &id).await.unwrap_or_else(|| id.clone());
-    let (result, said) = match (what.as_str(), mine) {
-        ("add", Some(_)) => return Err(conflict("This stream is in use already.")),
-        ("add", None) => (client.add_stream(&id, &reference, &title).await, format!("{title} added")),
-        (_, None) => return Err(conflict("This stream is not in use.")),
-        (_, Some(s)) if stream_stays(used.len(), s).is_some() => return Err(bad(stream_stays(used.len(), s).unwrap_or_default())),
-        (_, Some(s)) => (client.remove_stream(&id, &reference).await, format!("{} removed", s["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&title))),
-    };
-    let result = result.map_err(devadmin::lost(CAMERA.this));
-    note(&app, &who, CAMERA.audit, &format!("{name}, streams: {said}"), &result);
-    result?;
-    done()
 }
 
 #[derive(Deserialize)]
@@ -3269,7 +3223,7 @@ pub fn routes() -> Router<App> {
         .route("/api/milestone/recorders", get(milestone_recorders))
         .route("/api/cameras/{id}", get(camera).put(update_camera))
         .route("/api/cameras/{id}/{part}", put(update_camera_part))
-        .route("/api/cameras/{id}/streams/{what}", post(camera_stream))
+        .route("/api/cameras/{id}/streams", put(streams::change))
         .route("/api/cameras/{id}/storage", put(camera_storage))
         .route("/api/hardware/{id}/password", put(hardware_password))
         .route("/api/hardware/{id}", get(hardware).put(update_hardware).delete(devadmin::remove_hardware))
@@ -3484,7 +3438,7 @@ mod tests {
         }
         // An empty list is a change (the last related device taken away); an empty object is a place that stays.
         assert_eq!(part_changes(&CAMERA, "clientSettings", &json!({ "related": [] }), None).unwrap(), ["related: none"]);
-        assert!(part_changes(&CAMERA, "streams", &json!({ "stream": [{}, {}] }), None).unwrap().is_empty());
+        assert!(part_changes(&CAMERA, "hardwareDeviceEvents", &json!({ "hardwareDeviceEvent": [{}, {}] }), None).unwrap().is_empty());
         assert!(part_changes(&CAMERA, "clientSettings", &json!({}), None).unwrap().is_empty());
     }
 
@@ -5055,23 +5009,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_is_taken_out_only_when_nothing_depends_on_it() {
-        let plain = json!({ "name": "Stream 2", "liveDefault": false, "defaultPlayback": false, "recordTo": "" });
-        assert_eq!(stream_stays(2, &plain), None);
-        assert_eq!(stream_stays(3, &json!({ "name": "s" })), None);
-        assert!(stream_stays(1, &plain).is_some_and(|why| why.contains("last one")));
-        assert!(stream_stays(2, &json!({ "liveDefault": true, "recordTo": "" })).is_some_and(|why| why.contains("default live stream")));
-        assert!(stream_stays(2, &json!({ "liveDefault": false, "defaultPlayback": true })).is_some_and(|why| why.contains("recorded")));
-        assert!(stream_stays(2, &json!({ "recordTo": "16ce3aa1-5f93-458a-abe5-5c95d9ed1372" })).is_some_and(|why| why.contains("recorded")));
-        // The last stream says so first, whatever else it is.
-        assert!(stream_stays(1, &json!({ "liveDefault": true })).is_some_and(|why| why.contains("last one")));
-    }
-
-    #[test]
     fn a_part_is_changed_only_where_that_is_meant() {
         assert_eq!(part_changes(&HARDWARE, "hardwareDriverSettings", &json!({ "hardwareDriverSettings": { "httpSPort": 443 } }), None).unwrap(), ["hardwareDriverSettings.httpSPort: 443"]);
         assert_eq!(part_changes(&HARDWARE, "hardwarePtzSettings", &json!({ "hardwarePtzDeviceSetting": [{}, { "ptzEnabled": true }] }), None).unwrap(), ["hardwarePtzDeviceSetting 2.ptzEnabled: true"]);
-        assert!(part_changes(&CAMERA, "streams", &json!({}), None).unwrap().is_empty());
+        assert!(part_changes(&CAMERA, "settings", &json!({}), None).unwrap().is_empty());
         // Picture areas are said by their size, and a camera is related to nothing but audio and metadata.
         assert_eq!(part_changes(&CAMERA, "motionDetections", &json!({ "gridSize": "Grid16X16", "excludeRegions": format!("11{}", "0".repeat(254)) }), None).unwrap(), ["gridSize: \"Grid16X16\"", "excludeRegions: 2 of 256 cells"]);
         let mask = format!("<mask><methods><solid id=\"0\" motionDetection=\"false\" removable=\"false\" /></methods><grid size=\"8x8\"><cells>{}</cells></grid></mask>", "<cell x=\"1\" y=\"2\" methodId=\"0\" />".repeat(3));

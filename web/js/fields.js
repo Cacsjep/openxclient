@@ -6,7 +6,7 @@ import { keepFocus } from './ui.js';
 import { get } from './api.js';
 import { pickDialog } from './picker.js';
 import { cameraById } from './status.js';
-import { label as keyLabel, numberError } from './device.js';
+import { label as keyLabel, numberError } from './sheet.js';
 import { CAM_TONE } from './state.js';
 
 /** The names of what links point at, by id in small letters: filled by every list read here and by the service's answers. */

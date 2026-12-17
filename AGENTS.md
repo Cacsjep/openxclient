@@ -121,7 +121,7 @@ Installing or building a package runs its code with your rights.
   | For | Use |
   | --- | --- |
   | elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
-  | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField` (`ui.js`), `numberError` (`device.js`) |
+  | dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField` (`ui.js`), `numberError` (`sheet.js`) |
   | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
   | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `filterMenu`, `pager` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
   | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
@@ -129,6 +129,7 @@ Installing or building a package runs its code with your rights.
   | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
   | choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`) |
   | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
+  | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
   | requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
   | this browser's storage | `keep`, `kept` (`util.js`) |
   | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
@@ -300,6 +301,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\timeprofiles.rs` | The calendar of a time profile of the kind Calendar (6.17): `calendar` adds an appointment (`appointment`) or a series (`series`), whole and checked, removes the one the page showed (`selection`: found by its values in a reading right before, with the selection the remove task's template offers), or does both for a change (add first); `appointment_words` / `series_words` for Activity. |
 | `api\archives.rs` | Archives of a recording storage (6.10): list with fill level and schedule (`of_storage`, `view`), new (`add`: POST, then the schedule with a PATCH), change (`update`), delete (`remove`, the last one only); the chain by retention time (`fits`, `neighbours`), the two forms of a schedule (`Schedule`), the read-back (`write`), the questions (`shrinks` of `servers.rs`, `fewer_pictures`, `costs_to_delete`) and the one before a storage with archives is removed (`go_along`). |
 | `api\servers.rs` | Recording server settings and parts, storages, failover servers and groups, mobile server. |
+| `api\streams.rs` | The streams of a camera as one list (`PUT cameras/{id}/streams`: `{use: {streams, was}}`): checked as a whole (`checked`, `clash`), written (`write`: add, one `PATCH`, remove; a refused change takes the added ones out again), read back; one Activity entry (`words`). |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
 | `datafolder.rs` | The data folder as the installer leaves it (`--prepare-data`): `prepare` (trusted, or set aside and made anew), `make`, `set_aside` (section 2.4). |
@@ -350,7 +352,9 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
 | `ui.js` | Shared widgets: `menuAt` (entries `{label, icon, tone, danger, disabled, key, run}` (`tone`: `high` or `medium`, the icon's colour) or `{sep: true}`; no title line; a line before what deletes; an entry with `items` opens a submenu beside it, by hover, press or →; ← goes back; the submenu stays once the pointer is on it), `confirmDialog`, `formDialog` (not closed by a press beside it once something was typed), `progressDialog`, `working`, `unsavedDialog`, `closeDialogs`, tables, `tableComfort` and `filterMenu` (4.5), `momentField` (4.5), `faces(names, most)` (people as overlapping initials, "+N" for the rest, all names as label and tip; `initials`), `rowKeys(box, selector, …)` (menu, arrows, Enter and Delete of the cards and rows of a list), `isMenuKey`, `said(icon, word, tone, cls)` (a state; `enabledWord(on)`), `keepFocus(button, panel)` (the focus back after a button that was switched off while it worked), `tag` / `tags` (chips that name things), `shareBar(parts)` (fill bar), `divider(handle, …)` (an edge to drag, by pointer and keys: both sides, the device page, table columns). |
 | `util.js` | `h()` DOM builder; natural sort (`byName`, `byNameOf`), formatting, **`when(v, how)`: the one way a date or time is written**, `dated(text)` (ISO moments in a service sentence shown with `when`), `debounce` with `flush`, `findToggle(field, label)` (4.5); `toast(text, {kind})` (4.5: top right, icon of its kind `ok` tick, `alarm` bell, `warn` triangle, `bad` error circle, none info).; `morph(old, next)` (new content in the elements that are there), `kept` / `keep` (a small choice of this browser, the one guarded way to its storage), `icon`, `svg`, `clock` / `minutes` (a time of day "HH:MM" in words and as a number); `choiceChips` (one of several chips, the first is All) |
-| `device.js` | Generic property sheet from `?definitions` (`sheet`, `control`, `pane`), camera and hardware pages, save bar; `LEFT`, `HIDDEN`, `DURING` (the failover setting in words). `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). What `devicepage.js` shares is exported from here, never the other way round (the modules would wait for each other). |
+| `sheet.js` | What Milestone's `?definitions` become on a page: `control` (one value), `chosen` / `walked` (the entries of a part), `LEFT`, `HIDDEN`, `DURING` (the failover setting in words), and the two looks: cards (`section`, `card`, `cards`, `groupCards`) and tables (`cell`, `groupTables`). `UNDER`: which value counts only while another is on; `HEADS`: which switch stands in the head of its card; `CARD_ICONS`. |
+| `streams.js` | The streams of a camera (`streamTable`, `streamEntries` for the search, `streamChanges` for the save bar): a column per stream in use, what it is used for above its settings; `afterChange`, `whyStays`, `without` keep to the rules of 6.8. |
+| `device.js` | `pane` (tabs, search, changes, save bar), camera and hardware pages; `CAMERA_GROUPS`, `HARDWARE_GROUPS`: the driver's settings put together by what their keys are like. `pane({asks})`: a sentence to agree to before saving (failover port, database path of a failover server). What `devicepage.js` shares is exported from here, never the other way round (the modules would wait for each other). |
 | `devicepage.js` | The page of a microphone, speaker, metadata device, input or output (`devicePage`, key `…/dev:<kind>:<id>` under its device group or its hardware): `pane` of `device.js` without a picture, only the tabs Milestone has something for (Info, Settings, Record, Events, Client). |
 | `devadmin.js` | Add-hardware wizard, device groups, the menu of a device of another kind than cameras (`deviceActions`; `outputActions`: Activate…, Deactivate…, Trigger…), replace / move / update hardware dialogs.; device groups as a table that folds open (`groupTable`, state bar `stateOfDevices`), the page of a kind or of all kinds (`dev:all`, chips by kind; the node Devices opens it); the Cameras page (`dev:cameras`) is one table that folds open, recording server › hardware › camera, with address and state (`cameraTable`, out of what the tree last read; press opens, Ctrl / Shift choose hardware and cameras, the tree's menus and Delete); `stateOfDevices` is shared with `servers.js` |
 | `dialogs.js` | Dialogs of users and roles: user group, new basic user, Windows accounts, new role, role members, delete role (with its view group), work schedule and its days. |
@@ -995,7 +999,13 @@ Rules and alarm definitions in detail:
   after 350 ms, `treeShows` polls up to 12 × 1.5 s).
 - **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves), **no in-app help** (the one
   exception is the first-start tour, below and section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
-  `LEFT.camera`, `HIDDEN` in `device.js`).
+  `LEFT.camera`, `HIDDEN` in `sheet.js`).
+- **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
+  failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
+  is hidden while it is off. **Camera › Settings is a table** (owner's choice): a column per stream in use, the rest of the
+  settings as small tables; a value is pressed to become a field (Enter, a choice or leaving it closes it, Escape puts it
+  back). Of several streams only what differs is shown until asked for all. There is no tab Streams: what a stream is used
+  for stands on it, streams are added and removed like any change, with Save.
 - Fields come from `?definitions` (`canSet`, `valueType` enum / bool / int / double / slider / string);
   sections sorted naturally with **General first**; lists sorted with the natural collator ("Camera 2"
   before "Camera 10").
@@ -2010,7 +2020,13 @@ Administrators; the camera list is filtered to what the caller may read.
 - [M] Streams: `cameras/<id>/streams` → one object with `stream:[{name, streamReferenceId, liveDefault, liveMode ("Always"|"Never"|"WhenNeeded"), recordTo, defaultPlayback, useEdge}]`.
   [C] `AddStream` takes no values and adds the first unused stream;
   `RemoveStream {"itemSelection":"<streamReferenceId>"}` refuses the last stream but not the default
-  one (another becomes default). [U] `recordTo` holds a track id for primary or secondary recording;
+  one (another becomes default).
+  [M] 2026 R2 (2026-12-17, through the product, on an own camera of the Universal driver, which offers four): a `PATCH` is
+  refused with 400 and a sentence unless there is exactly one `liveDefault`, live not `Never` on it, exactly one stream on
+  the primary recording, at most one per recording, exactly one `defaultPlayback` on a recorded stream, and every stream is
+  live or recorded. `useEdge` on a stream that is not recorded is **dropped without a word**; several recorded ones may
+  have it. Defaults and recordings move between streams in one `PATCH`. The recordings offered are "Primary recording",
+  "Secondary recording", "No recording". [U] `recordTo` holds a track id for primary or secondary recording;
   whether those ids are the same on every system is not proven.
 - [C] Storage: `ChangeDeviceRecordingStorage {"itemSelection":"storages/<id>","moveData":bool}` starts a
   task. [D] `moveData` is documented as ignored. [U] A real move was not measured.
@@ -3200,6 +3216,7 @@ hardware to another recording server and of hot standby.
 | XVideo-Wall: own entries, administrators only; targets are users and user groups, never screens; no conditions inside an entry; its own tab that never takes the Archive, a dialog or the Configuration; firings are log lines, changes and Show now Activity entries | Owner's decisions (2026-12-16): Milestone's Smart Wall stays out; what an operator does is not taken from them; conditions are a rule's work. |
 | XVideo-Wall listens with the service account, one events socket, only while somebody of an entry views | One connection whatever the number of pages; nothing is held open for nobody. What is shown is read with each user's own login, so the wall adds no right. |
 | Activity names Milestone's reason on every refused write (owner's decision, 2026-12-16) | "It failed" sends the administrator to the log; the reason is known at that moment. |
+| Settings pages are cards; the settings of a camera are a table with a column per stream; the tab Streams is gone, its uses stand on the stream, and only streams in use are shown | Owner's choice out of five drafts (2026-12-17): the long flat lists were hard to read, and a camera that offers eight streams mostly uses one. |
 | `AGENTS.md` and `CLAUDE.md` in sync, without private details | One source of truth, readable by everyone. |
 | npm scripts are off for the site (`ignore-scripts`) and globally on every computer that works here | Owner's decision: a package that is taken over runs its code at the installation; nothing here needs such a script. |
 | The rules for contributors and their agents stand first in this file (section 0), and a script checks what a script can | OpenXClient is written almost wholly with agents and open to everybody; some tools load only the beginning of a long file, and a rule that is checked needs no reviewer's memory. |
