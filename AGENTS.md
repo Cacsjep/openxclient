@@ -2313,7 +2313,8 @@ Administrators; the camera list is filtered to what the caller may read.
     `READ_REMOTE_RECORDINGS` (`Visible.retrieve`). Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
     retrieval for a camera whose `edgeStorageEnabled` read false (its recorded stream had `useEdge`, "Fill gaps from the camera"); a span that begins before it ends, ends at
     most a minute ahead and is at most 24 hours. Then once, never again (`change_once`), the body
-    `{"startTime": "<ISO UTC>", "endTime": "<ISO UTC>", "identifier": "", "relatedTasks": []}`. A task record is followed in the
+    `{"startTime": "<ISO UTC>", "endTime": "<ISO UTC>", "identifier": "<a new GUID>", "relatedTasks": []}` ([M] 2026 R2, 2026-12-18:
+    an empty `identifier` is refused with 400 "identifier property must be valid GUID"). A task record is followed in the
     background with `devadmin::follow` (30 minutes, written into `open_tasks`, cleaned up; one that runs longer is told by the timer
     as "Task ended"); an answer without a record is taken at once, as 6.4 allows. No answer or a 5xx: "Milestone did not say
     whether it retrieves the recordings" (504). Nothing kept of the configuration changes, so no `invalidate()`.

@@ -6059,7 +6059,13 @@ mod tests {
         // Started once with the body Milestone names; the route answers at once, the end is told when the task ended.
         let (status, said) = ask(at, "POST", &way(CAM1), &me, &span).await;
         assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()["done"].clone()), (200, json!(false)), "{said}");
-        assert_eq!(*sent.lock().unwrap(), [(format!("cameras/{CAM1}?task=RetrieveEdgeStorage"), json!({ "startTime": edge_stamp(from), "endTime": edge_stamp(to), "identifier": "", "relatedTasks": [] }))]);
+        // A GUID of its own as the identifier: Milestone refuses an empty one.
+        let posted = sent.lock().unwrap().clone();
+        assert_eq!(posted.len(), 1);
+        assert!(uuid::Uuid::parse_str(posted[0].1["identifier"].as_str().unwrap_or("")).is_ok(), "{posted:?}");
+        let mut body = posted[0].1.clone();
+        body["identifier"] = json!("");
+        assert_eq!((posted[0].0.clone(), body), (format!("cameras/{CAM1}?task=RetrieveEdgeStorage"), json!({ "startTime": edge_stamp(from), "endTime": edge_stamp(to), "identifier": "", "relatedTasks": [] })));
         assert_eq!(entries_come(&app, action, 3).await[0], (words("Gate"), true));
         assert_eq!(*cleaned.lock().unwrap(), ["tasks/77?task=TaskCleanup"]);
         assert!(app.store.open_tasks().is_empty());

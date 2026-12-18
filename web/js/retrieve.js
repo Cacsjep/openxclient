@@ -18,7 +18,7 @@ export async function retrieveDialog({ camera, from, to }) {
   const body = h('div', { class: 'bm-form' },
     h('div', { class: 'sec' }, camera.name),
     h('div', { class: 'bm-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end)),
-    h('p', { class: 'ak-ask' }, 'The recording server fetches the recordings of this span from the camera’s own storage. It may take a while; the timeline shows them when they are there.'));
+    );
   const values = () => {
     const [a, z] = [begin.value, end.value];
     if (!Number.isFinite(a) || !Number.isFinite(z)) throw new Error('Set both times.');

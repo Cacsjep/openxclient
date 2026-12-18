@@ -56,9 +56,10 @@ fn checked(asked: &Asked, now: i64) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// The body of the task, as the OpenAPI description of Milestone names it: no identifier, no related retrievals.
-fn task_body(asked: &Asked) -> Value {
-    json!({ "startTime": stamp(asked.from), "endTime": stamp(asked.to), "identifier": "", "relatedTasks": [] })
+/// The body of the task, as the OpenAPI description of Milestone names it, with an identifier of its own and no related
+/// retrievals. [M] 2026 R2, 2026-12-18: an empty identifier is refused with 400 "identifier property must be valid GUID".
+fn task_body(asked: &Asked, identifier: uuid::Uuid) -> Value {
+    json!({ "startTime": stamp(asked.from), "endTime": stamp(asked.to), "identifier": identifier.to_string(), "relatedTasks": [] })
 }
 
 /// The camera as this user reads it; gone, or not to be seen by this user, is 404 alike.
@@ -103,7 +104,7 @@ pub async fn retrieve(State(app): State<App>, Extension(me): Extension<Me>, Exte
         note_refused(&app, &who, ACTION, &detail, &refused);
         return Err(refused);
     }
-    let started = match me.client.change_once(Method::POST, &format!("cameras/{id}?task=RetrieveEdgeStorage"), task_body(&asked)).await {
+    let started = match me.client.change_once(Method::POST, &format!("cameras/{id}?task=RetrieveEdgeStorage"), task_body(&asked, uuid::Uuid::new_v4())).await {
         Ok(started) => started,
         Err(e) => {
             // No answer, or one of something in between: it may have got through. Never sent again.
@@ -153,6 +154,7 @@ mod tests {
         for (from, to) in [(now - 60_000, now - 600_000), (now, now), (now - 60_000, now + 60_001), (now - SPAN_AT_MOST_MS - 1, now), (EARLIEST_MS - 1, EARLIEST_MS + 1000)] {
             assert!(checked(&span(from, to), now).is_err(), "{from} {to}");
         }
-        assert_eq!(task_body(&span(1_797_500_000_000, 1_797_500_060_500)), json!({ "startTime": "2026-12-17T09:33:20.000Z", "endTime": "2026-12-17T09:34:20.500Z", "identifier": "", "relatedTasks": [] }));
+        let id = uuid::Uuid::parse_str("bbbbbbbb-0000-4000-8000-000000000001").unwrap();
+        assert_eq!(task_body(&span(1_797_500_000_000, 1_797_500_060_500), id), json!({ "startTime": "2026-12-17T09:33:20.000Z", "endTime": "2026-12-17T09:34:20.500Z", "identifier": "bbbbbbbb-0000-4000-8000-000000000001", "relatedTasks": [] }));
     }
 }
