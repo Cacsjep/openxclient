@@ -181,6 +181,10 @@ export function statisticsPage(main, { chrome }) {
   let asked = 0;
   let over = false;
   let search = '';
+  let refill = null; // fills the rows of the table of cameras shown again
+  // One search field for the page: kept across readings with what is typed, its focus and its caret.
+  const find = h('ak-field', { type: 'search', placeholder: 'Search cameras', class: 'st-find', 'aria-label': 'Search cameras' });
+  find.addEventListener('input', debounce(() => { search = find.value.trim(); refill?.(); }, 150));
 
   const choice = h('ak-select', { value: range, 'aria-label': 'Time range', class: 'st-range' }, RANGES.map(([v, text]) => h('option', { value: v }, text)));
   const begin = momentField({ label: 'From', value: Date.now() - DAY });
@@ -214,8 +218,10 @@ export function statisticsPage(main, { chrome }) {
   }
   const holdsAll = (since) => (RANGES.find(([, , ms]) => ms && Date.now() - since <= ms) || RANGES[RANGES.length - 2])[0];
 
-  async function read() {
+  /** `auto`: a reading of its own every 30 s, left out while the focus is inside the body (a field, a chart). */
+  async function read(auto = false) {
     clearTimeout(timer);
+    if (auto && body.contains(document.activeElement)) { timer = setTimeout(() => read(true), AGAIN); return; }
     const mine = ++asked;
     try {
       const d = await get(`statistics/${tab}?${query()}`);
@@ -227,7 +233,7 @@ export function statisticsPage(main, { chrome }) {
       failed.textContent = e.message;
       failed.hidden = false;
     }
-    if (!over && range !== 'own') timer = setTimeout(() => { if (!document.hidden) read(); else timer = setTimeout(read, AGAIN); }, AGAIN);
+    if (!over && range !== 'own') timer = setTimeout(() => { if (!document.hidden) read(true); else timer = setTimeout(() => read(true), AGAIN); }, AGAIN);
   }
 
   /** The curves of one camera in a dialog over the page (owner's wish, 2026-12-18), read for the range of the page. */
@@ -262,6 +268,7 @@ export function statisticsPage(main, { chrome }) {
 
   function paint(d) {
     charts = [];
+    refill = null;
     if (d.empty) return fill(body, h('ak-empty', { heading: 'No statistics yet' }));
     const t = d.t || [];
     const add = (c) => { charts.push(c); return c.el; };
@@ -300,7 +307,6 @@ export function statisticsPage(main, { chrome }) {
       const off = d.offline || {};
       const names = (i) => [off.badNames?.[i] ? `Offline: ${off.badNames[i]}` : '', off.middleNames?.[i] ? `Not licensed: ${off.middleNames[i]}` : ''].filter(Boolean).join(' · ');
       const rows = [...(d.cameras || [])].sort((a, b) => (b.lost - a.lost) || ((a.online ?? 101) - (b.online ?? 101)) || byName(a.name, b.name));
-      const find = h('ak-field', { type: 'search', placeholder: 'Search cameras', value: search, class: 'st-find', 'aria-label': 'Search cameras' });
       const tbody = h('tbody');
       const more = h('p', { class: 'sec st-more' });
       let camTable = null;
@@ -326,7 +332,7 @@ export function statisticsPage(main, { chrome }) {
         if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
       };
       fillRows();
-      find.addEventListener('input', debounce(() => { search = find.value.trim(); fillRows(); }, 150));
+      refill = fillRows;
       const pick = (row) => cameraDialog(row.dataset.id, row.dataset.name);
       tbody.addEventListener('click', (e) => { const row = e.target.closest('tr[data-id]'); if (row) pick(row); });
       tbody.addEventListener('keydown', (e) => { const row = e.target.closest('tr[data-id]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(row); } });
