@@ -24,7 +24,7 @@ import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
-import { mapShown, TRAIL_AT_MOST } from './mapview.js';
+import { mapShown, TRAIL_AT_MOST, GRID_AT_MOST } from './mapview.js';
 import { go as goConfig } from './nav.js';
 import { liftable } from './privacy.js';
 
@@ -66,7 +66,7 @@ const I = {
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
 const speedText = (s) => ({ 0.25: '¼×', 0.5: '½×' }[s] || `${s}×`);
-const MOST = 16; // cameras a group or a selection puts into a grid
+const MOST = GRID_AT_MOST; // cameras a group or a selection puts into a grid
 const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
 /** What was shown last is kept per user: the next one who signs in at this browser does not get it. */
 const lastKey = () => `oxc.view.last.${String(S.user || '').toLowerCase()}`;
@@ -1227,7 +1227,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); }
       else if (shown.kind === 'map') {
         const mine = shown;
-        mapHost = mapShown(mine.map, { pos: mine.pos, trail: mine.trail, open: openMap, named: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
+        mapHost = mapShown(mine.map, { pos: mine.pos, trail: mine.trail, open: openMap, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); }, named: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
         fill(grid, mapHost.el);
       } else { fill(grid, stats.el); stats.shown(true); }
       paintBar();

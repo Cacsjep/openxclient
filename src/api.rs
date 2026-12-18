@@ -10117,7 +10117,7 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &one(&copied["id"]), &admin, "").await.0, 404);
         assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of a map is written to Milestone");
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Map", 0, 30).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
-        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map created" && d == "Ground floor: floor plan, seen by Guards; 1 camera, 0 links"), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map created" && d == "Ground floor: floor plan, seen by Guards; 1 camera, 0 links, 0 areas"), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map created" && d.ends_with("(A role of this map is not known to Milestone. Choose it again)")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map changed" && d == "Ground floor: name: \"Ground floor\" -> \"Entrance floor\"; seen by: \"Guards\" -> \"Guards, Night\""), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map changed" && d.starts_with("Entrance floor (This map was changed by somebody else meanwhile")), "{audit:?}");

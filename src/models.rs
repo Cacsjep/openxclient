@@ -113,7 +113,7 @@ impl Dashboard {
 }
 
 /// A map (`api\maps.rs`): a floor plan or a geographic map, OpenXClient's own, seen by the members of the Milestone
-/// roles it names and by every administrator. `items` is kept as `maps::checked` leaves it: `{v: 1, cameras, links}`.
+/// roles it names and by every administrator. `items` is kept as `maps::checked` leaves it: `{v: 1, cameras, links, areas}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Map {
@@ -132,7 +132,7 @@ pub struct Map {
 
 impl Default for Map {
     fn default() -> Self {
-        Map { id: Uuid::new_v4(), name: String::new(), kind: "floorplan".into(), roles: vec![], items: serde_json::json!({ "v": 1, "cameras": [], "links": [] }), picture: String::new(), modified: Utc::now() }
+        Map { id: Uuid::new_v4(), name: String::new(), kind: "floorplan".into(), roles: vec![], items: serde_json::json!({ "v": 1, "cameras": [], "links": [], "areas": [] }), picture: String::new(), modified: Utc::now() }
     }
 }
 

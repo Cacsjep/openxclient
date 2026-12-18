@@ -58,6 +58,7 @@ export function geoSurface({ moved = () => {} }) {
   let frame = 0;
   let asked = 0;
   let panned = 0;
+  let panning = true; // the drag moves the map; off while an area is drawn by a drag
 
   const say = (...children) => { notice.hidden = !children.length; notice.replaceChildren(...children); };
   const noEntry = () => say(h('b', {}, 'No tile server set. Add one to draw a map.'),
@@ -104,6 +105,7 @@ export function geoSurface({ moved = () => {} }) {
       say(h('b', {}, 'This browser cannot draw the map.'), h('small', {}, 'It needs WebGL, which is turned off or missing.'));
       return false;
     }
+    if (!panning) map.dragPan.disable();
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.on('move', tell);
@@ -123,6 +125,8 @@ export function geoSurface({ moved = () => {} }) {
   return {
     el, attribution, notice, ready,
     isReady: () => !!map,
+    /** Whether a drag moves the map (not while a rectangle or a circle is drawn by dragging). */
+    panning(on) { panning = on; if (map) { if (on) map.dragPan.enable(); else map.dragPan.disable(); } },
     /** A pan has just ended: the click that follows it is no press on the map. */
     justPanned: () => performance.now() - panned < 300,
     /** Whether a search address is set, for the places of the search box. */

@@ -99,3 +99,104 @@ export const glyphAddress = (url) => url.replace(/%20| /g, '+');
 
 /** A longitude brought into -180 to 180 (a map that was moved around the world). */
 export const wrapLongitude = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180;
+
+// ---------- areas (api\maps.rs): { id, name, colour, shape: 'polygon', points: [[x, y]…] } | { shape: 'rect', a: [x0, y0], b: [x1, y1] } (a the smaller
+// corner) | { shape: 'circle', x, y, r }. Places are as the map keeps them: 0 to 1 across and down a plan, longitude and latitude on a map.
+// The radius is a fraction of the width of the picture on a plan and metres on a map. Every test below is on these plain numbers.
+
+/** The colours an area may have: a fixed palette, as the service allows them. */
+export const AREA_COLOURS = ['#4aa3ff', '#2ec4b6', '#b07cff', '#ff7ab8', '#ffb347', '#8bd450'];
+/** The most corners of a polygon, areas on a map, as the service takes them. */
+export const AREA_VERTICES_AT_MOST = 64;
+export const AREAS_AT_MOST = 100;
+export const RADIUS_AT_MOST_PLAN = 1;
+export const RADIUS_AT_MOST_GEO = 100000;
+/** Metres in a degree of latitude, and of longitude at the equator: the circle of a map is measured on a flat earth, which is exact enough for the sizes of an area. */
+const METRES_A_DEGREE = 111320;
+const EDGE = 1e-9;
+
+/** The vertical place of a latitude on the Web Mercator map: straight lines of the screen are straight lines in (longitude, this). */
+const mercator = (lat) => Math.log(Math.tan(Math.PI / 4 + (Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, lat)) * Math.PI) / 360));
+
+/** The corners of a polygon or rectangle area as a list of [x, y]; a map's latitude goes through Mercator so that the edges are those drawn on the screen. */
+function cornersOf(area, geo) {
+  const flat = geo ? ([x, y]) => [x, mercator(y)] : (p) => p;
+  if (area.shape === 'rect') return [[area.a[0], area.a[1]], [area.b[0], area.a[1]], [area.b[0], area.b[1]], [area.a[0], area.b[1]]].map(flat);
+  return (area.points || []).map(flat);
+}
+
+/** Whether (px, py) lies on the segment (ax, ay)-(bx, by), within a hair. */
+function onSegment(px, py, ax, ay, bx, by) {
+  const cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+  const scale = Math.hypot(bx - ax, by - ay) || 1;
+  if (Math.abs(cross) / scale > EDGE) return false;
+  return px >= Math.min(ax, bx) - EDGE && px <= Math.max(ax, bx) + EDGE && py >= Math.min(ay, by) - EDGE && py <= Math.max(ay, by) + EDGE;
+}
+
+/** Whether a point is in a polygon given as [[x, y]…] (any shape, also one that bends in); a point on an edge or a corner is inside. */
+export function inPolygon(x, y, points) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const [ax, ay] = points[i];
+    const [bx, by] = points[j];
+    if (onSegment(x, y, ax, ay, bx, by)) return true;
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Whether the place (x, y) is in the area. `geo` is a geographic map; `aspect` the width over the height of the picture of a plan (a circle
+ * of a plan is round on the picture, so its height counts for 1 / aspect widths). The edge of every shape is inside.
+ */
+export function inArea(area, x, y, { geo = false, aspect = 1 } = {}) {
+  if (!area || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (area.shape === 'circle') {
+    const dx = x - area.x;
+    const dy = y - area.y;
+    const d = geo ? Math.hypot(dx * Math.cos((area.y * Math.PI) / 180) * METRES_A_DEGREE, dy * METRES_A_DEGREE) : Math.hypot(dx, dy / (aspect > 0 ? aspect : 1));
+    return d <= area.r * (1 + EDGE);
+  }
+  if (area.shape !== 'polygon' && area.shape !== 'rect') return false;
+  const corners = cornersOf(area, geo);
+  return corners.length >= 3 && inPolygon(x, geo ? mercator(y) : y, corners);
+}
+
+/** The ids of the cameras of a list [{ id, x, y }] that lie in the area. */
+export const camerasIn = (area, cameras, how) => cameras.filter((c) => inArea(area, c.x, c.y, how));
+
+/** The south-west and north-east corners of an area ([[x0, y0], [x1, y1]]), a circle on a map by its metres. */
+export function areaBounds(area, { geo = false, aspect = 1 } = {}) {
+  if (area.shape === 'circle') {
+    const ry = geo ? area.r / METRES_A_DEGREE : area.r * (aspect > 0 ? 1 / aspect : 1);
+    const rx = geo ? area.r / (METRES_A_DEGREE * Math.max(0.01, Math.cos((area.y * Math.PI) / 180))) : area.r;
+    return [[area.x - rx, area.y - ry], [area.x + rx, area.y + ry]];
+  }
+  const pts = area.shape === 'rect' ? [area.a, area.b] : area.points || [];
+  return [[Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1]))], [Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))]];
+}
+
+/** Where the name of an area is written: the middle of a circle or rectangle, the centre of mass of a polygon (its corners' average when it has no area). */
+export function areaCentre(area) {
+  if (area.shape === 'circle') return [area.x, area.y];
+  if (area.shape === 'rect') return [(area.a[0] + area.b[0]) / 2, (area.a[1] + area.b[1]) / 2];
+  const p = area.points || [];
+  let twice = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const f = p[j][0] * p[i][1] - p[i][0] * p[j][1];
+    twice += f;
+    cx += (p[j][0] + p[i][0]) * f;
+    cy += (p[j][1] + p[i][1]) * f;
+  }
+  if (Math.abs(twice) < 1e-12) return [p.reduce((a, q) => a + q[0], 0) / (p.length || 1), p.reduce((a, q) => a + q[1], 0) / (p.length || 1)];
+  return [cx / (3 * twice), cy / (3 * twice)];
+}
+
+/** How far (x, y) is from the middle (cx, cy) of a circle area, in the unit of its radius: a fraction of the width of a plan, metres on a map. */
+export function radiusBetween(cx, cy, x, y, { geo = false, aspect = 1 } = {}) {
+  const dx = x - cx;
+  const dy = y - cy;
+  return geo ? Math.hypot(dx * Math.cos((cy * Math.PI) / 180) * METRES_A_DEGREE, dy * METRES_A_DEGREE) : Math.hypot(dx, dy / (aspect > 0 ? aspect : 1));
+}
