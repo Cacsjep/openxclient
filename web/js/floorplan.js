@@ -323,9 +323,15 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
 
   function drawMarkers() {
     hideCard();
+    // The markers are made anew: the one that had the keyboard gets it back (a bubble by its place in the row).
+    const active = document.activeElement;
+    const had = markers.contains(active) ? { id: active.dataset?.id } : bubbles.contains(active) ? { bubble: [...bubbles.children].findIndex((b) => b.contains(active)) } : null;
     markers.replaceChildren(...items.cameras.map(cameraMarker), ...items.links.map(linkMarker));
-    clusterSig = '';
     if (geo) layout(); else queueLabels();
+    if (!had) return;
+    const again = had.id ? markers.querySelector(`[data-id="${CSS.escape(had.id)}"]`) : bubbles.children[had.bubble]?.firstElementChild;
+    const target = again && !again.closest('[hidden]') ? again : stage;
+    target.focus({ preventScroll: true });
   }
 
   /** A geographic map: every marker where its place is on the screen now, the cameras that lie close together as a bubble with their number. */
@@ -344,7 +350,8 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
       box.hidden = inBubble.has(id);
       if (!box.hidden) put(box, item);
     }
-    const sig = clusters.map((g) => g.ids.join(',')).join('|');
+    // The bubbles are made anew only when their cameras or their colour mark changed: one that has the keyboard keeps it.
+    const sig = clusters.map((g) => `${g.ids.join(',')}:${worstOf(g.ids.map(cameraOf).filter(Boolean).map((c) => state(c.camera)))}`).join('|');
     if (sig !== clusterSig) {
       clusterSig = sig;
       hideCard();
@@ -1074,6 +1081,11 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     onSelect: (fn) => { onSelect = fn; },
     addTool: (button) => toolsEl.insertBefore(button, zoomIn),
     addCameras, addLink, newId, look,
+    /** Cameras put at the middle of the plan, or of what a map shows now (the keyboard's way to place them). */
+    addHere(devices) {
+      const here = geo ? (surface.isReady() ? surface.view() : null) : { x: 0.5, y: 0.5 };
+      if (here) addCameras(devices.slice(0, 50), here.x, here.y);
+    },
     remove: () => remove(),
     /** Draws what the editor holds as `next`: after Discard, or when the page took another version. */
     load(next) { items = copyOf(next); items.cameras ||= []; items.links ||= []; items.areas ||= []; if (selected && !(cameraOf(selected.id) || linkOf(selected.id) || areaOf(selected.id))) selected = null; if (drawTool) setTool(null); drawMarkers(); drawCones(); drawPanel(); },
@@ -1089,7 +1101,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
         b.replaceChildren(...markerParts(c, st).filter(Boolean));
         b.setAttribute('aria-label', cameraLabel(c));
       }
-      if (geo) { clusterSig = ''; layout(); } else drawCones();
+      if (geo) layout(); else drawCones();
       if (!editing && selected?.type === 'area') drawPanel(); // the states in the list of the area
     },
     /** Names became known: the labels again. */

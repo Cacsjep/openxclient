@@ -406,9 +406,34 @@ impl Store {
         self.upsert("maps", "the map", m.id, m)
     }
 
+    /// The map and its picture, in one transaction (a picture is never left without its map, and never made again between).
     pub fn try_delete_map(&self, id: Uuid) -> Result<(), String> {
-        self.try_delete_map_picture(id)?;
-        self.delete("maps", "the removal of the map", id)
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("DELETE FROM map_pictures WHERE lower(id) = ?1", params![id.to_string()])?;
+            tx.execute("DELETE FROM maps WHERE lower(id) = ?1", params![id.to_string()])?;
+            tx.commit()?;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("the removal of the map", done)
+    }
+
+    /// The map and, with it, its picture (type and bytes), in one transaction: both are written or neither.
+    pub fn try_save_map_with_picture(&self, m: &mut crate::models::Map, picture: (&str, &[u8])) -> Result<(), String> {
+        m.modified = Utc::now();
+        let json = serde_json::to_string(&*m).map_err(|e| format!("The service could not write down the map: {e}"))?;
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("INSERT INTO maps(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json", params![m.id.to_string(), json])?;
+            tx.execute("INSERT INTO map_pictures(id, mime, data) VALUES(?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET mime = excluded.mime, data = excluded.data", params![m.id.to_string(), picture.0, picture.1])?;
+            tx.commit()?;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("the map and its picture", done)
     }
 
     /// The picture of a floor plan: its type (from the content, checked when it was written) and its bytes.
@@ -424,10 +449,6 @@ impl Store {
     /// How many pictures there are and what they take of the database, without reading them.
     pub fn map_pictures_size(&self) -> (usize, i64) {
         self.db().query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM map_pictures", [], |r| Ok((usize::try_from(r.get::<_, i64>(0)?).unwrap_or(0), r.get::<_, i64>(1)?))).unwrap_or((0, 0))
-    }
-
-    pub fn try_save_map_picture(&self, id: Uuid, mime: &str, data: &[u8]) -> Result<(), String> {
-        wrote("the picture of the map", self.db().execute("INSERT INTO map_pictures(id, mime, data) VALUES(?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET mime = excluded.mime, data = excluded.data", params![id.to_string(), mime, data]))
     }
 
     pub fn try_delete_map_picture(&self, id: Uuid) -> Result<(), String> {
@@ -649,6 +670,27 @@ mod tests {
         cleared.dark = None;
         store.try_change_tile_servers(Some(dark.id), &mut [(&mut cleared, KeyChange::Keep)]).unwrap();
         assert!(store.tile_server(dark.id).is_none() && store.tile_server(day.id).unwrap().dark.is_none());
+    }
+
+    #[test]
+    fn a_map_and_its_picture_are_written_and_deleted_together() {
+        let store = Store::open(&temp("mappic")).unwrap();
+        let mut m = crate::models::Map { name: "Plan".into(), ..Default::default() };
+        store.try_save_map_with_picture(&mut m, ("image/png", b"png")).unwrap();
+        assert!(store.map(m.id).is_some() && store.map_picture(m.id).is_some());
+        // The database refuses the removal of the map: the picture is still there, not left without its map.
+        store.db().execute_batch("CREATE TRIGGER keep BEFORE DELETE ON maps BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
+        assert!(store.try_delete_map(m.id).is_err());
+        assert!(store.map(m.id).is_some() && store.map_picture(m.id).is_some(), "the picture went without the map");
+        store.db().execute_batch("DROP TRIGGER keep;").unwrap();
+        // The database refuses the picture: the map is not written either.
+        store.db().execute_batch("CREATE TRIGGER nopic BEFORE INSERT ON map_pictures BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
+        let mut other = crate::models::Map { name: "Other".into(), ..Default::default() };
+        assert!(store.try_save_map_with_picture(&mut other, ("image/png", b"x")).is_err());
+        assert!(store.map(other.id).is_none(), "a map without the picture it names");
+        store.db().execute_batch("DROP TRIGGER nopic;").unwrap();
+        store.try_delete_map(m.id).unwrap();
+        assert!(store.map(m.id).is_none() && store.map_picture(m.id).is_none());
     }
 
     fn stored_password(store: &Store) -> String {

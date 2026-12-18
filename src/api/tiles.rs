@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -19,6 +19,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use super::dashboards::own_host;
@@ -99,48 +100,43 @@ pub(crate) static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
 
 // ---------- how many at once
 
-static BUSY: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// One semaphore per user (forgotten when nobody holds or waits for it) and one for all: tokio's semaphores wait in
+/// order, so a request that came first gets the first free place.
+static BUSY: LazyLock<Mutex<HashMap<String, Arc<Semaphore>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static ALL_BUSY: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(AT_ONCE_ALL)));
 
 /// A place among the calls to providers; given back when dropped.
-struct Slot(String);
-
-impl Slot {
-    fn take(user: &str) -> Option<Slot> {
-        let user = user.to_lowercase();
-        let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        if all.values().sum::<usize>() >= AT_ONCE_ALL || all.get(&user).copied().unwrap_or(0) >= AT_ONCE_PER_USER {
-            return None;
-        }
-        *all.entry(user.clone()).or_insert(0) += 1;
-        Some(Slot(user))
-    }
+struct Slot {
+    _user: OwnedSemaphorePermit,
+    _all: OwnedSemaphorePermit,
 }
 
 impl Slot {
-    /// A place, waiting for one to be free for at most `within`.
+    /// A place, waiting in turn for one to be free for at most `within`.
     async fn wait_for(user: &str, within: Duration) -> Option<Slot> {
-        let ends = tokio::time::Instant::now() + within;
-        loop {
-            if let Some(slot) = Slot::take(user) {
-                return Some(slot);
-            }
-            if tokio::time::Instant::now() >= ends {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        let mine = {
+            let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+            all.retain(|_, s| Arc::strong_count(s) > 1 || s.available_permits() < AT_ONCE_PER_USER);
+            all.entry(user.to_lowercase()).or_insert_with(|| Arc::new(Semaphore::new(AT_ONCE_PER_USER))).clone()
+        };
+        tokio::time::timeout(within, async {
+            let _user = mine.acquire_owned().await.ok()?;
+            let _all = ALL_BUSY.clone().acquire_owned().await.ok()?;
+            Some(Slot { _user, _all })
+        })
+        .await
+        .ok()
+        .flatten()
     }
 }
 
-impl Drop for Slot {
+/// The task of a call, ended when the request that waits for it is dropped (the browser went away): its place is
+/// given back with it.
+struct EndsWithRequest<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for EndsWithRequest<T> {
     fn drop(&mut self) {
-        let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(n) = all.get_mut(&self.0) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                all.remove(&self.0);
-            }
-        }
+        self.0.abort();
     }
 }
 
@@ -183,8 +179,9 @@ impl Expect {
     }
 }
 
-/// A `Cache-Control` of the provider as it is passed on: one line of plain characters, and `public` made `private`
-/// (what is answered to a signed-in user is not for a cache between).
+/// A `Cache-Control` of the provider as it is passed on: one line of plain characters, of its directives only
+/// `private`, `no-cache`, `no-store` and `max-age` / `s-maxage` (capped), and `public` made `private` (what is answered
+/// to a signed-in user is not for a cache between). Others (`stale-while-revalidate`, `immutable`...) are dropped.
 pub fn cache_control(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 200 || !value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
@@ -194,12 +191,17 @@ pub fn cache_control(value: &str) -> Option<String> {
         let (n, v) = t.split_once('=')?;
         n.trim().eq_ignore_ascii_case(name).then(|| format!("{name}={}", v.trim().trim_matches('"').parse::<u64>().map_or(KEEP_AT_MOST, |s| s.min(KEEP_AT_MOST))))
     };
-    let tokens: Vec<String> = value
-        .split(',')
-        .map(str::trim)
-        .filter(|t| !t.eq_ignore_ascii_case("immutable"))
-        .map(|t| if t.eq_ignore_ascii_case("public") { "private".to_string() } else { capped(t, "max-age").or_else(|| capped(t, "s-maxage")).unwrap_or_else(|| t.to_string()) })
-        .collect();
+    let mut tokens: Vec<String> = vec![];
+    for t in value.split(',').map(str::trim) {
+        let kept = match t.to_ascii_lowercase().as_str() {
+            "public" | "private" => Some("private".to_string()),
+            "no-cache" | "no-store" => Some(t.to_ascii_lowercase()),
+            _ => capped(t, "max-age").or_else(|| capped(t, "s-maxage")),
+        };
+        if let Some(k) = kept.filter(|k| !tokens.contains(k)) {
+            tokens.push(k);
+        }
+    }
     (!tokens.is_empty()).then(|| tokens.join(", "))
 }
 
@@ -282,7 +284,9 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
         return Ok(Fetched { status, content_type: "application/octet-stream", body: vec![], cache_control, etag });
     }
     if !status.is_success() {
-        said_once(&entry, &format!("status {}", status.as_u16()));
+        if !matches!(status.as_u16(), 404 | 410) {
+            said_once(&entry, &format!("status {}", status.as_u16()));
+        }
         return Err(match status.as_u16() {
             300..=399 => fail(StatusCode::BAD_GATEWAY, "The tile server sends the request on to another address, which is not followed."),
             404 | 410 => fail(StatusCode::NOT_FOUND, "There is no tile here."),
@@ -326,10 +330,20 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
     Ok(Fetched { status, content_type, body, cache_control, etag })
 }
 
-/// Makes the call, as the request's own task so that the place it holds is given back when the call is over, whether
-/// or not the browser still waits.
+/// An address with a place for the key, and no key that can be read (the sealed one is for another account, or gone):
+/// the call would go out without it.
+fn key_missing(template: &str, key: Option<&str>) -> bool {
+    key.is_none() && template.contains(super::tileservers::KEY_HERE)
+}
+
+/// Makes the call, as the request's own task: dropped with the request (the browser went away), it ends and gives its
+/// place back.
 async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (own, tag): (Option<String>, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
     let key = app.store.tile_key(entry.id);
+    if key_missing(&template, key.as_deref()) {
+        return Err(fail(StatusCode::BAD_GATEWAY, "The key of this tile server cannot be read."));
+    }
+    let id = entry.id;
     let mut values = values;
     if let Some(k) = &key {
         values.push(("key", encoded(k)));
@@ -339,11 +353,13 @@ async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: V
     let url = reqwest::Url::parse(&fill(&template, &pairs)).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The address of this tile server is not valid. An administrator can correct it."))?;
     may_be_called(&url, own.as_deref()).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
     let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
-    let done = crate::log::spawn(async move {
+    let mut done = EndsWithRequest(crate::log::spawn(async move {
         let _slot = slot;
         fetch(entry, url, tag, expect, key).await
-    });
-    done.await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))?
+    }));
+    let got = (&mut done.0).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))??;
+    crate::log::recovered("maps", &format!("tiles {id}"), "a tile server");
+    Ok(got)
 }
 
 /// `call`, the answer passed on as it is, with what the provider allows to be kept.
@@ -536,26 +552,52 @@ mod tests {
         assert_eq!(cache_control("public, max-age=31536000, immutable").as_deref(), Some("private, max-age=3600"));
         assert_eq!(cache_control("max-age=60, s-maxage=99999").as_deref(), Some("max-age=60, s-maxage=3600"));
         assert_eq!(cache_control("immutable"), None);
+        assert_eq!(cache_control("max-age=60, stale-while-revalidate=86400, stale-if-error=9, no-cache").as_deref(), Some("max-age=60, no-cache"));
+        assert_eq!(cache_control("stale-while-revalidate=60"), None);
         assert_eq!(cache_control(""), None);
         assert_eq!(cache_control("max-age=60\r\nSet-Cookie: x"), None);
         assert_eq!(cache_control(&"a".repeat(201)), None);
     }
 
-    #[test]
-    fn a_user_has_a_few_calls_at_once_and_gives_the_place_back() {
+    #[tokio::test]
+    async fn a_user_has_a_few_calls_at_once_and_gives_the_place_back() {
         let user = "slots-test-user";
-        let held: Vec<Slot> = (0..AT_ONCE_PER_USER).map(|_| Slot::take(user).expect("a place")).collect();
-        assert!(Slot::take(user).is_none(), "one more than a user may hold");
-        assert!(Slot::take("somebody-else-for-slots").is_some(), "another user is not held back");
+        let short = Duration::from_millis(30);
+        let mut held = vec![];
+        for _ in 0..AT_ONCE_PER_USER {
+            held.push(Slot::wait_for(user, short).await.expect("a place"));
+        }
+        assert!(Slot::wait_for(user, short).await.is_none(), "one more than a user may hold");
+        assert!(Slot::wait_for("somebody-else-for-slots", short).await.is_some(), "another user is not held back");
         drop(held);
-        assert!(Slot::take(user).is_some());
-        assert!(!BUSY.lock().unwrap().contains_key(user) || BUSY.lock().unwrap()[user] <= 1);
+        assert!(Slot::wait_for(user, short).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_call_dropped_with_its_request_gives_its_place_back() {
+        let user = "ends-test-user";
+        let short = Duration::from_millis(30);
+        let mut held = vec![];
+        for _ in 0..AT_ONCE_PER_USER {
+            held.push(Slot::wait_for(user, short).await.expect("a place"));
+        }
+        let last = held.pop().unwrap();
+        let call = EndsWithRequest(tokio::spawn(async move {
+            let _slot = last;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }));
+        assert!(Slot::wait_for(user, short).await.is_none());
+        drop(call);
+        assert!(Slot::wait_for(user, Duration::from_secs(2)).await.is_some(), "the place of a dropped call was not given back");
     }
 
     #[tokio::test]
     async fn a_request_waits_for_a_place_and_is_refused_only_after_the_time_limit() {
         let user = "waits-test-user";
-        let held: Vec<Slot> = (0..AT_ONCE_PER_USER).map(|_| Slot::take(user).expect("a place")).collect();
+        let mut held = vec![];
+        for _ in 0..AT_ONCE_PER_USER {
+            held.push(Slot::wait_for(user, Duration::from_millis(30)).await.expect("a place"));
+        }
         let started = tokio::time::Instant::now();
         assert!(Slot::wait_for(user, Duration::from_millis(150)).await.is_none());
         assert!(started.elapsed() >= Duration::from_millis(150), "refused without waiting");
@@ -563,6 +605,13 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         drop(held);
         assert!(waiting.await.unwrap(), "the waiting request got the place that was given back");
+    }
+
+    #[test]
+    fn an_address_with_a_place_for_a_key_is_not_called_without_the_key() {
+        assert!(key_missing("https://t.example/{z}/{x}/{y}?k={key}", None));
+        assert!(!key_missing("https://t.example/{z}/{x}/{y}?k={key}", Some("abc")));
+        assert!(!key_missing("https://t.example/{z}/{x}/{y}", None));
     }
 
     #[test]

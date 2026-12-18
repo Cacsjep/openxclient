@@ -699,9 +699,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
     if (s.kind === 'alarmstats') return 'alarmstats';
     if (s.kind === 'dashboard') return `dashboard/${s.dash}`;
-    if (s.kind === 'map') return `map/${s.map}`;
+    if (s.kind === 'map') return s.pos && mode !== 'archive' ? `map/${s.map}/${s.pos.x},${s.pos.y},${s.pos.zoom}` : `map/${s.map}`;
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
+  }
+  /** The place of `x,y,zoom` in a link, when they are numbers. */
+  function startOf(text) {
+    const [x, y, zoom] = String(text || '').split(',').map((v) => (v.trim() === '' ? NaN : Number(v)));
+    return [x, y, zoom].every(Number.isFinite) ? { x, y, zoom } : null;
   }
   /** What a kept tab shows with what is known now: null when it is gone, undefined while the views are still read. */
   function resolve(what) {
@@ -711,10 +716,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const cells = t.cells.slice(0, 64).map((id) => (typeof id === 'string' && cams.has(id) ? id : null));
       return cells.some(Boolean) ? { key: 'temp', kind: 'temp', title: String(t.title || 'Selection'), layout: t.layout || 'auto', grid: t.grid || null, rects: Array.isArray(t.rects) ? t.rects : null, cells, unseen: null, view: null, more: 0 } : null;
     }
-    const [kind, id] = String(what || '').split('/');
+    const [kind, id, wants] = String(what || '').split('/');
     if (kind === 'alarmstats') return statsShown();
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return dashShown(id.toLowerCase());
-    if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) return mapTabShown(id.toLowerCase());
+    if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) return mapTabShown(id.toLowerCase(), startOf(wants));
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
@@ -1900,9 +1905,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (kind === 'alarmstats') return show(statsShown());
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
     if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) {
-      // `map/<id>/<x>,<y>,<zoom>`: the place a link opens it at.
-      const [x, y, zoom] = String(wants || '').split(',').map(Number);
-      return show(mapTabShown(id.toLowerCase(), [x, y, zoom].every(Number.isFinite) && x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y, zoom } : null));
+      // `map/<id>/<x>,<y>,<zoom>`: the place a link opens it at (whether it lies on the map is checked when the map is read).
+      return show(mapTabShown(id.toLowerCase(), startOf(wants)));
     }
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);

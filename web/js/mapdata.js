@@ -15,6 +15,8 @@ const lower = (id) => String(id || '').toLowerCase();
 /** The name of a camera: what the user may read, else what a drop from the tree told, else a sentence. */
 export const cameraName = (id) => names.get(lower(id)) || 'A camera that is gone, off or not yours to see';
 export const learnCamera = (id, name) => { if (id && name && !names.has(lower(id))) names.set(lower(id), String(name)); };
+/** Every camera the user may read, as { id, name }, by name (for choosing one to put on a map). */
+export const cameraList = () => [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 export const cameraKnown = (id) => names.has(lower(id));
 
 /** Reads the names once (again after a failure); answers when they are in. */

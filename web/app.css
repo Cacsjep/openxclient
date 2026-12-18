@@ -1738,7 +1738,7 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-sbox { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; height: 38px; color: var(--sec); border-radius: 14px; } .mp-sbox:focus-within { color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .mp-sin { flex: 1; min-width: 0; border: 0; background: none; outline: none; height: 100%; color: var(--text); font: inherit; } .mp-sin::-webkit-search-cancel-button { display: none; }
 .mp-sl { border-top: 1px solid var(--sep); max-height: 340px; overflow: auto; padding: 4px 6px 6px; }
-.mp-sg { padding: 8px 8px 3px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--sec); }
+.mp-sh { padding: 8px 8px 3px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--sec); }
 .mp-so { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; text-align: left; padding: 6px 8px; border-radius: 8px; color: var(--text); cursor: pointer; font: inherit; } .mp-so svg.mi { color: var(--sec); }
 .mp-so:hover, .mp-so.act { background: var(--group-hover); } .mp-so:hover svg.mi, .mp-so.act svg.mi { color: var(--accent); }
 .mp-st2 { flex: 1; min-width: 0; display: grid; } .mp-st2 small { color: var(--sec); font-size: 12px; } .mp-st2 .mp-rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
