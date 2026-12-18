@@ -38,6 +38,7 @@ short line in plain words (what the user gets, not how).
 
 ### Changed
 
+- Alarms in the Viewing mode: the cameras always fill the side, and a strip at its foot names the newest new alarm with the number of new ones in the colour of the highest priority. A press on it, or Alt+A, slides the alarms up over the cameras; Escape lets them down. The tab of a folded side shows the bell and the number.
 - One kind of view: the views of XProtect, now called Views, in their folders. OpenXClient's own views and shared views are gone (they are not moved to Milestone); Save as view saves a view at Milestone into a folder you choose. An XVideo-Wall entry that showed an own view says so until it is changed.
 
 ## [0.4.0] - 2026-12-17

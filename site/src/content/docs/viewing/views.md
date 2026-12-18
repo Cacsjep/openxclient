@@ -26,7 +26,7 @@ On the left, with **Search cameras and views…** above it (**Ctrl+F**):
 - **Views**: the views of XProtect, the same that Smart Client users have, in their folders (the view groups of
   Milestone). Your own group is called **Private**.
 
-The switch **Cameras** | **Alarms** below it puts the [alarms](../alarms/) of XProtect in the place of the tree.
+The strip below it names the newest new [alarm](../alarms/); a press on it, or **Alt+A**, slides the alarms over the tree.
 
 | | |
 | --- | --- |

@@ -19,7 +19,7 @@ import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
 import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentField } from './ui.js';
 import { pickDialog } from './picker.js';
-import { alarmCenter } from './alarms.js';
+import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
@@ -252,14 +252,37 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
 
   const resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the side', tabindex: '0' });
-  // At the bottom of the side: the cameras and views, or the alarms of Milestone in their place.
+  // The side is the cameras and views. At its foot a strip names the newest New alarm and their number; a press on it (or Alt+A)
+  // slides the alarms of Milestone up over the tree as a sheet, and its head (or Escape) lets it down again (owner's choice, 2026-12-18).
   const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
-  const sideSeg = h('ak-seg', { value: 'cameras', label: 'Cameras or alarms', class: 'vw-switch' }, h('option', { value: 'cameras' }, 'Cameras'), h('option', { value: 'alarms' }, 'Alarms'));
-  const alarms = alarmCenter({ cameras: () => cams, onCount: (n) => paintCount(n), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list) });
-  const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) { if (side.hidden) fold(false); sideTo('alarms'); } } });
-  const side = h('div', { class: 'pane side', density: 'compact' }, resizer, h('div', { class: 'surface' }, h('div', { class: 'side-in' }, camBox, alarms.el, sideSeg)));
-  // The side folded away leaves a tab at the left edge, which comes when the pointer is near it.
-  const unfold = h('button', { class: 'vw-unfold away', type: 'button', hidden: true, 'aria-label': 'Show cameras and views', 'data-tip': 'Show cameras and views', prop: { innerHTML: I.chevron }, onclick: (e) => { fold(false); if (!e.detail) resizer.focus(); } });
+  const alarms = alarmCenter({ cameras: () => cams, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list) });
+  const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) sideTo('alarms'); } });
+  const stripBell = h('span', { class: 'vw-bell', prop: { innerHTML: ic('bell') } });
+  const stripText = h('span', { class: 'vw-strip-text' }, 'Alarms');
+  const stripCount = h('b', { class: 'vw-count', hidden: true });
+  const strip = h('button', { class: 'vw-strip', type: 'button', 'aria-expanded': 'false', 'aria-keyshortcuts': 'Alt+A', onclick: (e) => sideTo('alarms', { keys: !e.detail }) },
+    stripBell, stripText, stripCount, h('span', { class: 'vw-strip-arrow', prop: { innerHTML: I.chevron } }));
+  const sheetCount = h('b', { class: 'vw-count', hidden: true });
+  const sheetHead = h('button', { class: 'vw-sheet-head', type: 'button', 'aria-expanded': 'true', 'aria-keyshortcuts': 'Alt+A', 'data-tip': 'Back to the cameras (Escape)', onclick: () => sideTo('cameras', { back: true }) },
+    h('span', { class: 'vw-bell', prop: { innerHTML: ic('bell') } }), h('span', { class: 'vw-strip-text' }, 'Alarms'), sheetCount, h('span', { class: 'vw-strip-arrow', prop: { innerHTML: I.chevron } }));
+  const dim = h('div', { class: 'vw-dim', onclick: () => sideTo('cameras', { back: true }) });
+  const sheet = h('div', { class: 'vw-sheet', role: 'region', 'aria-label': 'Alarms', inert: true }, sheetHead, alarms.el);
+  const sideIn = h('div', { class: 'side-in' }, camBox, strip, dim, sheet);
+  const side = h('div', { class: 'pane side', density: 'compact' }, resizer, h('div', { class: 'surface' }, sideIn));
+  // Escape lets the sheet down, after what lies in it had it: a menu, a list's selection, a search with text in it.
+  sheet.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (e.target.closest?.('input, textarea') && e.target.value) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sideTo('cameras', { back: true });
+  });
+  // The side folded away leaves a tab at the left edge, which comes when the pointer is near it; while there are New alarms it
+  // stays and carries the bell and their number.
+  const unfoldBell = h('span', { class: 'vw-bell', hidden: true, prop: { innerHTML: ic('bell') } });
+  const unfoldCount = h('b', { class: 'vw-count', hidden: true });
+  const unfold = h('button', { class: 'vw-unfold away', type: 'button', hidden: true, 'aria-label': 'Show cameras and views', 'data-tip': 'Show cameras and views', onclick: (e) => { fold(false); if (!e.detail) resizer.focus(); } },
+    h('span', { class: 'vw-unfold-arrow', prop: { innerHTML: I.chevron } }), unfoldBell, unfoldCount);
   // The tabs: each holds what it shows; the open one is `shown`.
   const tabs = tabStrip({ key: tabsKey, show: (t) => { const r = t.shown && /^(cams|temp)$/.test(t.shown.kind) ? null : resolve(t.shown ? whatOf(t.shown) : t.what); if (r) t.shown = r; picked = t.shown?.kind === 'cams' ? [...t.shown.cells] : []; apply(t.shown || null); }, look: lookOf, what: whatOf, busy: () => !!document.querySelector('dialog[open], body > [role="menu"]') });
   const el = h('div', { class: 'screen vw' }, side, unfold,
@@ -292,7 +315,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const SIDE_LEAST = 240;
   const sideWidth = (px) => { side.style.width = `${Math.round(Math.min(Math.max(px, SIDE_LEAST), window.innerWidth * 0.6))}px`; keep('oxc.side', String(parseInt(side.style.width, 10))); };
   let unfoldTimer = null;
-  const unfoldShow = (on, ms = 600) => { clearTimeout(unfoldTimer); if (on || touch) unfold.classList.remove('away'); if (!on && !touch) unfoldTimer = setTimeout(() => unfold.classList.add('away'), ms); };
+  const unfoldShow = (on, ms = 600) => { clearTimeout(unfoldTimer); if (on || touch || alarmsNew.count) unfold.classList.remove('away'); if (!on && !touch && !alarmsNew.count) unfoldTimer = setTimeout(() => unfold.classList.add('away'), ms); };
   function fold(on) {
     side.hidden = on;
     side.classList.remove('folded');
@@ -302,27 +325,60 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   el.addEventListener('pointermove', (e) => { if (!side.hidden) return; const near = e.clientX < 60; if (near || !unfold.classList.contains('away')) unfoldShow(near); });
   if (Number(kept('oxc.side'))) side.style.width = `${Number(kept('oxc.side'))}px`;
-  let newAlarms = 0;
-  function sideTo(kind) {
-    camBox.hidden = kind === 'alarms';
-    alarms.shown(kind === 'alarms');
-    sideSeg.value = kind;
-    keep('oxc.view.panel', kind === 'alarms' ? 'alarms' : null);
+  let alarmsNew = { count: 0, newest: null, top: null };
+  /**
+   * The alarms over the tree, or the cameras again. `keys`: opened by a key, so the focus goes into the list;
+   * `back`: the focus that was in the sheet goes back to the strip; `quiet`: the focus stays where it is.
+   */
+  function sideTo(kind, { keys = false, back = false, quiet = false } = {}) {
+    const on = kind === 'alarms';
     if (side.hidden) fold(false);
+    const was = side.classList.contains('alarms');
+    side.classList.toggle('alarms', on);
+    sheet.inert = !on;
+    camBox.inert = on;
+    strip.inert = on;
+    strip.setAttribute('aria-expanded', String(on));
+    alarms.shown(on);
+    keep('oxc.view.panel', on ? 'alarms' : null);
+    if (on && keys) alarms.focusList();
+    else if (on && !was && !quiet) sheetHead.focus({ preventScroll: true });
+    if (!on && was && (back || sheet.contains(document.activeElement))) strip.focus({ preventScroll: true });
   }
-  /** The number of new alarms on the switch (an exception to "no numbers" the owner made): nothing when there is none. */
-  function paintCount(n = newAlarms) {
-    newAlarms = n;
-    const b = sideSeg.querySelector('button[data-at="1"]');
-    if (!b) return;
-    let badge = b.querySelector('.vw-count');
-    if (!n) badge?.remove();
-    else { if (!badge) { badge = h('b', { class: 'vw-count' }); b.append(badge); } if (badge.textContent !== String(n)) badge.textContent = String(n); }
-    b.setAttribute('aria-label', n ? `Alarms, ${n} new` : 'Alarms');
-    sideSeg.place?.();
+  /**
+   * The New alarms on the strip, the head of the sheet and the folded tab: their number as a pill in the colour of the highest
+   * priority among them, always beside the bell, with the words in the tip and the label (an exception to "no numbers" the owner
+   * made); the strip names the newest of them. With none, the bell and "Alarms" alone.
+   */
+  function paintCount(c = alarmsNew) {
+    alarmsNew = c;
+    const { count, newest, top } = c;
+    const words = count ? `Alarms, ${count} new${top?.name ? `, the highest ${top.name}` : ''}` : 'Alarms';
+    const tone = count ? top?.level || 'low' : '';
+    for (const b of [stripCount, sheetCount, unfoldCount]) {
+      b.hidden = !count;
+      if (b.textContent !== String(count)) b.textContent = String(count);
+      b.className = `vw-count${tone ? ` ${tone}` : ''}`;
+    }
+    const name = newest ? [newest.name, newest.source].filter(Boolean).join(' – ') : '';
+    if (stripText.textContent !== (name || 'Alarms')) stripText.textContent = name || 'Alarms';
+    stripText.classList.toggle('named', !!name);
+    // The bell of the strip has the colour of the alarm it names.
+    stripBell.className = `vw-bell${newest ? ` ${PRIORITY[newest.priority?.level] || 'low'}` : ''}`;
+    const said = name ? `${words}. The newest: ${name}` : words;
+    strip.setAttribute('aria-label', `${said} (Alt+A)`);
+    strip.dataset.tip = `${said} (Alt+A)`;
+    sheetHead.setAttribute('aria-label', `${words}. Back to the cameras`);
+    unfoldBell.hidden = !count;
+    unfoldBell.className = `vw-bell ${tone}`;
+    unfold.classList.toggle('tall', !!count);
+    const tip = count ? `Show cameras and views. ${words}` : 'Show cameras and views';
+    unfold.setAttribute('aria-label', tip);
+    unfold.dataset.tip = tip;
+    if (!unfold.hidden) unfoldShow(false);
   }
-  sideSeg.addEventListener('change', (e) => { if (e.target === sideSeg) sideTo(e.detail); });
-  sideTo(kept('oxc.view.panel') === 'alarms' ? 'alarms' : 'cameras');
+  paintCount();
+  sideTo(kept('oxc.view.panel') === 'alarms' ? 'alarms' : 'cameras', { quiet: true });
   if (kept('oxc.view.side') === 'folded') fold(true);
 
   // ---------- the tree
@@ -1653,7 +1709,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // ---------- keys
 
   function onKey(e) {
-    if (dead || el.hidden || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when')) return;
+    if (dead || el.hidden || document.querySelector('dialog[open]')) return;
+    // Alt+A: the alarms over the tree, and back (also from a field: Alt with a letter types nothing; AltGr is Ctrl+Alt and is left).
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key || '').toLowerCase() === 'a' && !e.target.closest?.('[role="menu"]')) {
+      e.preventDefault();
+      if (side.classList.contains('alarms') && !side.hidden) sideTo('cameras', { back: true }); else sideTo('alarms', { keys: true });
+      return;
+    }
+    if (e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when')) return;
     if (tabs.key(e)) { e.preventDefault(); return; }
     if (e.key === 'Escape' && tabs.running) { tabs.stop(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); if (side.hidden) fold(false); if (alarms.inSight) alarms.focus(); else search.querySelector('input')?.focus(); return; }
@@ -1702,7 +1765,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const [kind, id, wants, at] = String(text || '').split('/');
     // An alarm, or the panel of the alarms: beside the grid, which stays as it is, in its mode and with its time.
     if (kind === 'alarm' || kind === 'alarms') {
-      if (kind === 'alarms') { sideTo('alarms'); alarms.focus(); } else if (id && !quiet) alarms.open(id);
+      if (kind === 'alarms') { sideTo('alarms', { quiet: true }); alarms.focus(); } else if (id && !quiet) alarms.open(id);
       if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // a link of an alarm opened the mode: the grid shows its tab
       return undefined;
     }
