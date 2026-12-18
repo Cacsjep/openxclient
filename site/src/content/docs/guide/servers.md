@@ -123,8 +123,9 @@ Management Client.
 **Status** (administrators only) is what the mobile server says of itself: its version, since when it runs, its
 CPU load, its threads and hardware-accelerated streams. Below it the users of the mobile app and the Web Client
 now, each with their state, number of connections and the bandwidth in and out, and their connections: live,
-playback or upload, video or audio, the camera, the bandwidth and the frame rate. It is read every 15 seconds
-while the tab shows.
+playback or upload, video or audio, the bandwidth and the frame rate. It is read every 15 seconds
+while the tab shows. The users are numbered (User 1, User 2): the mobile server names them only to its own
+login, which OpenXClient does not use.
 
 To ask, OpenXClient signs in to the mobile server with its service account, over https, as a Web Client does;
 the mobile server's own log and Milestone's audit log show that sign-in. It stays signed in while an

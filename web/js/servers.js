@@ -599,6 +599,8 @@ function mobileTable(label, key, heads, rows) {
 }
 
 /** The tab Status of a mobile server: what it says of itself and who uses the app now (`status/mobile`, read every 15 s while it shows). */
+// Milestone's word for a mobile user's state as words: "LoggedInXProtect" is "Logged in XProtect".
+const stateWords = (t) => { const w = String(t || '').replace(/([a-z])([A-Z])/g, '$1 $2'); return w.charAt(0) + w.slice(1).toLowerCase().replace(/xprotect/g, 'XProtect'); };
 function mobileStatus(id) {
   const el = h('div', {});
   let timer = null;
@@ -614,7 +616,7 @@ function mobileStatus(id) {
     const streams = users.flatMap((u) => u.connections.map((c) => [name(u), c.kind, c.data, c.stream, kbit(c.bytesIn), kbit(c.bytesOut), c.fps === null || c.fps === undefined ? '–' : [`${Math.round(c.fps * 10) / 10}`, c.fps]]));
     fill(el, cards(section('Mobile server', fact('Version', st.version), fact('Up since', st.upSince ? when(st.upSince) : null), fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Threads', st.threads), fact('Hardware-accelerated streams', st.hwAccelerated), fact('Read', when(r.at)))),
       h('div', { class: 'cap' }, 'Users'),
-      users.length ? mobileTable('Users', 'mobile.users', ['Name', 'State', 'Connections', 'In', 'Out'], users.map((u) => [name(u), u.state, [String(u.connections.length), u.connections.length], [bitrate(u.bytesIn), u.bytesIn], [bitrate(u.bytesOut), u.bytesOut]])) : h('ak-empty', { heading: 'Nobody uses the mobile app now' }),
+      users.length ? mobileTable('Users', 'mobile.users', ['Name', 'State', 'Connections', 'In', 'Out'], users.map((u) => [name(u), stateWords(u.state), [String(u.connections.length), u.connections.length], [bitrate(u.bytesIn), u.bytesIn], [bitrate(u.bytesOut), u.bytesOut]])) : h('ak-empty', { heading: 'Nobody uses the mobile app now' }),
       // Milestone 2026 R2 names no camera of a connection (its id is the zero GUID) [M]: there is no column for it.
       h('div', { class: 'cap' }, 'Connections'),
       streams.length ? mobileTable('Connections', 'mobile.connections', ['User', 'Kind', 'Data', 'Stream', 'In', 'Out', 'FPS'], streams) : h('ak-empty', { heading: 'No connections' }),

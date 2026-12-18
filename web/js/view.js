@@ -1080,6 +1080,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return { el, destroy() { cancelAnimationFrame(frame); canvas.width = canvas.height = 2; } };
   }
 
+  const approved = new Map(); // camera → until when another user's approval of a lift holds
   /** The button that lifts the liftable areas of a camera's privacy mask, there where it has some. Who may not lift them
    * has another user approve it first (`approveLift`). */
   function liftTool(c, tool) {
@@ -1087,8 +1088,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const first = c.same || c;
       const v = mode === 'live' ? first.live : first.player;
       if (!v) return;
-      if (v.privacy.lifted || v.privacy.may) return v.lift(!v.privacy.lifted);
-      if (await approveLift(c.cam)) v.lift(true);
+      // An approval holds as long as a lift (the service keeps it as long): within it the user lifts again without asking.
+      if (v.privacy.lifted || v.privacy.may || (approved.get(c.cam.id) || 0) > Date.now()) return v.lift(!v.privacy.lifted);
+      if (await approveLift(c.cam)) { approved.set(c.cam.id, Date.now() + 30 * 60000); v.lift(true); }
     }, ' lift');
     b.hidden = true;
     const first = c.same || c;
@@ -1118,7 +1120,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       title: `Lift the privacy mask of ${cam.name}`,
       body: [h('p', { class: 'ak-ask' }, 'You may not lift privacy masks on this camera. Another user who may approves it with their name and password, for 30 minutes.'), name, pass],
       primary: { label: 'Approve', run: async () => {
-        if (!name.value.trim() || !pass.value) throw new Error('Type the user name and the password of who approves');
+        if (!name.value.trim() || !pass.value) throw new Error('Type the user name and the password of who approves.');
         await post('privacy/approve', { camera: cam.id, username: name.value.trim(), password: pass.value });
       } },
     }).then((r) => r === 'saved');

@@ -83,7 +83,8 @@ after. You can change the times in the dialog, and tick the other cameras of the
 retrieval. At most 24 hours and 16 cameras are retrieved at once.
 
 The recording server fetches them while you go on: the round button of the tasks in the corner shows the retrieval while
-Milestone works on it, and the timeline shows the recordings when they are there. How it ended is in Activity.
+Milestone works on it, and the timeline shows the recordings when they are there. A camera that was refused is named with why; how each ended is in
+Activity, for administrators.
 
 The button is there where your role has **Retrieve remote recordings** on the camera. Whether the camera has recordings
 for the span is for the camera to say: the recording server fetches what is there.

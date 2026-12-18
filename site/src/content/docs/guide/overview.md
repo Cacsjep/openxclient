@@ -50,7 +50,7 @@ Shown when Milestone has failover or mobile servers: one row per server with its
 
 For administrators only, while somebody uses the mobile app or the Web Client: one row per user with the
 bandwidth out and in, and the mobile server's name when there are several. Press a row to open the
-**Status** of the [mobile server](../servers/#mobile-servers). Nobody: no card.
+[mobile server](../servers/#mobile-servers). Nobody: one line that says so.
 
 ## Cameras
 

@@ -133,7 +133,9 @@ export function painter({ size, cells, colors, brush = 1, pen = 1, can = true, s
   canvas.addEventListener('pointercancel', end);
   // The picture behind moves on while the page shows it: drawn again with every frame of the screen (the
   // browser holds frames back while the tab is hidden), until the canvas leaves the page.
-  const tick = () => { if (!canvas.isConnected) return; if (!drag) draw(); requestAnimationFrame(tick); };
+  // At most about 30 times a second: the live picture under it comes no faster, and a 144 Hz screen would draw it five times over.
+  let drawn = 0;
+  const tick = (t) => { if (!canvas.isConnected) return; if (!drag && t - drawn >= 33) { drawn = t; draw(); } requestAnimationFrame(tick); };
   queueMicrotask(() => { draw(); requestAnimationFrame(tick); });
   return {
     el: canvas,
