@@ -60,6 +60,14 @@ settings in the database of the service, and the defaults suit a system of a few
 | All exports together | 20 GB at first (can be set, 1 to 10000) |
 | Free space that must remain on the disk | 2 GB |
 
+## Recordings from the camera
+
+| | |
+| --- | --- |
+| Span retrieved at once | 24 hours |
+| Cameras retrieved from at once | 16 |
+| Its end | at most a minute after now |
+
 ## Towards Milestone
 
 | | |
@@ -115,6 +123,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Bookmarks added, changed and deleted, together | 30 |
 | Evidence locks set and lifted, together | 30 |
 | Outputs activated, deactivated or triggered | 30 |
+| Recordings retrieved from a camera's own storage: started (looked at whether it may be: 120) | 10 |
 | Tabs of the [statistics](../../guide/statistics/) | 120 |
 | Statistics as CSV | 6 |
 | The tasks Milestone is working on (the round button asks every 10 seconds) | 120 |

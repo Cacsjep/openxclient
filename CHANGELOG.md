@@ -11,6 +11,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Privacy masks**: Cameras with a privacy mask are shown with the mask painted over the picture; who may lift masks can lift the liftable ones.
 - **Lift approved by another user**: Who may not lift a privacy mask can have another user who may approve the lift with their login.
+- **Recordings from the camera**: Recordings of a span can be fetched from a camera's own storage in the Archive.
+- **Mobile users**: The Overview lists who uses the mobile app now with their bandwidth, and the mobile server has a Status tab.
 
 ### Fixed
 

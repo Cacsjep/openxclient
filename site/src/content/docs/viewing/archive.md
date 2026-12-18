@@ -73,6 +73,21 @@ What you see and do follows the evidence lock rights of your role on the camera 
 extend, delete and reduce), and Milestone applies the evidence lock profile of your role. A lock is lifted only by who
 may do that on every camera it holds. Every lock set or lifted is in Activity. A lock is not extended or shortened here.
 
+## Recordings from the camera
+
+Some cameras keep recordings on their own storage, for example a memory card that goes on recording while the
+connection to the recording server is down. **Retrieve from camera…** (the button with an arrow into a tray) has the
+recording server fetch the recordings of a span from the selected camera: the span between the two export marks
+(with one mark only, a minute after the start or before the end), else from a minute before the time shown to a minute
+after. You can change the times in the dialog, and tick the other cameras of the view as for an export: each gets its own
+retrieval. At most 24 hours and 16 cameras are retrieved at once.
+
+The recording server fetches them while you go on: the round button of the tasks in the corner shows the retrieval while
+Milestone works on it, and the timeline shows the recordings when they are there. How it ended is in Activity.
+
+The button is there where your role has **Retrieve remote recordings** on the camera. Whether the camera has recordings
+for the span is for the camera to say: the recording server fetches what is there.
+
 ## The control row
 
 From left to right:
@@ -84,7 +99,7 @@ From left to right:
 - **Play** / **Pause**, **One picture on**, **Next recording**,
 - the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
 - **Latest**: the newest recordings,
-- **Add a bookmark here**, **Lock evidence…**,
+- **Add a bookmark here**, **Lock evidence…**, **Retrieve from camera…**,
 - the two marks and the export button (a save icon) for an [export](../export/), and the list of your exports.
 
 Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in

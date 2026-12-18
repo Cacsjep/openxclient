@@ -7,7 +7,7 @@
 //   taskButton()                 the button for the corner, hidden while there are no tasks
 import { openPopup } from '../kit/kit.js';
 import { get } from './api.js';
-import { h, fill, ic } from './util.js';
+import { h, fill, ic, dated } from './util.js';
 import { shareBar } from './ui.js';
 
 // Milestone writes a task's kind and state as identifiers ("HardwareScan", "InProgress"): said as words.
@@ -114,6 +114,8 @@ function taskCard() {
   return follow(el, ({ count, tasks }) => {
     fill(list, ...tasks.map((t) => h('div', { class: 'task-row' },
       h('div', { class: 'task-head' }, h('span', { class: 'task-name' }, t.name || words(t.kind) || 'Task'), h('span', { class: 'sec' }, percent(t.progress) || words(t.state) || 'Working')),
+      // What it is about (a camera and its span), where the service started it for this user; moments as `when` writes them.
+      t.about ? h('div', { class: 'sec task-about', 'data-tip': dated(t.about) }, dated(t.about)) : null,
       shareBar([[typeof t.progress === 'number' ? t.progress : 0, 'fill', 'Done'], [typeof t.progress === 'number' ? 100 - t.progress : 100, '', 'Left']]))),
       count > tasks.length ? h('div', { class: 'sec' }, `${count - tasks.length} more`) : null);
   });

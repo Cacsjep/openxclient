@@ -349,7 +349,7 @@ fn poll_pause(since: Duration) -> Duration {
 
 /// Nobody knows how the task ended: not a failure. `outcome` is "running" when the time was up
 /// and "unknown" when its record is gone.
-fn unknown(sentence: String, outcome: &str) -> ApiError {
+pub(super) fn unknown(sentence: String, outcome: &str) -> ApiError {
     ApiError(StatusCode::GATEWAY_TIMEOUT, json!({ "error": sentence, "outcome": outcome }))
 }
 
@@ -668,9 +668,21 @@ const RUNNING_SHOWN: usize = 50;
 
 /// The tasks Milestone is working on (the Management Client's "Current tasks"), with the user's own login:
 /// Milestone decides who sees which.
-pub async fn running(Extension(me): Extension<Me>) -> R {
+pub async fn running(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>) -> R {
     not_too_often(&me.user, "current tasks", RUNNING_A_MINUTE)?;
-    let all = me.client.running_tasks().await.map_err(refused)?;
+    let mut all = me.client.running_tasks().await.map_err(refused)?;
+    // Milestone's record names no camera or hardware; what this service started it knows: `about` (the thing and its
+    // detail, as Activity says them), for whoever started it only. The id of the record is not handed out.
+    let mine: std::collections::HashMap<String, String> = app.store.open_tasks().into_iter().filter(|t| t.user == who && t.server.eq_ignore_ascii_case(me.client.base()) && !t.about.is_empty()).map(|t| (t.id, t.about)).collect();
+    for t in &mut all {
+        let id = t["id"].as_str().unwrap_or("").to_string();
+        if let (Some(about), Some(fields)) = (mine.get(&id), t.as_object_mut()) {
+            fields.insert("about".into(), json!(crate::models::cut(about, 200)));
+        }
+        if let Some(fields) = t.as_object_mut() {
+            fields.remove("id");
+        }
+    }
     Ok(Json(json!({ "count": all.len(), "tasks": all.into_iter().take(RUNNING_SHOWN).collect::<Vec<_>>() })))
 }
 

@@ -156,6 +156,8 @@ pub struct Visible {
     pub lock_delete: std::collections::HashSet<String>,
     /// Whose liftable privacy masks it may lift (`LIFT_PRIVACY_MASKING`).
     pub lift: std::collections::HashSet<String>,
+    /// Whose recordings it may have fetched from the camera's own storage ("Retrieve remote recordings").
+    pub retrieve: std::collections::HashSet<String>,
     pub hardware: std::collections::HashSet<String>,
     pub recorders: std::collections::HashSet<String>,
     /// The inputs and outputs it may read (an Inputs and outputs widget of a dashboard shows no other).
@@ -2096,7 +2098,7 @@ impl Milestone {
         let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
         const ENDED: &[&str] = &["success", "completed", "error", "failed", "stopped", "cancelled", "canceled"];
         Ok(list(&all).iter().filter(|t| !t["alreadyCleaned"].as_bool().unwrap_or(false) && !ENDED.contains(&s(t, "state").to_lowercase().as_str()))
-            .map(|t| json!({ "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
+            .map(|t| json!({ "id": crate::models::cut(t["relations"]["self"]["id"].as_str().unwrap_or(""), 64), "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
             .collect())
     }
 
@@ -2272,7 +2274,7 @@ impl Milestone {
         let read = with(&cameras, "GENERIC_READ");
         // Watching needs reading too, as everything on a device does.
         let also = |action: &str| -> std::collections::HashSet<String> { with(&cameras, action).into_iter().filter(|id| read.contains(id)).collect() };
-        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), bookmarks: also("READ_BOOKMARKS"), bookmark_add: also("CREATE_BOOKMARKS"), bookmark_edit: also("EDIT_BOOKMARKS"), bookmark_delete: also("DELETE_BOOKMARKS"), locks: also("READ_EVIDENCE_LOCK"), lock_add: also("CREATE_EVIDENCE_LOCK"), lock_delete: also("DELETE_EVIDENCE_LOCK"), lift: also("LIFT_PRIVACY_MASKING"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ"), inputs: with(&inputs, "GENERIC_READ"), outputs: with(&outputs, "GENERIC_READ") })
+        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), bookmarks: also("READ_BOOKMARKS"), bookmark_add: also("CREATE_BOOKMARKS"), bookmark_edit: also("EDIT_BOOKMARKS"), bookmark_delete: also("DELETE_BOOKMARKS"), locks: also("READ_EVIDENCE_LOCK"), lock_add: also("CREATE_EVIDENCE_LOCK"), lock_delete: also("DELETE_EVIDENCE_LOCK"), lift: also("LIFT_PRIVACY_MASKING"), retrieve: also("READ_REMOTE_RECORDINGS"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ"), inputs: with(&inputs, "GENERIC_READ"), outputs: with(&outputs, "GENERIC_READ") })
     }
 
     /// The effective permissions of a role on every device of one kind ("cameras"), with the

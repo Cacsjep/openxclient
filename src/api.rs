@@ -41,6 +41,7 @@ mod alarmdefs;
 pub(crate) mod external;
 mod events;
 mod eventlog;
+mod edge;
 mod bookmarks;
 mod locks;
 mod dashboards;
@@ -366,6 +367,8 @@ pub struct AppState {
     pub sysstatus: crate::sysstatus::SysStatus,
     /// How inputs and outputs are, for the dashboards: what was read lately, for everybody.
     pub io: crate::iostatus::IoStatus,
+    /// How the mobile servers are and who uses the mobile app, read while an administrator looks.
+    pub mobile: crate::mobilestatus::MobileStatus,
     /// The views of recordings that are open.
     pub archive: Arc<crate::archive::Archive>,
     /// Recordings that are written to files, and the files that wait for their download.
@@ -709,7 +712,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -3376,6 +3379,7 @@ pub fn routes() -> Router<App> {
         .route("/api/cameras/{id}/{part}", put(update_camera_part))
         .route("/api/cameras/{id}/streams", put(streams::change))
         .route("/api/cameras/{id}/storage", put(camera_storage))
+        .route("/api/cameras/{id}/retrieve", get(edge::may_retrieve).post(edge::retrieve))
         .route("/api/hardware/{id}/password", put(hardware_password))
         .route("/api/hardware/{id}", get(hardware).put(update_hardware).delete(devadmin::remove_hardware))
         .route("/api/hardware/{id}/devices", get(devadmin::hardware_devices))
@@ -3489,6 +3493,7 @@ pub fn routes() -> Router<App> {
         .route("/api/status/devices", get(crate::sysstatus::get_devices))
         .route("/api/status/devices/{id}", get(crate::sysstatus::get_device))
         .route("/api/status/io", get(crate::iostatus::get_io))
+        .route("/api/status/mobile", get(crate::mobilestatus::get_mobile))
         .route("/api/status/refresh", post(crate::sysstatus::post_refresh))
         .route("/api/live/{camera}", get(live_view))
         .route("/api/walls", get(walls::list).post(walls::create))
@@ -3777,6 +3782,7 @@ mod tests {
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
             io: crate::iostatus::IoStatus::default(),
+            mobile: Default::default(),
             sessions: Mutex::new(HashMap::new()),
             signins: Default::default(),
             external: Default::default(),
@@ -3940,7 +3946,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -4711,7 +4717,8 @@ mod tests {
         app.store.groups().iter().for_each(|g| app.store.delete_group(g.id));
         assert_eq!(ask(at, "GET", "/api/settings/connection", &[("Cookie", &boss)], "").await.0, 200);
         assert_eq!(ask(at, "POST", "/api/groups", &[("Cookie", &boss), json], "{\"name\":\"Night\"}").await.0, 200);
-        assert!(admin_only(&Method::DELETE, "/api/reports/x") && admin_only(&Method::GET, "/api/reports/x/pdf") && admin_only(&Method::GET, "/api/audit") && admin_only(&Method::GET, "/api/workschedules") && admin_only(&Method::GET, "/api/settings"));
+        assert!(admin_only(&Method::DELETE, "/api/reports/x") && admin_only(&Method::GET, "/api/reports/x/pdf") && admin_only(&Method::GET, "/api/audit") && admin_only(&Method::GET, "/api/workschedules") && admin_only(&Method::GET, "/api/settings") && admin_only(&Method::GET, "/api/status/mobile"));
+        assert_eq!((ask(at, "GET", "/api/status/mobile", &[("Cookie", &sub)], "").await.0, ask(at, "GET", "/api/status/mobile", &[("Cookie", &boss)], "").await.0), (403, 200));
         for open in ["/api/groupsx", "/api/cameras/x", "/api/auditx", "/api/session", "/api/clientlog", "/api/viewing/xprotect", "/api/exports", "/api/live/x", "/api/archive", "/api/ptz/x", "/api/data/local", "/api/status", "/api/roleeditor/roles/x"] {
             assert!(!admin_only(&Method::GET, open) && !admin_only(&Method::PUT, open), "{open}");
         }
@@ -4952,7 +4959,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), lift: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), lift: set(&[]), retrieve: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (5, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
@@ -6092,6 +6099,169 @@ mod tests {
         assert_eq!((sent.lock().unwrap().len(), last.len(), last[0].success), (1, 1, false));
     }
 
+    /// Milestone with three cameras that the user may read ("Gate": edge storage on and the right to retrieve;
+    /// "Yard": no right; `OUT3` "Door": the right, but the camera is disabled). The retrieval task is
+    /// answered with `answer`, its record (`tasks/77`) with `ended`. Gives its address, the POSTs that change
+    /// something and the clean-ups of task records.
+    #[allow(clippy::type_complexity)]
+    fn edge_milestone(answer: (u16, Value), ended: Value) -> (String, Arc<Mutex<Vec<(String, Value)>>>, Arc<Mutex<Vec<String>>>) {
+        let (sent, cleaned) = (Arc::new(Mutex::new(Vec::<(String, Value)>::new())), Arc::new(Mutex::new(Vec::<String>::new())));
+        let (kept, wiped) = (sent.clone(), cleaned.clone());
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if line.starts_with("POST ") && path.contains("task=TaskCleanup") {
+                wiped.lock().unwrap().push(path);
+                return (200, json!({ "result": { "state": "Success" } }).to_string());
+            }
+            if line.starts_with("POST ") {
+                kept.lock().unwrap().push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
+                return (answer.0, answer.1.to_string());
+            }
+            let camera = |id: &str, name: &str, enabled: bool| (200, json!({ "data": { "id": id, "name": name, "enabled": enabled, "edgeStorageEnabled": false } }).to_string());
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [{ "id": "ns-cam", "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "READ_REMOTE_RECORDINGS", "securityMask": 64 }] }] }).to_string()),
+                p if p.starts_with("effectivePermissions/") && !p.contains("ns-cam") => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [] } }).to_string()),
+                "effectivePermissions/ns-cam" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1.to_uppercase(), "mask": 65 }, { "id": CAM2, "mask": 1 }, { "id": OUT3, "mask": 65 }] } }).to_string()),
+                p if p == format!("cameras/{CAM1}") => camera(CAM1, "Gate", true),
+                p if p == format!("cameras/{CAM2}") => camera(CAM2, "Yard", true),
+                p if p == format!("cameras/{OUT3}") => camera(OUT3, "Door", false),
+                "tasks/77" => (200, json!({ "data": ended.clone() }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        (base, sent, cleaned)
+    }
+
+    /// Waits up to five seconds for the entries of `action` in Activity to reach `count`.
+    async fn entries_come(app: &App, action: &str, count: usize) -> Vec<(String, bool)> {
+        for _ in 0..50 {
+            let found = app.store.audit_page(action, 0, 50).0;
+            if found.len() >= count {
+                return found.into_iter().map(|a| (a.detail, a.success)).collect();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        app.store.audit_page(action, 0, 50).0.into_iter().map(|a| (a.detail, a.success)).collect()
+    }
+
+    #[tokio::test]
+    async fn recordings_are_retrieved_from_a_camera_once_by_who_may_and_its_end_is_an_entry() {
+        let started = (200, json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "77" } } }));
+        let (milestone, sent, cleaned) = edge_milestone(started, json!({ "state": "Success", "progress": 100 }));
+        let (app, at) = served("edge-retrieve", Some(&milestone), false).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        let me = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let way = |id: &str| format!("/api/cameras/{id}/retrieve");
+        let now = Utc::now().timestamp_millis();
+        let (from, to) = (now - 120_000, now - 60_000);
+        let span = json!({ "from": from, "to": to }).to_string();
+        let words = |name: &str| format!("{name}: {} to {}", crate::models::moment(from), crate::models::moment(to));
+        let action = "Recordings retrieved from the camera";
+
+        // Who may is told so; a camera without the right, without edge storage, or not to be seen may not.
+        for (id, may) in [(CAM1, true), (CAM2, false), (OUT3, false)] {
+            let (status, said) = ask(at, "GET", &way(id), &me, "").await;
+            assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()["may"].clone()), (200, json!(may)), "{id}");
+        }
+        assert_eq!(ask(at, "GET", &way("cccccccc-0000-4000-8000-000000000009"), &me, "").await.0, 404);
+
+        // Refused before anything is sent: no right, a disabled camera (each an entry), no such camera, a span that is none (none).
+        assert_eq!(ask(at, "POST", &way(CAM2), &me, &span).await.0, 403);
+        assert_eq!(ask(at, "POST", &way(OUT3), &me, &span).await.0, 409);
+        assert_eq!(ask(at, "POST", &way("cccccccc-0000-4000-8000-000000000009"), &me, &span).await.0, 404);
+        for body in [json!({ "from": to, "to": from }), json!({ "from": now - 90_000_000, "to": now - 60_000 }), json!({ "from": now, "to": now + 120_000 }), json!({ "from": from, "to": to, "identifier": "x" })] {
+            let status = ask(at, "POST", &way(CAM1), &me, &body.to_string()).await.0;
+            assert!(status == 400 || status == 422, "{body}: {status}");
+        }
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(entries_come(&app, action, 2).await, [(format!("{} (This camera is disabled)", words("Door")), false), (format!("{} (Milestone does not allow you to retrieve the recordings of this camera)", words("Yard")), false)]);
+
+        // Started once with the body Milestone names; the route answers at once, the end is told when the task ended.
+        let (status, said) = ask(at, "POST", &way(CAM1), &me, &span).await;
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()["done"].clone()), (200, json!(false)), "{said}");
+        // A GUID of its own as the identifier: Milestone refuses an empty one.
+        let posted = sent.lock().unwrap().clone();
+        assert_eq!(posted.len(), 1);
+        assert!(uuid::Uuid::parse_str(posted[0].1["identifier"].as_str().unwrap_or("")).is_ok(), "{posted:?}");
+        let mut body = posted[0].1.clone();
+        body["identifier"] = json!("");
+        assert_eq!((posted[0].0.clone(), body), (format!("cameras/{CAM1}?task=RetrieveEdgeStorage"), json!({ "startTime": edge_stamp(from), "endTime": edge_stamp(to), "identifier": "", "relatedTasks": [] })));
+        assert_eq!(entries_come(&app, action, 3).await[0], (words("Gate"), true));
+        assert_eq!(*cleaned.lock().unwrap(), ["tasks/77?task=TaskCleanup"]);
+        assert!(app.store.open_tasks().is_empty());
+        assert_eq!(sent.lock().unwrap().len(), 1);
+
+        // Several cameras in one request: a task each, in their order; one refused does not keep the others back.
+        let several = |also: Value| json!({ "from": from, "to": to, "also": also }).to_string();
+        assert_eq!(ask(at, "POST", &way(CAM1), &me, &several(json!([CAM2, CAM1]))).await.0, 400, "a camera twice");
+        assert_eq!(ask(at, "POST", &way(CAM1), &me, &several(json!(["no camera"]))).await.0, 400);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        let (status, said) = ask(at, "POST", &way(CAM2), &me, &several(json!([CAM1, OUT3]))).await;
+        let said: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(status, 200, "{said}");
+        assert_eq!(said["cameras"].as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap().to_string(), c["ok"] == true)).collect::<Vec<_>>(), [(CAM2.to_lowercase(), false), (CAM1.to_lowercase(), true), (OUT3.to_lowercase(), false)]);
+        assert_eq!((said["ok"].clone(), said["cameras"][0]["said"].clone()), (json!(false), json!("Milestone does not allow you to retrieve the recordings of this camera.")));
+        assert_eq!(sent.lock().unwrap().iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(), vec![format!("cameras/{CAM1}?task=RetrieveEdgeStorage"); 2]);
+    }
+
+    fn edge_stamp(ms: i64) -> String {
+        chrono::DateTime::<Utc>::from_timestamp_millis(ms).unwrap().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    }
+
+    #[tokio::test]
+    async fn a_retrieval_that_fails_is_an_entry_with_why_and_is_never_sent_again() {
+        let now = Utc::now().timestamp_millis();
+        let span = json!({ "from": now - 120_000, "to": now - 60_000 }).to_string();
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let way = format!("/api/cameras/{CAM1}/retrieve");
+        let action = "Recordings retrieved from the camera";
+
+        // No answer: sent once, and not known whether it got through.
+        let (milestone, sent, _) = edge_milestone((504, json!({})), json!({}));
+        let (app, at) = served("edge-late", Some(&milestone), true).await;
+        let (status, said) = ask(at, "POST", &way, &me, &span).await;
+        assert!(status == 504 && said.contains("did not say whether it retrieves"), "{status} {said}");
+        let entry = entries_come(&app, action, 1).await;
+        assert_eq!((sent.lock().unwrap().len(), entry[0].1), (1, false));
+
+        // Answered at once without a task record, with a failure: said at once.
+        let (milestone, sent, _) = edge_milestone((200, json!({ "result": { "state": "Error", "errorText": "The camera has no recordings there" } })), json!({}));
+        let (app, at) = served("edge-at-once", Some(&milestone), true).await;
+        let (status, said) = ask(at, "POST", &way, &me, &span).await;
+        assert!(status == 400 && said.contains("The camera has no recordings there"), "{status} {said}");
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert!(entries_come(&app, action, 1).await[0].0.ends_with("(Retrieving the recordings failed: The camera has no recordings there)"));
+
+        // A task that ends in an error: its entry says why, written when it ended.
+        let (milestone, sent, cleaned) = edge_milestone((200, json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "77" } } })), json!({ "state": "Error", "errorText": "The camera did not answer" }));
+        let (app, at) = served("edge-error", Some(&milestone), true).await;
+        assert_eq!(ask(at, "POST", &way, &me, &span).await.0, 200);
+        let entry = entries_come(&app, action, 1).await;
+        assert!(entry.len() == 1 && !entry[0].1 && entry[0].0.ends_with("(Retrieving the recordings failed: The camera did not answer)"), "{entry:?}");
+        assert_eq!((sent.lock().unwrap().len(), cleaned.lock().unwrap().len()), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn one_user_starts_at_most_ten_retrievals_a_minute() {
+        let (milestone, sent, _) = edge_milestone((200, json!({ "result": { "state": "Success" } })), json!({}));
+        let (app, at) = served("edge-limit", Some(&milestone), true).await;
+        let now = Utc::now().timestamp_millis();
+        let span = json!({ "from": now - 120_000, "to": now - 60_000 }).to_string();
+        // A user of its own: the counts are kept for the whole run.
+        sign_in(&app, "edge-limit", "edge-limit-user", true, &milestone);
+        let me = [("Cookie", "oxc_session=edge-limit"), ("Content-Type", "application/json")];
+        for _ in 0..10 {
+            assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &span).await.0, 200);
+        }
+        assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &span).await.0, 429);
+        assert_eq!(sent.lock().unwrap().len(), 10);
+    }
+
     /// A storage ("Main", 1 day) whose archives are kept as 2026 R2 keeps them: a POST ignores the
     /// schedule, and with `deaf` a PATCH of it too. Answers its address, the archives and the writes.
     #[allow(clippy::type_complexity)]
@@ -7186,6 +7356,16 @@ mod tests {
         // The current tasks: only the one still working, and of it only its name, type, state and progress.
         let (status, body) = ask(at, "GET", "/api/tasks", &tester, "").await;
         assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
+        // One this service started for this user says what it is about; for anybody else, or of another server, nothing more.
+        app.store.task_opened("12", "Retrieving the recordings", &base, "tester", "Gate: 2026-12-18T17:00:00+01:00 to 2026-12-18T17:01:00+01:00");
+        let about = |body: String| serde_json::from_str::<Value>(&body).unwrap()["tasks"][0]["about"].clone();
+        assert_eq!(about(ask(at, "GET", "/api/tasks", &tester, "").await.1), json!("Gate: 2026-12-18T17:00:00+01:00 to 2026-12-18T17:01:00+01:00"));
+        for (user, server) in [("anna", base.as_str()), ("tester", "https://vms.example")] {
+            app.store.task_closed("12");
+            app.store.task_opened("12", "Retrieving the recordings", server, user, "Gate");
+            assert_eq!(about(ask(at, "GET", "/api/tasks", &tester, "").await.1), Value::Null, "{user} {server}");
+        }
+        app.store.task_closed("12");
         // A list that cannot be read: nothing is cleaned up by guessing, and the page is told Milestone's refusal.
         milestone.lock().unwrap().sent.clear();
         milestone.lock().unwrap().tasks_hidden = true;
