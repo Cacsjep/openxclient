@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Fixed
 
 - **Recorded bit rate**: Recorded counts only the cameras that are recording now, so it no longer equals Incoming.
+- **Camera picture**: The picture of a camera page has the same size on every tab, and the grids of Motion and Privacy move with the live picture.
 
 ### Changed
 

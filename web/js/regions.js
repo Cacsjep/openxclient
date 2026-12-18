@@ -98,7 +98,7 @@ export const masksXml = (size, cells, blur, motion) => maskXml({ size, cells, me
 export function painter({ size, cells, colors, brush = 1, pen = 1, can = true, source = () => null, change = () => {} }) {
   const canvas = h('canvas', { class: 'paint', width: 1280, height: 720, tabindex: '0', role: 'img', 'aria-label': 'Picture areas: drag to mark cells' });
   const g = canvas.getContext('2d');
-  let n = size, grid = cells, now = brush, wide = pen, drag = null, timer = null;
+  let n = size, grid = cells, now = brush, wide = pen, drag = null;
   const draw = () => {
     const src = source();
     const sw = src ? src.videoWidth || src.width : 0, sh = src ? src.videoHeight || src.height : 0;
@@ -131,9 +131,10 @@ export function painter({ size, cells, colors, brush = 1, pen = 1, can = true, s
   const end = () => { if (drag?.changed) change(grid); drag = null; };
   canvas.addEventListener('pointerup', end);
   canvas.addEventListener('pointercancel', end);
-  // The picture behind moves on while the page shows it.
-  const tick = () => { if (!canvas.isConnected) { clearInterval(timer); timer = null; return; } if (!drag) draw(); };
-  queueMicrotask(() => { draw(); timer = setInterval(tick, 1000); });
+  // The picture behind moves on while the page shows it: drawn again with every frame of the screen (the
+  // browser holds frames back while the tab is hidden), until the canvas leaves the page.
+  const tick = () => { if (!canvas.isConnected) return; if (!drag) draw(); requestAnimationFrame(tick); };
+  queueMicrotask(() => { draw(); requestAnimationFrame(tick); });
   return {
     el: canvas,
     cells: () => grid,
