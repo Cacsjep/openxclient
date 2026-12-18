@@ -47,12 +47,12 @@ export function lockList({ locks, nameOf, go }) {
   const draw = () => {
     const q = find?.value.trim() || '';
     const shown = locks.filter((l) => !q || matches([l.header, l.description, camerasOf(l), l.user].filter(Boolean).join(' '), q));
-    rows.replaceChildren(...shown.slice(0, MOST).map((l) => h('button', { class: 'el-row', type: 'button', role: 'listitem', onclick: () => { d.close(); go(l); } },
-      h('span', { class: 'el-row-ic', prop: { innerHTML: ic('lock') } }),
-      h('span', { class: 'el-row-text' },
-        h('b', {}, l.header || 'Evidence lock'),
-        h('span', { class: 'sec' }, [spanText(l.begin, l.end), camerasOf(l)].filter(Boolean).join(' · ')),
-        h('span', { class: 'sec' }, [keptText(l), l.user].filter(Boolean).join(' · '))))));
+    rows.replaceChildren(...shown.slice(0, MOST).map((l) => {
+      const parts = [l.header || 'Evidence lock', spanText(l.begin, l.end), camerasOf(l), [keptText(l), l.user].filter(Boolean).join(' · ')];
+      return h('button', { class: 'el-row', type: 'button', role: 'listitem', 'data-tip': [...parts, l.description].filter(Boolean).join('\n'), onclick: () => { d.close(); go(l); } },
+        h('span', { class: 'el-row-ic', prop: { innerHTML: ic('lock') } }),
+        h('span', { class: 'el-row-text' }, h('b', {}, parts[0]), h('span', {}, parts[1]), h('span', { class: 'sec' }, parts[2]), h('span', { class: 'sec' }, parts[3])));
+    }));
     more.textContent = shown.length > MOST ? `${shown.length - MOST} more. Narrow the search to see them.` : shown.length ? '' : 'No evidence lock matches the search.';
   };
   find?.addEventListener('input', draw);

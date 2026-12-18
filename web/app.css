@@ -960,11 +960,15 @@
   .el-cams { display: flex; flex-wrap: wrap; gap: 6px 16px; }
   .el-cam { display: inline-flex; align-items: center; gap: 6px; }
   /* The list of evidence locks: one row each, the lock in the colour of its badge. */
-  .el-list { display: flex; flex-direction: column; gap: 4px; max-height: min(60vh, 520px); overflow: auto; margin-top: 8px; min-width: min(640px, 80vw); }
-  .el-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--group); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  dialog.ak-dialog:has(.el-list) { width: min(1000px, calc(100vw - 32px)); max-width: none; }
+  .el-list { container-type: inline-size; display: flex; flex-direction: column; gap: 2px; max-height: min(65vh, 600px); overflow: auto; margin-top: 8px; }
+  .el-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: 8px; background: var(--group); color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .el-row:hover { background: var(--group-hover); } .el-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .el-row-ic { display: inline-flex; color: var(--orange); padding-top: 1px; } .el-row-ic svg { width: 16px; height: 16px; fill: currentColor; pointer-events: none; }
-  .el-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .el-row-text .sec { font-size: 12px; }
+  .el-row-ic { display: inline-flex; color: var(--orange); } .el-row-ic svg { width: 16px; height: 16px; fill: currentColor; pointer-events: none; }
+  /* One line each: header, span, cameras, how long it is kept and who set it; what does not fit is cut, whole in the tip. */
+  .el-row-text { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1.3fr); gap: 12px; align-items: baseline; flex: 1; min-width: 0; }
+  .el-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  @container (max-width: 640px) { .el-row-text { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
   /* The card of a bookmark under the pointer, above the timeline. */
   .tl-card-at { position: fixed; z-index: 50; pointer-events: none; max-width: 320px; }
   .tl-card { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); border: 1px solid var(--sep); font-size: 12px; }
@@ -1492,7 +1496,9 @@
   .st-num { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; } .st-num b { font-size: 24px; line-height: 1.1; font-weight: 650; font-variant-numeric: tabular-nums; } .st-num small { color: var(--sec); }
   .st-state { min-height: 18px; font-size: 12px; color: var(--sec); }
   .st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-  .st-grid.st-one { grid-template-columns: minmax(0, 1fr); width: min(760px, 80vw); } /* the curves of one camera, in a dialog */
+  /* The curves of one camera, in a dialog as wide as they need. */
+  .st-grid.st-one { grid-template-columns: minmax(0, 1fr); }
+  dialog.ak-dialog:has(.st-one) { width: min(960px, calc(100vw - 32px)); max-width: none; }
   .st-card { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--group); }
   .st-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; } .st-card > header .cap { margin: 0; padding: 0; font-size: 13px; } .st-card > header .sec { font-size: 12px; }
   .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table), .st-which { grid-column: 1 / -1; }

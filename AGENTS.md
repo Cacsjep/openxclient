@@ -1327,7 +1327,7 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   the end of a day. **A button with a lock and their number** (owner's wish, 2026-12-18; an exception to "no numbers") stands in the
   control row while the cameras played have evidence locks, whenever they are (`countLocks` of `view.js`, `locks?all`, read when
   the cameras change and after a lock is set or lifted); a press lists them newest first in a dialog (`lockList` of `locks.js`: header, span,
-  cameras, how long it is kept, who set it; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
+  cameras, how long it is kept, who set it, one line each, in a dialog up to 1000 px wide; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
   its camera chosen.
 
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
