@@ -2,7 +2,8 @@
 // The feature completeness sheet, drawn from src/data/features.json: the percentage and its rule, the counts, then one
 // table of what Milestone's clients offer (searched, filtered, grouped and sorted in the page), then what only OpenXClient has. Change the data file, not this.
 import StatusMark from './StatusMark.astro';
-import { data, rows, overall, planned, rule, notYet, different, anchor, type Row } from '../lib/features';
+import { data, rows, overall, planned, rule, anchor, coming, type Row } from '../lib/features';
+import { offline, repoUrl } from '../site.mjs';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const status = (s: string) => data.statuses[s as keyof typeof data.statuses]?.label ?? s;
@@ -30,16 +31,6 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 	))}
 	<p class="fs-rule">{rule()}</p>
 
-	<div class="fs-cards">
-		<section class="fs-card">
-			<h3>Not in OpenXClient yet</h3>
-			<ul>{notYet.map((r) => <li><a href={`#${anchor(r)}`}>{r.name}</a><span>{plan(r.plan)}</span></li>)}</ul>
-		</section>
-		<section class="fs-card">
-			<h3>Built differently</h3>
-			<ul>{different.map((r) => <li><a href={`#${anchor(r)}`}>{r.name}</a><span>{r.how}</span></li>)}</ul>
-		</section>
-	</div>
 
 	<details class="fs-legend">
 		<summary>What the words mean</summary>
@@ -50,6 +41,10 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		</dl>
 	</details>
 </div>
+
+<h2 id="planned">Planned</h2>
+<ul class="fs-planned not-content">{coming.map((r) => <li><a href={`#${anchor(r)}`}>{r.name}</a></li>)}</ul>
+{!offline && <p class="fs-open">The plan is open: <a href={`${repoUrl}/issues`}>suggest something on GitHub</a>.</p>}
 
 <h2 id="rows">Row by row</h2>
 <div class="fs-rows not-content">
@@ -286,6 +281,23 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		color: var(--sl-color-gray-2);
 		font-weight: 600;
 	}
+	.fs-planned {
+		margin: 0.5rem 0 0;
+		padding-left: 1.2rem;
+		font-size: var(--sl-text-sm);
+		line-height: 1.6;
+	}
+	.fs-planned a {
+		color: var(--sl-color-white);
+		text-decoration: none;
+	}
+	.fs-planned a:hover, .fs-planned a:focus-visible {
+		color: var(--sl-color-text-accent);
+	}
+	.fs-open {
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-2);
+	}
 	.fs-head strong {
 		font-size: var(--sl-text-3xl);
 		font-variant-numeric: tabular-nums;
@@ -325,49 +337,6 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 	}
 	.fs-rule {
 		margin-top: 1rem;
-	}
-	.fs-cards {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-		gap: 1rem;
-		margin-top: 1.25rem;
-	}
-	.fs-card {
-		padding: 0.9rem 1rem;
-		border: 1px solid var(--sl-color-gray-5);
-		border-radius: 0.4rem;
-	}
-	.fs-card h3 {
-		margin: 0 0 0.5rem;
-		font-size: var(--sl-text-sm);
-		font-weight: 700;
-		color: var(--sl-color-white);
-	}
-	.fs-card ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		font-size: var(--sl-text-sm);
-		line-height: 1.45;
-	}
-	.fs-card li + li {
-		margin-top: 0.45rem;
-	}
-	.fs-card a {
-		color: var(--sl-color-white);
-		font-weight: 600;
-		text-decoration: none;
-	}
-	.fs-card a:hover, .fs-card a:focus-visible {
-		color: var(--sl-color-text-accent);
-	}
-	.fs-card span {
-		display: block;
-		color: var(--sl-color-gray-3);
-		font-size: var(--sl-text-xs);
-	}
-	tr.fs-row:target > * {
-		background: var(--sl-color-accent-low);
 	}
 	.fs-legend {
 		margin-top: 1rem;

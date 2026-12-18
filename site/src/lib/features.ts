@@ -2,7 +2,7 @@
 // on the site is typed by hand. Shared by the feature page and the landing page.
 import data from '../data/features.json';
 
-export type Row = (typeof data.areas)[number]['items'][number] & { plan?: string; effort?: string; where?: string; source?: string; docs?: string; highlight?: boolean; how?: string };
+export type Row = (typeof data.areas)[number]['items'][number] & { plan?: string; effort?: string; where?: string; source?: string; docs?: string };
 
 export const rows: Row[] = data.areas.flatMap((a) => a.items as Row[]);
 
@@ -34,10 +34,8 @@ export function rule(): string {
 		+ `Version ${data.basedOn}, checked on ${data.updated}.`;
 }
 
-/** The rows chosen by hand in the data (`highlight`), what a Milestone user would look for first. */
-const chosen = counted.filter((r) => r.highlight);
-export const notYet = chosen.filter((r) => r.status === 'missing').sort((a, b) => Number(b.plan === 'planned') - Number(a.plan === 'planned'));
-export const different = chosen.filter((r) => r.status === 'differ');
+/** What is missing and planned, for the short list above the table. */
+export const coming = counted.filter((r) => r.status === 'missing' && r.plan === 'planned');
 
 /** The anchor of a row in the table. */
 export const anchor = (r: Row) => `row-${r.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
