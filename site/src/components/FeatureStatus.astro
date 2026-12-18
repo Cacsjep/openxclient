@@ -318,10 +318,10 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 	.fs-meter span {
 		height: 100%;
 	}
-	.fs-built {
+	.fs-built, .fs-key.fs-built {
 		background: var(--oxc-ok, #1f8a3b);
 	}
-	.fs-differ {
+	.fs-differ, .fs-key.fs-differ {
 		background: var(--oxc-info, #1f5fbf);
 	}
 	.fs-count, .fs-rule {
@@ -337,7 +337,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		height: 0.6rem;
 		margin-right: 0.35rem;
 		border-radius: 0.15rem;
-		background: var(--sl-color-gray-5);
+		background: var(--sl-color-gray-4); /* missing: a shade lighter than the empty track, so that it is seen */
 	}
 	.fs-rule {
 		margin-top: 1rem;
