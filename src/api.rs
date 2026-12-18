@@ -6646,6 +6646,7 @@ mod tests {
         assert_eq!(status, 200, "{map}");
         // The guards' profile: its server, with the "/" the tiles are named under.
         assert_eq!(map["background"], json!({ "address": "https://tiles.vms.example/" }));
+        assert_eq!(map["layers"][0]["address"], "https://tiles.vms.example/");
         assert_eq!(map["cameras"].as_array().unwrap().len(), 1, "{map}");
         let gate = &map["cameras"][0];
         assert_eq!((&gate["id"], &gate["name"], &gate["lon"], &gate["lat"], &gate["direction"], &gate["depth"], &gate["live"]), (&json!(CAM1), &json!("Gate"), &json!(12.5), &json!(55.7), &json!(90.0), &json!(120.0), &json!(true)));
@@ -6656,6 +6657,7 @@ mod tests {
         // The administrator's profile names a plain http server: none, and why.
         let (_, map) = ask_json(at, "GET", "/api/viewing/map", &[("Cookie", "oxc_session=tok")], "").await;
         assert_eq!(map["background"], json!({ "why": map::NOT_HTTPS }));
+        assert_eq!(map["layers"], json!([]));
         assert_eq!(map["cameras"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Gate", "Vault"]);
         // Only read.
         assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET ") || l.contains("connect/token")), "{:?}", asked.lock().unwrap());

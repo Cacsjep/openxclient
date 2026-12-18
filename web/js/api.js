@@ -131,6 +131,7 @@ if (typeof window !== 'undefined' && !window.reportsToService) {
   window.addEventListener('error', (e) => {
     const el = e.target;
     if (el && el !== window && el.tagName) {
+      if (el.hasAttribute('data-unreported')) return; // a picture that may be missing on purpose (a tile of a map outside its region)
       report('load', `${el.tagName.toLowerCase()} did not load`, { source: (el.src || el.href || '').replace(location.origin, '') });
       return;
     }

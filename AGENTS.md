@@ -293,7 +293,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\external.rs` | Sign-in through an external identity provider (5.8): `Flows` (sign-ins on their way, what is known of Milestone's identity server: `known`, `taken`), routes `signin/providers`, `start`, `finish`; `own_address` (where the browser comes back to), `for_browser` (Milestone's address as the browser reaches it), `check_id_token`, `name_here`. |
 | `api\loginproviders.rs` | The provider, its registered claims and the claims of a role at Milestone (6.1), `admin_only`, with the user's own login: allow-list `Asked` / `wanted`, the redirect addresses (`address`), which roles go by a claim (`list`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`); activation by an administrator (`act`: online, stop automatic, request file, activated file, another licence file; 6.9). |
-| `api\map.rs` | The map of the Viewing mode (6.19), `GET /api/viewing/map` (`map`): the background of the user's Smart Client profile (`background_of`: OpenStreetMap when `Available` and https; `profile_of`: the profile of the user's first role by name, else the default; profiles and roles kept in `KEPT`), the enabled cameras the user may see that have a place (`place`) with what they cover (`degrees`: turns to degrees), the saved locations. |
+| `api\map.rs` | The map of the Viewing mode (6.19), `GET /api/viewing/map` (`map`): the background of the user's Smart Client profile (`background_of`: OpenStreetMap when `Available` and https; `profiles_of`: the profiles of the user's roles, the first role's by name first, else the default; `layers_of`: their tile servers as layers; profiles and roles kept in `KEPT`), the enabled cameras the user may see that have a place (`place`) with what they cover (`degrees`: turns to degrees), the saved locations. |
 | `api\locks.rs` | Evidence locks of cameras (6.13), with the user's own token of `Login`: `list` (`MarkedDataSearch` for the cameras of a timeline, or with `all` every lock of them whenever it is, only those whose evidence locks the user may see, with `may` per camera), `create` (`MarkedDataGetNewReference`, then `MarkedDataCreate` of type 2), `remove` (after `MarkedDataGet`, the right on every camera of the lock), the three rights of the camera asked first (`right`), times and texts checked (`checked`), Milestone's status in words (`outcome`). |
 | `api\bookmarks.rs` | Bookmarks of cameras (6.13), with the user's own token of `Login`: `list` (`BookmarkSearchTime2` for the cameras of a timeline, only those whose bookmarks the user may see, with `may` per camera), `create` (`BookmarkGetNewReference`, then `BookmarkCreate`), `change` and `remove` (each after `BookmarkGet`), the four rights of the camera asked first (`right`), times and texts checked (`checked`). |
 | `api\dashboards.rs` | Dashboards (4.5), OpenXClient's own (table `dashboards`, `models::Dashboard`): for administrators (`viewitems/dashboards`) `list`, `one`, `create`, `change` (`modified` compared, name once), `copy`, `remove`, each audited (`words`, `changes`); for every signed-in user `seen` and `seen_one` (`viewing/dashboards`: only those of the user's roles, `roles_of`, `sees`; 403 for one not shared, 404 for one that is gone; `SHOWN_A_MINUTE`; read off the request workers, the list by `Store::dashboard_heads` without widgets, one by its id; `for_viewer`: who is no administrator gets a button without the name of its target and only the inputs and outputs they may read). The allow-list of its widgets (`checked`, `widget`: an Inputs and outputs widget names 1 to 20 by kind and id, `DEVICES_AT_MOST`; `address`: https only, no login in it, never loopback or the host the page was opened with, `own_host`), and of its roles (Milestone's, `shaped`). The cell of a view that names one by its id (`item`, `reference`, `DASHBOARD_ITEM`); `put_in`: a save of a view names only dashboards that are there and shared with who saves it. |
@@ -1538,9 +1538,20 @@ never Bing or Google; without one the pane is the surface colour and its corner 
 names the server's host. Cameras are dots in the colour of their state with a white ring (they lie on a picture), the area they
 cover a cone in that colour; the `aria-label` names camera, state and reason. The pointer resting 250 ms on a camera (or the
 focus on it) shows a card beside it: a live tile (`liveView` of `live.js`, where the user may see it live; it ends when the card
-goes) over its name and state. Only a press opens the camera, in a tab of its own.
-**Go to** has all cameras and the saved locations. Drag moves, wheel, double click (Shift: out), **+** and **−** zoom by one
-step; with the focus on the map the arrows move it. Nothing is changed in Milestone from here. A cell of Smart Map in a view of
+goes) over its name and state. Only a press opens the camera, in a tab of its own. Cameras closer than 40 px on the screen are one
+black round mark (`groupsAt`, greedy) with the number of those online in green and of the others (offline, not licensed, disabled) in red,
+only the numbers that are not 0, those whose state is not read yet in white; the names in its tip; a press
+glides in, its middle to the middle of the pane, to the first whole zoom where it comes apart (`splitsAt`), or, when its cameras
+stand on one spot, opens a menu of them. Tiles never report a failed load (`data-unreported`, read by `api.js`): a tile set of one
+region has none outside it.
+**Go to** (a button with a pin at the top left, opening a menu) has all cameras and the saved locations; **Layers** (top right) the
+tile server of each Smart Client profile of the user's roles, once per address and named by its profile, the user's own first
+(`layers` of the route, `profiles_of`, `layers_of`), and None; the choice is kept in this browser (`oxc.map.layer`: the address, or
+`none`), and the first is shown while the chosen one is not offered; **+** over **−** stand at the
+bottom right. Drag moves; zoom glides between the levels of the tile server (the tiles of the nearest level scaled, those of the level
+before kept beneath until the new ones came): a mouse wheel by how far it turned and a touchpad's pinch, towards the pointer, while two fingers sliding on a touchpad
+move the map (`notch`: lines, or whole pixels from 50 without a sideways part, is a wheel); double click (Shift: out),
+**+** and **−** to the next whole level; with the focus on the map the arrows move it. Nothing is changed in Milestone from here. A cell of Smart Map in a view of
 XProtect (`GisMapViewItem`, `map` of the cell) shows the same map, fitted to all cameras; its own centre and zoom are not read [U].
 Every map of the page shares one reading of the route for 30 s. The first view is fitted only once the pane has a size, and the
 world is not repeated sideways (a tile set of one region has nothing there).
@@ -3371,7 +3382,7 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator.
 - [C] The tile server is a plain XYZ one: the site's server answered `<address>/0/0/0.png` and `<address>/14/…/….png` with
   PNG tiles, so the Smart Client asks `<address>{z}/{x}/{y}.png`. [U] whether Milestone writes the address in another form
   elsewhere ("{z}" templates), and which profile a user in several roles gets (the product takes the first of their roles by
-  name, `profile_of`).
+  name, `profiles_of`).
 - [C] `coverageDirection` is a compass bearing (clockwise from north) in turns: the map draws the cone that way. A value
   beyond one turn is taken as degrees (`degrees`), as no such value was seen.
 - [M] No plug-in kind of a map (`mipKinds`) holds items: [U] where custom overlays (images, shapefiles, CAD) are kept.

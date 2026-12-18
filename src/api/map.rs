@@ -38,6 +38,8 @@ struct Profiles {
     of: u64,
     at: Instant,
     backgrounds: HashMap<String, Background>,
+    /// profile id → its name.
+    names: HashMap<String, String>,
     default: Option<String>,
     /// role id → (role name, profile id), ids in small letters.
     roles: HashMap<String, (String, String)>,
@@ -75,12 +77,14 @@ pub(crate) fn background_of(section: &Value) -> Background {
 
 /// The profiles and the roles, read with the service account (an operator may not read
 /// either; 5.2), or with the user's own login while the service is not connected.
-async fn profiles(app: &App, me: &Me) -> Option<(HashMap<String, Background>, Option<String>, HashMap<String, (String, String)>)> {
+type Read = (HashMap<String, Background>, HashMap<String, String>, Option<String>, HashMap<String, (String, String)>);
+
+async fn profiles(app: &App, me: &Me) -> Option<Read> {
     let of = app.conn.changes();
     let client = app.conn.client().unwrap_or_else(|| me.client.clone());
     let base = client.base().to_string();
     if let Some(p) = KEPT.lock().unwrap().as_ref().filter(|p| p.base == base && p.of == of && p.at.elapsed() <= KEEP) {
-        return Some((p.backgrounds.clone(), p.default.clone(), p.roles.clone()));
+        return Some((p.backgrounds.clone(), p.names.clone(), p.default.clone(), p.roles.clone()));
     }
     let (all, roles) = tokio::join!(client.call(Method::GET, "clientProfiles", None), client.call(Method::GET, "roles", None));
     let (all, roles) = match (all, roles) {
@@ -91,12 +95,14 @@ async fn profiles(app: &App, me: &Me) -> Option<(HashMap<String, Background>, Op
         }
     };
     let mut backgrounds = HashMap::new();
+    let mut names = HashMap::new();
     let mut default = None;
     for p in all["array"].as_array().map(Vec::as_slice).unwrap_or_default() {
         let Some(id) = p["id"].as_str().map(str::to_lowercase) else { continue };
         if p["isDefaultProfile"].as_bool() == Some(true) {
             default = Some(id.clone());
         }
+        names.insert(id.clone(), p["name"].as_str().or(p["displayName"].as_str()).unwrap_or("").to_string());
         backgrounds.insert(id, background_of(&p["clientProfileGisMap"]));
     }
     let roles: HashMap<String, (String, String)> = roles["array"]
@@ -106,28 +112,55 @@ async fn profiles(app: &App, me: &Me) -> Option<(HashMap<String, Background>, Op
         .iter()
         .filter_map(|r| Some((r["id"].as_str()?.to_lowercase(), (r["name"].as_str().unwrap_or("").to_string(), r["clientProfile"]["id"].as_str()?.to_lowercase()))))
         .collect();
-    *KEPT.lock().unwrap() = Some(Profiles { base, of, at: Instant::now(), backgrounds: backgrounds.clone(), default: default.clone(), roles: roles.clone() });
-    Some((backgrounds, default, roles))
+    *KEPT.lock().unwrap() = Some(Profiles { base, of, at: Instant::now(), backgrounds: backgrounds.clone(), names: names.clone(), default: default.clone(), roles: roles.clone() });
+    Some((backgrounds, names, default, roles))
 }
 
-/// The profile of a user: that of the first of their roles by name which names one Milestone
+/// The profiles of a user, the first being their own: that of the first of their roles by name which names one Milestone
 /// listed, else the default profile. [U] which one Milestone itself gives a user of several roles.
-pub(crate) fn profile_of(mine: &[String], roles: &HashMap<String, (String, String)>, backgrounds: &HashMap<String, Background>, default: Option<&String>) -> Option<String> {
+pub(crate) fn profiles_of(mine: &[String], roles: &HashMap<String, (String, String)>, backgrounds: &HashMap<String, Background>, default: Option<&String>) -> Vec<String> {
     let mut named: Vec<&(String, String)> = mine.iter().filter_map(|r| roles.get(r)).filter(|(_, p)| backgrounds.contains_key(p)).collect();
     named.sort_by(|a, b| natural(&a.0, &b.0));
-    named.first().map(|(_, p)| p.clone()).or_else(|| default.cloned())
+    let mut out: Vec<String> = Vec::new();
+    for (_, p) in named {
+        if !out.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    if out.is_empty() {
+        out.extend(default.cloned());
+    }
+    out
 }
 
-/// The background of this user's profile.
-async fn background(app: &App, me: &Me) -> Background {
-    let Some((backgrounds, default, roles)) = profiles(app, me).await else { return Background { address: None, why: Some(NOT_READ) } };
+/// The layers a user may choose between: the tile server of each profile of their roles, once per
+/// address, named by its profile, the user's own profile first.
+pub(crate) fn layers_of(profiles: &[String], backgrounds: &HashMap<String, Background>, names: &HashMap<String, String>) -> Vec<Value> {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for p in profiles {
+        let Some(address) = backgrounds.get(p).and_then(|b| b.address.as_deref()) else { continue };
+        if seen.contains(&address) {
+            continue;
+        }
+        seen.push(address);
+        out.push(json!({ "name": names.get(p).map(String::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Smart Client profile"), "address": address }));
+    }
+    out
+}
+
+/// The background of this user's profile, and the layers of all the profiles of their roles.
+async fn background(app: &App, me: &Me) -> (Background, Vec<Value>) {
+    let Some((backgrounds, names, default, roles)) = profiles(app, me).await else { return (Background { address: None, why: Some(NOT_READ) }, Vec::new()) };
     let all = match app.conn.memberships().await {
         Ok(all) => Ok(all),
         Err(_) => me.memberships(app).await,
     };
     let sid = me.sid().to_uppercase();
     let mine: Vec<String> = all.map(|all| all.into_iter().filter(|m| m.sid == sid).map(|m| m.role_id.to_lowercase()).collect()).unwrap_or_default();
-    profile_of(&mine, &roles, &backgrounds, default.as_ref()).and_then(|p| backgrounds.get(&p).cloned()).unwrap_or(Background { address: None, why: Some(NOT_READ) })
+    let theirs = profiles_of(&mine, &roles, &backgrounds, default.as_ref());
+    let own = theirs.first().and_then(|p| backgrounds.get(p).cloned()).unwrap_or(Background { address: None, why: Some(NOT_READ) });
+    (own, layers_of(&theirs, &backgrounds, &names))
 }
 
 /// A coverage angle in degrees from 0 to 360. Milestone keeps fractions of a whole turn (6.19);
@@ -146,12 +179,13 @@ pub(crate) fn place(point: &str) -> Option<(f64, f64)> {
     ((-180.0..=180.0).contains(&lon) && (-90.0..=90.0).contains(&lat) && !(lon == 0.0 && lat == 0.0)).then_some((lon, lat))
 }
 
-/// `GET /api/viewing/map`: `{background: {address} | {why}, cameras: [{id, name, lon, lat, direction, fov, depth, live}], locations: [{name, lon, lat, scale}]}`.
+/// `GET /api/viewing/map`: `{background: {address} | {why}, layers: [{name, address}], cameras: [{id, name, lon, lat, direction, fov, depth, live}], locations: [{name, lon, lat, scale}]}`.
 /// Cameras with the user's own login (Milestone lists what they may read), only the enabled ones
 /// `Me::sees` lets them see; the locations with the user's own login too, none when Milestone refuses.
 pub async fn map(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "map read", READ_A_MINUTE)?;
     let (all, places, seen, back) = tokio::join!(me.client.cameras_all(), me.client.call(Method::GET, "gisMapLocations", None), me.sees(&app, false), background(&app, &me));
+    let (back, layers) = back;
     let mut cameras: Vec<Value> = all?
         .iter()
         .filter(|c| c["enabled"].as_bool().unwrap_or(false))
@@ -183,7 +217,7 @@ pub async fn map(State(app): State<App>, Extension(me): Extension<Me>) -> R {
         Some(address) => json!({ "address": address }),
         None => json!({ "why": back.why }),
     };
-    Ok(Json(json!({ "background": background, "cameras": cameras, "locations": locations })))
+    Ok(Json(json!({ "background": background, "layers": layers, "cameras": cameras, "locations": locations })))
 }
 
 #[cfg(test)]
@@ -219,14 +253,24 @@ mod tests {
     }
 
     #[test]
-    fn a_user_gets_the_profile_of_their_first_role_by_name_else_the_default() {
+    fn a_user_gets_the_profile_of_their_first_role_by_name_else_the_default_and_the_layers_of_all_their_roles() {
         let b = |a: &str| Background { address: Some(a.into()), why: None };
         let backgrounds = HashMap::from([("p1".to_string(), b("https://one.vms.example/")), ("p2".to_string(), b("https://two.vms.example/")), ("pd".to_string(), b("https://default.vms.example/"))]);
         let roles = HashMap::from([("r-night".to_string(), ("Night".to_string(), "p2".to_string())), ("r-day".to_string(), ("Day".to_string(), "p1".to_string())), ("r-gone".to_string(), ("Alpha".to_string(), "gone".to_string()))]);
         let pd = "pd".to_string();
+        let profile_of = |mine: &[String], roles: &HashMap<String, (String, String)>, backgrounds: &HashMap<String, Background>, default: Option<&String>| profiles_of(mine, roles, backgrounds, default).into_iter().next();
         assert_eq!(profile_of(&["r-night".into(), "r-day".into(), "r-gone".into()], &roles, &backgrounds, Some(&pd)).as_deref(), Some("p1"));
         assert_eq!(profile_of(&["r-night".into()], &roles, &backgrounds, Some(&pd)).as_deref(), Some("p2"));
         assert_eq!(profile_of(&[], &roles, &backgrounds, Some(&pd)).as_deref(), Some("pd"));
         assert_eq!(profile_of(&["r-gone".into()], &roles, &backgrounds, None), None);
+        // The layers: each profile of the user's roles once per address, the user's own first; one without a server is left out.
+        let mut backgrounds = backgrounds;
+        backgrounds.insert("p3".into(), Background { address: None, why: Some(OFF) });
+        backgrounds.insert("p4".into(), b("https://one.vms.example/"));
+        let roles = HashMap::from([("r-day".to_string(), ("Day".to_string(), "p1".to_string())), ("r-night".to_string(), ("Night".to_string(), "p2".to_string())), ("r-off".to_string(), ("Off".to_string(), "p3".to_string())), ("r-same".to_string(), ("Same".to_string(), "p4".to_string()))]);
+        let names = HashMap::from([("p1".to_string(), "Day profile".to_string()), ("p2".to_string(), "Night profile".to_string()), ("p4".to_string(), "Copy".to_string())]);
+        let theirs = profiles_of(&["r-same".into(), "r-night".into(), "r-off".into(), "r-day".into()], &roles, &backgrounds, Some(&pd));
+        assert_eq!(theirs, ["p1", "p2", "p3", "p4"]);
+        assert_eq!(layers_of(&theirs, &backgrounds, &names), vec![json!({ "name": "Day profile", "address": "https://one.vms.example/" }), json!({ "name": "Night profile", "address": "https://two.vms.example/" })]);
     }
 }

@@ -22,9 +22,16 @@ A view that has a Smart Map pane shows the same map in that pane.
 - **Cameras** that Milestone places on its map and that you may see, as a dot in the colour of their state (green
   online, red offline, grey otherwise) with the area they cover. Rest the pointer on a dot to see the camera's live
   picture, name and state in a small card; a press opens it in a tab of its own.
-- **Go to** lists all cameras and the locations saved in Smart Map.
+- **Cameras close together** are one black round mark: a green number for those online and a red one for those that
+  are not. Press it to zoom in until they come apart; cameras
+  on the very same spot are listed in a menu instead.
+- **Layers**, at the top right, chooses the background: the tile server of each Smart Client profile of your roles,
+  named by its profile, or **None**. This browser remembers the choice.
+- **Go to**, at the top left, lists all cameras and the locations saved in Smart Map. The zoom buttons are at the
+  bottom right.
 
-Drag to move the map, use the wheel, a double click or **+** and **−** to zoom. With the focus on the map, the arrow
+Drag to move the map, or slide two fingers on a touchpad. Zoom with the mouse wheel, a pinch, a double click or **+**
+and **−**. With the focus on the map, the arrow
 keys move it and **+** and **−** zoom.
 
 ## Limits

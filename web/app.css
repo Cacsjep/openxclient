@@ -1045,7 +1045,7 @@
   .mp-pane { position: absolute; inset: 0; overflow: hidden; background: #000; cursor: grab; touch-action: none; outline: none; }
   .mp-pane.bare { background: var(--surface, var(--bg)); } .mp-pane.moving { cursor: grabbing; }
   .mp-pane:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
-  .mp-tiles, .mp-marks { position: absolute; inset: 0; pointer-events: none; }
+  .mp-tiles, .mp-marks { position: absolute; inset: 0; pointer-events: none; } .mp-tiles { z-index: 0; } .mp-shapes, .mp-marks, .mp-peeks { z-index: 1; }
   .mp-tile { position: absolute; left: 0; top: 0; width: 256px; height: 256px; user-select: none; -webkit-user-drag: none; }
   .mp-shapes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .mp-cone { fill: color-mix(in srgb, var(--text) 18%, transparent); stroke: color-mix(in srgb, var(--text) 45%, transparent); stroke-width: 1; }
@@ -1053,9 +1053,19 @@
   .mp-cone.is-bad { fill: color-mix(in srgb, var(--red) 22%, transparent); stroke: var(--red); }
   .mp-cam { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: color-mix(in srgb, var(--text) 50%, #808080); box-shadow: 0 0 0 1px #0006; cursor: pointer; pointer-events: auto; }
   .mp-cam.is-ok { background: var(--green); } .mp-cam.is-bad { background: var(--red); } .mp-cam.is-off { opacity: 0.7; }
+  .mp-group { position: absolute; left: 0; top: 0; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 30px; height: 30px; padding: 0 8px; box-sizing: border-box; border-radius: 15px; border: 2px solid #fff; background: #000; color: #fff; font: inherit; font-size: 13px; font-weight: 700; line-height: 1; translate: -50% -50%; box-shadow: 0 0 0 1px #0006, 0 1px 4px #0006; cursor: pointer; pointer-events: auto; }
+  .mp-group .is-ok { color: #4ade80; } .mp-group .is-bad { color: #f87171; } .mp-group .is-off { color: #fff; }
+  .mp-group:hover, .mp-group:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 1; }
   .mp-cam:hover, .mp-cam:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 1; }
-  .mp-bar { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; align-items: center; padding: 6px; border-radius: 8px; background: var(--group); box-shadow: 0 1px 4px #0005; }
-  .mp-go { min-width: 200px; } .mp-z { min-width: 30px; font-size: 13px; }
+  .mp-bar { display: contents; } .mp-bar[hidden], .mp-go[hidden] { display: none; }
+  .mp-go, .mp-zoom { position: absolute; z-index: 2; background: var(--group); color: var(--text); border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); box-shadow: 0 1px 4px #0005; }
+  .mp-go { left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 8px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
+  .mp-go.mp-layers { left: auto; right: 10px; }
+  .mp-i { display: inline-flex; width: 16px; height: 16px; } .mp-i svg { width: 100%; height: 100%; } .mp-down { width: 14px; height: 14px; opacity: 0.7; transform: rotate(90deg); }
+  .mp-go:hover, .mp-z:hover { background: var(--strip, var(--group)); } .mp-go:focus-visible, .mp-z:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .mp-zoom { right: 10px; bottom: 30px; display: flex; flex-direction: column; border-radius: 6px; overflow: hidden; }
+  .mp-z { width: 30px; height: 30px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; line-height: 1; cursor: pointer; }
+  .mp-z + .mp-z { border-top: 1px solid color-mix(in srgb, var(--text) 14%, transparent); }
   .mp-host { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--group) 85%, transparent); color: color-mix(in srgb, var(--text) 70%, transparent); font-size: 11px; pointer-events: none; }
   .mp-host:empty { display: none; }
   .mp-peeks { position: absolute; inset: 0; pointer-events: none; }
