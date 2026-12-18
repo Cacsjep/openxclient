@@ -89,8 +89,9 @@ cargo run --locked -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"
 cargo test --locked
 ```
 
-- [AGENTS.md](AGENTS.md): architecture, conventions, the security model, what is known about Milestone's APIs
-  and the safety rules for working against a real system.
+- [AGENTS.md](AGENTS.md): the rules for changes and the safety rules for working against a real system, with the
+  topic files in [docs/agents/](docs/agents/): architecture, conventions, the security model, what is known about
+  Milestone's APIs, feature status and decisions.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, run, test, and the rules for changes.
 - [RELEASING.md](RELEASING.md): versions, tags and what the workflows do.
 - [SECURITY.md](SECURITY.md): how to report a security problem.

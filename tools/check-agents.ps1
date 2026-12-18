@@ -1,4 +1,4 @@
-# Checks the tree against the rules of AGENTS.md a script can check: the guide is current, nothing private or
+# Checks the tree against the rules of the guide (AGENTS.md, docs/agents/) a script can check: the guide is current, nothing private or
 # hidden is in the tree, npm and the workflows stay locked down, and a few rules of the code (AGENTS.md 0.11).
 # Reads files only: builds nothing, installs nothing, asks no other computer.
 # Run from anywhere in the repository: powershell -ExecutionPolicy Bypass -File tools\check-agents.ps1
@@ -28,17 +28,25 @@ $files = @($names | Where-Object { -not $_.StartsWith('"') -and (Test-Path -Lite
 $rest = @((Read-Text 'CLAUDE.md') -replace '(?s)<!--.*?-->', '' -split "`n" | Where-Object { $_.Trim() -ne '' })
 if ($rest.Count -ne 1 -or $rest[0].Trim() -ne '@AGENTS.md') { Add-Finding 'CLAUDE.md' 1 'must contain only a comment and the line @AGENTS.md' }
 
-# AGENTS.md names every module, and ends with the line that tells a reader they have all of it.
-$guide = Read-Text 'AGENTS.md'
-foreach ($f in $files) {
-  $name = if ($f -match '^src/api/([^/]+\.rs)$') { "api\$($Matches[1])" } elseif ($f -match '^(?:src|web/js)/([^/]+\.(?:rs|js))$') { $Matches[1] } else { continue }
-  if (-not $guide.Contains("``$name``")) { Add-Finding 'AGENTS.md' 1 "does not mention $name" }
+# The guide is AGENTS.md and its topic files in docs/agents/. architecture.md names every module; each file ends with the
+# line that tells a reader they have all of it, and holds no address but loopback and the wildcard, and no e-mail address.
+$parts = @('AGENTS.md') + @($files | Where-Object { $_ -match '^docs/agents/[^/]+\.md$' } | Sort-Object)
+if ($parts -notcontains 'docs/agents/architecture.md') { Add-Finding 'docs/agents/architecture.md' 1 'is missing: it holds the list of modules' }
+else {
+  $map = Read-Text 'docs/agents/architecture.md'
+  foreach ($f in $files) {
+    $name = if ($f -match '^src/api/([^/]+\.rs)$') { "api\$($Matches[1])" } elseif ($f -match '^(?:src|web/js)/([^/]+\.(?:rs|js))$') { $Matches[1] } else { continue }
+    if (-not $map.Contains("``$name``")) { Add-Finding 'docs/agents/architecture.md' 1 "does not mention $name" }
+  }
 }
-if (-not $guide.TrimEnd().EndsWith('End of the guide.')) { Add-Finding 'AGENTS.md' 1 'must end with the line "End of the guide."' }
-foreach ($hit in Find-In $guide '\b\d{1,3}(\.\d{1,3}){3}\b') {
-  if ($hit.Text -notin '127.0.0.1', '0.0.0.0') { Add-Finding 'AGENTS.md' $hit.Line "contains the address $($hit.Text)" }
+foreach ($part in $parts) {
+  $guide = Read-Text $part
+  if (-not $guide.TrimEnd().EndsWith('End of the guide.')) { Add-Finding $part 1 'must end with the line "End of the guide."' }
+  foreach ($hit in Find-In $guide '\b\d{1,3}(\.\d{1,3}){3}\b') {
+    if ($hit.Text -notin '127.0.0.1', '0.0.0.0') { Add-Finding $part $hit.Line "contains the address $($hit.Text)" }
+  }
+  foreach ($hit in Find-In $guide '[\w.+-]+@[\w-]+\.[\w.]+') { Add-Finding $part $hit.Line 'contains an e-mail address' }
 }
-foreach ($hit in Find-In $guide '[\w.+-]+@[\w-]+\.[\w.]+') { Add-Finding 'AGENTS.md' $hit.Line 'contains an e-mail address' }
 
 # ---------- files that never belong in the tree, and text in all others
 

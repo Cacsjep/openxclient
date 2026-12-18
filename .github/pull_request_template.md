@@ -14,4 +14,4 @@
 - [ ] No secrets, names, addresses or pictures of a real system in the change, its commits or this text
 - [ ] A line under **Unreleased** in `CHANGELOG.md` for anything a user notices
 - [ ] `site/src/data/features.json` and the docs page updated if a feature was added or finished
-- [ ] `AGENTS.md` updated for any change of behaviour, route, Milestone fact, safety rule or decision
+- [ ] `AGENTS.md` or the file of its topic in `docs/agents/` updated for any change of behaviour, route, Milestone fact, safety rule or decision

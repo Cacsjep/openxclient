@@ -1,0 +1,232 @@
+> Part of the guide `AGENTS.md`: section 5, the security model. Read the register `AGENTS.md` first.
+
+## 5. Security model
+
+### 5.1 Signing in
+
+- **First setup** (once): management server address and a **service account** that must be in the
+  Administrators role. Allowed only from the computer of the service: the peer must be loopback
+  **and** the `Host` localhost or loopback, **and** the request carries no forwarding header
+  (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Via`, `X-Forwarded-Host`): behind something that
+  passes requests on, everybody would come from this computer. Until the setup is done, **any user of
+  that computer can claim the installation**. The account is stored sealed (2.4). A management server
+  given as `http://` is taken with a WARN line and a `warning` in the answer of setup and connection.
+- **Everyone else signs in with their own Milestone login**, a basic user or a Windows account (local or of a
+  domain). The service asks Milestone for a token with it, reads who it is and its roles, and decides `admin` (member of Administrators, per
+  `effectivePermissions` `isAdministrator`). Signing in needs Management Server "Connect" and "Read".
+- **The typed name says which of the two it is** (`whose_login`): with a backslash (`DOMAIN\name`,
+  `.\name` for an account of the management server) a Windows account, `name@domain` too, unless Milestone has a
+  basic user of just that name (looked up with the service account after the attempt is counted; when it
+  cannot be read: Windows), everything else a basic user, and so is `[BASIC]\name`. Milestone takes an "@" in a
+  basic user's name and refuses a backslash [M]. **Never try the one way after the other failed**: it would be
+  two guesses and could lock a Windows account. All spellings of one name share one count of wrong passwords
+  (`bare_name`).
+- A Windows user is `DOMAIN\name` everywhere, as Milestone's token names them, whatever was typed
+  (`signed_in_as`): one user to sessions, limits, kept lists, views, exports and the browser's storage, and another
+  one than the basic user `name`. User groups and "Ask for a reason" go by the SID. A wrong password and an unknown
+  account are one sentence; a locked, disabled or expired account has its own only where the web server says
+  so (6.1). An account without a role in Milestone gets 403 and is no wrong attempt.
+- The typed login is used, never the account of the process; signing in without a password is not built. Over
+  `http://` it works as for a basic user, with the same warning (Windows sends the answer to a challenge, not the password).
+  The handshake goes to the management server of the settings only. The service account may be a Windows
+  account as well and is kept as `DOMAIN\name` (`kept_as`).
+- Administrators through a Windows group are untested at sign-in [U].
+- The user's **password is kept in memory only**, to renew the Milestone token; never stored, logged or
+  sent back.
+- Sessions: cookie `__Host-oxc_session` over HTTPS (`Path=/`, `Secure`, no `Domain`), `oxc_session`
+  with `--http`; `HttpOnly`, `SameSite=Strict`. 12 hours sliding, 24 hours at most; with "Remember me"
+  30 days sliding (`Max-Age`), 90 days at most; 10 sessions per user. A session that is over is dropped
+  by the timer, not only when its cookie comes again. **Every `Cookie` header of a request is read**
+  (`cookie` in `api.rs`): over HTTP/2 a browser sends one per cookie. Another management server under
+  Connection ends every session, and a sign-in still under way at the one before gets none (409).
+- Guessing: an attempt is **counted before Milestone is asked**, by name and address (5 a minute), by
+  address (20) and for all (100), then 429. What one count refuses is taken off the narrower ones and
+  never reaches the wider ones (one address cannot fill the count of all). Only Milestone's answer that
+  the password is wrong stays counted: a right password is taken off whatever fails after it
+  (`Attempt`), and only off the count it was put into. The computer of the service (loopback) is
+  counted by name only, **unless the request carries one of the five forwarding headers**: then it is
+  counted by address and for all like anybody. A proxy that adds none of these headers cannot be told
+  apart: whoever puts one in front must have it send `X-Forwarded-For` (or another), else all its
+  visitors share the lenient count of the console. Refusals are written ten times a minute per address,
+  the rest as a count; at most 4 sign-ins ask Milestone at once; a user name has at most 256
+  characters; every wrong password costs 700 ms. Sign-in gives up after 20 s with a sentence (502).
+  **The login of who approves a lift of a privacy mask** (`privacy/approve`, 6.12) goes through the same counts, limits and
+  pause (`approver_may_lift`), answered with 403 instead of 401, and never makes a session.
+  `/api/session` tells who is not signed in only whether the setup is done, not the server's address.
+- `admin` is decided at sign-in and **asked again** (`isAdministrator` for the user) every five minutes
+  while the session is used, in the background; a change takes effect at once, is audited ("Rights
+  changed") and the session goes on. **A 401 or 403 to the question, or `isAdministrator: false`, is
+  "no administrator".** Only no answer (timeout, 5xx, no connection) keeps the last answer, for 15
+  minutes at most (`ADMIN_KEPT_FOR`). A refusal of an administrators-only route asks again at once. A
+  live, archive or PTZ socket asks at each rights check (`Me::still_signed_in`, every 20 s) and ends
+  when its session is over or signed out.
+
+- **Through an external identity provider**: 5.8.
+
+### 5.2 Whose login does what
+
+| Work | Login |
+| --- | --- |
+| Reads and writes a signed-in user asks for (devices, hardware, roles and the overall security of all roles, servers, licences, rules and events, alarms, Milestone logs) | the user's own (`Me.client`): Milestone decides what is allowed |
+| Tree, status and live view data shared by everyone | service account, then filtered to what the user may see (`Me::sees`) |
+| Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types and their names, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
+| XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
+| Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
+| Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
+| Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
+| Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first |
+| Evidence locks: read, set, lift | the same token and service; the three rights of each camera asked first |
+| Recordings retrieved from a camera's own storage | the user's own login; Read and Retrieve remote recordings of the camera asked first (`Visible.retrieve`); the task record cleaned up with the service account |
+| The status of the mobile servers and who uses them (`status/mobile`, 6.10) | service account, signed in to each mobile server as `Basic` or, a Windows account, `ActiveDirectory`; administrators only |
+| States of inputs and outputs (`status/io`, a dashboard widget) | service account and its recorder token, kept 10 s for everybody; then filtered to the inputs and outputs the user's own login may read (`Me::sees`) |
+| Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
+| Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |
+| PTZ, where a camera stands | the user's own VMS token (6.13) |
+| PTZ presets: list, make, change, default, delete | the user's own login; the right is asked first (`Visible.preset`, `preset_edit`, `preset_lock`) |
+| Patrolling profiles: list, make, change, delete; start and stop | the user's own login, and their own VMS token for start, stop and what runs; `Visible.preset` to start and stop, `preset_edit` to change (Milestone has one right for presets and patrolling profiles) |
+
+### 5.3 Origin rules (CSRF)
+
+- Reads are refused when `Sec-Fetch-Site` says `cross-site` or `same-site`.
+- Every write (and every WebSocket) needs `same_origin` (Origin or Referer equal to
+  the service's own address); otherwise 403 "This request did not come from the page of this service".
+- No CORS headers are ever sent. Pages cannot be framed.
+- An external sign-in (5.8) needs no exception: the browser comes back to the static page, which posts `code` and `state` from
+  its own origin; the `SameSite=Strict` cookie goes along with that post.
+
+### 5.4 Administrators only
+
+Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
+Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
+certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards made, changed, copied, deleted and read whole with their roles), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
+open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
+empty one), `status/mobile` (who uses the mobile app is personal), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
+`rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
+in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
+and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
+signed-in user: the own session, `clientlog`, the approval of a lift of a privacy mask (`privacy/approve`), the mark of the first-start tour (`tour/shown`, a flag
+that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards shared with the user (`viewing/dashboards`: the service filters them by the user's roles), own exports, live, archive, PTZ,
+alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there).
+"Ask for a reason" is part of a user group, so it is under `groups`; who is asked learns it from
+`reason` of `/api/session` and of the sign-in answer, never the groups. **A new route with own data
+must be added to `admin_only`**, because Milestone cannot guard it. Licence codes: the software licence
+code is shown in full to administrators and as dots plus the last four characters to others.
+
+### 5.5 Secrets
+
+- Never in logs, Activity, responses or error texts (`log::scrub`, 2.7; the server report, 2.8).
+  Milestone repeats submitted passwords in `errorText`, in the echo of a started task and in the task
+  record: bodies of hardware calls are never logged and are redacted before they leave the service.
+  A refused body is told without the value that did not fit (`without_sent`), and what answers a
+  sign-in at a wrong address is told without the password it may repeat.
+- **Task records at Milestone keep device passwords readable until `TaskCleanup`.** Every followed task
+  is cleaned up; unfinished ones are remembered in `open_tasks` and cleaned by timer (given up after 7
+  days, also those of a management server the connection no longer names: a WARN line says that server
+  still holds the record). A task that ended while followed is marked as told, so the timer never
+  writes a second "Task ended".
+- Passwords and tokens in memory are overwritten when their client is dropped (`zeroize`);
+  `ConnectionSettings` prints its password as `***`.
+- A key written by a run by hand (`--reset-connection`, a renewed certificate) is also readable by
+  `NT SERVICE\OpenXClient` when that account exists (`restrict_to_service`), so the installed service
+  still starts.
+- The data of the earlier name is taken over only from trusted folders and files, never a PFX or its
+  password, never through a link; the old folder is never written (2.4).
+- Mobile-server properties `SystemInfoPassword` and `TwoStepsVerificationEMailProviderPassword` are
+  stripped by name. Password keys in `hardwareDriverSettings` are stripped. The generic kinds of
+  `api\events.rs` take out every key named like a secret (`secret_name`: password, credential,
+  passphrase, secret, token, community, API, access or private key) from lists, one item, its
+  definitions and the template; a change of one is written to Activity as `key: (changed)` and
+  Milestone's answer is cleaned of it (none of these kinds has such a key on 2026 R2). A refusal by
+  field (`{"field":["sentence"]}`) never names a field named like a secret (`milestone::validation`),
+  and a SOAP fault says only its own sentence, cut before any markup and scrubbed (`remove_rule`).
+- Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
+- The login of My Milestone for licence activation (6.9) goes to Milestone once. Its password is never kept, logged or
+  written to Activity. Its **user name** is kept after an online activation that worked (setting `licenceLogin`, owner's
+  decision 2026-12-18: Milestone does not say which login automatic activation uses) and shown to administrators only
+  (`activatedAs` of `GET /api/licenses`); never in the log or Activity, and the server report takes it out as a whole word
+  whatever its length.
+
+### 5.6 Certificate
+
+A self-signed certificate is made at first start (820 days, renewed 30 days before the end, also while
+running by the hourly check: "Certificate renewed"; the machine's names as SANs). Administrators
+replace it under System with a PEM or PFX: checked first, taken by the listener without a restart
+(`RustlsConfig::reload_from_pem`: open connections keep the old one until they close), the old one
+kept as `.bak` for 30 days. The replace is all or nothing (`tls::swap`); a start that finds half a pair,
+or a key that does not belong to the certificate, puts it aside as `.unused` and takes the `.bak` pair,
+else makes a self-signed one. A PFX put into `tls\` by hand is taken at the next start (2.4). A
+self-signed certificate taken over from the earlier name still names the old product in its
+organisation field until it is renewed. Outbound calls verify Milestone's certificate, unless
+the connection says "Accept untrusted certificates" (off by default, set by administrators; it holds for the
+management server, its events socket, the recording servers and the sign-in at a mobile server, which sends the
+service account's login and so goes over https only, `communication_url`). The mobile-server reachability probe accepts any
+certificate (it sends nothing and follows no redirect).
+
+### 5.7 A reason before playback and export
+
+- A user group (OpenXClient's own) has the switch **"Ask for a reason before playback and export"**
+  (`askReason`, set in the group's dialog, `POST /api/groups`). Owner's decision: no separate page or
+  list; a single user is put into a group of their own. Administrators cannot be in a user group, so
+  they are never asked.
+- **Decided on the service** (`api\reasons.rs` `asked`): the signed-in user's SID is a member of at
+  least one group with the switch on. A reason of only spaces is none.
+  - Archive socket (`GET /api/archive`, query `reason`) without a reason: the upgrade is taken and
+    closed at once (`archive::refuse_without_reason`) with one word
+    `{type: "session", state: "reason", text: "Give a reason for opening the recordings first."}` and close code 4001 (`REASON_OWED`); no
+    recording is sent. Not a 403 before the upgrade: a browser learns nothing of a refused upgrade
+    (1006) and would retry for ever.
+  - `POST /api/exports` (field `reason`) without one: 403 "Give a reason for this export first."
+  - A reason given by who is not asked is written down all the same.
+- The reason is cut to 500 characters and made one line (line breaks become ` | `, other control
+  characters a space) and goes into the Activity entry (4.4) and so the `audit` log line; the request
+  log line shows `reason=(given)` (2.7); the server report anonymises it (2.8).
+- The page (`reasons.js`), with `S.reason` from the session (asked again right before each question):
+  - The Viewing mode asks **once per Archive opening**, by any way in (the switch, **L**, a hash link
+    with `/archive`): the view stays in Live until the reason is given, **Cancel** keeps Live, and every
+    socket of that opening carries it (`archiveSession` sends the held reason). The hash says `/archive`
+    only once the Archive really opens; a link's time is dropped when its Archive does not open.
+  - The mode the user chose is kept apart from the mode of the tab shown: a tab without a camera to
+    play back shows Live, and the next tab plays again with the same reason.
+  - The reason is forgotten when Live is chosen (switch, **L**, a link without `/archive`), when the
+    Viewing mode goes (`destroy()`) and at sign-out (`onReset`); an open question is closed then, and
+    an answer that arrives after it opens nothing (also in the alarm dialog).
+  - A socket refused with the state `reason` (the switch was turned on while the Archive was open, or
+    `S.reason` was old) is not retried by `archiveSession`: its `onEnd(text, 'reason')` makes the
+    Viewing mode go to Live, ask, and reopen the Archive with the answer (Cancel keeps Live). When the
+    service refused for want of a reason the page asks even if the session cannot be read; when no
+    question comes, the service's sentence is said (a toast in the alarm dialog) instead of retrying.
+  - The alarm dialog asks before **At the alarm**, once per dialog, and handles a refusal the same way
+    with its own pictures.
+  - The export dialog has the field "Reason" and does not start without it; it is opened once at a
+    time and not after the mode was left.
+- An Archive already open when a group starts asking plays on until its socket connects again (then
+  it is refused and the page asks).
+
+### 5.8 Sign-in through an external identity provider
+
+- Authorization code flow with PKCE at **Milestone's** identity server, run by the service with Milestone's client for
+  web pages, `VmsWebClient` (a public client, no secret). The own form stays; a button per enabled provider stands under it.
+- **Open to who is not signed in**: `signin/providers` (display name and an opaque choice, nothing else; from what is
+  kept), `signin/start` and `signin/finish` (writes, so `same_origin` holds). `start` and a wrong `finish` are limited (2.5, and
+  the counts of 5.1 under the name "(external)").
+- `start` makes state, nonce and verifier, keeps them (`Flows`, 2.9) and sets a cookie of its own (`oxc_signin`,
+  `__Host-` over HTTPS, HttpOnly, SameSite=Strict, 10 minutes). `finish` takes state and cookie **together and once**, so a
+  code of somebody else's sign-in is worth nothing in another browser.
+- **Where the browser comes back to** is `<origin>/index.html` of the `Origin` header, over https only. A forged one gains
+  nothing: Milestone sends to registered addresses only, and `start` asks it first (`taken`), so that the reader gets our
+  sentence and not Milestone's error page. The address the browser is sent to comes from the settings (a loopback name there becomes
+  the host the page was opened with), never from the request; nothing of the request says where to go afterwards.
+- `code` and `state` are in the address of the page for a moment (static files have no log line); the page takes them
+  out before it loads anything. No token reaches the page, the log or Activity.
+- **The ID token is checked** (`check_id_token`, ring): RS256 only, a published key, issuer as the discovery says it,
+  audience our client, `exp` (clocks may differ a little), nonce; and its `sub` is that of the access token. Not checked: `at_hash` (both come in
+  one answer over TLS). What anybody may do is decided by Milestone with the access token, as for everybody (5.1).
+- **The name here is `<name> (external)`** (`name_here`): the provider chooses the name, and exports and limits go by it.
+  Milestone is told the name without it (`milestone_name`: the private view group, "assign to me").
+- The access token is renewed with a refresh token (`offline_access`), which changes at each renewal, is kept in memory only, overwritten,
+  and one of the secrets the server report looks for. Refused once: never asked again, the session ends with
+  `EXTERNAL_LOGIN_OVER`. No password is kept. Remember me lasts as in 5.1, as long as Milestone renews.
+- The provider's client secret passes through to Milestone: never stored, shown, logged or in Activity; a change reads `(changed)`.
+
+End of the guide.

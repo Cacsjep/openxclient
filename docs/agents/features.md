@@ -1,0 +1,214 @@
+> Part of the guide `AGENTS.md`: section 8, feature status. Read the register `AGENTS.md` first.
+
+## 8. Feature status
+
+The public sheet is **`site\src\data\features.json`**: update it in the same change as the feature. It
+is kept in line with the code (last checked row by row 2026-12-18); keep it there.
+
+- **Rows** (`areas`): one per thing Milestone's Management Client, Smart Client or Web and Mobile Client offers, each
+  with one status: `built`, `differ` (the need met in OpenXClient's own way) or `missing`. Built is built: the public texts
+  do not say what was tried (section 9); what was not is the list "Not exercised" below and the [U] of section 6. A missing row has a
+  `plan` (`planned`, `not planned`, `left out`) and an `effort`: `low`, `medium`, `high` (plain work with documented
+  interfaces), `extreme` (only through Milestone's .NET MIP SDK, hosted beside the service), `impossible` (not even
+  that; "probably" where not certain) or `unknown` (not measured, not settled by the documentation). A row that
+  covers part of a thing is split, so every row has one status. A claim about Milestone names its `source`
+  (`openapi`: Milestone's OpenAPI description of Config REST; or a section here).
+- **The two figures** (`site\src\lib\features.ts`, reckoned at build time), each a bar of built, built differently and
+  missing: **Overall** (every row compared with Milestone's clients) and **What we plan to build** (built, differ and missing
+  rows with `plan` `planned` only). Built and differ count 1, missing 0 (extreme too); impossible rows are left out of both, and
+  `extras` and `service` never count. The page states the rule in one sentence under the bars; the start page shows Overall.
+- **Coming next**: above the table, the missing rows with `plan` `planned`, one line each linked to its row, then that the plan is open with a link to the issues on GitHub (not offline).
+
+**Built**
+
+- Sign-in with the user's own Milestone login (basic user, or a Windows account: tried with a local account of the
+  management server), Remember me, first setup on the service's computer.
+- Sign-in through an external identity provider, its settings, its claims and the claims of a role (5.8, 6.1).
+- User groups (named lists of users, used by work schedules), work schedules (lock and unlock users),
+  roles as one matrix with the lenses Members and Areas (the overall security of every role, read in the
+  background, 6.5) and the role editor (members, overall security, device permissions with origin, group
+  permissions, Clear with preview).
+- Reports: roles and users (daily, on demand), camera permissions.
+- A page for each area of the Configuration, opened by its rail button and by its top row in the tree; the Overview
+  without a tree beside it (4.5).
+- Tree with hardware directly under the recorder, device groups, multi-select, context menus, drag and
+  drop.
+- Hardware: add wizard with manual scan and Express scan (the
+  factory-default login is not offered by the page), settings, removal with a confirm
+  dialog and no typing, password.
+- Several cameras set at once (4.5), exercised on own test cameras of two models (2026-12-17).
+- Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
+  settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8);
+  an output activated, deactivated or triggered by hand.
+- Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
+  exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server, its status and who uses it (6.10).
+- Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).
+- Licence and system (System › Milestone): one page with the licence and the management server (the site's name changed; 6.10).
+- Licence activation online and offline, another licence file, automatic activation stopped (6.9).
+- Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
+  server report for administrators (2.8), Milestone audit and system logs, Milestone's event log for administrators (6.14), own
+  certificate, installer.
+- Viewing mode: tree of cameras, camera groups and the views of XProtect in their folders (views changed, made, moved and deleted,
+  folders made, renamed and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live
+  or Archive; links by hash; digital zoom; stream statistics; settings of the browser.
+- Archive: playback of up to `archiveMaxCells` cameras on one clock with a timeline (recordings,
+  motion), speeds, reverse, single pictures, previous and next recording.
+- PTZ: move, zoom, click to centre, presets, home; dead-man stop; back-off after a refusal.
+- Playback of one camera in its live cell, with a short timeline, while the others stay live (4.5).
+- PTZ presets (6.13): a menu on the live cell and in the PTZ layer, made, renamed, set to another position, made the
+  default, locked and deleted there and on the tab Presets of the camera page.
+- Patrolling profiles (6.13): made of presets, changed and deleted on the tab Presets of the camera page and in the dialog
+  "Edit presets…"; started and stopped from the menu of the live cell.
+- Snapshot of the shown picture; export of up to 24 hours of up to 16 cameras as MP4, Matroska or still
+  images (JPEG), as one ZIP with `export.txt` and SHA-256 sums.
+- A reason before playback and export (5.7).
+- Alarms in the Viewing mode (6.16): list, search, state filter, number of new ones on the strip at the foot of the side, toast
+  of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
+  cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
+  somebody else or to nobody, change of the priority and comment for one alarm or several.
+- Rules and events (6.17): rules (event, interval, recurring; the page as a card When → If → Then → Until; the list grouped by
+  Group by; copy, delete, several deleted together, made off without ever being live; an unreadable rule removed by an administrator), alarm definitions
+  (three parts, wizard, copy, delete), user-defined events (with Trigger), time profiles (with the calendar
+  of a Calendar profile: appointments and series added, changed and removed; exercised against a real
+  system on a throwaway profile, 2026-12-16), notification
+  profiles, analytics and generic events. Exercised against a real system (2026-12) with log entries as
+  actions that ran; rules with most other actions and with a plug-in stop action were made switched off, read back and
+  deleted (6.17). The four settings of a Sunclock time profile were changed on a throwaway profile.
+- Rules exported to a JSON file and imported from one, also of another system, with what this system lacks chosen anew, every
+  imported rule switched off (6.17).
+- XVideo-Wall (6.18, 4.5): entries for administrators; the events socket; the wall's tab in the Viewing mode of the
+  users named. Seen working against a real system with a throwaway user-defined event (2026-12-16); views, a cell,
+  nothing and "what showed before" with Show now.
+- Installable as an app (no service worker).
+- Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
+- Smart bar (Ctrl+K, key a Client Setting) in both modes.
+- Privacy masks painted over the pictures of a camera, in Live, the Archive, the alarm dialog and the tiles; the liftable ones
+  lifted for 30 minutes by who has the right, or with the approval of another user who has it (4.5, 6.12).
+- Bookmarks on the Archive timeline (4.5, 6.13): seen, added, changed and deleted against a real system (2026-12-17),
+  as an administrator.
+- Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
+- Recordings retrieved from a camera's own storage for a span, from the Archive (4.5, 6.8).
+- Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
+  view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
+  dashboard then); no button was pressed there.
+- First-start tour of five pages, once per installation (4.5).
+- UI consistency pass (2026-12): section headers, wording, sentence case.
+
+**Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
+
+- Video of a camera in AV1: live, playback and export (6.12, 6.13).
+- Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
+- Recordings retrieved from a camera's own storage (6.8; tested with stand-ins only: the test system has no camera that records there).
+- The status of a mobile server read by the service and its users with connections (6.10; the protocol tested with a stand-in, the answer
+  without connections measured with the probe).
+- Export and import of a file of rules (6.17; tested with stand-ins only).
+- Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
+  group only (6.1).
+- The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).
+- Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
+  it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
+  light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
+  system), hot standby (6.10), saving the position a
+  PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol (the camera was offline, 6.13),
+  the rule actions new device settings, remote recordings between two times, event on another site, archiving and Matrix (6.17), an
+  output switched by hand (only against a stand-in, 6.8).
+- Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
+- Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
+  report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
+  (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
+  the stop within the 30 s of Windows Installer, the take-over of the data of the earlier name under
+  the installed service's own account.
+- Exercised in a browser against a real system (2026-12): stream add and remove from the page, drag of
+  a multi-selection onto a device group, a tick made just before Save in the role editor.
+
+**Planned** (chosen by the owner, 2026-12-16; the next plan 2026-12-17)
+
+The next plan, in this order:
+
+1. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+   camera has a microphone (needs one switched on at the test system).
+2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+3. Export: audio (no microphone of the test system records).
+
+To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
+
+1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
+2. A Milestone that stops answering, with a relay between a dev instance and the management server.
+3. Storage of a camera changed with its recordings.
+4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
+   stopped, once it is online.
+5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
+   missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
+
+Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
+profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
+recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
+hardware to another recording server and of hot standby.
+
+**Known limitations** (each is explained in the section named)
+
+- The redirect address of an external sign-in is entered in the Management Client, for each address the page is opened with (6.1).
+- Archives of a storage: weekly and monthly schedules are kept but not made here; the path is fixed; never tried with
+  recordings in them (6.10).
+- Alarm statistics count at most the newest 20,000 alarms of a range and 366 days (6.16).
+- Alarms: at most the newest 1000 of a state are listed and counted; members of a Windows group are not
+  offered as the person an alarm is assigned to; no deletion, a sound only while the tab is in sight, no map; the users of a new role
+  cannot change alarms for up to about half an hour; which right a change needs is not settled (6.16).
+- Rules and events: the events of a plug-in that Milestone's REST does not list (on the test system
+  "Certificate Watchdog") are "Unknown event"; an action with
+  devices added to a rule that does not have it makes the rule anew (a new id); exceptions of one
+  occurrence of a series in a time profile, the instructions of an alarm definition and the data sources
+  of generic events are set in the Management Client; a change of an appointment or series removes it
+  and adds it anew; generic events with the expression types Search and Match are refused by
+  Milestone 2026 R2; no webhooks; rights other than an administrator's not measured (6.17).
+- Rules grouped (Group by): the actions of all plug-ins stand under one heading "Plug-ins", and an event group of a plug-in
+  is named only once an event tree of a rule has been opened (until then "An event group of a plug-in") (4.5).
+- Rules from a file: a rule whose event only the other system has (its user-defined, generic and analytics events, the
+  events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not
+  imported; a rule Milestone stores without an event group is not taken back; every imported rule arrives switched off;
+  200 rules and 2 MB a file (6.17).
+- Cameras with a privacy mask: the unmasked picture reaches the browser, which paints the mask (as in Milestone's own clients);
+  a lift lasts 30 minutes; recordings of a masked camera are not exported; a mask the service cannot read shows nothing of the
+  camera (6.12).
+- `admin` follows Milestone within five minutes of use, not at once (5.1).
+- Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
+- A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it (4.5).
+- Exports: one per user at a time; video without audio, or still images, of at most 16 cameras and 24
+  hours, files of at most 2 GiB; kept until downloaded, 24 hours at most; downloadable once, and a
+  download given up at its very end (or of a small file) counts as taken; an export whose camera
+  permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
+  AVI, burnt-in timestamps or cameras side by side (6.13).
+- With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
+- Recordings are retrieved from cameras' own storage for at most 16 cameras and 24 hours at a time, a task per camera (6.8).
+- Bookmarks are seen on the timelines only (Archive, playback in a live cell, the alarm dialog), with no search and no list (owner's decision, 2026-12-17); evidence locks
+  also as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened.
+- A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
+- A reason is asked when recordings are opened; an Archive already open when a group starts asking
+  plays on until its socket connects again (5.7).
+- A multi-selection in the Viewing tree is its own grid; into an open view cameras are dragged one at a
+  time or as a group.
+- A report folder on a share is not used; reports go to the own folder then.
+- The data of the earlier name is not taken from a folder that still has the default rights under
+  `%ProgramData%`; when a take-over works only at a later start, the certificate the first start made
+  stays (2.4).
+- A data folder in which an administrator gave somebody else the right to write, or that was made a link to another
+  drive, is set aside at the next installation, upgrade or repair; nothing in it is lost, but the service starts
+  without it (2.4).
+- Behind a reverse proxy on the computer of the service that adds no forwarding header, every visitor
+  counts as the console for the sign-in limits (5.1).
+- A stored connection cannot be read by another Windows account (a change of the service's account, a
+  copied database): the first setup is asked again. An older build cannot read a newer database's
+  connection.
+- The released MSI of 0.1.0 itself was tried by `release.yml` on a clean Windows runner; with a real Milestone system
+  a build of the day before was installed and set up, not every line of the install test (`RELEASING.md`) was gone through.
+- "Edit" on a single device cannot be granted (6.5).
+- Video Push of the mobile server: the switch and the number of channels only (6.10).
+- Work schedules do not treat daylight-saving changes specially.
+- A connection moved to another management server leaves the users a work schedule has locked at the old one locked
+  there (owner's decision, 2026-12-16): they are enabled in the Management Client.
+- A self-signed certificate made before the rename still names the old product until renewed (5.6).
+- A management server out of breath gives an error page after a minute; sign-in gives up after 20 s
+  (6.2, 5.1).
+- The Milestone logs need 2026 R1 or newer with the API Gateway.
+
+End of the guide.

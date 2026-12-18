@@ -40,7 +40,7 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
    - `Cargo.toml`: the new `version`; run `cargo check` so `Cargo.lock` follows;
    - `CHANGELOG.md`: the section of the version with today's date (the section becomes the text of the GitHub release);
    - `site/src/data/features.json`: `basedOn` and `updated`, and every item that changed;
-   - `site/src/assets/screens/*.png`: taken again from a running instance of this build, made anonymous as section 9 of `AGENTS.md` says, and `site/src/data/screens.json` with them.
+   - `site/src/assets/screens/*.png`: taken again from a running instance of this build, made anonymous as section 9 (`docs/agents/decisions.md`) says, and `site/src/data/screens.json` with them.
 3. Commit (`chore: release X.Y.Z`), push to `main`, wait for **ci**.
 4. Tag that commit and push the tag:
 
@@ -191,4 +191,4 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
 - `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: afterwards
   `icacls %ProgramData%\OpenXClient\tls\key.pem` still names `NT SERVICE\OpenXClient`, and the service starts.
 - With a folder `%ProgramData%\MilestoneCommander` of a pre-release build on the computer: the first start
-  says in the log whether its data was taken over, and why not (section 2.4 of `AGENTS.md`).
+  says in the log whether its data was taken over, and why not (section 2.4, `docs/agents/architecture.md`).

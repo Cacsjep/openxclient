@@ -89,7 +89,8 @@ npm run install:offline    # copies it to web/docs/ (build output, git-ignored)
 ## Working with a coding agent
 
 Most of OpenXClient is written with coding agents, and yours is welcome. [AGENTS.md](AGENTS.md) is the guide for it and for
-you; Claude Code loads it by itself. Its **section 0** has the rules, short: read it yourself, too.
+you; Claude Code loads it by itself. Its **section 0** has the rules, short: read it yourself, too. The detail is in
+the topic files of [docs/agents/](docs/agents/), which its first table names.
 
 - **You answer for what you submit.** Read every line, run it, and be able to explain it without the agent. A pull
   request its author cannot explain is closed.
@@ -127,8 +128,8 @@ you; Claude Code loads it by itself. Its **section 0** has the rules, short: rea
   scripts, both builds of the website and the installer, each when the change feeds it; `cargo audit` and
   `npm audit` when it changes the dependencies.
 - Dependabot proposes dependency updates once a week; a major version is updated by hand, in its own pull request.
-- `AGENTS.md` is the guide to the code (architecture, conventions, what is known about Milestone's APIs) and
-  is kept current in the same change.
+- `AGENTS.md` and its topic files in `docs/agents/` are the guide to the code (architecture, conventions, what is
+  known about Milestone's APIs); the file of a topic is kept current in the same change.
 - Say in the pull request what you ran and saw, and what you could not check.
 - Maintainers release by pushing a tag `vX.Y.Z`; see [RELEASING.md](RELEASING.md).
 

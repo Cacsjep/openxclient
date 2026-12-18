@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # AGENTS.md names every module, no private data, dependencies and actions pinned, no data in innerHTML, ...
+      # The guide (AGENTS.md, docs/agents/) names every module, no private data, dependencies and actions pinned, no data in innerHTML, ...
       - name: The rules a machine can check
         shell: pwsh
         run: ./tools/check-agents.ps1

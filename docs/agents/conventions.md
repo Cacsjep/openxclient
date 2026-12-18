@@ -1,0 +1,811 @@
+> Part of the guide `AGENTS.md`: section 4, conventions, and the table of 0.6 (what to use for each thing), of code, wording, errors, Activity, the page and tests. Read the register `AGENTS.md` first.
+
+### 0.6 One version of each thing
+
+Look here first, and extend what is there before writing a second one:
+
+| For | Use |
+| --- | --- |
+| elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
+| dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField` (`ui.js`), `numberError` (`sheet.js`) |
+| messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
+| menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
+| a figure, a row or a card of the Overview and the area pages | `figure`, `line`, `card`, `mark` (`status.js`) |
+| a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
+| the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
+| keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
+| choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`) |
+| several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
+| settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
+| requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
+| this browser's storage | `keep`, `kept` (`util.js`) |
+| errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
+| work beside a request, limits, repeated failures | `log::spawn`, `not_too_often`, `log::trouble` / `log::recovered` |
+| text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `report::csv_cell`, `models::moment`, `models::cut` |
+| the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
+| a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
+
+## 4. Conventions
+
+### 4.1 Code
+
+- Rules for new code and what exists already: 0.6. Dense code, little ceremony. Comments are short plain-English sentences that say **why** or record a
+  measured Milestone fact ("measured on 2026 R2: …"). No banners, no change history in comments.
+- Rust: functions named as verbs of what they do for the user (`change_item`, `keep_tidy`,
+  `to_the_end`). Strict allow-lists for everything written to Milestone: a property not in the kind's
+  table is refused, never passed through.
+- JavaScript: plain ES modules, **no build step, no framework, no dependency**. DOM through `h()`.
+  Nothing in `web\kit\` is changed.
+- British spelling in own prose ("licence"); Milestone's spelling where a label mirrors the Management
+  Client ("License Information").
+
+### 4.2 Sentences the user reads
+
+- Whole plain sentences, no jargon, no codes, no exclamation marks, no "please", no "successfully".
+  Say what happened and, when refused, why: "Milestone did not accept this: …", "Milestone does not
+  allow you to do this: …", "Sign in first", "Only members of the Administrators role in Milestone may
+  do this", "This request did not come from the page of this service".
+- A missing thing is "… is gone" style through `gone(what)`.
+- Buttons are verbs ("Save", "Remove", "Add hardware"). No in-app help texts, no tooltips explaining
+  the obvious; documentation lives in `site\`.
+- **One term per thing**: "sign in" / "sign out" (never "log in"; a *login* is the name and password of
+  a device), "Delete" for what ceases to exist, "Remove" for taking something out of a list or off the
+  system's books (hardware). Titles and labels in sentence case ("Work schedules").
+
+### 4.3 Errors (backend)
+
+| Helper | Status | Use |
+| --- | --- | --- |
+| `bad(…)` | 400 | the request is wrong (validation) |
+| 401 | | no session |
+| 403 | | not allowed here; also Milestone's own 403, passed on with `said` |
+| `not_found`, `gone(what)` | 404 | the thing does not exist (any more); also a user group or work schedule saved with an id that was deleted meanwhile (`Saved`) |
+| `conflict(…)` | 409 | state does not fit: needs a confirm (`needsConfirm`), a preview (`preview`), setup already done, login before setup |
+| 429 | | too many wrong passwords (5.1); `not_too_often` (2.5); a login whose permission tasks fill the paced line (`TOO_MANY_PACED`, 6.5) |
+| `kept(…)` | 500 | the own database did not take a write (`Store::try_…`); also a certificate or a report that could not be written |
+| 503 | | the breaker holds (`retryIn`, 6.2) |
+| `no_milestone`, `refused`, other `MsError` | 502 | Milestone unreachable or refused for another reason; the body carries the reason. At sign-in `no_milestone` answers a **fixed sentence per cause** ("The Milestone management server did not answer. The log of the service says more."); what answered goes to the log only. **Who sets the address** (first setup, Connection page) gets the cause through `why_not`: the name does not resolve, the connection was refused, no answer in time, the certificate is not trusted (by the words of the error and by Windows' numbers for it, `NOT_TRUSTED` in `milestone.rs`, so in any system language), or "This address sends on to <scheme://host[:port]/path>. Type that address." (from `Location`, never its query) |
+| `log_failed` | 502 | Milestone log route failed, always with `reason` (deliberately not 403) |
+
+Saves that write several things (permissions of many devices) answer 200 with an `errors` list when
+some failed; the page must show them.
+
+### 4.4 Audit entries (Activity)
+
+- Every write gets one entry (but the mark of the first-start tour, 4.5): who, what, on which object,
+  as a sentence fragment ("Camera renamed", "Certificate replaced", "Request stopped unexpectedly").
+  One entry per outcome, also when Milestone or
+  the service refused (`ok=false`).
+- **Every refused write ends with why, in brackets**: "Gate (The camera no longer exists)", "Yard (camera group)
+  (Milestone did not accept this: …)": the sentence the page shows, scrubbed, at most 600 characters, what was
+  sent as a secret taken out (5.5). Written with `note` / `note_refused` (`api.rs`); `audit(…, false)` only where
+  the sentence goes on after the reason or the outcome is the content (a scan, a certificate). `without_why` takes it off again (the server report learns names without it). When
+  several things were to be saved the first reasons are listed ("2 not saved: Gate: …; Yard: …").
+- Property changes: `name: "old" -> "new"` (ASCII arrow, JSON values, cut to 200 characters).
+  Permissions and renames use `→`. **Secrets never appear**: a changed password reads `(changed)`.
+- Every entry is also a line of the part `audit` in the log, with the request id.
+- A save of device permissions with nothing to send writes no entry.
+- **A moment inside a sentence** (span of an export or of "Archive viewed", a snapshot, the range of a
+  read of Milestone's logs) is written with `models::moment`: ISO with the offset of the service's
+  clock. The page shows it through `dated()`; the log and the server report keep it as written.
+- **A reason** (5.7) ends the detail: `; reason: "<text>"`.
+
+| Area | Entry names and details |
+| --- | --- |
+| Licence | "Licence activated online" (`automatic activation: on`), "Automatic licence activation stopped", "Licence request file made", "Activated licence file taken" / "Licence file changed" (`N bytes`); never the login of My Milestone. |
+| Own | "Statistics downloaded" (`<tab>, <from> to <to>; N rows as CSV`), "Statistics settings changed" (`kept: on -> off; at most: 1024 MB -> 2048 MB`), "Statistics deleted" (`N MB`), "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Report folder", "Request stopped unexpectedly". |
+| Users and roles | "Playback limit changed" (`<role>: camera “x”: always → time profile “Day shift”, the last 4 hours`). "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
+| Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
+| Site | "Site changed" (`<name>: name: "old" -> "new"`). |
+| Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
+| XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
+| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lift approved" (`<camera>; approved by <approver>`, under who asked; refused: `<camera> (why)`, `ok=false`, without the name typed), "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why, once a minute per user and camera (each refusal is a log line); the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XVideo-Wall entry “<name>” follows it` (`entries “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). "Recordings retrieved from the camera" (`<camera>: <from> to <to>`), written when the task ended (or at once when Milestone answered without one), `ok=false` with why when it was refused (no right, edge storage off, disabled), not known or failed; a task still running after 30 minutes is told later as "Task ended". |
+| Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
+| Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
+| Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again), "Rules exported" (`3 rules as JSON`); an import writes the entries of the routes above, each detail ending `; imported` (with what took the place of what: `; imported, Gate → Gate west`, cut to 600 characters), and "Rules import stopped" (`ok=false`) when it ended before its last rule. Details below. |
+| Alarm definitions, events | "Alarm definition created / changed / copied / deleted"; "<Kind> created / renamed / changed / deleted" for user-defined events, time profiles, notification profiles, analytics events and generic events (`name: "old" -> "new"`); "User-defined event triggered"; "Time profile changed" for its calendar, one entry per request and outcome: "<profile>: added the appointment “x”, 2026-12-17 10:00 to 2026-12-17 11:00; removed …" (a series in words: "every week on Monday and Friday, 08:00 for 01:00, from 2026-12-17, without end"; wall-clock times of the management server, no offset), with "not added" / "not removed … (why)" when `ok=false`, also for a refusal after the profile was read (not a Calendar profile, gone: the profile's id stands for its name then). A change whose old entry is gone already adds nothing (409, "This was changed meanwhile. …"). A change whose new entry was added and whose old one could not be removed answers 502 "… Both are in the calendar now; remove the one that is not wanted." with `both: true`, and the page reads the calendar again before it shows the sentence. Choices are written by their words, not ids (`events::chosen`: the option's `displayName`, an identifier such as "EventTriggered" as "Event triggered"). |
+
+Rules and alarm definitions in detail:
+
+- A rule made switched off is **one** entry, "Rule created" ("Rule copied", "Rule made anew") with
+  `; created switched off`; its steps (made held back, switched off, its own conditions) are INFO lines
+  with the request id. A step that fails is an entry of its own (`ok=false`), and the creation entry
+  then says where the rule was left ("created switched on, held back by conditions that are never
+  true"). A creation Milestone refused is one entry `ok=false`.
+- **Every failure after a new rule stands says what exists now**, in the answer (the sentence ends
+  "The rule “x” exists now: …", and `made: {id, name, now}` lets the page open it instead of making it
+  again) and in Activity: a replace whose old rule could not be deleted ("Rule deleted" `ok=false`,
+  "both are there"), or whose new rule was not switched on ("Rule changed" `ok=false`, "it stays
+  switched off, and the old rule is deleted").
+- **An import of rules** (6.17) writes per rule what the routes write: a new one "Rule created" (`<name>; created switched off;
+  imported`), one that replaces a rule that was on first "Rule changed" (`<name>: enabled: true -> false; imported`), then "Rule
+  changed" with what differs (`; imported`; nothing differs, no entry), or, where Milestone does not take it in place, "Rule made
+  anew" and "Rule deleted" (`; imported`). A rule the service refuses before anything is sent is one entry `ok=false`, "Rule
+  created" or "Rule changed", `<name>; imported (<why>)`. Where things of the file were replaced by those of this system, `imported`
+  goes on with them by name: `; imported, Gate → Gate west, Office → Office hours` (the file's name, or "Unknown camera"), cut to 600 characters.
+- "Rule unreadable at Milestone" is written only for a rule this service has just written while the
+  rules could be read right before (a create reads `rules?disabled` first; change, replace, copy and
+  delete read the rule). A reading that fails before a write, or the opening of a rule, blames no rule.
+- A look-ahead Milestone takes as a whole item is deleted at once: one ERROR line and "Rule deleted" /
+  "Alarm definition deleted" with ": Milestone made it of a look-ahead". The delete goes out with the
+  login that sent the look-ahead: for the shared event groups and events of the list of alarm
+  definitions (6.17) that is the service account (`as=service` in its log line), and the entry is
+  still written under the user whose request caused it.
+- "Alarm definition created / copied" is **one** entry with the switches set after the POST
+  (`; enabled: true -> false`); when that PATCH fails the definition is deleted again (`ok=false`, "it
+  was deleted again"), and when that fails too the entry and the answer (`made`) say it exists,
+  switched on, with its id.
+
+### 4.5 Frontend patterns
+
+**General**
+
+- **Tabs first**: a page with several aspects uses `ak-seg` tabs on the page, not extra tree nodes.
+- **Edit in place**: fields are editable where shown; a change marks the page dirty and shows the save
+  bar (`.cam-save`). Leaving a dirty page asks (`unsavedDialog`: save, discard, stay).
+- **Busy until it is really done**: a dialog stays busy until Milestone has finished the task **and**
+  the tree or page shows the result (`confirmDialog({run})`, `formDialog`, `progressDialog`, `working`
+  after 350 ms, `treeShows` polls up to 12 × 1.5 s).
+- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves), **no in-app help** (the one
+  exception is the first-start tour, below and section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
+  `LEFT.camera`, `HIDDEN` in `sheet.js`).
+- **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
+  failover and mobile server, Connection. The switch a card is about stands in its head; what counts only while a switch is on
+  is hidden while it is off. **Camera › Settings is a table** (owner's choice): a column per stream in use, the rest of the
+  settings as small tables; a value is pressed to become a field (Enter, a choice or leaving it closes it, Escape puts it
+  back). Of several streams only what differs is shown until asked for all. There is no tab Streams: what a stream is used
+  for stands on it, streams are added and removed like any change, with Save.
+- Fields come from `?definitions` (`canSet`, `valueType` enum / bool / int / double / slider / string);
+  sections sorted naturally with **General first**; lists sorted with the natural collator ("Camera 2"
+  before "Camera 10").
+- **Several cameras at once** (`many.js`): "Settings of N cameras…" in the menu of chosen rows, a hardware, a device group and a recording
+  server, for two cameras or more. Left the cameras, right their shared sheet without what belongs to one camera (name, address, storage,
+  events, exclude regions, masks, shortcut, relations). A value they do not share is the button "Different": who has what, "Use for all",
+  "Another value…". Save asks once (each change with its number of cameras) and writes one camera after the other through the routes of one
+  camera, only what it does not have; what a camera refused stays a change. The chosen rows stay chosen in the tree.
+- **A search ends when something is opened** (owner's decision, 2026-12-17): a plain press on a row, another page, area or mode empties the
+  search of the tree (both modes; `endSearch`) and shows the whole tree with the way to what was opened. Ctrl and Shift choose among the
+  hits and keep it. A search on a page is gone with its page; nothing filters while its field is empty.
+- Selection looks and behaves like Windows 11 lists (rule in `app.css` near the tree selection block).
+  Tree: a plain press chooses and opens a row; Ctrl adds (the row opened by the plain press counts as
+  chosen), Shift takes the range, Esc clears. Dragging one of several chosen rows takes all of its kind.
+- **The Configuration side is a rail and a tree**: the rail holds the areas (icon over a 10 px word); the chosen
+  one has a quiet grey fill without a bar (owner's decision), the rail is 52 px wide, hover is subtle; what is wrong inside an area is a
+  state icon on its button and at the end of a folded row (red down, orange warning, the tip names what). Keys: Tab
+  reaches the rail, ↑ ↓ Home End move in it, Enter or Space chooses, → goes into the tree, ← on a top row of the
+  tree goes back; Alt+1… choose an area while the Configuration shows. **A rail button opens the page of its area**
+  (owner's decision, 2026-12-18; below) with the area's tree beside it, whose top row is the area's name and opens the
+  same page; System has a page for administrators only, for others its button shows its tree under its name as a
+  heading. **Beside the Overview there is no tree**: the side is the rail alone, with a search button at its foot that
+  unfolds the tree with its search field (Ctrl+F too); a connection that is lost or not answering unfolds it to say so.
+  The tree shows the chosen area only; a search shows every area.
+- **Cards stand off the page by one small step, the same in both themes** (owner's decision): `--group` and `--strip`
+  are #0e0e0e on dark and #fafafb on light (hover #151517 / #efeff3), set at the top of `app.css` over the kit's.
+- Compact density: 13 px fields (`density="compact"`). **Dark is the default, light must work too**
+  (`data-theme="light"`); use kit tokens, never fixed colours.
+- **No text is larger than 13 px; only headings (h1, h2: page, notch and dialog titles) are**, and the big
+  figures of the Overview (`.ov-num b`) (owner's rule). The kit's larger sizes (body 15 px; small pills,
+  pockets, `ak-seg`, toasts, banners, spinner, tables 14 px) are brought to 13 px at the top of `app.css`;
+  a new rule never sets a text above 13 px.
+- **Section headers (`.cap`) have the primary colour** on every page and in every dialog (one rule in
+  `app.css`, which also covers `.ov-card h3`); a `.cap` inside a `label` stays
+  grey.
+- A user who is not an administrator does not see what they may not use; the server enforces it
+  regardless. **`S.admin`** governs OpenXClient's own things (the OpenXClient tree section, Activity,
+  reports, user groups, work schedules, log, connection, certificate) and users and roles (only
+  Administrators may change them in Milestone). 
+  **`can('cameras' | 'microphones' | 'speakers' | 'metadata' | 'inputs' | 'outputs' | 'hardware' | 'recorders' | 'management' | 'addHardware')`** governs Milestone's things a sub-administrator may be allowed:
+  hidden only when the service knows Milestone would refuse (`S.may.<what> === false`), otherwise shown
+  and Milestone's refusal is said. **"Add hardware" goes by `addHardware`, not `recorders`** (6.5).
+- `admin` and `may` can change while signed in: the page asks `/api/session` once a minute and after a
+  403 "Only members of the Administrators role…", and rebuilds the shell when they changed. **Not
+  under somebody's hands**: while there are unsaved changes or a dialog is open the rebuild waits, a
+  quiet badge says "Your rights changed; the page updates when you are done", `/api/session` is not
+  asked, and the badge takes no pointer presses.
+- **The side says nothing about the connection while Milestone answers** (owner's decision): the tree search stands at
+  its foot, under the tree. Only a connection that is lost or not answering shows a line above the search.
+- While Milestone is not answering (breaker, 6.2) the page shows the badge "Not answering" and
+  "Milestone is not answering, trying again in N s", and does not repeat requests by itself.
+- A list page follows new data with `update()` and keeps what is typed into its search. A list that
+  polls rebuilds only the rows that changed, so a button under the pointer stays. An icon in a button
+  takes no pointer events (`button svg { pointer-events: none }`) and is rewritten only when it
+  changes: a press whose target is replaced before the release gets no `click`.
+- **A list as a table sorts by a press on a column head** (owner's wish, 2026-12-17): `ak-table` by its columns' `sort`, a plain
+  table by `sortable(table, key)` of `ui.js` (a page that shows only a part of its rows chooses them by `sortChoice` first; a cell's `data-value` before its text, natural order, empty last; rows of a tree among
+  their siblings; the choice kept in `oxc.sort.<key>`). Not sorted: tables whose rows are settings or permissions to tick (sheets,
+  streams, the role editor, the Roles matrix) and the four logs, which the service orders and pages.
+- **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
+  chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
+  and red always have the warning icon and words or the figure beside them.
+- **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the
+  title only names the menu for a screen reader), 13 px entries 30 px high, an icon column of 20 px only
+  when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does
+  the same in grey on the right only where that key does exactly that entry (`keyed` in `tree.js`), lines
+  between groups and before what deletes, disabled entries passed over by the keys, an arrow for a submenu. Over an
+  open dialog the menu lies in that dialog, and Escape closes the menu only.
+- **A user's warning** is said on the user's row and under **Security › Warnings** (on top of Security, only while there
+  is one); folded groups and roles do not repeat it (owner's decision). An administrator dismisses it (user's page, menus, "Dismiss all…" on the list after a question); it is gone for all of them until the user gets another role. Other problems (servers, cameras) are still
+  marked on a folded row.
+- **Roles** are one matrix with two lenses (owner's choice, draft "Lens"): Members (user groups as pies that
+  unfold into their users) and Areas (the overall security of every role, filled in while the service reads it;
+  a count "N to go" only while it reads). Camera groups are no lens: what is set per group would be a paced
+  permission task per group and role (6.5); they stay in the role editor. **Users** are a directory with
+  the letters at the side.
+- The device permissions of a role list the devices the role may do something on first, then a line, then the others, each part by name (sorted when read, so a ticked row does not jump).
+- A camera table follows its rows: all online (the filter Online) shows no State and no Why; none online (Problems) only camera, state, Why (and the server over all of them); a mix has Why only while a row has a reason.
+- Device groups are a table that folds open (name, kind on the page of all kinds, devices of the group and
+  below, groups below, state bar with words); a press opens the group, the menu, drop and Delete are the tree's.
+- A microphone, speaker, metadata device, input or output opens like a camera: from its row in the tree, in its group
+  and on the tab Devices of its hardware (the tree then marks the hardware, whose rows are cameras only). Its page is the
+  property sheet alone; a tab Milestone has nothing for is not there. F2, Rename…, Enabled and Add to group… as for cameras.
+- An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
+  it, with the focus on Cancel. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
+- The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;
+  hardware folded, recording servers open); live pictures are on the page of a recording server. The recording
+  servers are strips and the failover servers lanes per group in their order (up and down after a question); which
+  recording servers a group stands in for is not shown.
+- **User groups** and **work schedules** are cards (`lc-card`): an icon or the shift's dial, name and one line, then
+  what holds now (faces of members or of who is on shift, states with icon and word, the next change), then chips
+  of what it is tied to; a press opens it, the menu and the Delete key are those of the tree, the search icon stands
+  in the page actions. **Reports** are three control cards (Daily report, Folder, Camera permissions; a folder that
+  cannot be written says so on its card, no banner) and the reports under the day they were written ("Today",
+  "Yesterday", weekday and date), each row with its time and downloads; Delete on a row asks first.
+- The layout editor has the steppers Columns and Rows and the board; no row of ready layouts (owner's
+  decision).
+- **One picker** (`picker.js`): everything chosen from a list (users, devices, groups, links of rules and
+  alarm definitions, events, actions, drivers, owners) is the same component. Rows and search are 13 px
+  with a tick of 16 px; a picker dialog is 768 px wide (a fifth more than a form) with a list of 312 px,
+  taller when the dialog holds only the picker. A list never shows more than 300 rows ("N more. Narrow
+  the search to see them."). Choosing all of a kind ("All cameras") is the first row of its kind
+  wherever Milestone allows it; ticked, it stands for the kind: the other rows are dimmed and cannot be ticked, and what
+  was ticked of them is let go. What is switched off in Milestone is hidden until "Show disabled" (offered only while
+  the kind has such items; `off` of `rules/things`). Not on it: the report folder chooser, the Columns dialog, the export's
+  camera ticks, the role editor's matrix, the scan results.
+- What ends while nobody looks (an export) is said once with a toast. Toasts stand at the top right, under
+  the round button and the row of tabs (owner's decision), the newest last, each with the icon of its kind (tick, bell,
+  triangle, error, info).
+- Configuration has no router, but the open page is kept in `sessionStorage` and reopened after a
+  reload, and Back and Forward of the browser go through the pages opened (2.3). A page with unsaved changes asks first;
+  Stay keeps it, and its entry comes back.
+
+**Saying things once**
+
+- **No extra lines of text.** No sentence that introduces a step or control, no line describing what
+  the chosen option does beside it, no summary line of counts above a list that shows the same, no
+  status sentence for what the tree or a badge already says. **Everything is said once, in the place
+  it belongs**: on the control (a card, a row, a badge). A count is shown only where it is the
+  information (an Overview figure) or where work is going on ("12 to go"). **No row of either tree
+  carries a number.** When in doubt, leave it out.
+- **The first-start tour** (`tour.js`, owner's exception to "no in-app help", 2026-12-16): five pages, shown
+  **once per installation** to the first who signs in after it, whoever that is, never again for anybody;
+  no smart bar command, corner entry or other way back. The service keeps it (`tourShown`, 2.4):
+  `/api/session` and the sign-in answer say `tour: true` while it was never shown; the page calls
+  `POST /api/tour/shown` and shows the tour only when the answer is `show: true` (the one caller that wrote
+  the setting; another tab or user at the same moment gets false). It counts as seen when it is shown. No
+  Activity entry, as it changes nothing anybody works with; one INFO line "first-start tour shown user=…".
+  Offered after the shell is up at a sign-in or a start of the page (`shell({fresh: true})`), never at a
+  rebuild for changed rights, not during first setup (no shell yet), not over an open dialog (then the next
+  start), and not when the address names something beyond `#viewing` (a link to a camera, group, view,
+  alarm or the archive: the next start without one). Administrators get "OpenXClient" (naming users,
+  roles, devices, servers, rules and events), "Two modes, one key", "User groups and work schedules",
+  "Roles at a glance", "What stays in Milestone’s clients"; everybody else (sub-administrators too)
+  "OpenXClient", "Two modes, one key", "Live, archive and export", "Alarms beside the pictures" (always
+  shown) and "What stays in Milestone’s clients". The smart bar's key is said as `client.keys`. Pictures
+  are drawings of kit tokens (`currentColor`, `--accent`), no screenshots; text 13 px, only the title
+  larger. **Every sentence must be true in the code**: a change that makes one false changes the tour.
+- **No hint paragraphs.** A consequence belongs in the confirm or form dialog of the action
+  (`.ak-ask`); how to use a page belongs in `site\`. An empty state is one heading; a section header
+  and a search placeholder carry no count.
+- **Every delete asks first** (also by the Delete key and for an export) and **says so in a toast that
+  names kind and thing**: "Deleted role “x”", "Deleted user group “x”", "Deleted work schedule “x”",
+  "Deleted view “x”", "Deleted report “x”", "Deleted the export of x". Remove dialogs name the thing and
+  what is lost; no typing of names to confirm.
+- **A menu of several chosen rows offers what is valid for all of them, the delete too**: basic users
+  are deleted together after one question that names them (`deleteUsers`); the Delete key takes users
+  out of the group or role they are shown under, and deletes them in the list of basic users.
+- Role editor: while a save of device permissions runs, a tick made is put back and Save does nothing a
+  second time. A save that did not get through everything says how many changes were not saved and
+  keeps them marked; nothing is said to be saved when nothing was sent.
+
+**Search, logs, dates**
+
+- **A search of a page is an icon at the end of its row** (`findToggle(field, label)`): a press shows
+  the field with the focus, another press or Escape empties and hides it; a field with text stays open.
+  Where the row holds nothing else the icon goes into the page actions (lists of users). Not for the
+  tree search, a picker inside a dialog, "Search settings…" of a property sheet, and the four logs.
+- **The four logs** (Activity, Log, Milestone's audit and system log; `pages.js`) share two helpers, and so does
+  Milestone's event log (`eventLogPage`: its filters are Event and Device, its search the message; Milestone gives no total, so
+  its pages say only where they are, `pager` without `total`).
+  **`filterMenu`**: one button "Filter" opens a menu of the filterable fields; a chosen field is added
+  to the bar (list open or cursor in it) with a small button to remove it ("Remove the filter
+  <field>"); a field in the bar is not offered again and a list has no "All". Which fields were added,
+  never their values, is kept (`oxc.log.filters`, `oxc.mslog.filters.<kind>`). The Milestone logs offer
+  the fields the service returned for the range; the Log offers User, Reference and Part and keeps
+  search, level and Follow in view; **Activity has only its search** (filtered by words on the
+  service). **`tableComfort`**: the table scrolls inside itself both ways with its head in place (class
+  `comfy`), "Columns" chooses columns (time always stays), a width is dragged at the right edge of a
+  head (double click: back); kept per page (`oxc.activity.*`, `oxc.log.*`, `oxc.mslog.*.<kind>`, each
+  `hidden` and `widths`). In the Milestone logs every cell is one line; in Activity and Log the last
+  column breaks and is at least 380 px wide. **A table under 1000 px wide** (a container query; owner's
+  decision) puts each row's message (`message` of `tableComfort`: Activity's Detail, the Log's What,
+  the Milestone logs' Description) on a second line across the row, under the other cells, which share
+  the first line by their widths (the message's own width is not used; time keeps all of its width,
+  the others at least 88 px, and the first line scrolls sideways when they do not fit, the message
+  staying in sight); the message breaks in Activity and Log and stays one line in the Milestone logs.
+  A wider table is as above.
+- **The four logs as CSV**: the page action "CSV" (`csvButton`) downloads everything that matches what is set at the
+  press (search, level, filters, range, order), not the rows in sight, and whatever columns are hidden. UTF-8 with the
+  mark for Excel, times ISO with the offset of the service's clock. At most 50,000 rows of Activity and of the log (its
+  newest 16 MB, as on the page), 20,000 of a log of Milestone; when something is left out, the last line of the file
+  says so and a toast says the same (`X-Left-Out`).
+- **Dates and times only through `when()`**, which follows the browser's locale for the order of the parts and
+  is **always on a 24-hour clock** (owner's decision, 2026-12-17). A date and time to
+  type is `momentField`, never a native `datetime-local` (Chrome writes that by the operating system's
+  language). `momentField`: one small field per part, in the order of the browser's
+  language, hours 0 to 23; a pasted whole moment is taken apart; `change` only when a moment was taken; Escape sends
+  `input`; arrows clamp day and year and count through the doubled hour when clocks go back; `date: true`
+  leaves the time out (a day of a time profile's calendar). (The kit's
+  `ak-date` stays for the time of the daily report and the hours of a work schedule.)
+
+**The Overview** (`statusPage`, `.ov-*`): 1280 px, centred, following the page width by container
+queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 380 px). No head line (owner's decision,
+2026-12-18); **one band of four figures of one anatomy** (label with icon, number with
+unit, thin meter, a state line with icon): cameras online of the enabled, recording servers connected,
+fullest storage, device licences; then "Recording servers" (a row per server with every storage gone or
+nearly full, else its fullest; Incoming and Recorded, the bit rates of all its streams and of the recording streams of the cameras recording now (`RecordingStream` names the stream set up for recording, also while nothing is recorded); the reason under one not connected),
+"Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
+a failover server has none in Milestone) and "Cameras" (bar and a key per
+state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with
+numbers, for others the two system cards side by side; under "Cameras", for administrators while there is a mobile server, "Mobile users" (a row per
+user of the mobile app or Web Client with the bandwidth out and in, the server's name when there are several; pressed, the mobile server's page;
+nobody: one calm line; nothing read: no card). **No "Needs attention" list**: what is wrong is
+said where it belongs (figure state, server or storage row, camera keys, warning row; a source that is
+down is a banner above). Status colour never stands alone (icon and words); numbers keep the text
+colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<state>`) for one listener;
+**new figures are written into the elements that are there** (`morph`).
+
+**The pages of the areas** (`areas.js`, owner's decision 2026-12-18): each area but the Overview has a page in the
+anatomy of the Overview (`.ov-*`, 1280 px), with no head line of counts: a band of up to four figures (as many columns as figures,
+`--n`), then cards of rows. What is pressed opens the page it names (`data-act`; `cams:<state>` opens the Cameras page,
+`dev:cameras`, so that the area stays; owner's decision, 2026-12-18). A page reads what it needs when it opens, out of routes the service has already, follows
+changes as the Overview does (`update()`) and stops everything in `stop()`. Nobody sees a figure or card of what they may not
+see: Visuals and System are for administrators only, and Security shows others the users and roles alone.
+
+- **Servers**: recording servers connected, fullest storage, failover servers standing in, mobile servers answering
+  (the last two only when there are any); a strip per recording server (`recorderStrip`), the failover and mobile servers
+  (`otherServersCard`). `status/system` every 5 s, `servers` as the tree reads it.
+- **Rules and events**: rules on of all (with those Milestone cannot read or name), alarm definitions enabled, events by
+  kind, time profiles in use; the rules Milestone cannot read (`unreadable`) or name (`why` and `events` of the list), the
+  rules by how they start, the time profiles with what uses them (`usersOf` of `rxlists.js`), XVideo-Wall entries
+  (administrators). The lists of the tree (`needKind`), shared with it.
+- **Visuals**: dashboards (of 200, widgets), shared with roles, in views (the cells of the views of XProtect that name
+  one, read once from `viewing/xprotect` with the administrator's own login, and those that name one that is gone); the
+  dashboards as cards, the cells by dashboard. No shape: a dashboard is always 16:9.
+- **Devices**: cameras online, hardware enabled (`status/hardware` as the tree read it), other devices enabled (the lists
+  `devices/<kind>`, read once when the page opens; a kind Milestone refuses is left out), device groups (with one over
+  Milestone's advised size); the cameras by state (no list of the cameras that are not online: there may be hundreds; owner's
+  decision, 2026-12-18),
+  hardware by recording server, other devices by kind.
+- **Security**: users who can sign in (basic and Windows), deactivated by a work schedule now, roles with their members,
+  warnings; the work schedules, the warnings with their roles, the roles with the most members, signing in (the external
+  identity provider, `loginproviders`; user groups that ask for a reason). Out of `/api/data`.
+- **System**: days left of the licence, of the certificate, statistics of their limit, days the log is kept; the licence and
+  the management server (`licenses`, `site`, device licences), the daily report and its folder (`reports`). Read once when
+  it opens (`settings/certificate`, `statistics/settings`, `log/settings` too).
+
+**Viewing mode: layout and pictures**
+
+- **Black only behind an actual picture** (empty or waiting cells have the surface colour). **One
+  subscription per camera per page**: further cells mirror the first. Colours over a picture (scrims,
+  PTZ ring) are fixed black and white on purpose.
+- **No title above the pictures** (the tab, the tree row and the document title say it) and **no bar
+  "N cameras shown"**: "Save as view…" is in the menu of a camera row (or selection), a group row, "All
+  cameras" and a cell (right button; the only place for a grid without a tree row); it saves a view at Milestone, in a folder chosen in its
+  dialog (the private group first). The line under the tree remains only for a view the user may not change. "Saving…" / "Saved" stands
+  on the view's row; a cell whose camera the user may not see says so.
+- **Every camera in the Viewing tree says how it is**, as in the Configuration tree (icon green online,
+  red offline, dimmed not licensed / unknown; a switched-off camera, or one of switched-off hardware, is not listed at all:
+  `viewing/cameras` leaves both out, the hardware read with the user's own login, owner's decision 2026-12-18); the word ("Offline") and the recording
+  server's reason are in the tip and the `aria-label`, **no word beside the name** (owner's decision); a group row
+  says nothing. `view.js` asks every 15 s while the tab is in sight (stopped in `destroy()`):
+  `GET status/system` and `GET status/devices?state=problem`; all from the snapshot, filtered by `Me::sees`
+  (so the system status is collected while a Viewing mode is open). Rows change in place.
+- **The side folds away** when dragged under half its least width (240 px) or by arrow keys on its edge;
+  a 24 × 50 px tab (`.vw-unfold`) appears when the pointer is within 60 px of the left edge and restores
+  the old width. While there are New alarms it stays in sight, 86 px high, with the bell and their number (as the strip,
+  below). Kept in `oxc.view.side`; Ctrl+F and Alt+A restore it too.
+- **The Live | Archive switch has a third entry "Configuration" for administrators** (`configure` of
+  `mountViewing`); others use the corner menu. It is the kit's `notch bc` in the Archive (the tab of the
+  control bar), a floating pill without flanks in Live.
+- **The chosen cell has its accent frame only in the Archive** (timeline and export go by it). In Live
+  the frame shows keyboard focus only; tools come under the mouse.
+- **A cut-out (`notch`) lies on the surface, not on a picture**, except **the corner of the round
+  button** (owner's decision). While pictures show there is always a tab row on the page colour: the
+  button stands at its end, the notch has no flanks (`.vw.has-tabs`), no cell is cut, an enlarged cell
+  keeps its tools at the right. Only without a tab ("Pick a camera, a group or a view") does the grid
+  reach the top; `.at-corner` (tools of the top right cell left of the button) is set only then.
+- **A PTZ camera's live cell has a pin icon** (no bookmark: that is kept for bookmarks) among its tools (who may send it to presets): a menu of the presets
+  by name, a choice sends the camera there, with or without the PTZ layer; below a line "Save this position…" and
+  "Edit presets…" for who may change them. The layer's button opens the same menu. Between the two stand the patrolling
+  profiles of the camera: "Start patrolling “x”" (a submenu from two on), and "Stop patrolling “x”" while one runs, for every
+  profile when the recording server does not say whether one does. A profile is shown from top to bottom like a storage.
+- **One camera plays its recordings in Live** (owner's decision: a button beside the snapshot button, the Archive mode stays as it
+  is): `replay` in `view.js`, shown with the Playback permission. The cell gets an archive session of its own (one camera, its own
+  clock, from 30 s ago, playing) over the live picture, and at its foot play / pause, the time and `momentTimeline` without a
+  mark (8 minutes before to 2 after). The live connection goes on behind it: further cells of the camera stay live, and the
+  button is back at once. It goes along with the camera when the grid is built again (tab, layout, drop), but not into the
+  tab of XVideo-Wall; Archive ends it. PTZ and presets are not offered meanwhile. Snapshot, zoom and statistics are those of the
+  recording. A reason (5.7) is asked at every press. Each such cell is one of the user's archive sessions (6.13).
+- Live tiles have no retry button: a waiting tile, or one in a final state, asks again by itself.
+- A layout is `{cols, rows, cells:[{x,y,w,h}]}` (at most 64 cells), checked by `Grid::check`; cameras
+  keep their place by cell order. A layout with fewer cells says how many cameras "do not fit" before it
+  is saved. A multi-selection in the tree is its own grid ("Selection"); into an open view cameras are
+  dragged one at a time or as a group.
+- **Digital zoom** (`zoom.js`), Live and Archive, 1× to 8×, per cell (mirrored ones too): wheel towards
+  the pointer, drag to pan while zoomed, two fingers for both; the picture never leaves the cell; only
+  the canvas scales. Back to 1×: the badge "2.4×" (only while zoomed) or Escape (which un-enlarges only
+  after that). Double click enlarges and keeps the zoom. The zoom survives reconnect, size change, Live /
+  Archive and a drop into another cell; it goes when another camera enters the cell or something else is
+  picked. **While the PTZ layer is open wheel and pointer belong to the camera**, and opening it resets
+  the zoom. A zoomed tile is asked for at the last step (3840, not the default stream) once the zoom rests (700 ms); an enlarged one asks for the stream its size needs (6.12).
+- **Privacy masks** (owner's decisions 2026-12-18; `privacy.js`, 6.12): the service tells a camera's mask before its first
+  picture, and the page draws no picture before it; then the mask is painted into the canvas over every picture (solid areas in
+  the colour the recording server names, blurred ones as strong as the level of the Privacy tab: 1 lightest, 10 strongest),
+  wherever a camera is drawn (Live, Archive, playback in a live cell, the alarm dialog, the tiles of the Configuration and the
+  Privacy and Motion painters); mirrored cells and snapshots copy the canvas, so they have it too. A live or Archive cell whose
+  camera has a liftable area, for a user with Milestone's right to lift masks, has the eye button among its tools: pressed, the
+  liftable areas are no longer painted once the service said yes (for 30 minutes, then they come back, with a toast), pressed
+  again they are painted at once; a lift goes along to a new connection of the cell (another stream size) and ends when the
+  camera of the cell changes, the mode or view closes, or at sign-out. Permanent areas are always painted, for administrators
+  too. The playback in a live cell paints the mask but offers no lift. **Approval by another user** (owner's decision,
+  2026-12-18): for who may not lift masks on the camera the eye button is there too and first opens a dialog for the name and
+  password of another user who may (`approveLift` of `view.js`, `POST /api/privacy/approve`); once the service took it, the
+  lift goes as above, for this session and camera. Asking oneself is refused.
+- **Stream statistics** (setting, off by default) lie over all cells (`.vw-figures`; no info button or
+  card): FPS ("Stream 30 · Rendered 30"), Video ("1920×1080 @ 5.8 Mbit/s · H.264"), Frames ("Dropped 0 ·
+  Queued 2"), GOP; in Archive the picture's time; then server, hardware and address, read once per
+  camera (`status/devices/{id}`, four at a time). **Nothing guessed**: no hardware/software decoding
+  (WebCodecs does not tell), no delay (two clocks). No presses, clear of tools and name; a small cell
+  shows fewer rows (in order of importance); a cell without a picture none. Only changed texts are
+  written: 16 cells cost about 7 ms of main thread a second, beside 220 ms for the pictures.
+- **Archive timeline**: one thin row per camera played, in cell order (8 px rows with names in a 160 px
+  column for up to eight cameras; else, or under 700 px width, 4 px rows without names, the row under
+  the pointer saying its camera, and "Motion" on a mark). A row is its track up to the present,
+  recordings as a bar in a quiet blue, motion over it in red, the whole height (owner's choice, 2026-12-17: a
+  recording without motion and one with motion are told apart at a glance; the two short timelines do the same). Scale beneath (a label that would be cut at the right edge, or lie under the time in the middle, is left out; its mark stays); the time in the middle under one line through all rows; an export's
+  span tinted over all rows. No legend, no counts; 37 px high with one camera, 123 px with sixteen.
+  After a drag the middle stays where let go: a word of the service about the clock never takes the band
+  out of the hand, and an answer to an earlier seek never sets the clock back. Where there is no
+  recording the time stays and the cell says "No recording at this time".
+- **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17; no search and no list for now): a round badge in the accent
+  colour (`--tl-book`) with a black bookmark in it (`badge` of `archive.js`; owner's choice 2026-12-18) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
+  shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks
+  out of it). A press opens it where it is, the band stays (`bookmarkDialog`: header, description, From, To; Delete
+  and Save only by the rights). "Add a bookmark here" (B) at the start of the control row, before Previous recording (Latest is an icon after Next recording), for the selected camera where the role lets the
+  user add one: from 10 s before the time shown to 30 s after (as a rule sets one), changed before it is added. Read
+  with the rows, for the same part; when they cannot be read the rows are drawn without them.
+- **Evidence locks on the Archive timeline** (2026-12-17): a round badge in orange (`--tl-lock`) with a black lock in it on each row of a camera the lock
+  holds, at its begin, and a 2 px line along its span under the row; the pointer on it shows its card (header, time, how long
+  it is kept, description, who set it), a press opens it (`lockView`, Lift by the right on every camera of the lock,
+  pressed twice). "Lock evidence…" (the lock icon beside the bookmark button) for the selected camera where the role lets the
+  user lock its evidence: the span of the export marks (one mark alone: a minute after the start or before the end), else a minute before the time shown to a minute
+  after; the other cameras of the grid that may be locked can be ticked too; kept until it is lifted (ticked at first) or until
+  the end of a day. **A button with a lock and their number** (owner's wish, 2026-12-18; an exception to "no numbers") stands in the
+  control row while the cameras played have evidence locks, whenever they are (`countLocks` of `view.js`, `locks?all`, read when
+  the cameras change and after a lock is set or lifted); a press lists them newest first in a dialog (`lockList` of `locks.js`: header, span,
+  cameras, three lines each, how long it is kept and who set it in the tip, in a dialog up to 520 px wide; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
+  its camera chosen.
+- **Recordings from the camera** (owner's decision, 2026-12-18): "Retrieve from camera…" (an arrow into a tray, after "Lock evidence…") for the selected
+  camera, shown only where the service says it may (`retrieve.js`; enabled, the right Retrieve remote recordings); the span as
+  for a lock (`firstSpan`), at most 24 hours, changed in the dialog; the other cameras of the grid can be ticked too, as in an export
+  (owner's wish), a task each. The toast says it began; the round button of the tasks shows it,
+  and the timeline is read again 15 s, 1 min and 3 min later.
+
+**Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
+offered in the Viewing mode only (owner's decision), every switch at once: Theme; "Install as app" while
+the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
+focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
+`::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Adaptive
+streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player, but Adaptive streaming and Picture may ask for another stream once the cells rest (`sizeOf`), and
+**Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
+picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
+key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1
+to F12; Alt with a digit (also with Shift: tabs and chips use them); Alt+A (the alarms); keys the page, browser or a text
+field uses (Ctrl+F, F2, F5, Delete, Escape, Tab, Enter, Space, Backspace, arrows, Home, End, Page Up /
+Down, Ctrl+A / C / V / X / Y / Z, Ctrl+W / T / N, F11, F12). It works in both modes.
+
+**The corner holds one round button** (`dial.js`): hover or press shows below it the other mode, "Smart
+bar (Ctrl+K)" (the key set), Client Settings (Viewing mode only), Documentation and Sign out, each with
+its word as tooltip. Opened by hover it closes 350 ms after the mouse leaves and takes no focus; a press
+keeps it open. New corner things go into this menu; what shows a state or progress does not. The tasks Milestone is
+working on (owner's wish, 2026-12-18; `tasks.js`) have a round button of their own left of it, in the same cut-out, there
+only while there is one: a turning arrow with their number; hover or press shows a card of them below it (name, progress
+or state, and under it what it is about when this user started it here). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
+until the next sign-in. Escape
+closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
+
+**Tabs of the Viewing mode** (`tabs.js`, owner's wish):
+
+- Everything picked (tree, link, "Save as view…", a new view) is shown in a tab. The row is at the top
+  of the pictures, as high as the round button (`--ctl` + `--inset`), on the page colour, shown from one
+  tab on (so it does not jump). A tab: icon of its kind (camera, PTZ camera, folder, grid), name
+  (a multi-selection is "Selection"; a cut name in the tip), × on hover and on the open tab, a pin
+  instead of × when pinned; nothing else.
+- **Every pick opens a tab of its own** (tree, smart bar, link; also middle button on a tree row and
+  "Open in new tab"); a thing open in a tab already is shown there. Ctrl or Shift on a camera row grows
+  the selection in the open tab ("Selection") unless it is pinned. Pinned tabs first; drag
+  reorders within pinned and within the others; overflow scrolls sideways (wheel too), the open tab in
+  sight.
+- Menu (right button, menu key, Shift+F10): Pin / Unpin, Close tab, Close other tabs, Close all tabs
+  (pinned too; the middle button closes an unpinned tab), "Sequence" Every 10 s / 30 s / 60 s (from two
+  tabs, starting with the tab of the menu), Stop sequence.
+- **The sequence** shows the next tab at the pace, a 2 px accent line filling under the open tab; it
+  waits while a dialog or menu is open (`dialog[open]`, `body > [role="menu"]`) or the page is hidden;
+  it stops on a press on a tab (then shown), Escape, a pick in the tree or a link, the menu, and below
+  two tabs.
+- Keys: arrows, Home, End, Delete in the row; Alt+1…9 anywhere in the mode (9 the last; AltGr is
+  Ctrl+Alt and not taken; Ctrl+Tab and Ctrl+PageUp/Down are the browser's).
+- **Live / Archive is one for all tabs**; Archive carries its moment to the next tab. A tab switch
+  rebuilds the grid as a pick does, but **a camera live before and after keeps its
+  connection** (`render`, whatever size it asked for; the cell asks for another stream once it rests); others are closed. Zoom and enlargement go. A sequence step or tab choice
+  changes only the row's marks (`on`, `tabindex`, `aria-selected`, the line); the row is rebuilt only
+  when its tabs changed.
+- Kept per user in `oxc.view.tabs.<user>` (`{at, tabs:[{what, title, kind, pinned}]}`, `what` as the
+  link writes it, `{temp}` for a grid of dropped cameras), restored without what is gone (a tab of an own view of an
+  earlier version, `view/<id>`, is gone). Views are resolved once read: a failed read keeps those tabs and retries after 15 s, doubling to 5 minutes;
+  only a 403 or 404 forgets them. When the open tab is forgotten the grid shows the new open one. The
+  hash names the open tab. Tabs of views are renamed when views are read again; a deleted view closes
+  its tab.
+
+**The smart bar** (`smartbar.js`, owner's wish after the Smart Client plugin "SmartBar"):
+
+- Its key or corner entry opens, **in both modes**, a native modal `dialog.sb` in the upper middle (12vh,
+  640 px wide): a field and rows grouped under `.cap` headings (Recent, Commands, Cameras, Camera groups,
+  Views, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, Users,
+  Roles, User groups, Work schedules); a row is icon, name and, in grey, where it is (recording server
+  and hardware, the address where names repeat; folders of a group or view). **A camera says how it
+  is** as in the trees. Not opened over another dialog; nothing of the page takes its keys meanwhile.
+- Cameras, groups, views and alarms go through `nav.view` (keeping Live or Archive),
+  pages through `nav.go`. A camera with a page has the cog at the row's end and **Shift / Ctrl+Enter**
+  for it; a camera the Viewing mode does not list (switched off) opens its page. **Tab** (or Ctrl +
+  press) chooses cameras; Enter shows the chosen in one grid (`cam/<ids>`). **Chips** (Cameras, Groups,
+  Views, Alarms, Configuration, Users and roles, Commands; only kinds with something; Alt+1… and Alt+0)
+  show one kind (with nothing typed: all of it, recent first, switched-off cameras last). **A row of keys
+  at its foot** (Move, Open, Settings, Choose, Only, Close; owner's wish, an exception to "no extra
+  text"). Escape forgets the chosen, then the chip, then closes; its key again or a press beside closes.
+- Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
+  (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
+  Documentation (when built in), Sign out. **Nothing that deletes or changes Milestone.**
+- Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
+  `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
+  no route of its own.
+- Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
+  inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
+  kinds of the shown mode +3, switched-off camera −5. At most **50 rows**, no count. Empty: Recent (10
+  per user and browser, `oxc.smartbar.recent.<user>`, no alarms), commands, pages.
+
+**XVideo-Wall** (`walls.js`, `wall.js`, owner's decisions 2026-12-16):
+
+- The last kind under "Rules and events", for administrators only (others do not see it). The list is strips
+  Entry, When → Who → Shows, For; the page a card of those four blocks, each opening its step of the wizard (Entry,
+  When, Who, Shows, For); page actions Show now and Delete; Show now is in the row's menu too. The event is chosen
+  as a rule's (`pickEvent`), its sources by the rule look-ahead's `startEventSources`; users and user groups by the
+  one picker; no conditions in an entry (a rule that triggers a user-defined event does that).
+- What an entry shows is one tab of its own, kind `wall`, never kept in the browser and never in the hash. In Live
+  with no dialog open it is shown; in the Archive, with a dialog open or in the Configuration it is only added, with
+  a toast ("… is in a tab of its own", "… is waiting in the Viewing mode"). When "For" ends the tab goes and the tab
+  shown before comes back; the same entry again starts its time anew; "What showed before" takes the tab away at
+  once. A sequence waits while the wall's tab shows. Cameras with "Into cell" go into the grid shown last, from that
+  cell on; where it has too few cells it becomes one of equal cells with room for all (none is dropped); cameras the user may not see are empty cells that say so; "Nothing" is one empty cell without text. The
+  wall's tab takes no drops.
+
+**Dashboards** (`dashboard.js`, `viewitems.js`, `api\dashboards.rs`; owner's decisions 2026-12-17 and 2026-12-18):
+
+- A dashboard is OpenXClient's own object (the table `dashboards`, 2.4): a name, the Milestone roles whose members see it
+  (administrators see every one; a member through a Windows group alone is not counted) and its widgets. It is always
+  drawn 16:9 (owner's decision, 2026-12-18), as large as its place allows, so its widgets keep their proportions. At
+  most 200 dashboards of 40 widgets each.
+- **Configuration**: the area Visuals (rail, after Rules and before Devices: like a rule it is set up once and used in
+  the Viewing mode, and the devices it shows come after it; icon `eye`), for administrators only (`admin_only`
+  `viewitems`; others do not see it), with the node Dashboards (a map would be one more node). Dashboards opens the cards
+  of all of them (who sees each as chips, or "Administrators only"); a dashboard opens its page: Name, Who sees it
+  (the one picker of the roles but the Administrators role, "Choose roles…") and Add widget and Remove widget in one row, the editor (the 16:9 canvas, a grid of
+  48 × 48 squares (a dashboard kept on 24 × 24 is read with its places doubled, `on_today_grid`), "Add widget" (a menu) puts the widget into the first free place at its size, else at a smaller one,
+  else a toast "There is no free space for … Make some room first."; drag moves, the corner sizes, arrows and Shift +
+  arrows do the same, Delete removes; no two widgets lie over each other; settings of the chosen widget beside it), and the
+  save bar (Save checks every widget first). New (page action and the node's menu), Rename (F2), Copy, Delete (Delete key,
+  a question that names it and says that cells of views that show it then say it is gone).
+- **Viewing mode**: the heading Dashboards under Views lists the ones the user sees (only when there is one). A press
+  opens it in a tab of its own (kind `dashboard`, always Live, takes no drops; kept with the tabs; `#viewing/dashboard/<id>`);
+  the smart bar lists them with the views. A row dragged onto a cell of a view of XProtect the user may change puts it
+  there: the view is saved at once, and the cell names the dashboard by its id only (6.13). Who may put one in may change the
+  view and sees the dashboard (the service refuses otherwise). A cell of one says "This dashboard is not shared with you."
+  to a viewer outside its roles and "This dashboard is gone." once it is deleted; so does a cell that holds a whole dashboard
+  of an earlier build, which a save keeps as it is. The menu of such a cell has "Take the dashboard out" (after a question)
+  for who may change the view, and "Change the dashboard…" (its page in the Configuration) for administrators.
+  A viewer who is no administrator is not told the name of what a button triggers or switches ("Triggers a user-defined
+  event", "Activates an output") and sees only the inputs and outputs they may read; the button still acts with their login.
+- Widgets: Button (text, one of five colours, a question first, a user-defined event triggered or an output activated,
+  deactivated or triggered, through their routes with the viewer's own login), Clock and text, Alarms (the open ones, highest
+  priority first, a press opens it), State (recording servers or cameras, of `status/system`), Inputs and outputs (1 to 20
+  chosen with the one picker, under the headings Inputs and Outputs; a tile each (owner's wish, 2026-12-18): an output a switch,
+  an input a round mark, each drawn on or off as it is and in the colour of its state, a ring with a slash when not available, the whole name below (up to three lines) and Active (green), Inactive (grey) or Not available (dimmed, why in the tip) under it, of `status/io` every 15 s, one reading per set of ids;
+  what the viewer may not read is left out; its settings say "Read every 15 seconds."), Image (a picture uploaded,
+  kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
+  or one of another site, loaded again every 5 s to an hour). No audio stream (owner's decision, 2026-12-18). 40 widgets at
+  most. Each kind has a least size (`KINDS` of `dashboard.js`); its text is 13 px whatever its size, but the
+  time of a clock and the text of a button, which are Small (13 px), Medium (20) or Large (32) by `size` (owner's decisions,
+  2026-12-18). A drag in the editor holds the pointer on the canvas and ends at a release, a cancel or a lost capture. The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
+- **Pictures of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
+  call to an address from a request, 0.7), with `referrerpolicy="no-referrer"` and the site's host in a corner. Only `https`;
+  never an address of this computer or of the host the page was opened with (checked at the save and again before it is
+  drawn). The content security policy allows `img-src` of `https:` and `data:`, no `media-src` beyond the page itself and no `frame-src`.
+- **No web page widget** (owner's decision, 2026-12-17): most sites refuse to be framed by another page, a frame inside the
+  page needs loosening the content security policy and a sandbox whose edges are easy to get wrong, and a snapshot made on
+  the server would run foreign pages on the management server and reach into its network. The documentation says why
+  (`viewing/dashboards`).
+
+**Alarms in the Viewing mode** (`alarms.js`):
+
+- **The cameras always fill the side; the alarms slide up over them as a sheet** (owner's choice, 2026-12-18, option D of
+  its drafts; `sideTo` in `view.js`). At the foot of the side a strip (`.vw-strip`, a button) names the newest New alarm
+  ("name – source", one line, cut with "…"), its bell in that alarm's priority colour; with no New alarm it is the grey bell
+  and "Alarms" alone. **Owner's exception to "no numbers":** the strip carries the number of New alarms the user may see
+  (`.vw-count`, hidden at 0), a pill in the colour of the highest priority among them (High red, Medium orange, Low grey),
+  always beside the bell, the words in tip and `aria-label` ("Alarms, 3 new, the highest High. The newest: …").
+  A press, Enter or Space on the strip, or **Alt+A** anywhere in the Viewing mode (not over a dialog or a menu; AltGr is
+  Ctrl+Alt and is left), slides the panel up (`.vw-sheet`, `--t2`, none where less motion is asked for) from under the
+  tree's search to the foot, the tree dimmed and inert beneath (a press on it lets the sheet down). Its head (bell, "Alarms",
+  the pill) or Alt+A again lets it down, and so does **Escape** while the focus is in the sheet, after a menu, a list's
+  selection and a search with text in it had it; the focus goes back to the strip. Opened by a key the focus goes to the
+  list, by a press to the head. Open or not is kept in `oxc.view.panel` (`alarms` or nothing).
+- Panel: search (name, message, source), state filter (Open, New, In progress, On hold, Closed;
+  `oxc.alarms.filter`), newest first, **one line per alarm** (owner's decision): state icon (bell New,
+  tick In progress, pause On hold, ticked circle Closed) in the priority's colour, name (bold while New),
+  time; priority, state and source in tip and `aria-label`. Selection, keys and menu as in the trees
+  (Delete does nothing; the menu offers what fits one of the chosen, "Assign to…" (the one picker, "Nobody" on top) and the
+  submenu Priority, a bell in the colour of each). A selection change marks rows; the
+  list is rebuilt only when its alarms changed. Under the search stand "Acknowledge all" and "Close all…" (owner's wish): for
+  everything listed as it is filtered and searched, after a question that says how many.
+- **Alarm statistics** (`alarmstats.js`): the chart icon beside the search, the smart bar or `#viewing/alarmstats` opens them in a
+  tab of their own (kind `alarmstats`, no cameras, always Live, takes no drops, no place for a wall's cells). A range (kept in
+  `oxc.alarms.range`; 366 days at most), the number, CSV, PDF, then columns over the time (hours up to 48 h, days up to 93,
+  else months) and bars for cameras, priority and state, all in the accent. A press on a bar lists its alarms in the panel, under
+  a chip with its name (press: the panel's own list again), where everything is done to them as to others; a second press lets go.
+  Read again every minute while the range moves with the time; what the panel reads anew is taken in at once. An alarm with several cameras counts for each.
+- Opening (double press, Enter, Open, the toast, `#viewing/alarm/<id>`) shows the dialog (facts,
+  history, comment, the five actions, small buttons beside the priority and the person it is assigned to; busy until Milestone answered and the list shows it), playing the
+  alarm's cameras the user may see **inside the dialog** (four at most, `alarmPictures`: own live views,
+  or an own archive session from the moment of the alarm with pause and "From the alarm"). **The operator's grid is
+  never touched** (owner's decision); a link that opens the Viewing mode shows the open tab (or what was
+  shown last) beside it. During an action the dialog cannot be closed by hand, but another alarm,
+  `closeDialogs` and the end of the mode take it down with its pictures. In "At the alarm" a short
+  timeline lies under the pictures (`momentTimeline`); "From the alarm" brings its span back.
+- A new alarm (not the backlog at load) is one toast (kind `alarm`, a bell) "New alarm: <name> – <source>", several "3 new
+  alarms", and with the Client Setting "Sound for a new alarm" two short quiet tones at the same moment (once for
+  several; once in this browser, whichever of its windows reads the alarm first). Where the browser holds sound back
+  (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
+  Milestone refuses. An answer overtaken by that of a later reading is dropped (it would undo a change on the screen). A full reading of changes (`more`) reads the open list again and takes it in like
+  changes (one toast for new ones, alarms that left go, the closed list re-read while shown).
+
+**Rules and events** (`rules.js`, `rulewiz.js`, `alarmdefs.js`, `fields.js`):
+
+- A Configuration tree node between Servers and Devices with seven kinds (user-defined, analytics and
+  generic events in the folder "Events"; alarm definitions have a siren, never a warning sign); a kind is read when first
+  opened and after every change (F5 again). Controls come from Milestone's definitions, never a list of
+  ours, except the words of a few keys; **a choice is shown in words** (`choiceWords`). Controls follow
+  `may.rules`, `may.alarmDefinitions`, `may.userEvents`, `may.trigger` and `may.management` (time and
+  notification profiles, analytics and generic events).
+- **A rule is shown as a card** like the strip of the list, with room for long names: the blocks When (the
+  event by its words, an ONVIF one as the event tree names it with its topic as a grey line, else the event
+  group; its sources as chips; or the schedule, or "In a time interval"), If (each condition on a line, or
+  "Always"), Then (each action with its icon, words, texts and targets) and Until (none, after a time, an
+  event or the end of the interval, then its stop actions). A list of more than eight links shows six and
+  "and N more" (the rest in the tip; the owner's exception to counts). Side by side on a wide page, stacked
+  with the heads at the left under 900 px. On the rule page each block is a button (Enter, Space) that opens
+  the wizard at its step; Save writes the whole rule. A delay is said as time ("After 5 seconds", nothing at
+  0; a negative one, as the default rule on motion has for its recording, "From 3 seconds before"); other numbers and switches are left to the wizard; an event the definitions do not offer is named as
+  the service says (`events`, 6.17).
+- The wizard asks Milestone after each choice what follows (look-ahead); what Milestone stops asking
+  while an earlier field is empty is kept aside and comes back. New, or a part, opens one wizard however
+  often pressed; a field a step no longer asks holds no step up. "Switch the rule on" starts ticked
+  (owner's decision); Finish shows the card (blocks only read: the steps stand above; the name heads it for a new
+  rule) and one line of what the actions do, each thing once ("When it runs and when it stops, this rule changes
+  what is recorded."), naming a plug-in action as one.
+- The event of a rule and of an alarm definition is chosen in one tree, a folder per event group
+  (plug-in groups too); a folder's events are one look-ahead of that group, read when it is opened or
+  when a search reaches it, one group at a time and once while the wizard or page lives; an ONVIF event
+  ("VideoSource/ABR (Average bitrate degradation) Falling") stands under the heading of its topic without
+  the last part ("Video source / …", `topicOf` in `picker.js`) and is named by the camera's words in the
+  brackets with Rising / Falling, the whole name in search and tip. Everything in a picker's folder is
+  sorted naturally. The actions are a tree to tick, by kind.
+- The list of rules shows each rule as one strip: When (event and sources, or the schedule), If (conditions,
+  "Always"), Then (an icon per kind of action and their words), Until (time, event or the end of the
+  interval); chips Event, Time interval, Recurring and Off only for what the list has; two lines under 760 px.
+  **Group by** (owner's decision, 2026-12-18; a pill button with a menu, between the search icon and ⋯, the choice with a tick, kept
+  in `oxc.rules.group`) puts the strips under headings that fold (`details`, a press or Enter / Space on the heading; folded state not
+  kept), out of what `GET /api/rules` hands over, nothing read for it: None; How it starts (On an event, In a time interval,
+  Recurring); Event group (the words of the event tree, learned from look-aheads; an identifier in words until then; a plug-in's
+  group by id is "An event group of a plug-in" until a look-ahead named it); Event (as the strip names it); Source (each source
+  of the start event, `nameOf`, "Unknown source" with why as the tip; "External" is no source); Action (the kinds of
+  `ACTION_KINDS`, start and stop, a plug-in's action under "Plug-ins": the list has no words of it, unknown under Other);
+  Condition (Always, "Within / Outside the time profile “x”", the others in the words of `COND_WORDS`); State (On, Off, and
+  "Milestone cannot read or name it" by `namingTrouble` or `unreadable`). A rule stands under each group it has, as a strip of
+  its own with its menu; groups in natural order, Always, On and Off first, Other and what a rule lacks ("No source", "Not
+  started by an event", "No action") last; rules by name; no counts. The chips and the search filter before grouping. The list
+  has no choosing of its own (Ctrl / Shift choose in the tree, which Export follows), so a rule shown twice holds no state of its own.
+  The list of alarm definitions is grouped by event group on the right, the chosen one on the left; it shows its trigger event
+  and sources first, then Active, Alarm, Time limit and Close, then its related cameras. A press chooses, a
+  double press, Enter or Open opens the page.
+- A row in the list of any kind has the menu of its tree row (right button, menu key, Shift+F10; `rowMenu`); the strips of
+  rules under a time profile have none.
+- **A file of rules** (GitHub issue 15): the list of rules has a ⋯ button at the end of its row (after the search icon) with
+  Export and, where `may.rules` is not false, Import…; a rule's menu has Export, and several rules chosen in the tree with Ctrl or
+  Shift have "Export N rules…" (the ⋯ menu then exports those too). Export downloads "rules <date>.json" at once. Import… opens the
+  browser's file choice (JSON, at most 2 MB); the service looks at the file first and a dialog lists every rule with what would
+  become of it (New, Replaces, Needs a choice, Unchanged, Not imported with why), each with a tick (owner's decision, 2026-12-18):
+  ticked at first and to be changed for New, Replaces and Needs a choice, neither for the others; the `.ak-ask` "Every rule is
+  imported switched off. A rule that replaces another switches that one off first." and "Import N rules" (N the ticked rules, off
+  at 0). Above the rules, while a ticked rule needs it, "What this system lacks": a row per thing the file names that this system
+  does not have (the name the file gives it, or "Unknown camera" and the like; under it its kind and the ticked rules that use it)
+  and a button with what takes its place, chosen with the one picker of its kind (`pickLinks`, one choice); the one of the same name
+  on this system stands there at first as "<name> (same name)", else "Choose…". A thing of a kind listed under a camera or a video
+  wall (presets, patrolling profiles, monitors) is not chosen there. Only the ticked rules are sent, with what was chosen; a rule
+  whose thing has nothing in its place is not imported and says so. When every rule sent went in, a toast says "Imported N rules,
+  switched off"; else a dialog lists each with its outcome (Created, Changed, Made anew, Unchanged, Not imported, Failed, Not done).
+  A row of these lists never shrinks to fit the list (it showed only the middle of its lines: the reason and a cut id, without the name).
+- The lists of time profiles, notification profiles and events say who uses each thing: time profiles as a list by
+  kind (Calendar, Day length) with the chosen one on the left and the list on the right (what there is of it, then the rules that use it as
+  strips with the profile framed, then its alarm definitions); notification profiles as cards (subject with its
+  placeholders marked in words, pictures / video clip / text only, recipients, chips of who uses it or "Not used");
+  events as rows with chips of rules and alarm definitions, Trigger at the end for user-defined events, built-in ones
+  under "Built in". Where the service does not say who uses a thing, nothing is said.
+- The Conditions step shows Always first (on while no other condition holds; switching it on switches the
+  others off, which are dimmed meanwhile), then the blocks Time and Failover: a card per condition with its
+  icon, name and switch, its fields under it only while it is on (the label of a single link or chips
+  field is left out, the card names it). The Schedule step of a recurring rule is the cards Repeats and In
+  a day. A condition not in the table goes under Time with a plain icon.
+- **The page of a rule says the rule as stored**: the look-ahead runs on a copy, only its definitions
+  (and plug-in stop actions) are taken, and it redraws the card only. Where it stops before stored
+  start keys (a Management Client rule with an empty event group) a line under the card names those
+  parts with Milestone's reason or the empty key (their blocks framed and described by it), and a part's wizard starts from stored values. It
+  counts only stored keys that apply (conditions that are on, the event of an event rule, the schedule
+  of a recurring rule, keys of chosen actions) and never quotes the generic "parameters missing". Where it
+  stops at an empty event group (a plug-in's event, a deleted user-defined event: the conditions and actions
+  are then only not reached), only the event block is framed and the line says "Milestone does not offer the
+  event of this rule: the rule names no event group. To change the rule here, choose another event first."
+- **Nothing shows an id.** A link is named by the service (`names`); what Milestone cannot name is "Unknown
+  camera", "Unknown item", "Unknown source", "Unknown event", with the service's sentence why (`why`) as the
+  tip of its chip or line (`tipOf`); the built-in ids are named by the page (`SPECIAL`). A value that is an id
+  outside a link (`shown`, a select whose value is no option, chips of a `separator`) goes through
+  `valueWords`: the zero id is "None" (Milestone's "not set", such as the `category` of an alarm definition),
+  a known one its name, else "Unknown". Sources an alarm definition stores without an event its group offers
+  are shown read only.
+- **The page of a Calendar time profile** shows, under General, its appointments under the day they
+  start on (days gone by dimmed) and its series, each one line of words; "Add appointment" and "Add
+  series" are page actions, a row opens its change dialog and has a ⋯ menu (Change…, Remove…). The
+  dialog of a change says in `.ak-ask` that the entry is added anew and then the old one removed, and
+  every dialog names the rules and alarm definitions that use the profile ("… follows the change at
+  once"). Times are shown and typed as the management server's wall clock (6.17), days with
+  `momentField({date: true})`, times of a series with `ak-date`. A Sunclock profile's four fields are
+  rows of the sheet.
+- An item page shows its name (as listed) and no actions from the start, also when the reading fails;
+  a late answer after another page opened writes nothing. A delete leads to the list only from the
+  deleted one's page. When Milestone cannot read its rules the list says so (`error`), never "No rules".
+  Link names learned while signed in go at sign-out (`forgetThings`).
+
+### 4.6 Tests
+
+- Test names are full sentences in snake_case that state the rule:
+  `the_guard_stands_before_every_route`.
+- No test talks to a real Milestone. Stand-ins: `recorders::tests::stand_in(|head, body| (status, body))`
+  with `temp_store(name)`, `stand_in_milestone` in `milestone.rs`, `fake_milestone()` with four logins
+  plus `served()`, `ask()`, `log_in()` in `api.rs`, `Fake` in `live.rs` (one port for HTTP and the
+  image protocol), `events_stand_in` in `wall.rs` (Milestone's events socket).
+- A new route gets a test that it is behind the guard and, when it writes, that it is audited and that
+  secrets do not come out (2.7). `no_route_answers_who_is_not_signed_in_or_comes_from_another_page`
+  reads the routes out of `routes()` itself (one `.route("…", …)` per line: keep that form) and asks
+  each.
+
+End of the guide.
