@@ -425,12 +425,13 @@ export function otherServersCard() {
 }
 
 /** Who uses the mobile app now, for administrators: a row per user of every mobile server with what goes out to them and
- * comes in. Read with the Overview (`status/mobile`) while there is a mobile server; nobody, or nothing read: no card. */
+ * comes in. Read with the Overview (`status/mobile`) while there is a mobile server; nothing read: no card, nobody: one calm line. */
 let mobileNow = null;
 onReset(() => { mobileNow = null; });
 export function mobileUsersCard() {
-  const rows = (mobileNow?.servers || []).flatMap((m) => (m.status?.users || []).map((u) => [m, u]));
-  if (!rows.length) return null;
+  if (!mobileNow?.servers?.length) return null;
+  const rows = mobileNow.servers.flatMap((m) => (m.status?.users || []).map((u) => [m, u]));
+  if (!rows.length) return card('Mobile users', null, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
   const several = new Set(rows.map(([m]) => m.id)).size > 1;
   return card('Mobile users', null, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
     h('span', { class: 'ov-two' }, h('strong', {}, u.name || 'Unknown user'), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
@@ -516,15 +517,15 @@ export function statusPage(main, { chrome, options }) {
               h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
           otherServersCard(),
-          camerasCard(c)),
+          camerasCard(c),
+          mobileUsersCard()),
         people ? h('div', { class: 'ov-stack ov-side' },
           card('Users and roles', null, h('div', { class: 'ov-rows' },
             line('go:users:basic', null, 'Users', n(people.users)), line('go:roles', null, 'Roles', n(people.roles)), line('go:groups', null, 'User groups', n(people.groups)),
             line('go:users:warnings', mark(people.warnings ? 'warn' : 'check', people.warnings ? 'warn' : 'ok'), people.warnings ? (people.warnings === 1 ? 'One user has a warning' : `${n(people.warnings)} users have a warning`) : 'No warnings'))),
           card('Work schedules', null, h('div', { class: 'ov-rows' },
             line('go:works', null, 'Schedules', n(people.schedules)), line('go:works', null, 'On shift now', n(people.onShift)), line('go:works', null, 'Deactivated by a schedule', n(people.deactivated)),
-            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet'))),
-          mobileUsersCard()) : null));
+            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet')))) : null));
     const sorted = next.querySelector('.ov-table');
     if (sorted) sortable(sorted, 'overview.recorders');
     const had = body.firstElementChild;
