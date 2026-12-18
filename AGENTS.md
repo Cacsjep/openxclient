@@ -1253,8 +1253,8 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
 
 **The pages of the areas** (`areas.js`, owner's decision 2026-12-18): each area but the Overview has a page in the
 anatomy of the Overview (`.ov-*`, 1280 px), with no head line of counts: a band of up to four figures (as many columns as figures,
-`--n`), then cards of rows. What is pressed opens the page it names (`data-act`; `cams:<state>` opens the Overview's
-list of cameras in that state). A page reads what it needs when it opens, out of routes the service has already, follows
+`--n`), then cards of rows. What is pressed opens the page it names (`data-act`; `cams:<state>` opens the Cameras page,
+`dev:cameras`, so that the area stays; owner's decision, 2026-12-18). A page reads what it needs when it opens, out of routes the service has already, follows
 changes as the Overview does (`update()`) and stops everything in `stop()`. Nobody sees a figure or card of what they may not
 see: Visuals and System are for administrators only, and Security shows others the users and roles alone.
 

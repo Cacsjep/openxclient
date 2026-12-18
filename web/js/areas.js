@@ -46,8 +46,8 @@ function areaPage(main, chrome, { title, icon, actions = [], draw, start = () =>
   const act = (el) => {
     const to = el.dataset.act;
     const rest = to.slice(to.indexOf(':') + 1);
-    if (to.startsWith('cams:')) go('overview', { state: rest }); // the cameras of a state are listed on the Overview
-    else go(rest);
+    // A camera state opens the Cameras page, so that the area stays (owner's decision, 2026-12-18).
+    go(to.startsWith('cams:') ? 'dev:cameras' : rest);
   };
   main.addEventListener('click', (e) => { const el = e.target.closest?.('[data-act]'); if (el && main.contains(el)) act(el); });
   // A strip is no button: Enter and Space open it as a press does.
