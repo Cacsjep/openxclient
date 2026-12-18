@@ -959,6 +959,12 @@
   .tline { --tl-book: var(--accent); --tl-lock: var(--orange); }
   .el-cams { display: flex; flex-wrap: wrap; gap: 6px 16px; }
   .el-cam { display: inline-flex; align-items: center; gap: 6px; }
+  /* The list of evidence locks: one row each, the lock in the colour of its badge. */
+  .el-list { display: flex; flex-direction: column; gap: 4px; max-height: min(60vh, 520px); overflow: auto; margin-top: 8px; min-width: min(640px, 80vw); }
+  .el-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: var(--group); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .el-row:hover { background: var(--group-hover); } .el-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .el-row-ic { display: inline-flex; color: var(--orange); padding-top: 1px; } .el-row-ic svg { width: 16px; height: 16px; fill: currentColor; pointer-events: none; }
+  .el-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .el-row-text .sec { font-size: 12px; }
   /* The card of a bookmark under the pointer, above the timeline. */
   .tl-card-at { position: fixed; z-index: 50; pointer-events: none; max-width: 320px; }
   .tl-card { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgba(0, 0, 0, .35); border: 1px solid var(--sep); font-size: 12px; }

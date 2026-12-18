@@ -1,7 +1,7 @@
 // Evidence locks of cameras on the timelines of the Archive (AGENTS.md 4.5, 6.13): read with the rows, shown on a card under the
 // pointer, set for the span of the export marks (or a span typed) and lifted in a dialog. Milestone decides with the user's own
 // login; the service asks the rights of each camera first and says them per camera (`may`), so the page offers only what will be taken.
-import { h, toast, when } from './util.js';
+import { h, toast, when, matches, ic } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, momentField } from './ui.js';
 
@@ -30,6 +30,37 @@ export function lockCard(l, camera) {
     h('div', { class: 'sec' }, keptText(l)),
     l.description ? h('div', { class: 'tl-card-text' }, l.description) : null,
     l.user ? h('div', { class: 'sec' }, l.user) : null);
+}
+
+/**
+ * The evidence locks of the cameras played, newest first, in a dialog (owner's wish, 2026-12-18): a row each with header, span,
+ * cameras, how long it is kept and who set it; a search from nine on; a press closes it and hands the lock to `go`.
+ * `nameOf(id)` names a camera.
+ */
+export function lockList({ locks, nameOf, go }) {
+  const MOST = 200;
+  const camerasOf = (l) => (l.cameras || []).map(nameOf).join(', ');
+  const rows = h('div', { class: 'el-list', role: 'list' });
+  const more = h('p', { class: 'sec' });
+  const find = locks.length > 8 ? h('ak-field', { type: 'search', placeholder: 'Search evidence locks', 'aria-label': 'Search evidence locks' }) : null;
+  const d = h('ak-dialog', { label: 'Evidence locks', class: 'wide' }, find, rows, more, h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'));
+  const draw = () => {
+    const q = find?.value.trim() || '';
+    const shown = locks.filter((l) => !q || matches([l.header, l.description, camerasOf(l), l.user].filter(Boolean).join(' '), q));
+    rows.replaceChildren(...shown.slice(0, MOST).map((l) => h('button', { class: 'el-row', type: 'button', role: 'listitem', onclick: () => { d.close(); go(l); } },
+      h('span', { class: 'el-row-ic', prop: { innerHTML: ic('lock') } }),
+      h('span', { class: 'el-row-text' },
+        h('b', {}, l.header || 'Evidence lock'),
+        h('span', { class: 'sec' }, [spanText(l.begin, l.end), camerasOf(l)].filter(Boolean).join(' · ')),
+        h('span', { class: 'sec' }, [keptText(l), l.user].filter(Boolean).join(' · '))))));
+    more.textContent = shown.length > MOST ? `${shown.length - MOST} more. Narrow the search to see them.` : shown.length ? '' : 'No evidence lock matches the search.';
+  };
+  find?.addEventListener('input', draw);
+  draw();
+  d.addEventListener('close', (e) => { if (e.target === d) setTimeout(() => d.remove(), 400); });
+  document.body.append(d);
+  d.open();
+  return d;
 }
 
 /**
