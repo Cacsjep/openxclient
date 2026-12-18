@@ -1,5 +1,5 @@
 // Dashboards: OpenXClient's own objects (api\dashboards.rs) that show widgets instead of a camera (buttons, a clock, alarms,
-// states, an audio stream, a picture). Administrators make and change them on their page under View items (viewitems.js,
+// states, an audio stream, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
@@ -200,7 +200,6 @@ export function dashboardEditor(start, { shape = '16:9', changed: told = () => {
       el.addEventListener('focus', () => { if (chosen !== w) choose(w, true); });
       return el;
     }));
-    if (!widgets.length) canvas.append(h('div', { class: 'vw-empty' }, 'Add a widget'));
     remove.disabled = !chosen;
   };
   const choose = (w, keep = false) => {

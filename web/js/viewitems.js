@@ -1,4 +1,4 @@
-// View items in the Configuration, for administrators: what a cell of the Viewing mode shows besides a camera. For now the
+// Visuals in the Configuration, for administrators: what a cell of the Viewing mode shows besides a camera. For now the
 // dashboards, OpenXClient's own (api\dashboards.rs): the node of the tree, the list as cards, the page of one with its editor
 // (dashboard.js), and new, rename, copy and delete. Who sees a dashboard is chosen by Milestone's roles; administrators see all.
 import { h, fill, icon, toast, byNameOf, matches, findToggle, plural } from './util.js';
@@ -49,11 +49,11 @@ const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Admi
 
 const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
-/** "View items", an area of its own for administrators; Dashboards in it, and a map would be one more node beside them. */
+/** "Visuals", an area of its own for administrators; Dashboards in it, and a map would be one more node beside them. */
 export function viewItemsNode() {
   const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [note('dashboards/none', 'No dashboards')])
     : [error ? note('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : note('dashboards/wait', 'Reading…')];
-  return { key: 'viewitems', kind: 'category', title: 'View items', icon: 'shapes', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }] };
+  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }] };
 }
 
 /** What the menu of a row offers. */

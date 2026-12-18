@@ -1,4 +1,4 @@
-//! Dashboards: OpenXClient's own objects under the area View items, which show widgets (buttons, a
+//! Dashboards: OpenXClient's own objects under the area Visuals, which show widgets (buttons, a
 //! clock, alarms, states, an audio stream, a picture) instead of a camera. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles
 //! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
