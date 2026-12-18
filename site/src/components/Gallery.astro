@@ -196,16 +196,23 @@ const first = slides[0]?.image;
 			dialog.showModal();
 			dialog.querySelector<HTMLElement>('.oxc-carousel-close')!.focus();
 		});
-		dialog.querySelector('.oxc-carousel-close')!.addEventListener('click', () => dialog.close());
+		// Closed by a press, the focus goes back without its ring; closed by a key, with it.
+		let byPointer = false;
+		const close = (e: MouseEvent) => {
+			byPointer = e.detail > 0;
+			dialog.close();
+		};
+		dialog.querySelector<HTMLElement>('.oxc-carousel-close')!.addEventListener('click', close);
 		// Closed, the carousel of the page shows where the dialog ended, and has the focus again.
 		dialog.addEventListener('close', () => {
 			inline.show(full.current, false);
-			inlineRoot.focus({ preventScroll: true });
+			inlineRoot.focus({ preventScroll: true, focusVisible: !byPointer } as FocusOptions);
+			byPointer = false;
 		});
 		// A press beside the picture, on the dark, closes.
 		dialog.addEventListener('click', (e) => {
 			const t = e.target as HTMLElement;
-			if (!full.moved && (t === dialog || t.classList.contains('oxc-carousel-stage') || t.classList.contains('oxc-carousel-slide') || t.classList.contains('oxc-carousel'))) dialog.close();
+			if (!full.moved && (t === dialog || t.classList.contains('oxc-carousel-stage') || t.classList.contains('oxc-carousel-slide') || t.classList.contains('oxc-carousel'))) close(e);
 		});
 	}
 </script>

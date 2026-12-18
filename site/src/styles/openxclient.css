@@ -202,6 +202,9 @@ html:has(dialog.oxc-carousel-dialog[open]) { overflow: hidden; }
 	.oxc-carousel-go { width: 36px; height: 36px; margin-top: -18px; background: rgb(28 28 30 / 0.7); }
 	.oxc-carousel-go.prev { left: 6px; }
 	.oxc-carousel-go.next { right: 6px; }
+	/* In the page swipe is the main way: the buttons cover as little of the picture as they can. */
+	.oxc-carousel.inline .oxc-carousel-go { width: 32px; height: 32px; margin-top: -16px; border-color: rgb(255 255 255 / 0.16); background: rgb(28 28 30 / 0.45); }
+	.oxc-carousel.inline .oxc-carousel-go svg { width: 18px; height: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
 	.oxc-carousel-track, .oxc-carousel-dots button::after { transition: none !important; }
