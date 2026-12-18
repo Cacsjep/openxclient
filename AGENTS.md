@@ -1369,7 +1369,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   colour (`--tl-book`) with a black bookmark in it (`badge` of `archive.js`; owner's choice 2026-12-18) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
   shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks
   out of it). A press opens it where it is, the band stays (`bookmarkDialog`: header, description, From, To; Delete
-  and Save only by the rights). "Add a bookmark here" (B) beside Latest, for the selected camera where the role lets the
+  and Save only by the rights). "Add a bookmark here" (B) at the start of the control row, before Previous recording (Latest is an icon after Next recording), for the selected camera where the role lets the
   user add one: from 10 s before the time shown to 30 s after (as a rule sets one), changed before it is added. Read
   with the rows, for the same part; when they cannot be read the rows are drawn without them.
 - **Evidence locks on the Archive timeline** (2026-12-17): a round badge in orange (`--tl-lock`) with a black lock in it on each row of a camera the lock

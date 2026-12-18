@@ -229,7 +229,8 @@
   .area-bar { row-gap: 8px; }
 
   .area-dot { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 3px; vertical-align: -1px; }
-  .area-level { flex: none; margin-right: 10px; font-size: 12px; color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  /* As wide as its widest word ("Medium · 6", "Heavy · 10"), so the slider beside it does not move. */
+  .area-level { flex: none; width: 11ch; text-align: right; margin-right: 10px; font-size: 12px; color: var(--sec); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cam-ctl { align-items: center; } .cam-slide { width: min(240px, 100%); }
   .rel-add { width: min(260px, 60%); } .rel-none { text-align: left; }
   .cam-conf .caprow > .hint { margin: 0; }

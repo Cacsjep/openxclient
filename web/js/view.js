@@ -42,6 +42,7 @@ const I = {
   stepOn: svg('M5,5V19H8V5M10,5V19L21,12'),
   stepBack: svg('M19,5V19H16V5M14,5V19L3,12'),
   seqOn: svg('M16,18H18V6H16M6,18L14.5,12L6,6V18Z'),
+  latest: svg('M5.59,7.41L10.18,12L5.59,16.59L7,18L13,12L7,6L5.59,7.41M16,6H18V18H16V6Z'),
   seqBack: svg('M6,18V6H8V18H6M9.5,12L18,6V18L9.5,12Z'),
   snapshot: svg('M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9Z'),
   save: svg('M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z'),
@@ -221,14 +222,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const backBtn = ctl(I.back, 'Play backwards (key frames)', () => session?.play(-speed));
   const speedBtn = h('button', { class: 'pill vw-speed', type: 'button', 'data-tip': 'Speed (+ and −). Faster than 4× and backwards show key frames only.' }, '1×');
   const when = momentField({ label: 'Date and time' });
-  const latest = h('button', { class: 'pill', type: 'button', 'data-tip': 'The newest recordings (End)' }, 'Latest');
   const said = h('span', { class: 'vw-said', role: 'status' });
   // The switch sits in a tab that grows out of the bottom edge. Live: it comes when the pointer
   // is near the bottom (or it has the focus) and goes a moment after. Archive: it stays, with the
   // timeline above it and the controls on both sides.
   const tab = h('div', { class: 'notch bc vw-tab away' }, modeSeg);
   const gap = h('div', { class: 'vw-gap' }); // the room of the tab in the row of the controls
-  const leftCtl = h('div', { class: 'vw-ctl left' }, said, when, ctl(I.seqBack, 'Previous recording (Ctrl+←)', () => sequence(-1)), ctl(I.stepBack, 'One picture back (←)', () => step(-1)), backBtn);
+  // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
+  const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
+  bookBtn.hidden = true;
+  const leftCtl = h('div', { class: 'vw-ctl left' }, said, when, bookBtn, ctl(I.seqBack, 'Previous recording (Ctrl+←)', () => sequence(-1)), ctl(I.stepBack, 'One picture back (←)', () => step(-1)), backBtn);
   // The span for an export: its begin and its end are set at the time of the clock, of the selected camera.
   const markIn = ctl(I.markIn, 'Start of the export here (I)', () => mark('from'));
   const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
@@ -237,9 +240,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const clearMarks = ctl(ic('close'), 'Clear the export marks', () => { marks = { from: null, to: null }; paintMarks(); });
   clearMarks.hidden = true;
   const exportBox = h('div', { class: 'vw-export', hidden: true, role: 'group', 'aria-label': 'Export' }, markIn, markOut, exportBtn, clearMarks);
-  // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
-  const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
-  bookBtn.hidden = true;
   // An evidence lock for the span of the export marks (or a minute round the time shown), where the role lets the user set one.
   const lockBtn = ctl(I.lock, 'Lock evidence…', () => addLock());
   lockBtn.hidden = true;
@@ -247,7 +247,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // lists them, and one chosen is gone to.
   const locksCount = h('span', {});
   const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
-  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, locksBtn, bookBtn, lockBtn, exportBox, exportsOf.button);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), ctl(I.latest, 'The newest recordings (End)', () => toLatest()), speedBtn, locksBtn, lockBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
 
@@ -1661,7 +1661,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const toLatest = () => { if (session) { session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };
 
   speedBtn.addEventListener('click', () => { const b = speedBtn.getBoundingClientRect(); menuAt(b.left, b.top - 8, SPEEDS.map((s) => ({ label: `${speedText(s)}${s > 4 ? ' (key frames)' : ''}${s === speed ? '  ✓' : ''}`, run: () => setSpeed(s) })), 'Speed'); });
-  latest.addEventListener('click', toLatest);
   when.addEventListener('change', () => { const at = when.value; if (session && Number.isFinite(at)) { session.seek(Math.min(at, Date.now()), true); line?.show(at); } });
   modeSeg.addEventListener('change', (e) => { if (e.target !== modeSeg) return; if (e.detail === 'config') configure(); else setMode(e.detail); });
   // The service refused the Archive for want of a reason: Live, the question, and the Archive again with the answer.
