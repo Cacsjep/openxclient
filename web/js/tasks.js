@@ -1,13 +1,13 @@
-// The tasks Milestone is working on (the Management Client's "Current tasks"): a number on the round button of the
-// corner while there are any, and a card of them below its buttons while it is open. Read every 10 s while the tab is in
-// sight, for the whole session, with the user's own login: Milestone decides who sees which. After a refusal it is not
-// asked again until the next sign-in.
+// The tasks Milestone is working on (the Management Client's "Current tasks"): a round button of their own left of the
+// round button of the corner, in the same cut-out, there only while there are any, with their number; under the mouse or
+// at a press a card of them comes out below it. Read every 10 s while the tab is in sight, for the whole session, with
+// the user's own login: Milestone decides who sees which. After a refusal it is not asked again until the next sign-in.
 //
 //   startTasks() / stopTasks()   after the sign-in, at sign-out
-//   taskCount()                  an element for the button: the number, hidden at 0
-//   taskCard()                   an element for the open menu: the tasks, hidden while there are none
+//   taskButton()                 the button for the corner, hidden while there are no tasks
+import { openPopup } from '../kit/kit.js';
 import { get } from './api.js';
-import { h, fill } from './util.js';
+import { h, fill, ic } from './util.js';
 
 const EVERY = 10000;
 let timer = null;
@@ -66,21 +66,44 @@ function follow(el, draw) {
   return el;
 }
 
-export function taskCount() {
-  const el = h('span', { class: 'dial-count', hidden: true });
-  return follow(el, ({ count }) => {
-    el.hidden = !count;
-    el.textContent = count > 99 ? '99+' : String(count);
+const percent = (p) => (typeof p === 'number' ? `${Math.round(p)} %` : '');
+
+export function taskButton() {
+  const count = h('span', { class: 'dial-count' });
+  const button = h('button', { class: 'pill icon task-btn', type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false', prop: { innerHTML: ic('sync') } }, count);
+  let shut = null;
+  let byHover = false;
+  let timer = null;
+  const later = (fn, ms) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
+  const stay = () => clearTimeout(timer);
+  const leave = (e) => { if (e.pointerType === 'mouse' && byHover) later(() => { if (byHover) shut?.(); }, 350); };
+  const open = (hover) => {
+    byHover = hover;
+    const card = taskCard();
+    card.addEventListener('pointerenter', stay);
+    card.addEventListener('pointerleave', leave);
+    document.body.append(card);
+    const gone = () => { shut = null; byHover = false; clearTimeout(timer); card.remove(); button.setAttribute('aria-expanded', 'false'); };
+    const close = openPopup(card, button, { align: 'end', gap: 8, onClose: gone });
+    shut = () => { close(); gone(); };
+    button.setAttribute('aria-expanded', 'true');
+  };
+  button.addEventListener('click', () => { if (shut && byHover) { byHover = false; stay(); } else if (shut) shut(); else open(false); });
+  button.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'mouse' || e.buttons) return; if (shut) stay(); else later(() => { if (!shut && !button.hidden) open(true); }, 80); });
+  button.addEventListener('pointerleave', (e) => { if (shut) leave(e); else stay(); });
+  button.addEventListener('keydown', (e) => { if (e.key === 'Escape' && shut) { e.stopPropagation(); shut(); } });
+  return follow(button, ({ count: n }) => {
+    button.hidden = !n;
+    if (!n) shut?.();
+    count.textContent = n > 99 ? '99+' : String(n);
+    button.setAttribute('aria-label', n === 1 ? '1 task Milestone is working on' : `${n} tasks Milestone is working on`);
   });
 }
 
-const percent = (p) => (typeof p === 'number' ? `${Math.round(p)} %` : '');
-
-export function taskCard() {
+function taskCard() {
   const list = h('div', { class: 'task-list' });
-  const el = h('div', { class: 'task-card', role: 'group', 'aria-label': 'Current tasks' }, h('div', { class: 'cap' }, 'Current tasks'), list);
+  const el = h('div', { class: 'task-card', role: 'dialog', 'aria-label': 'Current tasks' }, h('div', { class: 'cap' }, 'Current tasks'), list);
   return follow(el, ({ count, tasks }) => {
-    el.hidden = !count;
     fill(list, ...tasks.map((t) => h('div', { class: 'task-row' },
       h('div', { class: 'task-head' }, h('span', { class: 'task-name' }, t.name || t.kind || 'Task'), h('span', { class: 'sec' }, percent(t.progress) || t.state)),
       h('div', { class: 'task-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${typeof t.progress === 'number' ? t.progress : 0}%` })))),

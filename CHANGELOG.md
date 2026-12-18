@@ -11,11 +11,11 @@ short line in plain words (what the user gets, not how).
 
 - Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows.
 - Rules: the actions that put cameras or a text on a video wall, start archiving or send video to a Matrix recipient can be completed; their layouts, archives and Matrix recipients are listed to choose from.
-- System information under System › Milestone: the tab Site (the site's name and description, which can be changed, its version, computer, time zone and service account) beside the tab Licences, which was the page License information.
-- The tasks Milestone is working on: their number on the round button of the corner, and a card of them with their progress while its menu is open.
+- Licence and system under System › Milestone, which was the page License information: the licence and the site (its name and description, which can be changed, its version, computer, time zone and service account) as cards on one page.
+- The tasks Milestone is working on: a round button of their own beside the one of the corner, there only while there are any, with their number, and a card of them with their progress under the mouse.
 - Bookmarks on the timeline of the Archive: their header and time under the pointer, added at the time shown (B), changed and deleted with a double press, as far as the role allows.
 - Dashboards: administrators put buttons, a clock, the open alarms, states, an audio stream or a picture into a cell of an XProtect view; the dashboard is kept in the view at Milestone.
-- Statistics: how fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the bottom of the Overview, with their settings under System › OpenXClient.
+- Statistics: the time range first shown is the shortest that holds everything kept (four days kept: the last 7 days), until one is chosen. How fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the bottom of the Overview, with their settings under System › OpenXClient.
 - A failover server that stands in for a recording server is shown at work (in blue), and the recording server it stands in for with a warning, on the Overview, in the tree and on the Recording servers page.
 - Back and Forward of the browser go through the pages of the Configuration and in and out of the Viewing mode.
 - The Overview shows the failover and mobile servers with their state (a mobile server with its version), and of each recording server the bit rate it receives and the bit rate it records.
@@ -24,7 +24,7 @@ short line in plain words (what the user gets, not how).
 - Times are always written on a 24-hour clock, whatever the language of the browser.
 - Milestone's event log for administrators under System › Milestone: the events Milestone keeps, with a time range, a search, the filters Event and Device, and CSV.
 - The Archive timeline shows recordings in blue and motion in red over them, so continuous recording and motion are told apart.
-- Licence activation for administrators on the page System information: online with a login of My Milestone (and automatically from then on), offline with a request file and the activated file, another licence file, and automatic activation stopped. Not yet tried against a real system.
+- Licence activation for administrators on the page Licence and system: online with a login of My Milestone (and automatically from then on), offline with a request file and the activated file, another licence file, and automatic activation stopped. Not yet tried against a real system.
 
 ### Fixed
 

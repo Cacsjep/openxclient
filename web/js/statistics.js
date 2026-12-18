@@ -169,7 +169,9 @@ const figure = (label, value, unit, state) => h('div', { class: 'st-fig' }, h('d
 
 export function statisticsPage(main, { chrome }) {
   chrome({ title: 'Statistics', icon: 'chart' });
-  let range = RANGES.some(([v]) => v === kept('oxc.stats.range')) ? kept('oxc.stats.range') : '24h';
+  // A range chosen in this browser is kept; else the first that holds all there is (4 days kept: the last 7 days).
+  const chosenBefore = RANGES.some(([v]) => v === kept('oxc.stats.range')) ? kept('oxc.stats.range') : null;
+  let range = chosenBefore || '24h';
   let tab = TABS.some(([v]) => v === kept('oxc.stats.tab')) ? kept('oxc.stats.tab') : 'milestone';
   let own = null;
   let chosen = { kind: null, recorder: kept('oxc.stats.recorder') || null, camera: null };
@@ -206,10 +208,12 @@ export function statisticsPage(main, { chrome }) {
   async function readUsage() {
     try {
       const u = await get('statistics/settings');
-      if (over) return;
+      if (over) return null;
       usage.textContent = [u.since ? `Kept since ${when(u.since, 'date')}` : null, `${bytes(u.bytes)} of ${bytes(u.maxMb * 1048576)}`, u.keep ? null : 'not kept now'].filter(Boolean).join(' · ');
-    } catch { usage.textContent = ''; }
+      return u;
+    } catch { usage.textContent = ''; return null; }
   }
+  const holdsAll = (since) => (RANGES.find(([, , ms]) => ms && Date.now() - since <= ms) || RANGES[RANGES.length - 2])[0];
 
   async function read() {
     clearTimeout(timer);
@@ -361,8 +365,17 @@ export function statisticsPage(main, { chrome }) {
   fill(main, h('div', { class: 'st' },
     h('div', { class: 'st-head' }, seg, choice, typed, h('span', { class: 'grow' }), usage, csv),
     failed, body));
-  readUsage();
-  again();
+  if (chosenBefore) {
+    readUsage();
+    again();
+  } else {
+    fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the statistics' }));
+    readUsage().then((u) => {
+      if (over || kept('oxc.stats.range')) return; // chosen by hand meanwhile: that reading is under way
+      if (u?.since) { range = holdsAll(u.since); choice.value = range; }
+      again();
+    });
+  }
   return {
     stop() { over = true; clearTimeout(timer); sized?.disconnect(); main.classList.remove('st-page'); },
   };

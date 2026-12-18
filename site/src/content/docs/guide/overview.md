@@ -25,7 +25,7 @@ Each one can be pressed.
 | **Cameras online** | Of the cameras that are enabled, how many are online; the line counts the offline, not licensed and disabled ones. | Opens the list of cameras below. |
 | **Recording servers** | How many are connected; the line says how many are not, or the bit rate of the video that comes in. | Opens [Recording servers](../servers/). |
 | **Storage** | How full the fullest storage is, with its free space and the number of storages; a storage that is not available is said here. | Opens its recording server. |
-| **Device licences** | How many are in use and free, and whether all are activated, in a grace period or without a licence. | Opens [System information](../licences/). |
+| **Device licences** | How many are in use and free, and whether all are activated, in a grace period or without a licence. | Opens [Licence and system](../licences/). |
 
 A storage is marked as a warning from 90 % full and as critical from 95 %.
 
@@ -69,7 +69,7 @@ The left side of the Configuration is a narrow rail of the areas and, beside it,
 | **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events), Alarm definitions and, for administrators, XVideo-Wall. See [Rules and events](../rules-events/) and [XVideo-Wall](../video-wall/). |
 | **Devices** | Milestone's device groups: Cameras, Microphones, Speakers, Metadata, Inputs, Outputs. See [Devices](../devices/). |
 | **Security** | **Warnings** (users with a warning, only while there are any), **Users** (Basic users, Windows users and, for administrators, Not in any group and User groups; see [Users](../users/)), **Roles** (every role with its members; see [Roles](../roles/)) and, for administrators, **Work schedules** (see [Work schedules](../work-schedules/)). |
-| **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, Event log, System information. |
+| **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, Event log, Licence and system. |
 
 You see the areas you have. **Alt** + **1** to the number of areas chooses one by its place (**1** is the Overview).
 With the keyboard, **Tab** reaches the rail, the arrow keys, **Home** and **End** move in it, **Enter** or

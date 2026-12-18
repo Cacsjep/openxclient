@@ -250,7 +250,8 @@ export function pane(o) {
   /** For leaving the page: also what was changed while a save ran is saved before it answers. */
   const saveAll = async () => { let ok = await save(); if (ok && (dirty.size || invalid.size)) ok = await save(); return ok && !dirty.size; };
   saveButton.addEventListener('click', save);
-  const el = h('div', { class: 'cam-side' }, h('div', { class: 'cam-head' }, seg, findToggle(find, 'Search settings')), conf, bar);
+  // A pane of one tab is one page: no tabs and no search of its few fields.
+  const el = h('div', { class: 'cam-side' }, o.tabs.length > 1 ? h('div', { class: 'cam-head' }, seg, findToggle(find, 'Search settings')) : null, conf, bar);
   return { el, reload, save: saveAll, discard, redraw: draw, dirty: () => dirty.size > 0 || invalid.size > 0, cfg: () => cfg };
 }
 

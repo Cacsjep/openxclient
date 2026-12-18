@@ -58,7 +58,7 @@ in Milestone's own clients: an orange square on each locked camera's row at its 
 time it spans. The pointer on a square shows its header, time, how long it is kept and who set it.
 
 **Lock evidence…** (the lock button) locks recordings of the selected camera: the span between the two export marks
-when both are set, else from a minute before the time shown to a minute after. In the dialog you can tick the other
+(with one mark only, a minute after the start or before the end), else from a minute before the time shown to a minute after. In the dialog you can tick the other
 cameras shown, change the times (at most 31 days), and keep it until it is lifted or until a day you choose. A double
 press on a square opens the lock; **Lift**, pressed twice, takes it away.
 

@@ -3,26 +3,21 @@ title: Licences
 description: What OpenXClient shows about the licences of an XProtect system. Licence information, device licences in use, cameras without a licence.
 ---
 
-**System > Milestone > System information** has two tabs.
+**System > Milestone > Licence and system** shows on one page, as cards, what *Basics > License Information* shows in
+Management Client, and the site of the management server:
 
-## Site
+![Licence and system](../../../assets/screens/licences.png)
 
-The site of the management server: its **name** and **description**, which you can change and save as on the
-other settings pages (Milestone lets nothing else of a site be changed), and to read its version, computer, time
-zone, the account it runs as and when it last reported its state. Every change is in Activity.
-
-## Licences
-
-The tab **Licences** shows what *Basics > License Information* shows in Management Client:
-
-![License information](../../../assets/screens/licences.png)
-
-- **Licensed to**: the product, the **software licence code**, Milestone Care and whether activation is
-  automatic.
+- **Licence**: the product, the **software licence code**, Milestone Care and whether activation is automatic.
+  Milestone does not say which login of My Milestone automatic activation uses.
+- **Site**: its **name** and **description**, which you can change and save as on the other settings pages
+  (Milestone lets nothing else of a site be changed). Every change is in Activity.
+- **Management server**: its version, computer, time zone, the account it runs as and when it last reported its
+  state.
 - **Installed products** with their licence codes and expiration dates.
-- **License overview – all sites**: per licence type how many are activated.
-- **License details – current site**: activated, changes without activation, in grace period, grace period
-  expired, without licence.
+- **Licences of all sites**: per licence type how many are activated.
+- **Licences of this site**: activated, changes without activation, in grace period, grace period expired, without
+  licence.
 
 :::note
 The software licence code is shown in full to members of the Administrators role. Everybody else sees dots and

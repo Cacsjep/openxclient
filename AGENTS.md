@@ -373,7 +373,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `role.js` | Role editor: members, overall security, device permissions with origin, Clear dialogs. |
 | `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`; `storageTab` draws each storage as what happens to a recording, Record → Archive → Deleted, with the time and the schedule at each arrow), failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `idp.js` | The page External identity provider (Security, administrators; `mount`, so that it can become a tab): the settings with a save bar (`pageEdits`), Claims, Redirect addresses. Claims of a role are the tab Claims of `role.js`. |
-| `licenses.js` | The page System information (`licensePage`, key `licenses`): `pane` of `device.js` with the tabs Site (name and description, the rest read) and Licences (`licences`); licence pages; `deviceLicences()` for the Overview figure; for administrators "Activate online…" and a menu with the request file, the activated file, another licence file and stopping automatic activation (`activation`). |
+| `licenses.js` | The page Licence and system (`licensePage`, key `licenses`): one page of cards (owner's decision, 2026-12-18), `pane` of `device.js` with one tab and so without a tab row or search: the card Licence, the cards Site (name and description) and Management server (read), then the tables of the licence as cards (`licences`); `deviceLicences()` for the Overview figure; for administrators "Activate online…" and a menu with the request file, the activated file, another licence file and stopping automatic activation (`activation`). |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
@@ -381,7 +381,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `chime.js` | The sound of a new alarm, made with WebAudio (no file): `chime()` once, silent when the browser holds sound back; `chimeFor(ids)` unless a window of this browser played it for these alarms (`oxc.alarms.heard`, the last 200 ids). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `setClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
 | `smartbar.js` | The smart bar (4.5): `smartBar(how)`, `openSmartBar()`, `closeSmartBar()`, key listened for on `window` (capture), ranking (`score`), recent picks. |
-| `tasks.js` | The tasks Milestone is working on (4.5): `startTasks` / `stopTasks` (sign-in, `leave()`), `taskCount` (the number on the round button), `taskCard` (the card in its open menu). |
+| `tasks.js` | The tasks Milestone is working on (4.5): `startTasks` / `stopTasks` (sign-in, `leave()`), `taskButton` (a round button of their own left of the corner's, in the same cut-out, only while there are any: their number, and a card of them under the mouse or at a press). |
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `clock` of `util.js`, days in the browser's language (`dayWord` of `fields.js`). |
 | `view.js` | Viewing mode: tree of cameras, own and XProtect views, grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). XProtect views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`); a dashboard in a cell of one (`dashEntries`, the menu of the cell; `shown.dash`, sent as `{dashboard}` only when it changed, else kept). |
@@ -405,7 +405,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `timeprofiles.js` | The calendar part of a time profile page (`calendarPart`, hung in by `thingPage` of `rules.js`): appointments under the day they start on, series as one sentence each (`seriesWords`, `daysWords`), add, change and remove dialogs; times on the management server's wall clock (`wall`, `stamp`). |
 | `tour.js` | The first-start tour (`offerTour`, called by `shell({fresh})` of `app.js`): five pages in one `ak-dialog`, one set for administrators and one for everybody else (`pages(admin)`), each a small drawing of lines and the accent (`ART`, classes `.tour-art` in `app.css`) over one or two paragraphs; × and Escape close, Skip, Back, Next, Done, ← →, dots. Rules in 4.5. |
 | `alarmdefs.js` | Alarm definitions: the parts Trigger / When / Handling (`parts`), the wizard of a new one, the page, copy (asks a name), delete, owner picker; the event as one tree of its groups (`eventControl`, `pickEvent`; the events of a group read by `alarmdefs/choices`, once per page or wizard).; the list: the chosen definition on the left, the definitions by event group on the right (owner's decision; stacked, list first, when narrow) (`defDetail`: trigger event and sources, then Active, Alarm, Time limit, Close, related cameras) |
-| `statistics.js` | Statistics: the page (`statisticsPage`, key `statistics`, from the button Statistics in the notch at the foot of the Overview, its page actions): one head row of tabs, range, usage and CSV; tabs Milestone, Recording servers, Cameras, This service; charts drawn here as SVG elements (`chart`: one measure per axis, crosshair and tip, arrow keys, colours `--st-1` to `--st-4` of `app.css`), tables. Its settings (`statisticsSettings`, key `statsettings`, under System › OpenXClient). |
+| `statistics.js` | Statistics: the page (`statisticsPage`, key `statistics`, from the button Statistics in the notch at the foot of the Overview, its page actions): one head row of tabs, range (until one is chosen in this browser the shortest that holds all that is kept, `holdsAll`), usage and CSV; tabs Milestone, Recording servers, Cameras, This service; charts drawn here as SVG elements (`chart`: one measure per axis, crosshair and tip, arrow keys, colours `--st-1` to `--st-4` of `app.css`), tables. Its settings (`statisticsSettings`, key `statsettings`, under System › OpenXClient). |
 | `walls.js` | XVideo-Wall in the Configuration (kind `walls` of `rules.js`, administrators only): the list as strips Entry, When → Who → Shows, For (`strip`, `hooks.list`), the page as a card of those blocks (`card`, `entryPage`), each opening its step of the wizard Entry, When, Who, Shows, For (`edit`; the event and its sources by rule look-aheads, `pickEvent`), Show now (`showNow`, also in the menu by `hooks.more`), delete; names of XProtect views read once (`readXViews`). |
 
 **Page contract:** `mount(box, {chrome, param, options, signOut})` returns `{update, dirty, save, stop}`.
@@ -1320,7 +1320,7 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   holds, at its begin, and a 2 px line along its span under the row; the pointer on it shows its card (header, time, how long
   it is kept, description, who set it), a double press opens it (`lockView`, Lift by the right on every camera of the lock,
   pressed twice). "Lock evidence…" (the lock icon beside the bookmark button) for the selected camera where the role lets the
-  user lock its evidence: the span of the export marks when both are set, else a minute before the time shown to a minute
+  user lock its evidence: the span of the export marks (one mark alone: a minute after the start or before the end), else a minute before the time shown to a minute
   after; the other cameras of the grid that may be locked can be ticked too; kept until it is lifted (ticked at first) or until
   the end of a day. No list and no search of them, as for bookmarks.
 
@@ -1340,10 +1340,11 @@ Down, Ctrl+A / C / V / X / Y / Z, Ctrl+W / T / N, F11, F12). It works in both mo
 **The corner holds one round button** (`dial.js`): hover or press shows below it the other mode, "Smart
 bar (Ctrl+K)" (the key set), Client Settings (Viewing mode only), Documentation and Sign out, each with
 its word as tooltip. Opened by hover it closes 350 ms after the mouse leaves and takes no focus; a press
-keeps it open. New corner things go into this menu; what shows a state or progress does not, but for the tasks
-Milestone is working on (owner's wish, 2026-12-17; `tasks.js`): their number on the button (hidden at 0) and, while the
-menu is open, a card of them under its buttons (name, progress or state). Read every 10 s while the tab is in sight
-(`GET /api/tasks`, the user's own login); after a 403 not again until the next sign-in. Escape
+keeps it open. New corner things go into this menu; what shows a state or progress does not. The tasks Milestone is
+working on (owner's wish, 2026-12-18; `tasks.js`) have a round button of their own left of it, in the same cut-out, there
+only while there is one: a turning arrow with their number; hover or press shows a card of them below it (name, progress
+or state). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
+until the next sign-in. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
 
 **Tabs of the Viewing mode** (`tabs.js`, owner's wish):
@@ -2209,7 +2210,9 @@ devices of an own simulated hardware, each read back):
 
 ### 6.9 Licences
 
-- [M] `licenseInformations` (one item) with `slc`, `sku`, `careLevel`, `activationAutomatic`, features.
+- [M] `licenseInformations` (one item) with `slc`, `sku`, `careLevel`, `careId`, `activationAutomatic`, `licenseFeature`
+  and nothing else ([M] 2026-12-18, with its `?definitions`): **which login of My Milestone automatic activation uses is
+  not said**, so the page cannot show it.
   [C] Children `licenseOverviewAll`, `licenseDetails`, `licenseInstalledProducts`, about 130 ms each,
   asked in parallel. Values are text, totals can be "N/A".
 - Device licence use: `/api/licenses/devices` of the service, by the service account, cached 60 s.
@@ -3228,7 +3231,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
   exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server.
 - Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).
-- System information (System › Milestone): the tabs Site (name and description changed, the rest read; 6.10) and Licences.
+- Licence and system (System › Milestone): one page with the licence and the site (name and description changed, the rest read; 6.10).
 - Licence activation online and offline, another licence file, automatic activation stopped (6.9).
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
   server report for administrators (2.8), Milestone audit and system logs, Milestone's event log for administrators (6.14), own
