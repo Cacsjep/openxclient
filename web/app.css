@@ -1631,8 +1631,9 @@
 svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .mp-stage { --glass: color-mix(in srgb, var(--panel) 92%, transparent); position: relative; height: 100%; min-height: 360px; border-radius: var(--pr); overflow: hidden; background: color-mix(in srgb, var(--text) 5%, var(--panel)); box-shadow: 0 0 0 1px var(--sep); user-select: none; }
 .mp-stage.drop { box-shadow: inset 0 0 0 2px var(--green); }
-.mp-canvas { position: absolute; inset: 0; overflow: auto; display: flex; padding: 56px 12px 12px 68px; box-sizing: border-box; }
-.mp-wrap { position: relative; flex: none; margin: 0 auto auto; box-shadow: 0 0 0 1px var(--sep); background: var(--group); }
+.mp-canvas { position: absolute; inset: 0; overflow: hidden; display: flex; padding: 56px 12px 12px 68px; box-sizing: border-box; }
+.mp-canvas.pan { overflow: auto; } /* only a zoomed plan scrolls: at the fitted size nothing does */
+.mp-wrap { position: relative; flex: none; margin: auto; box-shadow: 0 0 0 1px var(--sep); background: var(--group); }
 .mp-pic { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill; pointer-events: none; -webkit-user-drag: none; }
 .mp-blank { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: var(--sec); background: repeating-linear-gradient(45deg, transparent 0 14px, color-mix(in srgb, var(--text) 4%, transparent) 14px 15px); }
 .mp-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
@@ -1658,7 +1659,8 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-sg svg.mi { width: 11px; height: 11px; stroke-width: 2.2; }
 .mp-cam:hover, .mp-cam:focus-visible { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 38%, transparent), 0 1px 5px rgba(0, 0, 0, .45); outline: 0; }
 .mp-cam.selcam { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent), 0 1px 5px rgba(0, 0, 0, .45); }
-.mp-cn { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 600; line-height: 15px; padding: 0 4px; color: var(--text); -webkit-text-stroke: 2.5px var(--bg); paint-order: stroke fill; pointer-events: none; }
+.mp-cn { position: absolute; top: calc(100% + 10px); left: 50%; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; line-height: 15px; padding: 0 4px; color: var(--text); -webkit-text-stroke: 4px color-mix(in srgb, var(--surface) 85%, transparent); paint-order: stroke fill; stroke-linejoin: round; pointer-events: none; }
+.mp-cn { transform: translateX(calc(-50% + var(--sh, 0px))); } .mp-cn.up { top: auto; bottom: calc(100% + 10px); }
 .far .mp-cn { display: none; }
 .editing .mp-cam, .editing .mp-lk { cursor: grab; }
 .mp-cone { pointer-events: none; }
@@ -1672,7 +1674,8 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-lk { transform: translate(-16px, -16px); position: relative; display: flex; align-items: center; padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; touch-action: none; }
 .mp-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--group); box-shadow: inset 0 0 0 1.5px var(--accent), 0 2px 8px rgba(0, 0, 0, .4); color: var(--accent); flex: none; }
 .mp-ico svg.mi { width: 17px; height: 17px; }
-.mp-lbl { position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 600; background: var(--glass); box-shadow: 0 0 0 1px var(--sep); border-radius: 8px; padding: 2px 8px; }
+.mp-lbl { position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; background: var(--glass); box-shadow: 0 0 0 1px var(--sep); border-radius: 8px; padding: 2px 8px; -webkit-text-stroke: 4px color-mix(in srgb, var(--surface) 85%, transparent); paint-order: stroke fill; stroke-linejoin: round; }
+.mp-lbl.left { left: auto; right: calc(100% + 6px); }
 .mp-lbl small { display: block; font-weight: 400; color: var(--sec); font-size: 11px; }
 .mp-lk:hover .mp-ico, .mp-lk:focus-visible .mp-ico, .mp-lk.sel .mp-ico { background: var(--accent); color: var(--on-accent, #000); outline: 0; }
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }
@@ -1745,10 +1748,10 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 @keyframes mp-found { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
 /* areas of a map (floorplan.js, mapareas.js): translucent in their palette colour (--ac), under the cameras; the shapes take no pointer except the chosen one's in the editor */
-.mp-ashape { fill: var(--ac); fill-opacity: .16; stroke: var(--ac); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill-opacity .12s; pointer-events: none; }
-.mp-area.hot .mp-ashape { fill-opacity: .26; }
-.mp-area.sel .mp-ashape { fill-opacity: .34; stroke-width: 3; }
-.mp-area text { font-weight: 650; paint-order: stroke; stroke: var(--bg); stroke-opacity: .85; stroke-linejoin: round; fill: var(--text); pointer-events: none; }
+.mp-ashape { fill: var(--ac); fill-opacity: .2; stroke: var(--ac); stroke-opacity: .85; stroke-width: 1.75; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill-opacity .12s; pointer-events: none; }
+.mp-area.hot .mp-ashape { fill-opacity: .24; }
+.mp-area.sel .mp-ashape { fill-opacity: .22; stroke-opacity: 1; stroke-width: 3; }
+.mp-area text { font-weight: 400; paint-order: stroke; stroke: var(--surface); stroke-opacity: .85; stroke-linejoin: round; fill: var(--text); pointer-events: none; }
 .mp-areadrag { pointer-events: visiblePainted; cursor: move; }
 .mp-wrap.over-area, .mp-wrap.over-area .maplibregl-canvas-container.maplibregl-interactive { cursor: pointer !important; }
 .mp-stage.drawing .mp-wrap, .mp-stage.drawing .mp-wrap .maplibregl-canvas-container.maplibregl-interactive, .mp-stage.drawing .mp-cam, .mp-stage.drawing .mp-lk { cursor: crosshair !important; }

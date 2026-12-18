@@ -33,7 +33,7 @@ export function areaNode(a, ctx, { selected = false, movable = false } = {}) {
   const [mx, my] = ctx.pt(...ctx.centre(a));
   const extent = a.shape === 'circle' ? 2 * radiusUnits(a, ctx) : Math.max(...screenCorners(a, ctx).map((p) => p[0])) - Math.min(...screenCorners(a, ctx).map((p) => p[0]));
   if (extent < 36 * ctx.k) return g; // too small to hold its name
-  const label = sv('text', { x: mx, y: my, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 12 * ctx.k, 'stroke-width': 3.5 * ctx.k });
+  const label = sv('text', { x: mx, y: my, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 12 * ctx.k, 'stroke-width': 4 * ctx.k });
   label.textContent = a.name; // text, whatever the name holds
   g.append(label);
   return g;

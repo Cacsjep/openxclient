@@ -111,8 +111,33 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     wrap.style.aspectRatio = String(aspect);
     overlay.setAttribute('viewBox', `0 0 ${SIDE} ${SIDE / aspect}`);
     stage.classList.toggle('far', zoom < 0.8);
+    canvas.classList.toggle('pan', zoom > 1); // at the fitted size (and smaller) nothing scrolls
     drawCones();
+    queueLabels();
   };
+
+  // ---------- names that would be cut at the edge
+
+  let labelFrame = 0;
+  /** A name that would run out of the visible ground flips to the other side of its marker (a link's to the left, a camera's above) or, at the sides, slides back in. */
+  function fitLabels() {
+    labelFrame = 0;
+    if (dead) return;
+    const room = (geo ? stage : canvas).getBoundingClientRect();
+    const names = [...markers.querySelectorAll('.mp-cn, .mp-lbl')];
+    for (const n of names) { n.classList.remove('up', 'left'); n.style.removeProperty('--sh'); }
+    const seen = names.map((n) => [n, n.getBoundingClientRect()]);
+    const pad = 6;
+    for (const [n, r] of seen) {
+      if (!r.width || n.closest('[hidden]')) continue;
+      if (n.classList.contains('mp-lbl')) { if (r.right > room.right - pad && r.left - r.width - 44 > room.left) n.classList.add('left'); continue; }
+      if (r.bottom > room.bottom - pad) n.classList.add('up');
+      const dx = r.left < room.left + pad ? room.left + pad - r.left : r.right > room.right - pad ? room.right - pad - r.right : 0;
+      if (dx) n.style.setProperty('--sh', `${Math.round(dx)}px`);
+    }
+  }
+  const queueLabels = () => { if (!labelFrame) labelFrame = requestAnimationFrame(fitLabels); };
+  if (!geo) canvas.addEventListener('scroll', queueLabels, { passive: true });
   const watch = new ResizeObserver(size);
   watch.observe(stage);
   if (!geo) watch.observe(canvas);
@@ -300,7 +325,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     hideCard();
     markers.replaceChildren(...items.cameras.map(cameraMarker), ...items.links.map(linkMarker));
     clusterSig = '';
-    if (geo) layout();
+    if (geo) layout(); else queueLabels();
   }
 
   /** A geographic map: every marker where its place is on the screen now, the cameras that lie close together as a bubble with their number. */
@@ -330,6 +355,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     scaleEl.replaceChildren(h('i', { style: `width:${Math.round(sc.pixels)}px` }), sc.text);
     drawPin();
     drawCones();
+    queueLabels();
   }
 
   /** The bubble of some cameras: their number, a mark when one is not well, and a press zooms in on them. */
@@ -1069,6 +1095,6 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },
     hasPicture: () => hasPicture,
-    stop() { dead = true; cancelAnimationFrame(moveFrame); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
+    stop() { dead = true; cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
   };
 }
