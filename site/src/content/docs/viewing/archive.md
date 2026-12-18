@@ -40,27 +40,27 @@ switch between Live and Archive.
 ## Bookmarks
 
 A **bookmark** marks a moment of a camera's recordings, with a header and a description, as in Milestone's own
-clients: a yellow diamond on the camera's row at its moment, and a thin yellow line along the time it spans. The
-pointer on a diamond shows its header, time, description and who made it. Bookmarks set by a rule show the same way.
+clients: a yellow bookmark icon on the camera's row at its moment, and a thin yellow line along the time it spans. The
+pointer on it shows its header, time, description and who made it. Bookmarks set by a rule show the same way.
 
 **Add a bookmark here** (the bookmark button, or **B**) adds one to the selected camera at the time shown: from 10
-seconds before to 30 seconds after, which you can change before it is added. A double press on a diamond opens a
+seconds before to 30 seconds after, which you can change before it is added. A double press on the icon opens a
 bookmark to change its header, description and times, or to delete it.
 
 What you see and do follows the four bookmark rights of your role on the camera in Milestone (read, create, edit,
-delete): without them the diamonds, the button or the buttons of the dialog are not there. Every bookmark added,
+delete): without them the icons, the button or the buttons of the dialog are not there. Every bookmark added,
 changed or deleted is in Activity.
 
 ## Evidence locks
 
 An **evidence lock** keeps recordings of one or more cameras from being deleted when their retention time is over, as
-in Milestone's own clients: an orange square on each locked camera's row at its begin, and a thin orange line along the
-time it spans. The pointer on a square shows its header, time, how long it is kept and who set it.
+in Milestone's own clients: an orange lock icon on each locked camera's row at its begin, and a thin orange line along the
+time it spans. The pointer on it shows its header, time, how long it is kept and who set it.
 
 **Lock evidence…** (the lock button) locks recordings of the selected camera: the span between the two export marks
 (with one mark only, a minute after the start or before the end), else from a minute before the time shown to a minute after. In the dialog you can tick the other
 cameras shown, change the times (at most 31 days), and keep it until it is lifted or until a day you choose. A double
-press on a square opens the lock; **Lift**, pressed twice, takes it away.
+press on the lock icon opens the lock; **Lift**, pressed twice, takes it away.
 
 What you see and do follows the evidence lock rights of your role on the camera in Milestone (read, create and
 extend, delete and reduce), and Milestone applies the evidence lock profile of your role. A lock is lifted only by who
