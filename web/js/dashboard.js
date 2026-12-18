@@ -146,8 +146,10 @@ function drawWidget(w, { editing = false } = {}) {
         const x = by.get(d.id);
         const [tone, word] = IO_STATES[x.state] || IO_STATES.unavailable;
         const name = x.name || d.name || '';
+        // Milestone names an input or output "<hardware> - Input 1": the tile shows the part after the last " - ", the whole in the tip.
+        const short = name.includes(' - ') ? name.slice(name.lastIndexOf(' - ') + 3) : name;
         return h('div', { class: `dw-tile t-${tone}`, 'data-tip': [name, x.reason ? `${word}: ${x.reason}` : word].join(' – '), 'aria-label': [name, word, x.reason].filter(Boolean).join(', ') },
-          icon(d.kind === 'output' ? 'output' : 'input'), h('span', { class: 'dw-tile-name' }, name), h('span', { class: 'dw-tile-word' }, word));
+          icon(d.kind === 'output' ? 'output' : 'input'), h('span', { class: 'dw-tile-name' }, short), h('span', { class: 'dw-tile-word' }, word));
       });
       list.replaceChildren(...(lines.length ? lines : [h('div', { class: 'dw-sub' }, 'Nothing to show')]));
     };
