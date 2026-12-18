@@ -270,7 +270,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `installer\` | WiX 5 sources (`Package.wxs`) and `build.ps1`; `openxclient.ico` (icon of the program and its shortcuts) and `icon.ps1`, which draws it. |
 | `build.rs` | Puts the icon and the version details (product name, description, version of `Cargo.toml`) into `openxclient.exe` through `winresource` (needs `rc.exe` of the Windows SDK). |
 | `tools\` | PowerShell probes and load tests against a Milestone system: read section 7 before running any. `*-result.txt` are outputs and are ignored. `check-agents.ps1` checks the tree against the rules a script can check (0.11, section 11). |
-| `site\` | Website and documentation (Astro Starlight; own `package.json`, `.npmrc` with `ignore-scripts=true`). Its look is the community look of the owner's other Starlight sites (MS Community Plugins, oadm.app), taken over in `site\src\community\` (header with three notches, start page, strips, footer; `community.css` with OpenXClient's yellow as primary colour; what it shows in `site\src\community.config.mjs`), the Inter font served from the site itself (`@fontsource-variable/inter`). Pages: the start page (`index.mdx`, `Landing.astro`), Docs overview (`docs.mdx`), Download (`download.mdx`: the latest MSI of the GitHub releases, unsigned, said plainly), the Changelog written from `CHANGELOG.md` with `CHANGELOG.md` itself to download (`scripts\changelog.mjs`), 404. Offline (`src\offline.mjs`) there is no start page, Download, 404, search, GitHub or edit link. `site\src\data\features.json` is the feature completeness sheet (`areas` compared with Milestone's clients, `extras` (only in OpenXClient), `service`, `limitations`; drawn by `site\src\components\FeatureStatus.astro` (two bars, Overall and What we plan to build, each built / built differently / missing with its percentage; above the table a short list "Coming next" of the planned rows, with a link to the issues on GitHub (the plan is open); then one table of all rows, searched, filtered, grouped and sorted in the page, the choice kept in the address, each row with an anchor) and `StatusMark.astro`, the figures reckoned at build time in `site\src\lib\features.ts`, section 8); docs in `start\`, `guide\`, `viewing\`, `help\` (`limits.md`: every limit in one place) and `project\`. Sentences of the product quoted there must be those of the code. Screenshots: `site\src\assets\screens\*.png` (1600 × 1000, from a running instance), described in `site\src\data\screens.json`, taken again before every release (`RELEASING.md`); how they are anonymised is a row of section 9. A press on a picture opens it large in a dialog (`site\src\components\ImageZoom.astro`, on every page through `PageFrame.astro`; pictures inside a link are left alone), on a phone at a size to read and pan. |
+| `site\` | Website and documentation (Astro Starlight; own `package.json`, `.npmrc` with `ignore-scripts=true`). Its look is the community look of the owner's other Starlight sites (MS Community Plugins, oadm.app), taken over in `site\src\community\` (header with three notches, start page, strips, footer; `community.css` with OpenXClient's yellow as primary colour; what it shows in `site\src\community.config.mjs`), the Inter font served from the site itself (`@fontsource-variable/inter`). Pages: the start page (`index.mdx`, `Landing.astro`), Docs overview (`docs.mdx`), Download (`download.mdx`: the latest MSI of the GitHub releases, unsigned, said plainly), the Changelog written from `CHANGELOG.md` with `CHANGELOG.md` itself to download (`scripts\changelog.mjs`), 404. Offline (`src\offline.mjs`) there is no start page, Download, 404, search, GitHub or edit link. `site\src\data\features.json` is the feature completeness sheet (`areas` compared with Milestone's clients, `extras` (only in OpenXClient), `service`, `limitations`; drawn by `site\src\components\FeatureStatus.astro` (two bars, Overall and What we plan to build, each built / built differently / missing with its percentage; above the table a short list "Coming next" of the planned rows, with a link to the issues on GitHub (the plan is open); then one table of all rows, searched, filtered, grouped and sorted in the page, the choice kept in the address, each row with an anchor) and `StatusMark.astro`, the figures reckoned at build time in `site\src\lib\features.ts`, section 8); docs in `start\`, `guide\`, `viewing\`, `help\` (`limits.md`: every limit in one place) and `project\`. Sentences of the product quoted there must be those of the code. Screenshots: `site\src\assets\screens\*.png` (1600 × 1000, from a running instance), described in `site\src\data\screens.json`, taken again before every release (`RELEASING.md`); how they are anonymised is a row of section 9. A press on a picture opens it large in a dialog (`site\src\components\ImageZoom.astro`, on every page through `PageFrame.astro`; pictures inside a link, a button or an element marked `data-no-zoom` are left alone), on a phone at a size to read and pan. "A look inside" on the start page is a carousel (`site\src\components\Gallery.astro`) of every picture of `screens.json` whose file is there, in its order, the title and "3 / 37" as caption: one large picture with previous / next (no wrapping, no autoplay), dots (on a narrow screen nine around the current one), swipe and ← → Home End while it has the focus; a press on the picture or Enter opens the same carousel over the whole screen in a dialog (× and Escape close), and the one in the page then shows where the dialog ended. One markup and one script for both; only the picture shown and its neighbours are loaded. |
 | `prod\` | The owner's private notes for the first release. **Ignored by git**, never in the repository. |
 | `.github\` | Workflows `ci.yml`, `dependencies.yml`, `pages.yml`, `release.yml`; `dependabot.yml`, `CODEOWNERS`, issue templates, PR template (section 3). |
 | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `RELEASING.md`, `SECURITY.md`, `LICENSE` | As named. |
@@ -3387,7 +3387,7 @@ A test system is somebody's working video system. These rules are not optional.
 ## 8. Feature status
 
 The public sheet is **`site\src\data\features.json`**: update it in the same change as the feature. It
-is kept in line with the code (last checked row by row 2026-12-16); keep it there.
+is kept in line with the code (last checked row by row 2026-12-18); keep it there.
 
 - **Rows** (`areas`): one per thing Milestone's Management Client, Smart Client or Web and Mobile Client offers, each
   with one status: `built`, `differ` (the need met in OpenXClient's own way) or `missing`. Built is built: the public texts
@@ -3414,7 +3414,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   permissions, Clear with preview).
 - Reports: roles and users (daily, on demand), camera permissions.
 - A page for each area of the Configuration, opened by its rail button and by its top row in the tree; the Overview
-  without a tree beside it (4.5). Not seen in a browser yet.
+  without a tree beside it (4.5).
 - Tree with hardware directly under the recorder, device groups, multi-select, context menus, drag and
   drop.
 - Hardware: add wizard with manual scan and Express scan (the
@@ -3450,15 +3450,16 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
   cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
   somebody else or to nobody, change of the priority and comment for one alarm or several.
-- Rules and events (6.17): rules (event, interval, recurring; the one-sentence page; copy, delete, made
-  off without ever being live; an unreadable rule removed by an administrator), alarm definitions
+- Rules and events (6.17): rules (event, interval, recurring; the page as a card When → If → Then → Until; the list grouped by
+  Group by; copy, delete, several deleted together, made off without ever being live; an unreadable rule removed by an administrator), alarm definitions
   (three parts, wizard, copy, delete), user-defined events (with Trigger), time profiles (with the calendar
   of a Calendar profile: appointments and series added, changed and removed; exercised against a real
   system on a throwaway profile, 2026-12-16), notification
   profiles, analytics and generic events. Exercised against a real system (2026-12) with log entries as
   actions that ran; rules with most other actions and with a plug-in stop action were made switched off, read back and
   deleted (6.17). The four settings of a Sunclock time profile were changed on a throwaway profile.
-- Rules exported to a JSON file and imported from one, every imported rule switched off (6.17).
+- Rules exported to a JSON file and imported from one, also of another system, with what this system lacks chosen anew, every
+  imported rule switched off (6.17).
 - XVideo-Wall (6.18, 4.5): entries for administrators; the events socket; the wall's tab in the Viewing mode of the
   users named. Seen working against a real system with a throwaway user-defined event (2026-12-16); views, a cell,
   nothing and "what showed before" with Show now.
@@ -3470,7 +3471,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
   view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
-  dashboard then); no button was pressed there. Not seen in a browser yet.
+  dashboard then); no button was pressed there.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
 
@@ -3524,7 +3525,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
 
-Not wanted for now: feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
+Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
@@ -3545,6 +3546,13 @@ hardware to another recording server and of hot standby.
   of generic events are set in the Management Client; a change of an appointment or series removes it
   and adds it anew; generic events with the expression types Search and Match are refused by
   Milestone 2026 R2; no webhooks; rights other than an administrator's not measured (6.17).
+- Rules grouped (Group by): the actions of all plug-ins stand under one heading "Plug-ins", and an event group of a plug-in
+  is named only once an event tree of a rule has been opened (until then "An event group of a plug-in") (4.5).
+- Rules from a file: a rule whose event only the other system has (its user-defined, generic and analytics events, the
+  events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not
+  imported; a rule Milestone stores without an event group is not taken back; every imported rule arrives switched off;
+  200 rules and 2 MB a file (6.17).
+- Cameras with a privacy mask are not shown, played or exported (6.12; planned).
 - `admin` follows Milestone within five minutes of use, not at once (5.1).
 - Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
 - A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it (4.5).
@@ -3729,11 +3737,15 @@ signing, review of the "not planned" rows of the feature table.
 ## 10. Release, documentation site, offline documentation
 
 - The process is in **`RELEASING.md`**, with the order of a build that carries the documentation, the
-  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.4.0` (`Cargo.toml`, with
+  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.5.0` (`Cargo.toml`, with
   `license = "MIT"` and the repository address).
 - `release.yml`: tests, documentation, installer, release; started by hand it is a dry run that builds, installs
   and removes the MSI on the runner and publishes nothing. The MSI is unsigned; say so in release notes.
-- `CHANGELOG.md` gets an entry with every user-visible change.
+- `CHANGELOG.md` gets an entry with every user-visible change, **as short as possible** (owner's rule, 2026-12-18): one
+  simple, useful line per user-visible feature or fix, at a high level, in the form `- **<Short name>**: <one sentence of
+  what the user can do now>.`, for example `- **Rules grouped**: The list of rules can be grouped by several categories.`
+  Where there are limits the line says "see the docs for the limits" instead of listing them. No internals, no
+  sub-bullets, no measurements, no route names; small fixes are grouped into a few lines. Older entries are not rewritten.
 - `site\` builds the public website (`pages.yml`: on every push to `main` that changes `site/` or
   `CHANGELOG.md`, after every release, and by hand) and the offline copy in `web\docs\` that the product carries (section 3). Help texts live there, not
   in the page.
