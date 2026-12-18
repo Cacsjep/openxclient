@@ -1503,10 +1503,27 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   const undress = onClient(dress);
 
+  // The tab is centred in the pane, the room kept for it in the row of the controls; where the two differ (the groups beside it
+  // are of unequal width and one overflows its half) the tab goes to its room, so that both sides of it look alike.
+  function centreTab() {
+    if (bar.hidden) { tab.style.translate = ''; return; }
+    const g = gap.getBoundingClientRect();
+    const t = tab.getBoundingClientRect();
+    // Narrow, the tab has a row of its own (`.vw-gap` in `app.css`) and stays centred in the pane.
+    if (!g.width || Math.abs(g.top - leftCtl.getBoundingClientRect().top) > 4) { tab.style.translate = ''; return; }
+    const was = parseFloat(tab.style.translate) || 0;
+    const off = Math.round(was + (g.left + g.right) / 2 - (t.left + t.right) / 2);
+    tab.style.translate = off ? `${off}px 0` : '';
+  }
+  const centring = new ResizeObserver(() => centreTab());
+  centring.observe(bar);
+
   function paintBar() {
     const archive = mode === 'archive' && !!session;
     bar.hidden = !archive;
-    gap.style.width = `${tab.offsetWidth}px`;
+    // The room of the tab counts its two curved flanks (14 px each, the kit's `.notch.bc`), so the buttons keep the row's gap to them.
+    gap.style.width = `${tab.offsetWidth + 28}px`;
+    centreTab();
     tabShow(tab.matches(':hover'));
     modeSeg.toggleAttribute('disabled', !shown && !configure); // with nothing shown only the way to the Configuration is of use
     el.classList.toggle('is-archive', archive);
@@ -1936,6 +1953,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       document.removeEventListener('keydown', onKey);
       undress();
       endCells();
+      centring.disconnect();
       el.remove();
     },
   };
