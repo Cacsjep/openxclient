@@ -470,7 +470,7 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, axum::ext
     // Milestone may repeat the login in why it refused: the user name of My Milestone is not said either.
     let done = done.map_err(|mut e| {
         if let (Act::Online { user, .. }, Some(why)) = (&act, e.1["error"].as_str()) {
-            e.1["error"] = json!(why.replace(user.as_str(), "***"));
+            e.1["error"] = json!(super::devadmin::without_word(why, user));
         }
         e
     });

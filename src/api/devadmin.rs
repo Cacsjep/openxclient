@@ -312,9 +312,34 @@ fn reason(ended: &Value) -> &str {
 /// Also without a user name that is an e-mail address: the login of My Milestone of a licence activation, which a
 /// reason written later ("Task ended") must not carry. The login of a device ("root") stays: it says which one failed.
 fn reason_without_secrets(ended: &Value) -> String {
-    let mut out = secret_values(ended);
-    out.extend(ended["userName"].as_str().filter(|u| u.contains('@')).map(str::to_string));
-    out.iter().fold(reason(ended).to_string(), |why, secret| why.replace(secret.as_str(), "***"))
+    let why = secret_values(ended).iter().fold(reason(ended).to_string(), |why, secret| why.replace(secret.as_str(), "***"));
+    // A login of My Milestone is not said in any form (5.5); a login of a device only when it is an address.
+    let activation = ended["taskType"] == "ActivateLicense" || ended.get("activationAutomatic").is_some();
+    match ended["userName"].as_str().filter(|u| activation || u.contains('@')) {
+        Some(user) => without_word(&why, user),
+        None => why,
+    }
+}
+
+/// `text` with `word` put as "***" only where it stands as a whole word: a short login such as "ops" is not
+/// taken out of "stops".
+pub(super) fn without_word(text: &str, word: &str) -> String {
+    if word.is_empty() {
+        return text.to_string();
+    }
+    let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in text.match_indices(word) {
+        if at < from || inside(text[..at].chars().next_back()) || inside(text[at + word.len()..].chars().next()) {
+            continue;
+        }
+        out.push_str(&text[from..at]);
+        out.push_str("***");
+        from = at + word.len();
+    }
+    out.push_str(&text[from..]);
+    out
 }
 
 /// A task is asked about often while it is young and once a second after ten seconds.
@@ -1184,6 +1209,11 @@ mod tests {
         assert!(reason_without_secrets(&ended).contains("did not take *** for root"), "{}", reason_without_secrets(&ended));
         let licence = json!({ "state": "Error", "userName": "owner@mail.example", "errorText": "My Milestone refused owner@mail.example." });
         assert_eq!(reason_without_secrets(&licence), "My Milestone refused ***.");
+        // A login of My Milestone that is no address is taken out too, but only as a whole word.
+        let short = json!({ "state": "Error", "taskType": "ActivateLicense", "userName": "ops", "errorText": "Activation stops: ops may not activate." });
+        assert_eq!(reason_without_secrets(&short), "Activation stops: *** may not activate.");
+        assert_eq!(without_word("ops, ops_x and (ops)", "ops"), "***, ops_x and (***)");
+        assert_eq!(without_word("nothing", ""), "nothing");
     }
 
     #[test]
