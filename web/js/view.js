@@ -26,6 +26,9 @@ import { dashboardShown } from './dashboard.js';
 import { go as goConfig } from './nav.js';
 
 const I = {
+  // A privacy mask lifted, and one that is painted (Material Design Icons "eye", "eye-off").
+  unmask: svg('M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z'),
+  remask: svg('M11.83,9L15,12.16C15,12.11 15,12.05 15,12A3,3 0 0,0 12,9C11.94,9 11.89,9 11.83,9M7.53,9.8L9.08,11.35C9.03,11.56 9,11.77 9,12A3,3 0 0,0 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17A5,5 0 0,1 7,12C7,11.21 7.2,10.47 7.53,9.8M2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.81,19.08L19.73,22L21,20.73L3.27,3M12,7A5,5 0 0,1 17,12C17,12.64 16.87,13.26 16.64,13.82L19.57,16.75C21.07,15.5 22.27,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8,5.2L10.17,7.35C10.74,7.13 11.35,7 12,7Z'),
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
   move: svg('M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z'),
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
@@ -1070,6 +1073,33 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return { el, destroy() { cancelAnimationFrame(frame); canvas.width = canvas.height = 2; } };
   }
 
+  /** The button that lifts the liftable areas of a camera's privacy mask: there only for who may (the service says so). */
+  function liftTool(c, tool) {
+    const b = tool(I.unmask, 'Lift the privacy mask', () => {
+      const first = c.same || c;
+      const v = mode === 'live' ? first.live : first.player;
+      if (v) v.lift(!v.privacy.lifted);
+    }, ' lift');
+    b.hidden = true;
+    const first = c.same || c;
+    const v = mode === 'live' ? first.live : first.player;
+    if (v) setTimeout(() => paintLift(c.cam.id, v.privacy));
+    return b;
+  }
+  /** Every cell of a camera says whether its mask may be lifted and whether it is; a lift that ended or was refused says why. */
+  function paintLift(id, p) {
+    for (const c of cells) {
+      if (c.cam?.id !== id) continue;
+      const b = c.box.querySelector('.vw-tool.lift');
+      if (!b) continue;
+      b.hidden = !p.may;
+      const tip = p.lifted ? 'Put the privacy mask back' : 'Lift the privacy mask';
+      if (b.dataset.tip !== tip) { b.innerHTML = p.lifted ? I.remask : I.unmask; b.dataset.tip = tip; b.setAttribute('aria-label', tip); }
+      b.classList.toggle('on', !!p.lifted);
+    }
+    if (p.text) toast(p.text, { kind: 'warn' });
+  }
+
   function liveInto(c, size) {
     const before = c.live?.el.querySelector('canvas');
     const poster = before && before.width > 16 ? before : null;
@@ -1080,7 +1110,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const now = cells.find((x) => x.live === next); // a connection kept for another tab or layout is in another cell by now
       if (now) sharpen(now);
     };
-    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster, onSize, large: cells.length === 1 });
+    // A lift goes along to the new connection of the camera, with its end.
+    const lift = c.live?.privacy.lifted ? c.live.liftUntil : 0;
+    const next = liveView({ cameraId: c.cam.id, name: c.cam.name, size, open: false, poster, onSize, large: cells.length === 1, lift, onPrivacy: (p) => paintLift(c.cam.id, p) });
     if (c.live) { c.live.el.replaceWith(next.el); c.live.destroy(); } else c.box.prepend(next.el);
     c.live = next;
     c.size = size;
@@ -1227,7 +1259,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const once = withCam.filter((c) => !firstOf.has(c.cam.id) && firstOf.set(c.cam.id, c));
       const played = once.slice(0, playMost);
       if (once.length > playMost) toast(`Recordings are played for ${playMost} cameras at once: ${plural(once.length - playMost, 'camera')} of this view ${once.length - playMost === 1 ? 'is' : 'are'} not played.`, { kind: 'warn' });
-      session = archiveSession({ cameras: played.map((c) => ({ id: c.cam.id, name: c.cam.name })), time: startAt || moment?.time || Date.now() - 15000, play: startAt ? 0 : moment?.play || 0, onClock, onEnd: (text, state) => { if (state === 'reason') { setTimeout(() => reasonRefused(text)); return; } said.dataset.own = '1'; said.textContent = text; } });
+      session = archiveSession({ cameras: played.map((c) => ({ id: c.cam.id, name: c.cam.name })), time: startAt || moment?.time || Date.now() - 15000, play: startAt ? 0 : moment?.play || 0, onClock, onPrivacy: (n, p) => { if (played[n]) paintLift(played[n].cam.id, p); }, onEnd: (text, state) => { if (state === 'reason') { setTimeout(() => reasonRefused(text)); return; } said.dataset.own = '1'; said.textContent = text; } });
       startAt = 0;
       played.forEach((c, n) => { c.player = session.cells[n]; c.box.prepend(c.player.el); });
       for (const c of withCam) {
@@ -1253,6 +1285,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
+        liftTool(c, tool),
         mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
         mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name)), ' preset') : null,

@@ -95,9 +95,8 @@ camera: add and remove.
 - Per kind of mask how it covers: blurring from light to heavy, or **Solid**.
 
 :::note
-While privacy masking is on for a camera, OpenXClient does not show this camera live or in Archive and does not
-export it: it would have to show the picture without the mask. On this tab the picture is shown plain so you can
-paint.
+While privacy masking is on for a camera, OpenXClient shows it live and in Archive with the mask painted over
+the picture by your browser, and does not export it. Here the mask you paint is drawn over that picture.
 :::
 
 ## Not built

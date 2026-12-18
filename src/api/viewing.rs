@@ -869,9 +869,10 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
         return crate::archive::refuse_without_reason(who, super::reasons::ARCHIVE_FIRST, &headers, app.secure, ws);
     }
     let seen = me.sees(&app, false).await;
-    let cameras: Vec<crate::archive::Asked> = ids.iter().map(|id| crate::archive::Asked { camera: id.clone(), allowed: may(&seen, id, |s| &s.playback) }).collect();
+    let cameras: Vec<crate::archive::Asked> = ids.iter().map(|id| crate::archive::Asked { camera: id.clone(), allowed: may(&seen, id, |s| &s.playback), lift: may(&seen, id, |s| &s.lift) }).collect();
     let token = cookie(&headers);
     let own = super::presets::token_of(&me);
+    let lift = super::may_lift(&app, &me, token.clone());
     let app_of = app.clone();
     let allowed: crate::live::Allowed = Arc::new(move || {
         let (app, me, ids, token, seen) = (app_of.clone(), me.clone(), ids.clone(), token.clone(), seen.clone());
@@ -881,7 +882,7 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
             signed_in && me.sees(&app, false).await.is_none_or(|now| ids.iter().all(|id| !seen.as_ref().is_some_and(|then| then.playback.contains(id)) || now.playback.contains(id)))
         })
     });
-    crate::archive::upgrade(app.archive.clone(), who, own, cameras, time, reason, &headers, app.secure, allowed, ws)
+    crate::archive::upgrade(app.archive.clone(), who, own, cameras, time, reason, &headers, app.secure, allowed, lift, ws)
 }
 
 /// `GET /api/archive/timelines?cameras=id,id&from=ms&to=ms&count=n`: where each of these cameras

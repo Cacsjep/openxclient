@@ -20,6 +20,7 @@ mod milestone;
 mod models;
 mod mslog_names;
 mod mslogs;
+mod privacy;
 mod ptz;
 mod recorders;
 mod report;

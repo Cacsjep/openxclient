@@ -3,7 +3,8 @@
 //!
 //! The video is passed on as the camera made it (H.264 or H.265); nothing is decoded here. A
 //! browser that cannot play it asks for pictures instead, which the recording server converts
-//! to JPEG. A camera with a privacy mask is not shown at all.
+//! to JPEG. The privacy mask of a camera is handed to every browser before the first picture it
+//! covers, and the page paints it (privacy.rs).
 //!
 //! The life of a connection follows MilestoneMobile, lib/player/live_controller.dart, with what
 //! was measured on a real XProtect 26.2: a camera without license or without connection is
@@ -30,6 +31,7 @@ use tokio::sync::{broadcast, watch};
 use crate::h26x::{self, Codec, Params, Sets};
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::milestone::{Milestone, MsError};
+use crate::privacy::{self, Mask};
 use crate::recorders::{self, Recorder, Recorders};
 use crate::store::Store;
 use crate::sync::Conn;
@@ -69,8 +71,10 @@ pub struct Pace {
     pub no_video: Duration,
     /// A stream that ran this long counts as healthy: the next failure starts the steps anew.
     pub healthy: Duration,
-    /// A masked camera is looked at again after this.
+    /// A camera whose privacy mask cannot be read is looked at again after this.
     pub masked: Duration,
+    /// How long a lift of a privacy mask lasts (`privacy::LIFT_FOR`).
+    pub lift: Duration,
     /// The waits before connecting again after the 1st, 2nd … failure in a row.
     pub steps: [Duration; 5],
     /// A ping to the browser this often; one that says nothing for three of them is gone.
@@ -84,7 +88,7 @@ pub struct Pace {
 impl Default for Pace {
     fn default() -> Pace {
         let s = Duration::from_secs;
-        Pace { linger: s(5), recheck: s(15), dial: s(5), watchdog: s(10), no_video: s(30), healthy: s(30), masked: s(60), steps: [s(1), s(2), s(5), s(10), s(15)], ping: s(20), send: s(10), place: s(10) }
+        Pace { linger: s(5), recheck: s(15), dial: s(5), watchdog: s(10), no_video: s(30), healthy: s(30), masked: s(60), lift: privacy::LIFT_FOR, steps: [s(1), s(2), s(5), s(10), s(15)], ping: s(20), send: s(10), place: s(10) }
     }
 }
 
@@ -107,6 +111,12 @@ const SLOW_WINDOW: Duration = Duration::from_secs(30);
 
 const CONNECTING: &str = "Connecting to the camera…";
 const TOO_SLOW: &str = "The connection is too slow for this video";
+/// Pictures of the camera's own video are held back until its privacy mask is known: until the
+/// header of the recording server says it ([M] 2026 R2: with the first or the second picture), or
+/// this many pictures or this long without one, when Config REST decides (privacy.rs).
+const HELD_PICTURES: usize = 3;
+const HELD_FOR: Duration = Duration::from_secs(2);
+const HELD_BYTES: usize = 32 * 1024 * 1024;
 const PICTURES_ASKED: &str = "This browser cannot play the camera's video. Showing pictures converted by the recording server instead.";
 
 // ---------- what a browser is told
@@ -221,6 +231,8 @@ pub enum Item {
     Frame(Frame),
     /// This camera cannot be shown as video: whoever watches moves to the pictures. With why.
     Fallback(String),
+    /// The privacy mask that holds for the pictures after it: none, or one.
+    Mask(Arc<Option<Mask>>),
 }
 
 /// A message for the browser.
@@ -236,6 +248,8 @@ pub enum Out {
 pub struct Relay {
     generation: Option<u32>,
     running: bool,
+    /// Who watches may lift the liftable areas of a mask (the page shows the button).
+    pub may_lift: bool,
 }
 
 impl Relay {
@@ -261,6 +275,7 @@ impl Relay {
                 self.running.then(|| Out::Binary(frame.wire.clone()))
             }
             Item::Fallback(_) => None,
+            Item::Mask(mask) => Some(Out::Text(privacy::word(mask.as_ref().as_ref(), self.may_lift, None))),
         }
     }
 
@@ -400,6 +415,8 @@ struct Shared {
     gop_bytes: usize,
     status: Option<(bool, bool)>,
     fallback: Option<String>,
+    /// The privacy mask of the pictures that were handed on; nothing before the first is known.
+    mask: Option<Arc<Option<Mask>>>,
 }
 
 pub struct Stream {
@@ -414,7 +431,7 @@ pub struct Stream {
 
 impl Stream {
     fn new(key: Key, limits: &Limits) -> Stream {
-        let shared = Shared { tx: broadcast::channel(QUEUE).0, state: State::new(Kind::Connecting, CONNECTING, None), config: None, generation: 0, gop: vec![], gop_bytes: 0, status: None, fallback: None };
+        let shared = Shared { tx: broadcast::channel(QUEUE).0, state: State::new(Kind::Connecting, CONNECTING, None), config: None, generation: 0, gop: vec![], gop_bytes: 0, status: None, fallback: None, mask: None };
         Stream { key, shared: Mutex::new(shared), viewers: watch::channel(0).0, people: Mutex::new(HashMap::new()), gop_frames: limits.gop_frames, gop_bytes: limits.gop_bytes }
     }
 
@@ -423,6 +440,8 @@ impl Stream {
             return vec![Item::Fallback(why.clone())];
         }
         let mut items = vec![Item::State(shared.state.clone())];
+        // Before any picture: a page paints the mask over every picture it draws.
+        items.extend(shared.mask.clone().map(Item::Mask));
         items.extend(shared.config.clone().map(Item::Config));
         if pictures {
             items.extend(shared.gop.iter().cloned().map(Item::Frame));
@@ -456,6 +475,16 @@ impl Stream {
         shared.gop.clear();
         shared.gop_bytes = 0;
         let _ = shared.tx.send(Item::State(shared.state.clone()));
+    }
+
+    /// The privacy mask of the pictures that follow, told when it changed.
+    fn mask(&self, mask: Option<Mask>) {
+        let mut shared = self.shared.lock().unwrap();
+        if shared.mask.as_ref().is_none_or(|was| **was != mask) {
+            let mask = Arc::new(mask);
+            shared.mask = Some(mask.clone());
+            let _ = shared.tx.send(Item::Mask(mask));
+        }
     }
 
     fn status(&self, recording: bool, motion: bool) {
@@ -922,6 +951,8 @@ pub struct Live {
     /// Whose watching of which camera Activity already has, see `note_watching`.
     noted: Noted,
     sockets: Sockets,
+    /// The privacy masks Config REST stores.
+    pub(crate) masks: privacy::Masks,
 }
 
 /// One person watching one stream. Dropping it is leaving.
@@ -971,7 +1002,7 @@ impl Live {
     }
 
     pub(crate) fn with(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>, limits: Limits, pace: Pace) -> Arc<Live> {
-        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default() })
+        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default(), masks: privacy::Masks::default() })
     }
 
     /// How many streams are open and how many viewers they have together, with the limits.
@@ -1051,6 +1082,11 @@ impl Live {
             Ok(place)
         });
         tokio::time::timeout_at(until, asking).await.ok().and_then(Result::ok).unwrap_or_else(|| Err(late()))
+    }
+
+    /// The privacy mask Config REST stores for a camera, read with the service account (privacy.rs).
+    pub(crate) async fn stored_mask(&self, camera: &str) -> Result<Option<Mask>, String> {
+        self.masks.of(&self.conn, camera).await
     }
 
     /// After a recording server could not be reached: where the camera is recorded is asked anew.
@@ -1202,6 +1238,17 @@ impl Live {
             Checked::Refused(_) | Checked::Unknown(_) => {}
         }
 
+        // The privacy mask Config REST stores. The recording server says it only with the camera's
+        // own video; as JPEG this is all there is (privacy.rs).
+        let rest = self.stored_mask(camera).await;
+        let jpeg = stream.key.mode == Mode::Jpeg;
+        if jpeg {
+            match privacy::settle(None, &rest) {
+                Ok(mask) => stream.mask(mask),
+                Err(why) => return self.mask_trouble(why),
+            }
+        }
+
         // What was said about the camera stays until there is something new to say: a picture, or
         // why there is none. Only trouble with the connection is replaced by "connecting".
         if matches!(stream.kind(), Kind::Unavailable | Kind::Error) {
@@ -1242,6 +1289,11 @@ impl Live {
         let mut running: Option<tokio::time::Instant> = None; // since the first key frame
         let mut last_packet = tokio::time::Instant::now();
         let mut last_picture = last_packet;
+        // No picture is handed on before its mask is known: those that come first wait here.
+        let mut settled = jpeg;
+        let mut held: Vec<Event> = vec![];
+        let mut held_bytes = 0usize;
+        let mut held_since: Option<tokio::time::Instant> = None;
         loop {
             let healthy = running.is_some_and(|since| since.elapsed() >= pace.healthy);
             let quiet = if lost { last_packet + pace.watchdog } else { (last_packet + pace.watchdog).min(last_picture + pace.no_video) };
@@ -1250,9 +1302,20 @@ impl Live {
                     // What the recording server does for a camera it has no picture of.
                     Event::Closed(_) if !heard => return again(Kind::Offline, "This camera is not available: the recording server closed the video connection without sending a picture.".into()),
                     Event::Closed(why) => return End::Lost(why, healthy),
-                    Event::Mask(mask) => {
-                        if imageserver::masked(&mask) {
-                            return End::Problem(Kind::Masked, "This camera has a privacy mask. OpenXClient does not show masked cameras.".into(), pace.masked);
+                    Event::Mask(value) => {
+                        let header = privacy::from_header(&value);
+                        if let Err(why) = &header {
+                            crate::warn!("live stream privacy mask not read camera={camera} {}", crate::log::kv("said", why));
+                        }
+                        match privacy::settle(Some(&header), &rest) {
+                            Ok(mask) => stream.mask(mask),
+                            Err(why) => return self.mask_trouble(why),
+                        }
+                        if !settled {
+                            settled = true;
+                            if let Some(why) = release(feed, stream, &mut held) {
+                                return End::Fallback(why);
+                            }
                         }
                     }
                     Event::Status(status) => {
@@ -1277,8 +1340,25 @@ impl Live {
                         heard = true;
                         last_packet = tokio::time::Instant::now();
                         last_picture = last_packet;
-                        if let Some(why) = feed.take(stream, picture) {
-                            return End::Fallback(why);
+                        if settled {
+                            if let Some(why) = feed.take(stream, picture) {
+                                return End::Fallback(why);
+                            }
+                        } else {
+                            held_bytes += match &picture { Event::Frame { data, .. } | Event::Jpeg { data, .. } => data.len(), _ => 0 };
+                            held.push(picture);
+                            held_since.get_or_insert(last_packet);
+                            // Without a header after a few pictures: what Config REST stores decides.
+                            if held.len() >= HELD_PICTURES || held_bytes > HELD_BYTES {
+                                match privacy::settle(None, &rest) {
+                                    Ok(mask) => stream.mask(mask),
+                                    Err(why) => return self.mask_trouble(why),
+                                }
+                                settled = true;
+                                if let Some(why) = release(feed, stream, &mut held) {
+                                    return End::Fallback(why);
+                                }
+                            }
                         }
                         if running.is_none() && stream.kind() == Kind::Live {
                             running = Some(last_packet);
@@ -1286,6 +1366,16 @@ impl Live {
                         }
                     }
                 },
+                _ = async { match held_since { Some(at) if !settled => tokio::time::sleep_until(at + HELD_FOR).await, _ => std::future::pending().await } } => {
+                    match privacy::settle(None, &rest) {
+                        Ok(mask) => stream.mask(mask),
+                        Err(why) => return self.mask_trouble(why),
+                    }
+                    settled = true;
+                    if let Some(why) = release(feed, stream, &mut held) {
+                        return End::Fallback(why);
+                    }
+                }
                 _ = tokio::time::sleep_until(quiet) => {
                     return End::Lost(if heard { format!("{} stopped sending video.", r.name) } else { format!("{} sends no video for this camera.", r.name) }, healthy);
                 }
@@ -1307,6 +1397,23 @@ impl Live {
     }
 }
 
+/// Hands on the pictures that waited for the privacy mask. Answers a sentence when the stream
+/// cannot be shown as video.
+fn release(feed: &mut Feed, stream: &Stream, held: &mut Vec<Event>) -> Option<String> {
+    held.drain(..).find_map(|picture| feed.take(stream, picture))
+}
+
+impl Live {
+    /// A camera whose privacy mask nobody can say, or which cannot be read: nothing is shown.
+    fn mask_trouble(&self, why: String) -> End {
+        if why == privacy::NOT_KNOWN {
+            End::Problem(Kind::Unavailable, why, self.pace.recheck)
+        } else {
+            End::Problem(Kind::Masked, why, self.pace.masked)
+        }
+    }
+}
+
 // ---------- the WebSocket
 
 /// `GET /api/live/{cameraId}?size=full|tile|<w>x<h>` (`Size::parse`), for a signed-in user: the WebSocket with the live
@@ -1314,8 +1421,10 @@ impl Live {
 /// along, so a page of another site is told apart here as for a request that changes something
 /// (`same_origin` in api.rs). `secure`: the service serves HTTPS.
 /// `allowed`: asked now and then while the socket is open, whether who watches still may (see `Allowed`).
+/// `lift`: whether who watches may lift the liftable areas of a privacy mask, as known at the
+/// opening (the page shows the button by it), and the question that is asked before a lift is granted.
 #[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
-pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
+pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, headers: &HeaderMap, secure: bool, allowed: Allowed, lift: (bool, privacy::MayLift), ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: &str| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
         return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service");
@@ -1325,7 +1434,7 @@ pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, h
     // The browser only ever sends a few words.
     // The socket lives on after the request: what it logs carries the id of the request that opened it.
     let rid = crate::log::rid();
-    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(live, socket, who, camera.to_string(), size, allowed)))
+    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(live, socket, who, camera.to_string(), size, allowed, lift)))
 }
 
 /// Whether who watches is still signed in and may still watch this camera: the video comes with
@@ -1346,6 +1455,54 @@ fn wanted(text: &str) -> Option<Mode> {
         "video" => Some(Mode::Video),
         _ => None,
     }
+}
+
+/// What a browser says of a lift of the privacy mask: lift the liftable areas or paint them again
+/// (`on`), of which cell (recordings), and whether it is a lift of before that a new connection asks again (`again`).
+pub(crate) struct LiftAsked {
+    pub on: bool,
+    pub cell: Option<u64>,
+    pub again: bool,
+}
+
+pub(crate) fn lift_asked(text: &str) -> Option<LiftAsked> {
+    let message: Value = serde_json::from_str(text).ok()?;
+    (message["type"] == "lift").then_some(())?;
+    Some(LiftAsked { on: message["on"].as_bool()?, cell: message["cell"].as_u64(), again: message["again"] == true })
+}
+
+/// Writes down a lift of a privacy mask that was granted, or refused: an Activity entry and a line
+/// each. A lift asked again by the next connection of the same view (the page carries it on, a
+/// cell that changes its size connects anew) is a line, but no new entry within ten minutes of
+/// the lift it carries on. Every lift pressed for is an entry.
+pub(crate) fn note_lift(live: &Arc<Live>, noted: &Noted, who: &str, camera: &str, how: &'static str, granted: bool, again: bool) {
+    let key = format!("lift {camera} {how}");
+    let new = match (granted, again) {
+        (false, _) => true,
+        (true, true) => note_watching(noted, who, &key, Instant::now()),
+        (true, false) => {
+            noted.lock().unwrap_or_else(|e| e.into_inner()).insert((who.to_lowercase(), key.to_lowercase()), Instant::now());
+            true
+        }
+    };
+    crate::info!("privacy mask lift {} camera={camera} in={how} minutes={} {}", if granted { "granted" } else { "refused" }, privacy::LIFT_FOR.as_secs() / 60, crate::log::kv("user", who));
+    if !new {
+        return;
+    }
+    let (live, who, camera) = (live.clone(), who.to_string(), camera.to_string());
+    crate::log::spawn(async move {
+        let name = live.name(&camera).await;
+        if granted {
+            live.store.audit(&who, "Privacy mask lifted", &format!("{name}, {how}, for {} minutes", privacy::LIFT_FOR.as_secs() / 60), true);
+        } else {
+            live.store.audit(&who, "Privacy mask lifted", &format!("{name}, {how} ({})", privacy::NO_LIFT), false);
+        }
+    });
+}
+
+/// A lift that ends: put back by who looked, its time over, the right gone, or the view closed.
+pub(crate) fn note_lift_ended(who: &str, camera: &str, how: &'static str, why: &str) {
+    crate::info!("privacy mask back camera={camera} in={how} {} {}", crate::log::kv("why", why), crate::log::kv("user", who));
 }
 
 /// How long someone watched, in words.
@@ -1386,7 +1543,7 @@ pub(crate) fn note_watching(noted: &Noted, who: &str, camera: &str, now: Instant
     true
 }
 
-async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, size: Size, allowed: Allowed) {
+async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, size: Size, allowed: Allowed, (may_lift, lift): (bool, privacy::MayLift)) {
     let (sink, mut source) = socket.split();
     let pace = live.pace.clone();
     let mut page = Browser::new(sink, pace.send);
@@ -1418,6 +1575,12 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
     let mut heard = Instant::now();
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + pace.ping, pace.ping);
     let mut check = Recheck::new(allowed, pace.ping * 3);
+    // Lifting the liftable areas of the mask: asked of Milestone before it is granted, and again
+    // with every ping while it lasts. The page paints those areas again unless it is told it is granted.
+    let lift_of = { let camera = camera.clone(); let lift = lift.clone(); Arc::new(move || lift(camera.clone())) as Ask<bool> };
+    let mut lifting = Recheck::new(lift_of, pace.ping * 3);
+    let (mut lift_wanted, mut lifted, mut lift_again) = (false, false, false);
+    let mut lift_ends = tokio::time::Instant::now();
 
     macro_rules! say {
         ($kind:expr, $text:expr, $retry:expr) => {
@@ -1438,7 +1601,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
             }
             match live.join(&Key { camera: camera.clone(), mode, size: size.for_mode(mode) }, &who) {
                 Ok(mut joined) => {
-                    relay = Relay::default();
+                    relay = Relay { may_lift, ..Relay::default() };
                     let mut moved = false;
                     for item in std::mem::take(&mut joined.first) {
                         if let Item::Fallback(why) = &item {
@@ -1504,6 +1667,16 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
             message = source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     heard = Instant::now();
+                    if let Some(LiftAsked { on, again, .. }) = lift_asked(text.as_str()) {
+                        (lift_wanted, lift_again) = (on, again);
+                        if on {
+                            lifting.begin();
+                        } else if lifted {
+                            lifted = false;
+                            note_lift_ended(&who, &camera, "live", "put back");
+                            open = page.say(privacy::lift_word(false, None, None)).await;
+                        }
+                    }
                     if let Some(mode) = wanted(text.as_str()) {
                         // Asking for video again is also asking to try a camera's video again.
                         let only = live.pictures_only(&camera).is_some();
@@ -1532,6 +1705,9 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                     break;
                 }
                 check.begin();
+                if lifted {
+                    lifting.begin();
+                }
                 open = page.ping().await;
             }
             still = check.answer() => {
@@ -1540,6 +1716,26 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
                     reason = "signed out or no longer allowed";
                     break;
                 }
+            }
+            may = lifting.answer() => {
+                if may && lift_wanted && !lifted {
+                    (lifted, lift_ends) = (true, tokio::time::Instant::now() + pace.lift);
+                    note_lift(&live, &live.noted, &who, &camera, "live", true, lift_again);
+                    open = page.say(privacy::lift_word(true, None, None)).await;
+                } else if !may && (lift_wanted || lifted) {
+                    if lifted {
+                        note_lift_ended(&who, &camera, "live", "no longer allowed");
+                    } else {
+                        note_lift(&live, &live.noted, &who, &camera, "live", false, lift_again);
+                    }
+                    (lift_wanted, lifted) = (false, false);
+                    open = page.say(privacy::lift_word(false, Some(privacy::NO_LIFT), None)).await;
+                }
+            }
+            _ = tokio::time::sleep_until(lift_ends), if lifted => {
+                (lift_wanted, lifted) = (false, false);
+                note_lift_ended(&who, &camera, "live", "its time is over");
+                open = page.say(privacy::lift_word(false, Some(privacy::LIFT_OVER), None)).await;
             }
             _ = door.stopping() => {
                 reason = STOPPING;
@@ -1586,6 +1782,7 @@ pub(crate) mod tests {
             Item::Status { .. } => "status".into(),
             Item::Frame(frame) => (if frame.key { "key" } else { "delta" }).into(),
             Item::Fallback(_) => "fallback".into(),
+            Item::Mask(mask) => (if mask.is_some() { "mask" } else { "mask:none" }).into(),
         }
     }
 
@@ -2010,8 +2207,16 @@ pub(crate) mod tests {
 
     pub(crate) struct Script {
         pub does: Does,
-        /// The pictures carry a privacy mask: said with the first picture after it changed.
+        /// The pictures carry a privacy mask: said in base64 with the second picture of a
+        /// connection (as measured) and when it changes; without, "none" with the first.
         pub mask: bool,
+        /// The `PrivacyMask` header says this instead (something that is no mask).
+        pub bad_header: Option<&'static str>,
+        /// No `PrivacyMask` header comes at all.
+        pub no_header: bool,
+        /// The mask Config REST stores (`privacyMaskXml`), and whether its reading fails.
+        pub stored: Option<String>,
+        pub rest_fails: bool,
         /// Recordings before this time are outside the time limit of the role.
         pub locked_before: u64,
         /// The camera has lost its connection: status says so, and no pictures come.
@@ -2054,6 +2259,18 @@ pub(crate) mod tests {
         pub looked_up: Vec<String>,
     }
 
+    impl Script {
+        /// The `PrivacyMask` header line of a picture, when `now` it is said.
+        pub(crate) fn mask_header(&self, now: bool) -> String {
+            match (now, self.no_header, self.bad_header, self.mask) {
+                (false, ..) | (_, true, ..) => String::new(),
+                (_, _, Some(bad), _) => format!("PrivacyMask: {bad}\r\n"),
+                (_, _, _, true) => format!("PrivacyMask: {}\r\n", crate::privacy::tests::header(crate::privacy::tests::MEASURED)),
+                _ => "PrivacyMask: none\r\n".into(),
+            }
+        }
+    }
+
     pub(crate) struct Fake {
         pub base: String,
         pub script: Arc<Mutex<Script>>,
@@ -2063,7 +2280,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2132,6 +2349,10 @@ pub(crate) mod tests {
 
         fn answer(head: &str, body: &str, base: &str, script: &Mutex<Script>) -> (u16, String) {
             let line = head.lines().next().unwrap_or("");
+            if line.contains("/privacyProtections") {
+                let script = script.lock().unwrap();
+                return if script.rest_fails { (500, String::new()) } else { (200, json!({ "array": [{ "enabled": script.stored.is_some(), "privacyMaskXml": script.stored.clone().unwrap_or_default() }] }).to_string()) };
+            }
             if let Some(id) = line.split("/cameras/").nth(1).and_then(|rest| rest.split([' ', '?', '/']).next()) {
                 script.lock().unwrap().looked_up.push(id.to_string());
             }
@@ -2253,7 +2474,7 @@ pub(crate) mod tests {
                                 } else {
                                     let resized = script.resized_from;
                                     let packets: Vec<Vec<u8>> = (0..script.group_pictures).map(|i| video(0x000A, i == 0 || resized == Some(i), start + i * 40, &if i == 0 { h264_key(1280, 720, 400) } else if resized == Some(i) { h264_key(640, 480, 400) } else { h264_delta(100) })).collect();
-                                    group(id, prev, start, next, if script.mask { "PrivacyMask: <mask><rect x=\"0\" y=\"0\"/></mask>\r\n" } else { "PrivacyMask: none\r\n" }, &packets)
+                                    group(id, prev, start, next, &script.mask_header(true), &packets)
                                 }
                             }
                         }
@@ -2312,7 +2533,7 @@ pub(crate) mod tests {
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
-                        let (mask, lost, quiet) = { let script = script.lock().unwrap(); (script.mask, script.lost, script.quiet) };
+                        let (mask, lost, quiet, said) = { let script = script.lock().unwrap(); (script.mask, script.lost, script.quiet, script.mask_header(n == 0 && !script.mask || n == 1 && script.mask)) };
                         if quiet {
                             continue;
                         }
@@ -2323,9 +2544,12 @@ pub(crate) mod tests {
                             out.extend(status(true, false, true, lost));
                         }
                         if !lost {
-                            // The header comes with the first picture and when the mask changes.
-                            let extra = if mask != was_masked { "PrivacyMask: <mask><rect x=\"0\" y=\"0\"/></mask>\r\n" } else if n == 0 { "PrivacyMask: none\r\n" } else { "" };
-                            was_masked = mask;
+                            // The header comes with the first picture (a mask with the second, as
+                            // measured) and when the mask changes; as JPEG never ([M] 2026 R2).
+                            let extra = if as_jpeg { String::new() } else if mask != was_masked && n > 0 { script.lock().unwrap().mask_header(true) } else { said };
+                            if n > 0 || !mask {
+                                was_masked = mask;
+                            }
                             let body = if as_jpeg {
                                 jpeg(640, 360, 300)
                             } else if mpeg4 {
@@ -2333,7 +2557,7 @@ pub(crate) mod tests {
                             } else {
                                 video(0x000A, begins, time, &if begins { h264_key(1280, 720, 400) } else { h264_delta(100) })
                             };
-                            out.extend(response(time, extra, &body));
+                            out.extend(response(time, &extra, &body));
                         }
                         n += 1;
                         if socket.write_all(&out).await.is_err() {
@@ -2362,7 +2586,7 @@ pub(crate) mod tests {
     /// Everything waits a fraction of what it waits in service.
     pub(crate) fn fast() -> Pace {
         let ms = Duration::from_millis;
-        Pace { linger: ms(300), recheck: ms(300), dial: ms(3000), watchdog: ms(400), no_video: ms(1500), healthy: ms(30_000), masked: ms(300), steps: [ms(50), ms(100), ms(150), ms(200), ms(250)], ping: ms(20_000), send: ms(10_000), place: ms(10_000) }
+        Pace { linger: ms(300), recheck: ms(300), dial: ms(3000), watchdog: ms(400), no_video: ms(1500), healthy: ms(30_000), masked: ms(300), lift: ms(600), steps: [ms(50), ms(100), ms(150), ms(200), ms(250)], ping: ms(20_000), send: ms(10_000), place: ms(10_000) }
     }
 
     pub(crate) struct Bench {
@@ -2455,8 +2679,9 @@ pub(crate) mod tests {
         let key = key_of(CAMERA, Mode::Video, Size::Full);
         let mut one = Watch::join(&b.live, &key);
         let seen = one.until("delta").await;
-        // The state at once, then live, the decoder set-up, the key frame, and the pictures after it.
-        assert_eq!(without_status(&seen), ["state:connecting", "state:live", "config:h264", "key", "delta"]);
+        // The state at once, that there is no privacy mask, then live, the decoder set-up, the key
+        // frame, and the pictures after it.
+        assert_eq!(without_status(&seen), ["state:connecting", "mask:none", "state:live", "config:h264", "key", "delta"]);
         assert_eq!(*state_of(&seen[0]), State { kind: Kind::Connecting, text: CONNECTING.into(), retry_in: None });
         let config = seen.iter().find_map(|item| if let Item::Config(c) = item { Some(c.clone()) } else { None }).unwrap();
         assert_eq!((config.codec.as_str(), config.kind, config.width, config.height), ("avc1.640028", "h264", 1280, 720));
@@ -2472,9 +2697,9 @@ pub(crate) mod tests {
         one.until("delta").await;
         let mut two = Watch::join(&b.live, &key);
         let first: Vec<Item> = two.first.iter().cloned().collect();
-        assert_eq!(words(&first)[..4], ["state:live", "config:h264", "key", "delta"]);
+        assert_eq!(words(&first)[..5], ["state:live", "mask:none", "config:h264", "key", "delta"]);
         assert_eq!(words(&first).last().unwrap(), "status");
-        assert!(matches!(&first[1], Item::Config(c) if c.generation == config.generation));
+        assert!(matches!(&first[2], Item::Config(c) if c.generation == config.generation));
         let mut times = vec![];
         for _ in 0..(first.len() + 25) {
             if let Item::Frame(frame) = two.next().await {
@@ -2485,7 +2710,7 @@ pub(crate) mod tests {
         assert_eq!(b.fake.get(|s| (s.connects.len(), s.lives.len(), s.open)), (1, 1, 1), "one connection for both");
         assert_eq!(b.fake.get(|s| s.checks), 1);
         let (connect, live) = b.fake.get(|s| (s.connects[0].clone(), s.lives[0].clone()));
-        assert!(connect.contains(&format!("<cameraid>{CAMERA}</cameraid><alwaysstdjpeg>no</alwaysstdjpeg><connectparam>id={CAMERA}&amp;connectiontoken=TOKEN#1#stand-in//ServerConnector#</connectparam>")));
+        assert!(connect.contains(&format!("<cameraid>{CAMERA}</cameraid><alwaysstdjpeg>no</alwaysstdjpeg><clientcapabilities><privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion></clientcapabilities><connectparam>id={CAMERA}&amp;connectiontoken=TOKEN#1#stand-in//ServerConnector#</connectparam>")));
         assert!(live.contains("<methodname>live</methodname><compressionrate>100</compressionrate>") && !live.contains("adaptivestreaming"));
 
         // A renewed token is handed to the open connection.
@@ -2514,7 +2739,7 @@ pub(crate) mod tests {
         }
         // Whoever comes after that gets a new connection.
         let mut three = Watch::join(&b.live, &key);
-        assert_eq!(without_status(&three.until("key").await), ["state:connecting", "state:live", "config:h264", "key"]);
+        assert_eq!(without_status(&three.until("key").await), ["state:connecting", "mask:none", "state:live", "config:h264", "key"]);
         assert_eq!(b.fake.get(|s| s.connects.len()), 2);
     }
 
@@ -2569,28 +2794,106 @@ pub(crate) mod tests {
         assert_eq!(b.live.streams.lock().unwrap().len(), 1);
     }
 
+    fn no_lift() -> (bool, privacy::MayLift) {
+        (false, Arc::new(|_| Box::pin(async { false })))
+    }
+
+    /// The mask a viewer was told last before this many items.
+    fn mask_before(items: &[Item]) -> Option<Option<Mask>> {
+        items.iter().rev().find_map(|item| match item {
+            Item::Mask(mask) => Some((**mask).clone()),
+            _ => None,
+        })
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_mask_that_appears_stops_the_video_at_once() {
+    async fn the_mask_of_a_camera_is_told_before_its_first_picture_to_who_watches_and_who_joins() {
+        let b = bench(Limits::default()).await;
+        b.fake.set(|s| s.mask = true);
+        let key = key_of(CAMERA, Mode::Video, Size::Full);
+        let mut one = Watch::join(&b.live, &key);
+        let seen = one.until("key").await;
+        // The mask came with the second picture: the first waited for it.
+        let first = seen.iter().position(|item| matches!(item, Item::Frame(_))).unwrap();
+        let measured = crate::privacy::from_header(&crate::privacy::tests::header(crate::privacy::tests::MEASURED)).unwrap();
+        assert_eq!(mask_before(&seen[..first]), Some(measured.clone()), "{:?}", words(&seen));
+        assert!(!words(&seen).contains(&"mask:none".to_string()), "{:?}", words(&seen));
+        // Every recording server connection says it masks pictures itself.
+        assert!(b.fake.get(|s| s.connects.iter().all(|c| c.contains("<privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion>"))));
+        one.until("delta").await;
+        let two = Watch::join(&b.live, &key);
+        let first: Vec<String> = two.first.iter().map(word).collect();
+        assert_eq!(&first[..2], ["state:live", "mask"], "{first:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mask_that_appears_is_told_before_the_picture_it_covers() {
         let b = bench(Limits::default()).await;
         let key = key_of(CAMERA, Mode::Video, Size::Full);
         let mut one = Watch::join(&b.live, &key);
-        one.until("delta").await;
+        let seen = one.until("delta").await;
+        assert_eq!(mask_before(&seen), Some(None));
         b.fake.set(|s| s.mask = true);
-        let seen = one.until("state:masked").await;
-        assert_eq!(*state_of(seen.last().unwrap()), State { kind: Kind::Masked, text: "This camera has a privacy mask. OpenXClient does not show masked cameras.".into(), retry_in: Some(1) });
-        // No picture after that, to nobody: not to who watches, not to who joins. (The stand-in
-        // says the mask again with the first picture of every new connection.)
-        let seen = one.during(fast().masked * 3).await;
-        assert!(!seen.is_empty() && seen.iter().all(|item| word(item) == "state:masked"), "{:?}", words(&seen));
-        let mut two = Watch::join(&b.live, &key);
-        let first: Vec<Item> = two.first.drain(..).collect();
-        assert_eq!(words(&first), ["state:masked", "config:h264", "status"]);
-        assert!(!two.during(fast().masked * 2).await.iter().any(|item| matches!(item, Item::Frame(_))));
-        assert!(b.fake.get(|s| s.connects.len()) >= 3, "the camera is looked at again, in case the mask is taken away");
-        // The mask is gone: the video comes back by itself.
+        let seen = one.until("mask").await;
+        assert!(matches!(seen.last(), Some(Item::Mask(mask)) if mask.is_some()));
+        assert!(matches!(one.next().await, Item::Frame(_) | Item::Status { .. }));
+        // And when it goes, that too is said.
         b.fake.set(|s| s.mask = false);
+        one.until("mask:none").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mask_that_cannot_be_read_shows_nothing_of_the_camera() {
+        let b = bench(Limits::default()).await;
+        b.fake.set(|s| (s.mask, s.bad_header) = (true, Some("PG1hc2s+PC9tYXNrPg==")));
+        let key = key_of(CAMERA, Mode::Video, Size::Full);
+        let mut one = Watch::join(&b.live, &key);
+        let seen = one.until("state:masked").await;
+        assert_eq!(*state_of(seen.last().unwrap()), State { kind: Kind::Masked, text: crate::privacy::UNREADABLE.into(), retry_in: Some(1) });
+        let seen = [seen, one.during(fast().masked * 3).await].concat();
+        assert!(!seen.iter().any(|item| matches!(item, Item::Frame(_))), "{:?}", words(&seen));
+        let mut two = Watch::join(&b.live, &key);
+        assert!(!two.during(fast().masked * 2).await.iter().any(|item| matches!(item, Item::Frame(_))));
+        // It can be read again: the video comes back by itself, with its mask first.
+        b.fake.set(|s| s.bad_header = None);
         let seen = one.until("key").await;
-        assert!(ends_with(&seen, &["state:live", "key"]) && !words(&seen).contains(&"state:connecting".to_string()), "{:?}", words(&seen));
+        let first = seen.iter().position(|item| matches!(item, Item::Frame(_))).unwrap();
+        assert!(mask_before(&seen[..first]).is_some_and(|m| m.is_some()), "{:?}", words(&seen));
+    }
+
+    const STORED: &str = "<mask><methods><solid id=\"0\" removable=\"false\" /><blur id=\"1\" level=\"7\" removable=\"true\" /></methods><grid size=\"16x16\"><cells><cell x=\"0\" y=\"0\" methodId=\"1\" /></cells></grid></mask>";
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn without_a_header_the_stored_mask_is_told_and_without_either_nothing_is_shown() {
+        let b = bench(Limits::default()).await;
+        // No header at all: the first pictures wait a little, then Config REST decides.
+        b.fake.set(|s| (s.no_header, s.stored) = (true, Some(STORED.into())));
+        let key = key_of(CAMERA, Mode::Video, Size::Full);
+        let mut one = Watch::join(&b.live, &key);
+        let seen = one.until("key").await;
+        let first = seen.iter().position(|item| matches!(item, Item::Frame(_))).unwrap();
+        let told = mask_before(&seen[..first]).flatten().unwrap();
+        assert_eq!((told.size, told.cells[0], told.methods[1].level, told.methods[1].removable), (16, 2, 7, true));
+        // As JPEG the recording server never says the mask: Config REST does, before the first picture.
+        let mut pictures = Watch::join(&b.live, &key_of(CAMERA, Mode::Jpeg, Size::Full));
+        let seen = pictures.until("key").await;
+        let first = seen.iter().position(|item| matches!(item, Item::Frame(_))).unwrap();
+        assert!(mask_before(&seen[..first]).flatten().is_some_and(|m| m.size == 16), "{:?}", words(&seen));
+        drop((one, pictures));
+        tokio::time::sleep(fast().linger * 3).await;
+        assert!(b.live.streams.lock().unwrap().is_empty());
+        // Config REST does not answer either: nobody can say, and nothing is shown.
+        b.live.masks.forget_all();
+        b.fake.set(|s| s.rest_fails = true);
+        let mut two = Watch::join(&b.live, &key);
+        let seen = two.until("state:unavailable").await;
+        assert_eq!(state_of(seen.last().unwrap()).text, crate::privacy::NOT_KNOWN);
+        assert!(!two.during(fast().recheck * 2).await.iter().chain(&seen).any(|item| matches!(item, Item::Frame(_))));
+        // A header of the recording server is enough when Config REST is silent.
+        b.fake.set(|s| (s.no_header, s.mask) = (false, true));
+        let seen = two.until("key").await;
+        let first = seen.iter().position(|item| matches!(item, Item::Frame(_))).unwrap();
+        assert!(mask_before(&seen[..first]).flatten().is_some_and(|m| m.size == 8), "{:?}", words(&seen));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2599,7 +2902,7 @@ pub(crate) mod tests {
         b.fake.set(|s| s.refuse = Some("TOKEN#1#stand-in//ServerConnector#".into()));
         let mut one = Watch::join(&b.live, &key_of(CAMERA, Mode::Video, Size::Full));
         let seen = one.until("key").await;
-        assert_eq!(without_status(&seen), ["state:connecting", "state:live", "config:h264", "key"], "no failure is shown for a token that could be renewed");
+        assert_eq!(without_status(&seen), ["state:connecting", "mask:none", "state:live", "config:h264", "key"], "no failure is shown for a token that could be renewed");
         let (logins, connects) = b.fake.get(|s| (s.logins, s.connects.clone()));
         assert_eq!((logins, connects.len()), (2, 2));
         assert!(connects[0].contains("connectiontoken=TOKEN#1#") && connects[1].contains("connectiontoken=TOKEN#2#"));
@@ -2715,6 +3018,85 @@ pub(crate) mod tests {
         }
     }
 
+    /// The first message of a type; no picture may come before a mask.
+    async fn until_word(ws: &mut Socket, want: &str) -> Value {
+        loop {
+            let (text, picture) = message(ws).await;
+            if text["type"] == want {
+                return text;
+            }
+            assert!(want != "mask" || picture.is_empty(), "a picture before the mask");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lift_is_granted_only_when_milestone_says_so_and_each_one_is_written_down() {
+        use axum::extract::{Path, Query, State as Hub};
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::Message as Sent;
+
+        let b = bench(Limits::default()).await;
+        b.fake.set(|s| s.mask = true);
+        let route = |Hub(live): Hub<Arc<Live>>, Path(camera): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade| async move {
+            let may = q.get("lift").map(String::as_str) == Some("yes");
+            upgrade(live, "tester".into(), &camera, None, &headers, false, Arc::new(|| Box::pin(async { true })), (true, Arc::new(move |_| Box::pin(async move { may }))), ws)
+        };
+        let app = axum::Router::new().route("/api/live/{camera}", axum::routing::get(route)).with_state(b.live.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let open = |lift: &'static str| async move {
+            let mut request = format!("ws://{at}/api/live/{CAMERA}?lift={lift}").into_client_request().unwrap();
+            request.headers_mut().insert("Origin", format!("http://{at}").parse().unwrap());
+            tokio_tungstenite::connect_async(request).await.unwrap().0
+        };
+        let entries = |b: &Bench| b.store.audit_page("Privacy mask lifted", 0, 10).0;
+
+        // Milestone says yes: granted, written down once with its time.
+        let mut ws = open("yes").await;
+        let mask = until_word(&mut ws, "mask").await;
+        assert_eq!((mask["may"].as_bool(), mask["mask"]["size"].as_u64()), (Some(true), Some(8)));
+        ws.send(Sent::Text(json!({ "type": "lift", "on": true }).to_string().into())).await.unwrap();
+        assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": true }));
+        // Its time is over: the mask is back by itself.
+        assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": false, "text": privacy::LIFT_OVER }));
+        ws.send(Sent::Text(json!({ "type": "lift", "on": true }).to_string().into())).await.unwrap();
+        assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": true }));
+        for _ in 0..50 {
+            if entries(&b).len() > 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let seen = entries(&b);
+        assert_eq!(seen.len(), 2, "every lift pressed for is an entry");
+        assert!(seen[0].success && seen[0].detail.ends_with(", live, for 30 minutes") && seen[0].user == "tester", "{:?}", seen[0]);
+        // Put back by who looks: said, and nothing more in Activity.
+        ws.send(Sent::Text(json!({ "type": "lift", "on": false }).to_string().into())).await.unwrap();
+        assert_eq!(until_word(&mut ws, "lift").await["on"], false);
+        // The same lift asked again by the next connection of the view: granted, but no new entry.
+        ws.send(Sent::Text(json!({ "type": "lift", "on": true, "again": true }).to_string().into())).await.unwrap();
+        assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": true }));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(entries(&b).len(), 2);
+        drop(ws);
+
+        // Milestone says no: refused with why, and that too is written down.
+        let mut ws = open("no").await;
+        until_word(&mut ws, "mask").await;
+        ws.send(Sent::Text(json!({ "type": "lift", "on": true }).to_string().into())).await.unwrap();
+        assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": false, "text": privacy::NO_LIFT }));
+        for _ in 0..50 {
+            if entries(&b).len() > 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let seen = entries(&b);
+        assert_eq!(seen.len(), 3);
+        assert!(!seen[0].success && seen[0].detail.contains(privacy::NO_LIFT), "{:?}", seen[0]);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_websocket_carries_it_all_to_a_browser() {
         use axum::extract::{Path, Query, State as Hub};
@@ -2722,7 +3104,12 @@ pub(crate) mod tests {
         use tokio_tungstenite::tungstenite::{Error as WsError, Message as Sent};
 
         let b = bench(Limits::default()).await;
-        let route = |Hub(live): Hub<Arc<Live>>, Path(camera): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade| async move { upgrade(live, "tester".into(), &camera, q.get("size").map(String::as_str), &headers, false, Arc::new(|| Box::pin(async { true })), ws) };
+        let route = |Hub(live): Hub<Arc<Live>>, Path(camera): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade| async move { {
+            // `lift=yes`: may lift; `lift=no`: the page was told it may, and Milestone then says no.
+            let may = q.get("lift").map(String::as_str) == Some("yes");
+            let told = q.contains_key("lift");
+            upgrade(live, "tester".into(), &camera, q.get("size").map(String::as_str), &headers, false, Arc::new(|| Box::pin(async { true })), (told, Arc::new(move |_| Box::pin(async move { may }))), ws)
+        } };
         let app = axum::Router::new().route("/api/live/{camera}", axum::routing::get(route)).with_state(b.live.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
@@ -2759,7 +3146,7 @@ pub(crate) mod tests {
             }
         };
         order.retain(|w| w != "status");
-        assert_eq!(order, ["state:connecting", "state:live", "config"]);
+        assert_eq!(order, ["state:connecting", "mask", "state:live", "config"]);
         assert_eq!((config["codec"].as_str(), config["kind"].as_str(), config["width"].as_u64(), config["height"].as_u64()), (Some("avc1.640028"), Some("h264"), Some(1280), Some(720)));
         let generation = config["generation"].as_u64().unwrap() as u32;
         assert_eq!(key[..16], [&[VIDEO, 1, 0, 0][..], &generation.to_be_bytes(), &REAL_TIME.to_be_bytes()].concat()[..]);
@@ -2820,7 +3207,7 @@ pub(crate) mod tests {
 
         // Through the WebSocket: the browser is told why and gets pictures without asking.
         let live = b.live.clone();
-        let route = move |headers: HeaderMap, ws: WebSocketUpgrade| async move { upgrade(live, "tester".into(), CAMERA, None, &headers, false, Arc::new(|| Box::pin(async { true })), ws) };
+        let route = move |headers: HeaderMap, ws: WebSocketUpgrade| async move { upgrade(live, "tester".into(), CAMERA, None, &headers, false, Arc::new(|| Box::pin(async { true })), no_lift(), ws) };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/live", axum::routing::get(route))).await });
@@ -2850,7 +3237,7 @@ pub(crate) mod tests {
         let hub = live.clone();
         // Whether the viewer still may is never answered. A name of its own finds its lines in the log.
         const WHO: &str = "unanswered-viewer";
-        let route = move |headers: HeaderMap, ws: WebSocketUpgrade| async move { upgrade(hub, WHO.into(), CAMERA, None, &headers, false, Arc::new(|| Box::pin(std::future::pending::<bool>())), ws) };
+        let route = move |headers: HeaderMap, ws: WebSocketUpgrade| async move { upgrade(hub, WHO.into(), CAMERA, None, &headers, false, Arc::new(|| Box::pin(std::future::pending::<bool>())), no_lift(), ws) };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/live", axum::routing::get(route))).await });

@@ -26,7 +26,10 @@
 // Options besides the four above: `open: false` (a tile that does not open the full view on a
 // press), `large` (looks like the full view, whatever it asks for), `onSize(width, height)` (told the size of the picture when it is new or changes; a size
 // '<w>x<h>' asks for the smallest stream that covers that many pixels, a tile without a press) and
-// `log(event, detail)` (told what happens, for tests).
+// `log(event, detail)` (told what happens, for tests), `onPrivacy({ mask, may, lifted, text })` (told the privacy mask
+// of the camera, whether this user may lift it, and whether it is lifted; `text` why a lift ended or was refused).
+//   view.lift(on)        asks the service to lift the liftable areas of the mask, or paints them again
+//   view.privacy         { mask, may, lifted } as the service said them; `lift: until` in the options carries a lift on
 //
 // The service sends the camera's own video (H.264, H.265, AV1) in a WebSocket; WebCodecs decodes it and
 // the newest picture is drawn on a canvas. Where the browser cannot decode it, the view asks for
@@ -36,6 +39,7 @@ import { get, report, socketUrl } from './api.js';
 import { view as openViewing } from './nav.js';
 import { tally } from './stats.js';
 import { said } from './ui.js';
+import { paintMask, coverAgain, LIFT_FOR } from './privacy.js';
 
 const BACKOFF = [1, 2, 5, 10, 15]; // seconds until the next try after the connection was lost
 const HEALTHY = 30000; // this long with pictures: the next loss starts at 1 s again
@@ -82,7 +86,7 @@ const CARDS = {
   unlicensed: ['lock', '', 'Not licensed', 'This camera has no licence in Milestone.'],
   disabled: ['pause', '', 'Disabled', 'This camera is disabled in Milestone.'],
   unavailable: ['clock', 'warn', 'No video right now', 'The recording server has no video of this camera right now.'],
-  masked: ['eyeoff', '', 'Privacy mask', 'This camera has a privacy mask and is not shown here.'],
+  masked: ['eyeoff', '', 'Privacy mask', 'The privacy mask of this camera cannot be read here, so the camera is not shown.'],
   limit: ['warn', 'warn', 'Too many live views', 'Too many live views are open. Close one and try again.'],
   error: ['warn', 'bad', 'No live view', 'The live view could not be started.'],
   starting: ['spinner', '', 'Starting…', 'Waiting for the recording server to start it.'],
@@ -184,7 +188,7 @@ export async function decodable(cfg) {
   return ok;
 }
 
-export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null, large = size === 'full' }) {
+export function liveView({ cameraId, name = '', size = 'tile', state = null, open = true, log = null, poster = null, onSize = null, onPrivacy = null, lift = 0, large = size === 'full' }) {
   const tile = !large;
   const auto = size === 'tile'; // asks by its own size
   let ask = size; // what the connection asks for
@@ -240,6 +244,15 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   let picW = 0; // the size of the last picture, for onSize
   let picH = 0;
   let shape = 0; // width / height of the first picture: what a tile asks for is in this shape (sameStep says why it stays)
+  // The privacy mask (privacy.js): undefined until the service said it for this connection, and no
+  // picture is drawn before. A lift that is wanted is asked again on the next connection, until its time is over.
+  let mask;
+  let mayLift = false;
+  let lifted = false;
+  // `lift`: a lift of another view of this camera that goes on here, until then.
+  let wantLift = lift > performance.now();
+  let liftUntil = wantLift ? lift : 0;
+  const tell = (text = '') => onPrivacy?.({ mask: mask || null, may: mayLift, lifted, text });
 
   const say = (event, detail = '') => { if (log) log(event, detail); };
 
@@ -382,7 +395,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     const image = pending;
     pending = null;
     if (!image) return;
-    if (dead || !ws || phase === 'waiting') { image.close(); return; }
+    if (dead || !ws || phase === 'waiting' || mask === undefined) { image.close(); return; }
     const w = image.displayWidth || image.width;
     const ht = image.displayHeight || image.height;
     // A tile needs no more pixels than it has on the screen (or would have, where a part of it is shown larger).
@@ -391,7 +404,10 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     const cw = Math.max(2, Math.round(w * k));
     const ch = Math.max(2, Math.round(ht * k));
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-    try { ctx.drawImage(image, 0, 0, cw, ch); } catch { /* a picture the canvas refuses is skipped */ }
+    try {
+      ctx.drawImage(image, 0, 0, cw, ch);
+      if (mask) paintMask(ctx, image, mask, lifted, cw, ch);
+    } catch { /* a picture the canvas refuses is skipped */ }
     image.close();
     stats.drew(w, ht);
     // The shape is learned of the video of a sized connection only: 'full' and JPEG pictures come of the default stream (6.12).
@@ -574,6 +590,18 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (!m || typeof m !== 'object') return;
     if (m.type === 'config') return onConfig(m);
     if (m.type === 'status') { recording = m.recording ?? recording; motion = m.motion ?? motion; return paint(); }
+    if (m.type === 'mask') {
+      mask = m.mask || null;
+      mayLift = !!m.may;
+      if (!mayLift) ended();
+      if (wantLift && !lifted) send({ type: 'lift', on: true, again: true }); // a lift of before, carried on
+      return tell();
+    }
+    if (m.type === 'lift') {
+      if (!(m.on && wantLift)) ended();
+      else if (!lifted) { lifted = true; if (!liftUntil) liftUntil = performance.now() + LIFT_FOR; }
+      return tell(m.text || '');
+    }
     if (m.type !== 'state') return undefined;
     const now = performance.now();
     say('state', m.state);
@@ -625,6 +653,8 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     card = null;
     waitText = '';
     cfg = null;
+    mask = undefined;
+    lifted = false;
     stats.begin();
     mode = 'video';
     recording = null;
@@ -735,6 +765,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (ws && phase === 'connecting' && now - connectAt > PATIENCE) return lost('nothing came');
     if (phase === 'live' && attempt && now - liveSince > HEALTHY) attempt = 0;
     if (given && HAS_CODECS && phase === 'live' && mode === 'jpeg' && now >= nextLook) lookAgain();
+    if (liftUntil && now >= liftUntil) lift(false);
     boxW = el.clientWidth;
     boxH = el.clientHeight;
     if (auto && ws && phase === 'live' && !sameStep(need(), ask)) {
@@ -802,8 +833,26 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (started) sync();
   }
 
+  /** Lifts the liftable areas of the mask once the service says so, or paints them again at once. */
+  function lift(on) {
+    if (on && !(mask && mayLift)) return;
+    wantLift = !!on;
+    if (!on) { const was = lifted; ended(); send({ type: 'lift', on: false }); if (was) tell(); return; }
+    send({ type: 'lift', on: true });
+  }
+
+  /** A lift is over: the mask is painted again at once, also over a picture that stands. */
+  function ended() {
+    const was = lifted;
+    lifted = wantLift = false;
+    liftUntil = 0;
+    if (was && hasPic) coverAgain(canvas, ctx, mask);
+  }
+
   const view = {
-    el, start, stop, destroy, freeze, setState, retry, tick, pause, stats,
+    el, start, stop, destroy, freeze, setState, retry, tick, pause, stats, lift,
+    get privacy() { return { mask: mask || null, may: mayLift, lifted }; },
+    get liftUntil() { return liftUntil; },
     // In steps, so that the canvas does not change its size with every turn of the wheel.
     sharpen(z, filled = false) { times = 2 ** Math.ceil(Math.log2(Math.max(1, z))); fills = filled; },
     hold: (on) => pause('held', !!on),

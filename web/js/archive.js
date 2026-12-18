@@ -8,6 +8,7 @@ import { h, fill, when } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
+import { paintMask, coverAgain, LIFT_FOR } from './privacy.js';
 import { readBookmarks, bookmarkCard } from './bookmarks.js';
 import { readLocks, lockCard } from './locks.js';
 
@@ -15,7 +16,7 @@ const HAS_CODECS = typeof window !== 'undefined' && 'VideoDecoder' in window && 
 const BEHIND = 45; // pictures a decoder may be behind before it starts afresh at a key frame
 
 /** One cell: a canvas, what it says instead of a picture, and its decoder. */
-function cellPlayer(index, name, send) {
+function cellPlayer(index, name, send, onPrivacy) {
   const canvas = h('canvas', { class: 'live-pic', width: '16', height: '9' });
   const ctx = canvas.getContext('2d', { alpha: false });
   const line = h('span', {});
@@ -31,6 +32,14 @@ function cellPlayer(index, name, send) {
   let serial = 0;
   let shownAt = 0; // the time of the picture on the canvas
   let state = '';
+  // The privacy mask (privacy.js): undefined until the service said it on this connection; no picture before.
+  let mask;
+  let may = false;
+  let lifted = false;
+  let wantLift = false;
+  let liftUntil = 0;
+  let liftTimer = 0;
+  const tell = (text = '') => onPrivacy?.(index, { mask: mask || null, may, lifted, text });
   const stats = tally();
   const meta = new Map(); // what a picture on its way through the decoder is: [time, hidden]
   // A decoder keeps the last pictures back until more come (measured with 1080p H.264: a seek
@@ -61,10 +70,14 @@ function cellPlayer(index, name, send) {
     cur = null;
   };
   const show = (image, time) => {
+    if (mask === undefined) { image.close(); return; }
     const w = image.displayWidth || image.width;
     const ht = image.displayHeight || image.height;
     if (canvas.width !== w || canvas.height !== ht) { canvas.width = w; canvas.height = ht; }
-    try { ctx.drawImage(image, 0, 0, w, ht); } catch { /* a picture the canvas refuses is skipped */ }
+    try {
+      ctx.drawImage(image, 0, 0, w, ht);
+      if (mask) paintMask(ctx, image, mask, lifted, w, ht);
+    } catch { /* a picture the canvas refuses is skipped */ }
     image.close();
     stats.drew(w, ht);
     shownAt = time;
@@ -134,8 +147,40 @@ function cellPlayer(index, name, send) {
     clearTimeout(drainTimer);
     drainTimer = setTimeout(drain, drainAfter);
   }
+  function lift(on) {
+    if (on && !(mask && may)) return;
+    wantLift = !!on;
+    if (!on) { const was = lifted; ended(); send({ type: 'lift', on: false, cell: index }); if (was) tell(); return; }
+    send({ type: 'lift', on: true, cell: index });
+  }
+  /** A lift is over: the mask is painted again at once, also over a picture that stands. */
+  function ended() {
+    const was = lifted;
+    lifted = wantLift = false;
+    liftUntil = 0;
+    clearTimeout(liftTimer);
+    if (was) coverAgain(canvas, ctx, mask);
+  }
   return {
-    el, canvas, index, stats,
+    el, canvas, index, stats, lift,
+    get privacy() { return { mask: mask || null, may, lifted }; },
+    /** A new connection: the mask is not known until the service says it again. */
+    unknown() { mask = undefined; lifted = false; },
+    mask_(m) {
+      mask = m.mask || null;
+      may = !!m.may;
+      if (!may) ended();
+      if (wantLift && !lifted) send({ type: 'lift', on: true, cell: index, again: true }); // a lift of before, carried on
+      tell();
+    },
+    lift_(m) {
+      if (!(m.on && wantLift)) ended();
+      else if (!lifted) {
+        lifted = true;
+        if (!liftUntil) { liftUntil = performance.now() + LIFT_FOR; liftTimer = setTimeout(() => lift(false), LIFT_FOR); }
+      }
+      tell(m.text || '');
+    },
     get config() { return cfg; },
     get shownAt() { return shownAt; },
     // At a pause the pictures the decoder still holds are asked for at once, not after the long wait of playing.
@@ -170,7 +215,7 @@ function cellPlayer(index, name, send) {
       note.dataset.kind = kind;
       el.dataset.shows = quiet && shownAt ? 'pic' : 'none';
     },
-    destroy() { closeDecoder(); canvas.width = canvas.height = 2; },
+    destroy() { clearTimeout(liftTimer); closeDecoder(); canvas.width = canvas.height = 2; },
   };
 }
 
@@ -180,7 +225,7 @@ function cellPlayer(index, name, send) {
  * The state 'reason' is a view refused because a reason is owed (the switch of a user group was
  * turned on, or the page did not know of it): the caller asks for one and opens the view again.
  */
-export function archiveSession({ cameras, time, play = 0, reason = heldReason(), onClock = () => {}, onEnd = () => {} }) {
+export function archiveSession({ cameras, time, play = 0, reason = heldReason(), onClock = () => {}, onEnd = () => {}, onPrivacy = null }) {
   let ws = null;
   let dead = false;
   let wantPlay = play; // the speed asked for that the service has not answered yet: sent as soon as the connection is there (at the start, or after it broke)
@@ -192,7 +237,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
   let owed = 0; // seeks sent whose answer has not come
   let owedSince = 0;
   const send = (m) => { try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } } catch { /* the close that follows is handled */ } return false; };
-  const cells = cameras.map((c, i) => cellPlayer(i, c.name, send));
+  const cells = cameras.map((c, i) => cellPlayer(i, c.name, send, onPrivacy));
   const now = () => (clock.playing ? clock.time + (performance.now() - clock.at) * clock.speed : clock.time);
 
   function connect() {
@@ -201,7 +246,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
     ws = socket;
     let said = false;
     owed = 0;
-    for (const c of cells) c.say('connecting', 'Connecting…');
+    for (const c of cells) { c.say('connecting', 'Connecting…'); c.unknown(); }
     socket.onopen = () => { if (ws === socket && wantPlay) send({ type: 'play', speed: wantPlay }); };
     socket.onmessage = (e) => {
       if (ws !== socket) return;
@@ -225,6 +270,8 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
         onClock({ ...clock, note: m.note || '' });
       } else if (m.type === 'cell') cells[m.cell]?.say(m.state, m.text);
       else if (m.type === 'config') cells[m.cell]?.config_(m);
+      else if (m.type === 'mask') cells[m.cell]?.mask_(m);
+      else if (m.type === 'lift') cells[m.cell]?.lift_(m);
       else if (m.type === 'session' && m.state !== 'ok') {
         said = true;
         for (const c of cells) c.say('error', m.text);

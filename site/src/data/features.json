@@ -200,7 +200,8 @@
         { "name": "Digital zoom", "client": "sc", "status": "built", "text": "Up to 8×, live and in Archive, per cell.", "where": "zoom.js", "docs": "viewing/live/#digital-zoom" },
         { "name": "Stream statistics over the pictures", "client": "sc", "status": "built", "text": "Frames received and shown, bit rate, resolution, codec, dropped pictures, decoder queue, GOP.", "where": "stats.js", "docs": "viewing/live/#stream-statistics" },
         { "name": "Snapshot", "client": "sc", "status": "built", "text": "The picture a cell shows, live or from the archive, as a JPEG file.", "where": "/api/viewing/snapshot", "docs": "viewing/export/#snapshot" },
-        { "name": "Cameras with a privacy mask", "client": "sc", "status": "missing", "plan": "planned", "effort": "high", "text": "Not shown, not played, not exported: the recording server sends the picture without the mask, and rather than show what the mask hides, nothing is shown. Painting the mask in the page would do for live and Archive; an export would need its video encoded again.", "source": "AGENTS.md 6.12" },
+        { "name": "Cameras with a privacy mask", "client": "sc", "status": "built", "text": "Shown live and in Archive with the mask painted over the picture by the browser; the liftable areas lifted for 30 minutes by who has Milestone's right.", "where": "privacy.rs, privacy.js; /api/live/{camera}, /api/archive", "docs": "viewing/live/#privacy-masks" },
+        { "name": "Export of a camera with a privacy mask", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "Not exported: the mask would have to be burnt into the video, which means encoding it again.", "source": "AGENTS.md 6.13" },
         { "name": "Start and stop recording by hand", "client": "sc", "status": "missing", "plan": "not planned", "effort": "low", "text": "Cameras have the tasks StartRecording and StopRecording in Config REST.", "source": "openapi" },
         { "name": "Overlay buttons, outputs and events from a view", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "User-defined events are triggered from the Configuration only." }
       ]
@@ -341,7 +342,7 @@
     "Edit on a single device cannot be granted: Milestone takes it from a role's overall security only.",
     "Work schedules do not treat changes of daylight-saving time specially.",
     "A selection of several cameras in the Viewing tree is its own grid; into an open view cameras are dragged one at a time or as a group.",
-    "Cameras with a privacy mask are not shown and not exported.",
+    "Cameras with a privacy mask are shown with the mask painted by the browser, which so receives the unmasked picture; they are not exported, and a lift lasts 30 minutes.",
     "An evidence lock is set and lifted here, not extended or shortened.",
     "A rule imported from a file arrives switched off. A rule whose event only the other system has (its user-defined, generic and analytics events, the events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not imported.",
     "A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it.",

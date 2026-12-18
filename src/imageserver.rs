@@ -12,8 +12,13 @@
 //!
 //! Ported from MilestoneMobile, lib/milestone/image_server.dart and byte_reader.dart, which play
 //! the streams of a real XProtect; where they differ from Milestone's documentation the code is
-//! followed. The capability `privacymask` is never declared: a client that declares it gets the
-//! picture unmasked and has to mask it itself.
+//! followed.
+//!
+//! Privacy masks (privacy.rs): live and playback connections declare the client capability
+//! `privacymask` of version 2, so that the pictures of a masked camera come unmasked with a
+//! `PrivacyMask` header that says the mask, which the page paints. Without it every picture of a
+//! masked camera is a picture of a lock, its header says `none` ([M] 2026 R2). An export declares
+//! nothing (`Client::export`): it never gets an unmasked picture.
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -26,7 +31,8 @@ use crate::h26x::{self, Codec};
 use crate::recorders::{xml_escape, Trust};
 
 /// A header block (XML or the lines before a picture) is at most this long.
-pub const MAX_HEADER: usize = 16 * 1024;
+/// The `PrivacyMask` header of a mask of 64 × 64 cells is about 15 KB of base64 (privacy.rs).
+pub const MAX_HEADER: usize = 64 * 1024;
 /// A picture is at most this large. Anything larger is a broken stream, not something to make room for.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// One answer for recordings (a group of pictures: a key frame and what depends on it) is at most
@@ -59,7 +65,7 @@ pub enum Event {
     Frame { codec: Codec, key: bool, timestamp_ms: u64, data: Bytes },
     Jpeg { timestamp_ms: u64, data: Bytes },
     Status(Status),
-    /// The `PrivacyMask` header of the picture that follows: `none`, or a mask.
+    /// The `PrivacyMask` header of the picture that follows: `none`, or a mask (privacy.rs).
     Mask(String),
     /// The answer to a request: `connect`, `connectupdate`.
     Reply { method: String, connected: Option<bool>, reason: String },
@@ -89,12 +95,6 @@ fn is_lock(data: &[u8]) -> bool {
         crc.update(data);
         crc.sum() == 0xC825_508A
     }
-}
-
-/// Whether a `PrivacyMask` header says that there is a mask.
-pub fn masked(value: &str) -> bool {
-    let value = value.trim();
-    !(value.is_empty() || value.eq_ignore_ascii_case("none"))
 }
 
 /// The header before a picture, as far as it is used.
@@ -197,7 +197,7 @@ impl Framer {
                                 self.out.push_back(Event::End);
                             } else {
                                 // The time of a part is the one in its packet, not that of the group.
-                                self.head = Some(Head { current: 0, mask: None, ..Self::head(&text)? });
+                                self.head = Some(Head { current: 0, ..Self::head(&text)? });
                             }
                         }
                     }
@@ -346,13 +346,31 @@ fn connect_param(camera: &str, token: &str) -> String {
     format!("<connectparam>id={}&amp;connectiontoken={}</connectparam>", xml_escape(camera), xml_escape(token))
 }
 
-/// `connect`: the user name and password must be there but mean nothing; the token decides.
-pub fn connect_xml(camera: &str, token: &str, picture: Picture) -> String {
+/// What `connect` declares the client can do, before `<connectparam>`: parts of a group of pictures
+/// (recordings), and that the client paints the privacy mask itself (`privacy`; version 2 tells
+/// liftable areas from permanent ones, version 1 said all of them as permanent, [M] 2026 R2).
+fn capabilities(multipart: bool, privacy: bool) -> String {
+    let mut out = String::new();
+    if multipart {
+        out.push_str("<multipartdata>yes</multipartdata>");
+    }
+    if privacy {
+        out.push_str("<privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion>");
+    }
+    if out.is_empty() { out } else { format!("<clientcapabilities>{out}</clientcapabilities>") }
+}
+
+fn connect_with(camera: &str, token: &str, picture: Picture, capabilities: &str) -> String {
     let how = match picture {
         Picture::Raw => "<alwaysstdjpeg>no</alwaysstdjpeg>".to_string(),
         Picture::Jpeg { width, height } => format!("<alwaysstdjpeg>yes</alwaysstdjpeg><transcode><allframes>yes</allframes><width>{width}</width><height>{height}</height><keepaspectratio>yes</keepaspectratio><allowupsizing>no</allowupsizing></transcode>"),
     };
-    method_call(0, "connect", &format!("<username>a</username><password>a</password><cameraid>{}</cameraid>{how}{}", xml_escape(camera), connect_param(camera, token)))
+    method_call(0, "connect", &format!("<username>a</username><password>a</password><cameraid>{}</cameraid>{how}{capabilities}{}", xml_escape(camera), connect_param(camera, token)))
+}
+
+/// `connect`: the user name and password must be there but mean nothing; the token decides.
+pub fn connect_xml(camera: &str, token: &str, picture: Picture, privacy: bool) -> String {
+    connect_with(camera, token, picture, &capabilities(false, privacy))
 }
 
 /// `live`. With `hint` the recording server picks the smallest stream of the camera that still
@@ -365,12 +383,8 @@ pub fn live_xml(id: u32, picture: Picture, hint: Option<(u32, u32)>) -> String {
 
 /// `connect` for recordings: the camera's own video comes as groups of pictures in parts
 /// (`multipartdata`); as JPEG it is one picture per request, without parts.
-pub fn connect_playback_xml(camera: &str, token: &str, picture: Picture) -> String {
-    let xml = connect_xml(camera, token, picture);
-    match picture {
-        Picture::Raw => xml.replacen("<connectparam>", "<clientcapabilities><multipartdata>yes</multipartdata></clientcapabilities><connectparam>", 1),
-        Picture::Jpeg { .. } => xml,
-    }
+pub fn connect_playback_xml(camera: &str, token: &str, picture: Picture, privacy: bool) -> String {
+    connect_with(camera, token, picture, &capabilities(picture == Picture::Raw, privacy))
 }
 
 /// `goto`: the group of pictures that holds this time, or the last one before it.
@@ -430,6 +444,8 @@ pub struct Client {
     framer: Framer,
     camera: String,
     picture: Picture,
+    /// Declares the capability `privacymask`: the pictures come unmasked, the mask in a header.
+    privacy: bool,
     request: u32,
     closed: Option<String>,
 }
@@ -450,12 +466,18 @@ pub struct Group {
 
 impl Client {
     pub fn new(io: Box<dyn Io>, camera: &str, picture: Picture) -> Client {
-        Client { io, framer: Framer::default(), camera: camera.to_string(), picture, request: 0, closed: None }
+        Client { io, framer: Framer::default(), camera: camera.to_string(), picture, privacy: true, request: 0, closed: None }
     }
 
     /// A connection for recordings: `live` is never asked on it.
     pub fn playback(io: Box<dyn Io>, camera: &str, picture: Picture) -> Client {
         Client { framer: Framer { playback: true, ..Framer::default() }, ..Client::new(io, camera, picture) }
+    }
+
+    /// A connection for recordings that are written into a file: it does not declare that it masks
+    /// pictures itself, so a masked camera never sends it an unmasked one.
+    pub fn export(io: Box<dyn Io>, camera: &str, picture: Picture) -> Client {
+        Client { privacy: false, ..Client::playback(io, camera, picture) }
     }
 
     /// Asks for the group of pictures at a time. Answers the number of the request.
@@ -530,7 +552,7 @@ impl Client {
     /// Sends `connect` and waits for its answer. `Ok(Err(reason))` is the recording server
     /// saying no; `Err` is a connection that did not get that far.
     pub async fn connect(&mut self, token: &str) -> Result<Result<(), String>, String> {
-        self.write(if self.framer.playback { connect_playback_xml(&self.camera, token, self.picture) } else { connect_xml(&self.camera, token, self.picture) }).await?;
+        self.write(if self.framer.playback { connect_playback_xml(&self.camera, token, self.picture, self.privacy) } else { connect_xml(&self.camera, token, self.picture, self.privacy) }).await?;
         loop {
             match self.next().await {
                 Event::Reply { connected: Some(true), .. } => return Ok(Ok(())),
@@ -810,8 +832,6 @@ mod tests {
 
     #[test]
     fn the_mask_header_comes_before_its_picture() {
-        assert!(!masked("none") && !masked(" None ") && !masked(""));
-        assert!(masked("<privacymask/>") && masked("1") && masked("permanent"));
         let seen = events(&response(7, "PrivacyMask: 0;0;10;10\r\n", &video(0x000A, true, 7, &h264_key(640, 480, 5))));
         assert_eq!(seen[0], Event::Mask("0;0;10;10".into()));
         assert!(matches!(seen[1], Event::Frame { .. }));
@@ -854,19 +874,19 @@ mod tests {
     fn the_requests_are_written_as_the_recording_server_expects_them() {
         let camera = "638bc8f1-cf28-4329-b8e6-5bba37bdb48f";
         assert_eq!(
-            connect_xml(camera, "TOKEN#a&b<c#", Picture::Raw),
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><requestid>0</requestid><methodname>connect</methodname><username>a</username><password>a</password><cameraid>638bc8f1-cf28-4329-b8e6-5bba37bdb48f</cameraid><alwaysstdjpeg>no</alwaysstdjpeg><connectparam>id=638bc8f1-cf28-4329-b8e6-5bba37bdb48f&amp;connectiontoken=TOKEN#a&amp;b&lt;c#</connectparam></methodcall>\r\n\r\n"
+            connect_xml(camera, "TOKEN#a&b<c#", Picture::Raw, true),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><requestid>0</requestid><methodname>connect</methodname><username>a</username><password>a</password><cameraid>638bc8f1-cf28-4329-b8e6-5bba37bdb48f</cameraid><alwaysstdjpeg>no</alwaysstdjpeg><clientcapabilities><privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion></clientcapabilities><connectparam>id=638bc8f1-cf28-4329-b8e6-5bba37bdb48f&amp;connectiontoken=TOKEN#a&amp;b&lt;c#</connectparam></methodcall>\r\n\r\n"
         );
-        let jpeg = connect_xml(camera, "T", Picture::Jpeg { width: 640, height: 640 });
-        assert!(jpeg.contains("<alwaysstdjpeg>yes</alwaysstdjpeg><transcode><allframes>yes</allframes><width>640</width><height>640</height><keepaspectratio>yes</keepaspectratio><allowupsizing>no</allowupsizing></transcode><connectparam>"));
+        let jpeg = connect_xml(camera, "T", Picture::Jpeg { width: 640, height: 640 }, true);
+        assert!(jpeg.contains("<alwaysstdjpeg>yes</alwaysstdjpeg><transcode><allframes>yes</allframes><width>640</width><height>640</height><keepaspectratio>yes</keepaspectratio><allowupsizing>no</allowupsizing></transcode><clientcapabilities><privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion></clientcapabilities><connectparam>"));
         assert_eq!(live_xml(1, Picture::Raw, None), "<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><requestid>1</requestid><methodname>live</methodname><compressionrate>100</compressionrate><sendinitialimage>yes</sendinitialimage><attributes framerate=\"full\" motiononly=\"no\"/></methodcall>\r\n\r\n");
         assert!(live_xml(1, Picture::Raw, Some((480, 270))).ends_with("<adaptivestreaming><resolution><widthhint>480</widthhint><heighthint>270</heighthint></resolution></adaptivestreaming></methodcall>\r\n\r\n"));
         assert!(live_xml(1, Picture::Jpeg { width: 640, height: 640 }, None).contains("<compressionrate>75</compressionrate>"));
         assert_eq!(update_xml(2, camera, "N&W"), "<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><requestid>2</requestid><methodname>connectupdate</methodname><connectparam>id=638bc8f1-cf28-4329-b8e6-5bba37bdb48f&amp;connectiontoken=N&amp;W</connectparam></methodcall>\r\n\r\n");
-        // No request ever declares that this client masks pictures itself.
-        for xml in [connect_xml(camera, "T", Picture::Raw), jpeg, live_xml(1, Picture::Raw, Some((1, 1)))] {
-            assert!(!xml.to_lowercase().contains("privacymask") && !xml.contains("clientcapabilities"));
-        }
+        // Without the capability nothing is declared at all.
+        let plain = connect_xml(camera, "T", Picture::Raw, false);
+        assert!(!plain.to_lowercase().contains("privacymask") && !plain.contains("clientcapabilities"));
+        assert!(!live_xml(1, Picture::Raw, Some((1, 1))).contains("clientcapabilities"));
     }
 
     #[tokio::test]
@@ -971,14 +991,17 @@ mod tests {
     #[test]
     fn the_requests_for_recordings_declare_parts_and_never_ask_for_live() {
         let camera = "638bc8f1-cf28-4329-b8e6-5bba37bdb48f";
-        let raw = connect_playback_xml(camera, "T&1", Picture::Raw);
-        assert!(raw.contains("<alwaysstdjpeg>no</alwaysstdjpeg><clientcapabilities><multipartdata>yes</multipartdata></clientcapabilities><connectparam>id=638bc8f1-cf28-4329-b8e6-5bba37bdb48f&amp;connectiontoken=T&amp;1</connectparam>"));
-        let pictures = connect_playback_xml(camera, "T", Picture::Jpeg { width: 640, height: 640 });
-        assert!(pictures.contains("<alwaysstdjpeg>yes</alwaysstdjpeg>") && !pictures.contains("multipartdata"));
+        let raw = connect_playback_xml(camera, "T&1", Picture::Raw, true);
+        assert!(raw.contains("<alwaysstdjpeg>no</alwaysstdjpeg><clientcapabilities><multipartdata>yes</multipartdata><privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion></clientcapabilities><connectparam>id=638bc8f1-cf28-4329-b8e6-5bba37bdb48f&amp;connectiontoken=T&amp;1</connectparam>"));
+        let pictures = connect_playback_xml(camera, "T", Picture::Jpeg { width: 640, height: 640 }, true);
+        assert!(pictures.contains("<alwaysstdjpeg>yes</alwaysstdjpeg>") && !pictures.contains("multipartdata") && pictures.contains("<clientcapabilities><privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion></clientcapabilities><connectparam>"));
+        // An export never says it masks pictures itself: a masked camera sends it no unmasked picture.
+        let export = connect_playback_xml(camera, "T", Picture::Raw, false);
+        assert!(export.contains("<clientcapabilities><multipartdata>yes</multipartdata></clientcapabilities>") && !export.contains("privacymask"));
         assert_eq!(goto_xml(3, 1796911697192), "<?xml version=\"1.0\" encoding=\"utf-8\"?><methodcall><requestid>3</requestid><methodname>goto</methodname><time>1796911697192</time></methodcall>\r\n\r\n");
         assert!(next_xml(4).contains("<requestid>4</requestid><methodname>next</methodname></methodcall>"));
         for xml in [raw, pictures, goto_xml(1, 1), next_xml(1)] {
-            assert!(!xml.contains("<methodname>live<") && !xml.to_lowercase().contains("privacymask"));
+            assert!(!xml.contains("<methodname>live<"));
         }
     }
 

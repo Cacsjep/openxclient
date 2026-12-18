@@ -3183,10 +3183,12 @@ async fn local(State(app): State<App>, Extension(me): Extension<Me>) -> Json<Val
 /// a permission that was taken away, ends the watching.
 async fn live_view(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(camera): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: axum::extract::ws::WebSocketUpgrade) -> Response {
     let id = camera.trim().to_lowercase();
-    if me.sees(&app, false).await.is_some_and(|seen| !seen.live.contains(&id)) {
+    let seen = me.sees(&app, false).await;
+    if seen.as_ref().is_some_and(|seen| !seen.live.contains(&id)) {
         return fail(StatusCode::FORBIDDEN, NO_LIVE).into_response();
     }
     let token = cookie(&headers);
+    let lift = (seen.is_none_or(|seen| seen.lift.contains(&id)), may_lift(&app, &me, token.clone()));
     let app_of = app.clone();
     let allowed: crate::live::Allowed = Arc::new(move || {
         let (app, me, id, token) = (app_of.clone(), me.clone(), id.clone(), token.clone());
@@ -3194,7 +3196,18 @@ async fn live_view(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
             me.still_signed_in(&app, token.as_deref()) && me.sees(&app, false).await.is_none_or(|seen| seen.live.contains(&id))
         })
     });
-    crate::live::upgrade(app.live.clone(), who, &camera, q.get("size").map(String::as_str), &headers, app.secure, allowed, ws)
+    crate::live::upgrade(app.live.clone(), who, &camera, q.get("size").map(String::as_str), &headers, app.secure, allowed, lift, ws)
+}
+
+/// Whether the signed-in user may lift the liftable privacy masks of a camera: Milestone's right
+/// `LIFT_PRIVACY_MASKING` of their own login (`Me::sees`, kept as the other rights of the viewer),
+/// and still signed in. Asked before a lift is granted and again while it lasts.
+pub(crate) fn may_lift(app: &App, me: &Me, token: Option<String>) -> crate::privacy::MayLift {
+    let (app, me) = (app.clone(), me.clone());
+    Arc::new(move |camera: String| {
+        let (app, me, token) = (app.clone(), me.clone(), token.clone());
+        Box::pin(async move { me.still_signed_in(&app, token.as_deref()) && me.sees(&app, false).await.is_none_or(|seen| seen.lift.contains(&camera.to_lowercase())) })
+    })
 }
 
 pub(crate) const NO_LIVE: &str = "Milestone does not allow you to watch this camera live";
@@ -4833,7 +4846,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), lift: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (5, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
