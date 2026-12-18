@@ -3380,7 +3380,9 @@ A test system is somebody's working video system. These rules are not optional.
     harmless actions only (a log entry, a bookmark on a camera nobody watches) and are made switched
     off; delete them, their definitions and events afterwards, and check that `GET rules?disabled` still
     answers 200.
-13. Tools: `tools\probe.ps1` and `tools\probe-camera.ps1` only read. `tools\userrolesadd.ps1` writes.
+13. Tools: `tools\probe.ps1` and `tools\probe-camera.ps1` only read. `tools\probe-mask.ps1` only reads (a token, the
+    SOAP `Login`, GETs and two ImageServer `connect` / `live` without the capability `privacymask`, 6.12) and saves the
+    pictures and their headers in a folder under `%TEMP%`, never in the tree. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
     `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone).
 
