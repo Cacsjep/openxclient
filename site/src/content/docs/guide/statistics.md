@@ -14,15 +14,14 @@ The button **Statistics** at the bottom of the Overview opens it. Its head is on
 downloads every series of the open tab in that range.
 
 - **Milestone**: the answer time of the management server (median, 95 % within, slowest), requests a minute and
-  how many failed, the longest wait for one of the six request slots, and the kinds of request with their counts
-  and answer times. A press on a kind shows its own curve.
+  how many failed, and the longest wait for one of the six request slots.
 - **Recording servers**: how many were connected, on failover or not connected (the tip names them), and of one
   recording server what it received and recorded, how fast its status service answered, how full each storage
   was, and how many of its cameras were online.
 - **Cameras**: how many were offline or not licensed at a time (the tip names them), and a table of every camera:
   how much of the range it was online, how often it was lost, its average bit rate and frames a second, the frames
-  a second it was asked for, and its bit rate as a small curve. A press on a camera shows its frames a second and
-  the bit rate of each of its streams.
+  a second it was asked for, and its bit rate as a small curve. A press on a camera opens a dialog with its frames a
+  second and the bit rate of each of its streams.
 - **This service**: people signed in, live streams, archive sessions and exports writing, what was sent to
   browsers, its memory and processor, how fast it answered its pages, and the warnings and errors of its log.
 
