@@ -6997,6 +6997,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_xvideo_wall_entry_that_shows_a_view_follows_it_when_the_view_is_moved() {
+        let (base, _milestone) = folders_milestone();
+        let (app, at) = served("move-views-wall", Some(&base), true).await;
+        sign_in(&app, "shift", "shifter", true, &base);
+        let tester = [("Cookie", "oxc_session=shift"), ("Content-Type", "application/json")];
+        let shows = |name: &str, id: &str| crate::wall::Entry { name: name.into(), show: crate::wall::Show { kind: "xview".into(), id: id.into(), ..Default::default() }, ..Default::default() };
+        let mut lobby = shows("Lobby", XV_GATES);
+        let mut other = shows("Yard", VF_NIGHT);
+        app.store.try_save_wall(&mut lobby).unwrap();
+        app.store.try_save_wall(&mut other).unwrap();
+        let (status, moved, _) = ask_cookie(at, "POST", &format!("/api/viewing/xprotect/views/{XV_GATES}/move"), &tester, &json!({ "group": VF_NIGHT }).to_string()).await;
+        assert_eq!(status, 200, "{moved}");
+        let new_id = moved["view"]["id"].as_str().unwrap().to_string();
+        let walls = app.store.walls();
+        let now = |name: &str| walls.iter().find(|w| w.name == name).unwrap().clone();
+        assert_eq!(now("Lobby").show.id, new_id);
+        assert!(now("Lobby").modified > lobby.modified);
+        assert_eq!(now("Yard"), other, "an entry of another view stays as it was");
+        let entries = app.store.audit_page("XProtect view moved", 0, 20).0.into_iter().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
+        assert_eq!(entries, [("Private / Gates -> Night; XVideo-Wall entry “Lobby” follows it".to_string(), true)]);
+    }
+
+    #[tokio::test]
     async fn the_own_views_of_an_earlier_version_have_no_route_any_more() {
         let (_app, at) = served("no-own-views", None, true).await;
         let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];

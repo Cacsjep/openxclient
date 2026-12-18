@@ -162,7 +162,7 @@ fn xprotect_group(g: &Value, top: bool) -> Option<Value> {
     views.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     // The user's private group is shown as Milestone's clients show it, also while it is empty: a new view goes there.
     // So is a folder inside another one: views and folders are made in it. An empty group at the top (a role's) is left out.
-    let private = crate::milestone::is_private_group(g);
+    let private = crate::milestone::is_private_group(g, top);
     (private || !top || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private" } else { g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("") }, "private": private, "top": top, "groups": groups, "views": views }))
 }
 
@@ -174,7 +174,7 @@ pub async fn xprotect(Extension(me): Extension<Me>) -> R {
     // views directly in a top group (read by its id neither). Those of the user's private group,
     // where a new view may go, are asked for by themselves: one request more.
     for g in node["array"].as_array_mut().into_iter().flatten() {
-        if crate::milestone::is_private_group(g) {
+        if crate::milestone::is_private_group(g, true) {
             let Some(id) = g["id"].as_str().map(str::to_string) else { continue };
             if let Ok(own) = me.client.call(Method::GET, &format!("viewGroups/{id}/views"), None).await {
                 g["views"] = own["array"].clone();
@@ -525,27 +525,50 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
             return Err(e);
         }
     };
+    let follow = walls_follow(&app, &id, &new_id);
     let failed = |e: &ApiError| e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
     // The new one stands: the old one goes. When it does not, both are there, and that is said.
     if let Err(e) = drop_xview(&app, &me, &who, &id, &old_name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
         let why = failed(&e);
         let sentence = format!("The view was made anew as “{interim}”, but the old one could not be deleted: {why}. Both are there now; delete the one that is not wanted.");
-        super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}; made anew as \"{interim}\", but the old view could not be deleted, both are there"), &e);
+        super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}; made anew as \"{interim}\", but the old view could not be deleted, both are there{follow}"), &e);
         return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": sentence, "made": { "id": new_id, "name": interim, "group": group }, "view": view })));
     }
     if interim == new_name {
-        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew"), true);
+        app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew{follow}"), true);
         return Ok(Json(json!({ "ok": true, "view": view, "group": group, "replaced": id })));
     }
     // Its own name again: the old view, which had it, is gone.
     if let Err(e) = me.client.change_once(Method::PATCH, &format!("views/{new_id}"), json!({ "name": new_name })).await.map_err(ApiError::from) {
         let why = failed(&e);
-        super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}; made anew and the old view deleted, but the new one is still called \"{interim}\""), &e);
+        super::note_refused(&app, &who, "XProtect view saved", &format!("{named}: {holds}; made anew and the old view deleted, but the new one is still called \"{interim}\"{follow}"), &e);
         return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The view was made anew and the old one deleted, but the new one could not be given its name back and is called “{interim}”: {why}. Rename it."), "made": { "id": new_id, "name": interim, "group": group }, "view": view })));
     }
-    app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew"), true);
+    app.store.audit(&who, "XProtect view saved", &format!("{named}: {holds}; made anew{follow}"), true);
     let view = xview_now(&me, &new_id).await.map(|v| xprotect_view(&v)).unwrap_or_else(|_| { let mut v = view; v["name"] = json!(new_name); v });
     Ok(Json(json!({ "ok": true, "view": view, "group": group, "replaced": id })))
+}
+
+/// The XVideo-Wall entries that show the view `old` show `new` from now on: a view made anew has
+/// another id. Said in the Activity entry of the view as "; XVideo-Wall entries “x” follow it".
+fn walls_follow(app: &App, old: &str, new: &str) -> String {
+    let mut followed = Vec::new();
+    {
+        let _editing = app.store.editing();
+        for mut e in app.store.walls() {
+            if e.show.kind == "xview" && e.show.id.eq_ignore_ascii_case(old) {
+                e.show.id = new.to_lowercase();
+                if app.store.try_save_wall(&mut e).is_ok() {
+                    followed.push(format!("“{}”", e.name));
+                }
+            }
+        }
+    }
+    if followed.is_empty() {
+        return String::new();
+    }
+    app.wall.entries_changed();
+    format!("; XVideo-Wall {} {} follow{} it", if followed.len() == 1 { "entry" } else { "entries" }, followed.join(", "), if followed.len() == 1 { "s" } else { "" })
 }
 
 /// `DELETE /api/viewing/xprotect/views/{id}`: a view of XProtect deleted, by the user's own login.
@@ -603,12 +626,13 @@ pub async fn move_xview(State(app): State<App>, Extension(me): Extension<Me>, Ex
         body[key] = old[key].clone();
     }
     let (new_id, view) = make_xview(&me, &to, body).await.map_err(&refused)?;
+    let follow = walls_follow(&app, &id, &new_id);
     if let Err(e) = drop_xview(&app, &me, &who, &id, &name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
         let why = e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
-        super::note_refused(&app, &who, "XProtect view moved", &format!("{detail}; made there, but the old view could not be deleted, both are there"), &e);
+        super::note_refused(&app, &who, "XProtect view moved", &format!("{detail}; made there, but the old view could not be deleted, both are there{follow}"), &e);
         return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The view was made in “{to_name}”, but the old one could not be deleted: {why}. Both are there now; delete the one that is not wanted."), "made": { "id": new_id, "name": name, "group": to }, "view": view })));
     }
-    app.store.audit(&who, "XProtect view moved", &detail, true);
+    app.store.audit(&who, "XProtect view moved", &format!("{detail}{follow}"), true);
     Ok(Json(json!({ "ok": true, "view": view, "group": to, "replaced": id })))
 }
 

@@ -37,8 +37,9 @@ let watching = 0; // grows with every start and stop: a round of an earlier watc
 export function watchServers() {
   clearTimeout(timer);
   const mine = ++watching;
-  // Whether a server answers is asked in the background: while that is not known yet, soon again.
-  const unknown = () => [...(data?.failover?.groups || []).flatMap((g) => g.servers), ...(data?.failover?.ungrouped || []), ...(data?.mobile || [])].some((x) => x.enabled !== false && x.answers == null);
+  // Whether a server answers is asked in the background: while that is not known yet, soon again (not of one
+  // without an address, which the service never asks: `asked` false).
+  const unknown = () => [...(data?.failover?.groups || []).flatMap((g) => g.servers), ...(data?.failover?.ungrouped || []), ...(data?.mobile || [])].some((x) => x.enabled !== false && x.asked !== false && x.answers == null);
   const round = async () => { if (!document.hidden) await rereadServers(); if (mine === watching) timer = setTimeout(round, data && !unknown() ? 30000 : 5000); };
   round();
 }

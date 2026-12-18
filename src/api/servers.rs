@@ -110,7 +110,9 @@ pub(super) fn reach(address: &str) -> Option<bool> {
 // ---------- the tree: failover groups with their servers, and the mobile servers
 
 fn failover_row(f: &Value) -> Value {
-    json!({ "id": f["id"], "name": f["name"], "enabled": f["enabled"], "hostName": f["hostName"], "position": f["position"], "answers": reach(&failover_service(f)), "standsInFor": [] })
+    // `asked`: false where there is no address to ask, so the page does not wait for an answer that never comes.
+    let service = failover_service(f);
+    json!({ "id": f["id"], "name": f["name"], "enabled": f["enabled"], "hostName": f["hostName"], "position": f["position"], "answers": reach(&service), "asked": !service.is_empty(), "standsInFor": [] })
 }
 
 /// Which recording servers each failover server stands in for. [M] 2026 R2: while it does, Milestone gives the
@@ -167,7 +169,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> Json<
         Err(e) => out["failover"] = json!({ "groups": [], "ungrouped": [], "error": super::said(&e) }),
     }
     match mobile {
-        Ok(items) => out["mobile"] = items.iter().map(|(item, address)| json!({ "id": item["Id"].as_str().map(str::to_lowercase), "name": item["Name"], "address": address, "answers": reach(&mobile_service(address)), "version": item["Version"] })).collect(),
+        Ok(items) => out["mobile"] = items.iter().map(|(item, address)| json!({ "id": item["Id"].as_str().map(str::to_lowercase), "name": item["Name"], "address": address, "answers": reach(&mobile_service(address)), "asked": !address.is_empty(), "version": item["Version"] })).collect(),
         Err(e) => {
             out["mobile"] = json!([]);
             out["mobileError"] = json!(super::said(&e));
@@ -1024,6 +1026,8 @@ mod tests {
         assert_eq!(failover_service(&json!({ "hostName": "spare", "webServerUri": "https://other:7563/" })), "http://spare:8990/");
         assert_eq!(failover_service(&json!({ "hostName": "", "webServerUri": "https://spare.example:7563/" })), "http://spare.example:8990/");
         assert_eq!(failover_service(&json!({})), "");
+        // Without an address it is never asked, and says so: the page does not wait for its answer.
+        assert_eq!((failover_row(&json!({}))["answers"].clone(), failover_row(&json!({}))["asked"].clone()), (Value::Null, json!(false)));
         assert_eq!(mobile_service("https://mob:8082/"), "https://mob:8082/XProtectMobile/Communication");
         assert_eq!(mobile_service(""), "");
     }

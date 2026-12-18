@@ -30,6 +30,9 @@ short line in plain words (what the user gets, not how).
 
 ### Fixed
 
+- An XVideo-Wall entry that shows a view keeps showing it after the view was changed or moved to another folder; it showed the view as gone.
+- A failover or mobile server without an address no longer makes the tree ask for the servers every 5 seconds.
+- A folder named like somebody's private group (`[BASIC]\name`) inside another folder is a folder like any other, not taken for a private group.
 - The bit rates of cameras and recording servers (Overview, statistics, stream figures) were eight times too high: Milestone gives bits per second, not bytes.
 - A zoomed live picture asks for the camera's largest stream; it stayed on the default live stream, which may be the smallest.
 - A failover server was shown as not answering while it waited in standby: it is now asked at its failover service (port 8990), as the management server asks it, and shown as standing in while it serves for a recording server.
