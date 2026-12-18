@@ -133,6 +133,15 @@ fn join(recorders: &[Recorder], hardware: &[Value], inputs: &[Value], outputs: &
 impl IoStatus {
     /// The lists, read again when they are due. What was read before stays while a new reading fails.
     async fn listed(&self, conn: &Conn) -> Result<(HashMap<String, Device>, Vec<Recorder>), String> {
+        // What is kept is handed out at once; only a reading that is due waits for one already on its way.
+        let kept = |l: &Listed| if l.tried.is_some_and(|t| t.2) || !l.devices.is_empty() { Ok((l.devices.clone(), l.recorders.clone())) } else { Err("The inputs and outputs could not be read from Milestone.".to_string()) };
+        let due_at = |l: &Listed, now: Instant, changes: u64| l.tried.is_none_or(|(at, of, ok)| of != changes || now.saturating_duration_since(at) >= if ok { LIST_FOR } else { LIST_RETRY });
+        {
+            let l = self.listed.lock().unwrap();
+            if !due_at(&l, Instant::now(), conn.changes()) {
+                return kept(&l);
+            }
+        }
         let _turn = self.reading.lock().await;
         let (now, changes) = (Instant::now(), conn.changes());
         {

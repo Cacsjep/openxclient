@@ -1068,7 +1068,15 @@ pub fn jobs_running() -> Vec<String> {
 /// Before the service ends: waits, `limit` at most, for the requests that are still changing
 /// something, and says in the log which ones those are.
 pub async fn finish_jobs(limit: Duration) {
+    STOPPING.store(true, std::sync::atomic::Ordering::Relaxed);
     finish(limit, jobs_running).await
+}
+
+/// Set when the service begins to end: a request that writes many things one after the other (an
+/// import of rules) starts no further one, and answers with what it did.
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 async fn finish(limit: Duration, running: impl Fn() -> Vec<String>) {
@@ -3323,6 +3331,8 @@ pub fn routes() -> Router<App> {
         .route("/api/rules/draft", post(rules::draft))
         .route("/api/rules/draft/stop", post(rules::draft_stop))
         .route("/api/rules/stops", get(rules::stop_table))
+        .route("/api/rules/export", get(rules::export))
+        .route("/api/rules/import", post(rules::import))
         .route("/api/rules/{id}", get(rules::one).put(rules::change).delete(rules::remove))
         .route("/api/rules/{id}/replace", post(rules::replace))
         .route("/api/rules/{id}/copy", post(rules::copy))
@@ -6690,7 +6700,7 @@ mod tests {
         assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "Yard", "grid": grid, "cells": [null] }).to_string()).await, (400, "This layout has 2 cells, and 1 were sent".into()));
         assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "Yard", "grid": { "cols": 2, "rows": 1, "cells": [{ "x": 0, "y": 0, "w": 1, "h": 1 }] } }).to_string()).await.0, 400);
         assert!(milestone.lock().unwrap().sent.is_empty());
-        assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "gates", "grid": grid }).to_string()).await, (409, "There is a view named gates in this view group already".into()));
+        assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "gates", "grid": grid }).to_string()).await, (409, "There is a view named “gates” in this folder already.".into()));
         assert!(milestone.lock().unwrap().sent.is_empty());
         // A new view: its layout drawn, its camera's item as the Smart Client writes it.
         let (status, made, _) = ask_cookie(at, "POST", &new_view, &tester, &json!({ "name": "Yard", "grid": grid, "cells": [XV_CAM, null] }).to_string()).await;
@@ -6705,7 +6715,7 @@ mod tests {
         // Changed meanwhile by somebody else, or another name that the group has: nothing is sent.
         let sent = milestone.lock().unwrap().sent.len();
         assert_eq!(ask(at, "PUT", &one(XV_GATES), &tester, &json!({ "cells": [{ "keep": 0 }, XV_CAM], "seen": "2026-01-01T00:00:00.0000000Z" }).to_string()).await.0, 409);
-        assert_eq!(ask(at, "PUT", &one(XV_GATES), &tester, &json!({ "name": "yard" }).to_string()).await, (409, "There is a view named yard in this view group already".into()));
+        assert_eq!(ask(at, "PUT", &one(XV_GATES), &tester, &json!({ "name": "yard" }).to_string()).await, (409, "There is a view named “yard” in this folder already.".into()));
         assert_eq!(milestone.lock().unwrap().sent.len(), sent);
         // Other cells: made anew in the same group first (under a name of its time: a group takes no name twice), the old one deleted after,
         // then the new one given its name; the map is kept as it was.
@@ -6732,14 +6742,14 @@ mod tests {
         let entries = |what: &str| app.store.audit_page(what, 0, 10).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         // A refusal once the group is known is written too, with its sentence.
         assert_eq!(entries("XProtect view created"), [
-            ("Private / gates: 2 cells, 0 cameras put in (There is a view named gates in this view group already)".to_string(), false),
+            ("Private / gates: 2 cells, 0 cameras put in (There is a view named “gates” in this folder already)".to_string(), false),
             ("Private / Yard: 2 cells, 1 camera put in".to_string(), true),
         ]);
         let saved = entries("XProtect view saved");
         assert_eq!(saved[..4], [
             ("Private / Gates: name: \"Gates\" -> \"Gates west\"".to_string(), true),
             ("Private / Gates west (This view was changed by somebody else meanwhile. It is shown as it is now; make the change again)".to_string(), false),
-            ("Private / Gates west (There is a view named yard in this view group already)".to_string(), false),
+            ("Private / Gates west (There is a view named “yard” in this folder already)".to_string(), false),
             ("Private / Gates west: 2 cells, 1 camera put in, 1 kept; made anew".to_string(), true),
         ]);
         let saved = saved[2..].to_vec();
@@ -6911,8 +6921,8 @@ mod tests {
         assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &[("Content-Type", "application/json")], "{}").await.0, 401);
         assert_eq!(ask(at, "DELETE", &one(VF_NIGHT), &[("Cookie", "oxc_session=tok"), ("Origin", "https://evil.example")], "").await.0, 403);
         // Checked before anything is sent: a name, not one the folder has, not in the private group of somebody else.
-        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": " " }"#).await, (400, "A folder needs a name of at most 80 characters".into()));
-        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "night" }"#).await, (409, "There is a folder named night here already".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": " " }"#).await, (400, "A folder needs a name of at most 80 characters.".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "night" }"#).await, (409, "There is a folder named “night” here already.".into()));
         assert_eq!(ask(at, "POST", &new_in(XV_ANNA), &tester, r#"{ "name": "Yard" }"#).await, (400, "Folders are not made in the private group of somebody else.".into()));
         assert!(sent().is_empty());
         // In the private group, in a folder inside a group at the top, and directly in a group at the top (where the Smart Client keeps its views).
@@ -6928,7 +6938,7 @@ mod tests {
         assert_eq!((status, &renamed["group"]["name"]), (200, &json!("Yard west")), "{renamed}");
         assert_eq!(sent().last().unwrap(), &format!("PATCH viewGroups/{yard}"));
         assert_eq!(ask(at, "PUT", &one(XV_GROUP), &tester, r#"{ "name": "Mine" }"#).await, (409, "The private group and the groups at the top are not renamed here.".into()));
-        assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "NIGHT" }"#).await, (409, "There is a folder named NIGHT here already".into()));
+        assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "NIGHT" }"#).await, (409, "There is a folder named “NIGHT” here already.".into()));
         // Milestone answers and keeps the old name: said, not taken for done.
         milestone.lock().unwrap().deaf = true;
         assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "Yard east" }"#).await, (502, "Milestone took the change, but the folder is still called “Yard west”".into()));
@@ -6940,7 +6950,7 @@ mod tests {
         assert_eq!(sent()[before..], [format!("DELETE viewGroups/{VF_NIGHT}")]);
         let entries = |what: &str| app.store.audit_page(what, 0, 20).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries("View group created"), [
-            ("Private / night (There is a folder named night here already)".to_string(), false),
+            ("Private / night (There is a folder named “night” here already)".to_string(), false),
             ("[BASIC]\\anna / Yard (Folders are not made in the private group of somebody else)".to_string(), false),
             ("Private / Yard".to_string(), true),
             ("Doors / Back".to_string(), true),
@@ -6949,7 +6959,7 @@ mod tests {
         assert_eq!(entries("View group renamed"), [
             ("Private / Yard: name: \"Yard\" -> \"Yard west\"".to_string(), true),
             ("Private: name: \"Private\" -> \"Mine\" (The private group and the groups at the top are not renamed here)".to_string(), false),
-            ("Private / Yard west: name: \"Yard west\" -> \"NIGHT\" (There is a folder named NIGHT here already)".to_string(), false),
+            ("Private / Yard west: name: \"Yard west\" -> \"NIGHT\" (There is a folder named “NIGHT” here already)".to_string(), false),
             ("Private / Yard west: name: \"Yard west\" -> \"Yard east\" (Milestone took the change, but the folder is still called “Yard west”)".to_string(), false),
         ]);
         assert_eq!(entries("View group deleted"), [
@@ -6969,7 +6979,7 @@ mod tests {
         let move_ = |id: &str| format!("/api/viewing/xprotect/views/{id}/move");
         let to = |group: &str| json!({ "group": group }).to_string();
         // A folder that has a view of that name already: refused before anything is sent; so is the folder it is in, and a role's group at the top.
-        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(VF_DOORS)).await, (409, "There is a view named Gates in this view group already".into()));
+        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(VF_DOORS)).await, (409, "There is a view named “Gates” in this folder already.".into()));
         assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(XV_GROUP)).await, (400, "The view is in this folder already.".into()));
         assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(XV_TOP)).await, (400, "Views are made in the private group or in a group inside a top group.".into()));
         assert!(milestone.lock().unwrap().sent.is_empty());
@@ -6988,7 +6998,7 @@ mod tests {
         assert!(both["error"].as_str().unwrap().starts_with("The view was made in “Private”, but the old one could not be deleted") && both["error"].as_str().unwrap().contains("Both are there now") && both["made"]["id"] != json!(new_id) && both["made"]["group"] == json!(XV_GROUP), "{both}");
         let entries = app.store.audit_page("XProtect view moved", 0, 20).0.into_iter().rev().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries, [
-            ("Private / Gates -> Doors (There is a view named Gates in this view group already)".to_string(), false),
+            ("Private / Gates -> Doors (There is a view named “Gates” in this folder already)".to_string(), false),
             ("Private / Gates -> Private (The view is in this folder already)".to_string(), false),
             ("Private / Gates -> Guards (Views are made in the private group or in a group inside a top group)".to_string(), false),
             ("Private / Gates -> Night".to_string(), true),
@@ -7990,6 +8000,15 @@ mod tests {
     /// event, sources, the conditions together, actions, their parameters, then the stop). An empty text counts as missing. Every
     /// look-ahead body is kept, and every write. A rule named "breaks" is stored so that no reading of the rules works any more.
     fn rule_milestone() -> (String, Calls, Arc<Mutex<Vec<String>>>) {
+        rule_milestone_with(json!({}))
+    }
+
+    /// Cameras of the stand-in of rules: "Gate west" and "Yard".
+    const CAM_WEST: &str = "cccccccc-0000-4000-8000-0000000000d1";
+    const CAM_YARD: &str = "cccccccc-0000-4000-8000-0000000000d2";
+
+    /// `rule_milestone` whose stored rule has the keys of `extra` too (a key given `null` is taken out).
+    fn rule_milestone_with(extra: Value) -> (String, Calls, Arc<Mutex<Vec<String>>>) {
         let writes = Arc::new(Mutex::new(vec![]));
         let drafts = Arc::new(Mutex::new(vec![]));
         let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -8008,6 +8027,10 @@ mod tests {
             let stored = json!({ "id": RULE1, "name": "Log the gate", "description": "", "enabled": true, "startRuleType": "Event", "startEventGroup": "UserDefinedEvents", "startEventType": EV1,
                 "startEventSources": [{ "type": "externals", "id": EXTERNAL }], "always": true, "failoverActive": false, "failoverInactive": false, "startActions": "CreateLogEntry",
                 "start.CreateLogEntry.Text": "gate", "stopRuleType": "None", "relations": { "self": { "type": "rules", "id": RULE1 } } });
+            let mut stored = stored;
+            for (k, v) in extra.as_object().into_iter().flatten() {
+                if v.is_null() { stored.as_object_mut().unwrap().remove(k); } else { stored[k.as_str()] = v.clone(); }
+            }
             if method != "GET" && path != "rules?definitions" {
                 kept.lock().unwrap().push((format!("{method} {path}"), body.to_string()));
             }
@@ -8073,6 +8096,7 @@ mod tests {
                 }
                 ("GET", "rules?disabled") => (200, json!({ "array": [stored] }).to_string()),
                 ("GET", "timeProfiles") => (200, json!({ "array": [{ "id": PROFILE, "name": "Office hours" }] }).to_string()),
+                ("GET", "cameras?disabled") => (200, json!({ "array": [{ "id": CAM_WEST, "name": "Gate west" }, { "id": CAM_YARD, "name": "Yard" }] }).to_string()),
                 ("POST", "rules") if given["name"] == "refused" => (403, json!({ "error": { "httpCode": 403, "details": [{ "errorText": "You do not have sufficient permissions to complete the operation." }] } }).to_string()),
                 ("POST", "rules") if given["name"] == "breaks" => {
                     broken.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -8127,7 +8151,7 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/rules", &me, &with(json!({ "stopRuleType": "Timer", "timerTime": 5, "stopActions": "FormatTheDisk" }))).await, (400, "FormatTheDisk cannot be done when a rule stops here.".into()));
         assert_eq!(ask(at, "POST", "/api/rules", &me, &with(json!({ "stopRuleType": "Timer", "timerTime": 5 }))).await, (400, "Choose what is done when the rule stops.".into()));
         assert_eq!(ask(at, "POST", "/api/rules", &me, &with(json!({ "stopRuleType": "None", "timerTime": 5 }))).await.0, 400);
-        assert_eq!(ask(at, "POST", "/api/rules", &me, &with(json!({ "stopRuleType": "None", "start.Format.Disk": "C" }))).await, (400, "Milestone does not ask for start.Format.Disk in this rule.".into()));
+        assert_eq!(ask(at, "POST", "/api/rules", &me, &with(json!({ "stopRuleType": "None", "start.Format.Disk": "C" }))).await, (400, "Milestone does not ask for disk of the action “Format” in this rule.".into()));
         assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
 
         // A rule that is to be off is made held back by conditions that are never true, switched off, then given its own; each write
@@ -8218,6 +8242,199 @@ mod tests {
         // No look-ahead ever carried a stop.
         let looked = drafts.lock().unwrap().clone();
         assert!(!looked.is_empty() && looked.iter().all(|b| !b.contains("stopRuleType") && !b.contains("timerTime") && !b.contains("stopActions")), "{looked:?}");
+    }
+
+    #[tokio::test]
+    async fn rules_are_exported_as_one_file_and_imported_switched_off_through_the_paths_of_the_other_routes() {
+        let (milestone, writes, drafts) = rule_milestone();
+        let (app, at) = served("rules-files", Some(&milestone), true).await;
+        // A user of its own: other tests write rules as "tester" in the same minute.
+        sign_in(&app, "tok-files", "filer", true, &milestone);
+        let me = [("Cookie", "oxc_session=tok-files"), ("Content-Type", "application/json")];
+        let entries = |action: &str| app.store.audit_page(action, 0, 50).0.into_iter().filter(|a| a.action == action).map(|a| (a.detail, a.success)).collect::<Vec<_>>();
+        let json_of = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+
+        // The export is the stored rules as the list has them, in one file, and an entry in Activity.
+        let (status, head, body) = ask_whole(at, "GET", &format!("/api/rules/export?ids={RULE1}"), &me, "").await;
+        assert_eq!(status, 200, "{head}");
+        assert!(header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"rules ") && d.ends_with(".json\"")), "{head}");
+        let file: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((&file["openxclient"], &file["version"], file["rules"].as_array().map(Vec::len)), (&json!("rules"), &json!(2), Some(1)), "{file}");
+        assert_eq!((&file["rules"][0]["id"], file["rules"][0].get("relations")), (&json!(RULE1), None));
+        assert_eq!(entries("Rules exported"), [("1 rule as JSON".to_string(), true)]);
+        assert_eq!(ask(at, "GET", "/api/rules/export?ids=gate", &me, "").await, (400, "This is not the id of a rule".into()));
+        assert!(writes.lock().unwrap().is_empty());
+
+        // A file of another shape, or of too many rules, is refused whole.
+        let stored = file["rules"][0].clone();
+        let file_of = |rules: Vec<Value>| json!({ "openxclient": "rules", "version": 1, "rules": rules }).to_string();
+        assert_eq!(ask(at, "POST", "/api/rules/import?look", &me, &json!({ "rules": [stored] }).to_string()).await, (400, "This is not a file of rules that OpenXClient exported.".into()));
+        assert_eq!(ask(at, "POST", "/api/rules/import?look", &me, &json!({ "openxclient": "rules", "version": 3, "rules": [stored] }).to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", "/api/rules/import", &me, &file_of(vec![stored.clone(); 201])).await, (400, "This file holds 201 rules: at most 200 are imported at once.".into()));
+
+        // The look says what would become of each rule and writes nothing: the stored one changed replaces it, one without an id is
+        // new, one Milestone would not take and one that names a time profile it does not have are refused.
+        let mut changed = stored.clone();
+        changed["start.CreateLogEntry.Text"] = json!("gate again");
+        let mut new = stored.clone();
+        for k in ["id", "relations", "lastModified"] {
+            new.as_object_mut().unwrap().remove(k);
+        }
+        new["name"] = json!("Log it");
+        new["password"] = json!("imported-secret-417");
+        let mut empty = new.clone();
+        empty["name"] = json!("Empty text");
+        empty["start.CreateLogEntry.Text"] = json!(" ");
+        let mut gone = new.clone();
+        gone["name"] = json!("Office");
+        gone["withinTimeProfile"] = json!(true);
+        gone["withinTimeProfile.TimeProfile"] = json!({ "type": "timeProfiles", "id": PROFILE.replace("01", "02") });
+        let four = file_of(vec![changed, new, empty, gone]);
+        let (status, looked) = ask_json(at, "POST", "/api/rules/import?look", &me, &four).await;
+        assert_eq!(status, 200, "{looked}");
+        let outcomes = |said: &Value| said["rules"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["outcome"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        assert_eq!(outcomes(&looked), [("Log the gate".into(), "replaces".into()), ("Log it".into(), "new".into()), ("Empty text".into(), "refused".into()), ("Office".into(), "refused".into())]);
+        assert_eq!(looked["rules"][0]["was"], "Log the gate");
+        assert_eq!(looked["rules"][3]["said"], "Milestone does not ask for the condition “Within a time profile” in this rule.", "{looked}");
+        assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
+
+        // The import writes them one after the other: the replaced rule switched off first, then written whole; the new one made
+        // switched off; the refused ones not at all. Each is in Activity with "; imported".
+        let (status, done) = ask_json(at, "POST", "/api/rules/import", &me, &four).await;
+        assert_eq!(status, 200, "{done}");
+        assert_eq!(outcomes(&done), [("Log the gate".into(), "changed".into()), ("Log it".into(), "created".into()), ("Empty text".into(), "refused".into()), ("Office".into(), "refused".into())]);
+        let w = writes.lock().unwrap().drain(..).collect::<Vec<_>>();
+        assert_eq!(w.iter().map(|(what, _)| what.as_str()).collect::<Vec<_>>(), [&format!("PATCH rules/{RULE1}"), &format!("PATCH rules/{RULE1}"), "POST rules", &format!("PATCH rules/{RULE_NEW}"), &format!("PATCH rules/{RULE_NEW}")]);
+        assert_eq!(json_of(&w[0].1), json!({ "enabled": false }));
+        assert_eq!((&json_of(&w[1].1)["start.CreateLogEntry.Text"], json_of(&w[1].1).get("enabled"), json_of(&w[1].1).get("id")), (&json!("gate again"), None, None));
+        assert_eq!((&json_of(&w[2].1)["failoverActive"], &json_of(&w[2].1)["failoverInactive"]), (&json!(true), &json!(true)));
+        assert_eq!(json_of(&w[3].1), json!({ "enabled": false }));
+        assert!(w.iter().all(|(_, b)| !b.contains("imported-secret-417")));
+        assert_eq!(entries("Rule changed"), [
+            ("Log the gate: start.CreateLogEntry.Text: \"gate\" -> \"gate again\"; imported".to_string(), true),
+            ("Log the gate: enabled: true -> false; imported".to_string(), true),
+        ]);
+        let created = entries("Rule created");
+        assert!(created.contains(&("Log it; created switched off; imported".to_string(), true)), "{created:?}");
+        assert!(created.iter().any(|(d, ok)| d.starts_with("Empty text; imported (") && !ok), "{created:?}");
+        assert!(created.iter().any(|(d, ok)| d.starts_with("Office; imported (Milestone does not ask for the condition") && !ok), "{created:?}");
+        assert!(!app.store.audit_page("", 0, 200).0.iter().any(|a| a.detail.contains("imported-secret-417")));
+        assert!(!crate::log::seen().iter().any(|l| l.contains("imported-secret-417")));
+
+        // A rule Milestone does not change in place is made anew, switched off, and the old one deleted.
+        let mut recording = stored.clone();
+        recording["startActions"] = json!("StartRecording");
+        recording.as_object_mut().unwrap().remove("start.CreateLogEntry.Text");
+        let (status, done) = ask_json(at, "POST", "/api/rules/import", &me, &file_of(vec![recording])).await;
+        assert_eq!((status, &done["rules"][0]["outcome"], &done["rules"][0]["id"]), (200, &json!("made anew"), &json!(RULE_NEW)), "{done}");
+        let w = writes.lock().unwrap().drain(..).map(|(what, _)| what).collect::<Vec<_>>();
+        assert_eq!(w, [format!("PATCH rules/{RULE1}"), format!("PATCH rules/{RULE1}"), "POST rules".into(), format!("PATCH rules/{RULE_NEW}"), format!("PATCH rules/{RULE_NEW}"), format!("DELETE rules/{RULE1}")]);
+        assert_eq!(entries("Rule made anew"), [(format!("Log the gate (was {RULE1}); created switched off; imported"), true)]);
+        assert_eq!(entries("Rule deleted"), [("Log the gate: replaced by the rule made anew; imported".to_string(), true)]);
+
+        // No look-ahead ever carried a stop.
+        assert!(drafts.lock().unwrap().iter().all(|b| !b.contains("stopRuleType") && !b.contains("stopActions")));
+    }
+
+    #[tokio::test]
+    async fn rules_of_another_system_are_imported_with_what_takes_the_place_of_what_this_system_lacks() {
+        const CAM_OLD: &str = "cccccccc-0000-4000-8000-0000000000e7"; // named by the stored rule, deleted since
+        const CAM_GONE: &str = "cccccccc-0000-4000-8000-0000000000f1"; // "yard" of the other system
+        const CAM_GATE: &str = "cccccccc-0000-4000-8000-0000000000f2"; // "Gate" of the other system
+        let on_devices = |cams: &[&str]| json!({ "startActions": "StartPluginOnDevices", "start.StartPluginOnDevices.PluginIds": PLUGIN_ON_DEVICES,
+            "start.StartPluginOnDevices.DeviceIds": cams.iter().map(|c| json!({ "type": "cameras", "id": c })).collect::<Vec<_>>(), "start.CreateLogEntry.Text": null });
+        let (milestone, writes, _drafts) = rule_milestone_with(on_devices(&[CAM_OLD, CAM_WEST]));
+        let (app, at) = served("rules-map", Some(&milestone), true).await;
+        sign_in(&app, "tok-map", "mapper", true, &milestone);
+        let me = [("Cookie", "oxc_session=tok-map"), ("Content-Type", "application/json")];
+        let entries = |action: &str| app.store.audit_page(action, 0, 50).0.into_iter().filter(|a| a.action == action).map(|a| (a.detail, a.success)).collect::<Vec<_>>();
+        let json_of = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+
+        // The export names what the rules link to, but not what is gone.
+        let (status, _, body) = ask_whole(at, "GET", "/api/rules/export", &me, "").await;
+        assert_eq!(status, 200);
+        let file: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((&file["version"], &file["names"][CAM_WEST], file["names"].get(CAM_OLD)), (&json!(2), &json!({ "kind": "cameras", "name": "Gate west" }), None), "{file}");
+
+        // A file of another system: its cameras are not here.
+        let rule_of = |name: &str, cams: &[&str]| {
+            let mut r = file["rules"][0].clone();
+            r.as_object_mut().unwrap().remove("id");
+            r["name"] = json!(name);
+            for (k, v) in on_devices(cams).as_object().unwrap() {
+                if v.is_null() { r.as_object_mut().unwrap().remove(k); } else { r[k.as_str()] = v.clone(); }
+            }
+            r
+        };
+        let yard = rule_of("Plug-in on the yard", &[CAM_GONE]);
+        let gate = rule_of("Plug-in at the gate", &[CAM_GATE, CAM_WEST]);
+        let mut kept = file["rules"][0].clone();
+        kept["description"] = json!("kept");
+        let mut client = rule_of("From the Management Client", &[CAM_WEST]);
+        client["startEventGroup"] = json!("");
+        let mut door = rule_of("Door", &[CAM_WEST]);
+        door["startEventType"] = json!(EV2);
+        let other = |rules: Vec<Value>, map: Value| json!({ "openxclient": "rules", "version": 2, "rules": rules, "map": map, "events": { EV2: "Door forced" },
+            "names": { CAM_GONE: { "kind": "cameras", "name": "yard" }, CAM_GATE: { "kind": "cameras", "name": "Gate" } } }).to_string();
+
+        // The look says what this system lacks, with the one camera of the same name, and writes nothing. A rule that replaces a
+        // stored one keeps what that one names already; a rule without an event group and one of an event this system lacks are refused.
+        let (status, looked) = ask_json(at, "POST", "/api/rules/import?look", &me, &other(vec![yard.clone(), gate.clone(), kept.clone(), client, door], json!({}))).await;
+        assert_eq!(status, 200, "{looked}");
+        let outcomes: Vec<&str> = looked["rules"].as_array().unwrap().iter().map(|r| r["outcome"].as_str().unwrap()).collect();
+        assert_eq!(outcomes, ["needs", "needs", "replaces", "refused", "refused"], "{looked}");
+        assert_eq!((&looked["rules"][0]["missing"], &looked["rules"][1]["missing"]), (&json!([CAM_GONE]), &json!([CAM_GATE])));
+        assert_eq!(looked["rules"][3]["said"], "Milestone stores this rule without an event group and does not take it back in that form.");
+        assert_eq!(looked["rules"][4]["said"], "This system has no event “Door forced”.");
+        assert_eq!(looked["missing"], json!([
+            { "id": CAM_GONE, "kind": "cameras", "what": "camera", "name": "yard", "said": "Milestone has no camera of this id: it was deleted, or you may not see it.", "rules": [0], "places": ["start.StartPluginOnDevices.DeviceIds"], "suggested": CAM_YARD, "suggestedName": "Yard" },
+            { "id": CAM_GATE, "kind": "cameras", "what": "camera", "name": "Gate", "said": "Milestone has no camera of this id: it was deleted, or you may not see it.", "rules": [1], "places": ["start.StartPluginOnDevices.DeviceIds"], "suggested": null, "suggestedName": null },
+        ]));
+        assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
+
+        // What takes the place of a camera must be a camera of this system.
+        for wrong in [PROFILE, "cccccccc-0000-4000-8000-0000000000ff"] {
+            let said = ask(at, "POST", "/api/rules/import", &me, &other(vec![yard.clone()], json!({ CAM_GONE: wrong }))).await;
+            assert_eq!(said, (400, "What takes the place of the camera “yard” is not a camera of this system.".into()));
+        }
+        assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
+
+        // Only the rules sent are written (the replacing one was not chosen and is not touched), with the cameras chosen; a rule
+        // whose camera has nothing in its place is refused. Activity says what took the place of what.
+        let (status, done) = ask_json(at, "POST", "/api/rules/import", &me, &other(vec![yard, gate.clone()], json!({ CAM_GONE: CAM_YARD }))).await;
+        assert_eq!(status, 200, "{done}");
+        assert_eq!((&done["rules"][0]["outcome"], &done["rules"][1]["outcome"], &done["rules"][1]["said"]), (&json!("created"), &json!("refused"), &json!("Nothing of this system was chosen for the camera “Gate”.")), "{done}");
+        let w = writes.lock().unwrap().drain(..).collect::<Vec<_>>();
+        assert_eq!(w.iter().map(|(what, _)| what.as_str()).collect::<Vec<_>>(), ["POST rules", &format!("PATCH rules/{RULE_NEW}"), &format!("PATCH rules/{RULE_NEW}")]);
+        assert_eq!(json_of(&w[0].1)["start.StartPluginOnDevices.DeviceIds"], json!([{ "type": "cameras", "id": CAM_YARD }]));
+        let created = entries("Rule created");
+        assert!(created.contains(&("Plug-in on the yard; created switched off; imported, yard → Yard".to_string(), true)), "{created:?}");
+        assert!(created.contains(&("Plug-in at the gate; imported (Nothing of this system was chosen for the camera “Gate”)".to_string(), false)), "{created:?}");
+
+        // A rule that replaces a stored one keeps the camera the stored one names, which Milestone no longer has.
+        let (status, done) = ask_json(at, "POST", "/api/rules/import", &me, &other(vec![gate, kept], json!({ CAM_GATE: CAM_WEST }))).await;
+        assert_eq!((status, &done["rules"][0]["outcome"], &done["rules"][1]["outcome"]), (200, &json!("created"), &json!("changed")), "{done}");
+        let w = writes.lock().unwrap().drain(..).collect::<Vec<_>>();
+        assert_eq!(json_of(&w[0].1)["start.StartPluginOnDevices.DeviceIds"], json!([{ "type": "cameras", "id": CAM_WEST }, { "type": "cameras", "id": CAM_WEST }]));
+        let last = json_of(&w.last().unwrap().1);
+        assert_eq!((&last["description"], &last["start.StartPluginOnDevices.DeviceIds"][0]["id"]), (&json!("kept"), &json!(CAM_OLD)), "{w:?}");
+        assert!(entries("Rule created").iter().any(|(d, ok)| d == "Plug-in at the gate; created switched off; imported, Gate → Gate west" && *ok));
+    }
+
+    #[tokio::test]
+    async fn exports_looks_and_imports_of_rules_are_limited_per_user_and_minute() {
+        let (milestone, writes, _drafts) = rule_milestone();
+        let (app, at) = served("rules-files-limits", Some(&milestone), true).await;
+        sign_in(&app, "tok-file-limits", "filelimits", true, &milestone);
+        let me = [("Cookie", "oxc_session=tok-file-limits"), ("Content-Type", "application/json")];
+        let file = json!({ "openxclient": "rules", "version": 1, "rules": [{ "name": "Nothing to start" }] }).to_string();
+        for _ in 0..3 {
+            assert_eq!(ask(at, "GET", "/api/rules/export", &me, "").await.0, 200);
+            assert_eq!(ask(at, "POST", "/api/rules/import?look", &me, &file).await.0, 200);
+        }
+        assert_eq!(ask(at, "POST", "/api/rules/import", &me, &file).await, (429, "Too many requests of this kind. Wait a moment".into()));
+        assert_eq!(ask(at, "GET", "/api/rules/export", &me, "").await.0, 429);
+        assert!(writes.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -8728,7 +8945,7 @@ mod tests {
         // The plug-ins a stop starts on devices are those the look-ahead of the start offers for that action; any other text is refused.
         writes.lock().unwrap().clear();
         let on_devices = |plugins: &str| with(json!({ "stopRuleType": "Timer", "timerTime": 5, "stopActions": "StartPluginOnDevices", "stop.StartPluginOnDevices.PluginIds": plugins, "stop.StartPluginOnDevices.DeviceIds": [{ "type": "cameras", "id": CAM1 }] }));
-        assert_eq!(ask(at, "POST", "/api/rules", &me, &on_devices("anything at all")).await, (400, "PluginIds holds something that is not one of its choices.".into()));
+        assert_eq!(ask(at, "POST", "/api/rules", &me, &on_devices("anything at all")).await, (400, "The list of plug-ins of the action “Start plug-in on devices” holds something that is not one of its choices.".into()));
         assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
         assert_eq!(ask(at, "POST", "/api/rules", &me, &on_devices(PLUGIN_ON_DEVICES)).await.0, 200);
         // No look-ahead carried a stop.

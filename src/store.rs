@@ -346,8 +346,22 @@ impl Store {
         all
     }
 
+    /// One dashboard, read by its id alone: the others, with their pictures, are not parsed for it.
     pub fn dashboard(&self, id: Uuid) -> Option<crate::models::Dashboard> {
-        self.dashboards().into_iter().find(|d| d.id == id)
+        // Ids written by the C# service may differ in case.
+        let json: String = self.db().query_row("SELECT json FROM dashboards WHERE lower(id) = ?1", params![id.to_string()], |r| r.get(0)).optional().ok().flatten()?;
+        serde_json::from_str::<crate::models::Dashboard>(&json).ok().map(crate::models::Dashboard::on_today_grid)
+    }
+
+    /// Of every dashboard only its id, name and roles (what a list of them shows and who sees each),
+    /// taken out by SQLite: the widgets with their pictures never reach the service.
+    pub fn dashboard_heads(&self) -> Vec<(Uuid, String, Vec<String>)> {
+        let db = self.db();
+        let Ok(mut q) = db.prepare("SELECT json_extract(json, '$.id'), json_extract(json, '$.name'), json_extract(json, '$.roles') FROM dashboards") else { return vec![] };
+        let rows = q.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?))).map(|rows| rows.flatten().collect::<Vec<_>>()).unwrap_or_default();
+        let mut all: Vec<(Uuid, String, Vec<String>)> = rows.into_iter().filter_map(|(id, name, roles)| Some((Uuid::parse_str(&id?).ok()?, name.unwrap_or_default(), serde_json::from_str(&roles.unwrap_or_default()).unwrap_or_default()))).collect();
+        all.sort_by_key(|d| d.1.to_lowercase());
+        all
     }
 
     pub fn try_save_dashboard(&self, d: &mut crate::models::Dashboard) -> Result<(), String> {

@@ -39,6 +39,18 @@ The list of rules shows each rule as a strip **When** → **If** → **Then** �
 **Time interval**, **Recurring** and **Off** above it show one kind of rule; a chip is there only when the list has
 such rules.
 
+**Group by**, beside the search, puts the rules under headings: **How it starts** (On an event, In a time interval,
+Recurring), **Event group**, **Event**, **Source** (each source the rule's event comes from), **Action** (the kinds of
+action of the start and the stop, as the wizard's tree of actions has them; actions of plug-ins under "Plug-ins"),
+**Condition** (Always, each time profile with Within or Outside, a time of day, days of the week, a time window,
+failover) or **State** (On, Off, and "Milestone cannot read or name it"). A rule with several sources, kinds of action
+or conditions stands under each of them. What a rule does not have comes last ("No source", "Not started by an
+event"). A press on a heading folds it. The chips and the search still narrow the list, and the choice is kept in
+this browser.
+
+An event group of a plug-in is named once the event tree of a rule has been opened (Milestone names its groups only
+there); until then such rules stand under "An event group of a plug-in".
+
 ![The list of rules: each rule is a strip of When, If, Then and Until](../../../assets/screens/rules.png)
 
 The page of a rule shows its name, description and the switch **Enabled**, and below them the rule as a card of
@@ -96,9 +108,70 @@ group, and to change it here you choose another event first.
 
 ### Copy and delete
 
-**Copy…** asks for the name of the copy. The copy is made switched off. **Delete…** says what ends with the rule;
-for one of the rules Milestone made at its installation ("Default …") it also says that Milestone does not make it
-again.
+**Copy…** asks for the name of the copy. The copy is made switched off. **Delete…** asks first; for one of the rules Milestone
+made at its installation ("Default …") it also says that Milestone does not make it again. Several rules chosen in the
+tree with Ctrl or Shift are deleted together, from their menu or with the Delete key, after one question that names them.
+
+### Rules in a file
+
+The **⋯** button at the end of the row of the list of rules has **Export** and **Import…**. **Export** saves the rules as
+one JSON file, "rules <date>.json": all of them, or those you chose in the tree with **Ctrl** or **Shift** (their menu
+then says **Export N rules**). The menu of a rule has **Export** for that rule alone. Every export is written to
+[Activity](../activity-log/).
+
+The file holds each rule as Milestone stores it, with the ids of what it names (cameras, events, time profiles, …), and
+beside the rules the names of those things, so that another system can say what it lacks. You can also copy a rule in
+the file, change its name and its ids by hand and bring it back:
+
+```json
+{ "openxclient": "rules", "version": 2, "rules": [ { "id": "…", "name": "…", "startRuleType": "Event", … } ],
+  "names": { "<id>": { "kind": "cameras", "name": "Gate" } }, "events": { "<id>": "Motion started" } }
+```
+
+A file of version 1, without the names, is read too.
+
+**Import…** takes such a file of up to 200 rules and at most 2 MB. Before anything is written, a dialog lists every rule
+with what would become of it:
+
+- **New**: the rule has no id, or an id that is no rule of this system. It is made as a new rule.
+- **Replaces**: its id is a rule of this system, which is switched off and then given the rule of the file. Where
+  Milestone does not take the change in place (an action with devices the rule did not have), the rule is made anew
+  with a new id and the old one deleted.
+- **Needs a choice**: the rule names something this system does not have (it is of another system, it was deleted, or
+  you may not see it). Choose what takes its place above the list.
+- **Unchanged**: the rule is so already, and switched off.
+- **Not imported**: why, as when a rule is made by hand. A rule whose event this system does not have says "This system
+  has no event “…”."; choose the event in the wizard of a rule here instead. A rule that Milestone stores without an event
+  group (some rules of the Management Client and of plug-ins) is not taken back: "Milestone stores this rule without an
+  event group and does not take it back in that form."
+
+Each rule that can be imported has a tick, ticked at first; untick those you do not want, they stay as they are. The
+button says how many rules are imported.
+
+Above the rules, **What this system lacks** lists, once each, what the ticked rules name and this system does not have:
+the name it has in the file (or "Unknown camera" and the like) and a button with what takes its place here. Where this
+system has exactly one thing of that kind with the same name, it stands there at first ("Yard (same name)"); else the
+button says **Choose…** and opens the picker of that kind. A rule whose thing has nothing in its place is not imported
+and says so. Nothing is ever replaced by "the device of the event". A rule that replaces a rule of this system may keep
+what that rule names already, even when it was deleted since. Presets, patrolling profiles and video wall monitors are
+not chosen there: rules that lack one are not imported.
+
+Only the start and the stop of a rule are taken from the file; its id, its switch and what Milestone keeps for itself
+are not. **Every imported rule arrives switched off**, also one that replaces a rule that was on: look at it, then
+switch it on. **Import N rules** writes them one after the other, each read back as a rule made by hand, and each with
+its entry in Activity ending "; imported", and then what took the place of what ("; imported, Gate → Gate west"). When
+not every rule went in, a list says what came of each.
+
+#### From another system
+
+A file of one system can be imported into another:
+
+- What the rules name (cameras, inputs, device groups, time profiles, …) is chosen anew under **What this system lacks**.
+- Built-in events (Motion started, Input activated, …) and "the device of the event" of an action mean the same on every
+  system and come over as they are.
+- A rule started by an event that only the other system has (its user-defined, generic and analytics events, the events
+  of a plug-in) is not imported: "This system has no event “…”." Make it here with the wizard, choosing the event of this
+  system.
 
 ### When Milestone cannot read its rules
 

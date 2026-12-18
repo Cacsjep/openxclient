@@ -427,8 +427,8 @@ async fn login(ms: &Milestone, instance_id: &str, current: &str) -> Res<(Login, 
 
 /// One call of the management server's `ServerCommandService` (bookmarks, 6.13) with the login of
 /// `ms` and `token`, the token of `Login` of that same login: so Milestone decides what it may do.
-/// Like any request to the management server: not sent while its breaker holds, one of the six
-/// places, 20 s at most, one log line (DEBUG for a read). Answers the reply, or Milestone's fault
+/// Like any request to the management server: not sent while its breaker holds, one place of the
+/// login's four and one of the six, 20 s at most, one log line (DEBUG for a read). Answers the reply, or Milestone's fault
 /// as the error, without the token in it.
 pub async fn server_command(ms: &Milestone, method: &str, token: &str, inner: &str, read: bool) -> Res<String> {
     let url = format!("{}{LOGIN_PATH}", ms.base());
@@ -440,7 +440,8 @@ pub async fn server_command(ms: &Milestone, method: &str, token: &str, inner: &s
             return Err(held);
         }
         let (access, _) = ms.token_expiring(fresh).await?;
-        let _slot = management_slot().await?;
+        // The login's own share first, as for its REST requests: one user cannot hold all six.
+        let _places = ms.places().await?;
         let request = ms.http().post(&url).bearer_auth(access).header("Content-Type", "text/xml; charset=utf-8").header("SOAPAction", format!("{COMMAND_NS}/IServerCommandService/{method}")).body(body.clone());
         let sent = tokio::time::timeout(Duration::from_secs(20), async {
             let resp = request.send().await?;
@@ -1807,5 +1808,25 @@ pub(crate) mod tests {
         let (sent, _) = recorders.post_to(&r, STATUS_PATH, STATUS_NS, "GetRecorderStatus", status_envelope("TOKEN#secret#")).await;
         assert_eq!(sent.map(|(status, _)| status), Ok(307));
         assert_eq!(elsewhere.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_call_of_the_server_command_service_waits_for_a_place_of_its_own_login() {
+        let base = stand_in(|head, _| {
+            if head.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            (200, "<s:Envelope><s:Body><BookmarkGetResponse/></s:Body></s:Envelope>".into())
+        });
+        let login = |name: &str| Milestone::for_user(&ConnectionSettings { server_url: base.clone(), username: name.into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let (busy, other) = (login("soap-busy"), login("soap-other"));
+        // Every place of the login is taken (four of the six): its next call waits, another login's goes.
+        let held = futures::future::join_all((0..4).map(|_| busy.places())).await;
+        assert!(held.iter().all(Result::is_ok));
+        let waits = tokio::time::timeout(Duration::from_millis(300), server_command(&busy, "BookmarkGet", "TOKEN#x#", "", true)).await;
+        assert!(waits.is_err(), "it went out beside the four places of its login");
+        assert!(server_command(&other, "BookmarkGet", "TOKEN#x#", "", true).await.is_ok());
+        drop(held);
+        assert!(server_command(&busy, "BookmarkGet", "TOKEN#x#", "", true).await.is_ok());
     }
 }

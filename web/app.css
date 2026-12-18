@@ -747,6 +747,7 @@
   .pill.busy::after { margin-left: 8px; vertical-align: -1px; }
   .form-busy { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--sec); font-size: 13px; overflow-wrap: anywhere; }
   .ask-list, .progress-failed { max-height: 260px; overflow-y: auto; }
+  .ask-list > .row { flex-shrink: 0; } /* a row of the kit hides what overflows it: shrunk to fit a long list, it showed only the middle of its lines */
   /* several chosen on a wall or in a list */
   .wallhead { position: relative; display: flow-root; }
   .selbar { position: absolute; inset: 10px 0 10px; z-index: 10; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-radius: var(--r); background: color-mix(in srgb, var(--accent) 26%, var(--panel)); font-size: 13px; font-weight: 600; }
@@ -1238,6 +1239,8 @@
   .rx-act { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--strip); } .rx-act > .i { display: grid; } .rx-act svg { width: 15px; height: 15px; }
   .rx-arrow { display: grid; color: var(--sec); opacity: 0.6; } .rx-arrow svg { width: 16px; height: 16px; }
   .rx-flow.is-off .rx-step, .rx-flow.is-off .rx-name .title { opacity: 0.6; }
+  /* Grouped ("Group by"): a heading that folds per group, the strips under it. */
+  .rx-group { margin: 6px 0 0; } .rx-group > summary { color: var(--accent); } .rx-group-in { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
   @container (max-width: 760px) {
     .rx-flowhead { display: none; }
     .rx-flow { grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); row-gap: 6px; }

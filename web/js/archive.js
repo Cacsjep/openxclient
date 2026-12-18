@@ -725,7 +725,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     /** What the user may do with the evidence locks of a camera ({add, delete}), or null while it is not known. */
     lockRights(id) { return locks.may.get(String(id || '').toLowerCase()) || null; },
     /** Reads the rows, bookmarks and evidence locks again (after a bookmark was added, changed or deleted). */
-    reload() { showCard(null); load(true); },
+    reload() { showCard(null); books = { list: [], may: new Map() }; locks = { list: [], may: new Map() }; load(true); }, // a lifted lock or deleted bookmark never stays drawn
     destroy() { dead = true; card.remove(); clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(again); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };
 }

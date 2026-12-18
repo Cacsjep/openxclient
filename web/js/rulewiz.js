@@ -2,14 +2,14 @@
 // delete, and removing a rule that Milestone cannot read back. What a step asks is what Milestone asks: the service sends the start
 // part so far as a look-ahead (never with a stop, so Milestone never takes it for a whole rule) and the step shows what came back.
 // A rule is written whole by the service, after it checked it (AGENTS.md section 6.17).
-import { h, fill, toast, icon, plural, byNameOf, matches, choiceChips } from './util.js';
+import { h, fill, toast, icon, plural, byName, byNameOf, matches, choiceChips, keep, kept } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, tag, tags } from './ui.js';
+import { confirmDialog, formDialog, progressDialog, menuAt, said, tag, tags, working } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
-import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
-import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark, rowMenu } from './rules.js';
+import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, pickLinks, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
+import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, whyOf, namingTrouble, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
 const KIND = 'rules';
@@ -123,6 +123,7 @@ async function ask(st) {
   for (const [k, x] of Object.entries(st.v)) if (isStart(k)) values[k] = x;
   const r = await post('rules/draft', { values });
   Object.assign(st.defs, r.definitions || {});
+  learnGroups(st.defs.startEventGroup);
   st.params = r.params || {};
   st.said = typeof r.said === 'string' ? r.said.trim() : ''; // why Milestone stopped asking, when it said
   for (const k of Object.keys(st.v)) if (isStart(k) && !(k in st.params) && k !== 'name' && k !== 'description') { st.kept[k] = st.v[k]; delete st.v[k]; }
@@ -143,6 +144,7 @@ async function askStopEvent(st) {
   if (st.v.stopEventGroup) values.startEventGroup = st.v.stopEventGroup;
   if (st.v.stopEventGroup && st.v.stopEventType) values.startEventType = st.v.stopEventType;
   const r = await post('rules/draft', { values });
+  learnGroups(r.definitions?.startEventGroup);
   for (const [from, to] of [['startEventGroup', 'stopEventGroup'], ['startEventType', 'stopEventType'], ['startEventSources', 'stopEventSources']]) if (r.definitions?.[from]) st.defs[to] = r.definitions[from];
 }
 
@@ -185,6 +187,10 @@ function opt(st, k, x = st.v[k]) {
   const ev = (k === 'startEventType' || k === 'stopEventType') && eventNames.get(String(x ?? '').toLowerCase());
   return ev ? strip(ev) : names(x);
 }
+/** The words of event groups as Milestone's look-aheads offered them (the event tree's words), by id in small letters: the list of rules has only the ids. */
+const groupWords = new Map();
+onReset(() => groupWords.clear());
+const learnGroups = (def) => { for (const o of def?.options || []) groupWords.set(String(o.value).toLowerCase(), strip(choiceWords(o))); };
 const names = (x) => (typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x) ? nameOf({ id: x }) : String(x ?? ''));
 const links = (x) => shown(x, { valueType: Array.isArray(x) ? 'pathList' : 'path' });
 
@@ -240,24 +246,7 @@ function actionParts(st, side, a) {
   return { display: strip(actionName(st, side, a)), delay, targets, texts };
 }
 
-function actionWords(st, side) {
-  const acts = listOf(st.v[`${side}Actions`]);
-  if (!acts.length) return 'nothing chosen yet';
-  return acts.map((a) => {
-    const { display, delay, targets, texts } = actionParts(st, side, a);
-    const said = [...(targets.length ? [links(targets)] : []), ...texts.map((t) => `“${t}”`)];
-    return `${display.replace(/^./, (c) => c.toLowerCase())}${delay > 0 ? ` after ${plural(delay, 'second')}` : delay < 0 ? ` from ${plural(-delay, 'second')} before` : ''}${said.length ? ` (${said.join(', ')})` : ''}`;
-  }).join(', and ');
-}
 
-/** The rule as one sentence: what the delete dialog says ends. */
-function sentence(st) {
-  const v = st.v;
-  const when = v.startRuleType === 'Event' ? `On “${opt(st, 'startEventType')}” from ${links(v.startEventSources)}` : v.startRuleType === 'RecurringTime' ? `On a recurring time, ${scheduleWords(st)}` : 'In a time interval';
-  const stop = v.stopRuleType;
-  const how = stop === 'Timer' ? `after ${plural(Number(v.timerTime) || 0, 'second')}` : stop === 'Event' ? `on “${opt(st, 'stopEventType')}” from ${links(v.stopEventSources)}` : 'at the end of the interval';
-  return `${when}, ${conditionWords(st)}: ${actionWords(st, 'start')}. ${!stop || stop === 'None' ? 'It does not stop' : `It stops ${how}, then: ${actionWords(st, 'stop')}`}.`;
-}
 
 // ---------- the steps
 
@@ -648,10 +637,11 @@ async function copyRule(x) {
   if (how === 'saved' && made) { if (!made.partly) toast(`Copied rule “${x.name}” as “${made.name}”`); go(`rx:${KIND}/${made.id}`); }
 }
 
-async function removeRule(x, words = '') {
-  const lost = words ? `What it does ends: ${words.replace(/\.$/, '')}.` : 'What it does ends.';
-  const builtIn = /^Default /.test(x.name || '') ? ' It is one of the rules Milestone made at its installation, and Milestone does not make it again.' : '';
-  const ok = await confirmDialog(`${lost}${builtIn}`, { title: `Delete rule “${x.name}”?`, ok: 'Delete', danger: true,
+// Milestone does not make a rule of its installation again: said in the question, where one is among those deleted.
+const builtInNote = (list) => (!list.some((x) => /^Default /.test(x.name || '')) ? '' : list.length > 1 ? 'Milestone made the rules named “Default …” at its installation and does not make them again.' : 'Milestone made this rule at its installation and does not make it again.');
+
+async function removeRule(x) {
+  const ok = await confirmDialog(builtInNote([x]), { title: `Delete rule “${x.name}”?`, ok: 'Delete', danger: true,
     run: async () => { await del(`rules/${x.id}`); await loadKind(KIND); } });
   if (!ok) return;
   toast(`Deleted rule “${x.name}”`);
@@ -659,6 +649,18 @@ async function removeRule(x, words = '') {
 }
 
 /** Administrators remove a rule that Milestone can no longer read (it then answers no reading of its rules at all). */
+/** Several rules deleted after one question that names them. */
+async function removeRules(list) {
+  if (list.length === 1) return removeRule(list[0]);
+  const body = h('div', { class: 'group ask-list' }, list.map((x) => h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name)))));
+  if (!(await confirmDialog(builtInNote(list), { title: `Delete ${list.length} rules?`, ok: `Delete ${list.length} rules`, danger: true, body }))) return;
+  const { failed, left } = await progressDialog({ title: `Deleting ${list.length} rules`, items: list, name: (x) => x.name, doing: 'deleting',
+    job: (x) => del(`rules/${x.id}`),
+    after: async ({ done }) => { await loadKind(KIND); if (done.some((x) => isOpen(`${KIND}/${x.id}`))) go(`rx:${KIND}`); } });
+  if (!failed.length && !left) toast(`Deleted ${list.length} rules`, { kind: 'ok' });
+}
+hooks.removeMany[KIND] = removeRules;
+
 async function removeUnreadable(x) {
   const ok = await confirmDialog('Milestone answers no reading of its rules while this rule is stored. It is removed through Milestone\'s configuration interface and cannot be brought back.', {
     title: `Remove the unreadable rule “${x.name || x.id}”?`, ok: 'Remove', danger: true,
@@ -763,7 +765,7 @@ function rulePage(main, { chrome }, id) {
     const ed = editable();
     chrome({ title: item.name, icon: 'bolt', actions: ed ? [
       h('button', { class: 'pill', type: 'button', onclick: () => copyRule(item) }, 'Copy'),
-      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item, sentence(st)) }, 'Delete'),
+      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item) }, 'Delete'),
     ] : [] });
     const v = { ...item, ...edits.changes };
     const row = (k, words, def) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, words), h('span', { class: 'grow cam-ctl' }, control(k, { ...def, canSet: ed }, v[k], (x, ok) => edits.set(k, x, ok), { label: words })));
@@ -945,18 +947,96 @@ function ruleStrip(x, whole, { mark = '', short = false } = {}) {
         : hit(stop === 'Event' ? stepOf('square', eventWord(st, 'stopEventType'), sources('stop'), 'quiet') : stepOf('square', 'The interval ends', '', 'quiet'), 'until'));
 }
 
+// ---------- the list grouped, by everything the stored rules say (AGENTS.md 4.5): from what the list hands over, nothing read for it
+
+const GROUPINGS = [['none', 'None'], ['start', 'How it starts'], ['group', 'Event group'], ['event', 'Event'], ['source', 'Source'], ['action', 'Action'], ['condition', 'Condition'], ['state', 'State']];
+const GROUP_KEY = 'oxc.rules.group';
+const START_WORDS = { Event: 'On an event', TimeInterval: 'In a time interval', RecurringTime: 'Recurring' };
+const NOT_EVENT = 'Not started by an event';
+const isId = (t) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t);
+/**
+ * The groups one rule stands in, `{key, words, tip, rank}`: one per source, kind of action or condition it has. `rank` puts a group
+ * before (below 0) or after (above 0) those sorted by their words; what a rule does not have ("No source") is last. Things Milestone
+ * cannot name are one group per wording ("Unknown source"), not one per id.
+ */
+function groupsOf(by, x, ctx) {
+  const st = stateOf(x);
+  const v = st.v;
+  const event = v.startRuleType === 'Event';
+  const one = (key, words, tip = '', rank = 0) => ({ key, words, tip, rank });
+  const lacking = (words) => [one(`\n${words}`, words, '', 2)];
+  const named = (key, words, tip = '') => one(/^unknown/i.test(words) ? `\n${words}` : key, words, tip);
+  if (by === 'start') return [START_WORDS[v.startRuleType] ? one(v.startRuleType, START_WORDS[v.startRuleType]) : one('\nother', 'Other', '', 1)];
+  if (by === 'group') {
+    if (!event) return lacking(NOT_EVENT);
+    const g = String(v.startEventGroup ?? '');
+    if (!g) return lacking('No event group');
+    const words = groupWords.get(g.toLowerCase()) || (isId(g) ? '' : strip(choiceWords({ value: g })));
+    return [words ? one(g.toLowerCase(), words) : one('\nplug-in', 'An event group of a plug-in', '', 1)];
+  }
+  if (by === 'event') {
+    if (!event) return lacking(NOT_EVENT);
+    const t = String(v.startEventType ?? '');
+    return t ? [named(t.toLowerCase(), eventWord(st, 'startEventType') || 'Unknown event', tipOf(t))] : lacking('No event');
+  }
+  if (by === 'source') {
+    const list = (event && Array.isArray(v.startEventSources) ? v.startEventSources : []).filter((l) => l && (l.id !== undefined || l.type) && l.type !== 'externals');
+    return list.length ? list.map((l) => named(l.id ? `${l.type}/${l.id}`.toLowerCase() : `\n${l.type}`, cap1(nameOf(l)), tipOf(l))) : lacking('No source');
+  }
+  if (by === 'action') {
+    const acts = [...listOf(v.startActions), ...(v.stopRuleType && v.stopRuleType !== 'None' ? listOf(v.stopActions) : [])];
+    if (!acts.length) return lacking('No action');
+    return acts.map((a) => { const kind = ofPlugin(a) ? 'Plug-ins' : ACTION_KINDS.find(([, , re]) => re.test(a))?.[0]; return kind ? one(kind, kind) : one('\nother', 'Other', '', 1); });
+  }
+  if (by === 'condition') {
+    const on = CONDITIONS.slice(1).filter((c) => v[c] === true);
+    if (!on.length) return [one('always', 'Always', '', -1)];
+    return on.map((c) => {
+      const p = v[`${c}.TimeProfile`];
+      if (!/TimeProfile$/.test(c) || !p || p.id === undefined) return one(c, COND_WORDS[c] || cap1(label(c)));
+      return named(`${c}/${p.id}`.toLowerCase(), `${c === 'withinTimeProfile' ? 'Within' : 'Outside'} the time profile “${nameOf(p)}”`, tipOf(p));
+    });
+  }
+  if (by === 'state') {
+    const off = x.enabled === false;
+    const trouble = ctx.unreadable.has(String(x.id)) || namingTrouble(x, ctx.why, ctx.events).length;
+    return [off ? one('off', 'Off', '', -1) : one('on', 'On', '', -2), ...(trouble ? [one('\ncannot', 'Milestone cannot read or name it', '', 1)] : [])];
+  }
+  return [];
+}
+
 hooks.list[KIND] = ({ repaint, search, term }) => {
   let only = 'all';
+  let by = GROUPINGS.some(([k]) => k === kept(GROUP_KEY)) ? kept(GROUP_KEY) : 'none';
+  const folded = new Set(); // the keys of the groups folded while this list lives
   let made = null; // the strips of the items last shown: [{x, el, text}]
   let of = null;
+  const under = new Map(); // a strip per group and rule: a rule in several groups is drawn under each
   const box = h('div', {});
-  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), search);
+  const more = h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'More for the rules', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt(r.left, r.bottom + 4, fileEntries(), 'Rules'); } }, '⋯');
+  const grouping = h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4, GROUPINGS.map(([k, words]) => ({ label: words, icon: k === by ? 'check' : '', run: () => { by = k; keep(GROUP_KEY, k === 'none' ? null : k); folded.clear(); sayGrouping(); repaint(); } })), 'Group by');
+  } });
+  const sayGrouping = () => {
+    const words = GROUPINGS.find(([k]) => k === by)[1];
+    fill(grouping, icon('folder'), by === 'none' ? 'Group by' : `By ${words.toLowerCase()}`);
+    grouping.setAttribute('aria-label', `Group by: ${words}`);
+  };
+  sayGrouping();
+  const bar = h('div', { class: 'bar rx-bar' }, grouping, box, h('span', { class: 'bar-gap' }), more, search);
+  const stripOf = (key, s) => {
+    const at = `${key}\n${s.x.id}`;
+    if (!under.has(at)) { const el = ruleStrip(s.x, made.whole); el.oncontextmenu = rowMenu(KIND, s.x); under.set(at, el); }
+    return under.get(at);
+  };
   return {
     bar,
     show(items) {
       if (of !== items) {
         of = items;
         learnEvents();
+        under.clear();
         // The service hands over the whole stored rule (event, conditions, actions, stop) or only its kind.
         const whole = items.some((x) => 'startActions' in x || 'stopRuleType' in x);
         made = items.slice(0, 500).map((x) => { const el = ruleStrip(x, whole); el.oncontextmenu = rowMenu(KIND, x); return { x, el, text: `${x.name} ${x.description || ''} ${el.textContent}` }; });
@@ -967,14 +1047,132 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
       }
       const shown = made.filter(({ x, text }) => (only === 'all' || (only === 'off' ? x.enabled === false : x.startRuleType === only)) && matches(text, term()));
       if (!shown.length) return null;
-      return h('div', { class: `rx-flows${made.whole ? '' : ' thin'}` },
-        made.whole ? h('div', { class: 'rx-flowhead', 'aria-hidden': 'true' }, h('span', {}, 'Rule'), h('span', {}, 'When'), h('span', {}, 'If'), h('span', {}, 'Then'), h('span', {}, 'Until')) : null,
-        shown.map((s) => s.el));
+      const head = made.whole ? h('div', { class: 'rx-flowhead', 'aria-hidden': 'true' }, h('span', {}, 'Rule'), h('span', {}, 'When'), h('span', {}, 'If'), h('span', {}, 'Then'), h('span', {}, 'Until')) : null;
+      const cls = `rx-flows${made.whole ? '' : ' thin'}`;
+      // Grouping needs the whole rule; a list of kinds only is shown as it is.
+      if (by === 'none' || !made.whole) return h('div', { class: cls }, head, shown.map((s) => s.el));
+      const ctx = { why: whyOf(KIND), events: eventsOf(KIND), unreadable: new Set((unreadableOf(KIND) || []).map((u) => String(u.id))) };
+      const groups = new Map();
+      for (const s of shown) {
+        for (const g of groupsOf(by, s.x, ctx)) {
+          if (!groups.has(g.key)) groups.set(g.key, { ...g, rules: [] });
+          const rules = groups.get(g.key).rules;
+          if (!rules.includes(s)) rules.push(s); // the items come sorted by name
+        }
+      }
+      const sorted = [...groups.values()].sort((a, b) => a.rank - b.rank || byName(a.words, b.words));
+      return h('div', { class: `${cls} rx-grouped` }, head, sorted.map((g) => h('details', { class: 'cam-fold rx-group', open: !folded.has(g.key), ontoggle: (e) => { if (e.currentTarget.open) folded.delete(g.key); else folded.add(g.key); } },
+        h('summary', { title: g.tip || null }, icon('chevron', 'tw'), h('span', {}, g.words)), h('div', { class: 'rx-group-in' }, g.rules.map((s) => stripOf(g.key, s))))));
     },
   };
 };
 
+// ---------- a file of rules: export and import (AGENTS.md 6.17)
+
+/** Export and import, in the ⋯ menu of the list: the rules chosen in the tree, else all. */
+function fileEntries() {
+  const chosen = hooks.chosen();
+  return [
+    { label: chosen.length > 1 ? `Export ${plural(chosen.length, 'rule')}` : 'Export', icon: 'download', run: () => exportRules(chosen.length > 1 ? chosen.map((x) => x.id) : []) },
+    can('rules') && { label: 'Import…', icon: 'upload', run: importRules },
+  ];
+}
+
+const FILE_AT_MOST = 2 * 1024 * 1024; // what the service takes as the body of a request
+const LOOK_WORDS = { new: ['plus', 'New', 'acc'], replaces: ['edit', 'Replaces', 'work'], needs: ['arrow', 'Needs a choice', 'work'], unchanged: ['equal', 'Unchanged', 'off'], refused: ['error', 'Not imported', 'bad'] };
+const DONE_WORDS = { created: ['done', 'Created', 'on'], changed: ['done', 'Changed', 'on'], 'made anew': ['done', 'Made anew', 'on'], unchanged: ['equal', 'Unchanged', 'off'],
+  refused: ['error', 'Not imported', 'bad'], failed: ['error', 'Failed', 'bad'], 'not done': ['minuscircle', 'Not done', 'off'] };
+/** What the import may write: the rules of the file that are ticked at first. */
+const TAKEN = ['new', 'replaces', 'needs'];
+/** Kinds whose list belongs to a camera or a video wall: what takes their place is not chosen here. */
+const OWNED = ['ptzPresets', 'patrollingProfiles', 'monitors', 'videoWallPresets'];
+/** The rules of a file, each with what becomes or became of it; with `tick(i)`, a tick before each. */
+const outcomeRows = (list, words, tick = null) => h('div', { class: 'group ask-list' }, list.map((r, i) => h('div', { class: 'row' }, tick?.(i, r),
+  h('span', { class: 'grow' }, h('span', { class: 'title' }, r.name), r.was && r.was !== r.name ? h('span', { class: 'sub' }, `Now “${r.was}”`) : null, r.said ? h('span', { class: 'sub' }, r.said) : null),
+  said(...(words[r.outcome] || ['infofill', r.outcome, ''])))));
+
+/** A file of rules as the export writes it: the service says first what would become of each rule, then writes them after a question. */
+function importRules() {
+  const input = h('input', { type: 'file', accept: '.json,application/json' });
+  input.addEventListener('change', () => { const f = input.files?.[0]; if (f) importFile(f); });
+  input.click();
+}
+let importing = false; // one import at a time
+async function importFile(f) {
+  if (importing) return;
+  if (f.size > FILE_AT_MOST) return void toast('This file is larger than 2 MB: it is not imported.', { kind: 'bad' });
+  let file;
+  try { file = JSON.parse(await f.text()); } catch { return void toast('This file is not JSON: it is not imported.', { kind: 'bad' }); }
+  importing = true;
+  try {
+    let looked = null;
+    if (!(await working('Checking the rules of the file…', async () => { looked = await post('rules/import?look', file); }))) return;
+    const rules = looked.rules || [];
+    const missing = looked.missing || [];
+    const ticked = new Set(rules.map((r, i) => (TAKEN.includes(r.outcome) ? i : -1)).filter((i) => i >= 0));
+    if (!ticked.size) {
+      await formDialog({ title: 'Nothing to import', wide: true, cancel: null, body: outcomeRows(rules, LOOK_WORDS), primary: { label: 'Close', run: () => {} } });
+      return;
+    }
+    // What takes the place of each thing this system lacks: the one of the same name here, until another is chosen.
+    const chosen = new Map(missing.filter((m) => m.suggested).map((m) => [m.id, { id: m.suggested, name: m.suggestedName, found: true }]));
+    const called = (m) => m.name || `Unknown ${m.what}`;
+    const lacks = h('div');
+    let save = null;
+    const choose = async (m) => {
+      const types = m.kind === 'unknown' ? ['mipItems', 'mipKinds'] : [m.kind];
+      const now = chosen.get(m.id);
+      const r = await pickLinks({ title: `In place of the ${m.what} “${called(m)}”`, types, many: false, picked: now ? [{ type: types[0], id: now.id }] : [] });
+      if (!r?.[0]?.id) return;
+      chosen.set(m.id, { id: r[0].id, name: nameOf(r[0]), found: false });
+      redraw();
+    };
+    const lackRow = (m) => {
+      const now = chosen.get(m.id);
+      const users = m.rules.filter((i) => ticked.has(i)).map((i) => `“${rules[i].name}”`).join(', ');
+      return h('div', { class: 'row' },
+        h('span', { class: 'grow' }, h('span', { class: 'title' }, called(m)), h('span', { class: 'sub' }, `${m.what[0].toUpperCase()}${m.what.slice(1)}, used by ${users}`)),
+        OWNED.includes(m.kind) ? h('span', { class: 'sub' }, 'Not chosen here: its rules are not imported')
+          : h('button', { class: 'pill', type: 'button', 'aria-label': `In place of the ${m.what} “${called(m)}”: ${now ? now.name : 'nothing chosen'}`, onclick: () => choose(m) },
+            now ? (now.found ? `${now.name} (same name)` : now.name) : 'Choose…'));
+    };
+    const redraw = () => {
+      const needed = missing.filter((m) => m.rules.some((i) => ticked.has(i)));
+      fill(lacks, needed.length ? [h('div', { class: 'cap' }, 'What this system lacks'), h('div', { class: 'group ask-list' }, needed.map(lackRow)), h('div', { class: 'cap' }, 'Rules')] : null);
+      if (save) { save.textContent = `Import ${plural(ticked.size, 'rule')}`; save.disabled = !ticked.size; }
+    };
+    const tick = (i, r) => {
+      const can = TAKEN.includes(r.outcome);
+      const c = h('ak-check', { checked: can || null, disabled: can ? null : true, label: `Import “${r.name}”` });
+      c.addEventListener('change', () => { if (c.checked) ticked.add(i); else ticked.delete(i); redraw(); });
+      return c;
+    };
+    redraw();
+    let done = null;
+    let sent = 0;
+    const how = await formDialog({ title: `Import rules from “${f.name}”`, wide: true,
+      body: [h('p', { class: 'ak-ask' }, 'Every rule is imported switched off. A rule that replaces another switches that one off first.'), lacks, outcomeRows(rules, LOOK_WORDS, tick)],
+      ready: (x) => { save = x.save; redraw(); },
+      primary: { label: `Import ${plural(ticked.size, 'rule')}`, async run({ say }) {
+        if (!ticked.size) return false;
+        const map = Object.fromEntries([...chosen].filter(([id]) => missing.some((m) => m.id === id && m.rules.some((i) => ticked.has(i)))).map(([id, x]) => [id, x.id]));
+        const only = (file.rules || []).filter((_, i) => ticked.has(i));
+        sent = only.length;
+        say('Writing the rules one after the other…');
+        done = await post('rules/import', { ...file, rules: only, map });
+        await loadKind(KIND);
+      } } });
+    if (how !== 'saved' || !done) return;
+    const list = done.rules || [];
+    const good = list.filter((r) => DONE_WORDS[r.outcome]?.[2] === 'on').length;
+    if (good === sent && !done.stopped) return void toast(`Imported ${plural(good, 'rule')}, switched off`, { kind: 'ok' });
+    await formDialog({ title: done.stopped ? 'The import stopped' : `Imported ${good} of ${plural(sent, 'rule')}`, wide: true, cancel: null,
+      body: [done.stopped ? h('p', { class: 'ak-ask' }, done.stopped) : null, outcomeRows(list, DONE_WORDS)], primary: { label: 'Close', run: () => {} } });
+  } finally { importing = false; }
+}
+
 hooks.create[KIND] = createRule;
+hooks.more[KIND] = (x) => [{ label: 'Export', icon: 'download', run: () => exportRules([x.id]) }];
 hooks.copy[KIND] = copyRule;
 hooks.remove[KIND] = (x) => removeRule(x);
 hooks.page[KIND] = rulePage;

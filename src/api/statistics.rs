@@ -17,7 +17,7 @@ pub(super) async fn read(State(app): State<App>, Extension(Who(who)): Extension<
     let now = now();
     let ask = Ask::parse(&part, &q, now).map_err(bad)?;
     let stats = app.statistics.clone();
-    let read = tokio::task::spawn_blocking(move || stats.answer(&ask, now)).await.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The statistics could not be read: {e}")))?;
+    let read = tokio::task::spawn_blocking(move || stats.answer(&ask, now)).await.map_err(|e| unread(&e))?;
     read.map(Json).map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))
 }
 
@@ -28,7 +28,7 @@ pub(super) async fn csv(State(app): State<App>, Extension(Who(who)): Extension<W
     let ask = Ask::parse(&part, &q, now).map_err(bad)?;
     let (from, to) = (ask.from, ask.to);
     let stats = app.statistics.clone();
-    let read = tokio::task::spawn_blocking(move || stats.csv_rows(&ask, now, CSV_ROWS_AT_MOST)).await.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The statistics could not be read: {e}")))?;
+    let read = tokio::task::spawn_blocking(move || stats.csv_rows(&ask, now, CSV_ROWS_AT_MOST)).await.map_err(|e| unread(&e))?;
     let (rows, total) = read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
     let said = (total > rows.len()).then(|| format!("{} more rows were left out. Choose a shorter range.", logcsv::thousands((total - rows.len()) as u64)));
     app.store.audit(&who, "Statistics downloaded", &format!("{part}, {} to {}; {} rows as CSV", crate::models::moment(from * 1000), crate::models::moment(to * 1000), logcsv::thousands(rows.len() as u64)), true);
@@ -50,7 +50,7 @@ fn settings_now(app: &AppState) -> Value {
 /// What the settings are now, read away from the request workers (the size is asked of the file).
 async fn answer_settings(app: &App) -> R {
     let app = app.clone();
-    tokio::task::spawn_blocking(move || settings_now(&app)).await.map(Json).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The statistics could not be read: {e}")))
+    tokio::task::spawn_blocking(move || settings_now(&app)).await.map(Json).map_err(|e| unread(&e))
 }
 
 /// `GET /api/statistics/settings`: whether statistics are kept, how large they may get, how large they are.
@@ -107,4 +107,10 @@ pub(super) async fn delete_all(State(app): State<App>, Extension(Who(who)): Exte
     note(&app, &who, "Statistics deleted", &format!("{} MB", bytes.div_ceil(1048576)), &done);
     done.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
     answer_settings(&app).await
+}
+
+/// A reading that did not come back from its thread: the reader gets a sentence, the log the fault.
+fn unread(e: &tokio::task::JoinError) -> ApiError {
+    crate::error!("the statistics could not be read {}", crate::log::kv("said", &e.to_string()));
+    fail(StatusCode::INTERNAL_SERVER_ERROR, "The statistics could not be read. The log of the service says why.")
 }

@@ -22,6 +22,8 @@ use crate::milestone::{MsError, Visible};
 use crate::recorders::{child, first, parse, server_command, text, xml_escape};
 
 const READS_A_MINUTE: u32 = 120;
+/// Readings of every lock of the cameras played (`all`), by one user in a minute: the page asks when the cameras change.
+const ALL_READS_A_MINUTE: u32 = 20;
 const CHANGES_A_MINUTE: u32 = 30;
 /// At most this many evidence locks are read for one timeline.
 const READ_AT_MOST: u32 = 500;
@@ -181,10 +183,10 @@ fn checked(asked: &Asked, now: i64) -> Result<(Vec<String>, String, String), Api
         return Err(bad(format!("A header has at most {HEADER_AT_MOST} characters, a description {DESCRIPTION_AT_MOST}")));
     }
     if !(EARLIEST_MS..=now).contains(&asked.begin) || !(EARLIEST_MS..=now + 86_400_000).contains(&asked.end) || asked.end <= asked.begin || asked.end - asked.begin > SPAN_AT_MOST_MS {
-        return Err(bad("An evidence lock begins in the past and ends after it begins, within 31 days"));
+        return Err(bad("An evidence lock must begin in the past and end after it begins, within 31 days"));
     }
     if asked.until.is_some_and(|u| u <= now || u > now + 100 * 366 * 86_400_000) {
-        return Err(bad("An evidence lock is kept until a day to come"));
+        return Err(bad("An evidence lock is kept until a day after today"));
     }
     Ok((cameras, header.to_string(), asked.description.trim().to_string()))
 }
@@ -206,7 +208,12 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
         }
         (from, to)
     };
-    not_too_often(&me.user, "evidence locks read", READS_A_MINUTE)?;
+    // Every lock reads up to `PAGES_AT_MOST` pages at Milestone: a count of its own, lower than that of a timeline's part.
+    if q.contains_key("all") {
+        not_too_often(&me.user, "every evidence lock read", ALL_READS_A_MINUTE)?;
+    } else {
+        not_too_often(&me.user, "evidence locks read", READS_A_MINUTE)?;
+    }
     let seen = me.sees(&app, false).await;
     let readable: Vec<String> = ids.into_iter().filter(|id| right(&seen, id, |s| &s.locks)).collect();
     let rights: serde_json::Map<String, Value> = readable.iter().map(|id| (id.clone(), json!({ "add": right(&seen, id, |s| &s.lock_add), "delete": right(&seen, id, |s| &s.lock_delete) }))).collect();

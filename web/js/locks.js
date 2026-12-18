@@ -4,12 +4,14 @@
 import { h, toast, when, matches, ic } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, momentField } from './ui.js';
+import { onReset } from './state.js';
 
 const MINUTE = 60000;
 const DAY = 86400000;
 
 /** The evidence locks of some cameras that touch a span: { list (one entry per camera row it holds), may: camera → {add, delete} }. */
-let cutSaid = false; // said once a page: the service read the newest 5000 locks and stopped there
+let cutSaid = false; // said once a user: the service read the newest 5000 locks and stopped there
+onReset(() => { cutSaid = false; });
 export async function readLocks(ids, from, to) {
   const got = await get(`locks?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}`);
   if (got.cut && !cutSaid) { cutSaid = true; toast('These cameras have more evidence locks than are read at once. Older ones may be missing on the timeline.', { kind: 'warn' }); }
@@ -90,11 +92,11 @@ export async function lockDialog({ cameras, from, to }) {
     const [a, z] = [begin.value, end.value];
     if (!Number.isFinite(a) || !Number.isFinite(z)) throw new Error('Set both times.');
     if (z <= a) throw new Error('The end must be after the begin.');
-    if (a > Date.now()) throw new Error('An evidence lock begins in the past.');
+    if (a > Date.now()) throw new Error('An evidence lock must begin in the past.');
     if (z - a > 31 * DAY) throw new Error('An evidence lock spans at most 31 days.');
     // A day to keep it until: the end of that day.
     const kept = forever.checked ? null : (Number.isFinite(until.value) ? until.value + DAY - 1 : NaN);
-    if (Number.isNaN(kept) || (kept !== null && kept <= Date.now())) throw new Error('Choose a day to come to keep it until.');
+    if (Number.isNaN(kept) || (kept !== null && kept <= Date.now())) throw new Error('Choose a day after today to keep it until.');
     return { cameras: ids, header: header.value.trim(), description: text.value.trim(), begin: a, end: z, until: kept };
   };
   return formDialog({
