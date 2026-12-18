@@ -10,7 +10,7 @@ import { liveView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
 import { bookmarkDialog } from './bookmarks.js';
-import { lockDialog, lockView, firstSpan } from './locks.js';
+import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
 import { presetMenu } from './presets.js';
@@ -1541,16 +1541,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     locksBtn.dataset.tip = plural(allLocks.length, 'evidence lock', 'evidence locks');
     locksBtn.setAttribute('aria-label', locksBtn.dataset.tip);
   }
-  const MENU_MOST = 50;
+  let lockListOpen = null;
   function lockMenu() {
-    const box = locksBtn.getBoundingClientRect();
-    const items = allLocks.slice(0, MENU_MOST).map((l) => ({
-      label: `${l.header || 'Evidence lock'} · ${dayText(l.begin)} ${clockText(l.begin)} · ${(l.cameras || []).map((id) => camOf(id).name).join(', ')}`,
-      icon: 'lock',
-      run: () => goToLock(l),
-    }));
-    if (allLocks.length > MENU_MOST) items.push({ sep: true }, { label: `${allLocks.length - MENU_MOST} older ones are not listed`, disabled: true });
-    menuAt(box.left, box.top, items, 'Evidence locks');
+    lockListOpen?.close();
+    lockListOpen = lockList({ locks: allLocks, nameOf: (id) => camOf(id).name, go: (l) => goToLock(l) });
   }
   /** Goes to the begin of a lock, with a cell of one of its cameras chosen. */
   function goToLock(l) {
@@ -1816,6 +1810,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     wall: wallWord,
     destroy() {
       dead = true;
+      lockListOpen?.close();
       clearTimeout(wallTimer);
       forgetReason(); // the next Viewing mode asks again
       closeReasonQuestions();

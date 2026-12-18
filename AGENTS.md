@@ -385,7 +385,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `clock` of `util.js`, days in the browser's language (`dayWord` of `fields.js`). |
 | `view.js` | Viewing mode: tree of cameras and of the views in their folders (Milestone's view groups; `xRows`, `folderEntries`, `newFolder`, `renameFolder`, `deleteFolder`; a view dragged onto a folder or "Move to…" moves it, `moveView`, `moveTo`), grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). Views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`); "Save as view…" saves one into a folder (`saveAs`, `xtargets`); a dashboard in a cell of one (`dashEntries`, the menu of the cell; `shown.dash`, sent as `{dashboard}` only when it changed, else kept). |
-| `locks.js` | Evidence locks on the timeline of the Archive (4.5): `readLocks` (with the rows), `lockCard` (the card under the pointer), `lockDialog` (a new one: the cameras shown that may be locked, header, description, From, To, kept until it is lifted or until a day), `lockView` (one lock, Lift where the user may), `firstSpan` (the export marks, else a minute round the time shown). |
+| `locks.js` | Evidence locks on the timeline of the Archive (4.5): `readLocks` (with the rows), `lockCard` (the card under the pointer), `lockDialog` (a new one: the cameras shown that may be locked, header, description, From, To, kept until it is lifted or until a day), `lockView` (one lock, Lift where the user may), `firstSpan` (the export marks, else a minute round the time shown), `lockList` (the dialog of all locks of the cameras played). |
 | `bookmarks.js` | Bookmarks on the timeline of the Archive (4.5): `readBookmarks` (with the rows), `bookmarkCard` (the card under the pointer), `bookmarkDialog` (add, change, delete; times on `momentField`, a time left as it was keeps Milestone's to the millisecond). |
 | `dashboard.js` | Dashboards in a cell of an XProtect view (4.5): `dashboardCell` (the widgets drawn, readings every 15 s while the tab is in sight, one for all widgets of a kind (`share`; a minute after a 429), stopped by `destroy`), `editDashboard` (the editor in a dialog: canvas in the shape of the cell, Add widget into the first free place, drag, corner, keys, settings of the chosen widget), `addressError` (the address check, again with the host the page was opened with), `KINDS`. |
 | `tabs.js` | Tabs of the Viewing mode (`tabStrip`): row, pin, close, reorder, menu with "Sequence", the sequence (it waits while the wall's tab shows), the one tab of XVideo-Wall (`wall(shown, open)`, `unwall()` back to the tab before), Alt+1…9, keeping tabs in the browser (4.5). |
@@ -1326,8 +1326,9 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   after; the other cameras of the grid that may be locked can be ticked too; kept until it is lifted (ticked at first) or until
   the end of a day. **A button with a lock and their number** (owner's wish, 2026-12-18; an exception to "no numbers") stands in the
   control row while the cameras played have evidence locks, whenever they are (`countLocks` of `view.js`, `locks?all`, read when
-  the cameras change and after a lock is set or lifted); a press lists them newest first (50 at most, header, begin, cameras),
-  and one chosen is gone to: its begin, a cell of its camera chosen. No search of them.
+  the cameras change and after a lock is set or lifted); a press lists them newest first in a dialog (`lockList` of `locks.js`: header, span,
+  cameras, how long it is kept, who set it; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
+  its camera chosen.
 
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
 offered in the Viewing mode only (owner's decision), every switch at once: Theme; "Install as app" while
@@ -3379,7 +3380,7 @@ hardware to another recording server and of hot standby.
   AVI, burnt-in timestamps or cameras side by side (6.13).
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
 - Bookmarks are seen on the Archive timeline only, with no search and no list (owner's decision, 2026-12-17); evidence locks
-  also as a list of the cameras played (the newest 50), without a search. An evidence lock is set and lifted here, not extended or shortened.
+  also as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened.
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking
   plays on until its socket connects again (5.7).
