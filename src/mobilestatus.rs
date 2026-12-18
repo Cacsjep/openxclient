@@ -332,7 +332,7 @@ pub struct Connection {
     pub data: Option<String>,
     pub camera_id: Option<String>,
     pub camera: Option<String>,
-    /// Bytes a second, from `BandWidthKb` read as kilobits [U].
+    /// Bytes a second, from `BandWidthDecimalKb` / `BandWidthKb`, kilobytes of 1024 bytes [D].
     pub bytes_in: Option<u64>,
     pub bytes_out: Option<u64>,
     pub fps: Option<f64>,
@@ -377,11 +377,12 @@ fn number(v: Option<String>) -> Option<f64> {
     v.and_then(|v| v.replace(',', ".").parse::<f64>().ok()).filter(|n| n.is_finite() && *n >= 0.0)
 }
 
-/// Kilobits a second (`BandWidthKb`, else `BandWidthDecimalKb`) of an `InBand` / `OutBand` as bytes a second [U].
+/// Kilobytes of 1024 bytes a second (`BandWidthDecimalKb`, else the whole `BandWidthKb`) of an `InBand` / `OutBand` as bytes a
+/// second [D]: the mobile server reckons bytes written ÷ seconds ÷ 1024, and the Management Client shows it as "kB/s".
 fn band(connection: roxmltree::Node, name: &str) -> Option<u64> {
     let node = child_of(connection, name)?;
-    let kb = number(value_of(node, "BandWidthKb")).or_else(|| number(value_of(node, "BandWidthDecimalKb"))).or_else(|| number(node.text().map(str::to_string)))?;
-    Some((kb * 1000.0 / 8.0).min(1e15) as u64)
+    let kb = number(value_of(node, "BandWidthDecimalKb")).or_else(|| number(value_of(node, "BandWidthKb"))).or_else(|| number(node.text().map(str::to_string)))?;
+    Some((kb * 1024.0).min(1e15) as u64)
 }
 
 fn fps_of(node: roxmltree::Node) -> Option<f64> {
@@ -857,9 +858,12 @@ mod tests {
         let mut s = parse_status(text).unwrap();
         assert_eq!(s.cpu, Some(12.5));
         let anna = &s.users[0];
-        assert_eq!((anna.name.as_deref(), anna.bytes_in, anna.bytes_out), (Some("[BASIC]\\anna"), 1000, 120_000));
-        assert_eq!(anna.connections[0], Connection { kind: Some("Live".into()), stream: Some("Transcoded".into()), data: Some("Video".into()), camera_id: Some("aaaaaaaa-0000-4000-8000-000000000001".into()), camera: None, bytes_in: Some(1000), bytes_out: Some(100_000), fps: Some(15.0) });
-        assert_eq!((anna.connections[1].kind.as_deref(), anna.connections[1].camera_id.as_deref(), anna.connections[1].bytes_out), (Some("Playback"), None, Some(20_000)));
+        assert_eq!((anna.name.as_deref(), anna.bytes_in, anna.bytes_out), (Some("[BASIC]\\anna"), 8 * 1024, 960 * 1024));
+        assert_eq!(anna.connections[0], Connection { kind: Some("Live".into()), stream: Some("Transcoded".into()), data: Some("Video".into()), camera_id: Some("aaaaaaaa-0000-4000-8000-000000000001".into()), camera: None, bytes_in: Some(8 * 1024), bytes_out: Some(800 * 1024), fps: Some(15.0) });
+        assert_eq!((anna.connections[1].kind.as_deref(), anna.connections[1].camera_id.as_deref(), anna.connections[1].bytes_out), (Some("Playback"), None, Some(160 * 1024)));
+        // As measured on 2026 R2: the decimal value counts before the whole one, kilobytes of 1024 bytes.
+        let measured = parse_status(r#"<ServerStatus><MobileUsers><User State="LoggedInXProtect"><Connections><Connection Type="Live"><InBand FpsTousends="1" BandWidthKb="1" BandWidthDecimalKb="0" /><OutBand FpsTousends="2965" BandWidthKb="18" BandWidthDecimalKb="18.656168752463831" /></Connection></Connections></User></MobileUsers></ServerStatus>"#).unwrap();
+        assert_eq!((measured.users[0].connections[0].bytes_out, measured.users[0].connections[0].bytes_in, measured.users[0].connections[0].fps), (Some(19_103), Some(0), Some(2.965)));
         // The service account by name goes, and only it: the user without a name but with an id stays.
         without_own(&mut s.users, "svc");
         assert_eq!(s.users.iter().map(|u| u.state.clone().unwrap_or_default()).collect::<Vec<_>>(), ["LoggedInXProtect", "Connected"]);

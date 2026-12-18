@@ -609,7 +609,8 @@ function mobileStatus(id) {
     if (r.error) return fill(el, h('ak-banner', { kind: 'bad' }, r.error));
     const st = r.status;
     const users = [...st.users].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-    const name = (u) => u.name || 'Unknown user';
+    // The mobile server names nobody to this login (6.10): users are numbered in its order.
+    const name = (u) => u.name || `User ${st.users.indexOf(u) + 1}`;
     const streams = users.flatMap((u) => u.connections.map((c) => [name(u), c.kind, c.data, c.stream, kbit(c.bytesIn), kbit(c.bytesOut), c.fps === null || c.fps === undefined ? '–' : [`${Math.round(c.fps * 10) / 10}`, c.fps]]));
     fill(el, cards(section('Mobile server', fact('Version', st.version), fact('Up since', st.upSince ? when(st.upSince) : null), fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Threads', st.threads), fact('Hardware-accelerated streams', st.hwAccelerated), fact('Read', when(r.at)))),
       h('div', { class: 'cap' }, 'Users'),

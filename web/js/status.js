@@ -430,11 +430,11 @@ let mobileNow = null;
 onReset(() => { mobileNow = null; });
 export function mobileUsersCard() {
   if (!mobileNow?.servers?.length) return null;
-  const rows = mobileNow.servers.flatMap((m) => (m.status?.users || []).map((u) => [m, u]));
+  const rows = mobileNow.servers.flatMap((m) => (m.status?.users || []).map((u, i) => [m, { ...u, name: u.name || `User ${i + 1}` }]));
   if (!rows.length) return card('Mobile users', null, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
   const several = new Set(rows.map(([m]) => m.id)).size > 1;
   return card('Mobile users', null, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
-    h('span', { class: 'ov-two' }, h('strong', {}, u.name || 'Unknown user'), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
+    h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
 }
 
 /** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */
