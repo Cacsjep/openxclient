@@ -37,8 +37,10 @@ its last four characters.
 Members of the Administrators role activate the licence on the same page:
 
 - **Activate online…**: the user name and password of My Milestone. The management server sends the licence to
-  Milestone and takes what comes back; the login is not kept, and Activity does not name it. Tick **Activate
-  automatically from now on** to have changes of devices activated by themselves.
+  Milestone and takes what comes back. The password is not kept, and Activity does not name the login. The user
+  name of the last activation that worked is shown to administrators on the card Licence and in this dialog, as
+  Milestone does not say which login automatic activation uses. Tick **Activate automatically from now on** to have
+  changes of devices activated by themselves.
 - Without internet at the management server, the menu **⋯**: **Make a request file…** downloads a file to activate
   at My Milestone on another computer, and **Take the activated file…** takes the file you get back.
 - **Change the licence file…** puts another licence of Milestone in the place of this one.
