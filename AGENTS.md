@@ -2455,7 +2455,8 @@ devices of an own simulated hardware, each read back):
     ("User 1", in the server's order) and shows no camera of a connection. [D] `BandWidthKb` / `BandWidthDecimalKb` are kilobytes of 1024 bytes a second and `FpsTousends` pictures a second × 1000
     (the server's `ConnectionQualityMeter`; the Management Client shows "kB/s" and "FPS"). [D] Names, user and camera ids are blanked by
     the server (`RemoveSecurityData`) for every session but one signed in with the mobile server's own system-info login (`SystemInfoUserName`, which the
-    Management Client's plug-in uses); the product never reads it (a secret, 5.5), so names stay out of reach. [U] other `State` words.
+    Management Client's plug-in uses); the product never reads it (a secret, 5.5), so names stay out of reach. [M] 2026-12-18: GetServerStatus with the parameter `UserId` = the
+    zero GUID (`probe-mobile.ps1 -AskAllUsers`; in the server's code a status asked with a `UserId` is not blanked) came just as blank: no name, every id zero. [U] other `State` words.
     [U] a Windows account as `ActiveDirectory` with `DOMAIN\name`, and whether `ClientType` `WebClient` counts against a licence or a session limit.
   - In the product (`mobilestatus.rs`, owner's wish 2026-12-18): the service account signs in while an administrator looks (5.2, 2.6), over https only (an http address of Milestone is read as https on 8082 of its host), the certificate as the connection says (5.6). Its own session is taken out of the users: the one named as the service account, else one without a name or connections whose id is none or the zero GUID (`without_own`; [U] whether other basic users have the zero GUID too: only one entry is ever taken out).
 - **2-step verification** is of the mobile server, not of a role: [D] its method (no login, none, e-mail with an address) is set per
