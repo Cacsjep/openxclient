@@ -1237,8 +1237,8 @@ Rules and alarm definitions in detail:
   `ak-date` stays for the time of the daily report and the hours of a work schedule.)
 
 **The Overview** (`statusPage`, `.ov-*`): 1280 px, centred, following the page width by container
-queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 380 px). Head line (server,
-version, "Updated <time>"); **one band of four figures of one anatomy** (label with icon, number with
+queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 380 px). No head line (owner's decision,
+2026-12-18); **one band of four figures of one anatomy** (label with icon, number with
 unit, thin meter, a state line with icon): cameras online of the enabled, recording servers connected,
 fullest storage, device licences; then "Recording servers" (a row per server with every storage gone or
 nearly full, else its fullest; Incoming and Recorded, the bit rates of all its streams and of the recorded ones; the reason under one not connected),
@@ -1252,7 +1252,7 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
 **new figures are written into the elements that are there** (`morph`).
 
 **The pages of the areas** (`areas.js`, owner's decision 2026-12-18): each area but the Overview has a page in the
-anatomy of the Overview (`.ov-*`, 1280 px): a head line, a band of up to four figures (as many columns as figures,
+anatomy of the Overview (`.ov-*`, 1280 px), with no head line of counts: a band of up to four figures (as many columns as figures,
 `--n`), then cards of rows. What is pressed opens the page it names (`data-act`; `cams:<state>` opens the Overview's
 list of cameras in that state). A page reads what it needs when it opens, out of routes the service has already, follows
 changes as the Overview does (`update()`) and stops everything in `stop()`. Nobody sees a figure or card of what they may not
@@ -1270,7 +1270,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   dashboards as cards, the cells by dashboard. No shape: a dashboard is always 16:9.
 - **Devices**: cameras online, hardware enabled (`status/hardware` as the tree read it), other devices enabled (the lists
   `devices/<kind>`, read once when the page opens; a kind Milestone refuses is left out), device groups (with one over
-  Milestone's advised size); the first cameras that are not online (`status/devices?state=problem`), the cameras by state,
+  Milestone's advised size); the cameras by state (no list of the cameras that are not online: there may be hundreds; owner's
+  decision, 2026-12-18),
   hardware by recording server, other devices by kind.
 - **Security**: users who can sign in (basic and Windows), deactivated by a work schedule now, roles with their members,
   warnings; the work schedules, the warnings with their roles, the roles with the most members, signing in (the external
@@ -1494,8 +1495,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 - Widgets: Button (text, one of five colours, a question first, a user-defined event triggered or an output activated,
   deactivated or triggered, through their routes with the viewer's own login), Clock and text, Alarms (the open ones, highest
   priority first, a press opens it), State (recording servers or cameras, of `status/system`), Inputs and outputs (1 to 20
-  chosen with the one picker, under the headings Inputs and Outputs; a line each with the kind's icon, the name and Active
-  (green), Inactive (grey) or Not available (dimmed, why in the tip), of `status/io` every 15 s, one reading per set of ids;
+  chosen with the one picker, under the headings Inputs and Outputs; a tile each (owner's wish, 2026-12-18): the kind's icon
+  in the colour of its state, the name below and Active (green), Inactive (grey) or Not available (dimmed, why in the tip) under it, of `status/io` every 15 s, one reading per set of ids;
   what the viewer may not read is left out; its settings say "Read every 15 seconds."), Image (a picture uploaded,
   kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
   or one of another site, loaded again every 5 s to an hour). No audio stream (owner's decision, 2026-12-18). 40 widgets at

@@ -276,9 +276,6 @@
   /* overview: one measure, centred; a head line, four figures of one anatomy, the detail in two columns.
      The bands follow the width of the page (the side can be dragged), not that of the window. */
   .page.wide.ov-page { max-width: 1280px; container: ov / inline-size; }
-  .ov-head { display: flex; align-items: baseline; gap: 12px; min-height: 18px; margin: 0 4px 10px; color: var(--sec); font-size: 13px; }
-  .ov-head > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ov-head > :last-child { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
   /* One look each (ui.js): a state with its icon and word (said), a chip that names a thing (tag, tags), a thin bar of parts (shareBar). */
   .said { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 500; white-space: nowrap; }
   .said > .i { flex: none; display: grid; } .said svg { width: 14px; height: 14px; }
@@ -1553,7 +1550,14 @@
   .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
   .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
   .dw > * { min-height: 0; }
-  .dw-text, .dw-alarms .dw-list, .dw-state .dw-list, .dw-io .dw-list { overflow: hidden; }
+  .dw-text, .dw-alarms .dw-list, .dw-state .dw-list, .dw-io .dw-tiles { overflow: hidden; }
+  .dw-tiles { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; align-content: start; }
+  .dw-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border-radius: var(--r); background: var(--panel); text-align: center; min-width: 0; }
+  .dw-tile svg { width: 28px; height: 28px; }
+  .dw-tile-name { max-width: 100%; font-size: 12px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .dw-tile-word { font-size: 11px; color: var(--sec); }
+  .dw-tile.t-ok svg { color: var(--green); } .dw-tile.t-off svg { color: var(--sec); } .dw-tile.t-na svg { color: var(--sec); opacity: .45; } .dw-tile.t-na .dw-tile-name { color: var(--sec); }
+  .dw-tile.t-ok .dw-tile-word { color: var(--green); }
   .dw { overflow: hidden; }
   .dw:not(.dw-button):not(.dw-web):not(.dw-image) { background: var(--group); background-clip: padding-box; border: 3px solid transparent; border-radius: calc(var(--r) + 3px); padding: 6px 9px; }
   .dw-title { color: var(--sec); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

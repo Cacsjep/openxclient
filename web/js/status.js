@@ -424,8 +424,6 @@ const STATES = [['', 'All'], ['online', 'Online'], ['offline', 'Offline'], ['unl
 export function statusPage(main, { chrome, options }) {
   const notes = h('div', { class: 'status-box' });
   const body = h('div', {});
-  const where = h('span', {});
-  const asOf = h('span', {});
   const cams = h('div', { class: 'status-cams' });
   let list = null; // the cameras below, once a figure asked for them: { state, term, page, table, pages, asked }
 
@@ -472,16 +470,8 @@ export function statusPage(main, { chrome, options }) {
     if (act.startsWith('cams:')) camerasOf(to); else go(to);
   });
 
-  /** The line above the bands: which Milestone this is, and of when the figures are. */
-  function head(s) {
-    const st = S.status || {};
-    where.textContent = st.connected ? [st.server, st.version ? `XProtect ${st.version}` : null].filter(Boolean).join(' · ') : 'Milestone';
-    asOf.textContent = s?.ready && when(s.at, 'time') ? `Updated ${when(s.at, 'time')}` : '';
-  }
-
   function show(s) {
     remember(s);
-    head(s);
     settle(notes, sourceBanners(s));
     if (!s.ready) {
       fill(body, h('ak-empty', { kind: 'loading', heading: 'Asking the recording servers' }));
@@ -520,9 +510,8 @@ export function statusPage(main, { chrome, options }) {
   // The page keeps itself current: it is read again every few seconds while it is shown (see poll).
   chrome({ title: 'Overview', icon: 'dashboard', actions: S.admin ? [h('button', { class: 'pill primary', type: 'button', onclick: () => go('statistics') }, 'Statistics')] : [] });
   main.classList.add('ov-page');
-  fill(main, failed, h('div', { class: 'ov-head' }, where, asOf), notes, body, cams);
+  fill(main, failed, notes, body, cams);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the status' }));
-  head(null);
   if (options?.state !== undefined) camerasOf(options.state);
   const loop = poll(main, async () => {
     loadCameras();
@@ -538,7 +527,7 @@ export function statusPage(main, { chrome, options }) {
       return EVERY;
     }
   });
-  return { update: () => { if (last && main.isConnected) show(last); else head(null); return true; }, stop: loop.stop }; // it reads its own data
+  return { update: () => { if (last && main.isConnected) show(last); return true; }, stop: loop.stop }; // it reads its own data
 }
 
 // ---------- one recording server: its cameras as live tiles or as a list
