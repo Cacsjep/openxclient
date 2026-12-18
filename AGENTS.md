@@ -1309,14 +1309,14 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   After a drag the middle stays where let go: a word of the service about the clock never takes the band
   out of the hand, and an answer to an earlier seek never sets the clock back. Where there is no
   recording the time stays and the cell says "No recording at this time".
-- **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17; no search and no list for now): a diamond in the accent
-  colour (`--tl-book`) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on a diamond
+- **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17; no search and no list for now): a bookmark icon in the accent
+  colour (`--tl-book`) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
   shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks
   out of it). A press goes to its begin, a double press opens it (`bookmarkDialog`: header, description, From, To; Delete
   and Save only by the rights). "Add a bookmark here" (B) beside Latest, for the selected camera where the role lets the
   user add one: from 10 s before the time shown to 30 s after (as a rule sets one), changed before it is added. Read
   with the rows, for the same part; when they cannot be read the rows are drawn without them.
-- **Evidence locks on the Archive timeline** (2026-12-17): a square in orange (`--tl-lock`) on each row of a camera the lock
+- **Evidence locks on the Archive timeline** (2026-12-17): a lock icon in orange (`--tl-lock`) on each row of a camera the lock
   holds, at its begin, and a 2 px line along its span under the row; the pointer on it shows its card (header, time, how long
   it is kept, description, who set it), a double press opens it (`lockView`, Lift by the right on every camera of the lock,
   pressed twice). "Lock evidence…" (the lock icon beside the bookmark button) for the selected camera where the role lets the

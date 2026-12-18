@@ -373,6 +373,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   const GLIDE = 220;
   const SCALE = 20; // the height of the scale beneath the rows
   const TOP = 5;
+  // The icons of a bookmark and an evidence lock on the rows (24 × 24, as the buttons beside the timeline have them).
+  const BOOK_ICON = new Path2D('M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z');
+  const LOCK_ICON = new Path2D('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z');
 
   const width = () => band.clientWidth || 1;
   const x = (t) => ((t - left) / span) * width();
@@ -387,7 +390,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   };
   /** The row at a height of the canvas, or nothing. */
   const rowAt = (y) => { const s = shape(); const i = Math.floor((y - TOP + s.gap / 2) / s.pitch); return y <= s.below + s.gap / 2 && rows[i] ? i : -1; };
-  /** The bookmark whose diamond (or the evidence lock whose square) is under a point, the nearest of its row within 7 px. */
+  /** The bookmark (or the evidence lock) whose icon is under a point, the nearest of its row within 7 px. */
   const bookAt = (px, py) => {
     const i = rowAt(py);
     if (i < 0) return null;
@@ -396,7 +399,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     for (const b of [...books.list, ...locks.list]) if (b.camera === id && Math.abs(x(b.at) - px) <= 7 && (!best || Math.abs(x(b.at) - px) < Math.abs(x(best.at) - px))) best = b;
     return best;
   };
-  /** Shows the card of a bookmark beside its diamond, or hides it. */
+  /** Shows the card of a bookmark beside its icon, or hides it. */
   const showCard = (b) => {
     if (b === cardOf) return;
     cardOf = b;
@@ -516,7 +519,23 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
         ctx.fillRect(dir > 0 ? px : px - 6, rowsEnd - 2, 6, 2);
       }
     }
-    // Bookmarks: their span as a thin line along the top of the row, their moment as a diamond on it.
+    // Bookmarks and evidence locks are a small icon on their row, edged in the colour behind the timeline so a bar under it
+    // does not swallow it; the one whose card shows has an edge in the colour of the text.
+    const halo = colour('--bg');
+    const mark = (path, cx, cy, size, fill, chosen) => {
+      ctx.save();
+      ctx.translate(cx - size / 2, cy - size / 2);
+      ctx.scale(size / 24, size / 24);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = chosen ? colour('--tl-text') : halo;
+      ctx.stroke(path);
+      ctx.fillStyle = fill;
+      ctx.fill(path);
+      ctx.restore();
+    };
+    const size = s.bar > 4 ? 13 : 11;
+    // Bookmarks: their span as a thin line along the top of the row, their moment as a bookmark icon on it.
     const bookColour = colour('--tl-book');
     for (const b of books.list) {
       const i = rows.findIndex((r) => String(r.id).toLowerCase() === b.camera);
@@ -526,12 +545,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       if (z < -8 || a > w + 8) continue;
       ctx.fillStyle = bookColour;
       ctx.fillRect(Math.max(0, a), y - 2, Math.max(2, Math.min(w, z) - Math.max(0, a)), 2);
-      const r = Math.max(4, s.bar / 2 + 1.5);
-      ctx.beginPath(); ctx.moveTo(m, y + s.bar / 2 - r); ctx.lineTo(m + r, y + s.bar / 2); ctx.lineTo(m, y + s.bar / 2 + r); ctx.lineTo(m - r, y + s.bar / 2); ctx.closePath();
-      ctx.fill();
-      if (b === cardOf) { ctx.strokeStyle = colour('--tl-text'); ctx.lineWidth = 1.5; ctx.stroke(); }
+      mark(BOOK_ICON, m, y + s.bar / 2, size, bookColour, b === cardOf);
     }
-    // Evidence locks: their span as a thin line along the bottom of the row, their begin as a square on it.
+    // Evidence locks: their span as a thin line along the bottom of the row, their begin as a lock icon on it.
     const lockColour = colour('--tl-lock');
     for (const l of locks.list) {
       const i = rows.findIndex((r) => String(r.id).toLowerCase() === l.camera);
@@ -541,10 +557,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       if (z < -8 || a > w + 8) continue;
       ctx.fillStyle = lockColour;
       ctx.fillRect(Math.max(0, a), y + s.bar, Math.max(2, Math.min(w, z) - Math.max(0, a)), 2);
-      const r = Math.max(3.5, s.bar / 2 + 1);
-      ctx.beginPath(); ctx.rect(a - r, y + s.bar / 2 - r, 2 * r, 2 * r);
-      ctx.fill();
-      if (l === cardOf) { ctx.strokeStyle = colour('--tl-text'); ctx.lineWidth = 1.5; ctx.stroke(); }
+      mark(LOCK_ICON, a, y + s.bar / 2, size, lockColour, l === cardOf);
     }
     // The scale beneath the rows: a mark at every step, the day where it changes.
     const step = STEPS.find((st) => (st / span) * w >= 76) || STEPS[STEPS.length - 1];
