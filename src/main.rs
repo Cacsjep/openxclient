@@ -12,6 +12,7 @@ mod events;
 mod export;
 mod h26x;
 mod imageserver;
+mod iostatus;
 mod live;
 mod log;
 mod migrate;
@@ -300,6 +301,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         live,
         recorders,
         sysstatus: sysstatus::SysStatus::default(),
+        io: iostatus::IoStatus::default(),
         sessions: Mutex::new(HashMap::new()),
         signins: Default::default(),
         external: Default::default(),

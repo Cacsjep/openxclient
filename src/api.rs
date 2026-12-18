@@ -364,6 +364,8 @@ pub struct AppState {
     pub live: Arc<crate::live::Live>,
     /// How the recording servers and cameras are, kept while someone looks at it.
     pub sysstatus: crate::sysstatus::SysStatus,
+    /// How inputs and outputs are, for the dashboards: what was read lately, for everybody.
+    pub io: crate::iostatus::IoStatus,
     /// The views of recordings that are open.
     pub archive: Arc<crate::archive::Archive>,
     /// Recordings that are written to files, and the files that wait for their download.
@@ -3357,6 +3359,7 @@ pub fn routes() -> Router<App> {
         .route("/api/status/hardware", get(crate::sysstatus::get_hardware))
         .route("/api/status/devices", get(crate::sysstatus::get_devices))
         .route("/api/status/devices/{id}", get(crate::sysstatus::get_device))
+        .route("/api/status/io", get(crate::iostatus::get_io))
         .route("/api/status/refresh", post(crate::sysstatus::post_refresh))
         .route("/api/live/{camera}", get(live_view))
         .route("/api/walls", get(walls::list).post(walls::create))
@@ -3644,6 +3647,7 @@ mod tests {
             live,
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
+            io: crate::iostatus::IoStatus::default(),
             sessions: Mutex::new(HashMap::new()),
             signins: Default::default(),
             external: Default::default(),
@@ -4243,6 +4247,8 @@ mod tests {
                     { "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "VIEW_LIVE", "securityMask": 4 }, { "name": "PLAYBACK", "securityMask": 16 }, { "name": "READ_SEQUENCES", "securityMask": 128 }, { "name": "EXPORT", "securityMask": 512 }, { "name": "PTZ_CONTROL", "securityMask": 8388608 }, { "name": "ACTIVATE_PTZ_PRESET", "securityMask": 16777216 }] },
                     { "id": "ns-hardware", "resourceType": "hardware", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2, "visible": false }] },
                     { "id": "ns-recorders", "resourceType": "recordingServers", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2, "visible": false }, { "name": "ADMIN_HARDWARE", "securityMask": 8, "visible": false }] },
+                    { "id": "ns-inputs", "resourceType": "inputEvents", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] },
+                    { "id": "ns-outputs", "resourceType": "outputs", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] },
                     // Edit has other bits here than on devices, as on 2026 R2.
                     { "id": catalog::MANAGEMENT_SERVER, "resourceType": "sites", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 2 }, { "name": "GENERIC_WRITE", "securityMask": 4, "visible": false }] }] }).to_string()),
                 // The logs of Milestone are for administrators there.
@@ -4269,6 +4275,8 @@ mod tests {
                 "effectivePermissions/ns-hardware" => masks(&[("h1", 1), ("h2", 2)]),
                 // Read of one recording server and "Manage hardware" of another: of none both.
                 "effectivePermissions/ns-recorders" => masks(&[("r1", 1), ("r2", 8)]),
+                "effectivePermissions/ns-inputs" => masks(&[("i1", 1), ("i2", 2)]),
+                "effectivePermissions/ns-outputs" => masks(&[("o1", 1)]),
                 p if get && (p == format!("cameras/{CAM1}") || p == format!("cameras/{CAM2}")) => (200, json!({ "data": { "name": "Gate", "description": "" } }).to_string()),
                 p if line.starts_with("PATCH ") && p == format!("cameras/{CAM1}") => (200, "{}".into()),
                 p if line.starts_with("PATCH ") && p == format!("cameras/{CAM2}") && !admin => forbidden(),
@@ -4815,16 +4823,16 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
         assert!(boss.sees(&app, false).await.is_none());
-        assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (3, 0, 0));
+        assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (5, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
         sub.sees(&app, false).await;
-        assert_eq!(fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), 3);
+        assert_eq!(fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), 5);
         app.conn.invalidate();
         sub.sees(&app, false).await;
         sub.sees(&app, true).await;
-        assert_eq!(fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), 9);
+        assert_eq!(fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), 15);
         assert_eq!((sub.camera_name(&app, "cccccccc-0000-4000-8000-000000000009").await, sub.hardware_name(&app, "h9").await), (None, None));
 
         let open = |camera: &'static str, cookie: &'static str| async move {

@@ -1,5 +1,5 @@
 //! Dashboards: OpenXClient's own objects under the area Visuals, which show widgets (buttons, a
-//! clock, alarms, states, a picture: uploaded, or of another site) instead of a camera. Administrators make,
+//! clock, alarms, states, inputs and outputs, a picture: uploaded, or of another site) instead of a camera. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles
 //! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
 //! sees it in a cell of a view of XProtect, which holds only its id (`item`, `reference`). A dashboard
@@ -36,6 +36,8 @@ const PICTURE_AT_MOST: usize = 820 * 1024;
 const SIZES: [&str; 3] = ["small", "medium", "large"];
 const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
 const DASHBOARDS_AT_MOST: usize = 200;
+/// Inputs and outputs one widget shows.
+const DEVICES_AT_MOST: usize = 20;
 const ROLES_AT_MOST: usize = 500;
 /// Dashboards made, changed, copied and deleted by one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
@@ -135,6 +137,22 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
         "state" => {
             let of = w.get("of").and_then(Value::as_str).filter(|s| ["recorders", "cameras"].contains(s)).ok_or("A state widget shows recording servers or cameras.")?;
             put("of", json!(of));
+        }
+        "io" => {
+            let devices = w.get("devices").and_then(Value::as_array).ok_or("An inputs and outputs widget names its inputs and outputs.")?;
+            if devices.is_empty() || devices.len() > DEVICES_AT_MOST {
+                return Err(format!("An inputs and outputs widget shows 1 to {DEVICES_AT_MOST} inputs and outputs."));
+            }
+            let mut kept: Vec<Value> = vec![];
+            for d in devices {
+                let d = d.as_object().ok_or("An input or output is an object.")?;
+                let kind = d.get("kind").and_then(Value::as_str).filter(|k| ["input", "output"].contains(k)).ok_or("An inputs and outputs widget shows inputs and outputs.")?;
+                let id = d.get("id").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or("An input or output is named by its id.")?;
+                if !kept.iter().any(|k| k["id"] == id) {
+                    kept.push(json!({ "kind": kind, "id": id, "name": text(d, "name", 200, false)? }));
+                }
+            }
+            put("devices", json!(kept));
         }
         "image" => {
             match w.get("picture").and_then(Value::as_str).filter(|p| !p.is_empty()) {
@@ -320,6 +338,7 @@ fn widget_words(w: &Value) -> String {
     match s("kind").as_str() {
         "button" => format!("button “{}”", s("text")),
         "state" => format!("state of {}", if s("of") == "cameras" { "cameras" } else { "recording servers" }),
+        "io" => format!("inputs and outputs ({})", w["devices"].as_array().map_or(0, Vec::len)),
         "image" if !s("picture").is_empty() => "image (uploaded)".into(),
         "image" => format!("image from {}", host()),
         kind => kind.to_string(),
@@ -511,6 +530,25 @@ mod tests {
         assert!(checked(&two, None).is_err(), "over each other");
         let many = json!({ "widgets": (0..41).map(|i| json!({ "kind": "clock", "x": i % 24, "y": i / 24, "w": 1, "h": 1 })).collect::<Vec<_>>() });
         assert!(checked(&many, None).is_err());
+    }
+
+    #[test]
+    fn an_inputs_and_outputs_widget_names_one_to_twenty_inputs_and_outputs_by_id() {
+        let d = |kind: &str, i: usize| json!({ "kind": kind, "id": format!("44444444-0000-4000-8000-{i:012}"), "name": format!("Door {i}"), "more": 1 });
+        let good = one(json!({ "kind": "io", "x": 0, "y": 0, "w": 16, "h": 10, "devices": [d("input", 1), d("output", 2), { "kind": "input", "id": "44444444-0000-4000-8000-00000000000A".to_string() }, d("input", 1)] })).unwrap()["widgets"][0].clone();
+        assert_eq!(good["devices"], json!([
+            { "kind": "input", "id": "44444444-0000-4000-8000-000000000001", "name": "Door 1" },
+            { "kind": "output", "id": "44444444-0000-4000-8000-000000000002", "name": "Door 2" },
+            { "kind": "input", "id": "44444444-0000-4000-8000-00000000000a", "name": "" }]), "each once, in small letters, only its keys");
+        assert_eq!(widget_words(&good), "inputs and outputs (3)");
+        assert!(one(json!({ "kind": "io", "devices": [] })).is_err(), "none");
+        assert!(one(json!({ "kind": "io" })).is_err(), "no list");
+        assert!(one(json!({ "kind": "io", "devices": (0..21).map(|i| d("input", i)).collect::<Vec<_>>() })).is_err(), "21");
+        assert!(one(json!({ "kind": "io", "devices": (0..20).map(|i| d("output", i)).collect::<Vec<_>>() })).is_ok(), "20");
+        assert!(one(json!({ "kind": "io", "devices": [{ "kind": "input", "id": "x" }] })).is_err(), "bad id");
+        assert!(one(json!({ "kind": "io", "devices": [{ "kind": "camera", "id": "44444444-0000-4000-8000-000000000001" }] })).is_err(), "bad kind");
+        assert!(one(json!({ "kind": "io", "devices": [{ "kind": "input", "id": "44444444-0000-4000-8000-000000000001", "name": "a\nb" }] })).is_err(), "a name on one line");
+        assert!(one(json!({ "kind": "io", "devices": ["44444444-0000-4000-8000-000000000001"] })).is_err(), "not an object");
     }
 
     #[test]
