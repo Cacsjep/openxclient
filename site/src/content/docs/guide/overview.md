@@ -14,6 +14,9 @@ There is no refresh button anywhere: **F5** on the tree reads everything again f
 The page keeps one width on a wide screen and rearranges itself in a narrow window. There is no separate list
 of problems: what is wrong is shown where it belongs, with an icon and in words, never by colour alone.
 
+A table of a list (the recording servers here, the cameras of a recording server, device groups, the Cameras page, the
+licences, the statistics) sorts by a press on a column head, and again the other way; this browser keeps the choice.
+
 ## The four figures
 
 One band of four figures, each built the same way: a number, a thin bar and one line that says how things are.

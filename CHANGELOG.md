@@ -3,50 +3,47 @@
 Notable changes to OpenXClient, newest first. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions: [Semantic Versioning](https://semver.org/). New changes go under **Unreleased**; a release renames that
 section to its version and date, and the release workflow copies it into the GitHub release. Each entry is one
-short line in plain words (what the user gets, not how).
+short line in plain words, `- **<Short name>**: <what the user can do now>.`; limits are left to the docs.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 
-- Rules grouped: Group by in the list of rules puts them under headings by how they start, event group, event, source, kind of action, condition or time profile, or state (on, off, cannot be read or named); a heading folds on a press, and the choice is kept in the browser.
-- Rules to and from a file: the ⋯ button of the list of rules exports all rules, or those chosen in the tree, as one JSON file, and imports such a file of up to 200 rules after showing what becomes of each; you tick the rules to import, and for the cameras, events and other things another system has and this one lacks you choose what takes their place (the one of the same name is chosen at first); every imported rule arrives switched off.
-- A page for each area of the Configuration: its rail button, and its name at the top of its tree, open figures and cards of Servers, Rules and events, Visuals, Devices, Security and System. The Overview has the rail alone beside it; the search button at the foot of the rail, or Ctrl+F, brings the tree back.
-- Folders of views: made in your private group, in a group at the top or in a folder inside one, renamed, and deleted while empty; a view is moved to another folder by dragging it there or with Move to….
-- Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows. A button with their number lists the locks of the cameras played, whenever they are, and goes to the one chosen.
-- Rules: the actions that put cameras or a text on a video wall, start archiving or send video to a Matrix recipient can be completed; their layouts, archives and Matrix recipients are listed to choose from.
-- Licence and system under System › Milestone, which was the page License information: the licence and the management server (the site's name, which can be changed, its version, computer and time zone) as cards on one page.
-- The tasks Milestone is working on: a round button of their own beside the one of the corner, there only while there are any, with their number, and a card of them with their progress under the mouse.
-- Bookmarks on the timeline of the Archive: their header and time under the pointer, added at the time shown (B), changed and deleted after a press on it, as far as the role allows.
-- Dashboards: buttons, a clock, the open alarms, states, the state of inputs and outputs (read every 15 seconds) or a picture (uploaded, or of another site), made by administrators under Visuals and shared with the roles they choose; opened in a tab of their own in the Viewing mode, or dragged into a cell of a view.
-- Statistics: the time range first shown is the shortest that holds everything kept (four days kept: the last 7 days), until one is chosen. How fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the bottom of the Overview, with their settings under System › OpenXClient. A camera's curves open in a dialog.
-- A failover server that stands in for a recording server is shown at work (in blue), and the recording server it stands in for with a warning, on the Overview, in the tree and on the Recording servers page.
-- Back and Forward of the browser go through the pages of the Configuration and in and out of the Viewing mode.
-- The Overview shows the failover and mobile servers with their state (a mobile server with its version), and of each recording server the bit rate it receives and the bit rate it records.
-- The camera states of a recording server, a device group and the Cameras page say how many cameras are online beside those offline and disabled.
-- Tables of lists sort by a press on a column head: the statistics, the recording servers of the Overview, the cameras of a recording server, device groups, the Cameras page, the licences and the failover setting of devices. The choice is kept in the browser.
-- Times are always written on a 24-hour clock, whatever the language of the browser.
-- Milestone's event log for administrators under System › Milestone: the events Milestone keeps, with a time range, a search, the filters Event and Device, and CSV.
-- The Archive timeline shows recordings in blue and motion in red over them, so continuous recording and motion are told apart.
-- Licence activation for administrators on the page Licence and system: online with a login of My Milestone (and automatically from then on), offline with a request file and the activated file, another licence file, and automatic activation stopped.
-
-### Fixed
-
-- An XVideo-Wall entry that shows a view keeps showing it after the view was changed or moved to another folder; it showed the view as gone.
-- A failover or mobile server without an address no longer makes the tree ask for the servers every 5 seconds.
-- A folder named like somebody's private group (`[BASIC]\name`) inside another folder is a folder like any other, not taken for a private group.
-- The bit rates of cameras and recording servers (Overview, statistics, stream figures) were eight times too high: Milestone gives bits per second, not bytes.
-- A zoomed live picture asks for the camera's largest stream; it stayed on the default live stream, which may be the smallest.
-- A failover server was shown as not answering while it waited in standby: it is now asked at its failover service (port 8990), as the management server asks it, and shown as standing in while it serves for a recording server.
-- A recording server whose name this computer cannot resolve was reached through the management server only after a wait of about 2.6 seconds on every call: the lookup is now remembered for five minutes.
-- In the Milestone logs a field the server writes under two names (records from before and after a change of its language) is one filter, and a filter on it finds the records under either name.
-- A recording server that answered before is shown as not connected only after three failures in a row, so one refused call of a busy server no longer turns it red; it is asked again after 10 and 20 seconds.
+- **Area pages**: Each area of the Configuration has a page of figures and cards, and the Overview has the rail alone beside it.
+- **Dashboards**: Administrators make dashboards of buttons, a clock, alarms, states, inputs and outputs and pictures, and share them with roles; they open in a tab or in a cell of a view.
+- **Statistics**: How Milestone, the recording servers, the cameras and the service behaved is kept over time and shown as charts; see the docs for the limits.
+- **Bookmarks**: Bookmarks can be seen, added, changed and deleted on the timeline of the Archive.
+- **Evidence locks**: Evidence locks can be seen, set and lifted on the timeline of the Archive, and the locks of the cameras played are listed.
+- **Folders of views**: Folders of views can be made, renamed and deleted, and a view can be moved to another folder.
+- **Rules grouped**: The list of rules can be grouped by several categories.
+- **Rules export and import**: Rules can be exported to a file and imported again, also on another system; see the docs for the limits.
+- **Several rules deleted**: Rules chosen together in the tree can be deleted after one question.
+- **More rule actions**: Rules can put cameras or a text on a video wall, start archiving and send video to a Matrix recipient.
+- **Licence and system**: The licence and the management server are one page, where the site's name can be changed.
+- **Licence activation**: Administrators can activate the licence online or with files, change the licence file and stop automatic activation.
+- **Event log**: Administrators can read, search, filter and download Milestone's event log.
+- **Tasks**: A round button beside the corner shows the tasks Milestone is working on.
+- **Failover at a glance**: A failover server that stands in for a recording server is shown at work, and the Overview shows the failover and mobile servers.
+- **Sorting**: Tables of lists sort by a press on a column head.
+- **Back and Forward**: The browser's Back and Forward go through the pages of the Configuration and in and out of the Viewing mode.
 
 ### Changed
 
-- Alarms in the Viewing mode: the cameras always fill the side, and a strip at its foot names the newest new alarm with the number of new ones in the colour of the highest priority. A press on it, or Alt+A, slides the alarms up over the cameras; Escape lets them down. The tab of a folded side shows the bell and the number.
-- One kind of view: the views of XProtect, now called Views, in their folders. OpenXClient's own views and shared views are gone (they are not moved to Milestone); Save as view saves a view at Milestone into a folder you choose. An XVideo-Wall entry that showed an own view says so until it is changed.
-- Export: From and To stand first in the dialog, the cameras one a line, and the × beside Export… clears the marks.
+- **Alarms**: The alarms slide up over the cameras from a strip at the foot of the side, or with Alt+A.
+- **Views**: The views of XProtect are the only views; OpenXClient's own views are gone.
+- **Timeline colours**: The Archive timeline shows recordings in blue and motion in red.
+- **24-hour clock**: Times are always written on a 24-hour clock.
+- **Export dialog**: The span comes first and the marks can be cleared.
+
+### Fixed
+
+- **Bit rates**: Bit rates are no longer eight times too high.
+- **Zoomed live pictures**: A zoomed live picture gets the camera's largest stream.
+- **Failover and recording servers**: A failover server in standby, and a busy recording server, are no longer shown as not answering, and a server whose name does not resolve is reached without a wait.
+- **XVideo-Wall and views**: An entry keeps showing its view after the view was changed or moved.
+- **Fixes**: Smaller fixes in the Milestone logs, private groups of views and servers without an address.
 
 ## [0.4.0] - 2026-12-17
 
