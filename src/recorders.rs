@@ -727,7 +727,8 @@ pub struct DeviceStatus {
     pub db_repair: bool,
 }
 
-/// One stream of a camera as `GetVideoDeviceStatistics` gives it. `bps` is bytes per second.
+/// One stream of a camera as `GetVideoDeviceStatistics` gives it. `bps` is bytes per second: Milestone's `BPS` is bits
+/// per second ([M] 2026 R2: eight times `ImageSizeInBytes` × `FPS` on every stream), divided by 8 when it is read.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StreamStatistics {
     pub id: String,
@@ -828,7 +829,7 @@ pub fn read_device_statistics(name: &str, status: u16, body: &str) -> Result<Vec
                 recording: flag(s, "RecordingStream"),
                 live: flag(s, "LiveStream"),
                 live_default: flag(s, "LiveStreamDefault"),
-                bps: number(s, "BPS"),
+                bps: number::<u64>(s, "BPS") / 8,
                 fps: number(s, "FPS"),
                 size: s.children().find(|r| r.is_element() && r.tag_name().name() == "ImageResolution").and_then(|r| Some((child(r, "Width")?.parse().ok()?, child(r, "Height")?.parse().ok()?))),
                 format: child(s, "VideoFormat").unwrap_or_default(),
@@ -1286,8 +1287,8 @@ pub(crate) mod tests {
         let all = read_device_statistics("Rec", 200, DEVICE_STATISTICS_REPLY).unwrap();
         assert_eq!(all.len(), 3);
         assert_eq!((all[0].id.as_str(), all[0].used, all[0].streams.len()), ("33333333-0000-4000-8000-000000000001", 1_234_567_890, 2));
-        assert_eq!(all[0].streams[0], StreamStatistics { id: "28dc44c3-079f-4c94-8ec9-60363451eb40".into(), name: "Video stream 2".into(), recording: true, live: false, live_default: false, bps: 98_400, fps: 12.5, size: Some((640, 360)), format: "JPEG".into(), image_bytes: 7872, fps_requested: 15.0 });
-        assert_eq!(all[0].streams[1], StreamStatistics { id: "28dc44c3-079f-4c94-8ec9-60363451eb41".into(), name: "Video stream 1".into(), recording: false, live: true, live_default: true, bps: 770_000, fps: 25.0, size: Some((1920, 1080)), format: "H264".into(), image_bytes: 30_800, fps_requested: 30.0 });
+        assert_eq!(all[0].streams[0], StreamStatistics { id: "28dc44c3-079f-4c94-8ec9-60363451eb40".into(), name: "Video stream 2".into(), recording: true, live: false, live_default: false, bps: 12_300, fps: 12.5, size: Some((640, 360)), format: "JPEG".into(), image_bytes: 7872, fps_requested: 15.0 });
+        assert_eq!(all[0].streams[1], StreamStatistics { id: "28dc44c3-079f-4c94-8ec9-60363451eb41".into(), name: "Video stream 1".into(), recording: false, live: true, live_default: true, bps: 96_250, fps: 25.0, size: Some((1920, 1080)), format: "H264".into(), image_bytes: 30_800, fps_requested: 30.0 });
         // A stream without a resolution and without a format; a camera without streams.
         let bare = &all[1].streams[0];
         assert_eq!((bare.size, bare.format.as_str(), bare.bps, bare.fps, bare.live_default), (None, "", 0, 0.0, true));

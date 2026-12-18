@@ -1617,8 +1617,8 @@ mod tests {
         assert_eq!(all["counts"], json!({ "recorders": 2, "recordersOk": 1, "cameras": 7, "online": 1, "offline": 1, "unlicensed": 0, "disabled": 2, "unknown": 3, "recording": 1, "storageAlerts": 1 }), "{all}");
         let (gone, one) = (&all["recorders"][0], &all["recorders"][1]);
         assert_eq!((&one["id"], &one["ok"], &one["attach"], &one["connection"], &one["error"], &one["uri"]), (&json!(R1), &json!(true), &json!("Attached"), &json!("Connected"), &Value::Null, &json!(format!("{base}/"))));
-        assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(868_400)));
-        assert_eq!(one["recordedBytesPerSecond"], json!(98_400), "of the streams it records only");
+        assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(108_550)));
+        assert_eq!(one["recordedBytesPerSecond"], json!(12_300), "of the streams it records only");
         assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320 }]));
         assert!(one["at"].is_string() && one["storagesAt"].is_string());
         assert_eq!((&gone["name"], &gone["ok"], &gone["attach"], &gone["cameras"]), (&json!("Rec gone"), &json!(false), &Value::Null, &json!(0)));
@@ -1627,7 +1627,7 @@ mod tests {
         assert!(!all.to_string().contains("TOKEN"), "the token never leaves the service");
 
         let door = status.device(C1).unwrap();
-        assert_eq!((door.state, door.recording, door.motion, door.width, door.height, door.codec.as_deref(), door.fps, door.bytes_per_second, door.used_bytes), (CamState::Online, true, true, Some(1920), Some(1080), Some("H264"), Some(25.0), Some(770_000), Some(1_234_567_890)));
+        assert_eq!((door.state, door.recording, door.motion, door.width, door.height, door.codec.as_deref(), door.fps, door.bytes_per_second, door.used_bytes), (CamState::Online, true, true, Some(1920), Some(1080), Some("H264"), Some(25.0), Some(96_250), Some(1_234_567_890)));
         let gate = status.device(C2).unwrap();
         assert_eq!((gate.state, gate.reason.as_str(), gate.width, gate.codec.as_deref()), (CamState::Offline, "No connection to the camera", None, None));
 
