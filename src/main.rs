@@ -13,6 +13,7 @@ mod export;
 mod h26x;
 mod imageserver;
 mod iostatus;
+mod mobilestatus;
 mod live;
 mod log;
 mod migrate;
@@ -316,6 +317,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         recorders,
         sysstatus: sysstatus::SysStatus::default(),
         io: iostatus::IoStatus::default(),
+        mobile: mobilestatus::MobileStatus::default(),
         sessions: Mutex::new(HashMap::new()),
         signins: Default::default(),
         external: Default::default(),
@@ -364,6 +366,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     tokio::spawn(api::keep_tidy(state.clone()));
     tokio::spawn(state.wall.clone().run());
     tokio::spawn(changes::run(state.conn.clone()));
+    tokio::spawn(mobilestatus::run(state.clone()));
 
     let app = api::guarded(api::routes().fallback(page), &state).with_state(state);
     let handle = axum_server::Handle::new();
@@ -377,7 +380,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         // The sockets end by themselves now, each through its own closing (a moving camera is told
         // to stop, a view gets its entry in Activity), while the listener lets its connections go.
         let asked = std::time::Instant::now();
-        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT));
+        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT));
         let _ = sockets_ended.send(asked);
     });
     let served = match listener {

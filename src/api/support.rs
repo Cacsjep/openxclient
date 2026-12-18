@@ -1087,6 +1087,12 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     let figures = crate::milestone::stats();
     milestone["lastErrorsPerRequest"] = figures["lastErrors"].clone();
     milestone["status"] = app.sysstatus.system(None);
+    // Who uses the mobile app: counts only, and their names are taken out wherever else they stand.
+    let (mobile, mobile_users) = app.mobile.figures();
+    milestone["mobileStatus"] = mobile;
+    for name in &mobile_users {
+        cleaner.name("user", name);
+    }
 
     // ---- names the service knows by itself
     if options.anonymise {

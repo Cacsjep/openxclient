@@ -424,6 +424,19 @@ export function otherServersCard() {
   })));
 }
 
+/** Who uses the mobile app now, for administrators: a row per user of every mobile server with what goes out to them and
+ * comes in. Read with the Overview (`status/mobile`) while there is a mobile server; nothing read: no card, nobody: one calm line. */
+let mobileNow = null;
+onReset(() => { mobileNow = null; });
+export function mobileUsersCard() {
+  if (!mobileNow?.servers?.length) return null;
+  const rows = mobileNow.servers.flatMap((m) => (m.status?.users || []).map((u, i) => [m, { ...u, name: u.name || `User ${i + 1}` }]));
+  if (!rows.length) return card('Mobile users', null, h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Nobody uses the mobile app now.'));
+  const several = new Set(rows.map(([m]) => m.id)).size > 1;
+  return card('Mobile users', null, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
+    h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
+}
+
 /** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */
 export function camerasCard(c) {
   const parts = [['online', 'Online', 'ok', 'check'], ['offline', 'Offline', 'bad', 'cameraoff'], ['unlicensed', 'Not licensed', 'warn', 'lock'], ['disabled', 'Disabled', 'off', 'pause'], ['unknown', 'Unknown', 'off', 'info']]
@@ -504,7 +517,8 @@ export function statusPage(main, { chrome, options }) {
               h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
           otherServersCard(),
-          camerasCard(c)),
+          camerasCard(c),
+          mobileUsersCard()),
         people ? h('div', { class: 'ov-stack ov-side' },
           card('Users and roles', null, h('div', { class: 'ov-rows' },
             line('go:users:basic', null, 'Users', n(people.users)), line('go:roles', null, 'Roles', n(people.roles)), line('go:groups', null, 'User groups', n(people.groups)),
@@ -532,6 +546,11 @@ export function statusPage(main, { chrome, options }) {
     try {
       const s = await get('status/system');
       if (!main.isConnected) return EVERY;
+      // Who uses the mobile app, beside it: only administrators may know, and only where there is a mobile server.
+      if (S.admin && serversData()?.mobile?.length) {
+        try { mobileNow = await get('status/mobile'); } catch { mobileNow = null; }
+        if (!main.isConnected) return EVERY;
+      } else mobileNow = null;
       tell(failed, '');
       return show(s);
     } catch (e) {

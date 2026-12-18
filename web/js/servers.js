@@ -2,11 +2,11 @@
 // Multicast, Network), the failover servers and their groups, and the mobile servers. The fields
 // are those of a camera's page (sheet.js, device.js): edited in place, kept until "Save". What deletes
 // recordings (a smaller storage) is asked about first; what Milestone refuses is said as it says it.
-import { h, fill, ic, bytes, plural, toast, matches, icon, arrow, byNameOf, findToggle, clock, minutes } from './util.js';
+import { h, fill, ic, bytes, bitrate, plural, toast, matches, icon, arrow, byNameOf, findToggle, clock, minutes, when } from './util.js';
 import { get, post, put, del } from './api.js';
 import { formDialog, confirmDialog, working, progressDialog, menuAt, isMenuKey, said, shareBar, sortable } from './ui.js';
 import { go } from './nav.js';
-import { can, onReset, sameId } from './state.js';
+import { S, can, onReset, sameId } from './state.js';
 import { poll, settle, keeps, lastStatus, camerasIn } from './status.js';
 import { stateOfDevices, recorderActions } from './devadmin.js';
 import { chosen, rowsOf, section, cards, fact, jump, day, DURING } from './sheet.js';
@@ -586,13 +586,65 @@ export function failoverServerPage(main, { chrome, param }) {
 
 // ---------- one mobile server
 
-const MOBILE_TABS = ['General', 'Connectivity', 'Performance', 'Investigations', 'Video Push', 'Notifications', 'Two-step verification'].map((t) => [t.toLowerCase().replace(/[^a-z]+/g, '-'), t]);
+const MOBILE_TABS = ['General', 'Status', 'Connectivity', 'Performance', 'Investigations', 'Video Push', 'Notifications', 'Two-step verification'].map((t) => [t.toLowerCase().replace(/[^a-z]+/g, '-'), t, t === 'Status' ? () => S.admin : null]);
+const MOBILE_EVERY = 15000;
+
+/** A sortable table of the page; a cell is a text, or [shown, value to sort by]. */
+function mobileTable(label, key, heads, rows) {
+  const el = h('table', { class: 'matrix lic', 'aria-label': label },
+    h('thead', {}, h('tr', {}, heads.map((t) => h('th', {}, t)))),
+    h('tbody', {}, rows.map(([first, ...rest]) => h('tr', {}, h('th', { scope: 'row' }, first), rest.map((v) => (Array.isArray(v) ? h('td', { dataset: { value: v[1] ?? '' } }, v[0]) : h('td', {}, v ?? '–')))))));
+  sortable(el, key);
+  return h('div', { class: 'matrix-wrap' }, el);
+}
+
+/** The tab Status of a mobile server: what it says of itself and who uses the app now (`status/mobile`, read every 15 s while it shows). */
+function mobileStatus(id) {
+  const el = h('div', {});
+  let timer = null;
+  let asked = 0;
+  const kbit = (b) => (b === null || b === undefined ? '–' : [bitrate(b), b]);
+  const paint = (r) => {
+    if (!r) return fill(el, h('ak-empty', { kind: 'loading', heading: 'Asking the mobile server' }));
+    if (r.error) return fill(el, h('ak-banner', { kind: 'bad' }, r.error));
+    const st = r.status;
+    const users = [...st.users].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    // The mobile server names nobody to this login (6.10): users are numbered in its order.
+    const name = (u) => u.name || `User ${st.users.indexOf(u) + 1}`;
+    const streams = users.flatMap((u) => u.connections.map((c) => [name(u), c.kind, c.data, c.stream, kbit(c.bytesIn), kbit(c.bytesOut), c.fps === null || c.fps === undefined ? '–' : [`${Math.round(c.fps * 10) / 10}`, c.fps]]));
+    fill(el, cards(section('Mobile server', fact('Version', st.version), fact('Up since', st.upSince ? when(st.upSince) : null), fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Threads', st.threads), fact('Hardware-accelerated streams', st.hwAccelerated), fact('Read', when(r.at)))),
+      h('div', { class: 'cap' }, 'Users'),
+      users.length ? mobileTable('Users', 'mobile.users', ['Name', 'State', 'Connections', 'In', 'Out'], users.map((u) => [name(u), u.state, [String(u.connections.length), u.connections.length], [bitrate(u.bytesIn), u.bytesIn], [bitrate(u.bytesOut), u.bytesOut]])) : h('ak-empty', { heading: 'Nobody uses the mobile app now' }),
+      // Milestone 2026 R2 names no camera of a connection (its id is the zero GUID) [M]: there is no column for it.
+      h('div', { class: 'cap' }, 'Connections'),
+      streams.length ? mobileTable('Connections', 'mobile.connections', ['User', 'Kind', 'Data', 'Stream', 'In', 'Out', 'FPS'], streams) : h('ak-empty', { heading: 'No connections' }),
+      st.cut ? h('ak-banner', { kind: 'warn' }, 'The mobile server named more users or connections than are shown.') : null);
+  };
+  const read = async () => {
+    clearTimeout(timer);
+    if (!el.isConnected) return; // another tab: asked again when it shows
+    timer = setTimeout(read, MOBILE_EVERY);
+    if (document.hidden) return;
+    const mine = ++asked;
+    try {
+      const all = await get('status/mobile');
+      if (mine !== asked || !el.isConnected) return;
+      const r = (all.servers || []).find((x) => sameId(x.id, id));
+      if (r || all.ready) paint(r || { error: 'The service did not read this mobile server.' });
+      if (!all.ready) { clearTimeout(timer); timer = setTimeout(read, 2000); }
+    } catch (e) { if (mine === asked && el.isConnected) fill(el, h('ak-banner', { kind: 'bad' }, e.message)); }
+  };
+  paint(null);
+  return { el, show: () => { queueMicrotask(read); return el; }, stop: () => { clearTimeout(timer); asked++; } };
+}
 
 export function mobilePage(main, { chrome, param }) {
   const id = param;
   const entries = (cfg) => chosen(cfg.fields || [], 'mobile', cfg.mobile, cfg.definitions?.mobile);
   const show = (cfg) => chrome({ title: cfg.name || 'Mobile server', icon: 'server' });
+  const status = mobileStatus(id);
   function draw(tab, cfg, x) {
+    if (tab === 'status') return status.show();
     const title = MOBILE_TABS.find(([v]) => v === tab)[1];
     const all = entries(cfg);
     const groups = [...new Set(all.filter((e) => e.tab === title).map((e) => e.group))];
@@ -606,5 +658,5 @@ export function mobilePage(main, { chrome, param }) {
   chrome({ title: 'Mobile server', icon: 'server' });
   fill(main, h('div', { class: 'srv-page' }, side.el));
   side.reload();
-  return { update: () => true, dirty: side.dirty, save: side.save };
+  return { update: () => true, dirty: side.dirty, save: side.save, stop: status.stop };
 }

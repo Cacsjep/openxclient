@@ -33,6 +33,9 @@ x509-parser = "0.18" # reads the certificate of the page: subject, names, validi
 ring = "0.17" # its SHA-256 fingerprint; rustls uses ring already
 p12-keystore = "0.4" # an own certificate that comes as a PFX/P12 file
 tokio-tungstenite = "0.29" # the events socket of the management server (events.rs); also the client of the socket tests
+num-bigint = "=0.4.8" # the Diffie-Hellman key exchange of the mobile server's sign-in (mobilestatus.rs); in Cargo.lock already
+aes = "=0.9.4" # its AES-256 encryption of the login; in Cargo.lock already
+cbc = { version = "=0.2.1", default-features = false } # its CBC mode; the padding is our own (ISO 10126); in Cargo.lock already
 zeroize = "1" # passwords and tokens held in memory are overwritten when their session ends; rustls brings it anyway
 
 [dev-dependencies]
