@@ -1566,12 +1566,11 @@
   .dw-grip { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; border-radius: 3px 0 var(--r) 0; background: var(--accent); opacity: 0; cursor: nwse-resize; pointer-events: auto !important; }
   .dash-edit .dw.chosen .dw-grip, .dash-edit .dw:hover .dw-grip { opacity: 1; }
   .dash-side { width: 260px; flex: none; display: flex; flex-direction: column; gap: 10px; padding-left: 2px; }
-  .dash-label { color: var(--sec); font-size: 12px; margin-bottom: -6px; }
   .dash-colours { display: flex; gap: 8px; }
   .dash-colour { width: 22px; height: 22px; border-radius: 50%; border: 0; cursor: pointer; padding: 0; }
   .dash-colour[aria-checked="true"] { outline: 2px solid var(--text); outline-offset: 2px; }
   .dash-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
-  .dash-head > ak-field { width: 280px; } .dash-head > .grow { flex: 1; } .dash-head > :last-child { margin-right: 272px; } /* the end of the canvas: the settings beside it are 260 px and a gap of 12 */
+  .dash-head > ak-field { width: 280px; } .dash-col { display: flex; flex-direction: column; } .dash-who { min-height: var(--ctl); } .dash-head > .grow { flex: 1; } .dash-head > :last-child { margin-right: 272px; } /* the end of the canvas: the settings beside it are 260 px and a gap of 12 */
   .dash-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .dash-target { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

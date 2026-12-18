@@ -297,7 +297,7 @@ function settingsOf(w, changed) {
     };
     what.addEventListener('change', () => { if (w.action && (what.value === 'event') !== (w.action.kind === 'event')) { w.action = null; target.textContent = 'Choose…'; } else if (w.action?.kind === 'output') w.action.how = what.value; changed(); pick(); });
     target.addEventListener('click', pick);
-    return [head, text('Text', 'text', 60), h('label', { class: 'dash-label' }, 'Colour'), colours, what, target, text('Ask first', 'ask', 200, { placeholder: 'No question' })];
+    return [head, text('Text', 'text', 60), h('label', { class: 'ak-fl' }, 'Colour'), colours, what, target, text('Ask first', 'ask', 200, { placeholder: 'No question' })];
   }
   if (w.kind === 'clock') return [head, text('Text under the time', 'note', 200), toggle('Seconds', 'seconds'), toggle('Date', 'date')];
   if (w.kind === 'alarms') {
