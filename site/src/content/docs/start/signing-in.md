@@ -56,6 +56,8 @@ and not Milestone's:
 - [user groups](../../guide/user-groups/) and [work schedules](../../guide/work-schedules/),
 - [reports](../../guide/reports/),
 - [XVideo-Wall](../../guide/video-wall/) entries,
+- [statistics](../../guide/statistics/) and their settings,
+- making [dashboards](../../viewing/dashboards/) under Visuals (others see the ones shared with their roles),
 - **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and Connection (service account,
   certificate, logging, server report).
 

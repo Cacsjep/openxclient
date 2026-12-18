@@ -18,7 +18,8 @@ path to the recording servers and no plug-in.
 - A cell asks for the smallest live stream of the camera that is large enough for it, by its size on the screen and
   the shape of the picture (an upright camera too). A camera with one live stream always sends that one; more
   streams are added on the camera's Settings page. A cell whose size changes asks again for its stream (enlarged: at once; a resized
-  window: once it rests); zoomed, it asks for the largest live stream, and larger than 3840 pixels it gets the camera's default live stream.
+  window: once it rests). Zoomed, a cell asks for the largest live stream; a cell larger than 3840 pixels, not zoomed, gets the
+  camera's default live stream.
   The Client Setting **Adaptive streaming** switches this off.
 - A camera is fetched once per page, however many cells show it, and once from the recording server, however
   many people watch.

@@ -377,7 +377,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `idp.js` | The page External identity provider (Security, administrators; `mount`, so that it can become a tab): the settings with a save bar (`pageEdits`), Claims, Redirect addresses. Claims of a role are the tab Claims of `role.js`. |
 | `licenses.js` | The page Licence and system (`licensePage`, key `licenses`): one page of cards (owner's decision, 2026-12-18), `pane` of `device.js` with one tab and so without a tab row or search: the cards Licence and Management server side by side (the site's name to change, version, computer, time zone), then the tables of the licence as cards (`licences`); `deviceLicences()` for the Overview figure; for administrators "Activate online…" and a menu with the request file, the activated file, another licence file and stopping automatic activation (`activation`). |
 | `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). The pieces of the Overview that the area pages share: `figure`, `line`, `card`, `mark`, `n`, `cameraFigure`, `recorderFigure`, `storageFigure`, `licenceFigure`, `camerasCard`, `otherServersCard`, `remember` (a reading of `status/system` the tree follows). |
-| `areas.js` | The page of each area of the Configuration (`areaOf(key)`: `servers`, `rx`, `viewitems`, `devices`, `security`, `system`; 4.5): `serversArea`, `rulesArea`, `visualsArea`, `devicesArea`, `securityArea`, `systemArea`, each in the frame `areaPage` (head line, a band of figures, cards; one listener of `data-act`, `morph`); `followStatus` reads `status/system` while one shows. |
+| `areas.js` | The page of each area of the Configuration (`areaOf(key)`: `servers`, `rx`, `viewitems`, `devices`, `security`, `system`; 4.5): `serversArea`, `rulesArea`, `visualsArea`, `devicesArea`, `securityArea`, `systemArea`, each in the frame `areaPage` (a band of figures, cards; one listener of `data-act`, `morph`); `followStatus` reads `status/system` while one shows. |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
@@ -3463,7 +3463,7 @@ hardware to another recording server and of hot standby.
   permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
   AVI, burnt-in timestamps or cameras side by side (6.13).
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
-- Bookmarks are seen on the Archive timeline only, with no search and no list (owner's decision, 2026-12-17); evidence locks
+- Bookmarks are seen on the timelines only (Archive, playback in a live cell, the alarm dialog), with no search and no list (owner's decision, 2026-12-17); evidence locks
   also as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened.
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking

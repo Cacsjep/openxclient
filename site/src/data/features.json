@@ -240,7 +240,7 @@
       "title": "Views, video walls and maps",
       "items": [
         { "name": "Views", "client": "sc", "status": "built", "text": "The views of XProtect in their folders; in your private group (an administrator in any group) made, saved from what is shown, renamed, changed, moved to another folder and deleted. A change other than the name, and a move, make the view anew.", "where": "viewing.rs: /api/viewing/xprotect", "docs": "viewing/views/#views" },
-        { "name": "Folders of views (view groups): make, rename, delete", "client": "sc", "status": "built", "text": "In your private group or in a group inside a group at the top; only an empty folder is deleted.", "where": "viewing.rs: /api/viewing/xprotect/groups/{id}", "docs": "viewing/views/#folders" },
+        { "name": "Folders of views (view groups): make, rename, delete", "client": "sc", "status": "built", "text": "In your private group, in a group at the top or in a folder inside one; only an empty folder is deleted.", "where": "viewing.rs: /api/viewing/xprotect/groups/{id}", "docs": "viewing/views/#folders" },
         { "name": "View groups of XProtect at the top: make, permissions", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Administrators can delete an empty top-level group; the empty group of a deleted role goes with it." },
         { "name": "A layout editor for views", "client": "sc", "status": "differ", "text": "1 to 8 columns and rows, joined cells, up to 64 cells, written to Milestone as a layout of the view with its own icon; Smart Client chooses from its list of layouts.", "where": "view.js, viewing.rs", "docs": "viewing/views/#the-layout-editor" },
         { "name": "Tabs and a sequence through them", "client": "sc", "status": "differ", "text": "Everything picked opens a tab; tabs are pinned, moved, kept in the browser; a sequence shows them every 10, 30 or 60 seconds. Smart Client has its own windows, tabs and carousels.", "where": "tabs.js", "docs": "viewing/views/#tabs" },
@@ -249,7 +249,7 @@
         { "name": "Video to operators on an event (Smart Wall and Matrix rule actions)", "client": "sc", "status": "differ", "text": "XVideo-Wall: entries of OpenXClient's own; when an event comes, chosen users and user groups get cameras, a view or nothing in a tab of their Viewing mode for a time, with their own rights. It aims at people, not at monitors.", "where": "wall.rs, api/walls.rs, walls.js, wall.js; /api/walls, /api/wall", "docs": "guide/video-wall/" },
         { "name": "Matrix", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Config REST has matrix with a MatrixCommand task.", "source": "openapi" },
         { "name": "Maps and Smart Map", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "Config REST has gisMapLocations for Smart Map; classic maps were not looked into.", "source": "openapi" },
-        { "name": "Visuals other than cameras (maps, web pages, plug-ins, carousels)", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "Kept as they are when an XProtect view is saved, not shown." }
+        { "name": "Cells of views other than cameras (maps, web pages, plug-ins, carousels)", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "Kept as they are when an XProtect view is saved, not shown." }
       ]
     },
     {
@@ -315,7 +315,7 @@
     "items": [
       { "name": "First setup only from the computer of the service", "status": "built", "text": "Nobody on the network can claim a fresh installation.", "docs": "start/installation/#first-setup" },
       { "name": "Limits against guessing passwords", "status": "built", "text": "Counted per name and address, per address and for all, before Milestone is asked.", "docs": "help/security/#signing-in" },
-      { "name": "OpenXClient's own things for administrators only", "status": "built", "text": "Activity, reports, user groups, work schedules, XVideo-Wall, the log, the connection and the certificate, reading included.", "docs": "start/signing-in/#what-you-may-do" },
+      { "name": "OpenXClient's own things for administrators only", "status": "built", "text": "Activity, reports, user groups, work schedules, XVideo-Wall, the log, the connection and the certificate, reading included, but the dashboards shared with a user's roles.", "docs": "start/signing-in/#what-you-may-do" },
       { "name": "Own certificate", "status": "built", "text": "Made at the first start and renewed by the service; replaced with a PEM pair or a PFX file without a restart.", "docs": "start/installation/#certificate-and-https" },
       { "name": "A log that says who did what", "status": "built", "text": "One line per event with a reference that is on the request, on every call to Milestone it caused, in Activity and in an error message.", "docs": "guide/activity-log/#log" },
       { "name": "Patience with a Milestone that does not answer", "status": "built", "text": "After five requests without an answer OpenXClient waits 5 to 60 seconds with a countdown.", "docs": "help/troubleshooting/#milestone-is-not-answering" },
@@ -327,7 +327,7 @@
   },
   "limitations": [
     "A change of somebody's Administrators role takes effect within five minutes of use, not at once.",
-    "Everything that is OpenXClient's own (Activity, reports, user groups, work schedules, XVideo-Wall, log, connection) is for administrators only, reading included.",
+    "Everything that is OpenXClient's own (Activity, reports, user groups, work schedules, XVideo-Wall, log, connection) is for administrators only, reading included, but the dashboards shared with a user's roles.",
     "A Windows account signs in with its password typed; the Windows sign-in of the computer is not taken over.",
     "Alarms: the newest 1000 of a state are listed and counted.",
     "One export per person at a time. An export with a camera that may no longer be exported stays listed but is not handed out.",
