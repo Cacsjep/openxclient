@@ -266,6 +266,10 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 	{data.limitations.map((text) => <li>{text}</li>)}
 </ul>
 
+<style is:global>
+	/* This page has no table of contents: its rows take the width that frees. */
+	:root:has(.fs) { --sl-content-width: 72rem; }
+</style>
 <style>
 	.fs-bar {
 		margin: 1.25rem 0 0;
