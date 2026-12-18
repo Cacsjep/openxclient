@@ -912,6 +912,9 @@
   .vw-ed:focus-visible > i.cur { box-shadow: inset 0 0 0 2px var(--accent); }
   .vw-fits { color: var(--orange); margin: 0; } .vw-fits[hidden] { display: none; }
   .vw-speed { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
+  /* The evidence locks of the cameras played: the lock in the colour of its badges on the timeline, and their number. */
+  .vw-locks { gap: 5px; font-variant-numeric: tabular-nums; } .vw-locks[hidden] { display: none; }
+  .vw-locks-ic { display: inline-flex; color: var(--orange); } .vw-locks-ic svg { width: 16px; height: 16px; fill: currentColor; pointer-events: none; }
   .rights-note { position: fixed; z-index: 2147483000; left: 50%; bottom: 64px; transform: translateX(-50%); box-shadow: 0 2px 12px rgb(0 0 0 / .35); pointer-events: none; }
   /* The date and time to type (momentField in ui.js): one small field per part, in the order of the browser's language. */
   .vw-when { flex: none; display: inline-flex; align-items: center; height: var(--ctl-s, 32px); box-sizing: border-box; padding: 0 10px; border-radius: 999px; background: var(--group); color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; white-space: pre; }

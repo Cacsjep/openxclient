@@ -8824,6 +8824,10 @@ mod tests {
         let read: Value = serde_json::from_str(&body).unwrap();
         assert_eq!((read["locks"].as_array().map(Vec::len), &read["locks"][0]["header"], &read["cut"]), (Some(1), &json!("Case 12"), &json!(false)));
         assert_eq!(sent.lock().unwrap().iter().filter(|(u, _)| u == "boss").count(), 2);
+        // All of them, whenever they are: the lock outside the range above too; times are then not asked for.
+        let all: Value = serde_json::from_str(&go("viewer", "GET", format!("/api/locks?cameras={CAM1}&all"), String::new()).await.1).unwrap();
+        assert_eq!((&all["locks"][0]["header"], &all["cut"]), (&json!("Case 12"), &json!(false)));
+        assert_eq!(go("viewer", "GET", format!("/api/locks?cameras={CAM1}"), String::new()).await.0, 400);
         sent.lock().unwrap().clear();
 
         let now = chrono::Utc::now().timestamp_millis();

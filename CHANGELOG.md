@@ -9,7 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
-- Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows.
+- Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows. A button with their number lists the locks of the cameras played, whenever they are, and goes to the one chosen.
 - Rules: the actions that put cameras or a text on a video wall, start archiving or send video to a Matrix recipient can be completed; their layouts, archives and Matrix recipients are listed to choose from.
 - Licence and system under System › Milestone, which was the page License information: the licence and the management server (the site's name, which can be changed, its version, computer and time zone) as cards on one page.
 - The tasks Milestone is working on: a round button of their own beside the one of the corner, there only while there are any, with their number, and a card of them with their progress under the mouse.
