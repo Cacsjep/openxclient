@@ -961,6 +961,14 @@ impl Milestone {
         self.share = share_of(&format!("user {}", name.trim()));
     }
 
+    /// The places a request of this login to the management server needs when it goes by another
+    /// way than `go` (the SOAP calls of `recorders::server_command`): one of the login's share
+    /// first, then one of all six, as `go` takes them. Held until dropped.
+    pub(crate) async fn places(&self) -> Res<(tokio::sync::SemaphorePermit<'_>, tokio::sync::SemaphorePermit<'static>)> {
+        let own = self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?;
+        Ok((own, SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?))
+    }
+
     /// The breaker of this client's server.
     pub fn breaker(&self) -> &Breaker {
         &self.breaker

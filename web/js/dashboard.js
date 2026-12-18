@@ -48,8 +48,8 @@ export function addressError(raw) {
 
 const hostOf = (url) => { try { return new URL(url).host; } catch { return ''; } };
 
-/** What a button does, in words. */
-const doesWords = (a) => (a?.kind === 'event' ? `Triggers “${a.name || 'a user-defined event'}”` : a?.kind === 'output' ? `${{ activate: 'Activates', deactivate: 'Deactivates', trigger: 'Triggers' }[a.how]} the output “${a.name || 'an output'}”` : '');
+/** What a button does, in words. A viewer who is no administrator gets no name of its target (the service leaves it out). */
+const doesWords = (a) => (a?.kind === 'event' ? (a.name ? `Triggers “${a.name}”` : 'Triggers a user-defined event') : a?.kind === 'output' ? `${{ activate: 'Activates', deactivate: 'Deactivates', trigger: 'Triggers' }[a.how]} ${a.name ? `the output “${a.name}”` : 'an output'}` : '');
 
 /** A button pressed: after its question, with the user's own login; Milestone decides. */
 async function press(w, button) {
@@ -167,7 +167,7 @@ function drawWidget(w, { editing = false } = {}) {
       list.replaceChildren(...(lines.length ? lines : [h('div', { class: 'dw-sub' }, 'Nothing to show')]));
     };
     if (devices.length) stops.push(share(`status/io?ids=${devices.map((d) => encodeURIComponent(d.id)).join(',')}`, 15000, fed(list, show)));
-    else list.replaceChildren(h('div', { class: 'dw-sub' }, 'No inputs or outputs chosen'));
+    else list.replaceChildren(h('div', { class: 'dw-sub' }, editing ? 'No inputs or outputs chosen' : 'Nothing to show'));
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
     if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));

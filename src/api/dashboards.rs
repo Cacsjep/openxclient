@@ -41,6 +41,9 @@ const DEVICES_AT_MOST: usize = 20;
 const ROLES_AT_MOST: usize = 500;
 /// Dashboards made, changed, copied and deleted by one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
+/// The list of the dashboards a user sees and the dashboards opened, together, by one user in a minute: a
+/// Viewing mode reads the list once and each dashboard once where a tab or cell shows it.
+const SHOWN_A_MINUTE: u32 = 120;
 const WHAT: &str = "This dashboard";
 const NOT_SHARED: &str = "This dashboard is not shared with you.";
 
@@ -278,19 +281,48 @@ fn sees(d: &Dashboard, roles: &Option<HashSet<String>>) -> bool {
 
 /// `GET /api/viewing/dashboards`: the dashboards this user sees, without their widgets.
 pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    not_too_often(&me.user, "dashboards shown", SHOWN_A_MINUTE)?;
     let roles = roles_of(&app, &me).await?;
-    let items: Vec<Value> = app.store.dashboards().iter().filter(|d| sees(d, &roles)).map(|d| json!({ "id": d.id, "name": d.name })).collect();
+    let store = app.store.clone();
+    let heads = tokio::task::spawn_blocking(move || store.dashboard_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboards could not be read"))?;
+    let items: Vec<Value> = heads.into_iter().filter(|(_, _, of)| roles.as_ref().is_none_or(|mine| of.iter().any(|r| mine.contains(r)))).map(|(id, name, _)| json!({ "id": id, "name": name })).collect();
     Ok(Json(json!({ "items": items })))
 }
 
 /// `GET /api/viewing/dashboards/{id}`: one dashboard to draw. 404 when it is gone, 403 when it is
 /// not shared with this user: a cell of a view says which.
 pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
-    let d = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+    not_too_often(&me.user, "dashboards shown", SHOWN_A_MINUTE)?;
+    let store = app.store.clone();
+    let d = tokio::task::spawn_blocking(move || store.dashboard(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The dashboard could not be read"))?.ok_or_else(|| not_found(WHAT))?;
     if !sees(&d, &roles_of(&app, &me).await?) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
-    Ok(Json(json!({ "id": d.id, "name": d.name, "widgets": d.widgets })))
+    let seen = me.sees(&app, false).await;
+    Ok(Json(json!({ "id": d.id, "name": d.name, "widgets": for_viewer(d.widgets, seen.as_deref()) })))
+}
+
+/// What a viewer who is no administrator (`seen`, what Milestone lets them read) gets of the widgets: the inputs
+/// and outputs of an Inputs and outputs widget they may read, and a button without the name of what it triggers
+/// or switches, which they may not be allowed to see. The button still acts: Milestone decides with their login.
+fn for_viewer(widgets: Vec<Value>, seen: Option<&crate::milestone::Visible>) -> Vec<Value> {
+    let Some(seen) = seen else { return widgets };
+    widgets.into_iter().map(|mut w| {
+        if let Some(action) = w.get_mut("action").and_then(Value::as_object_mut) {
+            action.remove("name");
+        }
+        if let Some(devices) = w.get_mut("devices").and_then(Value::as_array_mut) {
+            devices.retain(|d| {
+                let id = d.get("id").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                match d.get("kind").and_then(Value::as_str) {
+                    Some("input") => seen.inputs.contains(&id),
+                    Some("output") => seen.outputs.contains(&id),
+                    _ => false,
+                }
+            });
+        }
+        w
+    }).collect()
 }
 
 /// The dashboards a save of a view puts into its cells: each must be there and shared with who saves
@@ -503,6 +535,21 @@ mod tests {
         assert!(d.get("extra").is_none() && d["widgets"][0].get("onclick").is_none() && d["widgets"][0]["action"].get("more").is_none());
         assert_eq!(d["widgets"][0]["action"]["id"], "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77");
         assert_eq!(d["widgets"][0]["text"], "Gate \"open\" <b>&");
+    }
+
+    #[test]
+    fn a_viewer_who_is_no_administrator_gets_no_name_of_a_target_and_only_the_inputs_and_outputs_they_may_read() {
+        let widgets = vec![
+            json!({ "kind": "button", "action": { "kind": "output", "id": "o1", "how": "trigger", "name": "Vault door" } }),
+            json!({ "kind": "io", "devices": [{ "kind": "input", "id": "i1", "name": "Hall" }, { "kind": "input", "id": "i2", "name": "Vault" }, { "kind": "output", "id": "o1", "name": "Vault door" }, { "kind": "output", "id": "o2", "name": "Siren" }] }),
+        ];
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect();
+        let seen = crate::milestone::Visible { inputs: set(&["i1"]), outputs: set(&["o2"]), ..Default::default() };
+        let shown = for_viewer(widgets.clone(), Some(&seen));
+        assert_eq!(shown[0]["action"], json!({ "kind": "output", "id": "o1", "how": "trigger" }));
+        assert_eq!(shown[1]["devices"], json!([{ "kind": "input", "id": "i1", "name": "Hall" }, { "kind": "output", "id": "o2", "name": "Siren" }]));
+        // An administrator gets them as they are kept.
+        assert_eq!(for_viewer(widgets.clone(), None), widgets);
     }
 
     #[test]
