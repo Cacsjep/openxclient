@@ -8,8 +8,8 @@
 //! dragged only the key frames are shown. Where no camera of the view has recordings the clock
 //! jumps to the next recording.
 //!
-//! The pictures are fetched with the login of the service, as the live pictures are; who may
-//! see them is decided before (api.rs: the user's own playback permission per camera).
+//! The pictures are fetched with the user's own recorder token (`OwnToken`). The privacy mask
+//! of a cell is told before its first picture, as for live pictures (privacy.rs, live.rs).
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
@@ -29,6 +29,7 @@ use tokio::time::Instant;
 
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Allowed, Browser, Config, Draft, Feed, Live, Noted, Out, Sink};
+use crate::privacy::{self, Mask};
 use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
 
@@ -399,6 +400,10 @@ struct Cell {
     configs: Vec<Arc<Config>>,
     told: u32,
     state: String,
+    /// The privacy mask told to the page: nothing before the first.
+    mask: Option<Option<Mask>>,
+    /// Who looks may lift the liftable areas of a mask.
+    may_lift: bool,
 }
 
 /// How one connection of a cell ended.
@@ -420,6 +425,16 @@ impl Cell {
         }
         self.state = state.to_string();
         self.out.send(Out::Text(json!({ "type": "cell", "cell": self.index, "state": state, "text": text }).to_string())).await.is_ok()
+    }
+
+    /// Tells the page the privacy mask of the pictures that follow, when it changed.
+    async fn tell_mask(&mut self, mask: Option<Mask>) -> bool {
+        if self.mask.as_ref() == Some(&mask) {
+            return true;
+        }
+        let word = privacy::word(mask.as_ref(), self.may_lift, Some(self.index));
+        self.mask = Some(mask);
+        self.out.send(Out::Text(word)).await.is_ok()
     }
 
     fn report(&self, report: Report) {
@@ -479,6 +494,20 @@ impl Cell {
             Ok(place) => place,
             Err((_, text)) => return Ended::Problem("error", text, recheck),
         };
+        // The mask Config REST stores; the recording server says it with the camera's own video,
+        // as JPEG this is all there is (privacy.rs).
+        let rest = live.stored_mask(&self.camera).await;
+        let masked = |why: String| if why == privacy::NOT_KNOWN { Ended::Problem("error", why, recheck) } else { Ended::Problem("masked", why, live.pace.masked) };
+        if jpeg {
+            match privacy::settle(None, &rest) {
+                Ok(mask) => {
+                    if !self.tell_mask(mask).await {
+                        return Ended::Closed;
+                    }
+                }
+                Err(why) => return masked(why),
+            }
+        }
         let r = &place.recorder;
         let mut own = match OwnToken::get(&self.token).await {
             Ok(own) => own,
@@ -538,8 +567,25 @@ impl Cell {
                     Ok(Err(why)) => return Ended::Problem("error", why, live.pace.steps[0]),
                     Err(_) => return Ended::Problem("empty", "This camera has no recordings.".into(), recheck),
                 };
-                if answer.mask.as_deref().is_some_and(imageserver::masked) {
-                    return Ended::Problem("masked", "This camera has a privacy mask. OpenXClient does not show masked cameras.".into(), live.pace.masked);
+                // Before any picture of the group: its mask. A group without the header keeps the
+                // mask told before; the first one without, what Config REST stores.
+                if !jpeg {
+                    let header = answer.mask.as_deref().map(privacy::from_header);
+                    if let Some(Err(why)) = &header {
+                        crate::warn!("archive privacy mask not read camera={} {}", self.camera, crate::log::kv("said", why));
+                    }
+                    let settled = match (&header, &self.mask) {
+                        (None, Some(told)) => Ok(told.clone()),
+                        _ => privacy::settle(header.as_ref(), &rest),
+                    };
+                    match settled {
+                        Ok(mask) => {
+                            if !self.tell_mask(mask).await {
+                                return Ended::Closed;
+                            }
+                        }
+                        Err(why) => return masked(why),
+                    }
                 }
                 if answer.locked {
                     // Every picture is answered like that, one by one: not asked for at the pace of
@@ -739,12 +785,15 @@ impl Archive {
 pub struct Asked {
     pub camera: String,
     pub allowed: bool,
+    /// May lift the liftable areas of its privacy mask, as known at the opening.
+    pub lift: bool,
 }
 
 /// `GET /api/archive?cameras=id,id,…&time=ms`, for a signed-in user: the WebSocket with the
 /// recordings of these cameras in step. `allowed` is asked now and then while it is open.
 #[allow(clippy::too_many_arguments)] // all of one view
-pub fn upgrade(archive: Arc<Archive>, who: String, token: UserToken, cameras: Vec<Asked>, time_ms: i64, reason: Option<String>, headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
+/// `lift` asks Milestone whether the user may lift the privacy masks of a camera, before a lift is granted.
+pub fn upgrade(archive: Arc<Archive>, who: String, token: UserToken, cameras: Vec<Asked>, time_ms: i64, reason: Option<String>, headers: &HeaderMap, secure: bool, allowed: Allowed, lift: privacy::MayLift, ws: WebSocketUpgrade) -> Response {
     let fail = |status: StatusCode, sentence: String| (status, Json(json!({ "error": sentence }))).into_response();
     if !crate::api::same_origin(headers, None, secure) {
         return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service".into());
@@ -756,7 +805,7 @@ pub fn upgrade(archive: Arc<Archive>, who: String, token: UserToken, cameras: Ve
         return fail(StatusCode::BAD_REQUEST, "This is not the id of a camera".into());
     }
     let rid = crate::log::rid();
-    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(archive, socket, who, token, cameras, time_ms, reason, allowed)))
+    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(archive, socket, who, token, cameras, time_ms, reason, allowed, lift)))
 }
 
 /// The close code of a view that is refused because a reason was not given: the page asks for
@@ -790,7 +839,7 @@ pub fn refuse_without_reason(who: String, sentence: &'static str, headers: &Head
 use crate::models::moment as local;
 
 #[allow(clippy::too_many_arguments)] // the same
-async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: UserToken, cameras: Vec<Asked>, time_ms: i64, given: Option<String>, allowed: Allowed) {
+async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: UserToken, cameras: Vec<Asked>, time_ms: i64, given: Option<String>, allowed: Allowed, lift: privacy::MayLift) {
     let (sink, mut source) = socket.split();
     let pace = archive.pace.clone();
     let mut page = Browser::new(sink, archive.live.pace.send);
@@ -843,7 +892,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
             continue;
         }
         // What a cell writes to the log carries the id of the request that opened the view.
-        cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), token: token.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new() }.run()));
+        cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), token: token.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new(), mask: None, may_lift: asked.lift }.run()));
     }
     drop((out_tx, clock_rx, pictures_rx));
     let clock = clock_tx.borrow().json(Instant::now(), None);
@@ -858,6 +907,17 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
     let mut touched = Instant::now();
     let mut told = Instant::now();
     let mut cells_left = true;
+    // Lifts of privacy masks: wanted by the page, granted after Milestone said yes, asked again at
+    // every ping while they last; the questions on their way.
+    let (mut lift_wanted, mut lifted) = (vec![false; cameras.len()], vec![false; cameras.len()]);
+    let mut asking = vec![false; cameras.len()];
+    let mut lift_ends: Vec<Option<Instant>> = vec![None; cameras.len()];
+    let mut lift_again = vec![false; cameras.len()];
+    let mut lifts = futures::stream::FuturesUnordered::new();
+    let ask_lift = |cell: usize| {
+        let asking = lift(cameras[cell].camera.clone());
+        async move { (cell, asking.await) }
+    };
     while open {
         tokio::select! {
             // With no cell at all the view stays for what it says.
@@ -868,6 +928,21 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
             message = source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     heard = Instant::now();
+                    if let Some(live::LiftAsked { on, cell: Some(cell), again }) = live::lift_asked(text.as_str()) {
+                        let cell = cell as usize;
+                        if cell < cameras.len() && cameras[cell].allowed {
+                            (lift_wanted[cell], lift_again[cell]) = (on, again);
+                            if on && !asking[cell] {
+                                asking[cell] = true;
+                                lifts.push(ask_lift(cell));
+                            } else if !on && std::mem::take(&mut lifted[cell]) {
+                                lift_ends[cell] = None;
+                                live::note_lift_ended(&who, &cameras[cell].camera, "archive", "put back");
+                                open = page.say(privacy::lift_word(false, None, Some(cell))).await;
+                            }
+                        }
+                        continue;
+                    }
                     let Some(cmd) = command(text.as_str()) else { continue };
                     touched = heard;
                     commands += 1;
@@ -924,7 +999,41 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
                     break;
                 }
                 check.begin();
+                for cell in 0..cameras.len() {
+                    if lifted[cell] && !asking[cell] {
+                        asking[cell] = true;
+                        lifts.push(ask_lift(cell));
+                    }
+                }
                 open = page.ping().await;
+            }
+            Some((cell, may)) = futures::StreamExt::next(&mut lifts), if !lifts.is_empty() => {
+                asking[cell] = false;
+                let camera = &cameras[cell].camera;
+                if may && lift_wanted[cell] && !lifted[cell] {
+                    lifted[cell] = true;
+                    lift_ends[cell] = Some(Instant::now() + archive.live.pace.lift);
+                    live::note_lift(&archive.live, &archive.noted, &who, camera, "archive", true, lift_again[cell]);
+                    open = page.say(privacy::lift_word(true, None, Some(cell))).await;
+                } else if !may && (lift_wanted[cell] || lifted[cell]) {
+                    if lifted[cell] {
+                        live::note_lift_ended(&who, camera, "archive", "no longer allowed");
+                    } else {
+                        live::note_lift(&archive.live, &archive.noted, &who, camera, "archive", false, lift_again[cell]);
+                    }
+                    (lift_wanted[cell], lifted[cell], lift_ends[cell]) = (false, false, None);
+                    open = page.say(privacy::lift_word(false, Some(privacy::NO_LIFT), Some(cell))).await;
+                }
+            }
+            _ = async { match lift_ends.iter().flatten().min() { Some(at) => tokio::time::sleep_until(*at).await, None => std::future::pending().await } } => {
+                let now = Instant::now();
+                for cell in 0..cameras.len() {
+                    if lift_ends[cell].is_some_and(|at| at <= now) {
+                        (lift_wanted[cell], lifted[cell], lift_ends[cell]) = (false, false, None);
+                        live::note_lift_ended(&who, &cameras[cell].camera, "archive", "its time is over");
+                        open = open && page.say(privacy::lift_word(false, Some(privacy::LIFT_OVER), Some(cell))).await;
+                    }
+                }
             }
             still = check.answer() => {
                 if !still {
@@ -1161,8 +1270,10 @@ mod tests {
     async fn served_as(archive: Arc<Archive>, allowed: bool, own: UserToken) -> std::net::SocketAddr {
         use axum::extract::{Query, State as Hub};
         let route = move |Hub(archive): Hub<Arc<Archive>>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade| async move {
-            let cameras = q.get("cameras").map(|c| c.split(',').map(|id| Asked { camera: id.to_string(), allowed: allowed || id != CAMERA }).collect()).unwrap_or_default();
-            upgrade(archive, q.get("who").cloned().unwrap_or("tester".into()), own.clone(), cameras, q.get("time").and_then(|t| t.parse().ok()).unwrap_or(0), q.get("reason").cloned(), &headers, false, Arc::new(|| Box::pin(async { true })), ws)
+            let cameras = q.get("cameras").map(|c| c.split(',').map(|id| Asked { camera: id.to_string(), allowed: allowed || id != CAMERA, lift: q.contains_key("lift") }).collect()).unwrap_or_default();
+            // `lift=yes`: may lift privacy masks; `lift=no`: Milestone says no when asked.
+            let may = q.get("lift").map(String::as_str) == Some("yes");
+            upgrade(archive, q.get("who").cloned().unwrap_or("tester".into()), own.clone(), cameras, q.get("time").and_then(|t| t.parse().ok()).unwrap_or(0), q.get("reason").cloned(), &headers, false, Arc::new(|| Box::pin(async { true })), Arc::new(move |_| Box::pin(async move { may })), ws)
         };
         let app = axum::Router::new().route("/api/archive", axum::routing::get(route)).with_state(archive);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1334,7 +1445,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_camera_without_recordings_or_with_a_mask_says_so() {
+    async fn a_camera_without_recordings_says_so_and_a_masked_one_tells_its_mask_before_its_pictures() {
         let b = bench(crate::live::Limits::default()).await;
         let archive = Archive::with(b.live.clone(), Limits::default(), Pace { answer: Duration::from_millis(300), ..Pace::default() });
         let at = served(archive.clone(), true).await;
@@ -1343,11 +1454,30 @@ mod tests {
         let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] != "connecting").await;
         assert_eq!(seen.last().unwrap(), &json!({ "type": "cell", "cell": 0, "state": "empty", "text": "This camera has no recordings." }));
         ws.close(None).await.unwrap();
-        // A masked camera is not shown from its recordings either.
+        // A masked camera: its mask before its first picture.
         b.fake.set(|s| (s.recorded, s.mask) = (RECORDED.to_vec(), true));
-        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000&who=other")).await;
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000&who=other&lift=yes")).await;
+        let seen = until(&mut ws, |v| v["picture"].is_u64()).await;
+        let mask = seen.iter().find(|v| v["type"] == "mask").expect("the mask before the picture");
+        assert_eq!((mask["cell"].as_u64(), mask["mask"]["size"].as_u64(), mask["may"].as_bool()), (Some(0), Some(8), Some(true)));
+        // A lift of that cell, granted for its time.
+        say(&mut ws, &json!({ "type": "lift", "on": true, "cell": 0 }).to_string()).await;
+        let seen = until(&mut ws, |v| v["type"] == "lift").await;
+        assert_eq!(seen.last().unwrap(), &json!({ "type": "lift", "on": true, "cell": 0 }));
+        ws.close(None).await.unwrap();
+        // Milestone says no: nothing is lifted.
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000&who=third&lift=no")).await;
+        until(&mut ws, |v| v["type"] == "mask").await;
+        say(&mut ws, &json!({ "type": "lift", "on": true, "cell": 0 }).to_string()).await;
+        let seen = until(&mut ws, |v| v["type"] == "lift").await;
+        assert_eq!(seen.last().unwrap(), &json!({ "type": "lift", "on": false, "text": privacy::NO_LIFT, "cell": 0 }));
+        ws.close(None).await.unwrap();
+        // A mask that cannot be read: nothing of the camera is shown.
+        b.fake.set(|s| s.bad_header = Some("bm90IGEgbWFzaw=="));
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000&who=fourth")).await;
         let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] != "connecting").await;
         assert_eq!(seen.last().unwrap()["state"], "masked");
+        assert_eq!(seen.last().unwrap()["text"], privacy::UNREADABLE);
         assert!(pictures(&seen).is_empty());
     }
 

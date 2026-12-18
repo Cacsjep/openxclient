@@ -133,7 +133,8 @@ A cell says why; see [When there is no picture](../../viewing/live/#when-there-i
 
 - **The tag JPEG and a slow picture**: the browser cannot decode the camera's codec. H.265 needs a browser and
   a graphics card that decode it; Chrome and Edge on current hardware do.
-- **Privacy mask**: such cameras are not shown, on purpose.
+- **Privacy mask**: the mask of the camera could not be read, so the camera is not shown, on purpose. A camera
+  whose mask can be read is shown with the mask painted over it.
 - **Too many live views / Too many viewers**: the [limits](../limits/#video).
 
 ## Recordings

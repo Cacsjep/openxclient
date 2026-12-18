@@ -41,6 +41,7 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | A patrolling profile | a name of 256 characters, once per camera; 1 to 50 presets, up to 86,400 seconds at each, 1 to 3,600 seconds for a movement | no |
 | A PTZ move without a sign of life from the page | stops after 2 seconds | no |
 | A viewer's permission is checked | every 20 seconds | no |
+| A lift of a [privacy mask](../../viewing/live/#privacy-masks) | 30 minutes | no |
 
 The limits that can be set are read at the start of the service. This release has no page for them; they are
 settings in the database of the service, and the defaults suit a system of a few hundred cameras.

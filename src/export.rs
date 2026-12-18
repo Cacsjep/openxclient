@@ -778,6 +778,9 @@ struct Before {
     codec: String,
 }
 
+/// What is said of a camera with a privacy mask: its recordings are not exported.
+const MASKED: &str = "This camera has a privacy mask. OpenXClient does not export masked cameras.";
+
 pub struct Job {
     pub id: Uuid,
     pub owner: String,
@@ -1646,13 +1649,20 @@ impl Exports {
     /// Opens a connection for recordings of a camera.
     async fn open(&self, job: &Job, camera: &str, picture: Picture) -> Result<Opened, String> {
         let live = &self.live;
+        // Without the capability `privacymask` a recording server says nothing of a mask and sends
+        // a picture of a lock in its place ([M] 2026 R2), so Config REST is asked first.
+        match live.stored_mask(camera).await {
+            Ok(None) => {}
+            Ok(Some(_)) => return Err(MASKED.into()),
+            Err(why) => return Err(why),
+        }
         let place = live.place(camera).await.map_err(|(_, text)| text)?;
         let r = place.recorder;
         let ask = job.token.lock().unwrap().clone().ok_or("The export has ended.")?;
         let own = OwnToken::get(&ask).await?;
         let (addresses, _) = live.recorders.addresses(&r).await?;
         let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
-        let mut client = Client::playback(io, camera, picture);
+        let mut client = Client::export(io, camera, picture);
         match tokio::time::timeout(live.pace.dial, client.connect(&own.token)).await {
             Ok(Ok(Ok(()))) => Ok(Opened { client, own, recorder: r }),
             Ok(Ok(Err(reason))) => {
@@ -1737,8 +1747,8 @@ impl Exports {
         let (base, mut earlier) = (job.status.lock().unwrap().pictures, 0u64);
         loop {
             let answer = self.answer(&mut open, request, before.is_none(), camera, job.from, nothing()).await.map_err(Fault::Camera)?;
-            if answer.mask.as_deref().is_some_and(imageserver::masked) {
-                return Err(Fault::Camera("This camera has a privacy mask. OpenXClient does not export masked cameras.".into()));
+            if answer.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
+                return Err(Fault::Camera(MASKED.into()));
             }
             if answer.locked && answer.current as i64 <= job.to && answer.current as i64 >= job.from {
                 return Err(Fault::Camera(LOCKED.into()));
@@ -1879,8 +1889,8 @@ impl Exports {
             let request = open.client.goto(at.max(0) as u64).await.map_err(Fault::Camera)?;
             let answer = self.answer(&mut open, request, first, camera, job.from, nothing()).await.map_err(Fault::Camera)?;
             first = false;
-            if answer.mask.as_deref().is_some_and(imageserver::masked) {
-                return Err(Fault::Camera("This camera has a privacy mask. OpenXClient does not export masked cameras.".into()));
+            if answer.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
+                return Err(Fault::Camera(MASKED.into()));
             }
             if answer.locked && answer.current as i64 <= job.to && answer.current as i64 >= job.from {
                 return Err(Fault::Camera(LOCKED.into()));
@@ -3126,6 +3136,33 @@ pub(crate) mod tests {
         let status = finished(&job).await;
         assert!(status.state == "failed" && status.text.starts_with("This camera has no recordings between "), "{}", status.text);
         assert!(b.fake.get(|s| s.commands.iter().any(|c| c.starts_with("SequencesGetAround "))));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test]
+    async fn a_camera_with_a_privacy_mask_is_not_exported_and_never_asked_for_unmasked_pictures() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000]);
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(300), ..Limits::default() });
+        // Config REST names a mask: refused before the recording server is asked.
+        b.fake.set(|s| s.stored = Some("<mask><methods><solid id=\"0\" removable=\"false\" /></methods><grid size=\"8x8\"><cells><cell x=\"0\" y=\"0\" methodId=\"0\" /></cells></grid></mask>".into()));
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 12_500)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert!(status.state == "failed" && status.text.contains(MASKED), "{}", status.text);
+        assert!(b.fake.get(|s| s.connects.is_empty()));
+        // Nobody can say whether it has one: refused too.
+        b.live.masks.forget_all();
+        b.fake.set(|s| (s.stored, s.rest_fails) = (None, true));
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 12_500)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert!(status.state == "failed" && status.text.contains(crate::privacy::NOT_KNOWN), "{}", status.text);
+        // Without a mask it is exported, over a connection that does not say it masks pictures itself.
+        b.live.masks.forget_all();
+        b.fake.set(|s| s.rest_fails = false);
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 12_500)).map_err(|r| r.sentence).unwrap();
+        assert_eq!(finished(&job).await.state, "done");
+        assert!(b.fake.get(|s| !s.connects.is_empty() && s.connects.iter().all(|c| !c.contains("privacymask"))));
         let _ = std::fs::remove_dir_all(folder);
     }
 

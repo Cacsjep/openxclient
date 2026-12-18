@@ -133,4 +133,5 @@ A [time limit for playback](../../guide/roles/#time-limits-for-playback) that yo
 "the last 24 hours only") holds here too: outside it the cell says "Your role in Milestone does not allow you to play
 this time." The timeline still shows that something was recorded.
 
-Cameras with a [privacy mask](../live/#privacy-masks) are not played.
+Cameras with a [privacy mask](../live/#privacy-masks) are played with the mask painted over them; a liftable mask
+can be lifted as in Live.

@@ -330,6 +330,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
+| `privacy.rs` | Privacy masks (6.12): the `PrivacyMask` header of a recording server (`from_header`, `stored_level`) and the mask of Config REST (`from_rest`), which one holds (`settle`), the words for the page (`word`, `lift_word`), the masks of Config REST kept (`Masks`), `LIFT_FOR`, `MayLift`, lifts approved by another user (`Approvals`, `APPROVED_FOR`). |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
 | `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
 | `h26x.rs` | H.264 / H.265 bitstream helpers (parameter sets, codec strings, key frames); the one door for every codec, `Codec::Av1` is answered by `av1.rs`. |
@@ -395,6 +396,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `tabs.js` | Tabs of the Viewing mode (`tabStrip`): row, pin, close, reorder, menu with "Sequence", the sequence (it waits while the wall's tab shows), the one tab of XVideo-Wall (`wall(shown, open)`, `unwall()` back to the tab before), Alt+1…9, keeping tabs in the browser (4.5). |
 | `wall.js` | The page's XVideo-Wall socket for the whole session (`startWall` after the sign-in, `stopWall` in `leave()`), reconnecting 2 s to 60 s, not after 4401; tells the service whether the Viewing mode shows (`wallViewing(handler)`); a word that comes while the Configuration shows waits (a toast) and is handed to the Viewing mode when it opens within the entry's time. |
 | `archive.js` | Archive: session socket (`archiveSession`), one WebCodecs player per cell, the timeline (`timeline()`, `cameras(list)`, `choose(id, begins)`, `marks(from, to)`, the bookmarks of its rows with `bookmarkRights(id)` and their evidence locks with `lockRights(id)`, `reload()` and the callbacks `opened`, `booked`; all rows in one request, `archive/timelines`). While rows are dragged the pointer owns the clock (`held`; `show()` leaves it alone), and while answers to seeks are on their way the clock keeps the time asked last (`owed`). `momentTimeline({moment, cameras, now, seek})`: the short timeline of the alarm dialog's "At the alarm" (a minute before to two after; press seeks, drag of the band pans, drag of the clock line scrubs, wheel and two fingers zoom 20 s to 6 h towards the pointer, arrows step 5 s / 30 s; the moment a blue mark, an arrow at the edge while out of sight; one `archive/timelines` request after the band rests 120 ms, only when the view leaves what was read or the zoom changes 1.5×; `home()`); with `mark: false` the one in a live cell that plays its recordings. It shows the bookmarks and evidence locks of its rows as the Archive timeline does, with their card under the pointer, and offers nothing to add or change. |
+| `privacy.js` | Privacy masks painted into the canvas right after each picture (`paintMask`; how strong a blurring is, `blurRadius`, the one place), again over a picture that stands when a lift ends (`coverAgain`), `liftable`, `LIFT_FOR`. |
 | `ptz.js` | PTZ layer over a live picture: ring, zoom, click to centre, presets (`presetMenu`; `go(name)` through its socket, after a stop), home; stops asking after a refusal. |
 | `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, the patrolling profiles, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetsPane` (the presets as rows with a ⋯ menu, below them the patrolling profiles: the content of the dialog "Edit presets…" and the tab Presets of a camera page). |
 | `patrols.js` | Patrolling profiles: `patrolList` (a card per profile in the look of the Storage tab: preset → after N seconds → preset …, from the top again, what comes when it ends), the dialog of one (`profileDialog`: rows with a grip, dragged or moved with ↑ ↓; presets added through `pickDialog`, several at once), `patrolEntries` (Start and Stop patrolling for the menu of a live cell; waits 1.5 s at most for `running`). |
@@ -802,6 +804,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
+| Privacy masks of Config REST (`privacy::Masks`, `Live::stored_mask`) | camera | 5 min (a failure 15 s), 4096 cameras | changes |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
 | Names of recording servers looked up (`RESOLVED`, `recorders.rs`), failed lookups too | name and port | 5 min, 256 names | time |
 | Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
@@ -1002,7 +1005,7 @@ some failed; the page must show them.
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
-| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XVideo-Wall entry “<name>” follows it` (`entries “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). |
+| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "Privacy mask lifted" (`<camera>, live, for 30 minutes` or `, archive, …`, and `; approved by <approver>` for a lift another user approved; one per lift pressed for, a lift a new connection of the same view carries on within ten minutes is a log line only; refused: `ok=false` with why; the mask coming back is a log line "privacy mask back" with `why`), "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells, cameras and dashboards put in and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent; a save that made the view anew and a move end with `; XVideo-Wall entry “<name>” follows it` (`entries “x”, “y” follow it`) when entries showed it), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
 | Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again), "Rules exported" (`3 rules as JSON`); an import writes the entries of the routes above, each detail ending `; imported` (with what took the place of what: `; imported, Gate → Gate west`, cut to 600 characters), and "Rules import stopped" (`ok=false`) when it ended before its last rule. Details below. |
@@ -1350,6 +1353,19 @@ see: Visuals and System are for administrators only, and Security shows others t
   Archive and a drop into another cell; it goes when another camera enters the cell or something else is
   picked. **While the PTZ layer is open wheel and pointer belong to the camera**, and opening it resets
   the zoom. A zoomed tile is asked for at the last step (3840, not the default stream) once the zoom rests (700 ms); an enlarged one asks for the stream its size needs (6.12).
+- **Privacy masks** (owner's decisions 2026-12-18; `privacy.js`, 6.12): the service tells a camera's mask before its first
+  picture, and the page draws no picture before it; then the mask is painted into the canvas over every picture (solid areas in
+  the colour the recording server names, blurred ones as strong as the level of the Privacy tab: 1 lightest, 10 strongest),
+  wherever a camera is drawn (Live, Archive, playback in a live cell, the alarm dialog, the tiles of the Configuration and the
+  Privacy and Motion painters); mirrored cells and snapshots copy the canvas, so they have it too. A live or Archive cell whose
+  camera has a liftable area, for a user with Milestone's right to lift masks, has the eye button among its tools: pressed, the
+  liftable areas are no longer painted once the service said yes (for 30 minutes, then they come back, with a toast), pressed
+  again they are painted at once; a lift goes along to a new connection of the cell (another stream size) and ends when the
+  camera of the cell changes, the mode or view closes, or at sign-out. Permanent areas are always painted, for administrators
+  too. The playback in a live cell paints the mask but offers no lift. **Approval by another user** (owner's decision,
+  2026-12-18): for who may not lift masks on the camera the eye button is there too and first opens a dialog for the name and
+  password of another user who may (`approveLift` of `view.js`, `POST /api/privacy/approve`); once the service took it, the
+  lift goes as above, for this session and camera. Asking oneself is refused.
 - **Stream statistics** (setting, off by default) lie over all cells (`.vw-figures`; no info button or
   card): FPS ("Stream 30 · Rendered 30"), Video ("1920×1080 @ 5.8 Mbit/s · H.264"), Frames ("Dropped 0 ·
   Queued 2"), GOP; in Archive the picture's time; then server, hardware and address, read once per
@@ -1743,6 +1759,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   visitors share the lenient count of the console. Refusals are written ten times a minute per address,
   the rest as a count; at most 4 sign-ins ask Milestone at once; a user name has at most 256
   characters; every wrong password costs 700 ms. Sign-in gives up after 20 s with a sentence (502).
+  **The login of who approves a lift of a privacy mask** (`privacy/approve`, 6.12) goes through the same counts, limits and
+  pause (`approver_may_lift`), answered with 403 instead of 401, and never makes a session.
   `/api/session` tells who is not signed in only whether the setup is done, not the server's address.
 - `admin` is decided at sign-in and **asked again** (`isAdministrator` for the user) every five minutes
   while the session is used, in the background; a change takes effect at once, is audited ("Rights
@@ -1794,7 +1812,7 @@ empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; ta
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
-signed-in user: the own session, `clientlog`, the mark of the first-start tour (`tour/shown`, a flag
+signed-in user: the own session, `clientlog`, the approval of a lift of a privacy mask (`privacy/approve`), the mark of the first-start tour (`tour/shown`, a flag
 that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards shared with the user (`viewing/dashboards`: the service filters them by the user's roles), own exports, live, archive, PTZ,
 alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there).
 "Ask for a reason" is part of a user group, so it is under `groups`; who is asked learns it from
@@ -2522,8 +2540,44 @@ devices of an own simulated hardware, each read back):
   Configuration and of the alarm dialog (`size: 'tile'`) ask the same way by their own element, whatever the Client Setting
   (`streamFor` of `live.js`, shared with the grid). [U] how the
   recording server chooses where no stream covers the hint, or where two do.
-- **Never declare the `privacymask` client capability**: the recorder then expects the client to apply
-  masks itself.
+- **Privacy masks** (`privacy.rs`, `privacy.js`; owner's decisions 2026-12-18):
+  - [M] 2026 R2 (`tools\probe-mask.ps1`, a simulated camera with a permanent solid area and a liftable blurred one):
+    **without client capabilities** the reply to `connect` lists `<privacymask>no</privacymask><privacymaskversion>0</privacymaskversion>`
+    and every picture of a masked camera is the 14,395-byte picture of a lock (the one `is_lock` knows), at the camera's frame rate,
+    codec 0x0001, with `alwaysstdjpeg` yes and no alike, its header `PrivacyMask: none`. (So before this was built a masked camera
+    showed the lock as if live.)
+  - [M] With `<clientcapabilities><privacymask>yes</privacymask><privacymaskversion>2</privacymaskversion></clientcapabilities>`
+    before `<connectparam>` (one element with `multipartdata` on a playback connection) the reply says yes and version 2 and the
+    pictures come **unmasked**, the permanent area too, as JPEG (`alwaysstdjpeg` yes, 3840 × 2160) and as the camera's own H.265.
+    With `alwaysstdjpeg` no one early picture (the first or the second) has the header `PrivacyMask: <base64>`:
+    `<mask><methods><solid value="1" removable="false"><color><red>169</red><green>169</green><blue>169</blue></color></solid>
+    <blurring value="2" removable="true"><level>10</level></blurring></methods><grid size="8x8"><row index="0" values="0101010100000000" />…`,
+    two hex digits a cell naming the `value` of its method (00 free). As JPEG no such header comes. Version 1 says the liftable
+    area as permanent solid, so version 2 is declared.
+  - [M] The blurring of the header is not the level of Config REST and the Privacy tab: stored 3 is said as 10, stored 7 as 18,
+    so header = 2 × stored + 4 (`privacy::stored_level`, the rest of the range taken to follow the line).
+  - [U] the header on a playback connection with the capability, whether it comes again at a reconnect or when the mask changes,
+    grids other than 8 × 8, what the recording server sends a user without the right to lift (live goes with the service's token).
+  - In the product: live and playback connections declare version 2; an export does not (`Client::export`) and refuses a camera
+    whose mask Config REST names, or cannot say (6.13). The header is read strictly (grids 8, 16, 32, 64 square, every row once
+    and of its length, methods solid with a colour or blurring with a level, removable said; at most 15 methods): anything else is
+    "masked" with `privacy::UNREADABLE`, never the plain picture. Where no header comes (JPEG, or none with the first three pictures
+    or 2 s) the mask of Config REST (`cameras/<id>/privacyProtections?disabled`, service account, kept 2.9) decides; a header "none"
+    with a mask in Config REST paints that one (rather too much than too little); neither known: nothing is shown (`NOT_KNOWN`,
+    state `unavailable`). **No picture of a camera goes to a browser before its mask is known**: the first pictures of a
+    connection wait (`HELD_PICTURES`, `HELD_FOR`, `HELD_BYTES`), and the mask is a word of its own (`{type: "mask", mask:
+    {size, cells, methods}, may}`; archive with `cell`) before the decoder set-up and the kept pictures of every viewer, also of
+    one who joins, and before the next picture when it changes. The page draws nothing before it and paints it over every
+    picture (4.5).
+  - Lifting: `{type: "lift", on}` (archive with `cell`; `again` for a lift a new connection carries on) is granted only after the
+    user's own right `LIFT_PRIVACY_MASKING` was asked (`api::may_lift`, `Me::sees`), asked again at every ping, and ends after
+    `LIFT_FOR` (30 minutes; Milestone sets it per Smart Client profile, [D]), when the right goes, at sign-out and with the socket.
+    The page stops painting only the removable areas, and only once the service said yes.
+  - Approval (`api::approve_lift`, open to every signed-in user): the approver's login is tried as a sign-in is (5.1), then
+    Milestone is asked with the approver's own token whether they may lift masks on this camera (`effectivePermissions` of the
+    cameras without a role, or `isAdministrator`); the token and password are dropped at once. Granted: `privacy::Approvals` keeps
+    the approver's name for this session and camera for `APPROVED_FOR` (31 minutes), and `may_lift` takes it in place of the
+    user's own right. A wrong password is a 403 (the asking page stays signed in). [U] all of it against Milestone.
 - [M] Frames: `ImageResponse` headers for JPEG; for video a 32-byte GenericByteData header with codec
   code 0x0001 JPEG, 0x000A H.264, 0x000E H.265, 0x000F AV1 [D].
   **AV1** [D]: a packet is one temporal unit in the low-overhead format, with a sequence header in every key frame; XProtect
@@ -2733,6 +2787,10 @@ every write answers at once, no task record):
 - Otherwise an export is deleted 24 hours after it was written (taken off the list while the list is
   held, as a download counts itself in: a download that begins then finds it gone) or by its owner;
   files that cannot be deleted then (held open) go with the next tidy (2.4).
+- **A camera with a privacy mask is not exported** ("This camera has a privacy mask. OpenXClient does not export masked
+  cameras."): Config REST is asked first, and a camera whose mask it cannot say is refused too; the connection of an export
+  declares no `privacymask` (6.12), so the recording server never sends it an unmasked picture. [D] Milestone's own export
+  with lifted masks leaves the liftable areas out; not built.
 - **Limits**: 24 hours and 16 cameras per export, 2 GiB per file (then the next part), 10,000 still
   images, 2 writing at once and one per user, 10 kept per user, kept 24 hours at most; all exports
   together at most `exportsMaxTotalGb` (20); nothing starts, and a running job fails, while the disk
@@ -3381,7 +3439,9 @@ A test system is somebody's working video system. These rules are not optional.
     harmless actions only (a log entry, a bookmark on a camera nobody watches) and are made switched
     off; delete them, their definitions and events afterwards, and check that `GET rules?disabled` still
     answers 200.
-13. Tools: `tools\probe.ps1` and `tools\probe-camera.ps1` only read. `tools\userrolesadd.ps1` writes.
+13. Tools: `tools\probe.ps1` and `tools\probe-camera.ps1` only read. `tools\probe-mask.ps1` only reads (a token, the
+    SOAP `Login`, GETs and two ImageServer `connect` / `live` without the capability `privacymask`, 6.12) and saves the
+    pictures and their headers in a folder under `%TEMP%`, never in the tree. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
     `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone).
 
@@ -3469,6 +3529,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Installable as an app (no service worker).
 - Alarm statistics (4.5), read, counted and saved against a real system (2026-12-17).
 - Smart bar (Ctrl+K, key a Client Setting) in both modes.
+- Privacy masks painted over the pictures of a camera, in Live, the Archive, the alarm dialog and the tiles; the liftable ones
+  lifted for 30 minutes by who has the right, or with the approval of another user who has it (4.5, 6.12).
 - Bookmarks on the Archive timeline (4.5, 6.13): seen, added, changed and deleted against a real system (2026-12-17),
   as an administrator.
 - Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
@@ -3481,6 +3543,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
+- Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
 - Export and import of a file of rules (6.17; tested with stand-ins only).
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
@@ -3510,13 +3573,10 @@ The next plan, in this order:
 
 After that:
 
-1. Cameras with a privacy mask: the page paints the mask, in Live and Archive, for everybody. Who has Milestone's right
-   to lift masks (`LIFT_PRIVACY_MASKING`) may take a removable one off; a permanent one stays for administrators too.
-   Export stays refused for these cameras. The docs say that the unmasked picture reaches the browser.
-2. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
+1. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
    camera has a microphone (needs one switched on at the test system).
-3. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-4. Export: audio (no microphone of the test system records).
+2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+3. Export: audio (no microphone of the test system records).
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -3555,7 +3615,9 @@ hardware to another recording server and of hot standby.
   events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not
   imported; a rule Milestone stores without an event group is not taken back; every imported rule arrives switched off;
   200 rules and 2 MB a file (6.17).
-- Cameras with a privacy mask are not shown, played or exported (6.12; planned).
+- Cameras with a privacy mask: the unmasked picture reaches the browser, which paints the mask (as in Milestone's own clients);
+  a lift lasts 30 minutes; recordings of a masked camera are not exported; a mask the service cannot read shows nothing of the
+  camera (6.12).
 - `admin` follows Milestone within five minutes of use, not at once (5.1).
 - Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
 - A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it (4.5).

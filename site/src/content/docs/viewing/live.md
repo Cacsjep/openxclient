@@ -88,7 +88,7 @@ no **GOP** and no **Queued**. While a recording is paused, the rates are empty.
 | **Disabled** | The camera is disabled in Milestone. |
 | **No video right now** | The recording server has no video of this camera right now. OpenXClient tries again by itself. |
 | **No answer from the recording server** | The service does not reach the recording server; see [Troubleshooting](../../help/troubleshooting/#a-recording-server-shows-not-connected). |
-| **Privacy mask** | The camera has a privacy mask and is not shown; see [below](#privacy-masks). |
+| **Privacy mask** | The privacy mask of the camera cannot be read here, so the camera is not shown; see [below](#privacy-masks). |
 | **Too many live views**, **Too many viewers** | A [limit](../../help/limits/#video) is reached. Close a view and try again. |
 | "Milestone does not allow you to watch this camera live." | Your role lacks *View live* for this camera. |
 
@@ -105,9 +105,28 @@ per person and camera.
 
 ## Privacy masks
 
-A camera with privacy masking switched on is not shown, live or in Archive, and is not exported. OpenXClient
-passes video on as the recording server sends it, which is without the mask; rather than show what the mask is
-meant to hide, it shows nothing. Use Smart Client for these cameras.
+A camera with privacy masking switched on is shown with its mask painted over the picture, live, in Archive, in
+the alarm dialog and in the tiles of the Configuration: solid areas in their colour, blurred ones as strongly as
+their level on the [Privacy tab](../../guide/camera-settings/) (1 is the lightest, 10 the strongest). The
+recording server sends the picture without the mask and your browser paints it, as Milestone's own clients do;
+so the unmasked picture does reach your browser. No picture is shown before its mask is known, and when the
+mask cannot be read the camera is not shown at all. A snapshot has the mask as you see it.
+
+**Lifting a mask.** Where a camera has a liftable mask and your role has *Lift privacy masks* on it in
+Milestone, its cell has a button with an eye. Press it, and the liftable areas are no longer painted once
+Milestone has said you may; press it again to have them painted at once. A lift lasts 30 minutes, then the mask
+comes back by itself (Milestone sets that time per Smart Client profile; OpenXClient uses 30 minutes for now).
+It also ends when another camera comes into the cell, when you leave Live or Archive or close the view, and when
+you sign out. Permanent masks are always painted, for administrators too.
+
+**When you may not lift it yourself**, the button is there as well, and asks first for the name and password
+of another user who may lift masks on this camera. They type them on your screen; OpenXClient asks Milestone
+whether that user may, and then lifts the mask for you for 30 minutes. Their password is not kept, and wrong
+passwords count as wrong sign-ins. Activity then names both of you ("approved by …"). Every lift is written to Activity
+("Privacy mask lifted", with the camera). Recordings played in a live cell are masked but cannot be lifted
+there: open the Archive for that.
+
+A camera with a privacy mask is not [exported](../export/).
 
 ## Not built
 
