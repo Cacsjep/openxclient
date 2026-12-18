@@ -44,6 +44,13 @@ const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STA
 /// sealed by an earlier version for the whole computer, and is sealed anew when it is read.
 const FOR_ACCOUNT: &str = "u1:";
 
+/// What a write of a tile server does with its key.
+pub enum KeyChange {
+    Keep,
+    Set(String),
+    Clear,
+}
+
 /// What an entry of the activity is read from, in this order.
 const AUDIT_COLUMNS: &str = "id, time, action, detail, success, user, rid";
 
@@ -82,7 +89,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS open_tasks(id TEXT PRIMARY KEY, what TEXT NOT NULL, time TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);",
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
         // What later versions added to a table that is there already.
@@ -371,6 +380,97 @@ impl Store {
 
     pub fn try_delete_dashboard(&self, id: Uuid) -> Result<(), String> {
         self.delete("dashboards", "the removal of the dashboard", id)
+    }
+
+    // ---------- maps
+
+    pub fn map(&self, id: Uuid) -> Option<crate::models::Map> {
+        // Ids written by the C# service may differ in case.
+        let json: String = self.db().query_row("SELECT json FROM maps WHERE lower(id) = ?1", params![id.to_string()], |r| r.get(0)).optional().ok().flatten()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Of every map only its id, name, kind and roles, taken out by SQLite: the items never reach the service.
+    pub fn map_heads(&self) -> Vec<(Uuid, String, String, Vec<String>)> {
+        let db = self.db();
+        let Ok(mut q) = db.prepare("SELECT json_extract(json, '$.id'), json_extract(json, '$.name'), json_extract(json, '$.kind'), json_extract(json, '$.roles') FROM maps") else { return vec![] };
+        let rows = q.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))).map(|rows| rows.flatten().collect::<Vec<_>>()).unwrap_or_default();
+        let mut all: Vec<(Uuid, String, String, Vec<String>)> = rows.into_iter().filter_map(|(id, name, kind, roles)| Some((Uuid::parse_str(&id?).ok()?, name.unwrap_or_default(), kind.unwrap_or_default(), serde_json::from_str(&roles.unwrap_or_default()).unwrap_or_default()))).collect();
+        all.sort_by_key(|m| m.1.to_lowercase());
+        all
+    }
+
+    pub fn try_save_map(&self, m: &mut crate::models::Map) -> Result<(), String> {
+        m.modified = Utc::now();
+        self.upsert("maps", "the map", m.id, m)
+    }
+
+    pub fn try_delete_map(&self, id: Uuid) -> Result<(), String> {
+        self.delete("maps", "the removal of the map", id)
+    }
+
+    // ---------- tile servers. The key of an entry is sealed like the password of the connection and lives apart from it.
+
+    pub fn tile_servers(&self) -> Vec<crate::models::TileServer> {
+        let mut all: Vec<crate::models::TileServer> = self.read("tile_servers");
+        all.sort_by_key(|t| t.name.to_lowercase());
+        all
+    }
+
+    pub fn tile_server(&self, id: Uuid) -> Option<crate::models::TileServer> {
+        let json: String = self.db().query_row("SELECT json FROM tile_servers WHERE lower(id) = ?1", params![id.to_string()], |r| r.get(0)).optional().ok().flatten()?;
+        serde_json::from_str(&json).ok()
+    }
+
+    /// Writes the entry and, in the same transaction, what happens to its key.
+    pub fn try_save_tile_server(&self, t: &mut crate::models::TileServer, key: KeyChange) -> Result<(), String> {
+        t.modified = Utc::now();
+        let sealed = match &key {
+            KeyChange::Set(plain) => Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the key for the account the service runs as")?))),
+            _ => None,
+        };
+        if matches!(key, KeyChange::Set(_)) {
+            t.key_set = true;
+        } else if matches!(key, KeyChange::Clear) {
+            t.key_set = false;
+        }
+        let json = serde_json::to_string(t).map_err(|e| format!("The service could not write down the tile server: {e}"))?;
+        let name = format!("tilekey:{}", t.id);
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("INSERT INTO tile_servers(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json", params![t.id.to_string(), json])?;
+            match (&key, &sealed) {
+                (KeyChange::Set(_), Some(sealed)) => tx.execute("INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![name, sealed])?,
+                (KeyChange::Clear, _) => tx.execute("DELETE FROM settings WHERE key = ?1", params![name])?,
+                _ => 0,
+            };
+            tx.commit()?;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("the tile server", done)
+    }
+
+    pub fn try_delete_tile_server(&self, id: Uuid) -> Result<(), String> {
+        let db = self.db();
+        let done = (|| -> rusqlite::Result<usize> {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("DELETE FROM tile_servers WHERE lower(id) = ?1", params![id.to_string()])?;
+            tx.execute("DELETE FROM settings WHERE key = ?1", params![format!("tilekey:{id}")])?;
+            tx.commit()?;
+            Ok(1)
+        })();
+        drop(db);
+        wrote("the removal of the tile server", done)
+    }
+
+    /// The key of an entry in plain text, for the one call that sends it to the provider. None when there is none
+    /// or the account the service runs as cannot read it.
+    pub fn tile_key(&self, id: Uuid) -> Option<String> {
+        let stored = self.setting(&format!("tilekey:{id}"))?;
+        let sealed = stored.strip_prefix(FOR_ACCOUNT)?;
+        B64.decode(sealed).ok().and_then(|bytes| win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()).filter(|k| !k.is_empty())
     }
 
     // ---------- plain settings

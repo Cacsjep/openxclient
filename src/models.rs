@@ -112,6 +112,58 @@ impl Dashboard {
     }
 }
 
+/// A map (`api\maps.rs`): a floor plan or a geographic map, OpenXClient's own, seen by the members of the Milestone
+/// roles it names and by every administrator. `items` is kept as `maps::checked` leaves it: `{v: 1, cameras, links}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Map {
+    pub id: Uuid,
+    pub name: String,
+    /// "floorplan" or "geo".
+    pub kind: String,
+    /// Ids of Milestone roles, in small letters.
+    pub roles: Vec<String>,
+    pub items: Value,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for Map {
+    fn default() -> Self {
+        Map { id: Uuid::new_v4(), name: String::new(), kind: "floorplan".into(), roles: vec![], items: serde_json::json!({ "v": 1, "cameras": [], "links": [] }), modified: Utc::now() }
+    }
+}
+
+/// An entry of the tile servers (`api\tileservers.rs`). It holds no key: a key is kept sealed apart (`Store::tile_key`),
+/// so that no answer made of this value can carry it; `key_set` only says that there is one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TileServer {
+    pub id: Uuid,
+    pub name: String,
+    /// "raster" or "vector".
+    pub kind: String,
+    /// The template of a tile (`{z}`, `{x}`, `{y}`, and `{key}` where the provider wants the key).
+    pub url: String,
+    /// A vector entry: the style (JSON), and where its glyphs (`{fontstack}`, `{range}`) and sprites are.
+    pub style_url: String,
+    pub glyphs_url: String,
+    pub sprite_url: String,
+    pub attribution: String,
+    pub key_set: bool,
+    /// The entry used for the dark theme when this one is the light one.
+    pub dark: Option<Uuid>,
+    /// A Nominatim-compatible search address, for the search box (not used yet).
+    pub geocoder: String,
+    pub active: bool,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for TileServer {
+    fn default() -> Self {
+        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), key_set: false, dark: None, geocoder: String::new(), active: false, modified: Utc::now() }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MilestoneRole {

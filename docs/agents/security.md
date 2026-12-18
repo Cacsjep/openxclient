@@ -68,6 +68,7 @@
 | Work | Login |
 | --- | --- |
 | Reads and writes a signed-in user asks for (devices, hardware, roles and the overall security of all roles, servers, licences, rules and events, alarms, Milestone logs) | the user's own (`Me.client`): Milestone decides what is allowed |
+| Map tiles and the parts of a vector style (`viewing/maptiles`, `viewing/mapassets`; every signed-in user, of the active entry only) | no login of Milestone: the service calls the tile provider of the settings with the key of the entry (5.9) |
 | Tree, status and live view data shared by everyone | service account, then filtered to what the user may see (`Me::sees`) |
 | Background worker, reports, task clean-up, device licence figures, alarm states / priorities / definitions / close reasons (6.16), event types and their names, the event groups of alarm definitions and the events of a group (6.17; `rules::shared`) | service account (the user's own login while the service is not connected; what is kept is kept under the login that read it) |
 | XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
@@ -99,14 +100,14 @@
 Everything that is OpenXClient's own (not Milestone's) is for administrators only, **reads included**.
 Decided by path in `admin_only(method, path)`, whatever the method: `settings` (server report and
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
-`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards made, changed, copied, deleted and read whole with their roles), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
+`groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
 open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
 empty one), `status/mobile` (who uses the mobile app is personal), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
 signed-in user: the own session, `clientlog`, the approval of a lift of a privacy mask (`privacy/approve`), the mark of the first-start tour (`tour/shown`, a flag
-that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards shared with the user (`viewing/dashboards`: the service filters them by the user's roles), own exports, live, archive, PTZ,
+that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards and maps shared with the user (`viewing/dashboards`, `viewing/maps`: the service filters them by the user's roles, the cameras of a map by the user's own rights), the pictures of a map (`viewing/maptiles`, `viewing/mapassets`, 5.9), own exports, live, archive, PTZ,
 alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there).
 "Ask for a reason" is part of a user group, so it is under `groups`; who is asked learns it from
 `reason` of `/api/session` and of the sign-in answer, never the groups. **A new route with own data
@@ -140,6 +141,7 @@ code is shown in full to administrators and as dots plus the last four character
   Milestone's answer is cleaned of it (none of these kinds has such a key on 2026 R2). A refusal by
   field (`{"field":["sentence"]}`) never names a field named like a secret (`milestone::validation`),
   and a SOAP fault says only its own sentence, cut before any markup and scrubbed (`remove_rule`).
+- **The key of a tile server** (5.9) is sealed like the service account's password (DPAPI for the account the service runs as) in a row of `settings` of its own, never in the entry, which is what every route and every answer is made of and says only `keySet`. No route returns it, the log and Activity never have it (an Activity entry says `key: (changed)` or `key: (removed)`, and of an address only its host), an address with a key written into a query is refused (the key has a field, `{key}` stands in the address), a style that repeats it is passed on without it, and the call that carries it never writes the address into a log line or an error.
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
 - The login of My Milestone for licence activation (6.9) goes to Milestone once. Its password is never kept, logged or
   written to Activity. Its **user name** is kept after an online activation that worked (setting `licenceLogin`, owner's
@@ -228,5 +230,15 @@ certificate (it sends nothing and follows no redirect).
   and one of the secrets the server report looks for. Refused once: never asked again, the session ends with
   `EXTERNAL_LOGIN_OVER`. No password is kept. Remember me lasts as in 5.1, as long as Milestone renews.
 - The provider's client secret passes through to Milestone: never stored, shown, logged or in Activity; a change reads `(changed)`.
+
+### 5.9 Outbound calls to tile providers
+
+- **The only outbound calls that are not to Milestone** are those of `tiles.rs` (and later the geocoder). The browser never calls a provider (the CSP stays `'self'`), never names an address and never holds a key: it asks the service for a tile by (server id, z, x, y) or for a part of a style by name, and the address comes from the settings (5.4, administrators only), never from the request.
+- **Every address is checked twice**, when it is saved and again before each call (`tileservers::may_be_called`): https only, no user name or password, never the host the page was opened with, never loopback, a private or special network (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, 198.18/15, 240/4, multicast, IPv6 loopback, unique-local, link-local, and IPv6 forms that carry such an IPv4 address: mapped, NAT64, 6to4), never a name without a dot or ending in `.local`, `.internal` and the like, in any spelling of an IPv4 address (the URL parser reads `2130706433`, `0x7f.1` as the address they are). A **name** is resolved by the service's own resolver (`tiles::PublicOnly`) to public addresses only, and the call goes to what it answered: a name that changes between the check and the call, or has one private address among its answers, leads nowhere.
+- **One shared client**, no redirect followed (a 3xx is an error), the certificate checked always (the setting "Accept untrusted certificates" belongs to Milestone alone), 10 s for a call and 5 s to connect, an answer of at most 2 MiB (refused while it is read, not after), a generic client name (`OpenXClient`) and nothing of the user in the call but an `If-None-Match` the browser sent.
+- **Nothing is stored or fetched ahead** (owner's decision, 2026-12-18): each request is one call; the provider's `Cache-Control` (with `public` made `private`; `no-store` where it sent none) and `ETag` are passed on so the browser may keep a tile as the provider allows. The answer is passed on only as what was asked for (a raster tile as PNG, JPEG, WebP or AVIF, a vector tile as protobuf, a style or sprite index as JSON that was parsed and written again, sprites as PNG) and with `Content-Security-Policy: default-src 'none'; sandbox`: a provider cannot put a page on the origin of the service. Provider cookies and other headers are dropped.
+- **Limits**: `not_too_often` (2.5), 8 calls at once for a user and 64 for all (`Slot`), then 429. Spawned with `log::spawn`, so that the place is given back when the call is over, whether or not the browser waits.
+- **What the log says**: once per entry and until it works again (`log::trouble`), the name of the entry and a word of why (not reached, no answer in time, status n, not a tile); never the address, which may hold the key, and never the provider's text.
+- Whether a provider's terms allow passing its tiles through a server is the customer's own responsibility (said in the docs).
 
 End of the guide.
