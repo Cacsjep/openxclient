@@ -1,12 +1,11 @@
 ---
-// The body of the start page in the community look (the Catalog of the MS Community Plugins site): the main
-// screenshot under the head, the sections with their entries as strips, every screenshot in a carousel, the call to
-// contribute, the three steps of the installation, then the closing band with the requirements and the one row of
-// buttons. Only what is built stands here; what is missing is on the feature completeness page.
+// The body of the start page in the community look (the Catalog of the MS Community Plugins site): every
+// screenshot in a carousel under the head, the sections with their entries as strips, the call to contribute, the
+// three steps of the installation, then the closing band with the requirements and the one row of buttons. Only what
+// is built stands here; what is missing is on the feature completeness page.
 import Actions from './Actions.astro';
 import Rows from './Rows.astro';
 import Gallery from '../components/Gallery.astro';
-import Screen from '../components/Screen.astro';
 import site from '../community.config.mjs';
 import { completeness } from './completeness.mjs';
 import { icon } from './icons.mjs';
@@ -81,7 +80,7 @@ const steps = [
 
 <div class="cl-landing not-content">
 	<section class="cl-section cl-shot">
-		<div class="cl-container"><Screen file="overview-dark.png" alt="The Overview of OpenXClient" /></div>
+		<div class="cl-container"><Gallery /></div>
 	</section>
 	<section class="cl-section">
 		<div class="cl-container">
@@ -105,16 +104,6 @@ const steps = [
 			</div>
 		</section>
 	))}
-	<section class="cl-section">
-		<div class="cl-container">
-			<div class="cl-section-head">
-				<span class="cl-go" set:html={icon('monitor')} />
-				<h2>A look inside</h2>
-			</div>
-			<p class="cl-section-text">Dark and light, as each visitor chooses.</p>
-			<Gallery />
-		</div>
-	</section>
 	<section class="cl-section" id="contribute">
 		<div class="cl-container">
 			<div class="cl-section-head">
