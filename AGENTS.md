@@ -3047,6 +3047,10 @@ only.
   **One exception to "administrators only"**: when Milestone takes a look-ahead as a whole rule and that
   rule cannot be read, `undo_look_ahead` removes it through SOAP `RemoveRule` for whoever asked, with
   their own login, naming only the id Milestone has just answered for that user's own look-ahead.
+- [M] 2026 R2, 2026-12-18, through the import on throwaway rules made switched off and deleted: a camera of the zero id as the
+  source of the start event is refused at the `POST` (400 "Error when calling AddRule: Invalid event source: 00000000-…"), nothing
+  made; as a camera of an action (`start.StartRecording.DeviceIds`) it is taken and stored as sent, as Milestone's default rules
+  write "the device of the event". So the import never puts the zero id in place of an id a system lacks.
 - [M] A rule made in the Management Client can be stored with `startEventGroup` `""`, a
   `startEventType` that neither `eventTypes` nor any `eventTypeGroups/<id>/eventTypes` lists
   (`GET eventTypes/<id>` 404), and `startEventSources` `[{"type":"unknown","id":…}]` (the id other

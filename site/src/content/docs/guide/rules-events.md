@@ -162,6 +162,17 @@ switch it on. **Import N rules** writes them one after the other, each read back
 its entry in Activity ending "; imported", and then what took the place of what ("; imported, Gate → Gate west"). When
 not every rule went in, a list says what came of each.
 
+#### From another system
+
+A file of one system can be imported into another:
+
+- What the rules name (cameras, inputs, device groups, time profiles, …) is chosen anew under **What this system lacks**.
+- Built-in events (Motion started, Input activated, …) and "the device of the event" of an action mean the same on every
+  system and come over as they are.
+- A rule started by an event that only the other system has (its user-defined, generic and analytics events, the events
+  of a plug-in) is not imported: "This system has no event “…”." Make it here with the wizard, choosing the event of this
+  system.
+
 ### When Milestone cannot read its rules
 
 If Milestone stores a rule in a shape it cannot read back, it answers no reading of its rules at all any more
