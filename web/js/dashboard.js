@@ -170,8 +170,10 @@ export function dashboardShown(id) {
 
 /** Whether a place on the grid is free of the other widgets (`but` is the one that moves). */
 function fits(widgets, at, but = null) {
+  // A widget already smaller than its least size (made before there was one) may still move and grow, not shrink further.
   const k = KINDS[(but || at).kind] || {};
-  if (at.x < 0 || at.y < 0 || at.w < (k.minW || 1) || at.h < (k.minH || 1) || at.x + at.w > COLS || at.y + at.h > ROWS) return false;
+  const [minW, minH] = [Math.min(k.minW || 1, but?.w ?? Infinity), Math.min(k.minH || 1, but?.h ?? Infinity)];
+  if (at.x < 0 || at.y < 0 || at.w < Math.max(1, minW) || at.h < Math.max(1, minH) || at.x + at.w > COLS || at.y + at.h > ROWS) return false;
   return widgets.every((o) => o === but || at.x >= o.x + o.w || o.x >= at.x + at.w || at.y >= o.y + o.h || o.y >= at.y + at.h);
 }
 /** The first free place for a new widget: its own size, else smaller ones. */
