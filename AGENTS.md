@@ -2425,6 +2425,7 @@ devices of an own simulated hardware, each read back):
   `mipKinds/9947f340-397c-483b-9e03-f27253f7f403/mipItems/<item-id>`, about 80 flat text properties,
   all `canSet:true` without types, two of them secrets (5.5). [M] A `PATCH` with a flat body of the
   changed properties works. The product edits an allow-list (`MOBILE`).
+- **The mobile server's own status** (not built): its communication channel `<mobile server>/XProtectMobile/Communication` (8081 http, 8082 https) takes XML commands `<Communication><ConnectionId/><Command SequenceId><Type>Request</Type><Name/><InputParams><Param Name Value/>…`, answers end with an empty line, `Processing` answers come before the `Response` [D] (Milestone's web SDK `mipsdkmobile-web`, MIT). `Connect` sends a Diffie-Hellman public key (2048-bit prime of the SDK, generator 2, numbers as little-endian bytes in base64) and gets `ConnectionId`, the server's key, `SecurityEnabled`, `CHAPSupported`; `LogIn` (`LoginType` `Basic`, `ActiveDirectory` or `External` with `IdpClientId`, `IdentityToken`, `AccessToken`, `RefreshToken` of the identity server) carries user name and password encrypted with AES-256-CBC, IV and key the hex characters 0 to 31 and 32 to 95 of the shared key; every later command carries a `Challenge` of those handed out and `ChalAnswer`, base64 of SHA-512 over both in capitals [D]. `GetServerStatus` [D] answers `ServerStatus`; the web SDK reads `CpuUsage` and `DiskUsage` only, the Management Client's plug-in names `UpSince`, `ServerVersion`, `CpuUsage`, `ThreadsCount`, `MobileUsers` (`User`: `Id`, `Name`, `State`, end points, `Connections` with `Type` Live / Playback / Upload, `Stream` Transcoded / fMP4, `StreamData` Video / Audio, `InBand` / `OutBand` with `BandWidthKb`, `FpsTousends`), `Cameras`, `ServerEndpoint`, `ServerIp`, and adds up the bandwidth per user itself [D, read from the names in its assemblies]. [U] all of it against a real server, which login may ask it, and whether a token of the management server's own sign-in is taken as `External`: `tools\probe-mobile.ps1` asks it once, run by the owner.
 - **2-step verification** is of the mobile server, not of a role: [D] its method (no login, none, e-mail with an address) is set per
   user or group on the server's tab, Windows groups cannot have one, and it asks who signs in through the mobile server (Mobile,
   Web Client). [M] 2026 R2: while nobody has a method the item has the general keys only. [U] the form of the keys per user: the plug-in's files
@@ -3380,7 +3381,7 @@ A test system is somebody's working video system. These rules are not optional.
     harmless actions only (a log entry, a bookmark on a camera nobody watches) and are made switched
     off; delete them, their definitions and events afterwards, and check that `GET rules?disabled` still
     answers 200.
-13. Tools: `tools\probe.ps1` and `tools\probe-camera.ps1` only read. `tools\userrolesadd.ps1` writes.
+13. Tools: `tools\probe.ps1`, `tools\probe-camera.ps1` and `tools\probe-mobile.ps1` (Connect, LogIn, one GetServerStatus, Disconnect of the mobile server) only read. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
     `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone).
 
