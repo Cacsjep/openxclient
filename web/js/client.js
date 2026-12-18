@@ -46,6 +46,7 @@ function refused(combo) {
   if (BROWSER.has(key) && (mod || key.startsWith('F'))) return `${combo} is kept by the browser. Choose another key.`;
   // Alt with a digit chooses a tab of the Viewing mode and a chip of the smart bar (AltGr is Ctrl+Alt and is left).
   if (held.has('Alt') && !held.has('Ctrl') && !held.has('Cmd') && /^\d$/.test(key)) return `${combo} chooses a tab or a chip of the smart bar. Choose another key.`;
+  if (combo === 'Alt+A') return 'Alt+A opens the alarms of the Viewing mode. Choose another key.';
   if ((held.has('Ctrl') || held.has('Cmd')) && !held.has('Alt') && EDITING.has(key)) return `${combo} is used to edit text. Choose another key.`;
   if (!mod && !/^F\d{1,2}$/.test(key)) return 'The key needs Ctrl, Alt or the Windows key with it, or is one of F1 to F12.';
   return '';

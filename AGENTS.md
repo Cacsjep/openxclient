@@ -1344,7 +1344,7 @@ streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Sound for 
 **Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
 picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
 key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1
-to F12; Alt with a digit (also with Shift: tabs and chips use them); keys the page, browser or a text
+to F12; Alt with a digit (also with Shift: tabs and chips use them); Alt+A (the alarms); keys the page, browser or a text
 field uses (Ctrl+F, F2, F5, Delete, Escape, Tab, Enter, Space, Backspace, arrows, Home, End, Page Up /
 Down, Ctrl+A / C / V / X / Y / Z, Ctrl+W / T / N, F11, F12). It works in both modes.
 
