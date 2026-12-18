@@ -965,8 +965,8 @@
   .el-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: 8px; background: var(--group); color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .el-row:hover { background: var(--group-hover); } .el-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .el-row-ic { display: inline-flex; color: var(--orange); } .el-row-ic svg { width: 16px; height: 16px; fill: currentColor; pointer-events: none; }
-  /* One line each: header, span, cameras, how long it is kept and who set it; what does not fit is cut, whole in the tip. */
-  .el-row-text { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1.3fr); gap: 12px; align-items: baseline; flex: 1; min-width: 0; }
+  /* One line each: header, span, cameras; how long it is kept, who set it and what does not fit are in the tip. */
+  .el-row-text { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(0, 1.5fr); gap: 12px; align-items: baseline; flex: 1; min-width: 0; }
   .el-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   @container (max-width: 640px) { .el-row-text { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
   /* The card of a bookmark under the pointer, above the timeline. */

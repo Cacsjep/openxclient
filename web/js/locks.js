@@ -51,7 +51,7 @@ export function lockList({ locks, nameOf, go }) {
       const parts = [l.header || 'Evidence lock', spanText(l.begin, l.end), camerasOf(l), [keptText(l), l.user].filter(Boolean).join(' · ')];
       return h('button', { class: 'el-row', type: 'button', role: 'listitem', 'data-tip': [...parts, l.description].filter(Boolean).join('\n'), onclick: () => { d.close(); go(l); } },
         h('span', { class: 'el-row-ic', prop: { innerHTML: ic('lock') } }),
-        h('span', { class: 'el-row-text' }, h('b', {}, parts[0]), h('span', {}, parts[1]), h('span', { class: 'sec' }, parts[2]), h('span', { class: 'sec' }, parts[3])));
+        h('span', { class: 'el-row-text' }, h('b', {}, parts[0]), h('span', {}, parts[1]), h('span', { class: 'sec' }, parts[2])));
     }));
     more.textContent = shown.length > MOST ? `${shown.length - MOST} more. Narrow the search to see them.` : shown.length ? '' : 'No evidence lock matches the search.';
   };

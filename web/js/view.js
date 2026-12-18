@@ -367,7 +367,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (drag) r.addEventListener('dragstart', (e) => { const ids = drag(); e.dataTransfer.setData('text/plain', ids.map((id) => cams.get(id)?.name || '').join('\n')); e.dataTransfer.setData('application/x-oxc-cameras', JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'copy'; });
     // A view the user may change is dragged onto another folder to move it there.
     if (view) r.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', text); e.dataTransfer.setData(VIEW_DRAG, view); e.dataTransfer.effectAllowed = 'move'; });
-    if (more || menu) r.addEventListener('contextmenu', (e) => { e.preventDefault(); (more || menu)(e.clientX, e.clientY); });
+    // The browser's own menu never shows on a row: a row without a menu of its own shows nothing.
+    r.addEventListener('contextmenu', (e) => { e.preventDefault(); (more || menu)?.(e.clientX, e.clientY); });
     return r;
   }
   // How a camera is, as the tree of the Configuration says it: the colour of its icon, and always the word too
@@ -437,7 +438,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (term && !inside.some((v) => hit(v.name)) && !hit(g.name)) return;
       const key = `xg:${g.id}`;
       const edits = mine || S.admin;
-      const r = row({ key, depth, icon: I.folder, text: g.name, has: true, menu: edits && takesViews(g) ? (x, y) => menuAt(x, y, folderEntries(g), g.name) : null });
+      // A group at the top takes folders (where the Smart Client keeps its views), not views of its own.
+      const menu = edits && !(g.private && !mine) ? (x, y) => menuAt(x, y, folderEntries(g), g.name) : null;
+      const r = row({ key, depth, icon: I.folder, text: g.name, has: true, menu });
       if (edits && takesViews(g)) takesDropped(r, g);
       out.push(r);
       if (!(open.has(key) || term)) return;
@@ -642,7 +645,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const pick = layoutEditor(from, { aspect: stage.clientHeight > 50 ? stage.clientWidth / stage.clientHeight : 16 / 9, onChange: tell });
     tell(from);
     let saved = null;
-    const body = onlyLayout ? [pick.el, fits] : [field, before, h('div', { class: 'cap' }, 'Layout'), pick.el, fits].filter(Boolean);
+    const body = onlyLayout ? [pick.el, fits] : [field, before, pick.el, fits].filter(Boolean);
     await formDialog({ title, body, primary: { label, run: async () => {
       const grid = pick.value;
       const gone = lost(grid.cells.length);
@@ -872,7 +875,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     } })) toast(`Deleted folder “${g.name}”`, { kind: 'ok' });
   }
   const folderEntries = (g) => [
-    { label: 'New view…', run: () => newXView(g) },
+    takesViews(g) ? { label: 'New view…', run: () => newXView(g) } : null,
     { label: 'New folder…', run: () => newFolder(g) },
     g.top ? null : { label: 'Rename…', key: 'F2', run: () => renameFolder(g) },
     g.top ? null : { label: 'Delete…', danger: true, key: 'Del', run: () => deleteFolder(g) },
