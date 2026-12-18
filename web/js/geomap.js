@@ -1,0 +1,164 @@
+// The ground of a geographic map: MapLibre GL JS (web\vendor\maplibre, the build for pages with a strict CSP) drawing the tiles of
+// the active tile-server entry. The page never talks to a provider: every tile, style, glyph and sprite is asked of the service
+// (api\tiles.rs), which holds the address and the key. The entry is learned from `viewing/mapbase`; the dark theme takes the dark entry
+// of the pair, and a change of theme changes the style. floorplan.js lays its markers, cones and clusters over this.
+import { h } from './util.js';
+import { get } from './api.js';
+import { S } from './state.js';
+import { theme } from './client.js';
+import { go } from './nav.js';
+import { emptyStyle, rasterStyle, restyle, glyphAddress, metresPerPixel, niceLength, ZOOM_AT_MOST, LATITUDE_AT_MOST, wrapLongitude } from './mapmath.js';
+
+const FLAT = { dark: '#1d1d22', light: '#e4e4ea' };
+let loading = null;
+
+/** Loads MapLibre once, from this service (script, worker and style sheet are all files of the page: the CSP stays 'self'). */
+function loadMapLibre() {
+  if (globalThis.maplibregl) return Promise.resolve(globalThis.maplibregl);
+  loading ||= new Promise((resolve, reject) => {
+    const css = h('link', { rel: 'stylesheet', href: 'vendor/maplibre/maplibre-gl.css' });
+    const script = h('script', { src: 'vendor/maplibre/maplibre-gl-csp.js' });
+    script.addEventListener('load', () => {
+      if (!globalThis.maplibregl) { loading = null; return reject(new Error('The map library did not load.')); }
+      globalThis.maplibregl.setWorkerUrl(new URL('vendor/maplibre/maplibre-gl-csp-worker.js', document.baseURI).href);
+      resolve(globalThis.maplibregl);
+    });
+    script.addEventListener('error', () => { loading = null; script.remove(); reject(new Error('The map library did not load.')); });
+    document.head.append(css, script);
+  });
+  return loading;
+}
+
+/** The address of the service for a part of a map, absolute (the worker that reads tiles has no page to resolve it against). */
+const root = () => new URL('api/viewing/', document.baseURI).href;
+
+/** The style of one entry of `viewing/mapbase`: the entry's id and kind say all that is needed, never an address. */
+async function styleOf(entry) {
+  if (!entry) return emptyStyle(FLAT[theme()]);
+  const id = encodeURIComponent(entry.id);
+  if (entry.kind !== 'vector') return rasterStyle(`${root()}maptiles/${id}/{z}/{x}/{y}`);
+  const given = await get(`viewing/mapassets/${id}/style`);
+  return restyle(given, { tiles: `${root()}maptiles/${id}/{z}/{x}/{y}`, glyphs: `${root()}mapassets/${id}/glyphs/{fontstack}/{range}.pbf`, sprite: `${root()}mapassets/${id}/sprite` });
+}
+
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * The map under a stage. `moved()` is called while the map moves (once a frame at most) and when it is drawn first.
+ * Answers { el, attribution, notice, ready, ... }: `el` goes into the stage, `attribution` and `notice` are panels the stage places.
+ */
+export function geoSurface({ moved = () => {} }) {
+  const el = h('div', { class: 'mp-gl' });
+  const attribution = h('div', { class: 'mp-panel mp-attr', hidden: true });
+  const notice = h('div', { class: 'mp-panel mp-notice', role: 'status', hidden: true });
+  let map = null;
+  let dead = false;
+  let usedId = null; // the entry the style of the map was made from
+  let base = null;
+  let frame = 0;
+  let asked = 0;
+  let panned = 0;
+
+  const say = (...children) => { notice.hidden = !children.length; notice.replaceChildren(...children); };
+  const noEntry = () => say(h('b', {}, 'No tile server set. Add one to draw a map.'),
+    S.admin ? h('button', { type: 'button', class: 'pill small', onclick: () => go('tiles') }, 'Tile Servers') : h('small', {}, 'An administrator sets one under Visuals > Maps > Tile Servers.'));
+
+  const entryNow = () => (base?.light ? (theme() === 'dark' && base.dark ? base.dark : base.light) : null);
+  /** Draws the style of the entry for the theme now, when it is another than the one drawn. */
+  async function restyleFor() {
+    const entry = entryNow();
+    if (!map || (entry?.id || null) === usedId) return;
+    const mine = ++asked;
+    try {
+      const style = await styleOf(entry);
+      if (dead || mine !== asked) return;
+      usedId = entry?.id || null;
+      map.setStyle(style, { diff: false });
+      attribution.hidden = !entry?.attribution;
+      attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
+      if (entry) say(); else noEntry();
+    } catch (e) {
+      if (!dead && mine === asked) say(h('b', {}, 'The map style could not be read.'), h('small', {}, e.message));
+    }
+  }
+  const themed = new MutationObserver(() => restyleFor());
+  themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  const tell = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!dead) moved(); }); };
+
+  const ready = Promise.all([loadMapLibre(), get('viewing/mapbase')]).then(async ([ml, learned]) => {
+    if (dead) return false;
+    base = learned;
+    const entry = entryNow();
+    const style = await styleOf(entry);
+    if (dead) return false;
+    usedId = entry?.id || null;
+    try {
+      map = new ml.Map({
+        container: el, style, center: [10, 30], zoom: 1.5, maxZoom: ZOOM_AT_MOST, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
+        renderWorldCopies: false, maxPitch: 0, fadeDuration: reduced() ? 0 : 150,
+        // A font's name has spaces, which the service wants as "+" (api\tiles.rs): the only thing that is changed of a request.
+        transformRequest: (url, kind) => (kind === 'Glyphs' ? { url: glyphAddress(url) } : { url }),
+      });
+    } catch {
+      say(h('b', {}, 'This browser cannot draw the map.'), h('small', {}, 'It needs WebGL, which is turned off or missing.'));
+      return false;
+    }
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
+    map.on('move', tell);
+    map.on('dragend', () => { panned = performance.now(); });
+    map.on('resize', tell);
+    map.on('error', () => {}); // a tile that is not there is a hole in the map, not a reason to stop
+    attribution.hidden = !entry?.attribution;
+    attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
+    if (entry) say(); else noEntry();
+    moved();
+    return true;
+  }).catch((e) => { if (!dead) say(h('b', {}, 'The map could not be drawn.'), h('small', {}, e.message)); return false; });
+
+  const lonLat = (x, y) => [Math.max(-180, Math.min(180, x)), Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, y))];
+  const duration = () => (reduced() ? 0 : 600);
+
+  return {
+    el, attribution, notice, ready,
+    isReady: () => !!map,
+    /** A pan has just ended: the click that follows it is no press on the map. */
+    justPanned: () => performance.now() - panned < 300,
+    /** Whether a search address is set, for the places of the search box. */
+    canSearch: () => !!base?.search,
+    /** Pixels of a place, from the top left of the map. */
+    project(x, y) { const p = map.project(lonLat(x, y)); return [p.x, p.y]; },
+    /** The place of a pixel: [longitude, latitude]. */
+    unproject(px, py) { const p = map.unproject([px, py]); return [wrapLongitude(p.lng), Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, p.lat))]; },
+    zoom: () => (map ? map.getZoom() : 0),
+    view() { const c = map.getCenter(); return { x: c.lng, y: c.lat, zoom: map.getZoom() }; },
+    /** Metres across one pixel at this latitude, at the zoom now. */
+    metresPerPixel: (lat) => metresPerPixel(lat, map ? map.getZoom() : 0),
+    scale() { if (!map) return { text: '', pixels: 0 }; return niceLength(metresPerPixel(map.getCenter().lat, map.getZoom())); },
+    size: () => [el.clientWidth, el.clientHeight],
+    resize() { map?.resize(); },
+    zoomBy(by) { map?.easeTo({ zoom: Math.max(0, Math.min(ZOOM_AT_MOST, map.getZoom() + by)), duration: duration() }); },
+    /** Shows a place: at the middle, with a zoom when given. */
+    look({ x, y, zoom } = {}) {
+      if (!map || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      map.jumpTo({ center: lonLat(x, y), ...(Number.isFinite(zoom) ? { zoom: Math.max(0, Math.min(ZOOM_AT_MOST, zoom)) } : {}) });
+    },
+    flyTo(x, y, zoom) { map?.easeTo({ center: lonLat(x, y), zoom: Math.max(map.getZoom(), Math.min(ZOOM_AT_MOST, zoom)), duration: duration() }); },
+    /** Fits a box [[west, south], [east, north]] in the room the panels leave. */
+    fit(box, { max = 17, animate = true } = {}) {
+      if (!map || !box) return;
+      const [[w, s], [e, n]] = box;
+      const room = Math.min(el.clientWidth, el.clientHeight);
+      const pad = Math.max(10, Math.min(70, room / 6));
+      map.fitBounds([lonLat(w, s), lonLat(e, n)], { padding: { top: pad + 40, bottom: pad, left: pad + 40, right: Math.min(pad + 300, el.clientWidth / 3) }, maxZoom: max, duration: animate ? duration() : 0 });
+    },
+    stop() {
+      dead = true;
+      themed.disconnect();
+      cancelAnimationFrame(frame);
+      try { map?.remove(); } catch { /* the map was gone with its page */ }
+      map = null;
+    },
+  };
+}

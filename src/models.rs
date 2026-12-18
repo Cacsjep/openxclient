@@ -155,7 +155,7 @@ pub struct TileServer {
     pub key_set: bool,
     /// The entry used for the dark theme when this one is the light one.
     pub dark: Option<Uuid>,
-    /// A Nominatim-compatible search address, for the search box (not used yet).
+    /// A Nominatim-compatible search address, for the search box of a map (`{q}` is the text, `{key}` the key).
     pub geocoder: String,
     pub active: bool,
     pub modified: DateTime<Utc>,

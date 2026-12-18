@@ -34,7 +34,7 @@ Look here first, and extend what is there before writing a second one:
 - Rust: functions named as verbs of what they do for the user (`change_item`, `keep_tidy`,
   `to_the_end`). Strict allow-lists for everything written to Milestone: a property not in the kind's
   table is refused, never passed through.
-- JavaScript: plain ES modules, **no build step, no framework, no dependency**. DOM through `h()`.
+- JavaScript: plain ES modules, **no build step, no framework, no dependency** (one exception: MapLibre GL JS, vendored in `web\vendor\maplibre\`, loaded only by `geomap.js`). DOM through `h()`.
   Nothing in `web\kit\` is changed.
 - British spelling in own prose ("licence"); Milestone's spelling where a label mirrors the Management
   Client ("License Information").
@@ -141,7 +141,7 @@ Rules and alarm definitions in detail:
 
 **General**
 
-- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; the page never trusts a name for a camera: names reach it through `h()` as text. A map in a tab keeps its Back trail in the shown object (at most 8) and loses it with the Viewing mode.
+- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; a geographic map keeps `x` = longitude, `y` = latitude and the range in metres (the same code draws both; only the ground differs: a picture or MapLibre in `geomap.js`). On a geographic map cameras within 56 pixels of each other are gathered into a bubble with their number (`mapmath.clusterPoints`, never from zoom 17 on, never the chosen camera); a press on a bubble fits its members. MapLibre is the ground only: markers, bubbles, cones and panels are our own elements over it, and every address it asks for is the service's (`api/viewing/maptiles`, `mapassets`), built from `viewing/mapbase` (ids, never addresses). The dark theme takes the dark entry of the pair and a theme change restyles the map. The search box finds cameras, links and (on a geographic map) other maps live, and places only on Enter (`viewing/mapsearch`). `mapmath.js` has no import so that it runs under `node` alone. The page names of the maps never trust a name for a camera: names reach it through `h()` as text. A map in a tab keeps its Back trail in the shown object (at most 8) and loses it with the Viewing mode.
 
 - **Tabs first**: a page with several aspects uses `ak-seg` tabs on the page, not extra tree nodes.
 - **Edit in place**: fields are editable where shown; a change marks the page dirty and shows the save

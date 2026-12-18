@@ -34,6 +34,8 @@ const DRAW = {
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
   lock: '<rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/>',
   select: '<path d="M3.5 2.5 12.5 7l-4.2 1.3L6.9 12.7z"/><path d="m8.6 8.6 3.4 3.6"/>',
+  search: '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8"/>',
+  place: '<path d="M8 14.4S3.2 10.4 3.2 6.8a4.8 4.8 0 0 1 9.6 0c0 3.6-4.8 7.6-4.8 7.6z"/><circle cx="8" cy="6.8" r="1.7"/>',
   cam: PLAIN,
   'cam-ok': `${PLAIN}${STATE.ok}`,
   'cam-warn': `${PLAIN}${STATE.warn}`,

@@ -7,6 +7,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+- **Geographic maps**: Maps can be drawn on a world map from the active tile server, with clustered cameras, view cones in metres, links and a search box.
 - **Floor plans**: Administrators can draw floor plans with cameras, view cones and links, share them with roles and open them in Viewing.
 
 ## [0.6.0] - 2026-12-18

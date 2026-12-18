@@ -66,7 +66,11 @@ foreach ($f in $files) {
   if ($f -match $binary) { continue }
   $text = Read-Text $f
   $texts[$f] = $text
-  foreach ($hit in Find-In $text $hidden) { Add-Finding $f $hit.Line ('has a hidden character (U+{0:X4})' -f [int]$hit.Text[0]) }
+  # The one exception: the worker of MapLibre (vendored, unchanged) holds a zero width space inside a string, in its test for one
+  # (`hasZeroWidthSpaces`); no other hidden character is in its files, and the files are not edited.
+  $found = @(Find-In $text $hidden)
+  if ($f -eq 'web/vendor/maplibre/maplibre-gl-csp-worker.js' -and $found.Count -eq 1 -and $found[0].Text -eq [string][char]0x200B) { $found = @() }
+  foreach ($hit in $found) { Add-Finding $f $hit.Line ('has a hidden character (U+{0:X4})' -f [int]$hit.Text[0]) }
   if ($f -match '(^|/)package-lock\.json$|^Cargo\.lock$') { continue }
   foreach ($hit in Find-In $text $private) {
     if ($hit.Text -eq '10.8.0.1' -and $f -in 'src/api/devadmin.rs', 'tools/check-agents.ps1') { continue } # an entry of a full list in a test, nobody's address

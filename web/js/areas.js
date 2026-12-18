@@ -17,7 +17,7 @@ import { kindsShown, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf,
 import { usersOf } from './rxlists.js';
 import { dashboardList, dashboardsError, loadDashboards, whenDashboardsChange, roleName, newDashboard } from './viewitems.js';
 import { overviewFigures } from './pages.js';
-import { mapList, mapsError, loadMaps, whenMapsChange, newFloorPlan, roleName as mapRoleName, kindWord } from './maps.js';
+import { mapList, mapsError, loadMaps, whenMapsChange, newFloorPlan, newGeoMap, roleName as mapRoleName, kindWord } from './maps.js';
 import { tileServers, loadTileServers, whenTileServersChange } from './tileservers.js';
 
 /** Two lines of a row: the name, and what it is. */
@@ -250,7 +250,7 @@ export function visualsArea(main, { chrome }) {
 /** The page of the folder Maps under Visuals: its figures, the maps as cards and the tile servers. */
 export function mapsFolderPage(main, { chrome }) {
   return areaPage(main, chrome, {
-    title: 'Maps', icon: 'map', actions: [h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')],
+    title: 'Maps', icon: 'map', actions: [h('button', { class: 'pill', type: 'button', onclick: newGeoMap }, 'New geographic map'), h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')],
     draw: () => {
       const maps = mapList();
       if (!maps) return mapsError() ? h('div', { class: 'ov' }, h('ak-banner', { kind: 'bad' }, mapsError())) : null;
@@ -260,7 +260,7 @@ export function mapsFolderPage(main, { chrome }) {
       const active = servers?.find((t) => t.active);
       const NONE = 'No tile server set. Add one to draw a map.';
       return h('div', { class: 'ov' },
-        band(figure('go:maplist', 'floorplan', 'Maps', n(maps.length), 'of 200', shareBar([[plans, 'fill', 'Floor plans'], [maps.length - plans, 'ok', 'Geographic maps'], [200 - maps.length, '', 'Free']]), 'idle', maps.length ? plural(plans, 'floor plan') : 'None yet'),
+        band(figure('go:maplist', 'floorplan', 'Maps', n(maps.length), 'of 200', shareBar([[plans, 'fill', 'Floor plans'], [maps.length - plans, 'ok', 'Geographic maps'], [200 - maps.length, '', 'Free']]), 'idle', maps.length ? [plural(plans, 'floor plan'), maps.length - plans ? plural(maps.length - plans, 'geographic map') : ''].filter(Boolean).join(' · ') : 'None yet'),
           figure('go:maplist', 'shield', 'Shared', n(shared), `of ${n(maps.length)} with roles`, shareBar([[shared, 'ok', 'With roles'], [maps.length - shared, 'off', 'Administrators only']]), 'idle',
             maps.length - shared ? `${n(maps.length - shared)} for administrators only` : maps.length ? 'All shared with roles' : 'None yet'),
           figure('go:tiles', 'tiles', 'Tile servers', servers ? n(servers.length) : '–', 'of 20', shareBar(servers ? [[servers.length, 'fill', 'Entries'], [20 - servers.length, '', 'Free']] : []), active ? 'ok' : 'idle', servers ? (active ? `Active: ${active.name}` : NONE) : 'Reading')),

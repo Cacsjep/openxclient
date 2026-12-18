@@ -1707,3 +1707,31 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-tile .row .grow small { display: block; color: var(--sec); }
 @media (prefers-reduced-motion: reduce) { .mp-cam, .mp-cam:hover { transition: none; } }
 .mp-cam.unknown { background: var(--sec); } .mp-cone.unknown { fill: var(--sec); stroke: var(--sec); } .mp-st.unknown .mp-dot { background: var(--sec); }
+
+/* ---------- maps: geographic maps (geomap.js, mapsearch.js; the markers are those of floorplan.js) ---------- */
+.mp-wrap.mp-geo { position: absolute; inset: 0; margin: 0; box-shadow: none; background: var(--group); }
+.mp-wrap .mp-gl { position: absolute; inset: 0; width: 100%; height: 100%; } /* the style sheet of the map library says "relative" for its own class, loaded after this one */
+.mp-gl .maplibregl-canvas { outline: 0; }
+.mp-clusters { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.mp-cl { position: relative; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid var(--group); background: var(--accent); color: var(--on-accent, #000); font: 700 13px/1 var(--font); display: grid; place-items: center; padding: 0; cursor: pointer; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 30%, transparent), 0 2px 8px rgba(0, 0, 0, .4); }
+.mp-cl:hover, .mp-cl:focus-visible { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 45%, transparent), 0 2px 10px rgba(0, 0, 0, .5); outline: 0; }
+.mp-pip { position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--group); background: var(--orange); } .mp-pip.down { background: var(--red); }
+.mp-foot { position: absolute; left: 12px; bottom: 12px; z-index: 5; display: flex; align-items: flex-end; gap: 10px; max-width: calc(100% - 340px); pointer-events: none; }
+.mp-scale { display: flex; align-items: flex-end; gap: 6px; font-size: 11px; color: var(--text); padding: 2px 8px; border-radius: 8px; background: var(--glass); box-shadow: 0 0 0 1px var(--sep); } .mp-scale:empty { display: none; }
+.mp-scale i { display: block; height: 6px; border: 2px solid var(--text); border-top: 0; }
+.mp-attr { position: static; z-index: auto; padding: 2px 8px; font-size: 11px; border-radius: 8px; color: var(--sec); pointer-events: auto; } .mp-attr[hidden] { display: none; }
+.mp-notice { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 14px 18px; display: grid; gap: 8px; justify-items: center; text-align: center; max-width: 340px; z-index: 5; } .mp-notice[hidden] { display: none; } .mp-notice small { color: var(--sec); }
+.mp-hint.mp-up { bottom: 48px; }
+.mp-search { top: 12px; left: 12px; width: 320px; max-width: calc(100% - 24px); z-index: 8; }
+.mp-sbox { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 12px; height: 38px; color: var(--sec); border-radius: 14px; } .mp-sbox:focus-within { color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.mp-sin { flex: 1; min-width: 0; border: 0; background: none; outline: none; height: 100%; color: var(--text); font: inherit; } .mp-sin::-webkit-search-cancel-button { display: none; }
+.mp-sl { border-top: 1px solid var(--sep); max-height: 340px; overflow: auto; padding: 4px 6px 6px; }
+.mp-sg { padding: 8px 8px 3px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--sec); }
+.mp-so { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; text-align: left; padding: 6px 8px; border-radius: 8px; color: var(--text); cursor: pointer; font: inherit; } .mp-so svg.mi { color: var(--sec); }
+.mp-so:hover, .mp-so.act { background: var(--group-hover); } .mp-so:hover svg.mi, .mp-so.act svg.mi { color: var(--accent); }
+.mp-st2 { flex: 1; min-width: 0; display: grid; } .mp-st2 small { color: var(--sec); font-size: 12px; } .mp-st2 .mp-rt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-sn { padding: 8px 10px 4px; font-size: 12px; color: var(--sec); border-top: 1px solid var(--sep); margin-top: 4px; display: flex; gap: 8px; align-items: center; } .mp-sn.mp-first { border-top: 0; margin-top: 0; }
+.mp-pin { transform: translate(-50%, -100%); display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 6px; border-radius: 12px; background: var(--accent); color: var(--on-accent, #000); font-size: 12px; font-weight: 600; white-space: nowrap; max-width: 220px; box-shadow: 0 2px 8px rgba(0, 0, 0, .4); } .mp-pin span { overflow: hidden; text-overflow: ellipsis; }
+.mp-cam.found, .mp-lk.found .mp-ico { animation: mp-found 0.8s ease-in-out 3; }
+@keyframes mp-found { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
