@@ -39,6 +39,18 @@ The list of rules shows each rule as a strip **When** → **If** → **Then** �
 **Time interval**, **Recurring** and **Off** above it show one kind of rule; a chip is there only when the list has
 such rules.
 
+**Group by**, beside the search, puts the rules under headings: **How it starts** (On an event, In a time interval,
+Recurring), **Event group**, **Event**, **Source** (each source the rule's event comes from), **Action** (the kinds of
+action of the start and the stop, as the wizard's tree of actions has them; actions of plug-ins under "Plug-ins"),
+**Condition** (Always, each time profile with Within or Outside, a time of day, days of the week, a time window,
+failover) or **State** (On, Off, and "Milestone cannot read or name it"). A rule with several sources, kinds of action
+or conditions stands under each of them. What a rule does not have comes last ("No source", "Not started by an
+event"). A press on a heading folds it. The chips and the search still narrow the list, and the choice is kept in
+this browser.
+
+An event group of a plug-in is named once the event tree of a rule has been opened (Milestone names its groups only
+there); until then such rules stand under "An event group of a plug-in".
+
 ![The list of rules: each rule is a strip of When, If, Then and Until](../../../assets/screens/rules.png)
 
 The page of a rule shows its name, description and the switch **Enabled**, and below them the rule as a card of
