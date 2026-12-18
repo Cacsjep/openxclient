@@ -338,6 +338,27 @@ function seeker(seek) {
  * of 4 px without names (the row under the pointer says its camera), so that sixteen cameras take
  * no more height than eight. All rows are read with one request (`archive/timelines`).
  */
+// The icons of a bookmark and an evidence lock (24 × 24, as the buttons beside the timeline have them).
+const BOOK_ICON = new Path2D('M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z');
+const LOCK_ICON = new Path2D('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z');
+/**
+ * A bookmark or an evidence lock on a row: a round badge in its colour with the icon in black (owner's choice, 2026-12-18),
+ * `ring` the colour of an edge round the one whose card shows.
+ */
+function badge(ctx, lock, cx, cy, r, fill, ring) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (ring) { ctx.lineWidth = 1.5; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(cx, cy, r + 1.5, 0, Math.PI * 2); ctx.stroke(); }
+  const size = r * 1.3;
+  ctx.translate(cx - size / 2, cy - size / 2);
+  ctx.scale(size / 24, size / 24);
+  ctx.fillStyle = '#000';
+  ctx.fill(lock ? LOCK_ICON : BOOK_ICON);
+  ctx.restore();
+}
+
 export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened = () => {}, booked = () => {} }) {
   const canvas = h('canvas', { class: 'tl-canvas' });
   const card = h('div', { class: 'tl-card-at', hidden: true });
@@ -373,9 +394,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   const GLIDE = 220;
   const SCALE = 20; // the height of the scale beneath the rows
   const TOP = 5;
-  // The icons of a bookmark and an evidence lock on the rows (24 × 24, as the buttons beside the timeline have them).
-  const BOOK_ICON = new Path2D('M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z');
-  const LOCK_ICON = new Path2D('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z');
 
   const width = () => band.clientWidth || 1;
   const x = (t) => ((t - left) / span) * width();
@@ -519,23 +537,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
         ctx.fillRect(dir > 0 ? px : px - 6, rowsEnd - 2, 6, 2);
       }
     }
-    // Bookmarks and evidence locks are a small icon on their row, edged in the colour behind the timeline so a bar under it
-    // does not swallow it; the one whose card shows has an edge in the colour of the text.
-    const halo = colour('--bg');
-    const mark = (path, cx, cy, size, fill, chosen) => {
-      ctx.save();
-      ctx.translate(cx - size / 2, cy - size / 2);
-      ctx.scale(size / 24, size / 24);
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = chosen ? colour('--tl-text') : halo;
-      ctx.stroke(path);
-      ctx.fillStyle = fill;
-      ctx.fill(path);
-      ctx.restore();
-    };
-    const size = s.bar > 4 ? 13 : 11;
-    // Bookmarks: their span as a thin line along the top of the row, their moment as a bookmark icon on it.
+    // Bookmarks and evidence locks are a round badge on their row; the one whose card shows has an edge in the colour of the text.
+    const r = s.bar > 4 ? 7.5 : 6;
+    // Bookmarks: their span as a thin line along the top of the row, their moment as a badge on it.
     const bookColour = colour('--tl-book');
     for (const b of books.list) {
       const i = rows.findIndex((r) => String(r.id).toLowerCase() === b.camera);
@@ -545,9 +549,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       if (z < -8 || a > w + 8) continue;
       ctx.fillStyle = bookColour;
       ctx.fillRect(Math.max(0, a), y - 2, Math.max(2, Math.min(w, z) - Math.max(0, a)), 2);
-      mark(BOOK_ICON, m, y + s.bar / 2, size, bookColour, b === cardOf);
+      badge(ctx, false, m, y + s.bar / 2, r, bookColour, b === cardOf && colour('--tl-text'));
     }
-    // Evidence locks: their span as a thin line along the bottom of the row, their begin as a lock icon on it.
+    // Evidence locks: their span as a thin line along the bottom of the row, their begin as a badge on it.
     const lockColour = colour('--tl-lock');
     for (const l of locks.list) {
       const i = rows.findIndex((r) => String(r.id).toLowerCase() === l.camera);
@@ -557,7 +561,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       if (z < -8 || a > w + 8) continue;
       ctx.fillStyle = lockColour;
       ctx.fillRect(Math.max(0, a), y + s.bar, Math.max(2, Math.min(w, z) - Math.max(0, a)), 2);
-      mark(LOCK_ICON, a, y + s.bar / 2, size, lockColour, l === cardOf);
+      badge(ctx, true, a, y + s.bar / 2, r, lockColour, l === cardOf && colour('--tl-text'));
     }
     // The scale beneath the rows: a mark at every step, the day where it changes.
     const step = STEPS.find((st) => (st / span) * w >= 76) || STEPS[STEPS.length - 1];
@@ -759,6 +763,10 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
   let dead = false;
   let hover = null;
   let wasIn = true; // the clock was in sight at the last drawing: when it plays out of sight, the band follows
+  // Bookmarks and evidence locks of the rows, only to see: their card under the pointer, nothing to add or change here.
+  let marked = [];
+  let cardOf = null;
+  const card = h('div', { class: 'tl-card-at', hidden: true });
   const seekSoon = seeker((to, exact) => { seek(to, exact); paint(); });
   const fingers = new Map(); // pointer id → x
   let hold = null; // { kind: 'pan' | 'scrub' | 'pinch', x, begin, moved, gap, span, at }
@@ -777,9 +785,11 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     if (key === asking) return;
     asking = key;
     try {
-      const r = await readRows(rows.map((row) => row.id), from, to, width() * 3);
+      const ids = rows.map((row) => row.id);
+      const [r, books, locks] = await Promise.all([readRows(ids, from, to, width() * 3), readBookmarks(ids, from, to).catch(() => null), readLocks(ids, from, to).catch(() => null)]);
       if (asking !== key || dead) return;
       data = r;
+      marked = [...(books?.list || []), ...(locks?.list || [])];
       got = { from, to, span };
     } catch {
       if (asking !== key || dead) return;
@@ -859,6 +869,12 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
       ctx.beginPath(); ctx.moveTo(ex - dir * 7, my - 7); ctx.lineTo(ex - dir * 7, my + 7); ctx.lineTo(ex, my); ctx.closePath(); ctx.fill();
       ctx.globalAlpha = 1;
     }
+    for (const b of marked) {
+      const i = rows.findIndex((r) => r.id.toLowerCase() === b.camera);
+      const bx = x(b.at);
+      if (i < 0 || bx < -8 || bx > w + 8) continue;
+      badge(ctx, b.kind === 'lock', bx, TOP + i * (BAR + GAP) + BAR / 2, 6, colour(b.kind === 'lock' ? '--tl-lock' : '--tl-book'), b === cardOf && colour('--tl-text'));
+    }
     if (hover !== null && !hold) { ctx.fillStyle = colour('--tl-sec'); ctx.fillRect(Math.round(hover), 0, 1, below + 3); }
     // The time of the clock.
     const cx = Math.round(x(clock));
@@ -881,6 +897,27 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     moved();
   }
   const pxOf = (e) => e.clientX - canvas.getBoundingClientRect().left;
+  /** The bookmark or evidence lock under a point: its row, within 7 px of its badge. */
+  const markAt = (px, py) => {
+    const i = Math.floor((py - TOP + GAP / 2) / (BAR + GAP));
+    const id = rows[i]?.id.toLowerCase();
+    let best = null;
+    for (const b of marked) if (b.camera === id && Math.abs(x(b.at) - px) <= 7 && (!best || Math.abs(x(b.at) - px) < Math.abs(x(best.at) - px))) best = b;
+    return best;
+  };
+  const showCard = (b) => {
+    if (b === cardOf) return;
+    cardOf = b;
+    paint();
+    if (!b) { card.hidden = true; card.replaceChildren(); card.remove(); return; }
+    const row = rows.find((r) => r.id.toLowerCase() === b.camera);
+    card.replaceChildren((b.kind === 'lock' ? lockCard : bookmarkCard)(b, rows.length > 1 ? row?.name : ''));
+    card.hidden = false;
+    document.body.append(card);
+    const box = canvas.getBoundingClientRect();
+    card.style.left = `${Math.max(4, Math.min(innerWidth - card.offsetWidth - 4, box.left + x(b.at) - card.offsetWidth / 2))}px`;
+    card.style.top = `${Math.max(4, box.top - card.offsetHeight - 6)}px`;
+  };
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture */ }
@@ -898,6 +935,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
   canvas.addEventListener('pointermove', (e) => {
     const px = pxOf(e);
     hover = e.pointerType === 'mouse' ? px : null;
+    showCard(hold || e.pointerType !== 'mouse' ? null : markAt(px, e.clientY - canvas.getBoundingClientRect().top));
     if (fingers.has(e.pointerId)) fingers.set(e.pointerId, px);
     if (hold?.kind === 'pinch' && fingers.size === 2) {
       const [a, b] = [...fingers.values()];
@@ -927,7 +965,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
   };
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('pointerleave', () => { hover = null; paint(); });
+  canvas.addEventListener('pointerleave', () => { hover = null; showCard(null); paint(); });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { begin += ((e.deltaX || e.deltaY) / width()) * span; moved(); return; }
@@ -949,7 +987,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
     paint,
     /** The span round the moment, as at the start. */
     home() { span = before + after; begin = moment - before; moved(); wasIn = true; },
-    destroy() { dead = true; clearInterval(ticking); clearInterval(fresh); seekSoon.end(); clearTimeout(loadTimer); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
+    destroy() { dead = true; card.remove(); clearInterval(ticking); clearInterval(fresh); seekSoon.end(); clearTimeout(loadTimer); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },
   };
 }
 // The distances between two marks of the short timeline.

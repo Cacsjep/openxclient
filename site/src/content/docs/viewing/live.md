@@ -55,6 +55,7 @@ play and pause, the time and a small timeline at its foot:
 - press the timeline to go to a time, drag it to move along, use the wheel or two fingers to zoom it;
 - drag the line of the clock to search through the recording;
 - ← and → go five seconds, with Shift 30 seconds, once the timeline was pressed.
+- bookmarks and evidence locks show on it as on the timeline of the Archive, with their card under the pointer.
 
 The same button brings the live picture back. PTZ is not offered meanwhile. Up to four cameras of one person play this way at once. The
 button needs the **Playback** permission of the camera; whoever is asked for a reason in Archive is asked here too.

@@ -43,9 +43,9 @@ You need the *Export* permission in Milestone for every camera of the export.
 1. In [Archive](../archive/), choose the camera (press its cell) and go to the start of the span.
 2. Press **Start of the export here** (key **I**), go to the end and press **End of the export here**
    (key **O**). The span is tinted on the timeline; the **×** beside **Export…** clears the marks.
-3. Press **Export…**. When the view shows more cameras you may export, the dialog lists them under
-   **Cameras**, with the chosen one ticked: tick the others you want in the same export. Choose the
-   **Format** (for still images also the interval). **From**, **To** and the length can be corrected.
+3. Press **Export…**. **From** and **To** stand first and can be corrected. When the view shows more cameras
+   you may export, the dialog lists them under **Cameras**, one a line, with the chosen one ticked: tick the
+   others you want in the same export. Choose the **Format** (for still images also the interval).
    When a [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, write the
    **Reason**: it goes into the entry "Export created" and into `export.txt`. **Export** starts it. The dialog remembers the format for the next time.
 4. The export is written by the service, one camera after the other; you can go on working or close the
