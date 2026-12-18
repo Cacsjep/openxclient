@@ -63,7 +63,7 @@ cameras shown, change the times (at most 31 days), and keep it until it is lifte
 press on the lock badge opens the lock; **Lift**, pressed twice, takes it away.
 
 While the cameras played have evidence locks, a button with a lock and their number stands among the controls,
-whenever the locks are. A press opens them as a list, newest first, one line each with header, time and cameras (how long it is kept and who set it
+whenever the locks are. A press opens them as a list, newest first, each with header, time and cameras (how long it is kept and who set it
 under the pointer), and a search when there are more than eight; choosing one goes to its begin, with a cell of its camera chosen.
 
 What you see and do follows the evidence lock rights of your role on the camera in Milestone (read, create and
