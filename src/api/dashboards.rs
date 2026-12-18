@@ -527,6 +527,14 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_address_of_this_computer_is_refused_in_every_spelling() {
+        for here in ["https://127.0.0.1/a.png", "https://localhost/a.png", "https://[::1]/a.png", "https://[::ffff:127.0.0.1]/a.png", "https://[::ffff:7f00:1]/a.png", "https://ops.example/a.png"] {
+            assert!(address(here, Some("ops.example")).is_err(), "{here}");
+        }
+        assert!(address("https://radar.example/now.png", Some("ops.example")).is_ok());
+    }
+
+    #[test]
     fn a_dashboard_keeps_only_the_keys_of_its_widgets() {
         let d = checked(&json!({ "v": 1, "extra": 1, "widgets": [
             { "id": "a1", "kind": "button", "x": 0, "y": 0, "w": 6, "h": 4, "text": "Gate \"open\" <b>&", "colour": "red", "ask": "Sure?", "action": { "kind": "event", "id": "6EB95DD6-7CCC-4BCE-99F8-AF0D0B582D77", "name": "Gate", "more": 1 }, "onclick": "x" },

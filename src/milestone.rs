@@ -794,6 +794,17 @@ fn validation(v: &Value) -> Option<String> {
 }
 
 /// The values of everything in a request that is named like a secret, the longest first.
+/// What a request must not bring back in an error or a log line: its secrets, and for an online licence activation the
+/// user name of My Milestone too (5.5), should Milestone repeat it. The longest first, so none is cut by a shorter one.
+fn secrets_of(path: &str, body: Option<&Value>) -> Vec<String> {
+    let mut secrets = body.map(secret_values).unwrap_or_default();
+    if path.contains("task=ActivateLicense") {
+        secrets.extend(body.and_then(|b| b["userName"].as_str()).filter(|u| !u.is_empty()).map(str::to_string));
+        secrets.sort_by_key(|text| std::cmp::Reverse(text.len()));
+    }
+    secrets
+}
+
 pub(crate) fn secret_values(body: &Value) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
         match v {
@@ -1281,12 +1292,7 @@ impl Milestone {
         STATS.wait_ms_most.fetch_max(waited, Relaxed);
         // What a request with a login may bring back in an error: taken out before anything is said
         // (Activity names the reason of every refusal).
-        let mut secrets = body.as_ref().map(secret_values).unwrap_or_default();
-        // The user name of My Milestone is never in the log either (5.5), should Milestone repeat it.
-        if path.contains("task=ActivateLicense") {
-            secrets.extend(body.as_ref().and_then(|b| b["userName"].as_str()).filter(|u| !u.is_empty()).map(str::to_string));
-            secrets.sort_by_key(|text| std::cmp::Reverse(text.len()));
-        }
+        let secrets = secrets_of(path, body.as_ref());
         let started = Instant::now();
         let (mut tries, mut status) = (0u32, None);
         let result = {
@@ -2354,6 +2360,15 @@ impl PlaybackLimit {
 #[cfg(test)]
 mod pace_tests {
     use super::*;
+
+    #[test]
+    fn the_user_name_of_my_milestone_is_a_secret_of_an_online_activation_only() {
+        let body = json!({ "activationAutomatic": true, "userName": "licence.keeper", "password": "Pw7!x-long-enough" });
+        let secrets = secrets_of("licenseInformations/1?task=ActivateLicense", Some(&body));
+        assert!(secrets.contains(&"licence.keeper".to_string()), "{secrets:?}");
+        assert!(secrets.contains(&"Pw7!x-long-enough".to_string()), "{secrets:?}");
+        assert!(!secrets_of("basicUsers/1", Some(&json!({ "userName": "licence.keeper" }))).contains(&"licence.keeper".to_string()));
+    }
 
     #[test]
     fn a_refused_value_is_a_sentence_and_secrets_stay_inside() {

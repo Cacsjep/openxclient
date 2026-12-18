@@ -34,7 +34,7 @@ const NO_EDIT: &str = "You may not change the bookmarks of this camera.";
 const NO_DELETE: &str = "You may not delete the bookmarks of this camera.";
 
 /// One bookmark as the page gets it; times in milliseconds.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 struct Bookmark {
     id: String,
     camera: String,
@@ -151,19 +151,29 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     }
     // A bookmark that began before the range and reaches into it is found from a day earlier. Asked from the end
     // backwards (a negative limit), so that the newest in sight come first when there are more than are read at once.
+    let token = token(&me).await?;
+    let reply = server_command(&me.client, "BookmarkSearchTime2", &token, &search(&readable, from, to), true).await.map_err(super::refused)?;
+    let (found, cut) = in_range(bookmarks_of(&reply), &readable, from, to);
+    Ok(Json(json!({ "bookmarks": found.iter().map(Bookmark::json).collect::<Vec<_>>(), "may": rights, "cut": cut })))
+}
+
+/// The body of `BookmarkSearchTime2` for a range: from its end back to a day before its begin (a negative limit), so
+/// that the newest in sight come first when there are more than are read at once.
+fn search(cameras: &[String], from: i64, to: i64) -> String {
     let start = from - SPAN_AT_MOST_MS;
-    let ids_xml: String = readable.iter().map(|id| format!("<guid xmlns=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\">{}</guid>", xml_escape(id))).collect();
-    let inner = format!(
+    let ids_xml: String = cameras.iter().map(|id| format!("<guid xmlns=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\">{}</guid>", xml_escape(id))).collect();
+    format!(
         "<time>{}</time><timeLimit><MicroSeconds>{}</MicroSeconds></timeLimit><countLimit>{READ_AT_MOST}</countLimit><deviceTypes><MediaDeviceType>Camera</MediaDeviceType></deviceTypes><optDeviceIds>{ids_xml}</optDeviceIds>",
         stamp(to),
         (start - to).saturating_mul(1000)
-    );
-    let token = token(&me).await?;
-    let reply = server_command(&me.client, "BookmarkSearchTime2", &token, &inner, true).await.map_err(super::refused)?;
-    let all = bookmarks_of(&reply);
+    )
+}
+
+/// The bookmarks of the cameras that touch the range, and whether Milestone handed out as many as were asked for
+/// (then older ones may be missing). Counted before anything is left out, so a full answer is always said.
+fn in_range(all: Vec<Bookmark>, cameras: &[String], from: i64, to: i64) -> (Vec<Bookmark>, bool) {
     let cut = all.len() >= READ_AT_MOST as usize;
-    let found: Vec<Value> = all.into_iter().filter(|b| readable.contains(&b.camera) && b.end >= from && b.begin <= to).map(|b| b.json()).collect();
-    Ok(Json(json!({ "bookmarks": found, "may": rights, "cut": cut })))
+    (all.into_iter().filter(|b| cameras.contains(&b.camera) && b.end >= from && b.begin <= to).collect(), cut)
 }
 
 /// `POST /api/bookmarks`: a new bookmark on a camera, `{camera, header, description, begin, at, end}`.
@@ -282,6 +292,28 @@ mod tests {
 
     /// As measured on 2026 R2 (a bookmark a rule set), with an id and texts invented.
     pub(crate) const FOUND: &str = "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><BookmarkSearchTime2Response xmlns=\"http://videoos.net/2/XProtectCSServerCommand\"><BookmarkSearchTime2Result xmlns:i=\"http://www.w3.org/2001/XMLSchema-instance\"><Bookmark><Description>Gate &lt;b&gt;open&lt;/b&gt;</Description><DeviceId>0c1d2e3f-4a5b-4c6d-8e7f-a0b1c2d3e4f5</DeviceId><Header>Night shift</Header><Id>1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d</Id><Reference>no.000181</Reference><TimeBegin>2026-12-17T19:36:48.3289052Z</TimeBegin><TimeEnd>2026-12-17T19:37:28.3289052Z</TimeEnd><TimeTrigged>2026-12-17T19:36:58.3289052Z</TimeTrigged><User>NT AUTHORITY\\NETWORK SERVICE</User></Bookmark><Bookmark><Id>broken</Id></Bookmark></BookmarkSearchTime2Result></BookmarkSearchTime2Response></s:Body></s:Envelope>";
+
+    #[test]
+    fn bookmarks_are_searched_from_the_end_of_the_range_back_to_a_day_before_its_begin() {
+        let (from, to) = (1_797_535_000_000i64, 1_797_537_000_000i64);
+        let body = search(&["0c1d2e3f-4a5b-4c6d-8e7f-a0b1c2d3e4f5".to_string()], from, to);
+        assert!(body.contains(&format!("<time>{}</time>", stamp(to))), "{body}");
+        assert!(body.contains(&format!("<MicroSeconds>{}</MicroSeconds>", -(to - from + SPAN_AT_MOST_MS) * 1000)), "{body}");
+        assert!(body.contains(&format!("<countLimit>{READ_AT_MOST}</countLimit>")), "{body}");
+    }
+
+    #[test]
+    fn a_full_answer_says_cut_also_when_bookmarks_outside_the_range_are_left_out() {
+        let one = bookmarks_of(FOUND).remove(0);
+        let camera = one.camera.clone();
+        let (from, to) = (one.begin, one.end);
+        let (found, cut) = in_range(vec![one], &[camera.clone()], from, to);
+        assert_eq!((found.len(), cut), (1, false));
+        let early = |b: &Bookmark| { let mut b = b.clone(); b.begin -= 10 * 86_400_000; b.at = b.begin; b.end = b.begin + 1000; b };
+        let all: Vec<Bookmark> = (0..READ_AT_MOST).map(|_| early(&found[0])).collect();
+        let (found, cut) = in_range(all, &[camera], from, to);
+        assert_eq!((found.len(), cut), (0, true));
+    }
 
     #[test]
     fn a_bookmark_is_read_whole_and_one_without_an_id_or_times_is_left_out() {
