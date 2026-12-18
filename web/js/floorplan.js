@@ -80,17 +80,17 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
   const rcol = h('div', { class: 'mp-rcol' });
   const hint = h('div', { class: 'mp-panel mp-hint', hidden: true });
   const toolsEl = h('div', { class: 'mp-panel mp-tools', role: 'toolbar', 'aria-label': 'Plan tools', 'aria-orientation': 'vertical' });
-  stage.append(canvas, toolsEl, rcol, hint);
+  rcol.append(hint);
+  stage.append(canvas, toolsEl, rcol);
   if (geo) stage.append(h('div', { class: 'mp-foot' }, scaleEl, surface.attribution), surface.notice);
 
   // ---------- size and zoom
 
   const size = () => {
-    const w = stage.clientWidth;
-    const hh = stage.clientHeight;
-    if (!w) return;
+    if (!stage.clientWidth) return;
     if (geo) { surface.resize(); layout(); return; }
-    const base = Math.max(240, Math.min(w - 120, (hh - 80) * aspect));
+    // The plan has the room the canvas has: beside the tools, under the search row, and beside the column of the panel when there is one.
+    const base = Math.max(240, Math.min(canvas.clientWidth - 80, (canvas.clientHeight - 68) * aspect));
     wrap.style.width = `${Math.round(base * zoom)}px`;
     wrap.style.aspectRatio = String(aspect);
     overlay.setAttribute('viewBox', `0 0 ${SIDE} ${SIDE / aspect}`);
@@ -99,6 +99,11 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
   };
   const watch = new ResizeObserver(size);
   watch.observe(stage);
+  if (!geo) watch.observe(canvas);
+  // The column on the right (the panel of the chosen item, the live picture) takes its room from the plan instead of lying over it.
+  const sideSync = () => stage.classList.toggle('side', !geo && !!rcol.querySelector(':scope > :not([hidden])'));
+  const sideWatch = new MutationObserver(sideSync);
+  sideWatch.observe(rcol, { childList: true, attributes: true, attributeFilter: ['hidden'], subtree: true });
   const setZoom = (z) => { if (geo) return surface.zoomBy(z > zoom ? 1 : -1); zoom = clamp(z, 0.5, 4); size(); return undefined; };
   /** Shows a place at the middle, with a zoom: where a link to this map begins (a plan: 0 to 1 and a factor; a map: longitude, latitude, zoom). */
   const look = ({ x, y, zoom: z } = {}) => {
@@ -142,13 +147,18 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     const [cx, cy] = at(c);
     const r = reach(c);
     if (geo && (r < 3 || inBubble.has(c.id))) return null; // a cone too small to see, or of a camera that is in a bubble
-    const cls = `mp-cone ${state(c.camera)}${sel ? ' sel' : ''}`;
-    if (c.cone.angle >= 360) return sv('circle', { class: cls, cx, cy, r });
-    const d0 = (c.cone.dir || 0) - c.cone.angle / 2;
-    const d1 = (c.cone.dir || 0) + c.cone.angle / 2;
-    const [x0, y0] = polar(cx, cy, r, d0);
-    const [x1, y1] = polar(cx, cy, r, d1);
-    return sv('path', { class: cls, d: `M${cx} ${cy}L${x0} ${y0}A${r} ${r} 0 ${c.cone.angle > 180 ? 1 : 0} 1 ${x1} ${y1}Z` });
+    // Two copies of one shape: the outline in the colour of the ground under the cone (so it shows on any picture or map) and the cone itself.
+    const g = sv('g', { class: `mp-cone ${state(c.camera)}${sel ? ' sel' : ''}` });
+    const shape = (cls) => {
+      if (c.cone.angle >= 360) return sv('circle', { class: cls, cx, cy, r });
+      const d0 = (c.cone.dir || 0) - c.cone.angle / 2;
+      const d1 = (c.cone.dir || 0) + c.cone.angle / 2;
+      const [x0, y0] = polar(cx, cy, r, d0);
+      const [x1, y1] = polar(cx, cy, r, d1);
+      return sv('path', { class: cls, d: `M${cx} ${cy}L${x0} ${y0}A${r} ${r} 0 ${c.cone.angle > 180 ? 1 : 0} 1 ${x1} ${y1}Z` });
+    };
+    g.append(shape('mp-ce'), shape('mp-cb'));
+    return g;
   };
 
   /** The handles of the chosen camera: range at the middle of the arc, width at its end, a stick beyond it that turns (none of the last two at 360). */
@@ -223,10 +233,12 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     } else { el.style.left = `${item.x * 100}%`; el.style.top = `${item.y * 100}%`; }
   };
 
-  function cameraMarker(c, n) {
+  /** What is in a camera marker: the kind's drawing, a small sign when the camera is not well (so that colour is not the only sign), the name. */
+  const markerParts = (c, st) => [mi(camGlyph(c.kind, 'unknown')), st === 'warn' || st === 'down' ? h('span', { class: `mp-sg ${st}`, 'aria-hidden': 'true' }, mi(`st-${st}`)) : null, h('span', { class: 'mp-cn', 'aria-hidden': 'true' }, cameraName(c.camera))];
+
+  function cameraMarker(c) {
     const st = state(c.camera);
-    const b = h('button', { type: 'button', class: `mp-cam ${st}${selected?.id === c.id ? ' selcam' : ''}`, dataset: { id: c.id }, 'aria-label': cameraLabel(c) },
-      mi(camGlyph(c.kind, st)), h('span', { class: 'mp-nb', 'aria-hidden': 'true' }, String(n)), h('span', { class: 'mp-cn', 'aria-hidden': 'true' }, cameraName(c.camera)));
+    const b = h('button', { type: 'button', class: `mp-cam ${st}${selected?.id === c.id ? ' selcam' : ''}`, dataset: { id: c.id }, 'aria-label': cameraLabel(c) }, ...markerParts(c, st));
     const box = h('div', { class: 'mp-pm' }, b);
     put(box, c);
     bindHover(b, c);
@@ -263,7 +275,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
 
   function drawMarkers() {
     hideCard();
-    markers.replaceChildren(...items.cameras.map((c, i) => cameraMarker(c, i + 1)), ...items.links.map(linkMarker));
+    markers.replaceChildren(...items.cameras.map(cameraMarker), ...items.links.map(linkMarker));
     clusterSig = '';
     if (geo) layout();
   }
@@ -365,7 +377,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     const st = state(c.camera);
     const picture = editing ? null : still(c);
     const el = h('div', { class: 'mp-panel mp-hcard', role: 'tooltip' },
-      picture ? h('div', { class: 'mp-hpic' }, picture.el) : null,
+      picture ? h('div', { class: 'mp-hpic' }, h('span', { class: 'mp-hph' }, mi('cam')), picture.el) : null,
       h('div', { class: 'mp-hb' }, h('b', {}, cameraName(c.camera)), h('span', { class: `mp-st ${st}` }, h('i', { class: 'mp-dot' }), STATE_WORDS[st]),
         h('small', {}, editing ? 'Press to choose it' : st === 'down' ? 'Press to see the last known state' : 'Press for the live picture')));
     stage.append(el);
@@ -374,10 +386,32 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     const ar = anchor.getBoundingClientRect();
     const w = el.offsetWidth;
     const ht = el.offsetHeight;
-    let top = ar.top - sr.top - ht - 12;
-    if (top < 8) top = ar.bottom - sr.top + 12;
-    el.style.left = `${clamp(ar.left - sr.left + ar.width / 2 - w / 2, 8, Math.max(8, sr.width - w - 8))}px`;
-    el.style.top = `${top}px`;
+    // Beside the marker, where the card covers the least of the cone it points at: the places round the marker are tried and the one
+    // that hides the fewest sample points of the cone wins (the first of equals: right, left, above, below).
+    const mx = ar.left - sr.left + ar.width / 2;
+    const my = ar.top - sr.top + ar.height / 2;
+    const gap = ar.width / 2 + 16;
+    const reachPx = c.cone ? reach(c) * (geo ? 1 : wrap.getBoundingClientRect().width / SIDE) : 0;
+    const hits = (x, y) => {
+      if (!c.cone) return false;
+      const dx = x - mx;
+      const dy = y - my;
+      if (Math.hypot(dx, dy) > reachPx) return false;
+      return c.cone.angle >= 360 || Math.abs((((Math.atan2(dx, -dy) * 180) / Math.PI - (c.cone.dir || 0) + 540) % 360) - 180) <= c.cone.angle / 2;
+    };
+    const inside = (l, t) =>  [clamp(l, 8, Math.max(8, sr.width - w - 8)), clamp(t, 8, Math.max(8, sr.height - ht - 8))];
+    const tries = [[mx + gap, my - ht / 2], [mx - gap - w, my - ht / 2], [mx + gap, my - ht + 24], [mx - gap - w, my - ht + 24], [mx + gap, my - 24], [mx - gap - w, my - 24], [mx - w / 2, my - gap - ht], [mx - w / 2, my + gap + 6]];
+    let best = null;
+    for (const t of tries) {
+      const [l, tp] = inside(t[0], t[1]);
+      let covered = 0;
+      for (let i = 0; i <= 8; i++) for (let j = 0; j <= 6; j++) if (hits(l + (w * i) / 8, tp + (ht * j) / 6)) covered += 1;
+      if (Math.abs(l - t[0]) + Math.abs(tp - t[1]) > 0) covered += 4; // pushed back in by an edge: slightly worse
+      if (l < mx + 14 && l + w > mx - 14 && tp < my + 14 && tp + ht > my - 14) covered += 100; // would sit on the marker
+      if (!best || covered < best.covered) best = { covered, l, tp };
+    }
+    el.style.left = `${best.l}px`;
+    el.style.top = `${best.tp}px`;
   }
   function bindHover(el, c) {
     const show = () => { if (dragging) return; clearTimeout(cardTimer); cardTimer = setTimeout(() => showCard(el, c), 300); };
@@ -584,7 +618,6 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     rcol.prepend(panel.el);
     hint.hidden = !(c?.cone);
     if (c?.cone) hint.replaceChildren(icon('info'), 'The middle of the arc lengthens, its end widens, the dot beyond turns.');
-    hint.classList.toggle('mp-up', geo);
   }
 
   // ---------- tools
@@ -690,7 +723,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
         if (!b) continue;
         const st = state(c.camera);
         b.className = `mp-cam ${st}${selected?.id === c.id ? ' selcam' : ''}`;
-        b.replaceChildren(mi(camGlyph(c.kind, st)), h('span', { class: 'mp-nb', 'aria-hidden': 'true' }, String(items.cameras.indexOf(c) + 1)), h('span', { class: 'mp-cn', 'aria-hidden': 'true' }, cameraName(c.camera)));
+        b.replaceChildren(...markerParts(c, st).filter(Boolean));
         b.setAttribute('aria-label', cameraLabel(c));
       }
       if (geo) { clusterSig = ''; layout(); } else drawCones();
@@ -698,6 +731,6 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },
     hasPicture: () => hasPicture,
-    stop() { dead = true; watch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
+    stop() { dead = true; watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
   };
 }
