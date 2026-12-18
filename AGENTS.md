@@ -947,7 +947,7 @@ file is updated.
 
 **While working, run what the change touches, not everything**: `cargo check`, and only the tests of that part
 (`cargo test --locked <words of the test names>`, `cargo test --locked --lib privacy::`); clippy and the whole run
-**once**, on the final state. A fix's test is taken out of the fix once with that filter, not with the whole run.
+**once**, on the final state. Several fixes are made first and then built and tested together, not one build per fix. A fix's test is taken out of the fix once with that filter, not with the whole run.
 Worktrees of one computer share one build folder (`CARGO_TARGET_DIR`, outside the repository), so no change starts from
 a cold build; cargo waits for another build in it rather than two building at once. Do not restart a running service or run cargo while another agent works in the same
 tree unless you were told to.
