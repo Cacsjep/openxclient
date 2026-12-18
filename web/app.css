@@ -1553,7 +1553,7 @@
   .dw-text, .dw-alarms .dw-list, .dw-state .dw-list, .dw-io .dw-tiles { overflow: hidden; }
   .dw-tiles { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; align-content: start; }
   .dw-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 10px 6px; border-radius: var(--r); background: var(--panel); text-align: center; min-width: 0; }
-  .dw-tile svg { display: block; width: 28px; height: 28px; flex: none; margin: 0 auto; }
+  .dw-tile svg { display: block; width: 30px; height: 30px; flex: none; margin: 0 auto 6px; }
   .dw-tile-name, .dw-tile-word { width: 100%; text-align: center; } .dw-tile-word { display: block; }
   .dw-tile-name { max-width: 100%; font-size: 12px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   .dw-tile-word { font-size: 11px; color: var(--sec); }
