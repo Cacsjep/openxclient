@@ -292,7 +292,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\external.rs` | Sign-in through an external identity provider (5.8): `Flows` (sign-ins on their way, what is known of Milestone's identity server: `known`, `taken`), routes `signin/providers`, `start`, `finish`; `own_address` (where the browser comes back to), `for_browser` (Milestone's address as the browser reaches it), `check_id_token`, `name_here`. |
 | `api\loginproviders.rs` | The provider, its registered claims and the claims of a role at Milestone (6.1), `admin_only`, with the user's own login: allow-list `Asked` / `wanted`, the redirect addresses (`address`), which roles go by a claim (`list`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`); activation by an administrator (`act`: online, stop automatic, request file, activated file, another licence file; 6.9). |
-| `api\locks.rs` | Evidence locks of cameras (6.13), with the user's own token of `Login`: `list` (`MarkedDataSearch` for the cameras of a timeline, only those whose evidence locks the user may see, with `may` per camera), `create` (`MarkedDataGetNewReference`, then `MarkedDataCreate` of type 2), `remove` (after `MarkedDataGet`, the right on every camera of the lock), the three rights of the camera asked first (`right`), times and texts checked (`checked`), Milestone's status in words (`outcome`). |
+| `api\locks.rs` | Evidence locks of cameras (6.13), with the user's own token of `Login`: `list` (`MarkedDataSearch` for the cameras of a timeline, or with `all` every lock of them whenever it is, only those whose evidence locks the user may see, with `may` per camera), `create` (`MarkedDataGetNewReference`, then `MarkedDataCreate` of type 2), `remove` (after `MarkedDataGet`, the right on every camera of the lock), the three rights of the camera asked first (`right`), times and texts checked (`checked`), Milestone's status in words (`outcome`). |
 | `api\bookmarks.rs` | Bookmarks of cameras (6.13), with the user's own token of `Login`: `list` (`BookmarkSearchTime2` for the cameras of a timeline, only those whose bookmarks the user may see, with `may` per camera), `create` (`BookmarkGetNewReference`, then `BookmarkCreate`), `change` and `remove` (each after `BookmarkGet`), the four rights of the camera asked first (`right`), times and texts checked (`checked`). |
 | `api\dashboards.rs` | Dashboards (4.5): the allow-list of a dashboard and its widgets (`checked`, `widget`, `address`: https only, no login in it, never loopback or the host the page was opened with), the view item it is kept in (`item`, `DASHBOARD_ITEM`) and its reading (`of_item`, checked again). Used by `viewing.rs` (`Cell::Dashboard`, `dashboards_allowed`: administrators only, and a save of somebody else keeps every dashboard). |
 | `api\eventlog.rs` | Milestone's event log (6.14), `admin_only`, with the administrator's own login: a page (`page`), the events and devices to filter by counted in the newest 2000 of the range (`values`), CSV of up to 20,000 (`csv`); `Ask` (range, search of the message, filters `event` and `source`, quoted by `address`). |
@@ -1323,7 +1323,10 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   pressed twice). "Lock evidence…" (the lock icon beside the bookmark button) for the selected camera where the role lets the
   user lock its evidence: the span of the export marks (one mark alone: a minute after the start or before the end), else a minute before the time shown to a minute
   after; the other cameras of the grid that may be locked can be ticked too; kept until it is lifted (ticked at first) or until
-  the end of a day. No list and no search of them, as for bookmarks.
+  the end of a day. **A button with a lock and their number** (owner's wish, 2026-12-18; an exception to "no numbers") stands in the
+  control row while the cameras played have evidence locks, whenever they are (`countLocks` of `view.js`, `locks?all`, read when
+  the cameras change and after a lock is set or lifted); a press lists them newest first (50 at most, header, begin, cameras),
+  and one chosen is gone to: its begin, a cell of its camera chosen. No search of them.
 
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
 offered in the Viewing mode only (owner's decision), every switch at once: Theme; "Install as app" while
@@ -2656,7 +2659,7 @@ or two of their recordings each, one of two cameras, every one lifted again and 
 - `MarkedDataSearch` with the cameras, every time filter at 0001-01-01 (none), pages of 500 newest first find the locks of
   those cameras and no bookmark (three bookmarks of a camera stood beside none of its locks); `Indefinite` reads back as such,
   a `UserDefined` end as sent. The service reads further pages until one is not full or its last lock begins more than 31
-  days (the longest span made here) before the range, at most 10 (5000 locks), and says `cut` when it stopped at that end
+  days (the longest span made here) before the range (with `all`: until one is not full), at most 10 (5000 locks), and says `cut` when it stopped at that end
   (the page warns once). [U] what the time filters compare, so they are not used.
 - Rights of the camera: `CREATE_EVIDENCE_LOCK` 16384 ("Create and extend evidence locks"), `READ_EVIDENCE_LOCK` 32768,
   `DELETE_EVIDENCE_LOCK` 65536 ("Delete and reduce", not visible). [U] what Milestone refuses without them and what the
@@ -3359,8 +3362,8 @@ hardware to another recording server and of hot standby.
   permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
   AVI, burnt-in timestamps or cameras side by side (6.13).
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
-- Bookmarks and evidence locks are seen on the Archive timeline only: no search and no list of them (owner's decision for
-  bookmarks, 2026-12-17; evidence locks follow it). An evidence lock is set and lifted here, not extended or shortened.
+- Bookmarks are seen on the Archive timeline only, with no search and no list (owner's decision, 2026-12-17); evidence locks
+  also as a list of the cameras played (the newest 50), without a search. An evidence lock is set and lifted here, not extended or shortened.
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking
   plays on until its socket connects again (5.7).

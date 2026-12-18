@@ -240,7 +240,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // An evidence lock for the span of the export marks (or a minute round the time shown), where the role lets the user set one.
   const lockBtn = ctl(I.lock, 'Lock evidence…', () => addLock());
   lockBtn.hidden = true;
-  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, bookBtn, lockBtn, exportBox, exportsOf.button);
+  // The evidence locks of the cameras played, whenever they are (owner's wish, 2026-12-18): their number on a button; a press
+  // lists them, and one chosen is gone to.
+  const locksCount = h('span', {});
+  const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, locksBtn, bookBtn, lockBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
 
@@ -1121,6 +1125,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       // A row per camera that is played, in the order of the cells.
       lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
       line.cameras(rowsShown());
+      countLocks();
       fill(lineBox, line.el);
       const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
       frame = requestAnimationFrame(tick);
@@ -1454,6 +1459,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     exportBox.hidden = !cam;
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
+    paintLocks();
     line?.marks(cam ? marks.from : null, cam ? marks.to : null);
     const whole = marks.from !== null && marks.to !== null;
     exportBtn.disabled = !whole;
@@ -1497,13 +1503,56 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // The camera of the timeline first, then the others shown that may be locked too.
     const ids = [lineCam, ...cells.map((c) => c.cam?.id).filter((id) => id && id !== lineCam && line.lockRights(id)?.add)];
     const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
-    if ((await lockDialog({ cameras: [...new Set(ids)].map(camOf), ...span })) === 'saved' && !dead) { toast('Evidence locked', { kind: 'ok' }); line?.reload(); }
+    if ((await lockDialog({ cameras: [...new Set(ids)].map(camOf), ...span })) === 'saved' && !dead) { toast('Evidence locked', { kind: 'ok' }); line?.reload(); countLocks(); }
+  }
+  let allLocks = [];
+  let locksAsked = 0;
+  /** Reads every evidence lock of the cameras played (`locks?all`), newest first; an answer overtaken by a later question writes nothing. */
+  async function countLocks() {
+    const mine = ++locksAsked;
+    const ids = [...new Set(lineRows.map((r) => r.id))];
+    if (mode !== 'archive' || !ids.length) { allLocks = []; paintLocks(); return; }
+    try {
+      const got = await get(`locks?cameras=${ids.map(encodeURIComponent).join(',')}&all`);
+      if (dead || mine !== locksAsked) return;
+      allLocks = (got.locks || []).sort((a, b) => b.begin - a.begin);
+    } catch {
+      if (dead || mine !== locksAsked) return;
+      allLocks = [];
+    }
+    paintLocks();
+  }
+  function paintLocks() {
+    locksBtn.hidden = !(mode === 'archive' && session && allLocks.length);
+    locksCount.textContent = String(allLocks.length);
+    locksBtn.dataset.tip = plural(allLocks.length, 'evidence lock', 'evidence locks');
+    locksBtn.setAttribute('aria-label', locksBtn.dataset.tip);
+  }
+  const MENU_MOST = 50;
+  function lockMenu() {
+    const box = locksBtn.getBoundingClientRect();
+    const items = allLocks.slice(0, MENU_MOST).map((l) => ({
+      label: `${l.header || 'Evidence lock'} · ${dayText(l.begin)} ${clockText(l.begin)} · ${(l.cameras || []).map((id) => camOf(id).name).join(', ')}`,
+      icon: 'lock',
+      run: () => goToLock(l),
+    }));
+    if (allLocks.length > MENU_MOST) items.push({ sep: true }, { label: `${allLocks.length - MENU_MOST} older ones are not listed`, disabled: true });
+    menuAt(box.left, box.top, items, 'Evidence locks');
+  }
+  /** Goes to the begin of a lock, with a cell of one of its cameras chosen. */
+  function goToLock(l) {
+    if (!session) return;
+    const of = new Set((l.cameras || []).map((id) => String(id).toLowerCase()));
+    const cell = cells.find((c) => c.cam && of.has(String(c.cam.id).toLowerCase()));
+    if (cell) select(cell.index);
+    session.seek(l.begin, true);
+    line?.show(l.begin);
   }
   async function openLock(l) {
     const names = (l.cameras || []).map((id) => camOf(id).name).join(', ');
     // Lifting needs the right on every camera the lock holds.
     const may = { delete: (l.cameras || []).every((id) => line?.lockRights(id)?.delete) };
-    if ((await lockView({ l, names, may })) && !dead) line?.reload();
+    if ((await lockView({ l, names, may })) && !dead) { line?.reload(); countLocks(); }
   }
 
   const toLatest = () => { if (session) { session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };

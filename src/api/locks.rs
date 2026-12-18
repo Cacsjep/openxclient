@@ -196,10 +196,16 @@ fn checked(asked: &Asked, now: i64) -> Result<(Vec<String>, String, String), Api
 pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
     let number = |key: &str| q.get(key).and_then(|v| v.parse::<i64>().ok());
-    let (Some(from), Some(to)) = (number("from"), number("to")) else { return Err(bad("Evidence locks are read between two times")) };
-    if to <= from || to - from > RANGE_AT_MOST_MS || from < EARLIEST_MS {
-        return Err(bad("These are not the times of a timeline"));
-    }
+    // `all`: every lock of these cameras, whenever it is (the button that lists them, 4.5); else those that touch a range.
+    let (from, to) = if q.contains_key("all") {
+        (i64::MIN, i64::MAX)
+    } else {
+        let (Some(from), Some(to)) = (number("from"), number("to")) else { return Err(bad("Evidence locks are read between two times")) };
+        if to <= from || to - from > RANGE_AT_MOST_MS || from < EARLIEST_MS {
+            return Err(bad("These are not the times of a timeline"));
+        }
+        (from, to)
+    };
     not_too_often(&me.user, "evidence locks read", READS_A_MINUTE)?;
     let seen = me.sees(&app, false).await;
     let readable: Vec<String> = ids.into_iter().filter(|id| right(&seen, id, |s| &s.locks)).collect();
