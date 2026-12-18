@@ -1024,7 +1024,7 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
     grouping.setAttribute('aria-label', `Group by: ${words}`);
   };
   sayGrouping();
-  const bar = h('div', { class: 'bar rx-bar' }, grouping, box, h('span', { class: 'bar-gap' }), more, search);
+  const bar = h('div', { class: 'bar rx-bar' }, box, grouping, h('span', { class: 'bar-gap' }), more, search);
   const stripOf = (key, s) => {
     const at = `${key}\n${s.x.id}`;
     if (!under.has(at)) { const el = ruleStrip(s.x, made.whole); el.oncontextmenu = rowMenu(KIND, s.x); under.set(at, el); }
