@@ -1,5 +1,5 @@
 //! Dashboards: OpenXClient's own objects under the area Visuals, which show widgets (buttons, a
-//! clock, alarms, states, an audio stream, a picture) instead of a camera. Administrators make,
+//! clock, alarms, states, a picture: uploaded, or of another site) instead of a camera. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles
 //! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
 //! sees it in a cell of a view of XProtect, which holds only its id (`item`, `reference`). A dashboard
@@ -27,7 +27,11 @@ pub const COLS: u64 = 24;
 pub const ROWS: u64 = 24;
 const WIDGETS_AT_MOST: usize = 40;
 /// What one dashboard may take of the database.
-const BYTES_AT_MOST: usize = 256 * 1024;
+const BYTES_AT_MOST: usize = 1536 * 1024;
+/// A picture uploaded into an image widget: a data: address of one of these kinds, at most this many bytes of base64
+/// (the page makes it smaller first). An SVG is never taken: it could carry a script.
+const PICTURE_KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const PICTURE_AT_MOST: usize = 820 * 1024;
 const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
 const DASHBOARDS_AT_MOST: usize = 200;
 const ROLES_AT_MOST: usize = 500;
@@ -59,7 +63,7 @@ fn id_of(v: Option<&Value>) -> Result<String, String> {
     v.and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or_else(|| "A button names what it does by its id.".to_string())
 }
 
-/// The address of an audio stream or a picture: https, a host, no login in it, and never this
+/// The address of a picture of another site: https, a host, no login in it, and never this
 /// service or this computer (the page checks it again with the address it was opened with).
 pub fn address(raw: &str, own_host: Option<&str>) -> Result<String, String> {
     let raw = raw.trim();
@@ -124,16 +128,34 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
             let of = w.get("of").and_then(Value::as_str).filter(|s| ["recorders", "cameras"].contains(s)).ok_or("A state widget shows recording servers or cameras.")?;
             put("of", json!(of));
         }
-        "audio" | "image" => {
-            put("url", json!(address(w.get("url").and_then(Value::as_str).unwrap_or(""), own_host)?));
-            put("title", json!(text(w, "title", 60, false)?));
-            if kind == "image" {
-                put("every", json!(number(w, "every", 5, 3600, 30)?));
+        "image" => {
+            match w.get("picture").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+                Some(p) => put("picture", json!(picture(p)?)),
+                None => {
+                    put("url", json!(address(w.get("url").and_then(Value::as_str).unwrap_or(""), own_host)?));
+                    put("every", json!(number(w, "every", 5, 3600, 30)?));
+                }
             }
+            put("title", json!(text(w, "title", 60, false)?));
         }
         _ => return Err("This kind of widget is not known.".into()),
     }
     Ok(out)
+}
+
+/// A picture uploaded into an image widget, checked: `data:<kind>;base64,<base64>` of a raster kind, not too large.
+fn picture(p: &str) -> Result<String, String> {
+    let (head, body) = p.strip_prefix("data:").and_then(|r| r.split_once(";base64,")).ok_or("A picture is uploaded as a PNG, JPEG, WebP or GIF.")?;
+    if !PICTURE_KINDS.contains(&head) {
+        return Err("A picture is uploaded as a PNG, JPEG, WebP or GIF.".into());
+    }
+    if body.len() > PICTURE_AT_MOST {
+        return Err("This picture is too large.".into());
+    }
+    if body.is_empty() || !body.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')) {
+        return Err("This picture cannot be read.".into());
+    }
+    Ok(p.to_string())
 }
 
 /// A dashboard as it is kept: `{v: 1, widgets: [...]}`, every widget checked, none over another.
@@ -290,7 +312,7 @@ fn widget_words(w: &Value) -> String {
     match s("kind").as_str() {
         "button" => format!("button “{}”", s("text")),
         "state" => format!("state of {}", if s("of") == "cameras" { "cameras" } else { "recording servers" }),
-        "audio" => format!("audio stream from {}", host()),
+        "image" if !s("picture").is_empty() => "image (uploaded)".into(),
         "image" => format!("image from {}", host()),
         kind => kind.to_string(),
     }
@@ -478,5 +500,17 @@ mod tests {
         assert!(checked(&two, None).is_err(), "over each other");
         let many = json!({ "widgets": (0..41).map(|i| json!({ "kind": "clock", "x": i % 24, "y": i / 24, "w": 1, "h": 1 })).collect::<Vec<_>>() });
         assert!(checked(&many, None).is_err());
+    }
+
+    #[test]
+    fn an_uploaded_picture_is_a_raster_picture_never_an_svg_and_an_audio_stream_is_no_widget() {
+        let made = one(json!({ "kind": "image", "picture": "data:image/webp;base64,UklGRg==", "url": "http://ignored/" })).unwrap()["widgets"][0].clone();
+        assert_eq!((made["picture"].as_str(), made.get("url"), made.get("every")), (Some("data:image/webp;base64,UklGRg=="), None, None));
+        for p in ["data:image/svg+xml;base64,PHN2Zz4=", "data:text/html;base64,PGI+", "data:image/png,<svg>", "data:image/png;base64,a\"b", "data:image/png;base64,"] {
+            assert!(one(json!({ "kind": "image", "picture": p })).is_err(), "{p}");
+        }
+        let large = format!("data:image/png;base64,{}", "A".repeat(PICTURE_AT_MOST + 1));
+        assert!(one(json!({ "kind": "image", "picture": large })).is_err());
+        assert!(one(json!({ "kind": "audio", "url": "https://example.com/live.mp3" })).is_err());
     }
 }

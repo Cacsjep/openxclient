@@ -591,7 +591,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    audit entry for every change (with the outcome, also when Milestone refused) and answers JSON. Names
    in an audit entry are looked up by id on the server, never taken from the request.
 4. Static files come from the embedded `web\` (with `docs/` when the build has it) with
-   `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
+   `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`.
 5. Fairness: lists in a request are capped before they are looked at (500 members or devices, 64
    cameras, 100 drivers, 3 express logins, 16 cameras of an export; XVideo-Wall: 200 entries, 64 sources, 500 users
    and groups, 16 cameras an entry, 8 page sockets a user; dashboards: 200, 40 widgets and 500 roles each; more is refused, not cut). What
@@ -1455,12 +1455,15 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   for who may change the view, and "Change the dashboard…" (its page in the Configuration) for administrators.
 - Widgets: Button (text, one of five colours, a question first, a user-defined event triggered or an output activated,
   deactivated or triggered, through their routes with the viewer's own login), Clock and text, Alarms (the open ones, highest
-  priority first, a press opens it), State (recording servers or cameras, of `status/system`), Audio stream, Image (loaded
-  again every 5 s to an hour). 40 widgets at most.
-- **Pictures and audio of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
+  priority first, a press opens it), State (recording servers or cameras, of `status/system`), Image (a picture uploaded,
+  kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
+  or one of another site, loaded again every 5 s to an hour). No audio stream (owner's decision, 2026-12-18). 40 widgets at
+  most. Each kind has a least size (`KINDS` of `dashboard.js`); its text grows and shrinks with the widget (container
+  queries). The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
+- **Pictures of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
   call to an address from a request, 0.7), with `referrerpolicy="no-referrer"` and the site's host in a corner. Only `https`;
   never an address of this computer or of the host the page was opened with (checked at the save and again before it is
-  drawn). The content security policy allows `img-src` and `media-src` of `https:`, no `frame-src`.
+  drawn). The content security policy allows `img-src` of `https:` and `data:`, no `media-src` beyond the page itself and no `frame-src`.
 - **No web page widget** (owner's decision, 2026-12-17): most sites refuse to be framed by another page, a frame inside the
   page needs loosening the content security policy and a sandbox whose edges are easy to get wrong, and a snapshot made on
   the server would run foreign pages on the management server and reach into its network. The documentation says why

@@ -1526,30 +1526,30 @@
   .dash-fit { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; }
   .dash { position: relative; background: var(--panel); container-type: size; }
   .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
-  .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
+  .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; container-type: size; }
   .dw > * { min-height: 0; }
   .dw-text, .dw-alarms .dw-list, .dw-state .dw-list { overflow: hidden; }
   .dw { overflow: hidden; }
   .dw:not(.dw-button):not(.dw-web):not(.dw-image) { background: var(--group); background-clip: padding-box; border: 3px solid transparent; border-radius: calc(var(--r) + 3px); padding: 6px 9px; }
-  .dw-title { color: var(--sec); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dw-title { color: var(--sec); font-size: clamp(11px, 7cqmin, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dw-sub { color: var(--sec); font-size: 12px; }
   .dw-said { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; text-align: center; }
   .dw-said svg { width: 22px; height: 22px; }
-  .dw-time { font-size: clamp(18px, 10cqmin, 72px); font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+  .dw-time { font-size: clamp(12px, min(60cqh, 22cqw), 200px); font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
   .dw-button { padding: 6px; }
-  .dw-button > button { flex: 1; border: 0; border-radius: calc(var(--r) * 1.5); font: inherit; font-size: clamp(13px, 3.4cqmin, 22px); font-weight: 600; cursor: pointer; color: #fff; padding: 6px; overflow: hidden; }
+  .dw-button > button { flex: 1; border: 0; border-radius: calc(var(--r) * 1.5); font: inherit; font-size: clamp(11px, min(32cqh, 13cqw), 96px); font-weight: 600; cursor: pointer; color: #fff; padding: 6px; overflow: hidden; overflow-wrap: anywhere; line-height: 1.15; }
   .dw-button > button:hover { filter: brightness(1.1); } .dw-button > button:active { filter: brightness(.9); } .dw-button > button:disabled { opacity: .6; cursor: progress; }
   .dw-button > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .c-red { background: var(--red); } .c-orange { background: var(--orange); } .c-green { background: var(--green); } .c-blue { background: var(--blue); } .c-grey { background: var(--surface); color: var(--text) !important; }
-  .dw-list { display: flex; flex-direction: column; gap: 4px; }
+  .dw-list { display: flex; flex-direction: column; gap: 4px; font-size: clamp(11px, 6cqmin, 20px); }
+  .dw-list svg { width: 1.1em; height: 1.1em; }
   .dw-alarm { display: flex; gap: 8px; align-items: center; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 2px 0; cursor: pointer; }
   .dw-alarm:hover .dw-grow { text-decoration: underline; }
   .dw-grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dw-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--sec); }
   .dw-alarm.p1 .dw-dot { background: var(--red); } .dw-alarm.p2 .dw-dot { background: var(--orange); } .dw-alarm.p3 .dw-dot { background: var(--blue); }
-  .dw-state { display: flex; gap: 6px; align-items: center; white-space: nowrap; } .dw-state svg { width: 14px; height: 14px; flex: none; }
+  .dw-state { display: flex; gap: 6px; align-items: center; white-space: nowrap; } .dw-state svg { flex: none; }
   .dw-state.t-ok svg { color: var(--green); } .dw-state.t-bad svg { color: var(--red); } .dw-state.t-warn svg { color: var(--orange); } .dw-state.t-off svg { color: var(--sec); }
-  .dw-audio audio { width: 100%; height: 32px; }
   .dw-img { flex: 1; width: 100%; min-height: 0; border: 0; border-radius: var(--r); background: var(--group); }
   .dw-img { object-fit: contain; }
   .dw-image, .dw-web { padding: 4px; }
@@ -1563,7 +1563,8 @@
   .dash-edit .dw { cursor: grab; touch-action: none; } .dash-edit .dw * { pointer-events: none; }
   .dash-edit .dw.chosen { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
   .dash-edit .dw:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .dw-grip { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; border-radius: 3px 0 var(--r) 0; background: var(--accent); opacity: 0; cursor: nwse-resize; pointer-events: auto !important; }
+  .dw-grip { position: absolute; right: 3px; bottom: 3px; width: 14px; height: 14px; opacity: 0; cursor: nwse-resize; pointer-events: auto !important;
+    background: linear-gradient(135deg, transparent 0 50%, var(--accent) 50% 58%, transparent 58% 70%, var(--accent) 70% 78%, transparent 78% 88%, var(--accent) 88% 96%, transparent 96%); }
   .dash-edit .dw.chosen .dw-grip, .dash-edit .dw:hover .dw-grip { opacity: 1; }
   .dash-side { width: 260px; flex: none; display: flex; flex-direction: column; gap: 10px; padding-left: 2px; }
   .dash-colours { display: flex; gap: 8px; }
@@ -1572,5 +1573,6 @@
   .dash-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
   .dash-head > ak-field { width: 280px; } .dash-col { display: flex; flex-direction: column; } .dash-who { min-height: var(--ctl); } .dash-head > .grow { flex: 1; } .dash-head > :last-child { margin-right: 272px; } /* the end of the canvas: the settings beside it are 260 px and a gap of 12 */
   .dash-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .dash-target { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-target { align-self: stretch; min-width: 0; justify-content: flex-start; } .dash-target .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-side > * { min-width: 0; } .dash-gap { gap: 8px; } .dash-col > .pill { align-self: flex-start; }
 }
