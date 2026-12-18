@@ -943,7 +943,13 @@ is not loosened for it. Order of a release build: site offline build, copy to `w
 **Done means:** `cargo check --locked --all-targets` and `cargo test --locked` pass, `cargo clippy --locked
 --all-targets` has no warning, `tools\check-agents.ps1` passes, `node --check` passes for every changed module, the change was seen working in the page (dark and light theme where
 it has UI), an audit entry exists for every new write, `site\src\data\features.json` matches, and this
-file is updated. Do not restart a running service or run cargo while another agent works in the same
+file is updated.
+
+**While working, run what the change touches, not everything**: `cargo check`, and only the tests of that part
+(`cargo test --locked <words of the test names>`, `cargo test --locked --lib privacy::`); clippy and the whole run
+**once**, on the final state. A fix's test is taken out of the fix once with that filter, not with the whole run.
+Worktrees of one computer share one build folder (`CARGO_TARGET_DIR`, outside the repository), so no change starts from
+a cold build; cargo waits for another build in it rather than two building at once. Do not restart a running service or run cargo while another agent works in the same
 tree unless you were told to.
 
 ---
