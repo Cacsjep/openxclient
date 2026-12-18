@@ -416,6 +416,11 @@ impl Store {
         self.db().query_row("SELECT mime, data FROM map_pictures WHERE lower(id) = ?1", params![id.to_string()], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
     }
 
+    /// The size of one picture in bytes (0 when there is none), without reading it.
+    pub fn map_picture_len(&self, id: Uuid) -> i64 {
+        self.db().query_row("SELECT length(data) FROM map_pictures WHERE lower(id) = ?1", params![id.to_string()], |r| r.get(0)).optional().ok().flatten().unwrap_or(0)
+    }
+
     /// How many pictures there are and what they take of the database, without reading them.
     pub fn map_pictures_size(&self) -> (usize, i64) {
         self.db().query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM map_pictures", [], |r| Ok((usize::try_from(r.get::<_, i64>(0)?).unwrap_or(0), r.get::<_, i64>(1)?))).unwrap_or((0, 0))
@@ -442,47 +447,50 @@ impl Store {
         serde_json::from_str(&json).ok()
     }
 
-    /// Writes the entry and, in the same transaction, what happens to its key.
+    /// Writes the entry and, in the same transaction, what happens to its key (the routes use `try_change_tile_servers`).
+    #[cfg(test)]
     pub fn try_save_tile_server(&self, t: &mut crate::models::TileServer, key: KeyChange) -> Result<(), String> {
-        t.modified = Utc::now();
-        let sealed = match &key {
-            KeyChange::Set(plain) => Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the key for the account the service runs as")?))),
-            _ => None,
-        };
-        if matches!(key, KeyChange::Set(_)) {
-            t.key_set = true;
-        } else if matches!(key, KeyChange::Clear) {
-            t.key_set = false;
+        self.try_change_tile_servers(None, &mut [(t, key)])
+    }
+
+    /// Removes the entry `delete` (and its key) and writes the entries of `save` with what happens to each key, all in
+    /// one transaction: all of it happens or none, so that never two entries are the active one.
+    pub fn try_change_tile_servers(&self, delete: Option<Uuid>, save: &mut [(&mut crate::models::TileServer, KeyChange)]) -> Result<(), String> {
+        let mut rows = Vec::with_capacity(save.len());
+        for (t, key) in save.iter_mut() {
+            t.modified = Utc::now();
+            let sealed = match key {
+                KeyChange::Set(plain) => Some(format!("{FOR_ACCOUNT}{}", B64.encode(win::protect(plain.as_bytes()).ok_or("Windows could not encrypt the key for the account the service runs as")?))),
+                _ => None,
+            };
+            if matches!(key, KeyChange::Set(_)) {
+                t.key_set = true;
+            } else if matches!(key, KeyChange::Clear) {
+                t.key_set = false;
+            }
+            let json = serde_json::to_string(&**t).map_err(|e| format!("The service could not write down the tile server: {e}"))?;
+            rows.push((t.id, format!("tilekey:{}", t.id), json, sealed, matches!(key, KeyChange::Clear)));
         }
-        let json = serde_json::to_string(t).map_err(|e| format!("The service could not write down the tile server: {e}"))?;
-        let name = format!("tilekey:{}", t.id);
         let db = self.db();
         let done = (|| -> rusqlite::Result<usize> {
             let tx = db.unchecked_transaction()?;
-            tx.execute("INSERT INTO tile_servers(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json", params![t.id.to_string(), json])?;
-            match (&key, &sealed) {
-                (KeyChange::Set(_), Some(sealed)) => tx.execute("INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![name, sealed])?,
-                (KeyChange::Clear, _) => tx.execute("DELETE FROM settings WHERE key = ?1", params![name])?,
-                _ => 0,
-            };
+            if let Some(id) = delete {
+                tx.execute("DELETE FROM tile_servers WHERE lower(id) = ?1", params![id.to_string()])?;
+                tx.execute("DELETE FROM settings WHERE key = ?1", params![format!("tilekey:{id}")])?;
+            }
+            for (id, name, json, sealed, clear) in &rows {
+                tx.execute("INSERT INTO tile_servers(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json", params![id.to_string(), json])?;
+                if let Some(sealed) = sealed {
+                    tx.execute("INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![name, sealed])?;
+                } else if *clear {
+                    tx.execute("DELETE FROM settings WHERE key = ?1", params![name])?;
+                }
+            }
             tx.commit()?;
             Ok(1)
         })();
         drop(db);
         wrote("the tile server", done)
-    }
-
-    pub fn try_delete_tile_server(&self, id: Uuid) -> Result<(), String> {
-        let db = self.db();
-        let done = (|| -> rusqlite::Result<usize> {
-            let tx = db.unchecked_transaction()?;
-            tx.execute("DELETE FROM tile_servers WHERE lower(id) = ?1", params![id.to_string()])?;
-            tx.execute("DELETE FROM settings WHERE key = ?1", params![format!("tilekey:{id}")])?;
-            tx.commit()?;
-            Ok(1)
-        })();
-        drop(db);
-        wrote("the removal of the tile server", done)
     }
 
     /// The key of an entry in plain text, for the one call that sends it to the provider. None when there is none
@@ -615,6 +623,32 @@ mod tests {
         let log = crate::log::seen();
         assert!(log.iter().any(|l| l.contains("ERROR") && l.contains("the database did not take a write") && l.contains("an entry of the activity")), "the failed entry is an ERROR line");
         assert!(log.iter().any(|l| l.contains("Unique write test 7f3a") && l.contains(" audit ")), "the line of the entry is written all the same");
+    }
+
+    #[test]
+    fn tile_servers_are_changed_all_or_none_so_that_never_two_are_active() {
+        let store = Store::open(&temp("tiles")).unwrap();
+        let mut old = crate::models::TileServer { name: "Old".into(), active: true, ..Default::default() };
+        let mut dark = crate::models::TileServer { name: "Dark".into(), ..Default::default() };
+        store.try_save_tile_server(&mut old, KeyChange::Keep).unwrap();
+        store.try_save_tile_server(&mut dark, KeyChange::Keep).unwrap();
+        // The database refuses the second write of a change, as a full disk or a lock could.
+        store.db().execute_batch("CREATE TRIGGER refuse BEFORE UPDATE ON tile_servers WHEN json_extract(NEW.json, '$.name') = 'Old' BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
+        let mut new = crate::models::TileServer { name: "New".into(), active: true, ..Default::default() };
+        let mut off = old.clone();
+        off.active = false;
+        assert!(store.try_change_tile_servers(None, &mut [(&mut new, KeyChange::Keep), (&mut off, KeyChange::Keep)]).is_err());
+        let all = store.tile_servers();
+        assert_eq!(all.iter().filter(|t| t.active).map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Old"], "nothing of the failed change was kept");
+        assert!(all.iter().all(|t| t.name != "New"));
+        store.db().execute_batch("DROP TRIGGER refuse;").unwrap();
+        // Deleting an entry and clearing where it was the dark one is one change too.
+        let mut day = crate::models::TileServer { name: "Day".into(), dark: Some(dark.id), ..Default::default() };
+        store.try_save_tile_server(&mut day, KeyChange::Keep).unwrap();
+        let mut cleared = day.clone();
+        cleared.dark = None;
+        store.try_change_tile_servers(Some(dark.id), &mut [(&mut cleared, KeyChange::Keep)]).unwrap();
+        assert!(store.tile_server(dark.id).is_none() && store.tile_server(day.id).unwrap().dark.is_none());
     }
 
     fn stored_password(store: &Store) -> String {

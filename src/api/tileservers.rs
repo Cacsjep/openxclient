@@ -296,14 +296,12 @@ fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTim
     if all.iter().any(|x| x.id != t.id && x.name.eq_ignore_ascii_case(&t.name)) {
         return Err(conflict(format!("A tile server named “{}” exists already.", t.name)));
     }
-    kept(app.store.try_save_tile_server(t, key))?;
-    if t.active {
-        for mut other in all.into_iter().filter(|x| x.id != t.id && x.active) {
-            other.active = false;
-            kept(app.store.try_save_tile_server(&mut other, KeyChange::Keep))?;
-        }
-    }
-    Ok(())
+    // The entry and the end of the earlier active one are written together: never two are the active one.
+    let mut others: Vec<TileServer> = if t.active { all.into_iter().filter(|x| x.id != t.id && x.active).collect() } else { vec![] };
+    others.iter_mut().for_each(|o| o.active = false);
+    let mut save: Vec<(&mut TileServer, KeyChange)> = vec![(t, key)];
+    save.extend(others.iter_mut().map(|o| (o, KeyChange::Keep)));
+    kept(app.store.try_change_tile_servers(None, &mut save))
 }
 
 /// `GET /api/viewitems/tileservers`: every entry. A key is never in it, only whether there is one.
@@ -330,7 +328,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "tile server changes", CHANGES_A_MINUTE)?;
     let before = app.store.tile_server(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server changed", &before.name, &e); e };
-    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
+    super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
     let others = app.store.tile_servers();
     let (mut t, key) = shaped(asked, &before, &others, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
     let parts = changes(&before, &t, &key);
@@ -349,14 +347,11 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let t = app.store.tile_server(id).ok_or_else(|| not_found(WHAT))?;
     let written = {
         let _editing = app.store.editing();
-        let done = kept(app.store.try_delete_tile_server(id));
-        if done.is_ok() {
-            for mut other in app.store.tile_servers().into_iter().filter(|x| x.dark == Some(id)) {
-                other.dark = None;
-                let _ = kept(app.store.try_save_tile_server(&mut other, KeyChange::Keep));
-            }
-        }
-        done
+        // The entry goes, and the entries that had it as their dark one have none, in one write.
+        let mut users: Vec<TileServer> = app.store.tile_servers().into_iter().filter(|x| x.dark == Some(id)).collect();
+        users.iter_mut().for_each(|o| o.dark = None);
+        let mut save: Vec<(&mut TileServer, KeyChange)> = users.iter_mut().map(|o| (o, KeyChange::Keep)).collect();
+        kept(app.store.try_change_tile_servers(Some(id), &mut save))
     };
     note(&app, &who, "Tile server deleted", &t.name, &written);
     written?;

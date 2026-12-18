@@ -181,6 +181,9 @@ fn area(v: &Value, kind: &str) -> Result<Value, String> {
 /// The items of a map as they are kept: `{v: 1, cameras, links, areas}`, every item checked, only its keys. A map made
 /// before the areas has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
+    if !v.is_object() {
+        return Err("The items of a map are an object with cameras, links and areas.".into());
+    }
     let list = |key: &str, most: usize, what: &str| -> Result<Vec<Value>, String> {
         match v.get(key) {
             None | Some(Value::Null) => Ok(vec![]),
@@ -233,7 +236,9 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
     let seen = me.sees(&app, false).await;
-    let others: HashMap<String, Vec<String>> = app.store.map_heads().into_iter().map(|(id, _, _, of)| (id.to_string(), of)).collect();
+    let store = app.store.clone();
+    let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
+    let others: HashMap<String, Vec<String>> = heads.into_iter().map(|(id, _, _, of)| (id.to_string(), of)).collect();
     Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "items": for_viewer(m.items, seen.as_deref(), &roles, &others) })))
 }
 
@@ -345,15 +350,19 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
 
 /// Writes a new map, unless there are as many as there may be or one has its name.
 fn write_new(app: &App, m: &mut Map) -> Result<(), ApiError> {
-    let _editing = app.store.editing();
-    let all = app.store.map_heads();
+    write_new_in(&app.store, m)
+}
+
+fn write_new_in(store: &crate::store::Store, m: &mut Map) -> Result<(), ApiError> {
+    let _editing = store.editing();
+    let all = store.map_heads();
     if all.len() >= MAPS_AT_MOST {
         return Err(conflict(format!("There are {MAPS_AT_MOST} maps already, the most there may be.")));
     }
     if all.iter().any(|x| x.1.eq_ignore_ascii_case(&m.name)) {
         return Err(conflict(format!("A map named “{}” exists already.", m.name)));
     }
-    kept(app.store.try_save_map(m))
+    kept(store.try_save_map(m))
 }
 
 /// `GET /api/viewitems/maps`: every map without its items, with the names of Milestone's roles.
@@ -388,7 +397,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     not_too_often(&me.user, "map changes", CHANGES_A_MINUTE)?;
     let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map changed", &before.name, &e); e };
-    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
+    super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
     let names = role_names(&app, &me).await.map_err(&refused)?;
     let mut m = shaped(asked, &before, &names, false).map_err(&refused)?;
     let parts = changes(&before, &m, &names);
@@ -422,8 +431,10 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     let name = name_of(asked.name.as_deref(), "A map", NAME_AT_MOST).inspect_err(|e| note_refused(&app, &who, "Map copied", &from.name, e))?;
     let mut m = Map { id: Uuid::new_v4(), name, ..from.clone() };
     // The picture is copied with the plan, as long as the pictures take no more room than they may.
-    let picture = app.store.map_picture(from.id).filter(|_| !from.picture.is_empty());
-    let (_, taken) = app.store.map_pictures_size();
+    let store = app.store.clone();
+    let from_id = from.id;
+    let (picture, taken) = tokio::task::spawn_blocking(move || (store.map_picture(from_id), store.map_pictures_size().1)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be read"))?;
+    let picture = picture.filter(|_| !from.picture.is_empty());
     if picture.as_ref().is_some_and(|p| taken + i64::try_from(p.1.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST) {
         let e = conflict("The pictures of the floor plans take as much room as they may. Remove one first.");
         note_refused(&app, &who, "Map copied", &from.name, &e);
@@ -432,10 +443,16 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     if picture.is_none() {
         m.picture = String::new();
     }
-    let written = write_new(&app, &mut m).and_then(|()| match &picture {
-        Some((mime, data)) => kept(app.store.try_save_map_picture(m.id, mime, data)),
-        None => Ok(()),
-    });
+    let store = app.store.clone();
+    let (written, m) = tokio::task::spawn_blocking(move || {
+        let written = write_new_in(&store, &mut m).and_then(|()| match &picture {
+            Some((mime, data)) => kept(store.try_save_map_picture(m.id, mime, data)),
+            None => Ok(()),
+        });
+        (written, m)
+    })
+    .await
+    .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map could not be written"))?;
     note(&app, &who, "Map copied", &format!("{} → {}", from.name, m.name), &written);
     written?;
     Ok(Json(json!(m)))
@@ -530,21 +547,25 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
         return Err(refused(bad("Only a floor plan has a picture.")));
     }
     let (mime, w, h) = picture_checked(&body).map_err(|e| refused(bad(e)))?;
-    let written = {
-        let _editing = app.store.editing();
-        let (count, size) = app.store.map_pictures_size();
-        let old = app.store.map_picture(id).map_or(0, |p| i64::try_from(p.1.len()).unwrap_or(0));
+    let store = app.store.clone();
+    let bytes = body.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        let _editing = store.editing();
+        let (count, size) = store.map_pictures_size();
+        let old = store.map_picture_len(id);
         let has = old > 0;
-        match app.store.map(id) {
+        match store.map(id) {
             None => Err(not_found(WHAT)),
             Some(_) if !has && count >= PICTURES_COUNT_AT_MOST => Err(conflict(format!("There are {PICTURES_COUNT_AT_MOST} pictures already, the most there may be."))),
-            Some(_) if size - old + i64::try_from(body.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
-            Some(mut m) => kept(app.store.try_save_map_picture(id, mime, &body)).and_then(|()| {
+            Some(_) if size - old + i64::try_from(bytes.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
+            Some(mut m) => kept(store.try_save_map_picture(id, mime, &bytes)).and_then(|()| {
                 m.picture = Uuid::new_v4().simple().to_string();
-                kept(app.store.try_save_map(&mut m)).map(|()| m)
+                kept(store.try_save_map(&mut m)).map(|()| m)
             }),
         }
-    };
+    })
+    .await
+    .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be written"))?;
     note(&app, &who, "Map picture set", &format!("{}: {}, {w} × {h} pixels, {} KB", before.name, if mime == "image/png" { "PNG" } else { "JPEG" }, body.len().div_ceil(1024)), &written);
     Ok(Json(json!(written?)))
 }
@@ -610,6 +631,14 @@ mod tests {
 
     fn with(camera: Value, kind: &str) -> Result<Value, String> {
         checked(&json!({ "cameras": [camera] }), kind)
+    }
+
+    #[test]
+    fn items_that_are_no_object_are_refused_and_not_saved_as_an_empty_map() {
+        for items in [json!(5), json!("cameras"), json!([{ "id": "a" }]), json!(true)] {
+            assert!(checked(&items, "geo").is_err(), "{items}");
+        }
+        assert!(checked(&json!({}), "geo").is_ok());
     }
 
     fn jpeg_of(w: u16, h: u16, before: &[u8]) -> Vec<u8> {

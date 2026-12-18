@@ -2578,6 +2578,11 @@ struct Saved<T> {
 
 pub(crate) const OPEN_AGAIN: &str = "Open it again to see it as it is now, and make the change there.";
 
+/// The `modified` a change must name: what the page read. Without it the check of `unchanged_since` would not run.
+pub(crate) fn must_name_modified(seen: Option<DateTime<Utc>>) -> Result<DateTime<Utc>, ApiError> {
+    seen.ok_or_else(|| bad("A change names what it was made from (modified). Open it again and make the change there."))
+}
+
 /// Refuses to write over what somebody else wrote since the page read it. A page that does not say
 /// what it saw is taken as it is. `then` says what to do about it.
 pub(crate) fn unchanged_since(seen: Option<DateTime<Utc>>, now: DateTime<Utc>, what: &str, then: &str) -> Result<(), ApiError> {
@@ -10304,18 +10309,20 @@ mod tests {
         assert_eq!((status, &renamed["keySet"]), (200, &json!(true)), "{renamed}");
         answers.push(renamed.to_string());
         assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 3", "modified": made["modified"] }).to_string()).await.0, 409);
-        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "key": "Another Key" }).to_string()).await.0, 400, "a key has no space");
+        let modified_of = |id: &Value| app.store.tile_server(Uuid::parse_str(id.as_str().unwrap()).unwrap()).unwrap().modified;
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 4" }).to_string()).await.0, 400, "a change without `modified` skips the check of a stale page");
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "key": "Another Key", "modified": modified_of(&made["id"]) }).to_string()).await.0, 400, "a key has no space");
         let (status, dark) = ask_json(at, "POST", all, &admin, &json!({ "name": "Dark", "url": "https://dark.example.org/{z}/{x}/{y}.png", "active": true }).to_string()).await;
         assert_eq!(status, 200, "{dark}");
         let active: Vec<String> = app.store.tile_servers().into_iter().filter(|t| t.active).map(|t| t.name).collect();
         assert_eq!(active, ["Dark"]);
         assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "streets 2", "url": "https://x.example.org/{z}/{x}/{y}" }).to_string()).await.0, 409);
         // Its key goes with it, and the entry that had it as its dark one has none then.
-        let (status, paired) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "dark": dark["id"] }).to_string()).await;
+        let (status, paired) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "dark": dark["id"], "modified": modified_of(&made["id"]) }).to_string()).await;
         assert_eq!((status, &paired["dark"]), (200, &dark["id"]), "{paired}");
         assert_eq!(ask(at, "DELETE", &one(&dark["id"]), &admin, "").await.0, 200);
         assert_eq!(app.store.tile_server(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).unwrap().dark, None);
-        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "clearKey": true, "url": "https://tiles.example.org/{z}/{x}/{y}.png" }).to_string()).await.0, 200);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "clearKey": true, "url": "https://tiles.example.org/{z}/{x}/{y}.png", "modified": modified_of(&made["id"]) }).to_string()).await.0, 200);
         assert_eq!(app.store.tile_key(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()), None);
         assert_eq!(app.store.setting(&format!("tilekey:{}", made["id"].as_str().unwrap())), None);
         assert_eq!(ask(at, "DELETE", &one(&made["id"]), &admin, "").await.0, 200);
@@ -10393,14 +10400,15 @@ mod tests {
         assert_eq!(ask(at, "GET", "/api/viewing/maptiles/not-an-id/1/0/0", &anna, "").await.0, 404);
         assert_eq!(ask(at, "GET", &format!("/api/viewing/maptiles/{}/1/0/0", Uuid::new_v4()), &anna, "").await, (404, "This tile server is not in use.".into()));
         assert_eq!(sent(), before);
-        // An entry that is not the active one (or its dark one) gives nothing; and a few calls at once for one user, not more.
+        // An entry that is not the active one (or its dark one) gives nothing; and calls beyond the places of a user wait for one.
         let mut other = TileServer { name: "Other".into(), url: entry.url.clone(), ..Default::default() };
         app.store.try_save_tile_server(&mut other, crate::store::KeyChange::Keep).unwrap();
         assert_eq!(ask(at, "GET", &format!("/api/viewing/maptiles/{}/1/0/0", other.id), &anna, "").await, (404, "This tile server is not in use.".into()));
         let slow_path = path(8);
         let slow = futures::future::join_all((0..12).map(|_| ask(at, "GET", &slow_path, &anna, ""))).await;
         let count = |status: u16| slow.iter().filter(|a| a.0 == status).count();
-        assert_eq!((count(200), count(429)), (8, 4), "{:?}", slow.iter().map(|a| a.0).collect::<Vec<_>>());
+        // More than a few at once wait for a place and are served; they are refused only after 5 s without one (`tiles` unit test).
+        assert_eq!((count(200), count(429)), (12, 0), "{:?}", slow.iter().map(|a| a.0).collect::<Vec<_>>());
         // An address that was changed in the database to one that may not be called is not called either.
         let mut tampered = TileServer { url: format!("https://{}/{{z}}/{{x}}/{{y}}.png", std::net::Ipv4Addr::new(10, 0, 0, 5)), ..entry.clone() };
         app.store.try_save_tile_server(&mut tampered, crate::store::KeyChange::Keep).unwrap();
