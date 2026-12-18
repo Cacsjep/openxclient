@@ -110,5 +110,6 @@ meant to hide, it shows nothing. Use Smart Client for these cameras.
 
 ## Not built
 
-Audio (listening and talking), bookmarks, evidence locks, smart search and maps. Use Smart Client. Alarms are
+Audio (listening and talking), smart search and maps. Use Smart Client. Bookmarks and evidence locks are on the
+timeline of the [Archive](../archive/). Alarms are
 in the Viewing mode: see [Alarms](../alarms/).

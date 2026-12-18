@@ -2714,9 +2714,9 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   viewGroups/<id>/viewGroups {name, description}`, `PATCH viewGroups/<id> {name}` (sent once, `change_once`), each read back (a
   rename Milestone answered and did not keep is 502). A group at the top, the private one included, is not renamed or deleted here.
   A folder is deleted only while empty: its views are asked for by themselves too (`viewGroups/<id>/views`), and one that holds
-  something is refused with what it holds. [U] **built, to be measured**: Milestone's answers to that `POST` and `PATCH` (the id in
-  `result`, a name twice in one group, rights of a user who is no administrator) were never sent to a real system; `DELETE
-  viewGroups/<id>` is measured (below).
+  something is refused with what it holds. [M] 2026 R2, 2026-12-18, through the product as an administrator: the `POST` answered
+  201 in 29 ms and the folder was read back; a view was moved twice (made anew, the old one deleted). [U] the `PATCH` of a
+  rename, a name twice in one group, rights of a user who is no administrator; `DELETE viewGroups/<id>` is measured (below).
 - [M] `GET viewGroups` lists the top level (`id`, `name`, `displayName`, `description`,
   `lastModified`, `viewGroupDataXml`; no `relations.parent`). [M] A top-level group read **by its id**
   (`viewGroups/<id>`, with or without `includeChildren`) has no `relations.parent` either, only
@@ -3315,7 +3315,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   the rule actions new device settings, remote recordings between two times, event on another site, archiving and Matrix (6.17), an
   output switched by hand (only against a stand-in, 6.8).
 - Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
-- Folders of views made and renamed, and a view moved to another folder (6.13): built with stand-ins, never sent to a real system.
+- A folder of views renamed (6.13): built with stand-ins, never sent to a real system. (Made and a view moved: tried 2026-12-18.)
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,

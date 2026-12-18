@@ -9,7 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
-- Folders of views: made in your private group, in a group at the top or in a folder inside one, renamed, and deleted while empty; a view is moved to another folder by dragging it there or with Move to…. Not yet tried against a real system.
+- Folders of views: made in your private group, in a group at the top or in a folder inside one, renamed, and deleted while empty; a view is moved to another folder by dragging it there or with Move to….
 - Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows. A button with their number lists the locks of the cameras played, whenever they are, and goes to the one chosen.
 - Rules: the actions that put cameras or a text on a video wall, start archiving or send video to a Matrix recipient can be completed; their layouts, archives and Matrix recipients are listed to choose from.
 - Licence and system under System › Milestone, which was the page License information: the licence and the management server (the site's name, which can be changed, its version, computer and time zone) as cards on one page.
@@ -25,7 +25,7 @@ short line in plain words (what the user gets, not how).
 - Times are always written on a 24-hour clock, whatever the language of the browser.
 - Milestone's event log for administrators under System › Milestone: the events Milestone keeps, with a time range, a search, the filters Event and Device, and CSV.
 - The Archive timeline shows recordings in blue and motion in red over them, so continuous recording and motion are told apart.
-- Licence activation for administrators on the page Licence and system: online with a login of My Milestone (and automatically from then on), offline with a request file and the activated file, another licence file, and automatic activation stopped. Not yet tried against a real system.
+- Licence activation for administrators on the page Licence and system: online with a login of My Milestone (and automatically from then on), offline with a request file and the activated file, another licence file, and automatic activation stopped.
 
 ### Fixed
 

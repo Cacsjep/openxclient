@@ -59,7 +59,7 @@ function pages(admin) {
       { title: 'Two modes, one key', art: 'modes', text: ['Configuration holds the settings of Milestone and of OpenXClient. Viewing holds cameras live and recorded, alarms and exports. The round button at the top right switches between them.', key()] },
       { title: 'User groups and work schedules', art: 'shifts', text: ['XProtect has no groups for basic users, so OpenXClient keeps named lists of its own.', 'A work schedule names who works when: its basic users can sign in during their shift and are deactivated outside it. A group can also ask its members for a reason before they play back or export recordings.'] },
       { title: 'Roles at a glance', art: 'roles', text: ['All roles stand in one table: who is in which, and what each may do by area.', 'The role editor shows for each device where a permission comes from: the device itself, a group or the role’s overall security. A user in more than one role is marked, as Milestone adds up their permissions.'] },
-      { title: 'What stays in Milestone’s clients', art: 'beside', text: ['Licence activation, Smart Wall, evidence lock and webhooks stay in the Management Client, and so does making client profiles.', ...docsLine()] },
+      { title: 'What stays in Milestone’s clients', art: 'beside', text: ['Smart Wall, evidence lock profiles and webhooks stay in the Management Client, and so does making client profiles.', ...docsLine()] },
     ];
   }
   return [
@@ -67,7 +67,7 @@ function pages(admin) {
     { title: 'Two modes, one key', art: 'modes', text: ['Viewing holds cameras live and recorded, alarms and exports. Configuration shows what Milestone lets you see and change. The round button at the top right switches between them.', key()] },
     { title: 'Live, archive and export', art: 'archive', text: ['Several cameras play back on one clock, with a timeline of recordings and motion. Everything you pick opens in a tab, and a sequence shows the tabs in turn.', 'An export writes MP4, Matroska or still images of up to 16 cameras and 24 hours.'] },
     { title: 'Alarms beside the pictures', art: 'alarms', text: ['In the Viewing mode the switch Cameras | Alarms at the foot of the side shows the alarms you may see, with the number of new ones.', 'An alarm opens with its cameras, live or from its moment, and your grid stays as it is. Acknowledge, put on hold, close, assign or comment, one alarm or many at once.'] },
-    { title: 'What stays in Milestone’s clients', art: 'beside', text: ['Audio, bookmarks, evidence locks, smart search and maps stay in the Smart Client. Exports here carry no audio, and the XProtect format with its signature and password is made there too.', ...docsLine()] },
+    { title: 'What stays in Milestone’s clients', art: 'beside', text: ['Audio, smart search and maps stay in the Smart Client. Exports here carry no audio, and the XProtect format with its signature and password is made there too.', ...docsLine()] },
   ];
 }
 
