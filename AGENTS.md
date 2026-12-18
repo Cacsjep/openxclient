@@ -489,6 +489,7 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
     of the first such reading; section 2.6).
   - `takenOver` (data of the earlier name taken over, or not wanted; below), `leftRoleMembersNoted`
     (the one-time Activity note about role members an early version left behind).
+  - `licenceLogin`: `{user, time}` of the last online licence activation that worked here (5.5).
   - `report`, `report.lastDaily` (written by the daily run only), `report.folderSaid` (the day the
     Activity entry about an unwritable report folder was made), `vmsInstanceId`.
   - `tourShown`: `{time, user}` of the one showing of the first-start tour (4.5); written once
@@ -1710,8 +1711,11 @@ code is shown in full to administrators and as dots plus the last four character
   field (`{"field":["sentence"]}`) never names a field named like a secret (`milestone::validation`),
   and a SOAP fault says only its own sentence, cut before any markup and scrubbed (`remove_rule`).
 - Factory logins tried by a scan are kept in memory for about 30 minutes, then dropped.
-- The login of My Milestone for licence activation (6.9) goes to Milestone once and is never kept, logged or written to
-  Activity, nor its user name.
+- The login of My Milestone for licence activation (6.9) goes to Milestone once. Its password is never kept, logged or
+  written to Activity. Its **user name** is kept after an online activation that worked (setting `licenceLogin`, owner's
+  decision 2026-12-18: Milestone does not say which login automatic activation uses) and shown to administrators only
+  (`activatedAs` of `GET /api/licenses`); never in the log or Activity, and the server report takes it out as a whole word
+  whatever its length.
 
 ### 5.6 Certificate
 

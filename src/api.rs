@@ -6185,6 +6185,13 @@ mod tests {
         for secret in ["Licence-Secret-7701", "Refused-Secret-7705", "owner@mail.example"] {
             assert!(!everything.contains(secret), "the login of My Milestone is nowhere: {secret}");
         }
+        // Its user name, and only that, is kept after the activation that worked: shown to administrators, to nobody else.
+        assert_eq!(licenses::login_kept(&app.store).map(|v| v["user"].clone()), Some(json!("owner@mail.example")));
+        assert!(!app.store.setting(licenses::LOGIN_KEPT).unwrap_or_default().contains("Secret"));
+        let (_, page) = ask(at, "GET", "/api/licenses", &boss, "").await;
+        assert!(page.contains("\"activatedAs\":{") && page.contains("owner@mail.example"), "{page}");
+        let (_, page) = ask(at, "GET", "/api/licenses", &[("Cookie", "oxc_session=sub-licence-7703"), json], "").await;
+        assert!(!page.contains("owner@mail.example") && !page.contains("activatedAs"), "{page}");
 
         // A request that hands out no file says so, and Activity has it as not done.
         let (milestone, _) = licence_milestone(false);

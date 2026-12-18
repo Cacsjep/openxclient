@@ -48,7 +48,10 @@ function activation(last, shown) {
     const user = field('User name of My Milestone', { autocomplete: 'username' });
     const pass = field('Password', { type: 'password', autocomplete: 'current-password' });
     const automatic = h('ak-check', { checked: last().product?.activationAutomatic === true || null }, 'Activate automatically from now on');
-    return formDialog({ title: 'Activate the licence online', body: [h('p', { class: 'ak-ask' }, 'The management server sends the licence to Milestone with this login and takes what comes back. The login is not kept.'), user, pass, automatic],
+    const before = last().activatedAs;
+    // The user name of the last activation here, as a grey line: Milestone does not say which login it uses.
+    const was = before?.user ? h('p', { class: 'hint' }, `Last activated here as ${before.user}${before.time ? `, ${when(before.time, 'date')}` : ''}`) : null;
+    return formDialog({ title: 'Activate the licence online', body: [h('p', { class: 'ak-ask' }, 'The management server sends the licence to Milestone with this login and takes what comes back. The password is not kept.'), user, was, pass, automatic],
       primary: { label: 'Activate', async run() {
         if (!user.value.trim() || !pass.value) throw new Error('Give the user name and password of My Milestone.');
         await send('activate', { userName: user.value.trim(), password: pass.value, automatic: !!automatic.checked });
@@ -152,7 +155,7 @@ function licences(head, box, l) {
   const code = fact('Software license code', p.slc, 'lic-v');
   if (code && l.slcMasked) code.dataset.tip = 'Only administrators see the whole code.';
   const rows = [fact('Product', p.name), code, fact('Milestone Care', [p.careLevel, p.careId && `ID ${p.careId}`].filter(Boolean).join(' · ')),
-    fact('Activation', p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '')];
+    fact('Activation', [p.activationAutomatic === true ? 'Automatic' : p.activationAutomatic === false ? 'Manual' : '', l.activatedAs?.user].filter(Boolean).join(' · '))];
   fill(head, l.warnings.map((w) => h('ak-banner', { kind: w.level === 'bad' ? 'bad' : 'warn' }, w.text)));
   const note = l.details.some((x) => x.note) ? h('p', { class: 'hint' }, l.details.filter((x) => x.note).map((x) => `${x.type}: ${x.note}`).join(' · ')) : null;
   fill(box,

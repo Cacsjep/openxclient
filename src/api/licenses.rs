@@ -303,12 +303,16 @@ pub(super) async fn read(client: &Milestone, whole: bool) -> Result<[Value; 4], 
 }
 
 /// `GET /api/licenses`: the page, read with the login of who looks.
-pub async fn get_page(Extension(me): Extension<Me>) -> R {
+pub async fn get_page(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let [info, products, overview, details] = read(&me.client, true).await.map_err(|e| match e.status {
         Some(401 | 403) => fail(StatusCode::FORBIDDEN, NOT_ALLOWED),
         _ => ApiError::from(e),
     })?;
-    Ok(Json(page(&info, &products, &overview, &details, me.admin)))
+    let mut answer = page(&info, &products, &overview, &details, me.admin);
+    if me.admin {
+        answer["activatedAs"] = login_kept(&app.store).unwrap_or(Value::Null);
+    }
+    Ok(Json(answer))
 }
 
 /// `GET /api/licenses/devices`: the figures of the device licences for the Overview and for
@@ -338,6 +342,15 @@ pub(crate) const ADMINS_ONLY: &str = "Only members of the Administrators role in
 const FILE_AT_MOST: usize = 1_400_000;
 /// How long a licence task is followed; activation online asks Milestone's own servers.
 const TASK_WITHIN: Duration = Duration::from_secs(120);
+/// The setting with the user name of My Milestone of the last online activation that worked here, and when: Milestone
+/// does not say which login automatic activation uses (6.9), so an administrator sees the one given here. Never the
+/// password; never in the log, Activity or the server report (owner's decision, 2026-12-18).
+pub(crate) const LOGIN_KEPT: &str = "licenceLogin";
+
+/// The user name kept in `LOGIN_KEPT`, if any.
+pub(crate) fn login_kept(store: &crate::store::Store) -> Option<Value> {
+    store.setting(LOGIN_KEPT).and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(|v| v["user"].as_str().is_some_and(|u| !u.is_empty()))
+}
 
 /// What an administrator asks to be done with the licence, checked.
 enum Act {
@@ -492,8 +505,15 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, axum::ext
     };
     note(&app, &me.user, action, &detail, &done);
     done?;
+    if let Act::Online { user, .. } = &act {
+        let kept = json!({ "user": user, "time": chrono::Utc::now().timestamp_millis() }).to_string();
+        if let Err(said) = app.store.try_set_setting(LOGIN_KEPT, &kept) {
+            crate::error!("the user name of the licence activation was not kept {}", crate::log::kv("said", &said));
+        }
+    }
     let [info, products, overview, details] = read(&me.client, true).await?;
     let mut answer = page(&info, &products, &overview, &details, true);
+    answer["activatedAs"] = login_kept(&app.store).unwrap_or(Value::Null);
     if let Some(file) = file {
         answer["file"] = json!(file);
     }

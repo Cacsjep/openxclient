@@ -230,7 +230,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const markIn = ctl(I.markIn, 'Start of the export here (I)', () => mark('from'));
   const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
   const exportBtn = h('button', { class: 'pill', type: 'button', disabled: true, onclick: () => exportSpan() }, 'Export…');
-  const exportBox = h('div', { class: 'vw-export', hidden: true, role: 'group', 'aria-label': 'Export' }, markIn, markOut, exportBtn);
+  // Takes the marks away, beside Export… while one is set.
+  const clearMarks = ctl(ic('close'), 'Clear the export marks', () => { marks = { from: null, to: null }; paintMarks(); });
+  clearMarks.hidden = true;
+  const exportBox = h('div', { class: 'vw-export', hidden: true, role: 'group', 'aria-label': 'Export' }, markIn, markOut, exportBtn, clearMarks);
   // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
   const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
   bookBtn.hidden = true;
@@ -1457,6 +1460,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     exportBtn.dataset.tip = whole ? `Export ${lengthText(marks.to - marks.from)} of ${cam?.name || 'this camera'}` : 'Set the start and the end of the span first';
     markIn.classList.toggle('on', marks.from !== null);
     markOut.classList.toggle('on', marks.to !== null);
+    clearMarks.hidden = marks.from === null && marks.to === null;
   }
   function mark(which) {
     if (!session || !exportCam()) return;
