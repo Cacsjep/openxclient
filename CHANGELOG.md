@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Map**: The Viewing mode shows your cameras and what they cover on the map of your Smart Client profile; see the docs for the limits.
+
 ### Fixed
 
 - **Recorded bit rate**: Recorded counts only the cameras that are recording now, so it no longer equals Incoming.

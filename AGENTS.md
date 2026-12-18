@@ -293,6 +293,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\external.rs` | Sign-in through an external identity provider (5.8): `Flows` (sign-ins on their way, what is known of Milestone's identity server: `known`, `taken`), routes `signin/providers`, `start`, `finish`; `own_address` (where the browser comes back to), `for_browser` (Milestone's address as the browser reaches it), `check_id_token`, `name_here`. |
 | `api\loginproviders.rs` | The provider, its registered claims and the claims of a role at Milestone (6.1), `admin_only`, with the user's own login: allow-list `Asked` / `wanted`, the redirect addresses (`address`), which roles go by a claim (`list`). |
 | `api\licenses.rs` | Licence pages (information, overview, details, installed products, device licence use; `add_on`, `shown`); activation by an administrator (`act`: online, stop automatic, request file, activated file, another licence file; 6.9). |
+| `api\map.rs` | The map of the Viewing mode (6.19), `GET /api/viewing/map` (`map`): the background of the user's Smart Client profile (`background_of`: OpenStreetMap when `Available` and https; `profile_of`: the profile of the user's first role by name, else the default; profiles and roles kept in `KEPT`), the enabled cameras the user may see that have a place (`place`) with what they cover (`degrees`: turns to degrees), the saved locations. |
 | `api\locks.rs` | Evidence locks of cameras (6.13), with the user's own token of `Login`: `list` (`MarkedDataSearch` for the cameras of a timeline, or with `all` every lock of them whenever it is, only those whose evidence locks the user may see, with `may` per camera), `create` (`MarkedDataGetNewReference`, then `MarkedDataCreate` of type 2), `remove` (after `MarkedDataGet`, the right on every camera of the lock), the three rights of the camera asked first (`right`), times and texts checked (`checked`), Milestone's status in words (`outcome`). |
 | `api\bookmarks.rs` | Bookmarks of cameras (6.13), with the user's own token of `Login`: `list` (`BookmarkSearchTime2` for the cameras of a timeline, only those whose bookmarks the user may see, with `may` per camera), `create` (`BookmarkGetNewReference`, then `BookmarkCreate`), `change` and `remove` (each after `BookmarkGet`), the four rights of the camera asked first (`right`), times and texts checked (`checked`). |
 | `api\dashboards.rs` | Dashboards (4.5), OpenXClient's own (table `dashboards`, `models::Dashboard`): for administrators (`viewitems/dashboards`) `list`, `one`, `create`, `change` (`modified` compared, name once), `copy`, `remove`, each audited (`words`, `changes`); for every signed-in user `seen` and `seen_one` (`viewing/dashboards`: only those of the user's roles, `roles_of`, `sees`; 403 for one not shared, 404 for one that is gone; `SHOWN_A_MINUTE`; read off the request workers, the list by `Store::dashboard_heads` without widgets, one by its id; `for_viewer`: who is no administrator gets a button without the name of its target and only the inputs and outputs they may read). The allow-list of its widgets (`checked`, `widget`: an Inputs and outputs widget names 1 to 20 by kind and id, `DEVICES_AT_MOST`; `address`: https only, no login in it, never loopback or the host the page was opened with, `own_host`), and of its roles (Milestone's, `shaped`). The cell of a view that names one by its id (`item`, `reference`, `DASHBOARD_ITEM`); `put_in`: a save of a view names only dashboards that are there and shared with who saves it. |
@@ -399,6 +400,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, the patrolling profiles, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetsPane` (the presets as rows with a ⋯ menu, below them the patrolling profiles: the content of the dialog "Edit presets…" and the tab Presets of a camera page). |
 | `patrols.js` | Patrolling profiles: `patrolList` (a card per profile in the look of the Storage tab: preset → after N seconds → preset …, from the top again, what comes when it ends), the dialog of one (`profileDialog`: rows with a grip, dragged or moved with ↑ ↓; presets added through `pickDialog`, several at once), `patrolEntries` (Start and Stop patrolling for the menu of a live cell; waits 1.5 s at most for `running`). |
 | `alarms.js` | Alarm panel of the Viewing mode (`alarmCenter`, `alarmPictures`; 4.5): `onCount({count, newest, top})` hands the strip of `view.js` the New alarms, `focusList`; more than 100 alarms go out in parts of 100 (`inParts`). |
+| `map.js` | The map of the Viewing mode (`mapView`: a tab of the kind `map`, `#viewing/map`, and a cell of Smart Map in a view; 4.5): XYZ tiles of the address `viewing/map` names, in Web Mercator, drawn here without a library; camera marks in the colour of their state (`paint`, after each reading of the states of `view.js`) with their cones in SVG; Go to (all cameras, saved locations by their scale); drag, wheel, double click, keys. Read when shown and every five minutes while it is. |
 | `alarmstats.js` | The tab Alarm statistics (`alarmStats`): counts the rows of `alarms/stats` by time, camera, priority and state, by the clock of the browser. |
 | `exports.js` | Export dialog (`ask`, built of parts, each with its element and its share of the request) and the list of the user's exports with progress (`exportsCenter`). |
 | `reasons.js` | The reason before recordings are opened (5.7): `askReason`, `openArchive`, `reasonOwed`, `heldReason`, `forgetReason`, `whenAsked`, `reasonOf`. |
@@ -607,7 +609,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | 120 | current tasks (`GET /api/tasks`, the round button asks every 10 s); bookmarks read; evidence locks read for a part of a timeline; dashboards shown (the list `viewing/dashboards` and one dashboard, together; on a 429 the list leaves its heading out and a tab or cell says the sentence); PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | states of inputs and outputs (`status/io`: a widget asks every 15 s; on a 429 the page waits a minute) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
-   | 60 | checks of the redirect address (page External identity provider); values of the filters of the event log; PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
+   | 60 | the map (`viewing/map`); checks of the redirect address (page External identity provider); values of the filters of the event log; PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
    | 30 | bookmarks added, changed and deleted (together); evidence locks set and lifted (together); outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); dashboards made, changed, copied and deleted (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); view changes (views new, saved, moved, deleted; folders new, renamed, deleted; together); time profile calendar changes |
    | 20 | external sign-ins begun, per address (100 for all); alarm statistics read; alarm list (newest 1000; changes 500); every evidence lock of the cameras played (`locks?all`, up to 10 pages at Milestone; on a 429 the button with their number is hidden) |
    | 6 | Activity, Log and Milestone's logs (the event log too) as CSV (together); alarm statistics as a file; statistics as CSV; licence tasks (all five together); files of rules: exports, looks at a file and imports (together; an import also counts once among the rule changes, however many rules it writes) |
@@ -800,6 +802,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Archives of every storage for the rule picker (`rules.rs` `ARCHIVES`, in `KEPT`) | login | 1 min | `forget_kept` (below) |
 | Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
 | Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
+| Smart Client profiles (their map background) and the profile of each role (`map.rs` `KEPT`) | management server | 5 min | changes, another server |
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
@@ -1528,6 +1531,20 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   the server would run foreign pages on the management server and reach into its network. The documentation says why
   (`viewing/dashboards`).
 
+**The map** (`map.js`, `api\map.rs`, 6.19; owner's go 2026-12-18): a tab of its own (kind `map`, always Live, takes no drops; kept with
+the tabs; `#viewing/map`), opened by the row **Map** under the cameras of the Viewing tree (only while there is a camera) and the
+smart bar. The background is the OpenStreetMap tile server of the user's Smart Client profile, never one of OpenXClient's own and
+never Bing or Google; without one the pane is the surface colour and its corner says why (`why` of the route), with one its corner
+names the server's host. Cameras are dots in the colour of their state with a white ring (they lie on a picture), the area they
+cover a cone in that colour; the `aria-label` names camera, state and reason. The pointer resting 250 ms on a camera (or the
+focus on it) shows a card beside it: a live tile (`liveView` of `live.js`, where the user may see it live; it ends when the card
+goes) over its name and state. Only a press opens the camera, in a tab of its own.
+**Go to** has all cameras and the saved locations. Drag moves, wheel, double click (Shift: out), **+** and **−** zoom by one
+step; with the focus on the map the arrows move it. Nothing is changed in Milestone from here. A cell of Smart Map in a view of
+XProtect (`GisMapViewItem`, `map` of the cell) shows the same map, fitted to all cameras; its own centre and zoom are not read [U].
+Every map of the page shares one reading of the route for 30 s. The first view is fitted only once the pane has a size, and the
+world is not repeated sideways (a tile set of one region has nothing there).
+
 **Alarms in the Viewing mode** (`alarms.js`):
 
 - **The cameras always fill the side; the alarms slide up over them as a sheet** (owner's choice, 2026-12-18, option D of
@@ -1763,6 +1780,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 | XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
+| The map (6.19): the Smart Client profiles and the profile of each role | service account (an operator may not read them; the user's own login while the service is not connected); the cameras and the saved locations with the user's own login, cameras filtered by `Me::sees` |
 | Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
 | Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first |
 | Evidence locks: read, set, lift | the same token and service; the three rights of each camera asked first |
@@ -3326,6 +3344,38 @@ range"); a regular expression is taken.
   their members every 5 minutes; a reading that fails keeps those of before and is tried again after 30 s) count for their devices. [U] the `source` of other kinds of events (device
   events are expected as `cameras/<id>`, as the stand-in of the tests has them).
 
+### 6.19 Smart Map (`api\map.rs`, `map.js`; measured with `tools\probe-smartmap.ps1`)
+
+Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator.
+
+- [M] **Where a device stands is on the device**: a camera has `gisPoint`, `icon`, `coverageDirection`, `coverageDepth` and
+  `coverageFieldOfView`. `gisPoint` is read as `POINT (<longitude> <latitude> 0)`, with a third number (`gis_point` takes it).
+  A few dozen of several hundred cameras had a position; no input, output or microphone had one.
+- [M] **`coverageDirection` and `coverageFieldOfView` are not degrees**: values between −1 and 1 were read, `coverageDepth`
+  a few hundred. [C] They are fractions of a whole turn and the depth is metres: another map of the site draws the same
+  cameras with those values times 360 as degrees and the depth as metres. So the allow-list of `CAMERA` in `api.rs` (both 0 to 360) is wrong for them [U]
+  which range and sign Milestone takes.
+- [M] `toolOptions` is a list of seven groups (recording server, server log, privacy, mail server, network ranges, AVI generation,
+  bookmarks): **no Smart Map setting** is among them.
+- [M] `gisMapLocations` (the Smart Map's saved locations): `name`, `scale` (a number, thousands to tens of thousands seen), `color` (`#AARRGGBB`),
+  `positionX` (longitude), `positionY` (latitude); no parts (`?resources` empty), `?definitions` answers the plain list.
+- [M] **The background is a setting of the Smart Client profile**, section `clientProfileGisMap` ("Smart map"), every value with
+  a `…Locked` bool beside it, all `canSet:true`: `gisMapOpenStreetMapGeographicLayer` (enum `Available` / `Unavailable`),
+  `gisMapOpenStreetMapAlternativeServer` (string, the tile server: an `https://…/` address), `gisMapCreateLayerLocation`
+  (`Yes` / `No`), `gisMapCacheCleanUp` (`Never`, `OnScClose` "On exit", `OnScClose_IfFileNotUsed` "When not used for 30 days"),
+  and the strings `gisMapBingMapKey`, `gisMapGoogleMapClientId`, `gisMapGoogleMapPrivateKey`, `gisMapGoogleMapSigningSecret`
+  (secrets: never handed to a page). The profiles read were all alike. **Milestone Map Service has no key in the profile.**
+  A profile carries all eleven sections inline (`clientProfileGeneral`, …, `clientProfileGisMap`, `clientProfileViewLayouts`);
+  the list is about 230 KB with a custom logo in base64. `clientProfileSetup` (it seems) has `mapEditMaps` and `mapEditGisMap`
+  (enum `Available` / `Unavailable`): whether the Smart Client may edit maps.
+- [C] The tile server is a plain XYZ one: the site's server answered `<address>/0/0/0.png` and `<address>/14/…/….png` with
+  PNG tiles, so the Smart Client asks `<address>{z}/{x}/{y}.png`. [U] whether Milestone writes the address in another form
+  elsewhere ("{z}" templates), and which profile a user in several roles gets (the product takes the first of their roles by
+  name, `profile_of`).
+- [C] `coverageDirection` is a compass bearing (clockwise from north) in turns: the map draws the cone that way. A value
+  beyond one turn is taken as degrees (`degrees`), as no such value was seen.
+- [M] No plug-in kind of a map (`mipKinds`) holds items: [U] where custom overlays (images, shapefiles, CAD) are kept.
+
 ---
 
 ## 7. Safety rules for working against a real Milestone system
@@ -3380,7 +3430,8 @@ A test system is somebody's working video system. These rules are not optional.
     harmless actions only (a log entry, a bookmark on a camera nobody watches) and are made switched
     off; delete them, their definitions and events afterwards, and check that `GET rules?disabled` still
     answers 200.
-13. Tools: `tools\probe.ps1` and `tools\probe-camera.ps1` only read. `tools\userrolesadd.ps1` writes.
+13. Tools: `tools\probe.ps1`, `tools\probe-camera.ps1` and `tools\probe-smartmap.ps1` (where Smart Map keeps its
+    background, locations and overlays; values named like a secret are written as their length) only read. `tools\userrolesadd.ps1` writes.
     `tools\shifttest.ps1` writes through the product. `tools\loadramp.ps1`: see rule 5, and so is
     `tools\mprod.ps1` (the same failure in as few lines as possible, for Milestone).
 
@@ -3474,12 +3525,14 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
   view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
   dashboard then); no button was pressed there.
+- A map in the Viewing mode (4.5, 6.19): the tile server of the user's Smart Client profile, the cameras they may see with what they cover, the saved locations.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
 
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
+- The map (6.19): the route is tested against a stand-in; neither the route nor the page has run against a real system or in a browser.
 - Export and import of a file of rules (6.17; tested with stand-ins only).
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
@@ -3516,6 +3569,8 @@ After that:
    camera has a microphone (needs one switched on at the test system).
 3. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 4. Export: audio (no microphone of the test system records).
+5. Cameras placed and turned on the map (6.19), once the range of `coverageDirection` Milestone takes is measured; the
+   allow-list of `CAMERA` in `api.rs` takes 0 to 360 for both coverage angles, which are turns.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
@@ -3528,7 +3583,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
 
 Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
-profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
+profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, classic maps, overlays of Smart Map, load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
@@ -3554,6 +3609,8 @@ hardware to another recording server and of hot standby.
   events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not
   imported; a rule Milestone stores without an event group is not taken back; every imported rule arrives switched off;
   200 rules and 2 MB a file (6.17).
+- The map: only an https OpenStreetMap tile server of the Smart Client profile as background, no Bing, Google or Milestone Map
+  Service, no overlays; cameras are placed and turned in Milestone's clients (6.19).
 - Cameras with a privacy mask are not shown, played or exported (6.12; planned).
 - `admin` follows Milestone within five minutes of use, not at once (5.1).
 - Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
@@ -3725,6 +3782,7 @@ hardware to another recording server and of hot standby.
 | Milestone's event log for administrators only, with every event Milestone keeps (live feeds too); the Archive timeline in blue (recorded) and red (motion) | Owner's decisions (2026-12-17): the event log is for finding out what devices did; a quiet blue and a strong red tell continuous recording from motion at a glance, where a grey looked like nothing. |
 | Dashboards are OpenXClient's own objects under the area Visuals, seen by Milestone roles chosen per dashboard, opened in a tab or referenced from a view cell | Owner's decision (2026-12-18); it replaces "a dashboard is a cell of an XProtect view, kept whole in it": one dashboard is shown in many places and changed in one, and who sees it is said once. A dashboard of the earlier form is shown as gone, not taken over. |
 | A dashboard has no web page widget; pictures and audio of other sites are loaded by the viewer's browser, never fetched by the service | Owner's decision (2026-12-17): most sites refuse to be framed, a frame in the page weakens its protections for little use, and a snapshot or proxy on the server would run foreign pages there and reach into its network. |
+| A map of Smart Map in the Viewing mode, read only, its background only from the Smart Client profile of the user (no source of OpenXClient's own, no Bing or Google) | Owner's go (2026-12-18): one place where the tile server is set, the same as Smart Client sees; the keys Milestone keeps for Google and Bing are not for a browser. |
 | Several cameras are set together by choosing them in the tree; a device group is one way to choose | Owner's decision (2026-12-17): Milestone's way makes a group necessary for a single change. |
 | `AGENTS.md` and `CLAUDE.md` in sync, without private details | One source of truth, readable by everyone. |
 | npm scripts are off for the site (`ignore-scripts`) and globally on every computer that works here | Owner's decision: a package that is taken over runs its code at the installation; nothing here needs such a script. |

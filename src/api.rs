@@ -43,6 +43,7 @@ mod events;
 mod eventlog;
 mod bookmarks;
 mod locks;
+mod map;
 mod dashboards;
 mod timeprofiles;
 mod roles;
@@ -3307,6 +3308,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/viewgroups", get(viewing::view_groups))
         .route("/api/viewing/viewgroups/{id}", delete(viewing::delete_view_group))
         .route("/api/viewing/dashboards", get(dashboards::seen))
+        .route("/api/viewing/map", get(map::map))
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
         .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
@@ -6593,6 +6595,70 @@ mod tests {
             }
         });
         (base, state)
+    }
+
+    /// The map: the background of the tile server of a user's Smart Client profile, by their role; the
+    /// cameras they may see that have a place; the saved locations. Only read, and nothing of the keys
+    /// of Bing or Google comes out.
+    #[tokio::test]
+    async fn the_map_shows_the_tile_server_of_the_users_profile_and_the_cameras_they_may_see() {
+        const GUARD_PROFILE: &str = "fffff000-0000-4000-8000-000000000001";
+        const DEFAULT_PROFILE: &str = "fffff000-0000-4000-8000-000000000002";
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a = asked.clone();
+        let base = stand_in(move |head, _body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            a.lock().unwrap().push(line.clone());
+            let gis = |server: &str| json!({ "displayName": "Smart map", "gisMapOpenStreetMapGeographicLayer": "Available", "gisMapOpenStreetMapAlternativeServer": server, "gisMapBingMapKey": "Bing-Secret-7711", "gisMapGoogleMapSigningSecret": "Google-Secret-7712" });
+            match path.as_str() {
+                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                "basicUsers" => (200, "{\"array\":[]}".into()),
+                "roles" => (200, json!({ "array": [
+                    { "id": ADMINS.to_uppercase(), "name": "Administrators", "clientProfile": { "type": "clientProfiles", "id": DEFAULT_PROFILE } },
+                    { "id": GUARDS.to_uppercase(), "name": "Guards", "clientProfile": { "type": "clientProfiles", "id": GUARD_PROFILE.to_uppercase() } }] }).to_string()),
+                "roles?includeChildren=users" => (200, json!({ "array": [
+                    { "id": ADMINS, "name": "Administrators", "users": [{ "sid": "S-tester", "displayName": "tester", "name": "tester", "identityType": "BasicUser" }] },
+                    { "id": GUARDS, "name": "Guards", "users": [{ "sid": "S-anna", "displayName": "anna", "name": "anna", "identityType": "BasicUser" }] }] }).to_string()),
+                "clientProfiles" => (200, json!({ "array": [
+                    { "id": DEFAULT_PROFILE, "name": "Default", "isDefaultProfile": true, "clientProfileGisMap": gis("http://plain.vms.example/") },
+                    { "id": GUARD_PROFILE, "name": "Guards", "isDefaultProfile": false, "clientProfileGisMap": gis("https://tiles.vms.example") }] }).to_string()),
+                "gisMapLocations" => (200, json!({ "array": [{ "name": "Gate", "scale": 2000.0, "color": "#FFFF00AE", "positionX": 12.5, "positionY": 55.7 }, { "name": "Off the earth", "positionX": 500.0, "positionY": 1.0 }] }).to_string()),
+                "cameras?disabled" => (200, json!({ "array": [
+                    { "id": CAM1.to_uppercase(), "name": "Gate", "enabled": true, "gisPoint": "POINT (12.5 55.7 0)", "coverageDirection": 0.25, "coverageFieldOfView": 0.3, "coverageDepth": 120.0 },
+                    { "id": CAM2, "name": "Yard", "enabled": true, "gisPoint": "POINT EMPTY" },
+                    { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Vault", "enabled": true, "gisPoint": "POINT (12.6 55.8 0)" },
+                    { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "gisPoint": "POINT (12.7 55.9 0)" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "VIEW_LIVE", "securityMask": 4 }] }] }).to_string()),
+                // Anna reads and watches Gate and reads Yard; Vault is not hers.
+                p if p == format!("effectivePermissions/{CAMERA_NS}") => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1.to_uppercase(), "mask": 5 }, { "id": CAM2.to_uppercase(), "mask": 1 }] } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("map", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        assert_eq!(ask(at, "GET", "/api/viewing/map", &[], "").await.0, 401);
+        let anna = [("Cookie", "oxc_session=anna")];
+        let (status, map) = ask_json(at, "GET", "/api/viewing/map", &anna, "").await;
+        assert_eq!(status, 200, "{map}");
+        // The guards' profile: its server, with the "/" the tiles are named under.
+        assert_eq!(map["background"], json!({ "address": "https://tiles.vms.example/" }));
+        assert_eq!(map["cameras"].as_array().unwrap().len(), 1, "{map}");
+        let gate = &map["cameras"][0];
+        assert_eq!((&gate["id"], &gate["name"], &gate["lon"], &gate["lat"], &gate["direction"], &gate["depth"], &gate["live"]), (&json!(CAM1), &json!("Gate"), &json!(12.5), &json!(55.7), &json!(90.0), &json!(120.0), &json!(true)));
+        assert!((gate["fov"].as_f64().unwrap() - 108.0).abs() < 0.01);
+        assert_eq!(map["locations"], json!([{ "name": "Gate", "lon": 12.5, "lat": 55.7, "scale": 2000.0 }]));
+        let text = map.to_string();
+        assert!(!text.contains("Secret-77"), "{text}");
+        // The administrator's profile names a plain http server: none, and why.
+        let (_, map) = ask_json(at, "GET", "/api/viewing/map", &[("Cookie", "oxc_session=tok")], "").await;
+        assert_eq!(map["background"], json!({ "why": map::NOT_HTTPS }));
+        assert_eq!(map["cameras"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Gate", "Vault"]);
+        // Only read.
+        assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET ") || l.contains("connect/token")), "{:?}", asked.lock().unwrap());
     }
 
     #[tokio::test]

@@ -1039,6 +1039,32 @@
   .as-row > .al-i { display: grid; flex: none; } .as-row > .al-i:not(.high, .medium) { color: var(--sec); } .as-name { flex: 0 1 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .as-track { flex: 1; min-width: 24px; } .as-track > i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--accent); } .as-row > b { flex: none; min-width: 28px; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
   .as [data-key][aria-disabled] { cursor: default; } .as-col:not([aria-disabled]):hover, .as-row:not([aria-disabled]):hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  /* The map of the Viewing mode (map.js): tiles of the profile's tile server under view cones and camera marks; over tiles
+     the marks keep a white ring and the bar its card, so both read on any picture. */
+  .mp { position: absolute; inset: 0; overflow: hidden; font-size: 13px; } .mp > ak-empty { margin: auto; position: absolute; inset: 0; }
+  .mp-pane { position: absolute; inset: 0; overflow: hidden; background: #000; cursor: grab; touch-action: none; outline: none; }
+  .mp-pane.bare { background: var(--surface, var(--bg)); } .mp-pane.moving { cursor: grabbing; }
+  .mp-pane:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  .mp-tiles, .mp-marks { position: absolute; inset: 0; pointer-events: none; }
+  .mp-tile { position: absolute; left: 0; top: 0; width: 256px; height: 256px; user-select: none; -webkit-user-drag: none; }
+  .mp-shapes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .mp-cone { fill: color-mix(in srgb, var(--text) 18%, transparent); stroke: color-mix(in srgb, var(--text) 45%, transparent); stroke-width: 1; }
+  .mp-cone.is-ok { fill: color-mix(in srgb, var(--green) 22%, transparent); stroke: var(--green); }
+  .mp-cone.is-bad { fill: color-mix(in srgb, var(--red) 22%, transparent); stroke: var(--red); }
+  .mp-cam { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: color-mix(in srgb, var(--text) 50%, #808080); box-shadow: 0 0 0 1px #0006; cursor: pointer; pointer-events: auto; }
+  .mp-cam.is-ok { background: var(--green); } .mp-cam.is-bad { background: var(--red); } .mp-cam.is-off { opacity: 0.7; }
+  .mp-cam:hover, .mp-cam:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 1; }
+  .mp-bar { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; align-items: center; padding: 6px; border-radius: 8px; background: var(--group); box-shadow: 0 1px 4px #0005; }
+  .mp-go { min-width: 200px; } .mp-z { min-width: 30px; font-size: 13px; }
+  .mp-host { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--group) 85%, transparent); color: color-mix(in srgb, var(--text) 70%, transparent); font-size: 11px; pointer-events: none; }
+  .mp-host:empty { display: none; }
+  .mp-peeks { position: absolute; inset: 0; pointer-events: none; }
+  .mp-peek { position: absolute; left: 0; top: 0; width: 240px; border-radius: 8px; overflow: hidden; background: var(--group); box-shadow: 0 2px 10px #0007; }
+  .mp-peek-pic { position: relative; height: 135px; background: var(--surface, var(--bg)); }
+  .mp-peek-pic > .live { position: absolute; inset: 0; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; }
+  .mp-peek-line { display: flex; gap: 6px; align-items: baseline; height: 24px; padding: 0 8px; line-height: 24px; white-space: nowrap; overflow: hidden; }
+  .mp-peek-line b { overflow: hidden; text-overflow: ellipsis; } .mp-peek-line span { color: color-mix(in srgb, var(--text) 65%, transparent); }
+  .mp-peek.is-bad .mp-peek-line span { color: var(--red); }
   .as [data-key][aria-pressed='true'] { background: color-mix(in srgb, var(--text) 12%, transparent); } .as [data-key]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   @container as (max-width: 820px) { .as-three { grid-template-columns: 1fr; } .as-rows { flex: none; max-height: 260px; } }
   ak-dialog.al-dialog dialog.ak-dialog { width: min(660px, calc(100vw - 32px)); } ak-dialog.al-dialog.with-cams dialog.ak-dialog { width: min(960px, calc(100vw - 32px)); }

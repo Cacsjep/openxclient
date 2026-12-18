@@ -187,6 +187,7 @@ function commands() {
     now ? cmd('Go to a time…', ic('clock'), () => goToTime(now), 'archive recordings playback date jump') : null,
     { ...cmd('Alarms', ic('bell'), () => view('alarms'), 'panel sheet'), title: mode === 'viewing' ? 'Alarms (Alt+A)' : 'Alarms' }, // the key works in the Viewing mode
     cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
+    cmd('Map', ic('map'), () => view('map'), 'smart map cameras places locations'),
     mode === 'viewing' ? cmd('Client Settings', ic('tune'), () => shell.settings(), 'options preferences key') : null, // as in the corner: in the Viewing mode only (owner's decision)
     ...(mode === 'viewing' ? viewingSettings(cmd) : []),
     theme() === 'light' ? cmd('Dark theme', ic('moon'), () => setTheme('dark'), 'colours') : cmd('Light theme', ic('sun'), () => setTheme('light'), 'colours'),

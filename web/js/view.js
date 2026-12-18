@@ -21,6 +21,7 @@ import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentF
 import { pickDialog } from './picker.js';
 import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
+import { mapView } from './map.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
 import { go as goConfig } from './nav.js';
@@ -32,6 +33,7 @@ const I = {
   folder: svg('M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'),
   grid: svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3'),
   dash: ic('widgets'),
+  map: ic('map'),
   chevron: svg('M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z'),
   plus: svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z'),
   more: svg('M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z'),
@@ -257,6 +259,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const camBox = h('div', { class: 'vw-cams' }, search, treeBox, pickBar);
   const alarms = alarmCenter({ cameras: () => cams, onCount: (c) => paintCount(c), onPanel: () => sideTo('alarms'), onStats: () => openTarget('alarmstats'), onGiven: () => stats.unpick(), onChanged: (list) => stats.changed(list) });
   const stats = alarmStats({ cameras: () => cams, onPick: (what) => { alarms.give(what); if (what && !dead) sideTo('alarms'); } });
+  // The map (map.js): a press on a camera opens it in a tab of its own.
+  const cellMap = () => mapView({ cameras: () => cams, states: () => states, open: (id) => { if (cams.has(id)) show(camsShown([id], `c:${id}@all`), true); } });
+  const map = cellMap(); // the tab Map; a cell of Smart Map in a view has one of its own (`c.map`)
   const stripBell = h('span', { class: 'vw-bell', prop: { innerHTML: ic('bell') } });
   const stripText = h('span', { class: 'vw-strip-text' }, 'Alarms');
   const stripCount = h('b', { class: 'vw-count', hidden: true });
@@ -487,6 +492,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     out.push(row({ key: 'all', depth: 0, icon: I.folder, text: 'All cameras', has: true, tip: partOf('all', all.length), drag: () => all.slice(0, MOST).map((c) => c.id),
       menu: all.length ? (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey('all', true) }, { label: 'Save as view…', run: () => saveAs(all.slice(0, MOST).map((c) => c.id), '') }], 'All cameras') : null }));
     if (open.has('all') || term) for (const c of some) out.push(camRow(c.id, 1, 'all'));
+    if (all.length && (!term || hit('Map'))) out.push(row({ key: 'map', depth: 0, icon: I.map, text: 'Map', menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey('map', true) }], 'Map') }));
     for (const g of groups) groupRows(g, 0);
     if (!all.length) out.push(h('p', { class: 'hint' }, 'There is no camera you may see.'));
 
@@ -635,6 +641,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   const statsShown = () => ({ key: 'alarmstats', kind: 'alarmstats', title: 'Alarm statistics', layout: '1', cells: [], more: 0, unseen: null, view: null });
+  const mapShown = () => ({ key: 'map', kind: 'map', title: 'Map', layout: '1', cells: [], more: 0, unseen: null, view: null });
+  /** A tab that holds no cameras: always Live, takes no drops and no cells of XVideo-Wall. */
+  const pageKind = (k) => k === 'alarmstats' || k === 'dashboard' || k === 'map';
   /** A dashboard in a tab of its own. Its cell reads it, and says when it is gone or not shared: no list needs to be read first. */
   const dashShown = (id) => ({ key: `d:${id}`, kind: 'dashboard', title: dashes?.find((d) => d.id === id)?.name || 'Dashboard', dash: id, layout: '1', cells: [], more: 0, unseen: null, view: null });
 
@@ -652,9 +661,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
+    if (key === 'map') return mapShown();
     return null;
   }
   /** Shows a row of the tree: in the open tab, or in a new one (`fresh`, or the open tab is pinned). */
@@ -672,6 +682,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'group') return `group/${s.key === 'all' ? 'all' : s.key.slice(2)}`;
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
     if (s.kind === 'alarmstats') return 'alarmstats';
+    if (s.kind === 'map') return 'map';
     if (s.kind === 'dashboard') return `dashboard/${s.dash}`;
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
@@ -686,13 +697,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
     const [kind, id] = String(what || '').split('/');
     if (kind === 'alarmstats') return statsShown();
+    if (kind === 'map') return mapShown();
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return dashShown(id.toLowerCase());
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash };
+  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash, map: I.map };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
@@ -973,7 +985,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     resized.disconnect();
     board?.destroy();
     board = null;
-    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
+    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     line?.destroy();
     session = line = null;
@@ -1128,6 +1140,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     said.textContent = '';
     big = null;
     stats.shown(false);
+    map.shown(false);
     fill(grid);
     grid.classList.remove('one-big');
     document.title = shown ? `${shown.title} · OpenXClient` : 'Viewing · OpenXClient';
@@ -1140,13 +1153,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
       paintBar();
       return;
     }
-    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard') {
+    if (pageKind(shown.kind)) {
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       grid.classList.remove('lines');
       mode = 'live';
       modeSeg.value = mode;
-      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); } else { fill(grid, stats.el); stats.shown(true); }
+      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); } else if (shown.kind === 'map') { fill(grid, map.el); map.shown(true); } else { fill(grid, stats.el); stats.shown(true); }
       paintBar();
       return;
     }
@@ -1179,10 +1192,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (tabs.el.hidden && p.y < 0.001 && p.x + p.w > 0.999) box.classList.add('at-corner'); // the round button of the corner lies over it: its tools stand beside that
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
+      if (!cam && shown.gis?.[i] && shown.other?.[i]) { c.map = cellMap(); box.append(c.map.el); c.map.shown(true); } else
       if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
       box.addEventListener('pointerdown', () => select(i));
       box.addEventListener('focus', () => select(i));
-      box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring')) enlarge(big === i ? null : i); });
+      box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring, .mp-pane')) enlarge(big === i ? null : i); });
       // Cameras go into any grid that takes drops; a dashboard only into a view the user may change.
       const takes = (e) => takesDrops() && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
       box.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
@@ -1310,7 +1324,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // A view the user may not change is shown as it is: nothing is dropped into it (it can be saved as another view).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && !(shown.kind === 'xview' && !shown.canEdit);
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && !pageKind(shown.kind) && !(shown.kind === 'xview' && !shown.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1355,7 +1369,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function apply(next) {
     applied = true;
     shown = next;
-    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard') beforeWall = next;
+    if (next && next.kind !== 'wall' && !pageKind(next.kind)) beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
     sel = 0;
     render();
@@ -1776,6 +1790,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     startAt = Number(at) >= 946684800000 && Number(at) <= Date.now() + 86400000 ? Number(at) : 0;
     picked = [];
     if (kind === 'alarmstats') return show(statsShown());
+    if (kind === 'map') return show(mapShown());
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);
@@ -1907,7 +1922,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
           for (const id of cams.keys()) { const r = said.get(id); if (r) next.set(id, { state: r.state, reason: r.reason || '' }); else if (hwOff.has(id)) next.set(id, { state: 'disabled', reason: 'The hardware is disabled' }); else if (whole) next.set(id, { state: 'online', reason: '' }); }
           const changed = new Set([...cams.keys()].filter((id) => next.get(id)?.state !== states?.get(id)?.state || next.get(id)?.reason !== states?.get(id)?.reason));
           states = next;
-          if (changed.size) paintStates(changed);
+          if (changed.size) { paintStates(changed); map.paint(); for (const c of cells) c.map?.paint(); }
         } else if (++notYet <= 5) wait = 3000; // the service begins to ask when somebody looks: soon it knows
       } catch { /* what was known stays; asked again in a while */ } finally { statesBusy = false; }
     }
@@ -1933,6 +1948,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       exportsOf.destroy();
       alarms.destroy();
       stats.destroy();
+      map.destroy();
       tabs.destroy();
       document.removeEventListener('keydown', onKey);
       undress();

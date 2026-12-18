@@ -125,6 +125,11 @@ fn item_kind(xml: &str) -> &str {
     attribute(xml, "type").and_then(|t| t.split(',').next()).and_then(|t| t.rsplit('.').next()).unwrap_or("")
 }
 
+/// A cell of Smart Map: an item whose type, or the type of the item inside it (a plug-in's cell), is one of GisMap.
+fn is_smart_map(xml: &str) -> bool {
+    xml.split(" type=\"").skip(1).filter_map(|rest| rest.split('"').next()).any(|t| t.contains("GisMap"))
+}
+
 /// The camera a view item shows, when it is a camera item.
 fn item_camera(xml: &str) -> Option<String> {
     attribute(xml, "cameraid").and_then(|id| Uuid::parse_str(id).ok()).filter(|id| !id.is_nil()).map(|id| id.to_string())
@@ -132,7 +137,7 @@ fn item_camera(xml: &str) -> Option<String> {
 
 /// A view of XProtect as the page shows it: the place of each cell in thousandths of the area,
 /// the camera in it when it shows a camera, and the name of what else it shows (a map, a page of
-/// a plug-in) as `other`. `modified` is Milestone's time of its last change.
+/// a plug-in) as `other`, and `map` for a cell of Smart Map. `modified` is Milestone's time of its last change.
 pub(crate) fn xprotect_view(v: &Value) -> Value {
     let places: Vec<Value> = v["layoutViewItems"].as_str().unwrap_or("").split("<ViewItem>").skip(1).map(|item| json!({ "x": tag_number(item, "X"), "y": tag_number(item, "Y"), "w": tag_number(item, "Width"), "h": tag_number(item, "Height") })).collect();
     let mut cells = places;
@@ -148,6 +153,8 @@ pub(crate) fn xprotect_view(v: &Value) -> Value {
         let camera = item_camera(xml);
         if camera.is_none() && !matches!(item_kind(xml), "EmptyViewItem" | "" | "CameraViewItem") {
             cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(unescape).unwrap_or_else(|| item_kind(xml).to_string()));
+            // A cell of Smart Map: the page draws its own map there (6.19).
+            if is_smart_map(xml) { cell["map"] = json!(true); }
         }
         cell["camera"] = json!(camera);
     }
@@ -1208,6 +1215,12 @@ mod tests {
                 { "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"b\" displayname=\"Map\" type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, VideoOS.RemoteClient.Plugin.Map\"><iteminfo mapguid=\"2f0c7f3a-1111-4158-8e58-dad2be964757\" /><properties /></viewitem>" },
                 { "viewItemPosition": 9, "viewItemDefinitionXml": "<viewitem />" } ] });
         assert_eq!(xprotect_view(&view), json!({ "id": "v1", "name": "Entrance", "modified": null, "cells": [{ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 500.0, "camera": null, "other": "Map" }, { "x": 0.0, "y": 500.0, "w": 500.0, "h": 500.0, "camera": CAM }, { "x": 500.0, "y": 500.0, "w": 500.0, "h": 500.0 }] }));
+        // A cell of Smart Map is an `other` cell marked `map`, whatever the namespace of its type.
+        let gis = json!({ "id": "v2", "name": "Site map", "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>",
+            "viewItem": [{ "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"m\" displayname=\"Smart map\" type=\"VideoOS.RemoteClient.Plugin.GisMap.GisMapViewItem, VideoOS.RemoteClient.Plugin.GisMap\"><properties /></viewitem>" }] });
+        assert_eq!(xprotect_view(&gis)["cells"][0], json!({ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 1000.0, "camera": null, "other": "Smart map", "map": true }));
+        assert!(is_smart_map("<viewitem type=\"VideoOS.RemoteClient.Application.MIP.PlatformViewItem, X\"><iteminfo><viewitem type=\"VideoOS.Platform.GisMap.GisMapViewItemManager, Y\" /></iteminfo></viewitem>"));
+        assert!(!is_smart_map("<viewitem type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, Z\" />"));
         let of = |name: &str| crate::milestone::ViewGroup { name: name.into(), private: true, ..Default::default() };
         assert!(own_private(&of("[BASIC]\\anna"), "Anna") && own_private(&of("CORP\\anna"), "corp\\anna"));
         assert!(!own_private(&of("CORP\\anna"), "anna") && !own_private(&of("[BASIC]\\anna"), "CORP\\anna"), "a Windows user and a basic user of one name are two people");
