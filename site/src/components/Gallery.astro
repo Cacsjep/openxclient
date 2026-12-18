@@ -1,0 +1,191 @@
+---
+// The screenshots of the start page: a few as thumbnails and a button for all of them; a press opens one carousel
+// (a modal dialog) at that picture, with buttons, dots, swipe and the arrow keys. Every entry of
+// src/data/screens.json whose file is in src/assets/screens/ is in it, in that order, the title as its caption.
+// The thumbnails are buttons, so ImageZoom.astro leaves them alone. Only the picture shown and its neighbours are
+// loaded. Styles: "The gallery of the start page" in src/styles/openxclient.css. The script has no address in it.
+import { getImage, Image } from 'astro:assets';
+import screens from '../data/screens.json';
+
+interface Props {
+	/** The files shown as thumbnails, in this order. */
+	featured: string[];
+}
+const { featured } = Astro.props;
+const found = import.meta.glob<{ default: ImageMetadata }>('../assets/screens/*.{png,jpg,jpeg,webp}', { eager: true });
+const all = screens.flatMap((s) => {
+	const image = found[`../assets/screens/${s.file}`]?.default;
+	return image ? [{ ...s, image }] : [];
+});
+const slides = await Promise.all(
+	all.map(async (s) => {
+		const widths = [640, 960, 1280, s.image.width].filter((w, i, a) => w <= s.image.width && a.indexOf(w) === i);
+		const shown = await getImage({ src: s.image, widths, format: 'webp' });
+		return { ...s, src: shown.src, srcset: shown.srcSet.attribute };
+	}),
+);
+const thumbs = featured.flatMap((file) => {
+	const at = slides.findIndex((s) => s.file === file);
+	return at < 0 ? [] : [{ at, ...slides[at] }];
+});
+---
+
+<div class="oxc-gallery">
+	<div class="cl-shots">
+		{thumbs.map((t) => (
+			<figure>
+				<button type="button" class="oxc-gallery-thumb" data-at={t.at} aria-haspopup="dialog" aria-label={`${t.title}: open the screenshots here`}>
+					<Image class="oxc-screen" src={t.image} alt="" widths={[480, 640, 960]} sizes="(min-width: 760px) 36rem, 92vw" />
+				</button>
+				<figcaption>{t.title}</figcaption>
+			</figure>
+		))}
+	</div>
+	{slides.length > 0 && (
+		<p class="oxc-gallery-all">
+			<button type="button" class="pill oxc-gallery-thumb" data-at="0" aria-haspopup="dialog">All {slides.length} screenshots</button>
+		</p>
+	)}
+
+	<dialog class="oxc-carousel" aria-label="Screenshots" aria-roledescription="carousel">
+		<button type="button" class="oxc-carousel-close" aria-label="Close">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+		</button>
+		<div class="oxc-carousel-stage">
+			<ul class="oxc-carousel-track">
+				{slides.map((s, i) => (
+					<li class="oxc-carousel-slide" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${slides.length}: ${s.title}`}>
+						<img alt={s.title} width={s.image.width} height={s.image.height} data-src={s.src} data-srcset={s.srcset} sizes="min(100vw, 1600px)" decoding="async" draggable="false" />
+					</li>
+				))}
+			</ul>
+			<button type="button" class="oxc-carousel-go prev" aria-label="Previous screenshot">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+			</button>
+			<button type="button" class="oxc-carousel-go next" aria-label="Next screenshot">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+			</button>
+		</div>
+		<p class="oxc-carousel-caption" aria-live="polite"><span class="oxc-carousel-title"></span><span class="oxc-carousel-at"></span></p>
+		<div class="oxc-carousel-dots">
+			{slides.map((s, i) => <button type="button" data-at={i} aria-label={`Screenshot ${i + 1}: ${s.title}`}></button>)}
+		</div>
+	</dialog>
+</div>
+
+<script>
+	// A swipe of more than SWIPE pixels, or a quick flick, goes to the next picture.
+	const SWIPE = 50;
+	const FLICK = 0.4;
+
+	for (const gallery of document.querySelectorAll<HTMLElement>('.oxc-gallery')) {
+		const dialog = gallery.querySelector<HTMLDialogElement>('dialog.oxc-carousel')!;
+		const stage = dialog.querySelector<HTMLElement>('.oxc-carousel-stage')!;
+		const track = dialog.querySelector<HTMLElement>('.oxc-carousel-track')!;
+		const slides = [...track.children] as HTMLElement[];
+		const dots = [...dialog.querySelectorAll<HTMLButtonElement>('.oxc-carousel-dots button')];
+		const prev = dialog.querySelector<HTMLButtonElement>('.prev')!;
+		const next = dialog.querySelector<HTMLButtonElement>('.next')!;
+		const title = dialog.querySelector<HTMLElement>('.oxc-carousel-title')!;
+		const at = dialog.querySelector<HTMLElement>('.oxc-carousel-at')!;
+		let current = 0;
+		let opener: HTMLElement | null = null;
+
+		const load = (i: number) => {
+			const img = slides[i]?.querySelector('img');
+			if (!img || img.src) return;
+			img.srcset = img.dataset.srcset!;
+			img.src = img.dataset.src!;
+		};
+
+		// The ends do not wrap: the button of an end is hidden.
+		const show = (i: number, animate = true) => {
+			current = Math.max(0, Math.min(slides.length - 1, i));
+			track.classList.toggle('still', !animate);
+			track.style.transform = `translateX(${-current * 100}%)`;
+			for (const j of [current, current - 1, current + 1]) load(j);
+			slides.forEach((s, j) => {
+				s.inert = j !== current;
+				s.setAttribute('aria-hidden', String(j !== current));
+			});
+			dots.forEach((d, j) => (j === current ? d.setAttribute('aria-current', 'true') : d.removeAttribute('aria-current')));
+			prev.hidden = current === 0;
+			next.hidden = current === slides.length - 1;
+			const img = slides[current].querySelector('img')!;
+			title.textContent = img.alt;
+			at.textContent = `${current + 1} / ${slides.length}`;
+		};
+
+		const open = (i: number, from: HTMLElement) => {
+			opener = from;
+			show(i, false);
+			dialog.showModal();
+			dialog.querySelector<HTMLElement>('.oxc-carousel-close')!.focus();
+		};
+
+		for (const b of gallery.querySelectorAll<HTMLElement>('.oxc-gallery-thumb')) b.addEventListener('click', () => open(Number(b.dataset.at), b));
+		dialog.querySelector('.oxc-carousel-close')!.addEventListener('click', () => dialog.close());
+		dialog.addEventListener('close', () => opener?.focus({ preventScroll: true }));
+		prev.addEventListener('click', () => show(current - 1));
+		next.addEventListener('click', () => show(current + 1));
+		for (const d of dots) d.addEventListener('click', () => show(Number(d.dataset.at)));
+		dialog.addEventListener('keydown', (e) => {
+			if (e.key === 'ArrowLeft') show(current - 1);
+			else if (e.key === 'ArrowRight') show(current + 1);
+			else if (e.key === 'Home') show(0);
+			else if (e.key === 'End') show(slides.length - 1);
+			else return;
+			e.preventDefault();
+			// A hidden button cannot keep the focus.
+			if (document.activeElement === prev || document.activeElement === next) {
+				if ((document.activeElement as HTMLButtonElement).hidden) dialog.querySelector<HTMLElement>('.oxc-carousel-close')!.focus();
+			}
+		});
+		// A press beside the picture, on the dark, closes as the picture viewer does.
+		dialog.addEventListener('click', (e) => {
+			if (e.target === dialog || e.target === stage || (e.target as HTMLElement).classList.contains('oxc-carousel-slide')) {
+				if (!moved) dialog.close();
+			}
+		});
+
+		// Swipe: the track follows the finger sideways; up and down stays the browser's (touch-action: pan-y).
+		let startX = 0;
+		let startY = 0;
+		let startT = 0;
+		let dragging: number | null = null;
+		let moved = false;
+		stage.addEventListener('pointerdown', (e) => {
+			if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('button')) return;
+			dragging = e.pointerId;
+			moved = false;
+			startX = e.clientX;
+			startY = e.clientY;
+			startT = performance.now();
+		});
+		stage.addEventListener('pointermove', (e) => {
+			if (e.pointerId !== dragging) return;
+			const dx = e.clientX - startX;
+			if (!moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - startY)) {
+				moved = true;
+				stage.setPointerCapture(e.pointerId);
+			}
+			if (!moved) return;
+			// At an end the track gives only a little.
+			const edge = (current === 0 && dx > 0) || (current === slides.length - 1 && dx < 0);
+			track.classList.add('still');
+			track.style.transform = `translateX(calc(${-current * 100}% + ${edge ? dx / 4 : dx}px))`;
+		});
+		const end = (e: PointerEvent) => {
+			if (e.pointerId !== dragging) return;
+			dragging = null;
+			if (!moved) return;
+			const dx = e.clientX - startX;
+			const fast = Math.abs(dx) / (performance.now() - startT) > FLICK;
+			show(e.type === 'pointerup' && (Math.abs(dx) > SWIPE || fast) ? current - Math.sign(dx) : current);
+			// The click that follows a swipe closes nothing.
+			setTimeout(() => (moved = false));
+		};
+		stage.addEventListener('pointerup', end);
+		stage.addEventListener('pointercancel', end);
+	}
+</script>
