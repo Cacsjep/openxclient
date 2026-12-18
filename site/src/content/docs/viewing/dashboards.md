@@ -1,10 +1,10 @@
 ---
 title: Dashboards
-description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states, an audio stream and a picture; who makes them, who sees them, how they go into a view, and why there is no web page.
+description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states and a picture; who makes them, who sees them, how they go into a view, and why there is no web page.
 ---
 
 A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
-recording servers or cameras, an audio stream and a picture. It is always drawn
+recording servers or cameras, and a picture. It is always drawn
 16:9, as large as its place allows, so the widgets keep their places inside it.
 
 Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
@@ -43,17 +43,18 @@ is gone.". **Take the dashboard out** is in the menu of its cell; administrators
 | **Clock and text** | The time, the date if wanted, and a line of text. |
 | **Alarms** | The open alarms the viewer may see, highest priority first. A press opens the alarm. |
 | **State** | The recording servers (connected or not), or the cameras (online, offline, recording). |
-| **Audio stream** | A player for an audio address, for example a radio or a tower frequency. |
-| **Image** | A picture from an address, loaded again every few seconds to every hour, for example a weather radar. |
+| **Image** | A picture you upload (a floor plan, a logo, a notice), kept with the dashboard and shown without any other site; or a picture from an address, loaded again every few seconds to every hour, for example a weather radar. An uploaded picture is made smaller in the browser first. |
+
+The text of a widget grows and shrinks with its size. The editor shows every widget as it will look.
 
 ## Where a dashboard is kept
 
 OpenXClient keeps the dashboards in its own database. A cell of a view at Milestone holds only which dashboard it shows.
 The Smart Client does not know this kind of cell. What it shows there has not been tried yet.
 
-## Pictures and audio
+## Pictures of other sites
 
-These widgets load what they show **straight from the site, in the browser of whoever looks at the view**.
+An image from an address is loaded **straight from the site, in the browser of whoever looks at the view**.
 OpenXClient does not fetch or pass on anything of it.
 
 - **Only `https://` addresses** are taken. Addresses of OpenXClient itself and of the computer it runs on are refused.
@@ -74,5 +75,5 @@ A dashboard cannot show a web page, on purpose:
 - **A picture of the page made on the server is worse.** It would open every site on the computer of OpenXClient, often the
   management server itself, with the rights of the service and a way into its network.
 
-What helps instead: many sites offer a **picture** (a radar, a webcam, a chart) or an **audio stream**, which the Image
-and Audio stream widgets show. A page itself is opened in a browser tab of its own.
+What helps instead: many sites offer a **picture** (a radar, a webcam, a chart), which the Image widget
+shows. A page itself is opened in a browser tab of its own.

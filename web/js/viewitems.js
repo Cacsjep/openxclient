@@ -213,5 +213,5 @@ export function dashboardPage(main, { chrome, param: id }) {
   fill(main, body);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   read();
-  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { if (shownId === id) shownId = null; renamed = () => {}; } };
+  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { if (shownId === id) shownId = null; renamed = () => {}; editor?.stop(); } };
 }

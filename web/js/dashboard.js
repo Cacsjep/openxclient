@@ -1,5 +1,5 @@
 // Dashboards: OpenXClient's own objects (api\dashboards.rs) that show widgets instead of a camera (buttons, a clock, alarms,
-// states, an audio stream, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
+// states, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
@@ -12,15 +12,17 @@ import { view as openInViewing } from './nav.js';
 export const COLS = 24;
 export const ROWS = 24;
 const COLOURS = [['red', 'Red'], ['orange', 'Orange'], ['green', 'Green'], ['blue', 'Blue'], ['grey', 'Grey']];
-/** The kinds, in the order of the menu: word, icon, size when added. */
+/** The kinds, in the order of the menu: word, icon, size when added, least size (squares of the grid). */
 export const KINDS = {
-  button: { word: 'Button', icon: 'bolt', w: 6, h: 4 },
-  clock: { word: 'Clock and text', icon: 'clock', w: 8, h: 4 },
-  alarms: { word: 'Alarms', icon: 'bell', w: 12, h: 8 },
-  state: { word: 'State', icon: 'server', w: 8, h: 5 },
-  audio: { word: 'Audio stream', icon: 'mic', w: 8, h: 3 },
-  image: { word: 'Image', icon: 'image', w: 8, h: 6 },
+  button: { word: 'Button', icon: 'bolt', w: 6, h: 4, minW: 2, minH: 2 },
+  clock: { word: 'Clock and text', icon: 'clock', w: 8, h: 4, minW: 4, minH: 2 },
+  alarms: { word: 'Alarms', icon: 'bell', w: 12, h: 8, minW: 6, minH: 4 },
+  state: { word: 'State', icon: 'server', w: 8, h: 5, minW: 4, minH: 3 },
+  image: { word: 'Image', icon: 'image', w: 8, h: 6, minW: 3, minH: 2 },
 };
+/** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
+const PICTURE_SIDE = 1600;
+const PICTURE_BYTES = 600 * 1024;
 /** A dashboard is always drawn 16:9, wherever it shows, so its widgets keep their proportions (owner's decision). */
 const RATIO = 16 / 9;
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
@@ -49,7 +51,7 @@ async function press(w, button) {
   button.disabled = true;
   try {
     if (w.action.kind === 'event') await post(`events/userevents/${w.action.id}/trigger`);
-    else await post(`devices/outputs/${w.action.id}/switch`, { what: w.action.how });
+    else await post(`devices/outputs/${w.action.id}/switch`, { do: w.action.how });
     toast(`${doesWords(w.action).replace(/^Triggers/, 'Triggered').replace(/^Activates/, 'Activated').replace(/^Deactivates/, 'Deactivated')}`, { kind: 'ok' });
   } catch (e) { toast(e.message, { kind: 'bad' }); } finally { button.disabled = false; }
 }
@@ -79,7 +81,7 @@ function share(path, ms, take) {
   return () => { r.takers.delete(take); if (!r.takers.size) { clearTimeout(r.timer); readings.delete(path); } };
 }
 
-/** One widget as the Viewing mode draws it; `editing` draws it without anything live (no picture, sound or readings). */
+/** One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again. */
 function drawWidget(w, { editing = false } = {}) {
   const box = h('div', { class: `dw dw-${w.kind}`, style: `left:${(w.x / COLS) * 100}%;top:${(w.y / ROWS) * 100}%;width:${(w.w / COLS) * 100}%;height:${(w.h / ROWS) * 100}%` });
   const stops = [];
@@ -105,8 +107,7 @@ function drawWidget(w, { editing = false } = {}) {
       list.replaceChildren(...(rows.length ? rows.map((a) => h('button', { type: 'button', class: `dw-alarm p${a.priority?.level ?? 0}`, onclick: (e) => { e.stopPropagation(); if (!editing) openInViewing(`alarm/${a.id}`); } },
         h('span', { class: 'dw-dot' }), h('span', { class: 'dw-grow' }, [a.name, a.source].filter(Boolean).join(' – ')), h('span', { class: 'dw-sub' }, when(a.time, 'minute')))) : [h('div', { class: 'dw-sub' }, 'No open alarms')]));
     };
-    if (editing) show([]);
-    else stops.push(share('alarms?state=open', 15000, (a) => show([...(a.alarms || [])])));
+    stops.push(share('alarms?state=open', 15000, (a) => show([...(a.alarms || [])])));
   } else if (w.kind === 'state') {
     const list = h('div', { class: 'dw-list' });
     box.append(title(w.of === 'cameras' ? 'Cameras' : 'Recording servers'), list);
@@ -117,20 +118,18 @@ function drawWidget(w, { editing = false } = {}) {
       if (w.of === 'cameras') list.replaceChildren(...[line('ok', 'done', `${c.online} online`), c.offline ? line('bad', 'error', `${c.offline} offline`) : null, c.unlicensed ? line('warn', 'error', `${c.unlicensed} not licensed`) : null, line('off', 'pulse', `${c.recording} recording`)].filter(Boolean));
       else list.replaceChildren(...(s.recorders || []).map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'done' : 'error', `${r.name}${r.ok ? '' : ' – not connected'}`)));
     };
-    if (!editing) stops.push(share('status/system', 15000, show));
-    else list.replaceChildren(h('div', { class: 'dw-sub' }, w.of === 'cameras' ? 'Online, offline, recording' : 'Connected or not'));
-  } else {
-    const bad = addressError(w.url);
-    if (w.kind === 'audio') {
-      box.append(title(w.title || hostOf(w.url)), bad || editing ? h('div', { class: 'dw-sub' }, bad || hostOf(w.url)) : h('audio', { controls: true, preload: 'none', src: w.url, referrerpolicy: 'no-referrer' }));
-    } else if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, bad));
-    else if (editing) box.append(title(w.title || KINDS[w.kind].word), h('div', { class: 'dw-sub dw-said' }, icon(KINDS[w.kind].icon), hostOf(w.url)));
-    else {
+    stops.push(share('status/system', 15000, show));
+  } else if (w.kind === 'image') {
+    const bad = w.picture ? '' : addressError(w.url);
+    if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));
+    else if (w.picture) {
+      box.append(h('img', { class: 'dw-img', alt: w.title || 'Picture', src: w.picture }));
+      if (w.title) box.append(h('div', { class: 'dw-host' }, w.title));
+    } else {
       const img = h('img', { class: 'dw-img', alt: w.title || hostOf(w.url), referrerpolicy: 'no-referrer' });
       const load = () => { const u = new URL(w.url); u.searchParams.set('_', Date.now()); img.src = u.toString(); };
       load();
-      const t = setInterval(() => { if (!document.hidden) load(); }, w.every * 1000);
-      stops.push(() => clearInterval(t));
+      if (!editing) { const t = setInterval(() => { if (!document.hidden) load(); }, w.every * 1000); stops.push(() => clearInterval(t)); }
       box.append(img, h('div', { class: 'dw-host' }, w.title || hostOf(w.url)));
     }
   }
@@ -139,7 +138,7 @@ function drawWidget(w, { editing = false } = {}) {
 
 /** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. */
 function dashboardCell(d) {
-  const widgets = (d?.widgets || []).map((w) => drawWidget(w));
+  const widgets = (d?.widgets || []).filter((w) => KINDS[w.kind]).map((w) => drawWidget(w));
   const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
   if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
   const el = h('div', { class: 'dash-fit', style: `--ar:${RATIO}` }, board);
@@ -162,14 +161,15 @@ export function dashboardShown(id) {
 
 /** Whether a place on the grid is free of the other widgets (`but` is the one that moves). */
 function fits(widgets, at, but = null) {
-  if (at.x < 0 || at.y < 0 || at.w < 1 || at.h < 1 || at.x + at.w > COLS || at.y + at.h > ROWS) return false;
+  const k = KINDS[(but || at).kind] || {};
+  if (at.x < 0 || at.y < 0 || at.w < (k.minW || 1) || at.h < (k.minH || 1) || at.x + at.w > COLS || at.y + at.h > ROWS) return false;
   return widgets.every((o) => o === but || at.x >= o.x + o.w || o.x >= at.x + at.w || at.y >= o.y + o.h || o.y >= at.y + at.h);
 }
 /** The first free place for a new widget: its own size, else smaller ones. */
 function freePlace(widgets, kind) {
   const k = KINDS[kind];
-  for (const [w, hh] of [[k.w, k.h], [Math.ceil(k.w / 2), Math.ceil(k.h / 2)], [3, 2]]) {
-    for (let y = 0; y + hh <= ROWS; y++) for (let x = 0; x + w <= COLS; x++) if (fits(widgets, { x, y, w, h: hh })) return { x, y, w, h: hh };
+  for (const [w, hh] of [[k.w, k.h], [Math.max(k.minW, Math.ceil(k.w / 2)), Math.max(k.minH, Math.ceil(k.h / 2))], [k.minW, k.minH]]) {
+    for (let y = 0; y + hh <= ROWS; y++) for (let x = 0; x + w <= COLS; x++) if (fits(widgets, { kind, x, y, w, h: hh })) return { x, y, w, h: hh };
   }
   return null;
 }
@@ -177,10 +177,13 @@ function freePlace(widgets, kind) {
 /**
  * The editor of a dashboard, on its page: the canvas, Add widget into the first free place, drag, the corner,
  * keys, the settings of the chosen widget. `changed(widgets)` is told every change. Answers { el, tools, widgets(),
- * load(widgets), check() }: `check()` says why a widget cannot be kept as it is, or ''.
+ * load(widgets), check(), stop() }: `check()` says why a widget cannot be kept as it is, or ''. Kinds no longer offered
+ * (an audio stream of an earlier build) are left out, and go at the next save.
  */
 export function dashboardEditor(start, { changed: told = () => {} } = {}) {
-  let widgets = structuredClone(start || []);
+  const known = (list) => structuredClone(list || []).filter((w) => KINDS[w.kind]);
+  let widgets = known(start);
+  let drawn = [];
   let chosen = null;
   const canvas = h('div', { class: 'dash dash-edit', style: `--ar:${RATIO}` });
   const side = h('div', { class: 'dash-side' });
@@ -189,8 +192,12 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
   const remove = h('button', { type: 'button', class: 'pill', disabled: true }, 'Remove widget');
   const changed = () => told(structuredClone(widgets));
   const paint = () => {
+    drawn.forEach((d) => d.stop());
+    drawn = [];
     canvas.replaceChildren(...widgets.map((w) => {
-      const { el } = drawWidget(w, { editing: true });
+      const d = drawWidget(w, { editing: true });
+      drawn.push(d);
+      const { el } = d;
       el.classList.toggle('chosen', w === chosen);
       el.tabIndex = 0;
       el.append(h('span', { class: 'dw-grip', 'aria-hidden': 'true' }));
@@ -257,20 +264,21 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
     tools: [add, remove],
     widgets: () => structuredClone(widgets),
     /** What was saved or discarded: drawn anew, the chosen one let go. */
-    load: (list) => { widgets = structuredClone(list || []); choose(null, true); paint(); },
+    load: (list) => { widgets = known(list); choose(null, true); paint(); },
+    stop: () => { drawn.forEach((d) => d.stop()); drawn = []; },
     check: () => { for (const w of widgets) { const why = whyNot(w); if (why) { choose(w); return why; } } return ''; },
   };
 }
 
 /** What a new widget of a kind holds before it is set. */
 function fresh(kind) {
-  return { button: { text: 'Button', colour: 'grey', ask: '', action: null }, clock: { note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, audio: { url: '', title: '' }, image: { url: '', title: '', every: 30 } }[kind];
+  return { button: { text: 'Button', colour: 'grey', ask: '', action: null }, clock: { note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
 }
 
 /** Why a widget cannot be kept as it is, or ''. */
 function whyNot(w) {
   if (w.kind === 'button') return !w.text?.trim() ? 'A button needs its text.' : !w.action?.id ? `The button “${w.text}” needs something to do.` : '';
-  if (['audio', 'image'].includes(w.kind)) return addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
+  if (w.kind === 'image') return w.picture ? '' : addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
   return '';
 }
 
@@ -283,7 +291,8 @@ function settingsOf(w, changed) {
     const colours = h('div', { class: 'dash-colours', role: 'radiogroup', 'aria-label': 'Colour' }, COLOURS.map(([c, word]) => h('button', { type: 'button', class: `dash-colour c-${c}`, role: 'radio', 'aria-checked': String(w.colour === c), 'aria-label': word, title: word,
       onclick: (e) => { w.colour = c; for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-checked', String(b === e.currentTarget)); changed(); } })));
     const what = h('ak-select', { label: 'When pressed', value: w.action ? (w.action.kind === 'event' ? 'event' : w.action.how) : '', placeholder: 'Choose…' }, ACTIONS.map(([v, t]) => h('option', { value: v }, t)));
-    const target = h('button', { type: 'button', class: 'pill dash-target' }, w.action?.name || 'Choose…');
+    const targetName = h('span', { class: 'nm' }, w.action?.name || 'Choose…');
+    const target = h('button', { type: 'button', class: 'pill dash-target', 'data-tip': w.action?.name || null }, targetName);
     const pick = async () => {
       const kind = what.value;
       if (!kind) return;
@@ -292,10 +301,11 @@ function settingsOf(w, changed) {
       const got = await pickDialog({ title: event ? 'User-defined event' : 'Output', many: false, need: 'Choose one.', items: items.map((x) => ({ id: String(x.id).toLowerCase(), name: x.name || x.displayName || x.id, icon: event ? 'bell' : 'output', off: x.enabled === false })) });
       if (!got?.length) return;
       w.action = event ? { kind: 'event', id: got[0].id, name: got[0].name } : { kind: 'output', id: got[0].id, how: kind, name: got[0].name };
-      target.textContent = got[0].name;
+      targetName.textContent = got[0].name;
+      target.dataset.tip = got[0].name;
       changed();
     };
-    what.addEventListener('change', () => { if (w.action && (what.value === 'event') !== (w.action.kind === 'event')) { w.action = null; target.textContent = 'Choose…'; } else if (w.action?.kind === 'output') w.action.how = what.value; changed(); pick(); });
+    what.addEventListener('change', () => { if (w.action && (what.value === 'event') !== (w.action.kind === 'event')) { w.action = null; targetName.textContent = 'Choose…'; delete target.dataset.tip; } else if (w.action?.kind === 'output') w.action.how = what.value; changed(); pick(); });
     target.addEventListener('click', pick);
     return [head, text('Text', 'text', 60), h('label', { class: 'ak-fl' }, 'Colour'), colours, what, target, text('Ask first', 'ask', 200, { placeholder: 'No question' })];
   }
@@ -310,16 +320,50 @@ function settingsOf(w, changed) {
     of.addEventListener('change', () => { w.of = of.value; changed(); });
     return [head, of];
   }
-  const url = text('Address', 'url', 2000, { placeholder: 'https://' });
-  const said = h('div', { class: 'form-error', role: 'alert' });
-  const check = () => { said.textContent = w.url ? addressError(w.url) : ''; said.hidden = !said.textContent; };
-  url.addEventListener('input', check);
-  check();
-  const out = [head, url, said, text('Title', 'title', 60)];
-  if (w.kind === 'image') {
+  // An image: a picture uploaded into the dashboard (kept by the service, shown without any other site), or an address.
+  const from = h('ak-seg', { label: 'Picture', value: w.picture || !w.url ? 'upload' : 'address' }, h('option', { value: 'upload' }, 'Uploaded'), h('option', { value: 'address' }, 'From an address'));
+  const part = h('div', { class: 'dash-col dash-gap' });
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true });
+  file.addEventListener('change', async () => {
+    const f = file.files?.[0];
+    file.value = '';
+    if (!f) return;
+    try { w.picture = await shrunk(f); w.url = ''; changed(); drawPart(); } catch (e) { toast(e.message, { kind: 'bad' }); }
+  });
+  const drawPart = () => {
+    if (from.value === 'upload') {
+      part.replaceChildren(file, h('button', { type: 'button', class: 'pill', onclick: () => file.click() }, icon('image'), w.picture ? 'Another picture…' : 'Choose a picture…'));
+      return;
+    }
+    const url = text('Address', 'url', 2000, { placeholder: 'https://' });
+    const said = h('div', { class: 'form-error', role: 'alert' });
+    const check = () => { said.textContent = w.url ? addressError(w.url) : ''; said.hidden = !said.textContent; };
+    url.addEventListener('input', check);
+    check();
     const t = h('ak-select', { label: 'Loaded again every', value: String(w.every) }, [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, 'Minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, 'Hour']].map(([v, s]) => h('option', { value: String(v) }, s)));
     t.addEventListener('change', () => { w.every = Number(t.value); changed(); });
-    out.push(t);
+    part.replaceChildren(url, said, t);
+  };
+  from.addEventListener('change', () => { if (from.value === 'address') w.picture = ''; else w.url = ''; changed(); drawPart(); });
+  drawPart();
+  return [head, from, part, text('Title', 'title', 60)];
+}
+
+/** A picture chosen to upload, made at most PICTURE_SIDE on its longer side and encoded small enough to keep (WebP keeps
+ * transparency). Answers a data: address. */
+async function shrunk(f) {
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) throw new Error('Choose a PNG, JPEG, WebP or GIF picture.');
+  let bitmap;
+  try { bitmap = await createImageBitmap(f); } catch { throw new Error('This picture cannot be read.'); }
+  const scale = Math.min(1, PICTURE_SIDE / Math.max(bitmap.width, bitmap.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bitmap.width * scale));
+  c.height = Math.max(1, Math.round(bitmap.height * scale));
+  c.getContext('2d').drawImage(bitmap, 0, 0, c.width, c.height);
+  bitmap.close();
+  for (const q of [0.9, 0.8, 0.65, 0.5, 0.35]) {
+    const url = c.toDataURL('image/webp', q);
+    if (url.length * 0.75 <= PICTURE_BYTES) return url;
   }
-  return out;
+  throw new Error('This picture is too large even when made smaller.');
 }
