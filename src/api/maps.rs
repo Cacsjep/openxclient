@@ -26,6 +26,14 @@ const ICONS: [&str; 5] = ["building", "floor", "stairs", "gate", "map"];
 const MAPS_AT_MOST: usize = 200;
 const CAMERAS_AT_MOST: usize = 500;
 const LINKS_AT_MOST: usize = 50;
+const AREAS_AT_MOST: usize = 100;
+/// The corners of a polygon area: 3 to this many.
+const VERTICES_AT_MOST: usize = 64;
+/// The colours of an area: a fixed palette (the page draws them), never a text of the page's choosing.
+const AREA_COLOURS: [&str; 6] = ["#4aa3ff", "#2ec4b6", "#b07cff", "#ff7ab8", "#ffb347", "#8bd450"];
+/// The radius of a circle area: a fraction of the width of the picture on a floor plan, metres on a geographic map.
+const RADIUS_AT_MOST_PLAN: f64 = 1.0;
+const RADIUS_AT_MOST_GEO: f64 = 100_000.0;
 const ROLES_AT_MOST: usize = 500;
 /// What one map may take of the database.
 const BYTES_AT_MOST: usize = 512 * 1024;
@@ -103,8 +111,54 @@ fn link(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The items of a map as they are kept: `{v: 1, cameras, links}`, every item checked, only its keys. A later version
-/// adds more kinds of item under their own keys; `v` says which this is.
+/// An area: a polygon (3 to 64 corners), a rectangle (two opposite corners, kept as the smaller and the larger) or a circle
+/// (middle and radius), with a name and one colour of the palette. Places are those of the map's own kind (`place`).
+fn area(v: &Value, kind: &str) -> Result<Value, String> {
+    let o = v.as_object().ok_or("An area of a map is an object.")?;
+    let name = o.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err("An area needs a name of up to 100 characters, on one line.".into());
+    }
+    let colour = o.get("colour").and_then(Value::as_str).and_then(|c| AREA_COLOURS.iter().find(|p| p.eq_ignore_ascii_case(c))).ok_or("An area has one of the colours offered.")?;
+    let corner = |p: &Value| -> Result<(f64, f64), String> {
+        let a = p.as_array().filter(|a| a.len() == 2).ok_or("A corner of an area is a pair of numbers.")?;
+        let mut at = serde_json::Map::new();
+        at.insert("x".into(), a[0].clone());
+        at.insert("y".into(), a[1].clone());
+        place(&at, kind)
+    };
+    let mut out = json!({ "id": short_id(o), "name": name, "colour": colour });
+    match o.get("shape").and_then(Value::as_str) {
+        Some("polygon") => {
+            let points = o.get("points").and_then(Value::as_array).filter(|p| (3..=VERTICES_AT_MOST).contains(&p.len())).ok_or_else(|| format!("A polygon area has 3 to {VERTICES_AT_MOST} corners."))?;
+            let points: Vec<Value> = points.iter().map(|p| corner(p).map(|(x, y)| json!([x, y]))).collect::<Result<_, _>>()?;
+            out["shape"] = json!("polygon");
+            out["points"] = json!(points);
+        }
+        Some("rect") => {
+            let (a, b) = (corner(o.get("a").unwrap_or(&Value::Null))?, corner(o.get("b").unwrap_or(&Value::Null))?);
+            if a.0 == b.0 || a.1 == b.1 {
+                return Err("A rectangle area has a width and a height.".into());
+            }
+            out["shape"] = json!("rect");
+            out["a"] = json!([a.0.min(b.0), a.1.min(b.1)]);
+            out["b"] = json!([a.0.max(b.0), a.1.max(b.1)]);
+        }
+        Some("circle") => {
+            let (x, y) = corner(&json!([o.get("x").cloned().unwrap_or(Value::Null), o.get("y").cloned().unwrap_or(Value::Null)]))?;
+            let r = number(o, "r", f64::MIN_POSITIVE, if kind == "geo" { RADIUS_AT_MOST_GEO } else { RADIUS_AT_MOST_PLAN }, "radius")?;
+            out["shape"] = json!("circle");
+            out["x"] = json!(x);
+            out["y"] = json!(y);
+            out["r"] = json!(r);
+        }
+        _ => return Err("An area is a polygon, a rectangle or a circle.".into()),
+    }
+    Ok(out)
+}
+
+/// The items of a map as they are kept: `{v: 1, cameras, links, areas}`, every item checked, only its keys. A map made
+/// before the areas has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     let list = |key: &str, most: usize, what: &str| -> Result<Vec<Value>, String> {
         match v.get(key) {
@@ -116,11 +170,12 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     };
     let cameras: Vec<Value> = list("cameras", CAMERAS_AT_MOST, "cameras")?.iter().map(|c| camera(c, kind)).collect::<Result<_, _>>()?;
     let links: Vec<Value> = list("links", LINKS_AT_MOST, "links")?.iter().map(|l| link(l, kind)).collect::<Result<_, _>>()?;
+    let areas: Vec<Value> = list("areas", AREAS_AT_MOST, "areas")?.iter().map(|a| area(a, kind)).collect::<Result<_, _>>()?;
     let mut seen = HashSet::new();
-    if !cameras.iter().chain(&links).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
+    if !cameras.iter().chain(&links).chain(&areas).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
         return Err("Two items of a map have the same id.".into());
     }
-    let out = json!({ "v": 1, "cameras": cameras, "links": links });
+    let out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas });
     if out.to_string().len() > BYTES_AT_MOST {
         return Err("This map is too large.".into());
     }
@@ -246,7 +301,7 @@ fn kind_words(kind: &str) -> &'static str {
 
 /// A map in words, for Activity: "floor plan, seen by Guards; 3 cameras, 1 link".
 fn words(m: &Map, names: &HashMap<String, String>) -> String {
-    format!("{}, seen by {}; {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"))
+    format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area"))
 }
 
 /// What a change changed, in words.
@@ -260,8 +315,9 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
         parts.push(format!("seen by: {} -> {}", quoted(&seen_by(before, names)), quoted(&seen_by(after, names))));
     }
     if before.items != after.items {
-        let (c, l) = ((count_of(before, "cameras"), count_of(after, "cameras")), (count_of(before, "links"), count_of(after, "links")));
-        parts.push(format!("items: {} -> {}, {} -> {}", counted(c.0, "camera"), counted(c.1, "camera"), counted(l.0, "link"), counted(l.1, "link")));
+        let n = |k: &str| (count_of(before, k), count_of(after, k));
+        let (c, l, a) = (n("cameras"), n("links"), n("areas"));
+        parts.push(format!("items: {} -> {}, {} -> {}, {} -> {}", counted(c.0, "camera"), counted(c.1, "camera"), counted(l.0, "link"), counted(l.1, "link"), counted(a.0, "area"), counted(a.1, "area")));
     }
     parts
 }
@@ -637,6 +693,61 @@ mod tests {
         assert!(link(json!({ "icon": "skull" })).is_err() && link(json!({ "target": "../x" })).is_err());
         assert!(link(json!({ "start": { "x": 1, "y": 1, "zoom": 25 } })).is_err() && link(json!({ "start": { "x": 1, "y": 1, "zoom": 3 } })).is_ok());
         assert!(checked(&json!({ "cameras": "x" }), "floorplan").is_err());
+    }
+
+    fn areas(list: Value, kind: &str) -> Result<Value, String> {
+        checked(&json!({ "areas": list }), kind)
+    }
+
+    fn poly(points: Value) -> Value {
+        json!({ "name": "Yard", "colour": "#4aa3ff", "shape": "polygon", "points": points })
+    }
+
+    #[test]
+    fn an_area_is_a_polygon_a_rectangle_or_a_circle_inside_the_range_of_its_map() {
+        let ok = areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [0.5, 0.8]])), { "name": "Gate", "colour": "#2EC4B6", "shape": "rect", "a": [0.8, 0.9], "b": [0.2, 0.3], "x": 5 },
+            { "name": "Round", "colour": "#b07cff", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.2 }]), "floorplan").unwrap();
+        assert_eq!((ok["areas"][1]["a"].clone(), ok["areas"][1]["b"].clone(), ok["areas"][1].get("x"), ok["areas"][1]["colour"].clone()), (json!([0.2, 0.3]), json!([0.8, 0.9]), None, json!("#2ec4b6")), "corners ordered, only its keys, a colour of the palette");
+        assert!(ok["areas"].as_array().unwrap().iter().all(|a| a["id"].as_str().is_some_and(|s| s.len() == 8)));
+        // Old maps have no areas and keep loading.
+        assert_eq!(checked(&json!({ "v": 1, "cameras": [], "links": [] }), "geo").unwrap()["areas"], json!([]));
+        // Shapes that are not shapes: too few or too many corners, a corner that is not a pair, outside the picture, not a finite number.
+        assert!(areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1]]))]), "floorplan").is_err());
+        let many: Vec<Value> = (0..=VERTICES_AT_MOST).map(|i| json!([0.1 + f64::from(i as u32) * 0.001, 0.5])).collect();
+        assert!(areas(json!([poly(json!(many[..VERTICES_AT_MOST]))]), "floorplan").is_ok());
+        assert!(areas(json!([poly(json!(many))]), "floorplan").is_err(), "one corner too many");
+        assert!(areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [0.5]]))]), "floorplan").is_err());
+        assert!(areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [1.5, 0.8]]))]), "floorplan").is_err());
+        assert!(areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], ["0.5", 0.8]]))]), "floorplan").is_err());
+        assert!(areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [null, 0.8]]))]), "floorplan").is_err());
+        // JSON has no NaN or infinity, but a number too large for a double reads as one on the way in.
+        assert!(serde_json::from_str::<Value>("[1e999]").map_or(true, |v| areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [v[0].clone(), 0.8]]))]), "floorplan").is_err()));
+        assert!(areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [16.0, 91.0]]))]), "geo").is_err() && areas(json!([poly(json!([[0.1, 0.1], [0.9, 0.1], [16.0, 48.0]]))]), "geo").is_ok());
+        assert!(areas(json!([{ "name": "A", "colour": "#4aa3ff", "shape": "rect", "a": [0.2, 0.2], "b": [0.2, 0.6] }]), "floorplan").is_err(), "no width");
+        assert!(areas(json!([{ "name": "A", "colour": "#4aa3ff", "shape": "star", "points": [] }]), "floorplan").is_err());
+        // The radius: a fraction of the picture, or metres, never nothing and never more than the map allows.
+        let circle = |r: Value, kind: &str| areas(json!([{ "name": "A", "colour": "#4aa3ff", "shape": "circle", "x": 0.5, "y": 0.5, "r": r }]), kind);
+        assert!(circle(json!(0.5), "floorplan").is_ok() && circle(json!(1.5), "floorplan").is_err() && circle(json!(0), "floorplan").is_err() && circle(json!(-1), "floorplan").is_err() && circle(json!("1"), "floorplan").is_err());
+        assert!(areas(json!([{ "name": "A", "colour": "#4aa3ff", "shape": "circle", "x": 16.3, "y": 48.2, "r": 250 }]), "geo").is_ok());
+        assert!(areas(json!([{ "name": "A", "colour": "#4aa3ff", "shape": "circle", "x": 16.3, "y": 48.2, "r": 100_001 }]), "geo").is_err());
+    }
+
+    #[test]
+    fn an_area_has_a_colour_of_the_palette_a_name_that_stays_text_and_a_cap_on_how_many() {
+        let named = |name: Value, colour: &str| areas(json!([{ "name": name, "colour": colour, "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 }]), "floorplan");
+        for bad in ["red", "#ff0000", "url(javascript:1)", "#4aa3ff;background:url(x)", "", "var(--x)"] {
+            assert!(named(json!("A"), bad).is_err(), "{bad}");
+        }
+        assert!(named(json!("A"), "#8bd450").is_ok());
+        assert_eq!(named(json!("Dock <b>\"1\"</b> & 'x'"), "#8bd450").unwrap()["areas"][0]["name"], "Dock <b>\"1\"</b> & 'x'", "kept as text, shown as text by the page");
+        for bad in [json!(""), json!("  "), json!("a\nb"), json!("x".repeat(101)), json!(5), Value::Null] {
+            assert!(named(bad.clone(), "#8bd450").is_err(), "{bad}");
+        }
+        let n = |n: usize| areas(json!((0..n).map(|i| json!({ "id": format!("a{i}"), "name": "A", "colour": "#8bd450", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 })).collect::<Vec<_>>()), "floorplan");
+        assert!(n(AREAS_AT_MOST).is_ok() && n(AREAS_AT_MOST + 1).is_err());
+        // One id across cameras, links and areas.
+        assert!(checked(&json!({ "cameras": [{ "id": "a", "camera": CAM, "x": 0.5, "y": 0.5 }], "areas": [{ "id": "a", "name": "A", "colour": "#8bd450", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 }] }), "floorplan").is_err());
+        assert!(checked(&json!({ "areas": "x" }), "floorplan").is_err());
     }
 
     #[test]

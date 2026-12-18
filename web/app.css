@@ -1744,3 +1744,21 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-cam.found, .mp-lk.found .mp-ico { animation: mp-found 0.8s ease-in-out 3; }
 @keyframes mp-found { 50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .mp-cam.found, .mp-lk.found .mp-ico { animation: none; box-shadow: 0 0 0 6px var(--accent); } }
+/* areas of a map (floorplan.js, mapareas.js): translucent in their palette colour (--ac), under the cameras; the shapes take no pointer except the chosen one's in the editor */
+.mp-ashape { fill: var(--ac); fill-opacity: .16; stroke: var(--ac); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; transition: fill-opacity .12s; pointer-events: none; }
+.mp-area.hot .mp-ashape { fill-opacity: .26; }
+.mp-area.sel .mp-ashape { fill-opacity: .34; stroke-width: 3; }
+.mp-area text { font-weight: 650; paint-order: stroke; stroke: var(--bg); stroke-opacity: .85; stroke-linejoin: round; fill: var(--text); pointer-events: none; }
+.mp-areadrag { pointer-events: visiblePainted; cursor: move; }
+.mp-wrap.over-area, .mp-wrap.over-area .maplibregl-canvas-container.maplibregl-interactive { cursor: pointer !important; }
+.mp-stage.drawing .mp-wrap, .mp-stage.drawing .mp-wrap .maplibregl-canvas-container.maplibregl-interactive, .mp-stage.drawing .mp-cam, .mp-stage.drawing .mp-lk { cursor: crosshair !important; }
+.mp-dshape { fill: var(--accent); fill-opacity: .14; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+polyline.mp-dshape { fill: none; }
+.mp-dvert { fill: var(--accent); stroke: var(--group); stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; } .mp-dvert.first { fill: var(--group); stroke: var(--accent); }
+.mp-vtx.mid { fill-opacity: .5; }
+.mp-sw { width: 12px; height: 12px; border-radius: 4px; flex: none; background: var(--ac); }
+.mp-sws { display: flex; gap: 8px; flex-wrap: wrap; }
+.mp-swb { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; background: var(--ac); cursor: pointer; padding: 0; box-shadow: inset 0 0 0 2px var(--group); }
+.mp-swb:hover { border-color: var(--sec); } .mp-swb[aria-checked='true'] { border-color: var(--text); } .mp-swb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.mp-area-view .mp-rows .mp-st { display: grid; place-items: center; width: 14px; }

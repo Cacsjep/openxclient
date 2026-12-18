@@ -1,7 +1,7 @@
 // A map in a tab of the Viewing mode (view.js, kind `map`, link `map/<id>`): read by its id as the user may see it (the service
 // leaves out the cameras they may not read and says of each link whether it opens), drawn by floorplan.js, with the colours of the
 // cameras following their states, a still over a camera that is rested on, the live picture of one that is pressed, and the trail
-// of the maps a link led through, with a way back. Gone or not shared, it says so. A floor plan and a geographic map are the same stage
+// of the maps a link led through, with a way back, and the areas (a press on one lists the cameras in it and opens them as a live grid). Gone or not shared, it says so. A floor plan and a geographic map are the same stage
 // (floorplan.js) over another ground.
 import { h, icon, toast } from './util.js';
 import { get } from './api.js';
@@ -12,15 +12,18 @@ import { liveView, openLive } from './live.js';
 
 /** The most maps one trail keeps; the oldest goes first. */
 export const TRAIL_AT_MOST = 8;
+/** The most cameras a live grid takes (the Viewing mode's own limit): an area with more is refused, not cut. */
+export const GRID_AT_MOST = 16;
 
 /** The address of the picture of a plan this user sees; the token of the map makes the browser ask again after a change. */
 export const pictureOf = (m) => (m.picture ? `api/viewing/maps/${encodeURIComponent(m.id)}/picture?v=${encodeURIComponent(m.picture)}` : '');
 
 /**
  * The map `id` for a tab: `pos` { x, y, zoom } where a link begins it, `trail` [{ id, name }] the maps passed to reach it,
- * `open(id, start, trail)` to show another map in the same tab, `named(name)` when its name is known.
+ * `open(id, start, trail)` to show another map in the same tab, `named(name)` when its name is known,
+ * `openCameras(ids)` to show some cameras as a live grid in a tab of their own (the button of an area).
  */
-export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {} } = {}) {
+export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {} } = {}) {
   const el = h('div', { class: 'mp-host' });
   let over = false;
   let plan = null;
@@ -67,6 +70,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     plan = floorPlan({
       map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, [...trail, { id: map.id, name: map.name }].slice(-TRAIL_AT_MOST)) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
       pressCamera: (c) => showLive(c), follow: follow(map),
+      openGrid: (ids) => (ids.length > GRID_AT_MOST ? toast(`A grid shows at most ${GRID_AT_MOST} cameras.`, { kind: 'bad' }) : openCameras(ids)),
       // A card over a camera shows one picture of it, the way a small live view does: one at a time, nothing for a camera that is down.
       still: (c) => {
         if (cameraState(c.camera) === 'down' || live?.camera === c.camera) return null;
