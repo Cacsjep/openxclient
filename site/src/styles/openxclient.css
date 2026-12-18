@@ -135,7 +135,7 @@ html:has(dialog.oxc-zoom[open]) { overflow: hidden; }
 .cl-lead { max-width: 760px; }
 /* The trademark line under the facts of the start page (AGENTS.md 1: always in sight). */
 .cl-landing .cl-note { margin-top: 14px; max-width: 760px; font-size: 0.8rem; line-height: 1.5; color: var(--bh-text-2); }
-/* The main screenshot under the head. */
+/* The carousel of screenshots under the head. */
 .cl-section.cl-shot { padding-top: 0; }
 .cl-landing .oxc-screen, .sl-markdown-content .oxc-screen { border: 0; border-radius: var(--pr); box-shadow: none; background: var(--face); }
 
@@ -190,7 +190,12 @@ html:has(dialog.oxc-carousel-dialog[open]) { overflow: hidden; }
 .oxc-carousel.full { display: flex; flex-direction: column; height: 100%; padding: 68px 0 14px; }
 .oxc-carousel.full .oxc-carousel-stage { flex: 1; min-height: 0; }
 .oxc-carousel.full .oxc-carousel-slide { padding: 0 72px; }
-.oxc-carousel.full .oxc-carousel-slide img { border-radius: 8px; background: #1c1c1e; }
+.oxc-carousel.full .oxc-carousel-slide img { border-radius: 8px; background: #1c1c1e; transition: transform 0.25s var(--ease-out); }
+/* The picture over the whole screen zooms and pans under the fingers: the browser takes no gesture there. */
+.oxc-carousel.full .oxc-carousel-stage { touch-action: none; }
+.oxc-carousel.full .oxc-carousel-stage.held img { transition: none; }
+.oxc-carousel.full.zoomed .oxc-carousel-slide img { cursor: grab; }
+.oxc-carousel.full.zoomed .oxc-carousel-stage.held img { cursor: grabbing; }
 .oxc-carousel.full .oxc-carousel-caption { font-size: 0.95rem; }
 .oxc-carousel-close {
 	position: absolute; z-index: 2; top: 12px; right: 12px; display: grid; place-items: center; width: 44px; height: 44px;
@@ -207,7 +212,7 @@ html:has(dialog.oxc-carousel-dialog[open]) { overflow: hidden; }
 	.oxc-carousel.inline .oxc-carousel-go svg { width: 18px; height: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
-	.oxc-carousel-track, .oxc-carousel-dots button::after { transition: none !important; }
+	.oxc-carousel-track, .oxc-carousel-dots button::after, .oxc-carousel-slide img { transition: none !important; }
 }
 
 /* Strips inside a docs page (the docs overview). */
