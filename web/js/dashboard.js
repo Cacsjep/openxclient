@@ -430,8 +430,9 @@ function settingsOf(w, changed) {
     }
     const url = text('Address', 'url', 2000, { placeholder: 'https://' }, 'change'); // taken when it is left, not at every letter: each would be loaded
     const said = h('div', { class: 'form-error', role: 'alert' });
-    const check = () => { said.textContent = w.url ? addressError(w.url) : ''; said.hidden = !said.textContent; };
+    const check = () => { const v = String(url.value || '').trim(); said.textContent = v ? addressError(v) : ''; said.hidden = !said.textContent; };
     url.addEventListener('input', check);
+    url.addEventListener('change', check);
     check();
     const t = h('ak-select', { label: 'Loaded again every', value: String(w.every) }, [[5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, 'Minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, 'Hour']].map(([v, s]) => h('option', { value: String(v) }, s)));
     t.addEventListener('change', () => { w.every = Number(t.value); changed(); });

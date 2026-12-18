@@ -221,7 +221,7 @@ export function statisticsPage(main, { chrome }) {
   /** `auto`: a reading of its own every 30 s, left out while the focus is inside the body (a field, a chart). */
   async function read(auto = false) {
     clearTimeout(timer);
-    if (auto && body.contains(document.activeElement)) { timer = setTimeout(() => read(true), AGAIN); return; }
+    if (auto && find.contains(document.activeElement)) { timer = setTimeout(() => read(true), AGAIN); return; }
     const mine = ++asked;
     try {
       const d = await get(`statistics/${tab}?${query()}`);

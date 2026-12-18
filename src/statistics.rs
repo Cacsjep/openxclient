@@ -489,8 +489,13 @@ impl Statistics {
                         return Ok(false);
                     }
                     let cut = (since + 86400).min(now);
-                    for res in [EVERY, 300, 3600] {
-                        c.execute("DELETE FROM points WHERE res = ?1 AND t < ?2", params![res, cut])?;
+                    // By series, as the key of `points` begins with it (a delete by time alone reads the whole table); the ids are
+                    // read here, so that a series made since the loop began is pruned too.
+                    let ids: Vec<i64> = c.prepare("SELECT id FROM series")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                    for id in ids {
+                        for res in [EVERY, 300, 3600] {
+                            c.execute("DELETE FROM points WHERE series = ?1 AND res = ?2 AND t < ?3", params![id, res, cut])?;
+                        }
                     }
                     // The state at the cut stays, so that what follows it still has a beginning.
                     c.execute("DELETE FROM states WHERE t < (SELECT COALESCE(MAX(s.t), 0) FROM states s WHERE s.series = states.series AND s.t <= ?1)", params![cut])?;
