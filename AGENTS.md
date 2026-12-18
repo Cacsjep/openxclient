@@ -1496,7 +1496,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   deactivated or triggered, through their routes with the viewer's own login), Clock and text, Alarms (the open ones, highest
   priority first, a press opens it), State (recording servers or cameras, of `status/system`), Inputs and outputs (1 to 20
   chosen with the one picker, under the headings Inputs and Outputs; a tile each (owner's wish, 2026-12-18): an output a switch,
-  an input a round mark, each drawn on or off as it is and in the colour of its state, the whole name below (up to three lines) and Active (green), Inactive (grey) or Not available (dimmed, why in the tip) under it, of `status/io` every 15 s, one reading per set of ids;
+  an input a round mark, each drawn on or off as it is and in the colour of its state, a ring with a slash when not available, the whole name below (up to three lines) and Active (green), Inactive (grey) or Not available (dimmed, why in the tip) under it, of `status/io` every 15 s, one reading per set of ids;
   what the viewer may not read is left out; its settings say "Read every 15 seconds."), Image (a picture uploaded,
   kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
   or one of another site, loaded again every 5 s to an hour). No audio stream (owner's decision, 2026-12-18). 40 widgets at

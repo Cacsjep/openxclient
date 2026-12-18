@@ -147,7 +147,7 @@ function drawWidget(w, { editing = false } = {}) {
         const [tone, word] = IO_STATES[x.state] || IO_STATES.unavailable;
         const name = x.name || d.name || '';
         return h('div', { class: `dw-tile t-${tone}`, 'data-tip': [name, x.reason ? `${word}: ${x.reason}` : word].join(' – '), 'aria-label': [name, word, x.reason].filter(Boolean).join(', ') },
-          icon(d.kind === 'output' ? (x.state === 'active' ? 'toggleon' : 'toggleoff') : (x.state === 'active' ? 'radioon' : 'radiooff')), h('span', { class: 'dw-tile-name' }, name), h('span', { class: 'dw-tile-word' }, word));
+          icon(tone === 'na' ? 'unavailable' : d.kind === 'output' ? (x.state === 'active' ? 'toggleon' : 'toggleoff') : (x.state === 'active' ? 'radioon' : 'radiooff')), h('span', { class: 'dw-tile-name' }, name), h('span', { class: 'dw-tile-word' }, word));
       });
       list.replaceChildren(...(lines.length ? lines : [h('div', { class: 'dw-sub' }, 'Nothing to show')]));
     };
