@@ -195,6 +195,13 @@ fn one_of(kind: &str) -> &'static str {
 /// failed reading is never taken for a deleted thing. Plug-in items and kinds (`mipItems`,
 /// `mipKinds`, and the sources Milestone calls `unknown`) are named from `plugin_things`.
 pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Value>, Map<String, Value>) {
+    let (names, why, _) = names_why_and_lists(me, links).await;
+    (names, why)
+}
+
+/// `names_and_why`, and the lists it read whole: by kind, the name of every item by id in small
+/// letters (for `mipItems`, `mipKinds` and `unknown`, the plug-in items, kinds or both).
+pub(crate) async fn names_why_and_lists(me: &Me, links: &[Value]) -> (Map<String, Value>, Map<String, Value>, HashMap<String, Map<String, Value>>) {
     let mut kinds: Vec<String> = links.iter().filter_map(|l| l["type"].as_str().map(String::from)).filter(|k| !matches!(k.as_str(), "mipItems" | "mipKinds" | "unknown")).collect();
     kinds.sort();
     kinds.dedup();
@@ -230,18 +237,32 @@ pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Valu
     let (lists, things) = tokio::join!(futures::future::join_all(reads), async { if plugins { plugin_things(me).await } else { None } });
     let mut names = Map::new();
     let mut read_whole: Vec<String> = vec![];
+    let mut whole: HashMap<String, Map<String, Value>> = HashMap::new();
     for (kind, list) in lists.into_iter().flatten() {
+        let of_kind = whole.entry(kind.clone()).or_default();
         read_whole.push(kind);
         for x in list {
             // A generic event is named by its `shadowId` where it is a source of alarms or events.
             for id in ["id", "shadowId"].into_iter().filter_map(|key| x[key].as_str()) {
                 if let Some(name) = x["name"].as_str().or(x["displayName"].as_str()) {
                     names.insert(id.to_lowercase(), json!(name));
+                    of_kind.insert(id.to_lowercase(), json!(name));
                 }
             }
         }
     }
     if let Some(t) = &things {
+        for kind in ["mipItems", "mipKinds", "unknown"].into_iter().filter(|k| links.iter().any(|l| l["type"] == *k)) {
+            let mut of_kind = Map::new();
+            for part in ["items", "kinds"].into_iter().filter(|p| kind == "unknown" || (*p == "items") == (kind == "mipItems")) {
+                for id in t[part].as_object().into_iter().flatten().map(|(id, _)| id) {
+                    if let Some(name) = plugin_name(t, id) {
+                        of_kind.insert(id.clone(), json!(name));
+                    }
+                }
+            }
+            whole.insert(kind.to_string(), of_kind);
+        }
         for l in links.iter().filter(|l| matches!(l["type"].as_str(), Some("mipItems" | "mipKinds" | "unknown"))) {
             if let Some(id) = l["id"].as_str().map(str::to_lowercase) {
                 if let Some(name) = plugin_name(t, &id) {
@@ -272,7 +293,7 @@ pub(crate) async fn names_and_why(me: &Me, links: &[Value]) -> (Map<String, Valu
             _ => format!("Milestone has no {what} of this id: it was deleted, or you may not see it."),
         }));
     }
-    (names, why)
+    (names, why, whole)
 }
 
 /// The plug-in items and kinds of Milestone (`mipItems`, `mipKinds`), each read whole once with
@@ -654,6 +675,64 @@ fn empty(v: &Value) -> bool {
     }
 }
 
+/// Said when the event of a rule (`startEventType`) or the one that ends it (`stopEventType`) is not
+/// one Milestone offers for its event group.
+const NO_START_EVENT: &str = "Milestone does not offer the event of this rule.";
+const NO_STOP_EVENT: &str = "Milestone does not offer the event that ends this rule.";
+
+/// A key of a rule as a sentence names it: "The event group", "The time profile of the condition
+/// “Within a time profile”", "Devices of the action “Start plug-in on devices”".
+fn key_words(key: &str) -> String {
+    let condition = |c: &str| match c {
+        "always" => "Always", "withinTimeProfile" => "Within a time profile", "outsideTimeProfile" => "Outside a time profile", "timeOfDayBetween" => "Within a time of day",
+        "daysOfWeek" => "On days of the week", "withinWindow" => "Within a time window", "failoverActive" => "While failover is active", "failoverInactive" => "While failover is inactive", other => other,
+    }.to_string();
+    let words = |w: &str| match w { "DeviceIds" => "Devices".to_string(), "DeviceId" => "Device".to_string(), "TimeProfile" => "Time profile".to_string(), "StartTime" => "From".to_string(), "EndTime" => "To".to_string(), "PluginIds" => "The list of plug-ins".to_string(), other => super::events::choice_words(other) };
+    let fixed = match key {
+        "name" => "The name", "description" => "The description", "startRuleType" => "How the rule starts", "startEventGroup" => "The event group", "startEventType" => "The event",
+        "startEventSources" => "The sources", "startActions" => "The actions", "stopRuleType" => "How the rule stops", "stopEventGroup" => "The event group that ends the rule",
+        "stopEventType" => "The event that ends the rule", "stopEventSources" => "The sources of the event that ends the rule", "timerTime" => "The time after which the rule stops",
+        "stopActions" => "What is done when the rule stops", _ => "",
+    };
+    if !fixed.is_empty() {
+        return fixed.into();
+    }
+    if CONDITIONS.contains(&key) {
+        return format!("The condition “{}”", condition(key));
+    }
+    if let Some((c, sub)) = key.split_once('.').filter(|_| is_condition(key)) {
+        return format!("{} of the condition “{}”", words(sub), condition(c));
+    }
+    for side in ["start", "stop"] {
+        if let Some((action, param)) = action_key(key, side) {
+            let action = stops()[action]["display"].as_str().map(|d| d.replace(['<', '>'], "")).unwrap_or_else(|| words(action));
+            return format!("{} of the action “{action}”", words(param));
+        }
+    }
+    if let Some(rest) = key.strip_prefix("schedule.") {
+        return format!("{} of the schedule", words(rest.rsplit('.').next().unwrap_or(rest)));
+    }
+    key.to_string()
+}
+
+/// A sentence of `value_ok` about `key` with the key in words ("startEventGroup must be one of its
+/// choices." is "The event group must be one of its choices.").
+fn in_words(key: &str, said: String) -> String {
+    let what = key.rsplit('.').next().unwrap_or(key);
+    match said.strip_prefix(what).or_else(|| said.strip_prefix(key)) {
+        Some(rest) if rest.starts_with(' ') => format!("{}{rest}", key_words(key)),
+        _ => said,
+    }
+}
+
+/// `key_words` inside a sentence: its first letter small, unless the key is a word of its own.
+fn key_inside(key: &str) -> String {
+    let w = key_words(key);
+    if w == key { return w; }
+    let mut c = w.chars();
+    c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
+}
+
 /// The rule, checked as a whole, as it is to be written (without `enabled`).
 async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result<Map<String, Value>, ApiError> {
     let (mut start, mut stop) = (Map::new(), Map::new());
@@ -680,10 +759,13 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
     let (params, defs) = (&answer["params"], &answer["definitions"]);
     for (k, v) in &start {
         if params.get(k).is_none() {
-            return Err(bad(format!("Milestone does not ask for {k} in this rule.")));
+            return Err(bad(format!("Milestone does not ask for {} in this rule.", key_inside(k))));
+        }
+        if k == "startEventType" && value_ok(k, &defs[k.as_str()], v).is_err() {
+            return Err(bad(NO_START_EVENT));
         }
         if k != "name" {
-            value_ok(k, &defs[k.as_str()], v).map_err(bad)?;
+            value_ok(k, &defs[k.as_str()], v).map_err(|e| bad(in_words(k, e)))?;
         }
         // A separator without choices takes any text: plug-ins are only those Milestone names.
         if k.ends_with(".PluginIds") && defs[k.as_str()]["options"].as_array().is_none_or(Vec::is_empty) {
@@ -691,16 +773,16 @@ async fn checked_rule(app: &App, me: &Me, values: &Map<String, Value>) -> Result
         }
         // "Every 0 days" would never come.
         if k.ends_with(".Every") && v.as_i64().is_none_or(|n| n < 1) {
-            return Err(bad(format!("{k} must be 1 or more.")));
+            return Err(bad(format!("{} must be 1 or more.", key_words(k))));
         }
     }
     let missing: Vec<&String> = params.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| !start.contains_key(*k) && *k != "description" && *k != "stopRuleType").collect();
     if let Some(k) = missing.first() {
-        return Err(bad(format!("Milestone needs {k} too.")));
+        return Err(bad(format!("Milestone needs {} too.", key_inside(k))));
     }
     for (k, v) in &start {
         if action_key(k, "start").is_some() && empty(v) && defs[k.as_str()]["valueType"] != "bool" && !k.ends_with(".Delay") {
-            return Err(bad(format!("{k} needs a value: Milestone takes an empty one for missing.")));
+            return Err(bad(format!("{} needs a value: Milestone takes an empty one for missing.", key_words(k))));
         }
     }
     let offered: Vec<&str> = defs["stopRuleType"]["options"].as_array().into_iter().flatten().filter_map(|o| o["value"].as_str()).collect();
@@ -748,7 +830,10 @@ async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &
             if seen["params"].get(k).is_none() {
                 return Err(bad("This event cannot end the rule."));
             }
-            value_ok(s, &seen["definitions"][k], &v).map_err(bad)?;
+            if s == "stopEventType" && value_ok(s, &seen["definitions"][k], &v).is_err() {
+                return Err(bad(NO_STOP_EVENT));
+            }
+            value_ok(s, &seen["definitions"][k], &v).map_err(|e| bad(in_words(s, e)))?;
             event.insert(k.into(), v);
         }
     }
@@ -780,9 +865,9 @@ async fn checked_stop(app: &App, me: &Me, start: &Map<String, Value>, offered: &
                 Some(action) => plugin_choices(app, me, start, action).await?,
                 None => p["def"].clone(),
             };
-            value_ok(k, &def, &v).map_err(bad)?;
+            value_ok(k, &def, &v).map_err(|e| bad(in_words(k, e)))?;
             if empty(&v) && def["valueType"] != "bool" && !k.ends_with(".Delay") {
-                return Err(bad(format!("{k} needs a value: Milestone takes an empty one for missing.")));
+                return Err(bad(format!("{} needs a value: Milestone takes an empty one for missing.", key_words(k))));
             }
             stop.insert(k.clone(), v);
         }
@@ -1317,9 +1402,12 @@ fn values_of(stored: &Value) -> Map<String, Value> {
 
 /// What an exported file says it is, and the version of its shape.
 const FILE_KIND: &str = "rules";
-const FILE_VERSION: u64 = 1;
+/// Version 2 names what the rules link to (`names`) and their events (`events`); a file of version 1 is read too.
+const FILE_VERSION: u64 = 2;
 /// The most rules of one file: they are checked, then written one after the other.
 const IMPORT_AT_MOST: usize = 200;
+/// The most ids of a file that an import replaces by those of this system.
+const MAP_AT_MOST: usize = 2000;
 /// The most rules named in one export.
 const EXPORT_IDS_AT_MOST: usize = 500;
 /// Exports, looks at a file and imports together, per user and minute: each reads every rule, a
@@ -1332,7 +1420,9 @@ fn rules_word(n: usize) -> String {
 
 /// `GET /api/rules/export?ids=`: the rules as the list hands them over (stored, without `relations`
 /// and keys named like a secret), as one JSON file; `ids` (comma between) chooses some, else all.
-/// One Activity entry.
+/// Beside them `names`, what the rules link to by id in small letters (`{kind, name}`, from the
+/// readings the list makes; what has no name is left out), and `events`, the names of their start and
+/// stop events, so that another system can say what it lacks. One Activity entry.
 pub async fn export(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
     super::not_too_often(&me.user, "rule files", FILES_A_MINUTE)?;
     let asked: Vec<&str> = q.get("ids").map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
@@ -1350,8 +1440,22 @@ pub async fn export(State(app): State<App>, Extension(me): Extension<Me>, Query(
         }
         super::events::without_hidden(r);
     }
+    let links: Vec<Value> = rules.iter().flat_map(links_of).collect();
+    let wanted: Vec<String> = rules.iter().flat_map(|r| ["start", "stop"].map(|side| r[format!("{side}EventType")].as_str().filter(|e| uuid::Uuid::parse_str(e).is_ok()).map(str::to_lowercase))).flatten().collect();
+    let ((names, why), types) = tokio::join!(names_and_why(&me, &links), async { if wanted.is_empty() { None } else { event_types(&app, &me).await } });
+    let mut named = Map::new();
+    for l in &links {
+        let (Some(kind), Some(id)) = (l["type"].as_str(), l["id"].as_str().map(str::to_lowercase)) else { continue };
+        if why.contains_key(&id) || named.contains_key(&id) {
+            continue;
+        }
+        if let Some(name) = names.get(&id).and_then(Value::as_str) {
+            named.insert(id, json!({ "kind": kind, "name": name }));
+        }
+    }
+    let events: Map<String, Value> = wanted.into_iter().filter_map(|e| types.as_ref().and_then(|t| t.get(&e)).map(|n| (e.clone(), n.clone()))).collect();
     app.store.audit(&me.user, "Rules exported", &format!("{} as JSON", rules_word(rules.len())), true);
-    let file = json!({ "openxclient": FILE_KIND, "version": FILE_VERSION, "rules": rules });
+    let file = json!({ "openxclient": FILE_KIND, "version": FILE_VERSION, "rules": rules, "names": named, "events": events });
     let name = format!("rules {}.json", chrono::Local::now().format("%Y-%m-%d"));
     let text = serde_json::to_string_pretty(&file).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be written: {e}")))?;
     Ok(([(header::CONTENT_TYPE, "application/json; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], text).into_response())
@@ -1365,6 +1469,8 @@ enum Plan {
     Replaces { id: String, was: String, body: Map<String, Value> },
     /// The rule of this id is so already, and off.
     Same { id: String },
+    /// Checked, but it names what this system lacks (ids in small letters) and nothing takes its place.
+    Needs { id: Option<String>, was: Option<String>, missing: Vec<String> },
     /// Not written: why.
     Refused { id: Option<String>, why: String },
 }
@@ -1374,8 +1480,8 @@ fn rules_of(file: &Value) -> Result<&Vec<Value>, ApiError> {
     if file["openxclient"] != FILE_KIND {
         return Err(bad("This is not a file of rules that OpenXClient exported."));
     }
-    if file["version"].as_u64() != Some(FILE_VERSION) {
-        return Err(bad(format!("This file is of another version: OpenXClient reads files of version {FILE_VERSION}.")));
+    if !matches!(file["version"].as_u64(), Some(1..=FILE_VERSION)) {
+        return Err(bad(format!("This file is of another version: OpenXClient reads files of version 1 to {FILE_VERSION}.")));
     }
     let rules = file["rules"].as_array().ok_or_else(|| bad("This file holds no list of rules."))?;
     if rules.is_empty() {
@@ -1395,21 +1501,122 @@ fn file_values(raw: &Value) -> Map<String, Value> {
     values_of(&raw)
 }
 
+/// One thing a rule of a file names that this system lacks, with what the file calls it.
+struct Lacking {
+    kind: String,
+    said: String,
+    /// The rules (by their place in the file) that name it, and where.
+    rules: Vec<usize>,
+    places: Vec<String>,
+}
+
+/// One rule of a file: its name, what is to become of it, and the end of the detail of its Activity
+/// entries ("; imported", with the ids replaced by those of this system).
+struct Planned {
+    name: String,
+    plan: Plan,
+    tail: String,
+}
+
+/// The ids a link value holds (a link, or a list of links), replaced where `map` names them.
+fn mapped(v: &Value, map: &HashMap<String, String>) -> Value {
+    let one = |l: &Value| match (l.get("type"), l["id"].as_str().and_then(|id| map.get(&id.to_lowercase()))) {
+        (Some(kind), Some(new)) => json!({ "type": kind, "id": new }),
+        _ => l.clone(),
+    };
+    match v {
+        Value::Object(o) if o.contains_key("type") && o.contains_key("id") => one(v),
+        Value::Array(a) => Value::Array(a.iter().map(|x| if x.get("type").is_some() { one(x) } else { x.clone() }).collect()),
+        other => other.clone(),
+    }
+}
+
+/// What a file calls something by id: its name from `names`, else "Unknown <kind>".
+fn file_name(names: &Value, id: &str, kind: &str) -> String {
+    names[id]["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| format!("Unknown {}", one_of(kind)))
+}
+
+/// Whether `new` is an item of `kind` on this system, as the user's own login sees it: in the list
+/// of that kind read for the file, a patrolling profile or monitor by its id, or one of Milestone's
+/// own "All …" groups for a kind of group. Answers its name.
+async fn exists_here(me: &Me, lists: &HashMap<String, Map<String, Value>>, kind: &str, new: &str) -> Option<String> {
+    if let Some(name) = lists.get(kind).and_then(|l| l.get(new)).and_then(Value::as_str) {
+        return Some(name.to_string());
+    }
+    // Milestone's own "All …" groups (`BUILT_IN`, in the order of the page's `ALL_GROUPS`), each of its kind of group only.
+    let all = match kind { "cameraGroups" => Some((3, "All cameras")), "microphoneGroups" => Some((4, "All microphones")), "speakerGroups" => Some((5, "All speakers")), "metadataGroups" => Some((6, "All metadata")), _ => None };
+    if let Some((_, words)) = all.filter(|(at, _)| BUILT_IN[*at] == new) {
+        return Some(words.into());
+    }
+    if kind == "patrollingProfiles" || kind == "monitors" {
+        return me.client.item(kind, new).await.ok().and_then(|x| x["name"].as_str().or(x["displayName"].as_str()).map(String::from));
+    }
+    None
+}
+
 /// What becomes of every rule of a file, checked as a new or a changed rule is (`checked_rule`), each
-/// against the rules Milestone has now (`stored`). A rule that names something Milestone does not
-/// have (deleted, of another system, or not to be seen by this user) is refused before it is checked.
-/// Nothing is written.
-async fn plan(app: &App, me: &Me, rules: &[Value], stored: &[Value]) -> Vec<(String, Plan)> {
+/// against the rules Milestone has now (`stored`). A link to something Milestone does not have
+/// (deleted, of another system, or not to be seen by this user) is lacking: `map` (old id to new id)
+/// names what takes its place, which must be an item of the same kind here; a rule with something
+/// lacking that `map` does not replace is `Needs` at a look and refused at the import. A rule that
+/// replaces a stored rule may keep what that rule names already. Nothing is written. Answers, beside
+/// the rules, what is lacking (`id → Lacking`).
+async fn plan(app: &App, me: &Me, file: &Value, rules: &[Value], stored: &[Value], asked: &Map<String, Value>) -> Result<(Vec<Planned>, Vec<(String, Lacking)>, HashMap<String, Map<String, Value>>), ApiError> {
+    let names = &file["names"];
     let values: Vec<Map<String, Value>> = rules.iter().map(file_values).collect();
     let links: Vec<Value> = values.iter().flat_map(|v| links_of(&Value::Object(v.clone()))).collect();
-    let (_, why) = names_and_why(me, &links).await;
+    let (_, why, lists) = names_why_and_lists(me, &links).await;
+    let known_of = |raw: &Value| raw["id"].as_str().and_then(|id| guid(id, "a rule").ok()).and_then(|id| stored.iter().find(|r| r["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&id))).map(|r| (id, r)));
+    // What each rule lacks: what Milestone has no name for, but what the stored rule it replaces names already.
+    let mut lacking: Vec<(String, Lacking)> = vec![];
+    let mut lacks: Vec<Vec<String>> = vec![];
+    for (i, (raw, v)) in rules.iter().zip(&values).enumerate() {
+        let kept: Vec<String> = known_of(raw).map(|(_, r)| links_of(r).iter().filter_map(|l| l["id"].as_str().map(str::to_lowercase)).collect()).unwrap_or_default();
+        let mut mine = vec![];
+        for (key, value) in v {
+            for l in links_of(&json!({ "x": value })) {
+                let (Some(kind), Some(id)) = (l["type"].as_str(), l["id"].as_str().map(str::to_lowercase)) else { continue };
+                let Some(said) = why.get(&id).and_then(Value::as_str) else { continue };
+                if kept.contains(&id) {
+                    continue;
+                }
+                if !mine.contains(&id) {
+                    mine.push(id.clone());
+                }
+                match lacking.iter_mut().find(|(x, _)| *x == id) {
+                    Some((_, one)) => {
+                        if !one.rules.contains(&i) { one.rules.push(i); }
+                        if !one.places.contains(key) { one.places.push(key.clone()); }
+                    }
+                    None => lacking.push((id, Lacking { kind: kind.to_string(), said: said.to_string(), rules: vec![i], places: vec![key.clone()] })),
+                }
+            }
+        }
+        lacks.push(mine);
+    }
+    // What takes the place of each: only for what is lacking, each checked against the lists of this system.
+    if asked.len() > MAP_AT_MOST {
+        return Err(bad(format!("At most {MAP_AT_MOST} things of a file are replaced at once.")));
+    }
+    let mut map: HashMap<String, String> = HashMap::new();
+    let mut replaced_names: HashMap<String, String> = HashMap::new();
+    for (old, new) in asked {
+        let old = old.to_lowercase();
+        let Some((_, one)) = lacking.iter().find(|(id, _)| *id == old) else { continue };
+        let what = one_of(&one.kind);
+        let wrong = || bad(format!("What takes the place of the {what} “{}” is not a {what} of this system.", file_name(names, &old, &one.kind)));
+        let new = new.as_str().and_then(|n| guid(n, "an item").ok()).map(|n| n.to_lowercase()).ok_or_else(wrong)?;
+        let name = exists_here(me, &lists, &one.kind, &new).await.ok_or_else(wrong)?;
+        replaced_names.insert(new.clone(), name);
+        map.insert(old, new);
+    }
     let mut seen: Vec<String> = vec![];
     let mut out = vec![];
-    for (raw, values) in rules.iter().zip(values) {
+    for ((raw, values), lacks) in rules.iter().zip(values).zip(lacks) {
         let name = raw["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("(no name)").to_string();
-        let known = raw["id"].as_str().and_then(|id| guid(id, "a rule").ok()).and_then(|id| stored.iter().find(|r| r["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&id))).map(|r| (id, r)));
+        let known = known_of(raw);
         let id = known.as_ref().map(|(id, _)| id.clone());
-        let refuse = |why: String| (name.clone(), Plan::Refused { id: id.clone(), why });
+        let refuse = |why: String| Planned { name: name.clone(), plan: Plan::Refused { id: id.clone(), why }, tail: "; imported".into() };
         if !raw.is_object() {
             out.push(refuse("This is not a rule.".into()));
             continue;
@@ -1421,25 +1628,44 @@ async fn plan(app: &App, me: &Me, rules: &[Value], stored: &[Value]) -> Vec<(Str
             }
             seen.push(id.clone());
         }
-        let gone = links_of(&Value::Object(values.clone())).into_iter().find_map(|l| { let id = l["id"].as_str()?.to_lowercase(); why.get(&id).map(|w| format!("{} The id: {id}.", w.as_str().unwrap_or(""))) });
-        if let Some(why) = gone {
-            out.push(refuse(why));
+        // Measured on 2026 R2: a rule of the Management Client or of a plug-in can be stored without an event group, and Milestone's own check refuses it.
+        if values.get("startRuleType").is_none_or(|t| t == "Event") && values.get("startEventGroup").is_some_and(|g| g.as_str().is_some_and(|g| g.trim().is_empty())) {
+            out.push(refuse("Milestone stores this rule without an event group and does not take it back in that form.".into()));
             continue;
         }
+        let values: Map<String, Value> = values.iter().map(|(k, v)| (k.clone(), mapped(v, &map))).collect();
+        let replaced: Vec<String> = lacks.iter().filter_map(|old| {
+            let new = map.get(old)?;
+            let kind = &lacking.iter().find(|(id, _)| id == old)?.1.kind;
+            Some(format!("{} → {}", file_name(names, old, kind), replaced_names.get(new).map(String::as_str).unwrap_or(new)))
+        }).collect();
+        let tail = if replaced.is_empty() { "; imported".to_string() } else { crate::models::cut(&format!("; imported, {}", replaced.join(", ")), 600) };
+        let left: Vec<String> = lacks.into_iter().filter(|old| !map.contains_key(old)).collect();
         let body = match checked_rule(app, me, &values).await {
             Ok(body) => body,
             Err(e) => {
-                out.push(refuse(super::Why::why(&e)));
+                let said = super::Why::why(&e);
+                let event = |side: &str| { let e = values.get(&format!("{side}EventType")).and_then(Value::as_str).unwrap_or("").to_lowercase(); file["events"][&e].as_str().map(String::from).unwrap_or(e) };
+                out.push(refuse(match said.as_str() {
+                    NO_START_EVENT => format!("This system has no event “{}”.", event("start")),
+                    NO_STOP_EVENT => format!("This system has no event “{}”, which ends this rule.", event("stop")),
+                    _ => said,
+                }));
                 continue;
             }
         };
-        out.push(match known {
-            None => (name, Plan::New(body)),
-            Some((id, before)) if changes_of(before, &body).is_empty() && before["enabled"] == false => (name, Plan::Same { id }),
-            Some((id, before)) => (name, Plan::Replaces { id, was: before["name"].as_str().unwrap_or("").to_string(), body }),
-        });
+        if !left.is_empty() {
+            out.push(Planned { name: name.clone(), plan: Plan::Needs { id: id.clone(), was: known.map(|(_, r)| r["name"].as_str().unwrap_or("").to_string()), missing: left }, tail });
+            continue;
+        }
+        let plan = match known {
+            None => Plan::New(body),
+            Some((id, before)) if changes_of(before, &body).is_empty() && before["enabled"] == false => Plan::Same { id },
+            Some((id, before)) => Plan::Replaces { id, was: before["name"].as_str().unwrap_or("").to_string(), body },
+        };
+        out.push(Planned { name, plan, tail });
     }
-    out
+    Ok((out, lacking, lists))
 }
 
 /// What became of one rule, for the page: `{name, outcome, id?, was?, said?, made?}`.
@@ -1451,38 +1677,61 @@ fn told(name: &str, outcome: &str, more: Value) -> Value {
     v
 }
 
-/// `POST /api/rules/import` with a file as `export` writes it (`{openxclient: "rules", version: 1,
-/// rules}`). With `?look` it only says what would become of each rule: `new`, `replaces` (`was`: the
-/// name of the rule now), `unchanged` or `refused` (`said`). Without, it checks the file again and
-/// writes one rule after the other, through the paths of the other routes, every rule switched off:
-/// a new one is made switched off (`make`), one that replaces a rule switches that rule off and then
-/// writes it whole (`patch_whole`), or makes it anew where Milestone does not take the change in
+/// `POST /api/rules/import` with a file as `export` writes it (`{openxclient: "rules", version: 1 or 2,
+/// rules, names?, events?}`, and `map`: `{"<id of the file>": "<id here>"}` for what this system lacks).
+/// With `?look` it only says what would become of each rule: `new`, `replaces` (`was`: the name of
+/// the rule now), `unchanged`, `needs` (`missing`: the ids it names that this system lacks) or
+/// `refused` (`said`); and `missing`: each thing lacking once, `{id, kind, what, name, said, rules,
+/// places, suggested, suggestedName}` (`name` as the file calls it; `suggested`: the one item of
+/// the same kind here of that name, when there is exactly one). Without, it checks the file again
+/// and writes one rule after the other, through the paths of the other routes, every rule switched
+/// off: a new one is made switched off (`make`), one that replaces a rule switches that rule off and
+/// then writes it whole (`patch_whole`), or makes it anew where Milestone does not take the change in
 /// place (`make_anew`). Answers `created`, `changed`, `made anew`, `unchanged`, `refused`, `failed`
-/// or `not done` for each. A rule Milestone then cannot read stops the import, and so does the stop
-/// of the service; what was written stays, and Activity names every rule with its outcome.
+/// or `not done` for each. The page sends only the rules chosen. A rule Milestone then cannot read
+/// stops the import, and so does the stop of the service; what was written stays, and Activity names
+/// every rule with its outcome and what took the place of what.
 pub async fn import(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>, Json(file): Json<Value>) -> R {
     let look = q.contains_key("look");
     let rules = rules_of(&file)?;
+    let asked = match &file["map"] {
+        Value::Null => Map::new(),
+        Value::Object(m) => m.clone(),
+        _ => return Err(bad("What takes the place of what must be named by id.")),
+    };
     super::not_too_often(&me.user, "rule files", FILES_A_MINUTE)?;
     if !look {
         // However many rules it writes, an import counts once among the rule changes.
         super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
     }
     let stored = rules_readable(&app, &me).await?;
-    let planned = plan(&app, &me, rules, &stored).await;
+    let (planned, lacking, lists) = plan(&app, &me, &file, rules, &stored, &asked).await?;
     if look {
-        let said: Vec<Value> = planned.iter().map(|(name, p)| match p {
-            Plan::New(_) => told(name, "new", Value::Null),
-            Plan::Replaces { id, was, .. } => told(name, "replaces", json!({ "id": id, "was": was })),
-            Plan::Same { id } => told(name, "unchanged", json!({ "id": id })),
-            Plan::Refused { id, why } => told(name, "refused", json!({ "id": id, "said": why })),
+        let needs: Vec<usize> = planned.iter().enumerate().filter(|(_, p)| matches!(p.plan, Plan::Needs { .. })).map(|(i, _)| i).collect();
+        let said: Vec<Value> = planned.iter().map(|p| match &p.plan {
+            Plan::New(_) => told(&p.name, "new", Value::Null),
+            Plan::Replaces { id, was, .. } => told(&p.name, "replaces", json!({ "id": id, "was": was })),
+            Plan::Same { id } => told(&p.name, "unchanged", json!({ "id": id })),
+            Plan::Needs { id, was, missing } => told(&p.name, "needs", json!({ "id": id, "was": was, "missing": missing })),
+            Plan::Refused { id, why } => told(&p.name, "refused", json!({ "id": id, "said": why })),
         }).collect();
-        return Ok(Json(json!({ "rules": said })));
+        let missing: Vec<Value> = lacking.into_iter().filter_map(|(id, one)| {
+            let rules: Vec<usize> = one.rules.into_iter().filter(|i| needs.contains(i)).collect();
+            if rules.is_empty() {
+                return None;
+            }
+            let name = file["names"][&id]["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from);
+            let alike: Vec<(&String, &Value)> = name.as_ref().map(|n| lists.get(&one.kind).into_iter().flatten().filter(|(_, x)| x.as_str().is_some_and(|x| x.trim().to_lowercase() == n.to_lowercase())).collect()).unwrap_or_default();
+            let suggested = if alike.len() == 1 { Some(alike[0]) } else { None };
+            Some(json!({ "id": id, "kind": one.kind, "what": one_of(&one.kind), "name": name, "said": one.said, "rules": rules, "places": one.places,
+                "suggested": suggested.map(|(id, _)| id), "suggestedName": suggested.map(|(_, n)| n) }))
+        }).collect();
+        return Ok(Json(json!({ "rules": said, "missing": missing })));
     }
     let mut said = vec![];
     let mut stopped: Option<String> = None;
     let total = planned.len();
-    for (name, p) in planned {
+    for Planned { name, plan: p, tail } in planned {
         if let Some(why) = &stopped {
             said.push(told(&name, "not done", json!({ "said": why })));
             continue;
@@ -1496,14 +1745,20 @@ pub async fn import(State(app): State<App>, Extension(me): Extension<Me>, Query(
             Plan::Same { id } => ("unchanged", json!({ "id": id }), None),
             Plan::Refused { id, why } => {
                 let action = if id.is_some() { "Rule changed" } else { "Rule created" };
-                note_refused(&app, &me.user, action, &format!("{name}; imported"), &why);
+                note_refused(&app, &me.user, action, &format!("{name}{tail}"), &why);
                 ("refused", json!({ "id": id, "said": why }), None)
             }
-            Plan::New(body) => match make(&app, &me, &body, false, "Rule created", &name, "; imported").await {
+            Plan::Needs { id, missing, .. } => {
+                let why = missing.first().and_then(|old| lacking.iter().find(|(x, _)| x == old)).map(|(old, one)| format!("Nothing of this system was chosen for the {} “{}”.", one_of(&one.kind), file_name(&file["names"], old, &one.kind))).unwrap_or_default();
+                let action = if id.is_some() { "Rule changed" } else { "Rule created" };
+                note_refused(&app, &me.user, action, &format!("{name}{tail}"), &why);
+                ("refused", json!({ "id": id, "said": why }), None)
+            }
+            Plan::New(body) => match make(&app, &me, &body, false, "Rule created", &name, &tail).await {
                 Ok(id) => ("created", json!({ "id": id }), None),
                 Err(e) => ("failed", json!({ "made": e.1["made"] }), Some(e)),
             },
-            Plan::Replaces { id, was, body } => match replace_one(&app, &me, &id, &was, body).await {
+            Plan::Replaces { id, was, body } => match replace_one(&app, &me, &id, &was, body, &tail).await {
                 Ok(Some(new)) => ("made anew", json!({ "id": new, "was": was }), None),
                 Ok(None) => ("changed", json!({ "id": id, "was": was }), None),
                 Err(e) => ("failed", json!({ "id": id, "was": was, "made": e.1["made"] }), Some(e)),
@@ -1527,8 +1782,8 @@ pub async fn import(State(app): State<App>, Extension(me): Extension<Me>, Query(
 
 /// A rule of a file written over the rule `id` (called `was`): switched off first, so that its new
 /// shape is never live, then written whole; made anew where Milestone does not take that in place.
-/// Answers the new id when it was made anew.
-async fn replace_one(app: &App, me: &Me, id: &str, was: &str, body: Map<String, Value>) -> Result<Option<String>, ApiError> {
+/// Answers the new id when it was made anew. `tail` ends the detail of its Activity entries.
+async fn replace_one(app: &App, me: &Me, id: &str, was: &str, body: Map<String, Value>, tail: &str) -> Result<Option<String>, ApiError> {
     let before = read_rule(app, me, id).await?;
     let was = before["name"].as_str().unwrap_or(was).to_string();
     if before["enabled"] != false {
@@ -1537,9 +1792,9 @@ async fn replace_one(app: &App, me: &Me, id: &str, was: &str, body: Map<String, 
         off.map_err(refused)?;
         read_back(app, me, id, &was).await?;
     }
-    match patch_whole(app, me, id, &was, &before, body.clone(), "; imported").await {
+    match patch_whole(app, me, id, &was, &before, body.clone(), tail).await {
         Ok(_) => Ok(None),
-        Err(e) if e.0 == StatusCode::CONFLICT && e.1["replace"] == true => Ok(Some(make_anew(app, me, id, &was, &body, false, "; imported").await?.0)),
+        Err(e) if e.0 == StatusCode::CONFLICT && e.1["replace"] == true => Ok(Some(make_anew(app, me, id, &was, &body, false, tail).await?.0)),
         Err(e) => Err(e),
     }
 }
