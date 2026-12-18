@@ -9,6 +9,8 @@ import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './u
 import { pickDialog } from './picker.js';
 import { dashboardEditor } from './dashboard.js';
 import { pageEdits } from './rules.js';
+import { mapsNode, mapItemActions } from './maps.js';
+import { newTileServer } from './tileservers.js';
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
@@ -52,16 +54,17 @@ const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Admi
 
 const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
 
-/** "Visuals", an area of its own for administrators; Dashboards in it, and a map would be one more node beside them. */
+/** "Visuals", an area of its own for administrators; Dashboards in it, and Maps (maps.js) beside them. */
 export function viewItemsNode() {
   const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [note('dashboards/none', 'No dashboards')])
     : [error ? note('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : note('dashboards/wait', 'Reading…')];
-  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }] };
+  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }, mapsNode()] };
 }
 
 /** What the menu of a row offers. */
 export function viewItemActions(n) {
   if (n.kind === 'dashboards') return [{ label: 'New dashboard…', icon: 'plus', run: newDashboard }];
+  if (n.kind === 'mapsroot' || n.kind === 'maplist' || n.kind === 'map' || n.kind === 'tiles') return mapItemActions(n, newTileServer);
   if (n.kind !== 'dash') return [];
   return dashActions(n.dash);
 }

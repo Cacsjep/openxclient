@@ -31,8 +31,10 @@ import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags
 import { licensePage } from './licenses.js';
 import * as idp from './idp.js';
 import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
+import { mapListPage, mapPage, whenMapsChange } from './maps.js';
+import { tileServersPage } from './tileservers.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
-import { areaOf } from './areas.js';
+import { areaOf, mapsFolderPage } from './areas.js';
 
 const app = document.getElementById('app');
 let page = null; // { key, options, view }
@@ -390,6 +392,10 @@ function route(key) {
   if (key === 'mslog:events') return S.admin ? [pages.eventLogPage, ''] : [overview, ''];
   if (key === 'dashboards') return S.admin ? [dashboardsPage, ''] : [overview, ''];
   if (key.startsWith('dash:')) return S.admin ? [dashboardPage, key.slice(5)] : [overview, ''];
+  if (key === 'maps') return S.admin ? [mapsFolderPage, ''] : [overview, ''];
+  if (key === 'maplist') return S.admin ? [mapListPage, ''] : [overview, ''];
+  if (key === 'tiles') return S.admin ? [tileServersPage, ''] : [overview, ''];
+  if (key.startsWith('map:')) return S.admin ? [mapPage, key.slice(4)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   // A Map, not an object: a key that came from the address or the browser's storage never reaches a property of Object ("constructor").
   const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['statsettings', statisticsSettings], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
@@ -542,7 +548,7 @@ async function shell({ fresh = false } = {}) {
     try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
     const [mount, param] = route(key);
     keepPage(key);
-    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key === 'overview' || key === 'log' || key === 'activity' || areaOf(key) ? ' wide' : ''}` });
+    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key.startsWith('map:') || key === 'overview' || key === 'log' || key === 'activity' || areaOf(key) ? ' wide' : ''}` });
     fill(main, banner, box);
     main.scrollTop = 0;
     const again = page?.key === key && !page.asked;
@@ -569,6 +575,7 @@ async function shell({ fresh = false } = {}) {
   if (!shell.groups) shell.groups = whenGroupsChange(() => tree.paint()); // the device groups under Devices
   if (!shell.rules) shell.rules = whenRulesChange(() => tree.paint()); // what is under Rules and events
   if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
+  if (!shell.maps) shell.maps = whenMapsChange(() => tree.paint()); // and the maps
   watchTree();
   reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
 

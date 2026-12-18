@@ -1039,7 +1039,8 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let who = request.extensions().get::<Who>().map(|w| w.0.clone()).unwrap_or_default();
     let line = format!("{} {}{}", request.method(), request.uri().path(), if who.is_empty() { String::new() } else { format!(" by {who}") });
     let (parts, body) = request.into_parts();
-    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
+    let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture");
+    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::PICTURE_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
     let body = match whole_body(body, at_most, within).await {
         Ok(bytes) => bytes,
         Err(refused) => return refused,
@@ -3471,11 +3472,13 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
         .route("/api/viewing/maps", get(maps::seen))
         .route("/api/viewing/maps/{id}", get(maps::seen_one))
+        .route("/api/viewing/maps/{id}/picture", get(maps::picture_seen))
         .route("/api/viewing/maptiles/{server}/{z}/{x}/{y}", get(tiles::tile))
         .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
         .route("/api/viewitems/maps", get(maps::list).post(maps::create))
         .route("/api/viewitems/maps/{id}", get(maps::one).put(maps::change).delete(maps::remove))
         .route("/api/viewitems/maps/{id}/copy", post(maps::copy))
+        .route("/api/viewitems/maps/{id}/picture", put(maps::picture_put).layer(axum::extract::DefaultBodyLimit::max(maps::PICTURE_AT_MOST)).delete(maps::picture_remove))
         .route("/api/viewitems/tileservers", get(tileservers::list).post(tileservers::create))
         .route("/api/viewitems/tileservers/{id}", put(tileservers::change).delete(tileservers::remove))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
@@ -10113,6 +10116,113 @@ mod tests {
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map changed" && d.starts_with("Entrance floor (This map was changed by somebody else meanwhile")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map copied" && d == "Entrance floor → Entrance floor 2"), "{audit:?}");
         assert!(audit.iter().any(|(a, _, ok)| *ok && a == "Map deleted"), "{audit:?}");
+    }
+
+    /// One request with a body of bytes; answers the status, the head of the answer and its body.
+    async fn ask_bytes(address: std::net::SocketAddr, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String, Vec<u8>) {
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut head = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\nHost: {address}\r\n", body.len());
+        headers.iter().for_each(|(name, value)| head += &format!("{name}: {value}\r\n"));
+        stream.write_all(format!("{head}\r\n").as_bytes()).await.unwrap();
+        // The service may answer and close before a body it refuses is all sent: that is not a failure of the test.
+        let _ = stream.write_all(body).await;
+        let mut all = vec![];
+        let _ = stream.read_to_end(&mut all).await;
+        let cut = all.windows(4).position(|w| w == b"\r\n\r\n").map_or(all.len(), |p| p + 4);
+        let head = String::from_utf8_lossy(&all[..cut]).to_string();
+        (head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0), head, all[cut..].to_vec())
+    }
+
+    /// The first bytes of a PNG of this size: all that is read of it.
+    fn png_of(w: u32, h: u32, size: usize) -> Vec<u8> {
+        let mut b = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        b.extend(w.to_be_bytes());
+        b.extend(h.to_be_bytes());
+        b.extend([8, 2, 0, 0, 0]);
+        b.resize(size.max(b.len()), 0);
+        b
+    }
+
+    #[tokio::test]
+    async fn the_picture_of_a_floor_plan_is_taken_by_its_content_kept_within_limits_and_shown_only_to_who_sees_the_plan() {
+        let (base, milestone) = views_milestone();
+        let (app, at) = served("map-pictures", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let json = ("Content-Type", "application/json");
+        let (admin, anna) = (("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=anna"));
+        let raw = ("Content-Type", "application/octet-stream");
+        let (_, plan) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Hall <b>\"1\"</b>", "kind": "floorplan", "roles": [XV_GUARDS] }).to_string()).await;
+        let (_, geo) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Campus", "kind": "geo" }).to_string()).await;
+        let (_, night) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Night", "kind": "floorplan", "roles": [XV_NIGHT] }).to_string()).await;
+        let path = |m: &Value| format!("/api/viewitems/maps/{}/picture", m["id"].as_str().unwrap());
+        let seen = |m: &Value| format!("/api/viewing/maps/{}/picture", m["id"].as_str().unwrap());
+        let png = png_of(800, 600, 3000);
+        // Not for who is no administrator.
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[anna, raw], &png).await.0, 403);
+        assert_eq!(ask_bytes(at, "DELETE", &path(&plan), &[anna], b"").await.0, 403);
+        // What the content says counts, not the name or the type the browser gives: a page called a picture, a drawing with script, a GIF, nothing, a picture cut off.
+        for (what, bytes) in [("html", b"<html><script>alert(1)</script>".to_vec()), ("svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".to_vec()), ("gif", b"GIF89a\x01\x00\x01\x00".to_vec()), ("cut", png[..14].to_vec()), ("jpeg without a frame", vec![0xFF, 0xD8, 0xFF, 0xDA, 0, 2]), ("zip", b"PK\x03\x04".to_vec())] {
+            let (status, _, said) = ask_bytes(at, "PUT", &path(&plan), &[admin, ("Content-Type", "image/png")], &bytes).await;
+            assert_eq!(status, 415, "{what}: the content type of a picture upload is the one of bytes");
+            let (status, _, said2) = ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &bytes).await;
+            assert_eq!(status, 400, "{what}: {}", String::from_utf8_lossy(&said2));
+            assert!(String::from_utf8_lossy(&said2).contains("PNG or a JPEG") && !said.is_empty(), "{what}");
+        }
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], b"").await.0, 400);
+        // Sides and pixels have limits; the size of the file too (the request is refused before the work).
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &png_of(12_001, 10, 100)).await.0, 400);
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &png_of(9_000, 9_000, 100)).await.0, 400);
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &png_of(10, 10, maps::PICTURE_AT_MOST + 1)).await.0, 413);
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &png_of(0, 10, 100)).await.0, 400);
+        // A geographic map has none; a map that is not there, an id that is none, a path that climbs.
+        assert_eq!(ask_bytes(at, "PUT", &path(&geo), &[admin, raw], &png).await.0, 400);
+        assert_eq!(ask_bytes(at, "PUT", &format!("/api/viewitems/maps/{}/picture", Uuid::new_v4()), &[admin, raw], &png).await.0, 404);
+        assert_eq!(ask_bytes(at, "PUT", "/api/viewitems/maps/not-an-id/picture", &[admin, raw], &png).await.0, 400);
+        assert_eq!(ask_bytes(at, "PUT", "/api/viewitems/maps/../settings/picture", &[admin, raw], &png).await.0, 400);
+        assert!(app.store.map_picture(Uuid::parse_str(plan["id"].as_str().unwrap()).unwrap()).is_none(), "nothing refused was kept");
+        // Set: the answer is the map with a token, the picture is kept as it came.
+        let (status, _, body) = ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &png).await;
+        let set: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((status, set["picture"].as_str().map(str::len)), (200, Some(32)), "{set}");
+        assert_ne!(set["modified"], plan["modified"]);
+        // A viewer of the plan gets it, with the type of its content and what keeps a browser from taking it for more.
+        let (status, head, body) = ask_bytes(at, "GET", &seen(&plan), &[anna], b"").await;
+        let head = head.to_lowercase();
+        assert_eq!((status, body == png), (200, true), "{head}");
+        for line in ["content-type: image/png", "x-content-type-options: nosniff", "content-security-policy: default-src 'none'; sandbox", "cache-control: private, no-cache", &format!("etag: \"{}\"", set["picture"].as_str().unwrap())] {
+            assert!(head.contains(line), "{line} in {head}");
+        }
+        let tag = format!("\"{}\"", set["picture"].as_str().unwrap());
+        let (status, _, body) = ask_bytes(at, "GET", &seen(&plan), &[anna, ("If-None-Match", &tag)], b"").await;
+        assert_eq!((status, body.len()), (304, 0));
+        // Not one a user may not see, not one that is gone, and the picture of nobody else's plan by this id.
+        let (_, _, _) = ask_bytes(at, "PUT", &path(&night), &[admin, raw], &png_of(10, 10, 100)).await;
+        assert_eq!(ask_bytes(at, "GET", &seen(&night), &[anna], b"").await.0, 403);
+        assert_eq!(ask_bytes(at, "GET", &seen(&geo), &[admin], b"").await.0, 404);
+        assert_eq!(ask_bytes(at, "GET", &format!("/api/viewing/maps/{}/picture", Uuid::new_v4()), &[anna], b"").await.0, 404);
+        assert_eq!(ask_bytes(at, "GET", &seen(&night), &[admin], b"").await.0, 200, "an administrator sees every plan");
+        // A JPEG, found by its frame header after another segment.
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20];
+        jpeg.resize(200, 0);
+        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &jpeg).await.0, 200);
+        let (_, head, body) = ask_bytes(at, "GET", &seen(&plan), &[anna], b"").await;
+        assert!(head.to_lowercase().contains("content-type: image/jpeg") && body == jpeg);
+        // The copy carries the picture; the plan's removal takes it away.
+        let (_, copied) = ask_json(at, "POST", &format!("/api/viewitems/maps/{}/copy", plan["id"].as_str().unwrap()), &[admin, json], r#"{ "name": "Hall 2" }"#).await;
+        assert_eq!(ask_bytes(at, "GET", &seen(&copied), &[admin], b"").await.2, jpeg);
+        let id = |m: &Value| Uuid::parse_str(m["id"].as_str().unwrap()).unwrap();
+        assert_eq!(ask(at, "DELETE", &format!("/api/viewitems/maps/{}", copied["id"].as_str().unwrap()), &[admin], "").await.0, 200);
+        assert!(app.store.map_picture(id(&copied)).is_none() && app.store.map_picture(id(&plan)).is_some());
+        // Removed: the plan keeps its cameras, the picture is gone for everybody.
+        let (status, _, body) = ask_bytes(at, "DELETE", &path(&plan), &[admin], b"").await;
+        assert_eq!((status, serde_json::from_slice::<Value>(&body).unwrap()["picture"].clone()), (200, json!("")));
+        assert_eq!(ask_bytes(at, "GET", &seen(&plan), &[anna], b"").await.0, 404);
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of a picture is written to Milestone");
+        // Activity: every outcome, refusals too, with the name as text and never the bytes.
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Map picture", 0, 50).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map picture set" && d == "Hall <b>\"1\"</b>: PNG, 800 × 600 pixels, 3 KB"), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map picture set" && d.starts_with("Hall <b>\"1\"</b> (A floor plan picture is a PNG or a JPEG file")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map picture removed" && d == "Hall <b>\"1\"</b>"), "{audit:?}");
     }
 
     /// A tile server on this computer for a test, which the service may call over http only because the test says so:
