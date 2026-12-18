@@ -13,7 +13,7 @@ import { serversData, recorderStrip } from './servers.js';
 import { stateWord } from './live.js';
 import { deviceLicences } from './licenses.js';
 import * as devadmin from './devadmin.js';
-import { kindsShown, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf, whyOf, whenRulesChange, nameWords, EVENT_KINDS } from './rules.js';
+import { kindsShown, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf, whyOf, whenRulesChange, nameWords, namingTrouble, EVENT_KINDS } from './rules.js';
 import { usersOf } from './rxlists.js';
 import { dashboardList, dashboardsError, loadDashboards, whenDashboardsChange, roleName, newDashboard } from './viewitems.js';
 import { overviewFigures } from './pages.js';
@@ -119,14 +119,6 @@ export function serversArea(main, { chrome }) {
 // ---------- Rules and events
 
 const STARTS = [['Event', 'On an event', 'pulse'], ['TimeInterval', 'In a time interval', 'clock'], ['RecurringTime', 'Recurring', 'repeat']];
-
-/** Why a rule cannot be read or named whole, in the service's words: the ids of it Milestone cannot name, its event it does not know. */
-function namingTrouble(rule, why, events) {
-  const text = JSON.stringify(rule).toLowerCase();
-  const said = Object.entries(why).filter(([id]) => text.includes(id)).map(([, w]) => w);
-  for (const k of ['startEventType', 'stopEventType']) if (rule[k] && events[String(rule[k]).toLowerCase()] === 'Unknown event') said.push(`${k === 'startEventType' ? 'Its event' : 'Its stop event'} is not known to Milestone.`);
-  return [...new Set(said)];
-}
 
 export function rulesArea(main, { chrome }) {
   const shown = kindsShown().map((k) => k.key);

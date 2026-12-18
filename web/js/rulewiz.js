@@ -2,14 +2,14 @@
 // delete, and removing a rule that Milestone cannot read back. What a step asks is what Milestone asks: the service sends the start
 // part so far as a look-ahead (never with a stop, so Milestone never takes it for a whole rule) and the step shows what came back.
 // A rule is written whole by the service, after it checked it (AGENTS.md section 6.17).
-import { h, fill, toast, icon, plural, byNameOf, matches, choiceChips } from './util.js';
+import { h, fill, toast, icon, plural, byName, byNameOf, matches, choiceChips, keep, kept } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, menuAt, said, tag, tags, working } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
-import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
+import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, whyOf, namingTrouble, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
 const KIND = 'rules';
@@ -123,6 +123,7 @@ async function ask(st) {
   for (const [k, x] of Object.entries(st.v)) if (isStart(k)) values[k] = x;
   const r = await post('rules/draft', { values });
   Object.assign(st.defs, r.definitions || {});
+  learnGroups(st.defs.startEventGroup);
   st.params = r.params || {};
   st.said = typeof r.said === 'string' ? r.said.trim() : ''; // why Milestone stopped asking, when it said
   for (const k of Object.keys(st.v)) if (isStart(k) && !(k in st.params) && k !== 'name' && k !== 'description') { st.kept[k] = st.v[k]; delete st.v[k]; }
@@ -143,6 +144,7 @@ async function askStopEvent(st) {
   if (st.v.stopEventGroup) values.startEventGroup = st.v.stopEventGroup;
   if (st.v.stopEventGroup && st.v.stopEventType) values.startEventType = st.v.stopEventType;
   const r = await post('rules/draft', { values });
+  learnGroups(r.definitions?.startEventGroup);
   for (const [from, to] of [['startEventGroup', 'stopEventGroup'], ['startEventType', 'stopEventType'], ['startEventSources', 'stopEventSources']]) if (r.definitions?.[from]) st.defs[to] = r.definitions[from];
 }
 
@@ -185,6 +187,10 @@ function opt(st, k, x = st.v[k]) {
   const ev = (k === 'startEventType' || k === 'stopEventType') && eventNames.get(String(x ?? '').toLowerCase());
   return ev ? strip(ev) : names(x);
 }
+/** The words of event groups as Milestone's look-aheads offered them (the event tree's words), by id in small letters: the list of rules has only the ids. */
+const groupWords = new Map();
+onReset(() => groupWords.clear());
+const learnGroups = (def) => { for (const o of def?.options || []) groupWords.set(String(o.value).toLowerCase(), strip(choiceWords(o))); };
 const names = (x) => (typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x) ? nameOf({ id: x }) : String(x ?? ''));
 const links = (x) => shown(x, { valueType: Array.isArray(x) ? 'pathList' : 'path' });
 
@@ -945,19 +951,96 @@ function ruleStrip(x, whole, { mark = '', short = false } = {}) {
         : hit(stop === 'Event' ? stepOf('square', eventWord(st, 'stopEventType'), sources('stop'), 'quiet') : stepOf('square', 'The interval ends', '', 'quiet'), 'until'));
 }
 
+// ---------- the list grouped, by everything the stored rules say (AGENTS.md 4.5): from what the list hands over, nothing read for it
+
+const GROUPINGS = [['none', 'None'], ['start', 'How it starts'], ['group', 'Event group'], ['event', 'Event'], ['source', 'Source'], ['action', 'Action'], ['condition', 'Condition'], ['state', 'State']];
+const GROUP_KEY = 'oxc.rules.group';
+const START_WORDS = { Event: 'On an event', TimeInterval: 'In a time interval', RecurringTime: 'Recurring' };
+const NOT_EVENT = 'Not started by an event';
+const isId = (t) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t);
+/**
+ * The groups one rule stands in, `{key, words, tip, rank}`: one per source, kind of action or condition it has. `rank` puts a group
+ * before (below 0) or after (above 0) those sorted by their words; what a rule does not have ("No source") is last. Things Milestone
+ * cannot name are one group per wording ("Unknown source"), not one per id.
+ */
+function groupsOf(by, x, ctx) {
+  const st = stateOf(x);
+  const v = st.v;
+  const event = v.startRuleType === 'Event';
+  const one = (key, words, tip = '', rank = 0) => ({ key, words, tip, rank });
+  const lacking = (words) => [one(`\n${words}`, words, '', 2)];
+  const named = (key, words, tip = '') => one(/^unknown/i.test(words) ? `\n${words}` : key, words, tip);
+  if (by === 'start') return [START_WORDS[v.startRuleType] ? one(v.startRuleType, START_WORDS[v.startRuleType]) : one('\nother', 'Other', '', 1)];
+  if (by === 'group') {
+    if (!event) return lacking(NOT_EVENT);
+    const g = String(v.startEventGroup ?? '');
+    if (!g) return lacking('No event group');
+    const words = groupWords.get(g.toLowerCase()) || (isId(g) ? '' : strip(choiceWords({ value: g })));
+    return [words ? one(g.toLowerCase(), words) : one('\nplug-in', 'An event group of a plug-in', '', 1)];
+  }
+  if (by === 'event') {
+    if (!event) return lacking(NOT_EVENT);
+    const t = String(v.startEventType ?? '');
+    return t ? [named(t.toLowerCase(), eventWord(st, 'startEventType') || 'Unknown event', tipOf(t))] : lacking('No event');
+  }
+  if (by === 'source') {
+    const list = (event && Array.isArray(v.startEventSources) ? v.startEventSources : []).filter((l) => l && (l.id !== undefined || l.type) && l.type !== 'externals');
+    return list.length ? list.map((l) => named(l.id ? `${l.type}/${l.id}`.toLowerCase() : `\n${l.type}`, cap1(nameOf(l)), tipOf(l))) : lacking('No source');
+  }
+  if (by === 'action') {
+    const acts = [...listOf(v.startActions), ...(v.stopRuleType && v.stopRuleType !== 'None' ? listOf(v.stopActions) : [])];
+    if (!acts.length) return lacking('No action');
+    return acts.map((a) => { const kind = ofPlugin(a) ? 'Plug-ins' : ACTION_KINDS.find(([, , re]) => re.test(a))?.[0]; return kind ? one(kind, kind) : one('\nother', 'Other', '', 1); });
+  }
+  if (by === 'condition') {
+    const on = CONDITIONS.slice(1).filter((c) => v[c] === true);
+    if (!on.length) return [one('always', 'Always', '', -1)];
+    return on.map((c) => {
+      const p = v[`${c}.TimeProfile`];
+      if (!/TimeProfile$/.test(c) || !p || p.id === undefined) return one(c, COND_WORDS[c] || cap1(label(c)));
+      return named(`${c}/${p.id}`.toLowerCase(), `${c === 'withinTimeProfile' ? 'Within' : 'Outside'} the time profile “${nameOf(p)}”`, tipOf(p));
+    });
+  }
+  if (by === 'state') {
+    const off = x.enabled === false;
+    const trouble = ctx.unreadable.has(String(x.id)) || namingTrouble(x, ctx.why, ctx.events).length;
+    return [off ? one('off', 'Off', '', -1) : one('on', 'On', '', -2), ...(trouble ? [one('\ncannot', 'Milestone cannot read or name it', '', 1)] : [])];
+  }
+  return [];
+}
+
 hooks.list[KIND] = ({ repaint, search, term }) => {
   let only = 'all';
+  let by = GROUPINGS.some(([k]) => k === kept(GROUP_KEY)) ? kept(GROUP_KEY) : 'none';
+  const folded = new Set(); // the keys of the groups folded while this list lives
   let made = null; // the strips of the items last shown: [{x, el, text}]
   let of = null;
+  const under = new Map(); // a strip per group and rule: a rule in several groups is drawn under each
   const box = h('div', {});
   const more = h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'More for the rules', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt(r.left, r.bottom + 4, fileEntries(), 'Rules'); } }, '⋯');
-  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), search, more);
+  const grouping = h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', onclick: (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    menuAt(r.left, r.bottom + 4, GROUPINGS.map(([k, words]) => ({ label: words, icon: k === by ? 'check' : '', run: () => { by = k; keep(GROUP_KEY, k === 'none' ? null : k); folded.clear(); sayGrouping(); repaint(); } })), 'Group by');
+  } });
+  const sayGrouping = () => {
+    const words = GROUPINGS.find(([k]) => k === by)[1];
+    fill(grouping, icon('folder'), by === 'none' ? 'Group by' : `By ${words.toLowerCase()}`);
+    grouping.setAttribute('aria-label', `Group by: ${words}`);
+  };
+  sayGrouping();
+  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), search, grouping, more);
+  const stripOf = (key, s) => {
+    const at = `${key}\n${s.x.id}`;
+    if (!under.has(at)) { const el = ruleStrip(s.x, made.whole); el.oncontextmenu = rowMenu(KIND, s.x); under.set(at, el); }
+    return under.get(at);
+  };
   return {
     bar,
     show(items) {
       if (of !== items) {
         of = items;
         learnEvents();
+        under.clear();
         // The service hands over the whole stored rule (event, conditions, actions, stop) or only its kind.
         const whole = items.some((x) => 'startActions' in x || 'stopRuleType' in x);
         made = items.slice(0, 500).map((x) => { const el = ruleStrip(x, whole); el.oncontextmenu = rowMenu(KIND, x); return { x, el, text: `${x.name} ${x.description || ''} ${el.textContent}` }; });
@@ -968,9 +1051,22 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
       }
       const shown = made.filter(({ x, text }) => (only === 'all' || (only === 'off' ? x.enabled === false : x.startRuleType === only)) && matches(text, term()));
       if (!shown.length) return null;
-      return h('div', { class: `rx-flows${made.whole ? '' : ' thin'}` },
-        made.whole ? h('div', { class: 'rx-flowhead', 'aria-hidden': 'true' }, h('span', {}, 'Rule'), h('span', {}, 'When'), h('span', {}, 'If'), h('span', {}, 'Then'), h('span', {}, 'Until')) : null,
-        shown.map((s) => s.el));
+      const head = made.whole ? h('div', { class: 'rx-flowhead', 'aria-hidden': 'true' }, h('span', {}, 'Rule'), h('span', {}, 'When'), h('span', {}, 'If'), h('span', {}, 'Then'), h('span', {}, 'Until')) : null;
+      const cls = `rx-flows${made.whole ? '' : ' thin'}`;
+      // Grouping needs the whole rule; a list of kinds only is shown as it is.
+      if (by === 'none' || !made.whole) return h('div', { class: cls }, head, shown.map((s) => s.el));
+      const ctx = { why: whyOf(KIND), events: eventsOf(KIND), unreadable: new Set((unreadableOf(KIND) || []).map((u) => String(u.id))) };
+      const groups = new Map();
+      for (const s of shown) {
+        for (const g of groupsOf(by, s.x, ctx)) {
+          if (!groups.has(g.key)) groups.set(g.key, { ...g, rules: [] });
+          const rules = groups.get(g.key).rules;
+          if (!rules.includes(s)) rules.push(s); // the items come sorted by name
+        }
+      }
+      const sorted = [...groups.values()].sort((a, b) => a.rank - b.rank || byName(a.words, b.words));
+      return h('div', { class: `${cls} rx-grouped` }, head, sorted.map((g) => h('details', { class: 'cam-fold rx-group', open: !folded.has(g.key), ontoggle: (e) => { if (e.currentTarget.open) folded.delete(g.key); else folded.add(g.key); } },
+        h('summary', { title: g.tip || null }, icon('chevron', 'tw'), h('span', {}, g.words)), h('div', { class: 'rx-group-in' }, g.rules.map((s) => stripOf(g.key, s))))));
     },
   };
 };

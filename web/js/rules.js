@@ -75,6 +75,13 @@ export const unreadableOf = (kind) => cache.get(kind)?.unreadable || null;
 export const eventsOf = (kind) => cache.get(kind)?.events || {};
 /** Why Milestone cannot name an id the list's items name, by id in small letters, as the service gave it with the list. */
 export const whyOf = (kind) => cache.get(kind)?.why || {};
+/** Why a rule cannot be read or named whole, in the service's words: the ids of it Milestone cannot name, its event it does not know. */
+export function namingTrouble(rule, why, events) {
+  const text = JSON.stringify(rule).toLowerCase();
+  const said = Object.entries(why).filter(([id]) => text.includes(id)).map(([, w]) => w);
+  for (const k of ['startEventType', 'stopEventType']) if (rule[k] && events[String(rule[k]).toLowerCase()] === 'Unknown event') said.push(`${k === 'startEventType' ? 'Its event' : 'Its stop event'} is not known to Milestone.`);
+  return [...new Set(said)];
+}
 
 // ---------- the tree
 
