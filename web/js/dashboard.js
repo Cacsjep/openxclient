@@ -235,8 +235,13 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
     const move = (m) => {
       const dx = Math.round((m.clientX - from.px) / sx);
       const dy = Math.round((m.clientY - from.py) / sy);
-      const at = size ? { x: from.x, y: from.y, w: from.w + dx, h: from.h + dy } : { x: from.x + dx, y: from.y + dy, w: from.w, h: from.h };
-      if (fits(widgets, at, w) && (at.x !== w.x || at.y !== w.y || at.w !== w.w || at.h !== w.h)) { Object.assign(w, at); moved = true; paint(); }
+      // Where the pointer asks for is taken when it is free; else the widget slides along the other one, across or down only,
+      // so that a large widget does not stop dead at the first neighbour it touches.
+      const want = size ? { x: from.x, y: from.y, w: from.w + dx, h: from.h + dy } : { x: from.x + dx, y: from.y + dy, w: from.w, h: from.h };
+      const across = size ? { ...want, h: w.h } : { ...want, y: w.y };
+      const down = size ? { ...want, w: w.w } : { ...want, x: w.x };
+      const at = [want, across, down].find((a) => fits(widgets, a, w));
+      if (at && (at.x !== w.x || at.y !== w.y || at.w !== w.w || at.h !== w.h)) { Object.assign(w, at); moved = true; paint(); }
     };
     // Captured by the canvas, which stays while the widgets are drawn anew; ended by a release, a cancel or a lost capture.
     try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
