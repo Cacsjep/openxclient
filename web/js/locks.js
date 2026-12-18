@@ -90,11 +90,11 @@ export async function lockDialog({ cameras, from, to }) {
     const [a, z] = [begin.value, end.value];
     if (!Number.isFinite(a) || !Number.isFinite(z)) throw new Error('Set both times.');
     if (z <= a) throw new Error('The end must be after the begin.');
-    if (a > Date.now()) throw new Error('An evidence lock begins in the past.');
+    if (a > Date.now()) throw new Error('An evidence lock must begin in the past.');
     if (z - a > 31 * DAY) throw new Error('An evidence lock spans at most 31 days.');
     // A day to keep it until: the end of that day.
     const kept = forever.checked ? null : (Number.isFinite(until.value) ? until.value + DAY - 1 : NaN);
-    if (Number.isNaN(kept) || (kept !== null && kept <= Date.now())) throw new Error('Choose a day to come to keep it until.');
+    if (Number.isNaN(kept) || (kept !== null && kept <= Date.now())) throw new Error('Choose a day after today to keep it until.');
     return { cameras: ids, header: header.value.trim(), description: text.value.trim(), begin: a, end: z, until: kept };
   };
   return formDialog({

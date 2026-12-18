@@ -44,14 +44,28 @@ const CHANGES_A_MINUTE: u32 = 30;
 const WHAT: &str = "This dashboard";
 const NOT_SHARED: &str = "This dashboard is not shared with you.";
 
+/// What a key of a widget is called on the page, for the sentences of a refusal.
+fn word(key: &str) -> &str {
+    match key {
+        "ask" => "question",
+        "note" => "text under the time",
+        "every" => "time until it is loaded again (in seconds)",
+        "most" => "number of alarms shown",
+        "x" | "y" => "place",
+        "w" => "width",
+        "h" => "height",
+        other => other,
+    }
+}
+
 /// A text of a widget: at most `most` characters, no control characters.
 fn text(w: &Map<String, Value>, key: &str, most: usize, needed: bool) -> Result<String, String> {
     let t = w.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
     if needed && t.is_empty() {
-        return Err(format!("A widget needs its {key}."));
+        return Err(format!("A widget needs its {}.", word(key)));
     }
     if t.chars().count() > most || t.chars().any(char::is_control) {
-        return Err(format!("The {key} of a widget has at most {most} characters, on one line."));
+        return Err(format!("The {} of a widget has at most {most} characters, on one line.", word(key)));
     }
     Ok(t)
 }
@@ -59,7 +73,7 @@ fn text(w: &Map<String, Value>, key: &str, most: usize, needed: bool) -> Result<
 fn number(w: &Map<String, Value>, key: &str, from: u64, to: u64, default: u64) -> Result<u64, String> {
     match w.get(key) {
         None | Some(Value::Null) => Ok(default),
-        Some(v) => v.as_u64().filter(|n| (from..=to).contains(n)).ok_or_else(|| format!("The {key} of a widget is a whole number from {from} to {to}.")),
+        Some(v) => v.as_u64().filter(|n| (from..=to).contains(n)).ok_or_else(|| format!("The {} of a widget is a whole number from {from} to {to}.", word(key))),
     }
 }
 

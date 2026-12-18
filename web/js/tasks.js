@@ -8,6 +8,10 @@
 import { openPopup } from '../kit/kit.js';
 import { get } from './api.js';
 import { h, fill, ic } from './util.js';
+import { shareBar } from './ui.js';
+
+// Milestone writes a task's kind and state as identifiers ("HardwareScan", "InProgress"): said as words.
+const words = (t) => { const w = String(t || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
 
 const EVERY = 10000;
 let timer = null;
@@ -105,8 +109,8 @@ function taskCard() {
   const el = h('div', { class: 'task-card', role: 'dialog', 'aria-label': 'Current tasks' }, h('div', { class: 'cap' }, 'Current tasks'), list);
   return follow(el, ({ count, tasks }) => {
     fill(list, ...tasks.map((t) => h('div', { class: 'task-row' },
-      h('div', { class: 'task-head' }, h('span', { class: 'task-name' }, t.name || t.kind || 'Task'), h('span', { class: 'sec' }, percent(t.progress) || t.state)),
-      h('div', { class: 'task-bar', 'aria-hidden': 'true' }, h('i', { style: `width:${typeof t.progress === 'number' ? t.progress : 0}%` })))),
+      h('div', { class: 'task-head' }, h('span', { class: 'task-name' }, t.name || words(t.kind) || 'Task'), h('span', { class: 'sec' }, percent(t.progress) || words(t.state) || 'Working')),
+      shareBar([[typeof t.progress === 'number' ? t.progress : 0, 'fill', 'Done'], [typeof t.progress === 'number' ? 100 - t.progress : 100, '', 'Left']]))),
       count > tasks.length ? h('div', { class: 'sec' }, `${count - tasks.length} more`) : null);
   });
 }

@@ -312,7 +312,7 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
     const r = add.getBoundingClientRect();
     menuAt(r.left, r.bottom + 4, Object.entries(KINDS).map(([kind, k]) => ({ label: k.word, icon: k.icon, run: () => {
       const at = freePlace(widgets, kind);
-      if (!at) { toast(`There is no free space for ${k.word === 'Alarms' ? 'the alarms' : `a ${k.word.toLowerCase()}`}. Make some room first.`, { kind: 'warn' }); return; }
+      if (!at) { toast(`There is no free space for the widget “${k.word}”. Make some room first.`, { kind: 'warn' }); return; }
       const w = { id: Math.random().toString(16).slice(2, 10), kind, ...at, ...fresh(kind) };
       widgets.push(w);
       choose(w);

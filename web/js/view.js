@@ -878,7 +878,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const xnowShown = (v) => shownOfKey(`xv:${xnow(v.id)}`);
   async function renameXView(v) {
     const name = h('ak-field', { label: 'Name', value: v.name, maxlength: '80' });
-    await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await xsaving; const s = xnowShown(v); if (!s) throw new Error('This view no longer exists'); const id = xnow(v.id); await afterX(await put(`viewing/xprotect/views/${id}`, { name: name.value.trim(), seen: s.view.modified }), id); } } });
+    await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await xsaving; const s = xnowShown(v); if (!s) throw new Error('This view is gone.'); const id = xnow(v.id); await afterX(await put(`viewing/xprotect/views/${id}`, { name: name.value.trim(), seen: s.view.modified }), id); } } });
   }
   async function deleteXView(v, g) {
     if (await confirmDialog(`The view is deleted at Milestone, for everyone who sees ${g.private ? 'it' : `the folder ${g.name}`}. The cameras stay as they are.`, { title: `Delete view “${v.name}”?`, ok: 'Delete view', danger: true, run: async () => {
@@ -1376,7 +1376,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'view') return alone('A view that is gone'); // an own view of an earlier version
     if (s.kind === 'xview') {
       const r = s.id ? shownOfKey(`xv:${s.id}`) : null;
-      if (!r) return alone(xgroups === null ? 'The views are still read' : 'A view that is not yours to see, or gone');
+      if (!r) return alone(xgroups === null ? 'Reading the views' : 'A view that is not yours to see, or gone');
       return { ...r, ...base, cells: [...r.cells], unseen: r.unseen ? [...r.unseen] : null, other: r.other ? [...r.other] : null };
     }
     // A camera the user may not see comes as nothing (the service leaves it out): its cell says so.

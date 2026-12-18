@@ -370,7 +370,7 @@ async fn names_in(me: &Me, group: &str) -> Result<Vec<(String, String)>, ApiErro
 
 fn named_twice(names: &[(String, String)], name: &str, not: &str) -> Result<(), ApiError> {
     if names.iter().any(|(id, n)| id != not && n.eq_ignore_ascii_case(name)) {
-        return Err(conflict(format!("There is a view named {name} in this view group already")));
+        return Err(conflict(format!("There is a view named “{name}” in this folder already.")));
     }
     Ok(())
 }
@@ -649,7 +649,7 @@ pub struct FolderAsked {
 fn folder_name(name: Option<&str>) -> Result<String, ApiError> {
     let name = name.unwrap_or("").trim();
     if name.is_empty() || name.chars().count() > VIEW_NAME_AT_MOST || name.chars().any(char::is_control) {
-        return Err(bad(format!("A folder needs a name of at most {VIEW_NAME_AT_MOST} characters")));
+        return Err(bad(format!("A folder needs a name of at most {VIEW_NAME_AT_MOST} characters.")));
     }
     Ok(name.to_string())
 }
@@ -661,7 +661,7 @@ fn shown_as(g: &crate::milestone::ViewGroup) -> String {
 
 fn named_twice_here(parent: &crate::milestone::ViewGroup, name: &str, not: &str) -> Result<(), ApiError> {
     if parent.inner.iter().any(|(id, n)| id != not && n.eq_ignore_ascii_case(name)) {
-        return Err(conflict(format!("There is a folder named {name} here already")));
+        return Err(conflict(format!("There is a folder named “{name}” here already.")));
     }
     Ok(())
 }

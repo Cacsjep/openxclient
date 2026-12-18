@@ -6690,7 +6690,7 @@ mod tests {
         assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "Yard", "grid": grid, "cells": [null] }).to_string()).await, (400, "This layout has 2 cells, and 1 were sent".into()));
         assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "Yard", "grid": { "cols": 2, "rows": 1, "cells": [{ "x": 0, "y": 0, "w": 1, "h": 1 }] } }).to_string()).await.0, 400);
         assert!(milestone.lock().unwrap().sent.is_empty());
-        assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "gates", "grid": grid }).to_string()).await, (409, "There is a view named gates in this view group already".into()));
+        assert_eq!(ask(at, "POST", &new_view, &tester, &json!({ "name": "gates", "grid": grid }).to_string()).await, (409, "There is a view named “gates” in this folder already.".into()));
         assert!(milestone.lock().unwrap().sent.is_empty());
         // A new view: its layout drawn, its camera's item as the Smart Client writes it.
         let (status, made, _) = ask_cookie(at, "POST", &new_view, &tester, &json!({ "name": "Yard", "grid": grid, "cells": [XV_CAM, null] }).to_string()).await;
@@ -6705,7 +6705,7 @@ mod tests {
         // Changed meanwhile by somebody else, or another name that the group has: nothing is sent.
         let sent = milestone.lock().unwrap().sent.len();
         assert_eq!(ask(at, "PUT", &one(XV_GATES), &tester, &json!({ "cells": [{ "keep": 0 }, XV_CAM], "seen": "2026-01-01T00:00:00.0000000Z" }).to_string()).await.0, 409);
-        assert_eq!(ask(at, "PUT", &one(XV_GATES), &tester, &json!({ "name": "yard" }).to_string()).await, (409, "There is a view named yard in this view group already".into()));
+        assert_eq!(ask(at, "PUT", &one(XV_GATES), &tester, &json!({ "name": "yard" }).to_string()).await, (409, "There is a view named “yard” in this folder already.".into()));
         assert_eq!(milestone.lock().unwrap().sent.len(), sent);
         // Other cells: made anew in the same group first (under a name of its time: a group takes no name twice), the old one deleted after,
         // then the new one given its name; the map is kept as it was.
@@ -6732,14 +6732,14 @@ mod tests {
         let entries = |what: &str| app.store.audit_page(what, 0, 10).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         // A refusal once the group is known is written too, with its sentence.
         assert_eq!(entries("XProtect view created"), [
-            ("Private / gates: 2 cells, 0 cameras put in (There is a view named gates in this view group already)".to_string(), false),
+            ("Private / gates: 2 cells, 0 cameras put in (There is a view named “gates” in this folder already.)".to_string(), false),
             ("Private / Yard: 2 cells, 1 camera put in".to_string(), true),
         ]);
         let saved = entries("XProtect view saved");
         assert_eq!(saved[..4], [
             ("Private / Gates: name: \"Gates\" -> \"Gates west\"".to_string(), true),
             ("Private / Gates west (This view was changed by somebody else meanwhile. It is shown as it is now; make the change again)".to_string(), false),
-            ("Private / Gates west (There is a view named yard in this view group already)".to_string(), false),
+            ("Private / Gates west (There is a view named “yard” in this folder already.)".to_string(), false),
             ("Private / Gates west: 2 cells, 1 camera put in, 1 kept; made anew".to_string(), true),
         ]);
         let saved = saved[2..].to_vec();
@@ -6911,8 +6911,8 @@ mod tests {
         assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &[("Content-Type", "application/json")], "{}").await.0, 401);
         assert_eq!(ask(at, "DELETE", &one(VF_NIGHT), &[("Cookie", "oxc_session=tok"), ("Origin", "https://evil.example")], "").await.0, 403);
         // Checked before anything is sent: a name, not one the folder has, not in the private group of somebody else.
-        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": " " }"#).await, (400, "A folder needs a name of at most 80 characters".into()));
-        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "night" }"#).await, (409, "There is a folder named night here already".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": " " }"#).await, (400, "A folder needs a name of at most 80 characters.".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "night" }"#).await, (409, "There is a folder named “night” here already.".into()));
         assert_eq!(ask(at, "POST", &new_in(XV_ANNA), &tester, r#"{ "name": "Yard" }"#).await, (400, "Folders are not made in the private group of somebody else.".into()));
         assert!(sent().is_empty());
         // In the private group, in a folder inside a group at the top, and directly in a group at the top (where the Smart Client keeps its views).
@@ -6928,7 +6928,7 @@ mod tests {
         assert_eq!((status, &renamed["group"]["name"]), (200, &json!("Yard west")), "{renamed}");
         assert_eq!(sent().last().unwrap(), &format!("PATCH viewGroups/{yard}"));
         assert_eq!(ask(at, "PUT", &one(XV_GROUP), &tester, r#"{ "name": "Mine" }"#).await, (409, "The private group and the groups at the top are not renamed here.".into()));
-        assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "NIGHT" }"#).await, (409, "There is a folder named NIGHT here already".into()));
+        assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "NIGHT" }"#).await, (409, "There is a folder named “NIGHT” here already.".into()));
         // Milestone answers and keeps the old name: said, not taken for done.
         milestone.lock().unwrap().deaf = true;
         assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "Yard east" }"#).await, (502, "Milestone took the change, but the folder is still called “Yard west”".into()));
@@ -6940,7 +6940,7 @@ mod tests {
         assert_eq!(sent()[before..], [format!("DELETE viewGroups/{VF_NIGHT}")]);
         let entries = |what: &str| app.store.audit_page(what, 0, 20).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries("View group created"), [
-            ("Private / night (There is a folder named night here already)".to_string(), false),
+            ("Private / night (There is a folder named “night” here already.)".to_string(), false),
             ("[BASIC]\\anna / Yard (Folders are not made in the private group of somebody else)".to_string(), false),
             ("Private / Yard".to_string(), true),
             ("Doors / Back".to_string(), true),
@@ -6949,7 +6949,7 @@ mod tests {
         assert_eq!(entries("View group renamed"), [
             ("Private / Yard: name: \"Yard\" -> \"Yard west\"".to_string(), true),
             ("Private: name: \"Private\" -> \"Mine\" (The private group and the groups at the top are not renamed here)".to_string(), false),
-            ("Private / Yard west: name: \"Yard west\" -> \"NIGHT\" (There is a folder named NIGHT here already)".to_string(), false),
+            ("Private / Yard west: name: \"Yard west\" -> \"NIGHT\" (There is a folder named “NIGHT” here already.)".to_string(), false),
             ("Private / Yard west: name: \"Yard west\" -> \"Yard east\" (Milestone took the change, but the folder is still called “Yard west”)".to_string(), false),
         ]);
         assert_eq!(entries("View group deleted"), [
@@ -6969,7 +6969,7 @@ mod tests {
         let move_ = |id: &str| format!("/api/viewing/xprotect/views/{id}/move");
         let to = |group: &str| json!({ "group": group }).to_string();
         // A folder that has a view of that name already: refused before anything is sent; so is the folder it is in, and a role's group at the top.
-        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(VF_DOORS)).await, (409, "There is a view named Gates in this view group already".into()));
+        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(VF_DOORS)).await, (409, "There is a view named “Gates” in this folder already.".into()));
         assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(XV_GROUP)).await, (400, "The view is in this folder already.".into()));
         assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(XV_TOP)).await, (400, "Views are made in the private group or in a group inside a top group.".into()));
         assert!(milestone.lock().unwrap().sent.is_empty());
@@ -6988,7 +6988,7 @@ mod tests {
         assert!(both["error"].as_str().unwrap().starts_with("The view was made in “Private”, but the old one could not be deleted") && both["error"].as_str().unwrap().contains("Both are there now") && both["made"]["id"] != json!(new_id) && both["made"]["group"] == json!(XV_GROUP), "{both}");
         let entries = app.store.audit_page("XProtect view moved", 0, 20).0.into_iter().rev().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries, [
-            ("Private / Gates -> Doors (There is a view named Gates in this view group already)".to_string(), false),
+            ("Private / Gates -> Doors (There is a view named “Gates” in this folder already.)".to_string(), false),
             ("Private / Gates -> Private (The view is in this folder already)".to_string(), false),
             ("Private / Gates -> Guards (Views are made in the private group or in a group inside a top group)".to_string(), false),
             ("Private / Gates -> Night".to_string(), true),

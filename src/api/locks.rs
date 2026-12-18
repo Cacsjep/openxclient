@@ -181,10 +181,10 @@ fn checked(asked: &Asked, now: i64) -> Result<(Vec<String>, String, String), Api
         return Err(bad(format!("A header has at most {HEADER_AT_MOST} characters, a description {DESCRIPTION_AT_MOST}")));
     }
     if !(EARLIEST_MS..=now).contains(&asked.begin) || !(EARLIEST_MS..=now + 86_400_000).contains(&asked.end) || asked.end <= asked.begin || asked.end - asked.begin > SPAN_AT_MOST_MS {
-        return Err(bad("An evidence lock begins in the past and ends after it begins, within 31 days"));
+        return Err(bad("An evidence lock must begin in the past and end after it begins, within 31 days"));
     }
     if asked.until.is_some_and(|u| u <= now || u > now + 100 * 366 * 86_400_000) {
-        return Err(bad("An evidence lock is kept until a day to come"));
+        return Err(bad("An evidence lock is kept until a day after today"));
     }
     Ok((cameras, header.to_string(), asked.description.trim().to_string()))
 }
