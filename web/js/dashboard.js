@@ -136,7 +136,8 @@ function drawWidget(w, { editing = false } = {}) {
   } else if (w.kind === 'io') {
     // Read every 15 s, one reading for every widget of the page that names the same inputs and outputs. What the user may not
     // read, or what Milestone no longer lists, the service leaves out, and so does the widget.
-    const list = h('div', { class: 'dw-list' }, h('div', { class: 'dw-sub' }, 'Reading…'));
+    // Each one a tile: its icon in the colour of its state, its name below, the state in words under it (never colour alone).
+    const list = h('div', { class: 'dw-tiles' }, h('div', { class: 'dw-sub' }, 'Reading…'));
     box.append(list);
     const devices = w.devices || [];
     const show = (s) => {
@@ -145,8 +146,8 @@ function drawWidget(w, { editing = false } = {}) {
         const x = by.get(d.id);
         const [tone, word] = IO_STATES[x.state] || IO_STATES.unavailable;
         const name = x.name || d.name || '';
-        return h('div', { class: `dw-state t-${tone}`, 'data-tip': x.reason ? `${word}: ${x.reason}` : null, 'aria-label': [name, word, x.reason].filter(Boolean).join(', ') },
-          icon(d.kind === 'output' ? 'output' : 'input'), h('span', { class: 'dw-grow' }, name), h('span', { class: 'dw-word' }, word));
+        return h('div', { class: `dw-tile t-${tone}`, 'data-tip': [name, x.reason ? `${word}: ${x.reason}` : word].join(' – '), 'aria-label': [name, word, x.reason].filter(Boolean).join(', ') },
+          icon(d.kind === 'output' ? 'output' : 'input'), h('span', { class: 'dw-tile-name' }, name), h('span', { class: 'dw-tile-word' }, word));
       });
       list.replaceChildren(...(lines.length ? lines : [h('div', { class: 'dw-sub' }, 'Nothing to show')]));
     };

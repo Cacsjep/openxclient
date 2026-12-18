@@ -28,21 +28,16 @@ const cols = (left, right) => h('div', { class: 'ov-cols' }, h('div', { class: '
 const days = (iso) => { const t = new Date(iso).getTime(); return Number.isNaN(t) ? null : Math.ceil((t - Date.now()) / 86400000); };
 
 /**
- * The frame of every area page: its head line, its body redrawn by `draw()` (null while there is nothing to show), the one
+ * The frame of every area page: its body redrawn by `draw()` (null while there is nothing to show), the one
  * listener of what is pressed. `start(paint)` begins what the page follows and answers what ends it.
  */
-function areaPage(main, chrome, { title, icon, actions = [], head, draw, start = () => () => {} }) {
+function areaPage(main, chrome, { title, icon, actions = [], draw, start = () => () => {} }) {
   chrome({ title, icon, actions });
   main.classList.add('ov-page');
-  const left = h('span', {});
-  const right = h('span', {});
   const body = h('div', {});
-  fill(main, h('div', { class: 'ov-head' }, left, right), body);
+  fill(main, body);
   const paint = () => {
     if (!main.isConnected) return;
-    const [a, b] = head();
-    left.textContent = a || '';
-    right.textContent = b || '';
     const next = draw();
     if (!next) { if (!body.querySelector('.ov')) fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' })); return; }
     const had = body.firstElementChild;
@@ -86,12 +81,6 @@ export function serversArea(main, { chrome }) {
   let s = lastStatus();
   return areaPage(main, chrome, {
     title: 'Servers', icon: 'server',
-    head: () => {
-      const d = serversData();
-      const fo = [...(d?.failover?.groups || []).flatMap((g) => g.servers), ...(d?.failover?.ungrouped || [])];
-      return [[s?.recorders ? plural(s.recorders.length, 'recording server') : '', d ? plural(fo.length, 'failover server') : '', d ? plural(d.mobile.length, 'mobile server') : ''].filter(Boolean).join(' · '),
-        s?.ready && when(s.at, 'time') ? `Updated ${when(s.at, 'time')}` : ''];
-    },
     draw: () => {
       if (!s?.ready) return null;
       const recorders = s.recorders || [];
@@ -145,7 +134,6 @@ export function rulesArea(main, { chrome }) {
   const count = (kind) => itemsOf(kind)?.length;
   return areaPage(main, chrome, {
     title: 'Rules and events', icon: 'bolt',
-    head: () => [[['rules', 'rule'], ['alarmdefs', 'alarm definition'], ['timeprofiles', 'time profile']].filter(([k]) => count(k) !== undefined).map(([k, w]) => plural(count(k), w)).join(' · '), ''],
     draw: () => {
       const rules = itemsOf('rules');
       const defs = itemsOf('alarmdefs');
@@ -225,7 +213,6 @@ export function visualsArea(main, { chrome }) {
   let viewsError = '';
   return areaPage(main, chrome, {
     title: 'Visuals', icon: 'eye', actions: [h('button', { class: 'pill primary', type: 'button', onclick: newDashboard }, 'New dashboard')],
-    head: () => [dashboardList() ? plural(dashboardList().length, 'dashboard') : '', ''],
     draw: () => {
       const list = dashboardList();
       if (!list) return dashboardsError() ? h('div', { class: 'ov' }, h('ak-banner', { kind: 'bad' }, dashboardsError())) : null;
@@ -272,16 +259,9 @@ const OTHER = devadmin.DEVICE_KINDS.filter((k) => k.kind !== 'cameras');
 
 export function devicesArea(main, { chrome }) {
   let s = lastStatus();
-  let problems = null; // the first cameras that are not online, as the status lists them: { rows, total }
   const others = new Map(); // kind -> its devices, once read
   return areaPage(main, chrome, {
     title: 'Devices', icon: 'shapes',
-    head: () => {
-      const hw = (s?.recorders || []).flatMap((r) => hardwareIn(r.id));
-      const other = [...others.values()].reduce((sum, l) => sum + l.length, 0);
-      return [[s?.counts ? plural(s.counts.cameras ?? 0, 'camera') : '', others.size ? plural(other, 'other device') : '', hw.length ? `${n(hw.length)} hardware` : ''].filter(Boolean).join(' · '),
-        s?.ready && when(s.at, 'time') ? `Updated ${when(s.at, 'time')}` : ''];
-    },
     draw: () => {
       if (!s?.ready) return null;
       const c = s.counts || {};
@@ -308,9 +288,6 @@ export function devicesArea(main, { chrome }) {
           groups.length ? figure('go:dev:all', 'folder', 'Device groups', n(flat.length), `in ${plural(kinds, 'kind')}`, shareBar([[flat.length - big.length, 'fill', 'Groups'], [big.length, 'warn', `Over ${devadmin.GROUP_LIMIT} devices`]]),
             big.length ? 'warn' : 'idle', big.length ? big.map(([, g]) => `“${g.name}” has ${n(devadmin.inAll(g))} devices`).join(' · ') : flat.length ? `None over ${n(devadmin.GROUP_LIMIT)} devices` : 'None yet') : null),
         cols([
-          problems?.rows.length ? card('Cameras not online', ['go:dev:cameras', 'All cameras'], rows(problems.rows.map((row) => line(`go:status/recorder:${row.recorderId}/cam:${row.id}`, null,
-            two(row.name, [row.hardwareName, row.recorderName].filter(Boolean).join(' · ')), stateWord(row), 'ov-plain')),
-          problems.total > problems.rows.length ? line('go:dev:cameras', null, plural(problems.total - problems.rows.length, 'more camera'), null, 'quiet') : null)) : null,
           camerasCard(c),
         ], [
           card('Hardware by recording server', ['go:dev:cameras', 'All cameras'], hwOf.length ? rows(hwOf.map(([r, l]) => line(`go:status/recorder:${r.id}`,
@@ -323,11 +300,7 @@ export function devicesArea(main, { chrome }) {
       // The other kinds are counted from their lists, read once when the page opens; a kind Milestone does not let the user read is left out.
       for (const k of OTHER) get(`devices/${k.kind}`).then((r) => { others.set(k.kind, r.devices || []); paint(); }, () => {});
       const offGroups = devadmin.whenGroupsChange(paint);
-      const offStatus = followStatus(main, async (next) => {
-        s = next;
-        if (s.ready) { try { problems = await get('status/devices?state=problem&take=8&sort=state'); } catch { /* what was shown stays */ } }
-        paint();
-      });
+      const offStatus = followStatus(main, (next) => { s = next; paint(); });
       return () => { offGroups(); offStatus(); };
     },
   });
@@ -339,10 +312,6 @@ export function securityArea(main, { chrome }) {
   let idp; // the external identity provider: undefined while read, null when there is none or it cannot be read
   return areaPage(main, chrome, {
     title: 'Security', icon: 'lock',
-    head: () => {
-      const d = S.data;
-      return [[plural(d.users.length, 'user'), plural(d.roles.length, 'role'), S.admin ? plural(d.groups.length, 'user group') : null, S.admin ? plural(d.work?.schedules?.length || 0, 'work schedule') : null].filter(Boolean).join(' · '), ''];
-    },
     draw: () => {
       const d = S.data;
       const basic = d.users.filter((u) => u.kind !== 'Windows');
@@ -395,7 +364,6 @@ export function systemArea(main, { chrome }) {
   let paint = () => {};
   return areaPage(main, chrome, {
     title: 'System', icon: 'cog',
-    head: () => [[got.site?.site?.name, got.site?.site?.version ? `XProtect ${got.site.site.version}` : null].filter(Boolean).join(' · '), ''],
     draw: () => {
       if (pending) return null;
       const lic = got.licenses;
