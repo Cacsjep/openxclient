@@ -2910,6 +2910,26 @@ pub(crate) fn not_too_often(user: &str, what: &'static str, per_minute: u32) -> 
     Err(fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment"))
 }
 
+/// As `not_too_often`, for a request that does `n` things of this kind at once: each counts. One that would pass the
+/// limit is refused whole, and counts for nothing (it did none of them).
+pub(crate) fn not_too_often_by(user: &str, what: &'static str, per_minute: u32, n: u32) -> Result<(), ApiError> {
+    if asked_more(user, what, per_minute, n, Instant::now()) {
+        return Ok(());
+    }
+    Err(fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment"))
+}
+
+fn asked_more(user: &str, what: &'static str, per_minute: u32, n: u32, now: Instant) -> bool {
+    let mut all = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, (since, _)| now.saturating_duration_since(*since) < Duration::from_secs(60));
+    let entry = all.entry((user.to_lowercase(), what)).or_insert((now, 0));
+    if entry.1.saturating_add(n) > per_minute {
+        return false;
+    }
+    entry.1 += n;
+    true
+}
+
 fn asked_once_more(user: &str, what: &'static str, per_minute: u32, now: Instant) -> bool {
     let mut all = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     all.retain(|_, (since, _)| now.saturating_duration_since(*since) < Duration::from_secs(60));
@@ -3236,7 +3256,8 @@ const APPROVER_MAY_NOT: &str = "This user may not lift privacy masks on this cam
 /// own token whether they may lift masks on this camera (`effectivePermissions` without a role, or
 /// an administrator). The token and the password are dropped at once (overwritten); nothing of the
 /// approver is kept but the name, in `privacy::Approvals` for this session. The lift itself is
-/// asked for on the socket, which writes the Activity entry with both names. A refusal is a line.
+/// asked for on the socket, which writes the Activity entry of the lift with both names; the approval
+/// is an entry of its own, "Privacy mask lift approved", one per outcome (a refusal with why).
 async fn approve_lift(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, Json(mut req): Json<Approval>) -> R {
     let password = zeroize::Zeroizing::new(std::mem::take(&mut req.password));
     let camera = req.camera.trim().to_lowercase();
@@ -3260,28 +3281,33 @@ async fn approve_lift(State(app): State<App>, Extension(Who(who)): Extension<Who
         return Err(bad("Type the user name and the password of who approves"));
     }
     login_fits(&username, &password)?;
-    if bare_name(&username).eq_ignore_ascii_case(bare_name(&who)) {
-        return refused_login(StatusCode::FORBIDDEN, NOT_YOURSELF).await;
-    }
-    let approved = tokio::time::timeout(SIGN_IN_WITHIN, approver_may_lift(&app, username, password, &camera, peer_of(&peer), passed_on(&headers)))
+    let approved = tokio::time::timeout(SIGN_IN_WITHIN, approver_may_lift(&app, username, password, &camera, peer_of(&peer), passed_on(&headers), (&who, me.sid())))
         .await
         .unwrap_or_else(|_| Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone's management server did not answer within {} seconds. It may be busy: try again in a moment.", SIGN_IN_WITHIN.as_secs()))));
+    // One Activity entry per outcome, with the camera's name; who was typed as the approver is not
+    // written when it was refused (a password typed into the wrong field would be).
+    let name = app.live.name(&camera).await;
     let approver = match approved {
-        Ok(approver) if approver.eq_ignore_ascii_case(&who) => return refused_login(StatusCode::FORBIDDEN, NOT_YOURSELF).await,
         Ok(approver) => approver,
         Err(e) => {
             crate::warn!("privacy mask lift not approved camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", e.1["error"].as_str().unwrap_or_default()));
+            note_refused(&app, &who, LIFT_APPROVED, &name, &e);
             return Err(e);
         }
     };
     app.live.approvals.approve(&session, &who, &camera, &approver);
+    app.store.audit(&who, LIFT_APPROVED, &format!("{name}; approved by {approver}"), true);
     crate::info!("privacy mask lift approved camera={camera} minutes={} {} {}", crate::privacy::LIFT_FOR.as_secs() / 60, crate::log::kv("user", &who), crate::log::kv("approved_by", &approver));
     Ok(Json(json!({ "approver": approver })))
 }
 
+const LIFT_APPROVED: &str = "Privacy mask lift approved";
+
 /// The approver's login, tried as a sign-in is, and whether it may lift masks on the camera: its
-/// name as Milestone gives it, or the refusal. The password goes when the client is dropped.
-async fn approver_may_lift(app: &App, username: String, password: zeroize::Zeroizing<String>, camera: &str, peer: String, passed_on: bool) -> Result<String, ApiError> {
+/// name as its token gives it, or the refusal. The password goes when the client is dropped.
+/// Nobody approves their own lift: the name and SID the approver's token gives are compared with those of
+/// who asks (`asker`), not what was typed (a Windows account "CORP\anna" is another user than the basic user "anna").
+async fn approver_may_lift(app: &App, username: String, password: zeroize::Zeroizing<String>, camera: &str, peer: String, passed_on: bool, asker: (&str, &str)) -> Result<String, ApiError> {
     let Some(server) = known_server(app).filter(|_| stored(app)) else {
         return Err(conflict("The service account is not set up yet."));
     };
@@ -3306,6 +3332,9 @@ async fn approver_may_lift(app: &App, username: String, password: zeroize::Zeroi
         Err(e) => return Err(no_milestone(&settings.server_url)(e)),
     };
     drop(tried);
+    if name.eq_ignore_ascii_case(asker.0) || (!sid.is_empty() && sid.eq_ignore_ascii_case(asker.1)) {
+        return refused_login(StatusCode::FORBIDDEN, NOT_YOURSELF).await;
+    }
     let may = match client.is_administrator(&sid).await {
         Ok(true) => true,
         Ok(false) => client.visible().await.map(|seen| seen.lift.contains(camera)).map_err(ApiError::from)?,
@@ -6247,19 +6276,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_user_starts_at_most_ten_retrievals_a_minute() {
+    async fn one_user_retrieves_from_at_most_32_cameras_a_minute_and_each_camera_counts() {
         let (milestone, sent, _) = edge_milestone((200, json!({ "result": { "state": "Success" } })), json!({}));
         let (app, at) = served("edge-limit", Some(&milestone), true).await;
         let now = Utc::now().timestamp_millis();
-        let span = json!({ "from": now - 120_000, "to": now - 60_000 }).to_string();
+        // A request of 16 cameras: the one of the address and 15 others (gone at the stand-in, but each one asked for).
+        let also: Vec<String> = (1..16).map(|n| format!("dddddddd-0000-4000-8000-{n:012}")).collect();
+        let sixteen = json!({ "from": now - 120_000, "to": now - 60_000, "also": also }).to_string();
+        let one = json!({ "from": now - 120_000, "to": now - 60_000 }).to_string();
         // A user of its own: the counts are kept for the whole run.
         sign_in(&app, "edge-limit", "edge-limit-user", true, &milestone);
         let me = [("Cookie", "oxc_session=edge-limit"), ("Content-Type", "application/json")];
-        for _ in 0..10 {
-            assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &span).await.0, 200);
+        for _ in 0..2 {
+            assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &sixteen).await.0, 200);
         }
-        assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &span).await.0, 429);
-        assert_eq!(sent.lock().unwrap().len(), 10);
+        // 32 cameras in two requests: a third, of one camera, passes the limit and starts nothing.
+        assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &one).await.0, 429);
+        assert_eq!(sent.lock().unwrap().len(), 2);
+        // Refused whole and counted for nothing: a request that does not fit starts none of its cameras.
+        let (user, what) = ("edge-limit-whole", "retrievals from cameras");
+        assert!(not_too_often_by(user, what, 32, 20).is_ok());
+        assert_eq!(not_too_often_by(user, what, 32, 13).unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        assert!(not_too_often_by(user, what, 32, 12).is_ok());
     }
 
     /// A storage ("Main", 1 day) whose archives are kept as 2026 R2 keeps them: a POST ignores the
@@ -9611,16 +9649,18 @@ mod tests {
                 if field("password") == "wrong" {
                     return (400, "{\"error\":\"invalid_grant\"}".into());
                 }
-                let user = field("username");
+                let user = field("username").replace("%40", "@");
                 let claims = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({ "sub": format!("S-{user}"), "name": user }).to_string());
                 return (200, json!({ "access_token": format!("h.{claims}.{user}"), "expires_in": 3600 }).to_string());
             }
             let user = head.lines().find_map(|l| l.to_lowercase().starts_with("authorization:").then(|| l.rsplit('.').next().unwrap_or("").trim().to_string())).unwrap_or_default();
             let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
             let admin = user == "service" || user == "boss";
-            let mask = if user == "lea" { 1 + 1_073_741_824 } else { 1 };
+            let mask = if user == "lea" || user == "anna@corp" { 1 + 1_073_741_824 } else { 1 };
             let answer = match path.as_str() {
                 "sites" => json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }),
+                // Another user whose name begins as that of "anna": a basic user "anna@corp".
+                "basicUsers" => json!({ "array": [{ "name": "anna@corp", "sid": "S-anna@corp", "status": "Enabled" }] }),
                 "securitynamespaces" => json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "LIFT_PRIVACY_MASKING", "securityMask": 1_073_741_824 }] }] }),
                 p if p == format!("effectivePermissions/{CAMERA_NS}") => json!({ "data": { "isAdministrator": admin, "objectPermissions": if admin { vec![] } else { vec![json!({ "id": CAM1.to_uppercase(), "mask": mask })] } } }),
                 p if p.starts_with("effectivePermissions/") => json!({ "data": { "isAdministrator": admin, "objectPermissions": [] } }),
@@ -9659,6 +9699,15 @@ mod tests {
         assert!(!(may_lift(&app, &anna, Some("other-session".into())))(CAM1.into()).await);
         // An administrator approves as well.
         assert_eq!(go("anna", "boss", "Approve-Secret-8830").await.0, 200);
+        // Who it is is what the approver's token says, not the name as typed: "anna@corp" is another user than "anna".
+        let (status, said) = go("anna", "anna@corp", "Approve-Secret-8830").await;
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap_or_default()), (200, json!({ "approver": "anna@corp" })), "{said}");
+        // Every outcome is an Activity entry under who asked, a refusal with why and without the name typed.
+        let entries = app.store.audit_page("Privacy mask lift approved", 0, 100).0;
+        assert!(entries.iter().any(|e| e.success && e.user == "anna" && e.detail.ends_with("; approved by lea")), "{:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
+        assert!(entries.iter().any(|e| !e.success && e.detail.ends_with(&format!("({})", NOT_YOURSELF.trim_end_matches('.')))));
+        assert!(entries.iter().any(|e| !e.success && e.detail.ends_with(&format!("({})", APPROVER_MAY_NOT.trim_end_matches('.')))));
+        assert!(entries.iter().filter(|e| !e.success).all(|e| !e.detail.contains("ben")));
         assert!(!crate::log::seen().join("").contains("Approve-Secret-8830"));
         assert!(app.store.audit_page("", 0, 100).0.iter().all(|e| !e.detail.contains("Approve-Secret-8830")));
     }

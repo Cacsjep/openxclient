@@ -123,7 +123,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Bookmarks added, changed and deleted, together | 30 |
 | Evidence locks set and lifted, together | 30 |
 | Outputs activated, deactivated or triggered | 30 |
-| Recordings retrieved from a camera's own storage: started (looked at whether it may be: 120) | 10 |
+| Cameras whose recordings are retrieved from their own storage, each camera of a request counted (looked at whether it may be: 120) | 32 |
 | Tabs of the [statistics](../../guide/statistics/) | 120 |
 | Statistics as CSV | 6 |
 | The tasks Milestone is working on (the round button asks every 10 seconds) | 120 |

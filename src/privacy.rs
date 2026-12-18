@@ -338,12 +338,18 @@ pub struct Masks {
 
 impl Masks {
     pub async fn of(&self, conn: &Conn, camera: &str) -> Result<Option<Mask>, String> {
+        self.of_within(conn, camera, KEPT_FOR).await
+    }
+
+    /// As `of`, but a mask kept is taken only while it was read less than `within` ago: a connection
+    /// that holds one for long reads it anew (`Duration::ZERO`: always).
+    pub async fn of_within(&self, conn: &Conn, camera: &str, within: Duration) -> Result<Option<Mask>, String> {
         let key = camera.to_lowercase();
         let changes = conn.changes();
         {
             let mut kept = self.kept.lock().unwrap();
             kept.retain(|_, (read, at, of)| *of == changes && at.elapsed() < if read.is_ok() { KEPT_FOR } else { FAILED_FOR });
-            if let Some((read, _, _)) = kept.get(&key) {
+            if let Some((read, _, _)) = kept.get(&key).filter(|(_, at, _)| at.elapsed() < within) {
                 return read.clone();
             }
         }
