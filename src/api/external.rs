@@ -365,9 +365,9 @@ async fn sign_in_with(app: &App, asked: Finish, headers: &HeaderMap, peer: &str)
 }
 
 /// What a user of a provider is called here: "anna@corp.example (external)". What is theirs here
-/// (views, exports, limits) goes by the name, and the provider chooses it: without the word beside
+/// (exports, limits, kept tabs) goes by the name, and the provider chooses it: without the word beside
 /// it a user there could be called like a basic user or a Windows account and have what is that
-/// one's. Not the name of the provider: renaming it would take everybody's views away. Somebody who took Milestone's own login on that page (`idp` "local", measured on
+/// one's. Not the name of the provider: renaming it would take everybody's exports away. Somebody who took Milestone's own login on that page (`idp` "local", measured on
 /// 2026 R2) is who they are with a password.
 fn name_here(name: &str, idp: &str) -> String {
     if idp == "local" { name.to_string() } else { format!("{name} (external)") }

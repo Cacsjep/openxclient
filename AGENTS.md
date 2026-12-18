@@ -283,7 +283,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\certificate.rs` | Own certificate: read, check, replace (PEM or PFX), back to self-signed. Administrators only. |
 | `api\devadmin.rs` | Device groups; the devices of the other kinds than cameras (`edited`: the allow-list of a kind; `device`, `update_device`, `update_device_part`; 6.8); an output switched by hand (`switch_output`; 6.8); hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up, the tasks Milestone is working on (`running`). |
-| `api\viewing.rs` | Viewing mode: cameras and groups a user may see, own views (`Grid::check`), XProtect views (read; new, saved, made anew and deleted with the user's own login: `create_xview`, `update_xview`, `delete_xview`), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
+| `api\viewing.rs` | Viewing mode: cameras and groups a user may see, the views of XProtect, called Views (read; new, saved, made anew, moved to another folder and deleted with the user's own login: `create_xview`, `update_xview`, `move_xview`, `delete_xview`; a drawn layout checked by `Grid::check`) and their folders, the view groups (`create_folder`, `rename_folder`, `delete_folder`: only an empty one), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
 | `api\alarms.rs` | Alarms with the user's own login: list (`list`), changes since a cursor (`changes`), one alarm with history (`one`), acknowledge / hold / close / assign / priority / comment of up to 100 at once (`act`, allow-list `check`, body `body`); the shared lists kept by `book` / `kept_or_read` (section 6.16). |
 | `api\overall.rs` | The overall security of every role for the lens Areas of the Roles page (6.5): one reading per login and management server in the background (`Readings::answer`), paced for the whole service (`EVERY`), kept (`KEEP`), paused while nobody asks (`UNWATCHED`), forgotten for a role by every route that changes its overall security or makes or deletes a role (`forget_role`). |
 | `api\presets.rs` | PTZ presets of a camera (6.13): `list` with what the user may do (`rights`: go, edit, lock), `position` (where the camera stands now), `go` (without a PTZ socket), `create`, `change` (only what differs, the id stays), `make_default`, `used` (the patrolling profiles and rules that name one; a preset a profile goes to is refused by `remove` before Milestone does), `remove`. Allow-list `Asked` / `wanted`, a name once per camera (`named_twice`). |
@@ -302,7 +302,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\assignees.rs` | Who an alarm may be assigned to (6.16): `whom` (one alarm, also the check of `alarms::act`), `people` (`GET /api/alarms/people`, who may see all the alarms named), `among`. |
 | `api\alarmdefs.rs` | Alarm definitions (section 6.17): list (every definition whole, with `names` of sources, cameras, priorities, event groups and events from shared readings: `groups_and_priorities`, `events_of_group`), one with names and choices, template, what an event group offers (`choices`), new (`make`), `look_ahead`, change, copy, delete; operator time limits (`TIME_LIMITS`), Milestone's form of an owner (`owner_text`). |
 | `api\events.rs` | The plain kinds of "Rules and events" (`THINGS`: user-defined events, time profiles, notification profiles, analytics events, generic events): list (with `used_by`), template, one, new, change, delete, `trigger`; `value_ok` (check of one value by its definition, also used by rules and alarm definitions); `choice_words` / `chosen` (a choice in words for Activity); `hidden` / `without_hidden` (keys named like a secret, section 5.5). |
-| `api\walls.rs` | XVideo-Wall entries (`admin_only`, path `walls`): list with `names` (`names_for`), new, change, delete, each checked against Milestone and the own data (`checked`: the event, users, user groups, view, XProtect view, cameras) and audited (`words`: the entry in words); "Show now" (`show_now`); the page socket `/api/wall` (`socket`) with what one user is told (`shaped`: a camera the user may not see is `null`, a view of somebody else that is not shared has no id). |
+| `api\walls.rs` | XVideo-Wall entries (`admin_only`, path `walls`): list with `names` (`names_for`), new, change, delete, each checked against Milestone and the own data (`checked`: the event, users, user groups, view, cameras) and audited (`words`: the entry in words); "Show now" (`show_now`); the page socket `/api/wall` (`socket`) with what one user is told (`shaped`: a camera the user may not see is `null`; an own view of an earlier version, `view`, is gone and has no id). |
 | `api\timeprofiles.rs` | The calendar of a time profile of the kind Calendar (6.17): `calendar` adds an appointment (`appointment`) or a series (`series`), whole and checked, removes the one the page showed (`selection`: found by its values in a reading right before, with the selection the remove task's template offers), or does both for a change (add first); `appointment_words` / `series_words` for Activity. |
 | `api\archives.rs` | Archives of a recording storage (6.10): list with fill level and schedule (`of_storage`, `view`), new (`add`: POST, then the schedule with a PATCH), change (`update`), delete (`remove`, the last one only); the chain by retention time (`fits`, `neighbours`), the two forms of a schedule (`Schedule`), the read-back (`write`), the questions (`shrinks` of `servers.rs`, `fewer_pictures`, `costs_to_delete`) and the one before a storage with archives is removed (`go_along`). |
 | `api\servers.rs` | Recording server settings and parts, storages, failover servers and groups, mobile server; the site (`site`, `update_site`: its name, 6.10). |
@@ -355,7 +355,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; `cameBack()` takes `code` and `state` of an external sign-in out of the address before anything else (the link open before is kept in `sessionStorage` `oxc.link`); the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
 | `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service; `download(path)` fetches a file and hands it to the browser, so that a refusal is a sentence and a download that breaks off saves nothing. |
 | `state.js` | Shared state `S` (session, `S.admin`, `S.may`, `S.docs`, tree data, caches); `can(what)`; `onReset(fn)` / `resetAll()`: every module that keeps something of a user registers how to forget it (`role.js`, `servers.js`, `status.js`, `devadmin.js`, `smartbar.js`, `reasons.js`, `rules.js`, `rulewiz.js`, `roles.js`; `tree.js` forgets in `mount`; `view.js` keys its browser storage by user: `oxc.view.last.<user>`, `oxc.view.tabs.<user>`). A 429 on a read of `data` means "use what there is" once something is loaded; on the very first read it shows the service's sentence. |
-| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash**, but every page opened is an entry of the browser's history (`{oxc: key}`, the address stays; `open` of `app.js`, `onpopstate`), and the Viewing mode is one more (`#viewing`), so Back and Forward go through pages and modes (owner's wish, 2026-12-17). Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/view/<id>`, `/xview/<id>`, then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
+| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash**, but every page opened is an entry of the browser's history (`{oxc: key}`, the address stays; `open` of `app.js`, `onpopstate`), and the Viewing mode is one more (`#viewing`), so Back and Forward go through pages and modes (owner's wish, 2026-12-17). Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/xview/<id>` (a view; the word stays so that links keep working, and `/view/<id>`, an own view of an earlier version, says it is gone), then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
 | `tree.js` | The side of the Configuration: a rail of the areas (`rail`; Overview, Servers, Rules, Devices, Security with Users, Roles and Work schedules, System; a button per area the user has, the chosen one with a quiet grey fill and no bar, a state icon when something inside is down or warns, never a number; Alt+1… by place, 1 is the Overview) and beside it the tree of the chosen area alone under its name (`area`, kept in `sessionStorage` `oxc.area`). `select(key)` switches the rail to the area that holds the key (`areaOf`). The Overview opens its page and leaves the tree of the last area beside the rail, whose button then has a faint tint only. A search looks through every area, hits under the name of their area. A folded row whose branch holds a problem has the state icon at its end (`marker`, `problemsIn`). Node kinds, lazy loading, multi-select (Ctrl, Shift, Esc), context menus, F2 / F5 / Del, drag and drop, `deleteUsers`. `allNodes()`: the rows of all areas as this user has them, unfiltered (used by the smart bar). |
 | `pages.js` | The simpler pages (overview, user groups as cards (`groupsPage`: members as faces, "Asks for a reason", the work schedules that name it as chips), users, audit, logs (Milestone's event log: `eventLogPage`, administrators only), reports (`reportsPage`: three control cards, daily report, folder with its `folderError`, camera permissions, then the reports under the day they were written), settings). |
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
@@ -384,7 +384,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `tasks.js` | The tasks Milestone is working on (4.5): `startTasks` / `stopTasks` (sign-in, `leave()`), `taskButton` (a round button of their own left of the corner's, in the same cut-out, only while there are any: their number, and a card of them under the mouse or at a press). |
 | `dial.js` | The round button of the corner and the buttons that come out below it (`dial(items)`). |
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `clock` of `util.js`, days in the browser's language (`dayWord` of `fields.js`). |
-| `view.js` | Viewing mode: tree of cameras, own and XProtect views, grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). XProtect views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`); a dashboard in a cell of one (`dashEntries`, the menu of the cell; `shown.dash`, sent as `{dashboard}` only when it changed, else kept). |
+| `view.js` | Viewing mode: tree of cameras and of the views in their folders (Milestone's view groups; `xRows`, `folderEntries`, `newFolder`, `renameFolder`, `deleteFolder`; a view dragged onto a folder or "Move to…" moves it, `moveView`, `moveTo`), grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). Views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`); "Save as view…" saves one into a folder (`saveAs`, `xtargets`); a dashboard in a cell of one (`dashEntries`, the menu of the cell; `shown.dash`, sent as `{dashboard}` only when it changed, else kept). |
 | `locks.js` | Evidence locks on the timeline of the Archive (4.5): `readLocks` (with the rows), `lockCard` (the card under the pointer), `lockDialog` (a new one: the cameras shown that may be locked, header, description, From, To, kept until it is lifted or until a day), `lockView` (one lock, Lift where the user may), `firstSpan` (the export marks, else a minute round the time shown). |
 | `bookmarks.js` | Bookmarks on the timeline of the Archive (4.5): `readBookmarks` (with the rows), `bookmarkCard` (the card under the pointer), `bookmarkDialog` (add, change, delete; times on `momentField`, a time left as it was keeps Milestone's to the millisecond). |
 | `dashboard.js` | Dashboards in a cell of an XProtect view (4.5): `dashboardCell` (the widgets drawn, readings every 15 s while the tab is in sight, one for all widgets of a kind (`share`; a minute after a 429), stopped by `destroy`), `editDashboard` (the editor in a dialog: canvas in the shape of the cell, Add widget into the first free place, drag, corner, keys, settings of the chosen widget), `addressError` (the address check, again with the host the page was opened with), `KINDS`. |
@@ -406,7 +406,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `tour.js` | The first-start tour (`offerTour`, called by `shell({fresh})` of `app.js`): five pages in one `ak-dialog`, one set for administrators and one for everybody else (`pages(admin)`), each a small drawing of lines and the accent (`ART`, classes `.tour-art` in `app.css`) over one or two paragraphs; × and Escape close, Skip, Back, Next, Done, ← →, dots. Rules in 4.5. |
 | `alarmdefs.js` | Alarm definitions: the parts Trigger / When / Handling (`parts`), the wizard of a new one, the page, copy (asks a name), delete, owner picker; the event as one tree of its groups (`eventControl`, `pickEvent`; the events of a group read by `alarmdefs/choices`, once per page or wizard).; the list: the chosen definition on the left, the definitions by event group on the right (owner's decision; stacked, list first, when narrow) (`defDetail`: trigger event and sources, then Active, Alarm, Time limit, Close, related cameras) |
 | `statistics.js` | Statistics: the page (`statisticsPage`, key `statistics`, from the button Statistics in the notch at the foot of the Overview, its page actions): one head row of tabs, range (until one is chosen in this browser the shortest that holds all that is kept, `holdsAll`), usage and CSV; tabs Milestone, Recording servers, Cameras, This service; charts drawn here as SVG elements (`chart`: one measure per axis, crosshair and tip, arrow keys, colours `--st-1` to `--st-4` of `app.css`), tables; a camera of the tab Cameras opens its curves in a dialog (`cameraDialog`). Milestone's answer times are not kept per kind of request (owner's decision, 2026-12-18). Its settings (`statisticsSettings`, key `statsettings`, under System › OpenXClient). |
-| `walls.js` | XVideo-Wall in the Configuration (kind `walls` of `rules.js`, administrators only): the list as strips Entry, When → Who → Shows, For (`strip`, `hooks.list`), the page as a card of those blocks (`card`, `entryPage`), each opening its step of the wizard Entry, When, Who, Shows, For (`edit`; the event and its sources by rule look-aheads, `pickEvent`), Show now (`showNow`, also in the menu by `hooks.more`), delete; names of XProtect views read once (`readXViews`). |
+| `walls.js` | XVideo-Wall in the Configuration (kind `walls` of `rules.js`, administrators only): the list as strips Entry, When → Who → Shows, For (`strip`, `hooks.list`), the page as a card of those blocks (`card`, `entryPage`), each opening its step of the wizard Entry, When, Who, Shows, For (`edit`; the event and its sources by rule look-aheads, `pickEvent`), Show now (`showNow`, also in the menu by `hooks.more`), delete; names of the views read once (`readXViews`). |
 
 **Page contract:** `mount(box, {chrome, param, options, signOut})` returns `{update, dirty, save, stop}`.
 `dirty` and `save` feed the leave prompt. **The shell calls `stop()`** whenever a page is replaced,
@@ -474,10 +474,11 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
 
 **Contents:**
 
-- `openxclient.db` (+ WAL files): SQLite. Tables `groups`, `views`, `audit`, `settings`,
+- `openxclient.db` (+ WAL files): SQLite. Tables `groups`, `audit`, `settings`,
   `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries, one JSON value a row) (a database of an early version may also hold `managed_members`, read
-  once). No schema version table: `CREATE TABLE IF NOT EXISTS` plus `pragma_table_info` checks and
-  `ALTER TABLE ADD COLUMN`; add columns the same way. A row of `groups`, `views` and `work_schedules`
+  once). `views` held the own views of an earlier version: it is still made, and never read or written (owner's decision,
+  2026-12-18: they were not moved to Milestone). No schema version table: `CREATE TABLE IF NOT EXISTS` plus `pragma_table_info` checks and
+  `ALTER TABLE ADD COLUMN`; add columns the same way. A row of `groups`, `walls` and `work_schedules`
   is one JSON value: a new field is a serde-default field (for example a user group's `askReason`),
   not a column.
 - **Settings keys:**
@@ -602,7 +603,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    | 120 | current tasks (`GET /api/tasks`, the round button asks every 10 s); bookmarks read; evidence locks read; PTZ presets read (the list, who uses one); patrolling profiles read (the list, the one that runs, who uses one); timeline; rule look-aheads (`rules/draft` and `rules/draft/stop` together); rule picker lists (`rules/things/…`); alarm definition choices (each look-ahead of an event group the list of alarm definitions sends counts too; over the limit the list leaves those names out) |
    | 240 | overall security of all roles (`roleeditor/overall`: the page asks every 3 s per tab while it fills, the answer comes from the shared reading and costs Milestone nothing; on a 429 the page keeps the last answer quietly and asks again after 10 s) |
    | 60 | checks of the redirect address (page External identity provider); values of the filters of the event log; PTZ preset changes; patrolling profile changes; sequence; status refresh; one alarm and who alarms may be assigned to (together); alarm definitions opened (each reads five lists); the lists of rules and of alarm definitions (each reads the lists of what they name) |
-   | 30 | bookmarks added, changed and deleted (together); evidence locks set and lifted (together); outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); XProtect view changes (new, saved, deleted); time profile calendar changes |
+   | 30 | bookmarks added, changed and deleted (together); evidence locks set and lifted (together); outputs switched; patrolling started or stopped; XVideo-Wall entries made, changed, deleted and shown now (together); alarm changes (reading); alarm changes made (up to 100 alarms count once); user-defined events triggered; rule changes (new, changed, made anew, copied); alarm definition changes (new, changed, copied); view changes (views new, saved, moved, deleted; folders new, renamed, deleted; together); time profile calendar changes |
    | 20 | external sign-ins begun, per address (100 for all); alarm statistics read; alarm list (newest 1000; changes 500) |
    | 6 | Activity, Log and Milestone's logs (the event log too) as CSV (together); alarm statistics as a file; statistics as CSV; licence tasks (all five together) |
 
@@ -747,7 +748,7 @@ downloaded" with the options and the size.
   state, licence summary without codes, the client's figures and breaker state, the figures of XVideo-Wall: pages,
   viewing, listening, events, matched), `logs\` (our files of
   the chosen days and `client.log`, the lines of the part `client`), `activity.csv`, `open-tasks.csv`,
-  `schedules.json`, `reports.csv`, `views.csv`, `db.txt`, `errors.txt` (warnings and errors grouped by
+  `schedules.json`, `reports.csv`, `db.txt`, `errors.txt` (warnings and errors grouped by
   what they say, ids and numbers taken out, with count, first and last time).
 - **Every file goes through `Cleaner::clean`** before it is packed, a new file too: `log::scrub`; known
   secrets of this installation by value (session tokens and licence codes of 12 characters or more;
@@ -813,14 +814,14 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | Lists of the link picker (`thingsOf`) | 60 s | any reading of a list of "Rules and events" |
 | Smart bar lists | 15 s to 2 min | age |
 | Definitions, event lists of a wizard | while it lives | closing it |
-| Stop actions, link names, XProtect view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
+| Stop actions, link names, view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
 | Shape of each camera's live picture (`aspects`, `view.js`) | while the Viewing mode lives | leaving it |
 | `localStorage` `oxc.*`: looks, filters (never their values), the column a table is sorted by (`oxc.sort.*`), last view, tabs and recent picks per user, the last 200 alarms a sound was played for | for good | the user |
 
 **Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is
-awaited while it is held). User groups, work schedules, XVideo-Wall entries and shared own views carry `modified`: the page sends
+awaited while it is held). User groups, work schedules and XVideo-Wall entries carry `modified`: the page sends
 the one it read, and a save over somebody else's newer state is 409 "… was changed by somebody else meanwhile. …"
-(`unchanged_since`); without `modified` it is taken. The cells saved one after the other by one page follow each other (`ours` in `view.js`). Private views, settings and Milestone's things but views (6.13) and
+(`unchanged_since`); without `modified` it is taken. Settings and Milestone's things but views (6.13) and
 calendars (6.17) go by the last save.
 
 ---
@@ -989,7 +990,7 @@ some failed; the page must show them.
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
 | Storages and archives | "Storage added" / "changed" / "removed" (with `; with its archives “x”, “y”`) / "made default"; "Archive added" ("<storage> / <name> at <path>, up to <size>, keeps <time>, every day at 01:00, 5 pictures a second"; `ok=false` also when the archive exists and its schedule was not set), "Archive changed" (`<storage> / <name>: maxSize: 2048 -> 1024, schedule: every day at 01:00 -> every 4 hours from 00:00 to 23:59`), "Archive deleted". |
 | XVideo-Wall | "XVideo-Wall entry created" ("<name>: when <event> from <sources>; to <users and groups>; shows <what>; for <n> s", "; off" when switched off), "XVideo-Wall entry changed" (`name: "old" -> "new"` and the words before `->` after), "XVideo-Wall entry deleted", "XVideo-Wall shown" ("<name>: shown now on <n> open pages"). A firing by its event is a log line only (2.7). |
-| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "View saved", "View deleted", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in, the dashboards saved and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). |
+| Viewing | "Live view started" / "Live view ended" (once per ten minutes per user and camera), "Archive opened" (one entry with all cameras of the socket and the reason; again only when cameras or reason differ, or ten minutes passed), "Archive viewed" (camera and span, when the session ends), "Snapshot taken", "XProtect view created" / "XProtect view saved" / "XProtect view deleted" (`<group> / <name>`; a save says the cells and cameras put in, the dashboards saved and what was kept, and `; made anew` when it was; a rename `name: "old" -> "new"`; when the old view could not be deleted `made anew as "<name> (saving …)", but the old view could not be deleted, both are there`, `ok=false`; when the new one could not be given its name back `made anew and the old view deleted, but the new one is still called "<name> (saving …)"`, `ok=false`; a refusal once the group or view is read (directly in a top group, a name twice in the group, changed by somebody else meanwhile) is an entry with `ok=false` and the sentence in brackets; when Milestone made a view without saying its id, the view of that name in the group is taken, and when there is none the entry says it was made but not found), "XProtect view moved" (`<folder> / <name> -> <folder>`; when the old one could not be deleted `; made there, but the old view could not be deleted, both are there`, `ok=false`; a name the folder has, the folder it is in, a group at the top: `ok=false` with the sentence, nothing sent), "View group created" (`<folder> / <name>`), "View group renamed" (`<folder> / <name>: name: "old" -> "new"`), "View group deleted" (`<folder> / <name>`; one that is not empty is refused, `ok=false`, with what it holds; the private group is "Private"), "PTZ moved" (one per gesture burst), "PTZ preset" (sent to one), "PTZ home", "PTZ preset created" (`<camera>: <name>`), "PTZ preset changed" (`<camera>: <name>; name: "old" -> "new"`, also `description`, `pan`, `tilt`, `zoom`, `locked`; nothing changed, no entry), "PTZ preset made the default", "PTZ preset deleted" (`; named by “<rule>”`), "Patrolling profile created" (`<camera>: <name>; presets: “x” for 5 s, then speed 1, 3 s, …; at the end: …`; `; it was deleted again` when it could not be made whole), "Patrolling profile changed" (the parts that differ, `presets: … -> …`; nothing changed, no entry), "Patrolling profile deleted" (`; named by “<rule>”`), "PTZ patrolling started" / "PTZ patrolling stopped" (`<camera>: <name>`). "Bookmark added" (`<camera>: “<header>”, <from> to <to>`), "Bookmark changed" (`<camera>: “<header>”; header: "a" -> "b", description: …, time: <from> to <to> -> <from> to <to>`; nothing changed, nothing sent and no entry), "Bookmark deleted". "Evidence lock set" (`<cameras>: “<header>”, <from> to <to>; kept until it is lifted` or `; kept until <moment>`), "Evidence lock lifted" (`<cameras>: “<header>”, <from> to <to>`). |
 | Export | One entry per outcome. "Export created" ("<cameras>: <format>, recordings from <span>, <size>"; format "MP4", "Matroska" or "still images (JPEG), one every 10 s"; `<cameras>` those exported, the others after the size as "; not exported: <camera> (<why>), …"; then of video "; SHA-256: <sum>, …", one per file in the order of `export.txt`, without the names of the files: the server report does not know a camera's name in the form a file gets; then the reason), "Export failed" (the same with the reason, also of each camera that could not be read), "Export cancelled", "Export deleted" (by its owner, without a download), "Export downloaded" (written when the download ends, with its request id; `<name>` is the export's name): "<name>: <size>; the export was deleted from the service", "<name>: <size>; the export is deleted when another download of it has ended", "<name>: the download stopped after <n> of <size>; the export was deleted, as another download had taken all of it", not ok "<name>: the download stopped after <n> of <size>; the export is kept", or "… the export was deleted by its owner meanwhile". The delete that goes with a download is no entry of its own. |
 | Alarms | "Alarm statistics downloaded" (`<from> to <to>; 280 alarms as PDF`), "Alarm acknowledged", "Alarm put on hold", "Alarm closed" (with `: reason “…”`), "Alarm assigned" (`to <who>`, `to nobody`), "Alarm priority changed" (`: High -> Medium`; the priority it has already: nothing is sent and no entry, unless a comment goes along), "Alarm commented"; one per alarm and outcome, `; comment “…”` when one went along. Object "<number> <name>" as Milestone said them; an alarm that is gone gets no entry. |
 | Rules | "Rule created", "Rule changed", "Rule renamed", "Rule copied" (`from → to`), "Rule deleted", "Rule made anew", "Rule unreadable at Milestone" (always `ok=false`, with an ERROR line), "Unreadable rule removed" (one entry with its outcome, after `rules?disabled` was read again). Details below. |
@@ -1247,8 +1248,8 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   PTZ ring) are fixed black and white on purpose.
 - **No title above the pictures** (the tab, the tree row and the document title say it) and **no bar
   "N cameras shown"**: "Save as view…" is in the menu of a camera row (or selection), a group row, "All
-  cameras" and a cell (right button; the only place for a grid without a tree row). The line under the
-  tree remains only for a view of XProtect the user may not change and somebody else's shared view. "Saving…" / "Saved" stands
+  cameras" and a cell (right button; the only place for a grid without a tree row); it saves a view at Milestone, in a folder chosen in its
+  dialog (the private group first). The line under the tree remains only for a view the user may not change. "Saving…" / "Saved" stands
   on the view's row; a cell whose camera the user may not see says so.
 - **Every camera in the Viewing tree says how it is**, as in the Configuration tree (icon green online,
   red offline, dimmed not licensed / disabled hardware / unknown); the word ("Offline") and the recording
@@ -1355,7 +1356,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 
 - Everything picked (tree, link, "Save as view…", a new view) is shown in a tab. The row is at the top
   of the pictures, as high as the round button (`--ctl` + `--inset`), on the page colour, shown from one
-  tab on (so it does not jump). A tab: icon of its kind (camera, PTZ camera, folder, grid, shared), name
+  tab on (so it does not jump). A tab: icon of its kind (camera, PTZ camera, folder, grid), name
   (a multi-selection is "Selection"; a cut name in the tip), × on hover and on the open tab, a pin
   instead of × when pinned; nothing else.
 - **Every pick opens a tab of its own** (tree, smart bar, link; also middle button on a tree row and
@@ -1378,8 +1379,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   changes only the row's marks (`on`, `tabindex`, `aria-selected`, the line); the row is rebuilt only
   when its tabs changed.
 - Kept per user in `oxc.view.tabs.<user>` (`{at, tabs:[{what, title, kind, pinned}]}`, `what` as the
-  link writes it, `{temp}` for a grid of dropped cameras), restored without what is gone. XProtect views
-  are resolved once read: a failed read keeps those tabs and retries after 15 s, doubling to 5 minutes;
+  link writes it, `{temp}` for a grid of dropped cameras), restored without what is gone (a tab of an own view of an
+  earlier version, `view/<id>`, is gone). Views are resolved once read: a failed read keeps those tabs and retries after 15 s, doubling to 5 minutes;
   only a 403 or 404 forgets them. When the open tab is forgotten the grid shows the new open one. The
   hash names the open tab. Tabs of views are renamed when views are read again; a deleted view closes
   its tab.
@@ -1388,11 +1389,11 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 
 - Its key or corner entry opens, **in both modes**, a native modal `dialog.sb` in the upper middle (12vh,
   640 px wide): a field and rows grouped under `.cap` headings (Recent, Commands, Cameras, Camera groups,
-  Views, XProtect views, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, Users,
+  Views, Alarms, Pages, Recording servers, Hardware, Device groups, Servers, Users,
   Roles, User groups, Work schedules); a row is icon, name and, in grey, where it is (recording server
   and hardware, the address where names repeat; folders of a group or view). **A camera says how it
   is** as in the trees. Not opened over another dialog; nothing of the page takes its keys meanwhile.
-- Cameras, groups, views, XProtect views and alarms go through `nav.view` (keeping Live or Archive),
+- Cameras, groups, views and alarms go through `nav.view` (keeping Live or Archive),
   pages through `nav.go`. A camera with a page has the cog at the row's end and **Shift / Ctrl+Enter**
   for it; a camera the Viewing mode does not list (switched off) opens its page. **Tab** (or Ctrl +
   press) chooses cameras; Enter shows the chosen in one grid (`cam/<ids>`). **Chips** (Cameras, Groups,
@@ -1404,7 +1405,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   (`#viewing/alarms`), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
   Documentation (when built in), Sign out. **Nothing that deletes or changes Milestone.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
-  `viewing/views`, `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
+  `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
   no route of its own.
 - Ranking (`score`): every typed word must match; name equal, starting, a word starting, initials,
   inside, then the grey text, a subsequence last; whole word +10, recent pick +30 minus 2 per place,
@@ -1679,7 +1680,7 @@ empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; ta
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
 signed-in user: the own session, `clientlog`, the mark of the first-start tour (`tour/shown`, a flag
-that hands out nothing; the first user may be an operator), own and shared views, own exports, live, archive, PTZ,
+that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), own exports, live, archive, PTZ,
 alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there).
 "Ask for a reason" is part of a user group, so it is under `groups`; who is asked learns it from
 `reason` of `/api/session` and of the sign-in answer, never the groups. **A new route with own data
@@ -1794,7 +1795,7 @@ certificate (it sends nothing and follows no redirect).
 - **The ID token is checked** (`check_id_token`, ring): RS256 only, a published key, issuer as the discovery says it,
   audience our client, `exp` (clocks may differ a little), nonce; and its `sub` is that of the access token. Not checked: `at_hash` (both come in
   one answer over TLS). What anybody may do is decided by Milestone with the access token, as for everybody (5.1).
-- **The name here is `<name> (external)`** (`name_here`): the provider chooses the name, and own views, exports and limits go by it.
+- **The name here is `<name> (external)`** (`name_here`): the provider chooses the name, and exports and limits go by it.
   Milestone is told the name without it (`milestone_name`: the private view group, "assign to me").
 - The access token is renewed with a refresh token (`offline_access`), which changes at each renewal, is kept in memory only, overwritten,
   and one of the secrets the server report looks for. Refused once: never asked again, the session ends with
@@ -2691,8 +2692,9 @@ or two of their recordings each, one of two cameras, every one lifted again and 
 - [M] `POST viewGroups/<id>/views` with the whole view, items included, answers 201 in about 10 to 40
   ms; `PATCH views/<id> {name}` 200; `DELETE views/<id>` 200 at once, no task record. **A group takes
   no second view of a name** (400 "View name already exists").
-- In the product: a view in the user's private group (or any, for an administrator) is changed in
-  the Viewing mode as an own view is. A rename is a `PATCH` in place; any other change makes the view
+- In the product the views of XProtect are the only views, called Views: the Viewing tree shows them in their folders, the
+  view groups ("Private" for the user's own group). A view in the user's private group (or any, for an administrator) is changed in
+  the Viewing mode: cameras dropped in or taken out, layout, name. A rename is a `PATCH` in place; any other change makes the view
   anew (owner's decision): the new one is made in the same group under "<name> (saving …)", the old
   one deleted, then the new one given the name; when the old one cannot be deleted the answer (502,
   `made`) and Activity say both are there. A save names the `lastModified` it started from: when it
@@ -2701,7 +2703,18 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   the user's own private group or a group inside a top group: the group is read first, and any other
   top-level group is refused (400 "Views are made in the private group or in a group inside a top
   group."). A tab of a view made anew shows it under its new
-  id.
+  id. **Moving a view to another folder** (dragged onto it, or "Move to…") makes it anew there, whole (every cell as it was,
+  each with an id of its own), then deletes the old one (`move_xview`); a name the folder has is refused before anything is sent,
+  and when the old one cannot be deleted the answer (502, `made`) and Activity say both are there. The service keeps no view
+  (2.9), so nothing is forgotten after a write.
+- **Folders** (`create_folder`, `rename_folder`, `delete_folder`, with the user's own login): a new one goes into the private group
+  or a group inside a top group (as views), with a name no folder beside it has (409 before anything is sent); `POST
+  viewGroups/<id>/viewGroups {name, description}`, `PATCH viewGroups/<id> {name}` (sent once, `change_once`), each read back (a
+  rename Milestone answered and did not keep is 502). A group at the top, the private one included, is not renamed or deleted here.
+  A folder is deleted only while empty: its views are asked for by themselves too (`viewGroups/<id>/views`), and one that holds
+  something is refused with what it holds. [U] **built, to be measured**: Milestone's answers to that `POST` and `PATCH` (the id in
+  `result`, a name twice in one group, rights of a user who is no administrator) were never sent to a real system; `DELETE
+  viewGroups/<id>` is measured (below).
 - [M] `GET viewGroups` lists the top level (`id`, `name`, `displayName`, `description`,
   `lastModified`, `viewGroupDataXml`; no `relations.parent`). [M] A top-level group read **by its id**
   (`viewGroups/<id>`, with or without `includeChildren`) has no `relations.parent` either, only
@@ -2716,7 +2729,7 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   DELETE** and stays when it has views by then ("The view group “x” was kept: it has 1 view."); the
   answer says `viewGroup: "deleted" | "kept" | "none"` and the toast says which. Administrators can list
   the top-level groups and delete an empty one (`/api/viewing/viewgroups`); one with views or
-  sub-groups is refused with 409. A shared view of somebody else can be kept as an own one ("Save as
+  sub-groups is refused with 409. A view the user may not change can be saved as another one ("Save as
   view…" saves the cells its viewer sees).
 
 ### 6.14 Milestone logs
@@ -3246,8 +3259,8 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Licence pages, system status, live view (tiles, WebCodecs, JPEG fallback), Activity, own log (2.7),
   server report for administrators (2.8), Milestone audit and system logs, Milestone's event log for administrators (6.14), own
   certificate, installer.
-- Viewing mode: tree of cameras, camera groups, own views (private or shared by an administrator) and
-  XProtect views (changed, made and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live
+- Viewing mode: tree of cameras, camera groups and the views of XProtect in their folders (views changed, made, moved and deleted,
+  folders made, renamed and deleted where the user may: 6.13); grid with a layout editor, drag from the tree; tabs and a sequence through them; Live
   or Archive; links by hash; digital zoom; stream statistics; settings of the browser.
 - Archive: playback of up to `archiveMaxCells` cameras on one clock with a timeline (recordings,
   motion), speeds, reverse, single pictures, previous and next recording.
@@ -3300,6 +3313,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   the rule actions new device settings, remote recordings between two times, event on another site, archiving and Matrix (6.17), an
   output switched by hand (only against a stand-in, 6.8).
 - Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
+- Folders of views made and renamed, and a view moved to another folder (6.13): built with stand-ins, never sent to a real system.
 - Installer and Windows service (installed and set up with a real Milestone system; these were not looked at there): the log and server
   report under the installed service, `FIREWALLPUBLIC`, `PrepareData` as SYSTEM
   (its code is tested in temporary folders with junctions), command-line values over remembered ones, launch conditions, the same-version upgrade,
@@ -3336,7 +3350,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
 
 Not wanted for now: feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
-profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), XProtect view groups made and shared, load of the
+profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
 
@@ -3458,6 +3472,7 @@ hardware to another recording server and of hot standby.
 | The smart bar offers what the page shows the user already and has no route of its own | Rights stay where they are decided (the service's filtered reads and the tree); nothing new to guard. |
 | The smart bar never deletes or changes anything | A palette is pressed fast; what cannot be undone keeps its own dialog. |
 | A change of an XProtect view other than its name makes it anew: new one first, under a name of its time, then the old one deleted, then the name | Owner's decision (`ApplyViewToView` is untried); a group takes no name twice, and a view that is never missing is worth a moment of two. |
+| One kind of view: the views of XProtect, called Views, in their folders (Milestone's view groups, made, renamed and deleted while empty here); own views removed without moving them, the table left in the database; a view moves to another folder by being made anew there; an XVideo-Wall entry that showed an own view shows "A view that is gone" until it is changed | Owner's decision (2026-12-18): one place for views, which the Smart Client shows too, and whose rights Milestone keeps; two kinds of the same thing confused. |
 | Archive for everyone with Playback permission | Same rule as Milestone's own clients. |
 | Recordings are played, looked up and exported with the user's own recorder token, live view with that of the service | Owner's decision (2026-12-17): Milestone itself then decides who plays what, the time limits of a role included (it keeps them for the user's token only). A live connection is shared by everybody who sees the camera. |
 | The Archive timeline has a row per camera, read with one request for the whole view | Where each camera has recordings is seen at a glance; per-camera requests would multiply with every drag. |

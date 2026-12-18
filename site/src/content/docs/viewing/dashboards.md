@@ -1,9 +1,9 @@
 ---
 title: Dashboards
-description: A cell of an XProtect view that shows widgets instead of a camera, in OpenXClient. Buttons, a clock, alarms, states, an audio stream and a picture; how they are kept at Milestone, who may change them, and why there is no web page.
+description: A cell of a view that shows widgets instead of a camera, in OpenXClient. Buttons, a clock, alarms, states, an audio stream and a picture; how they are kept at Milestone, who may change them, and why there is no web page.
 ---
 
-A **dashboard** is a cell of an XProtect view that shows widgets instead of a camera: buttons, a clock with a
+A **dashboard** is a cell of a view that shows widgets instead of a camera: buttons, a clock with a
 note, the open alarms, the state of the recording servers or cameras, an audio stream and a picture.
 The view decides how much room the dashboard has; the widgets keep their places inside it.
 
@@ -11,7 +11,7 @@ The view decides how much room the dashboard has; the widgets keep their places 
 
 Only members of the Administrators role in Milestone make and change dashboards.
 
-1. Open an XProtect view you may change in the Viewing mode, with an empty cell (make one with **Change layout…**).
+1. Open a view you may change in the Viewing mode, with an empty cell (make one with **Change layout…**).
 2. Press the empty cell with the right mouse button and choose **Put a dashboard here…**.
 3. **Add widget** puts the chosen widget into the first free place. When there is none, a message asks you to make
    room first.
@@ -34,7 +34,7 @@ Only members of the Administrators role in Milestone make and change dashboards.
 
 ## Where a dashboard is kept
 
-The whole dashboard is kept **in the XProtect view, at Milestone**, in the cell it fills. It is backed up with the
+The whole dashboard is kept **in the view, at Milestone**, in the cell it fills. It is backed up with the
 view, and whoever may see the view sees the dashboard. OpenXClient keeps no copy. Each view has its own
 dashboard; copy the view to use one twice.
 

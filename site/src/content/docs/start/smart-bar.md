@@ -32,7 +32,7 @@ The keys are at the foot of the bar.
 | --- | --- |
 | Cameras | The camera in the Viewing mode. A camera the Viewing mode does not show (switched off) opens its page in the Configuration. |
 | Camera groups, **All cameras** | The group in the Viewing mode, up to 16 cameras |
-| Views, XProtect views | The view in the Viewing mode |
+| Views | The view in the Viewing mode |
 | Alarms | The open alarms you may see; an alarm opens with its cameras ([Alarms](../../viewing/alarms/#an-alarm)) |
 | Pages | Overview, servers, device groups, rules, alarm definitions, roles, users, logs, licences and the other pages of the tree of the Configuration |
 | Recording servers, hardware, failover and mobile servers | Their page in the Configuration |

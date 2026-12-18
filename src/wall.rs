@@ -3,7 +3,7 @@
 //! management server they listen to (events.rs).
 //!
 //! An entry names an event type of Milestone (and, if it wants, the sources it must come from),
-//! users and user groups, and what their Viewing mode then shows: an own view, a view of XProtect,
+//! users and user groups, and what their Viewing mode then shows: a view of XProtect,
 //! cameras (into a cell of what is shown, if it wants), nothing, or what was shown before. The
 //! service listens with its own login, one events socket for the management server, and only
 //! while an entry is on and one of its users has a Viewing mode open. What a page then shows it
@@ -88,7 +88,8 @@ pub struct Who {
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Show {
-    /// "view" (an own view), "xview" (a view of XProtect), "cameras", "blank" or "back".
+    /// "xview" (a view of XProtect), "cameras", "blank" or "back". An entry of an earlier version
+    /// may hold "view", an own view: they are gone, so it shows that, and it is not saved again so.
     pub kind: String,
     /// The id of the view.
     pub id: String,
@@ -123,7 +124,7 @@ pub const SOURCE_KINDS: &[&str] = &[
     "cameras", "microphones", "speakers", "metadata", "inputEvents", "outputs", "hardware", "recordingServers", "sites", "userDefinedEvents", "genericEvents", "analyticsEvents",
     "externals", "cameraGroups", "microphoneGroups", "speakerGroups", "metadataGroups", "inputEventGroups", "outputGroups",
 ];
-const KINDS_OF_SHOW: &[&str] = &["view", "xview", "cameras", "blank", "back"];
+const KINDS_OF_SHOW: &[&str] = &["xview", "cameras", "blank", "back"];
 
 pub(crate) fn guid(text: &str) -> bool {
     Uuid::parse_str(text.trim()).is_ok()
@@ -181,14 +182,17 @@ impl Entry {
             return Err(format!("An entry names at most {TARGETS_AT_MOST} users and user groups."));
         }
         let s = &mut self.show;
+        if s.kind == "view" {
+            return Err("The own view this entry showed is gone. Choose what it shows.".into());
+        }
         if !KINDS_OF_SHOW.contains(&s.kind.as_str()) {
             return Err("Choose what it shows.".into());
         }
         s.id = s.id.trim().to_lowercase();
         s.cameras = s.cameras.iter().map(|c| c.trim().to_lowercase()).collect();
         match s.kind.as_str() {
-            "view" | "xview" if !guid(&s.id) => return Err("Choose the view.".into()),
-            "view" | "xview" => { s.cameras.clear(); s.cell = None; }
+            "xview" if !guid(&s.id) => return Err("Choose the view.".into()),
+            "xview" => { s.cameras.clear(); s.cell = None; }
             "cameras" => {
                 s.id.clear();
                 if s.cameras.is_empty() {
@@ -759,7 +763,8 @@ mod tests {
         wrong(&|e| e.who = Who::default(), "Choose who sees it: users or user groups.");
         wrong(&|e| e.who.users = vec!["S-1; DROP".into()], "A user of this entry is not valid.");
         wrong(&|e| e.show.kind = "everything".into(), "Choose what it shows.");
-        wrong(&|e| e.show = Show { kind: "view".into(), id: "x".into(), ..Default::default() }, "Choose the view.");
+        wrong(&|e| e.show = Show { kind: "xview".into(), id: "x".into(), ..Default::default() }, "Choose the view.");
+        wrong(&|e| e.show = Show { kind: "view".into(), id: CAM.into(), ..Default::default() }, "The own view this entry showed is gone. Choose what it shows.");
         wrong(&|e| e.show = Show { kind: "cameras".into(), ..Default::default() }, "Choose at least one camera.");
         wrong(&|e| e.show = Show { kind: "cameras".into(), cameras: vec![CAM.into(); 17], ..Default::default() }, "An entry shows at most 16 cameras.");
         wrong(&|e| e.show = Show { kind: "cameras".into(), cameras: vec![CAM.into()], cell: Some(65), ..Default::default() }, "The cell is a number from 1 to 64.");

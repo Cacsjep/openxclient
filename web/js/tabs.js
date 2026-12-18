@@ -6,7 +6,7 @@
 //     key()            where the tabs are kept in this browser (per user)
 //     show(tab)        the tab was chosen: view.js shows tab.shown (and works it out from tab.what first)
 //     look(tab)        { title, icon } of a tab
-//     what(shown)      how a shown thing is kept ('cam/<ids>', 'view/<id>'… or { temp }), null for nothing
+//     what(shown)      how a shown thing is kept ('cam/<ids>', 'xview/<id>'… or { temp }), null for nothing
 //     busy()           a dialog or a menu is open: a sequence waits
 //   .el              the row (hidden while there is no tab)
 //   .put(shown, how)  shows a thing in a tab of its own (a tab that shows it already is chosen instead);

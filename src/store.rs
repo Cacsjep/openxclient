@@ -72,6 +72,7 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         }
         let db = Connection::open(path).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+        // `views` held the own views of an earlier version: no longer read or written, and left as it is.
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
              CREATE TABLE IF NOT EXISTS groups(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -140,29 +141,6 @@ impl Store {
         let done = self.db().execute(&format!("DELETE FROM {table} WHERE lower(id) = ?1"), params![id.to_string()]);
         self.count(table);
         wrote(what, done)
-    }
-
-    // ---------- views of the Viewing mode
-
-    pub fn views(&self) -> Vec<crate::models::SavedView> {
-        self.read("views")
-    }
-    // The writers without `try_` only write the failure into the log; the `try_` ones also say it,
-    // so a route does not answer that something was saved when it was not.
-    #[cfg(test)]
-    pub fn save_view(&self, v: &mut crate::models::SavedView) {
-        let _ = self.try_save_view(v);
-    }
-    pub fn try_save_view(&self, v: &mut crate::models::SavedView) -> Result<(), String> {
-        v.modified = Utc::now();
-        self.upsert("views", "the view", v.id, v)
-    }
-    #[cfg(test)]
-    pub fn delete_view(&self, id: Uuid) {
-        let _ = self.try_delete_view(id);
-    }
-    pub fn try_delete_view(&self, id: Uuid) -> Result<(), String> {
-        self.delete("views", "the removal of the view", id)
     }
 
     // ---------- groups
@@ -475,7 +453,6 @@ mod tests {
         assert!(said.starts_with("The database of the service did not take the user group: "), "{said}");
         assert!(store.try_delete_group(group.id).is_err() && store.try_set_setting("some", "other").is_err());
         assert!(store.try_save_work_schedule(&mut crate::shifts::WorkSchedule::default()).is_err() && store.try_delete_work_schedule(Uuid::new_v4()).is_err());
-        assert!(store.try_save_view(&mut SavedView::default()).is_err() && store.try_delete_view(Uuid::new_v4()).is_err());
         store.save_group(&mut group);
         store.set_setting("some", "other");
         store.audit("anna", "Unique write test 7f3a", "x", true);

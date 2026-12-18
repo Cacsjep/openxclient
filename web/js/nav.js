@@ -18,7 +18,7 @@ export function onView(fn) {
   viewer = fn;
 }
 
-/** Opens the Viewing mode with something in it: "cam/<id>", "view/<id>", "group/<id>"; add "/archive" for recordings. */
+/** Opens the Viewing mode with something in it: "cam/<id>", "xview/<id>", "group/<id>"; add "/archive" for recordings. */
 export function view(target = '') {
   viewer(target);
 }

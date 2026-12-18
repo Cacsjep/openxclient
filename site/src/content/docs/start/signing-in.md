@@ -57,8 +57,7 @@ and not Milestone's:
 - [reports](../../guide/reports/),
 - [XVideo-Wall](../../guide/video-wall/) entries,
 - **System > OpenXClient**: Reports, [Activity, Log](../../guide/activity-log/) and Connection (service account,
-  certificate, logging, server report),
-- sharing a [view](../../viewing/views/) with everybody.
+  certificate, logging, server report).
 
 Milestone lets only administrators change users and roles, so the buttons for that (new, edit, delete, members,
 copy) are theirs too.

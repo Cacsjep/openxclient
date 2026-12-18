@@ -1187,19 +1187,12 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     for r in overview["reports"].as_array().into_iter().flatten() {
         reports.push(vec![r["id"].as_str().unwrap_or("").to_string(), r["created"].as_str().unwrap_or("").to_string(), if r["cameraPermissions"] == true { "camera permissions".into() } else { "roles and users".into() }, r["pdf"].to_string(), r["xlsx"].to_string(), r["csv"].to_string()]);
     }
-    let mut views = vec![vec!["name".to_string(), "layout".into(), "cells".into(), "cameras".into(), "shared".into(), "owner".into(), "modified".into()]];
-    for v in app.store.views() {
-        cleaner.name("view", &v.name);
-        cleaner.name("user", &v.owner);
-        views.push(vec![v.name.clone(), v.layout.clone(), v.cells.len().to_string(), v.cells.iter().flatten().count().to_string(), v.shared.to_string(), v.owner.clone(), v.modified.to_rfc3339()]);
-    }
     for w in app.store.walls() {
         cleaner.name("wall", &w.name);
     }
     // The columns that hold names and nothing else, and the lists of who is on which day.
     cleaner.columns(&mut activity, &[1]);
     cleaner.columns(&mut tasks, &[4]);
-    cleaner.columns(&mut views, &[0, 5]);
     let mut schedules = schedules;
     for schedule in schedules["workSchedules"].as_array_mut().into_iter().flatten() {
         for day in schedule["days"].as_object_mut().into_iter().flat_map(|days| days.values_mut()) {
@@ -1229,7 +1222,6 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         ("open-tasks.csv".to_string(), csv(&tasks)),
         ("schedules.json".to_string(), pretty(&schedules)),
         ("reports.csv".to_string(), csv(&reports)),
-        ("views.csv".to_string(), csv(&views)),
         ("db.txt".to_string(), db),
     ];
     Parts { files, logs: crate::log::files_of(Some(options.days)), cleaner, notes }
@@ -1400,7 +1392,7 @@ pub(crate) fn pack<W: Write>(out: W, parts: Parts, who: &str, options: Options, 
     zip.add("errors.txt", errors.as_bytes())?;
     listed.push(("errors.txt".into(), errors.len() as u64));
 
-    let about: [(&str, &str); 11] = [
+    let about: [(&str, &str); 10] = [
         ("manifest.txt", "this list"),
         ("system.json", "the service: version, Windows, memory, data folder, address, certificate (never its key), settings and limits, who is signed in, what runs, the figures of the requests to Milestone"),
         ("milestone.json", "Milestone as the service account reads it now: sites, recording servers, counts, failover and mobile servers, the licence without its code, how long standard reads took, the last failure per kind of request, the system status"),
@@ -1410,7 +1402,6 @@ pub(crate) fn pack<W: Write>(out: W, parts: Parts, who: &str, options: Options, 
         ("open-tasks.csv", "tasks at Milestone whose records are still to be cleaned up"),
         ("schedules.json", "work schedules (names only), the worker, user groups (names and sizes)"),
         ("reports.csv", "the reports that are kept"),
-        ("views.csv", "the views of the Viewing mode: names, layouts, owners"),
         ("db.txt", "the database: tables, rows, size, integrity check"),
     ];
     let mut manifest = format!(

@@ -98,7 +98,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | The list of rules, and the list of alarm definitions | 60 each |
 | The overall security of all roles (the page asks every 3 seconds while it fills) | 240 |
 | Appointments and series of a time profile: added, changed, removed | 30 |
-| XProtect views: new, saved, deleted | 30 |
+| Views and folders: new, saved, moved, renamed, deleted (together) | 30 |
 | PTZ presets: read | 120 |
 | PTZ presets: new, changed, made the default, deleted | 60 |
 | Patrolling profiles: read | 120 |

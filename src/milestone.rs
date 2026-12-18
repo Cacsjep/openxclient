@@ -467,11 +467,13 @@ impl SecurityNamespace {
     }
 }
 
-/// A view group of XProtect as far as deleting an empty one needs it.
+/// A view group of XProtect as far as making, renaming and deleting one needs it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ViewGroup {
     pub id: String,
     pub name: String,
+    /// The group it is in, in small letters; empty at the top level.
+    pub parent: String,
     /// At the top level: it is in no other group. Milestone makes one there with every role.
     /// Measured on 2026 R2: a group at the top has no `relations.parent`, in the list and read
     /// by its id alike; a group inside another names that one there, in both too.
@@ -481,6 +483,8 @@ pub struct ViewGroup {
     /// The groups directly in it, and the views in it and in those.
     pub groups: usize,
     pub views: usize,
+    /// The groups directly in it: (id in small letters, name).
+    pub inner: Vec<(String, String)>,
 }
 
 impl ViewGroup {
@@ -502,7 +506,9 @@ fn view_group(g: &Value) -> ViewGroup {
         g["views"].as_array().map_or(0, Vec::len) + g["viewGroups"].as_array().map_or(0, |inner| inner.iter().map(views).sum())
     }
     let name = s(g, "name");
-    ViewGroup { id: s(g, "id").to_lowercase(), top: g["relations"]["parent"]["id"].as_str().is_none_or(str::is_empty), private: is_private_group(g), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name }
+    let parent = g["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
+    let inner = g["viewGroups"].as_array().map(|a| a.iter().map(|i| (s(i, "id").to_lowercase(), s(i, "name"))).collect()).unwrap_or_default();
+    ViewGroup { id: s(g, "id").to_lowercase(), top: parent.is_empty(), private: is_private_group(g), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name, parent, inner }
 }
 
 /// A device group in the list of all groups of its kind.

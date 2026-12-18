@@ -9,12 +9,13 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- Folders of views: made in your private group or in a folder inside a group at the top, renamed, and deleted while empty; a view is moved to another folder by dragging it there or with Move to…. Not yet tried against a real system.
 - Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows. A button with their number lists the locks of the cameras played, whenever they are, and goes to the one chosen.
 - Rules: the actions that put cameras or a text on a video wall, start archiving or send video to a Matrix recipient can be completed; their layouts, archives and Matrix recipients are listed to choose from.
 - Licence and system under System › Milestone, which was the page License information: the licence and the management server (the site's name, which can be changed, its version, computer and time zone) as cards on one page.
 - The tasks Milestone is working on: a round button of their own beside the one of the corner, there only while there are any, with their number, and a card of them with their progress under the mouse.
 - Bookmarks on the timeline of the Archive: their header and time under the pointer, added at the time shown (B), changed and deleted with a double press, as far as the role allows.
-- Dashboards: administrators put buttons, a clock, the open alarms, states, an audio stream or a picture into a cell of an XProtect view; the dashboard is kept in the view at Milestone.
+- Dashboards: administrators put buttons, a clock, the open alarms, states, an audio stream or a picture into a cell of a view; the dashboard is kept in the view at Milestone.
 - Statistics: the time range first shown is the shortest that holds everything kept (four days kept: the last 7 days), until one is chosen. How fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the bottom of the Overview, with their settings under System › OpenXClient. A camera's curves open in a dialog.
 - A failover server that stands in for a recording server is shown at work (in blue), and the recording server it stands in for with a warning, on the Overview, in the tree and on the Recording servers page.
 - Back and Forward of the browser go through the pages of the Configuration and in and out of the Viewing mode.
@@ -33,6 +34,10 @@ short line in plain words (what the user gets, not how).
 - A recording server whose name this computer cannot resolve was reached through the management server only after a wait of about 2.6 seconds on every call: the lookup is now remembered for five minutes.
 - In the Milestone logs a field the server writes under two names (records from before and after a change of its language) is one filter, and a filter on it finds the records under either name.
 - A recording server that answered before is shown as not connected only after three failures in a row, so one refused call of a busy server no longer turns it red; it is asked again after 10 and 20 seconds.
+
+### Changed
+
+- One kind of view: the views of XProtect, now called Views, in their folders. OpenXClient's own views and shared views are gone (they are not moved to Milestone); Save as view saves a view at Milestone into a folder you choose. An XVideo-Wall entry that showed an own view says so until it is changed.
 
 ## [0.4.0] - 2026-12-17
 

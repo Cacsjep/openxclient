@@ -12,13 +12,13 @@ import { control, wizard, filler, choiceWords, nameOf, names as linkNames, learn
 import { pickEvent, pickDialog, topicOf, userItems } from './picker.js';
 
 const KIND = 'walls';
-const SHOWS = [['cameras', 'Cameras', 'cctv'], ['view', 'Own view', 'dashboard'], ['xview', 'XProtect view', 'dashboard'], ['blank', 'Nothing', 'square'], ['back', 'What showed before', 'history']];
+const SHOWS = [['cameras', 'Cameras', 'cctv'], ['xview', 'View', 'dashboard'], ['blank', 'Nothing', 'square'], ['back', 'What showed before', 'history']];
 const showWord = (k) => SHOWS.find(([v]) => v === k)?.[1] || k;
 const blank = () => ({ name: '', enabled: true, when: { group: '', event: '', sources: [] }, who: { users: [], groups: [] }, show: { kind: 'cameras', id: '', cameras: [], cell: null }, for: null });
 const copyOf = (x) => JSON.parse(JSON.stringify(x));
 const nameOfId = (id) => linkNames.get(String(id).toLowerCase()) || linkNames.get(String(id)) || '';
 
-// ---------- names the service does not give: the views of XProtect, read once while somebody looks
+// ---------- names the service does not give: the views, read once while somebody looks
 
 let xviews = null; // Map id → "group / name", or a promise of it
 onReset(() => { xviews = null; });
@@ -47,7 +47,7 @@ const xviewName = (id) => xviewOf(id)?.name || (xviews instanceof Map ? 'Unknown
 const showIcon = (x) => SHOWS.find(([v]) => v === x.show.kind)?.[2] || 'wall';
 function showLines(x) {
   const s = x.show;
-  if (s.kind === 'view') return [showWord(s.kind), nameOfId(s.id) || 'A view that is gone'];
+  if (s.kind === 'view') return ['View', 'A view that is gone']; // an own view of an earlier version
   if (s.kind === 'xview') return [showWord(s.kind), xviewName(s.id)];
   if (s.kind === 'cameras') return [s.cameras.map(cameraName).join(', '), s.cell ? `Into cell ${s.cell} of the grid that shows` : ''];
   return [showWord(s.kind), ''];
@@ -234,18 +234,11 @@ async function openWizard(was, start) {
         if (s.kind === 'cameras') {
           more = [row('Cameras', control('cameras', { valueType: 'pathList', type: ['cameras'], canSet: true }, s.cameras.map((id) => ({ type: 'cameras', id })), (x) => { s.cameras = (Array.isArray(x) ? x : x ? [x] : []).filter((l) => l.id && !Object.values(ALL_GROUPS).some(([g]) => g === l.id)).map((l) => String(l.id).toLowerCase()); })),
             number('Into cell', 1, 64, s.cell, (n) => { s.cell = n; })];
-        } else if (s.kind === 'view') {
-          more = row('View', chooser(nameOfId(s.id) || 'None', 'Choose the view', async () => {
-            const r = await get('viewing/views');
-            for (const x of r.views || []) linkNames.set(String(x.id), x.name);
-            const p = await pickDialog({ title: 'View', many: false, picked: new Set(s.id ? [s.id] : []), items: (r.views || []).map((x) => ({ id: String(x.id), name: x.name, sub: x.shared ? 'Shared' : x.owner, icon: 'dashboard' })), placeholder: 'Search views…', label: 'Views', need: 'Choose a view.' });
-            if (p?.[0]) { s.id = p[0].id; draw(); }
-          }));
         } else if (s.kind === 'xview') {
           more = row('View', chooser(s.id ? xviewName(s.id) : 'None', 'Choose the view', async () => {
             xviews = null;
             const all = await readXViews();
-            const p = await pickDialog({ title: 'XProtect view', many: false, picked: new Set(s.id ? [s.id] : []), items: [...all].map(([id, x]) => ({ id, name: x.name, sub: x.sub, icon: 'dashboard' })), placeholder: 'Search views…', label: 'Views', need: 'Choose a view.' });
+            const p = await pickDialog({ title: 'View', many: false, picked: new Set(s.id ? [s.id] : []), items: [...all].map(([id, x]) => ({ id, name: x.name, sub: x.sub, icon: 'dashboard' })), placeholder: 'Search views…', label: 'Views', need: 'Choose a view.' });
             if (p?.[0]) { s.id = p[0].id; draw(); }
           }));
           if (s.id && !(xviews instanceof Map)) readXViews().then(() => { if (box.isConnected && v.show === s) draw(); });
@@ -256,7 +249,8 @@ async function openWizard(was, start) {
       return box;
     }, leave: async () => {
       const s = v.show;
-      if ((s.kind === 'view' || s.kind === 'xview') && !s.id) throw new Error('Choose the view.');
+      if (s.kind === 'view') throw new Error('The own view this entry showed is gone. Choose what it shows.');
+      if (s.kind === 'xview' && !s.id) throw new Error('Choose the view.');
       if (s.kind === 'cameras' && !s.cameras.length) throw new Error('Choose at least one camera.');
       if (s.kind === 'cameras') numbersOk();
     } },
