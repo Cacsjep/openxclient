@@ -22,15 +22,13 @@ use crate::models::{counted, cut, Dashboard};
 /// 2026 R2, Milestone keeps such a cell whole (6.13).
 pub const DASHBOARD_ITEM: &str = "OpenXClient.Dashboard, OpenXClient";
 const PLATFORM_ITEM: &str = "VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application";
-/// The grid a dashboard's widgets are placed on, whatever its shape.
+/// The grid a dashboard's widgets are placed on; a dashboard is always drawn 16:9 (owner's decision, 2026-12-18).
 pub const COLS: u64 = 24;
 pub const ROWS: u64 = 24;
 const WIDGETS_AT_MOST: usize = 40;
 /// What one dashboard may take of the database.
 const BYTES_AT_MOST: usize = 256 * 1024;
 const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
-/// The shapes a dashboard is drawn in, in a tab and in a cell alike, so that its widgets keep their proportions.
-const SHAPES: [&str; 4] = ["16:9", "4:3", "1:1", "9:16"];
 const DASHBOARDS_AT_MOST: usize = 200;
 const ROLES_AT_MOST: usize = 500;
 /// Dashboards made, changed, copied and deleted by one user in a minute.
@@ -216,7 +214,7 @@ fn sees(d: &Dashboard, roles: &Option<HashSet<String>>) -> bool {
 /// `GET /api/viewing/dashboards`: the dashboards this user sees, without their widgets.
 pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let roles = roles_of(&app, &me).await?;
-    let items: Vec<Value> = app.store.dashboards().iter().filter(|d| sees(d, &roles)).map(|d| json!({ "id": d.id, "name": d.name, "shape": d.shape })).collect();
+    let items: Vec<Value> = app.store.dashboards().iter().filter(|d| sees(d, &roles)).map(|d| json!({ "id": d.id, "name": d.name })).collect();
     Ok(Json(json!({ "items": items })))
 }
 
@@ -227,7 +225,7 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
     if !sees(&d, &roles_of(&app, &me).await?) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
-    Ok(Json(json!({ "id": d.id, "name": d.name, "shape": d.shape, "widgets": d.widgets })))
+    Ok(Json(json!({ "id": d.id, "name": d.name, "widgets": d.widgets })))
 }
 
 /// The dashboards a save of a view puts into its cells: each must be there and shared with who saves
@@ -251,7 +249,6 @@ pub(super) async fn put_in(app: &App, me: &Me, ids: &[Uuid]) -> Result<Vec<Strin
 pub struct Asked {
     name: Option<String>,
     roles: Option<Vec<String>>,
-    shape: Option<String>,
     widgets: Option<Vec<Value>>,
     /// When it was last written as the page read it: a change of somebody else since is a conflict.
     modified: Option<DateTime<Utc>>,
@@ -262,14 +259,10 @@ async fn role_names(app: &App, me: &Me) -> Result<HashMap<String, String>, ApiEr
     Ok(me.roles(app).await?.into_iter().map(|r| (r.id.to_lowercase(), r.name)).collect())
 }
 
-/// What was asked, checked, over what was there before: a name, roles Milestone has, a shape, the
+/// What was asked, checked, over what was there before: a name, roles Milestone has, the
 /// widgets. A role that went from Milestone meanwhile goes from the dashboard; one it never had is refused.
 fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own_host: Option<&str>) -> Result<Dashboard, ApiError> {
     let name = name_of(Some(asked.name.as_deref().unwrap_or(&before.name)), "A dashboard", NAME_AT_MOST)?;
-    let shape = asked.shape.unwrap_or_else(|| before.shape.clone());
-    if !SHAPES.contains(&shape.as_str()) {
-        return Err(bad("A dashboard is drawn as 16:9, 4:3, 1:1 or 9:16."));
-    }
     let mut roles: Vec<String> = vec![];
     for r in asked.roles.unwrap_or_else(|| before.roles.clone()) {
         if roles.len() >= ROLES_AT_MOST {
@@ -287,7 +280,7 @@ fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own
         None => before.widgets.clone(),
         Some(list) => checked(&json!({ "widgets": list }), own_host).map_err(bad)?["widgets"].as_array().cloned().unwrap_or_default(),
     };
-    Ok(Dashboard { id: before.id, name, roles, shape, widgets, modified: before.modified })
+    Ok(Dashboard { id: before.id, name, roles, widgets, modified: before.modified })
 }
 
 /// A widget in words, for Activity: "button “Gate”", "image from example.com".
@@ -310,9 +303,9 @@ fn seen_by(d: &Dashboard, names: &HashMap<String, String>) -> String {
     d.roles.iter().map(|r| names.get(r).cloned().unwrap_or_else(|| r.clone())).collect::<Vec<_>>().join(", ")
 }
 
-/// A dashboard in words, for Activity: "seen by Guards, Night; 3 widgets; 16:9".
+/// A dashboard in words, for Activity: "seen by Guards, Night; 3 widgets".
 fn words(d: &Dashboard, names: &HashMap<String, String>) -> String {
-    format!("seen by {}; {}; {}", seen_by(d, names), counted(d.widgets.len(), "widget"), d.shape)
+    format!("seen by {}; {}", seen_by(d, names), counted(d.widgets.len(), "widget"))
 }
 
 /// What a change changed, in words.
@@ -324,9 +317,6 @@ fn changes(before: &Dashboard, after: &Dashboard, names: &HashMap<String, String
     }
     if before.roles != after.roles {
         parts.push(format!("seen by: {} -> {}", quoted(&seen_by(before, names)), quoted(&seen_by(after, names))));
-    }
-    if before.shape != after.shape {
-        parts.push(format!("shape: {} -> {}", quoted(&before.shape), quoted(&after.shape)));
     }
     if before.widgets != after.widgets {
         let list = |d: &Dashboard| d.widgets.iter().map(widget_words).collect::<Vec<_>>().join(", ");

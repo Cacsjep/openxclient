@@ -7,7 +7,7 @@ import { S, onReset, isAdminRole } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
 import { pickDialog } from './picker.js';
-import { dashboardEditor, SHAPES } from './dashboard.js';
+import { dashboardEditor } from './dashboard.js';
 import { pageEdits } from './rules.js';
 
 // ---------- the list as last read: read when the tree first shows it and after every change
@@ -126,7 +126,7 @@ export function dashboardsPage(main, { chrome }) {
   const box = h('div', { class: 'lc-cards' });
   let chosenId = null;
   const card = (d) => h('button', { class: `lc-card${d.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: d.id } },
-    h('span', { class: 'lc-head' }, icon('widgets', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name), h('span', { class: 'sub' }, `${plural(d.widgets.length, 'widget')} · ${d.shape}`))),
+    h('span', { class: 'lc-head' }, icon('widgets', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name), h('span', { class: 'sub' }, plural(d.widgets.length, 'widget')))),
     d.roles.length ? tags(...d.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
   const paint = () => {
     if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
@@ -148,7 +148,7 @@ export function dashboardsPage(main, { chrome }) {
 
 // ---------- one dashboard
 
-/** The page of one dashboard: name, shape and who sees it above, the editor below, Save and Discard. */
+/** The page of one dashboard: name, who sees it and the editor's buttons in one row, the editor below, Save and Discard. */
 export function dashboardPage(main, { chrome, param: id }) {
   const listed = list?.find((d) => d.id === id);
   chrome({ title: listed?.name || 'Dashboard', icon: 'widgets' });
@@ -157,7 +157,7 @@ export function dashboardPage(main, { chrome, param: id }) {
   let gone = false;
   shownId = id;
   const body = h('div', {});
-  const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', shape: 'The shape', widgets: 'A widget' }[key] || key),
+  const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', widgets: 'A widget' }[key] || key),
     async write(changes, saved) {
       const why = 'widgets' in changes ? editor.check() : '';
       if (why) throw new Error(why);
@@ -192,8 +192,6 @@ export function dashboardPage(main, { chrome, param: id }) {
     ] });
     const name = h('ak-field', { label: 'Name', value: now.name, maxlength: '256' });
     name.addEventListener('input', () => edits.set('name', String(name.value || '').trim(), !!String(name.value || '').trim()));
-    const shape = h('ak-select', { label: 'Shape', value: now.shape }, SHAPES.map(([v, t]) => h('option', { value: v }, t)));
-    shape.addEventListener('change', () => { edits.set('shape', shape.value); editor.shape(shape.value); });
     const who = h('div', { class: 'dash-who' });
     const drawWho = (roles) => fill(who, roles.length ? tags(...roles.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
       h('button', { class: 'pill', type: 'button', onclick: chooseRoles }, 'Choose roles…'));
@@ -208,8 +206,8 @@ export function dashboardPage(main, { chrome, param: id }) {
       drawWho(ids);
     }
     drawWho(now.roles);
-    editor = dashboardEditor(now.widgets, { shape: now.shape, changed: (widgets) => edits.set('widgets', widgets) });
-    fill(body, h('div', { class: 'dash-head' }, name, shape, h('div', {}, h('div', { class: 'dash-label' }, 'Who sees it'), who)), editor.el, edits.bar);
+    editor = dashboardEditor(now.widgets, { changed: (widgets) => edits.set('widgets', widgets) });
+    fill(body, h('div', { class: 'dash-head' }, name, h('div', {}, h('div', { class: 'dash-label' }, 'Who sees it'), who), h('span', { class: 'grow' }), ...editor.tools), editor.el, edits.bar);
     edits.mark();
   }
   fill(main, body);

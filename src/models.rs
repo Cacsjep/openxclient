@@ -76,15 +76,13 @@ pub struct Dashboard {
     pub name: String,
     /// Ids of Milestone roles, in small letters.
     pub roles: Vec<String>,
-    /// The shape it is drawn in, wherever it is shown: "16:9", "4:3", "1:1" or "9:16".
-    pub shape: String,
     pub widgets: Vec<Value>,
     pub modified: DateTime<Utc>,
 }
 
 impl Default for Dashboard {
     fn default() -> Self {
-        Dashboard { id: Uuid::new_v4(), name: String::new(), roles: vec![], shape: "16:9".into(), widgets: vec![], modified: Utc::now() }
+        Dashboard { id: Uuid::new_v4(), name: String::new(), roles: vec![], widgets: vec![], modified: Utc::now() }
     }
 }
 
