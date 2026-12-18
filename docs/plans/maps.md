@@ -23,6 +23,8 @@ Status: decided by the owner on 2026-12-18; nothing built yet. For whoever build
 
 16. **Camera positions are set by hand only** (owner, 2026-12-18): no reading of Milestone's own camera coordinates or direction, no automatic placement. Nothing is measured for this.
 
+17. **No Azure Maps preset** (owner, 2026-12-18): presets are OpenStreetMap, self-hosted and custom. A customer who wants a keyed provider enters its URL; a key is added by the service only into the address (no header key, no separate attribution call).
+
 ## Open points to settle before the phase that needs them (one question at a time)
 
 - ~~MapLibre GL JS~~ **approved by the owner 2026-12-18** as the one exception to "`web\` takes no dependency" (AGENTS.md 0.4, BSD-3-Clause, commercial use allowed; verify the licence file of the chosen version): vendored like `web\kit\` with its licence file, **and a third-party notices file** (repository root `THIRD-PARTY-NOTICES.md`, also shown in the product's About/docs) naming it with copyright and licence text; the same file takes every later bundled font or library. The pull request carries what 0.4 asks (what for, why not without, size, maintainer, version out for 7 days). Record the exception in `docs\agents\decisions.md` when phase 3 ships.
