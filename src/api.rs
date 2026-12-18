@@ -6734,7 +6734,7 @@ mod tests {
             "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>",
             "viewItem": [{ "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"m1\" displayname=\"Map\" type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, VideoOS.RemoteClient.Plugin.Map\"><iteminfo mapguid=\"m\" /></viewitem>" }],
             "relations": { "parent": { "type": "viewGroups", "id": group }, "self": { "type": "views", "id": id } } });
-        let groups = vec![(XV_GROUP.to_string(), "[BASIC]\\tester".to_string(), String::new()), (VF_NIGHT.into(), "Night".into(), XV_GROUP.into()), (XV_TOP.into(), "Guards".into(), String::new()), (VF_DOORS.into(), "Doors".into(), XV_TOP.into())];
+        let groups = vec![(XV_GROUP.to_string(), "[BASIC]\\shifter".to_string(), String::new()), (VF_NIGHT.into(), "Night".into(), XV_GROUP.into()), (XV_TOP.into(), "Guards".into(), String::new()), (VF_DOORS.into(), "Doors".into(), XV_TOP.into()), (XV_ANNA.into(), "[BASIC]\\anna".into(), String::new())];
         let state = Arc::new(Mutex::new(Folders { groups, views: vec![view(XV_GATES, "Gates", XV_GROUP), view("dddddddd-0000-4000-8000-0000000000b2", "Gates", VF_DOORS)], ..Default::default() }));
         let held = state.clone();
         let base = stand_in(move |head, body| {
@@ -6823,24 +6823,27 @@ mod tests {
     async fn a_folder_of_views_is_made_renamed_and_deleted_only_while_empty_and_activity_says_each() {
         let (base, milestone) = folders_milestone();
         let (app, at) = served("folders", Some(&base), true).await;
-        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        // A user of its own: the limit of view changes a minute is kept per user, and other tests change views too.
+        sign_in(&app, "shift", "shifter", true, &base);
+        let tester = [("Cookie", "oxc_session=shift"), ("Content-Type", "application/json")];
         let new_in = |group: &str| format!("/api/viewing/xprotect/groups/{group}/groups");
         let one = |group: &str| format!("/api/viewing/xprotect/groups/{group}");
         let sent = || milestone.lock().unwrap().sent.clone();
         // Not for who is not signed in, nor from another page.
         assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &[("Content-Type", "application/json")], "{}").await.0, 401);
         assert_eq!(ask(at, "DELETE", &one(VF_NIGHT), &[("Cookie", "oxc_session=tok"), ("Origin", "https://evil.example")], "").await.0, 403);
-        // Checked before anything is sent: a name, not one the folder has, not directly in a role's group at the top.
+        // Checked before anything is sent: a name, not one the folder has, not in the private group of somebody else.
         assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": " " }"#).await, (400, "A folder needs a name of at most 80 characters".into()));
         assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "night" }"#).await, (409, "There is a folder named night here already".into()));
-        assert_eq!(ask(at, "POST", &new_in(XV_TOP), &tester, r#"{ "name": "Yard" }"#).await, (400, "Folders are made in the private group or in a group inside a top group.".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_ANNA), &tester, r#"{ "name": "Yard" }"#).await, (400, "Folders are not made in the private group of somebody else.".into()));
         assert!(sent().is_empty());
-        // In the private group, and in a folder inside a group at the top.
+        // In the private group, in a folder inside a group at the top, and directly in a group at the top (where the Smart Client keeps its views).
         let (status, made, _) = ask_cookie(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "Yard" }"#).await;
         assert_eq!((status, &made["group"]["name"], &made["parent"]), (200, &json!("Yard"), &json!(XV_GROUP)), "{made}");
         let yard = made["group"]["id"].as_str().unwrap().to_string();
         assert_eq!(ask(at, "POST", &new_in(VF_DOORS), &tester, r#"{ "name": "Back" }"#).await.0, 200);
-        assert_eq!(sent(), [format!("POST viewGroups/{XV_GROUP}/viewGroups"), format!("POST viewGroups/{VF_DOORS}/viewGroups")]);
+        assert_eq!(ask(at, "POST", &new_in(XV_TOP), &tester, r#"{ "name": "Gate" }"#).await.0, 200);
+        assert_eq!(sent(), [format!("POST viewGroups/{XV_GROUP}/viewGroups"), format!("POST viewGroups/{VF_DOORS}/viewGroups"), format!("POST viewGroups/{XV_TOP}/viewGroups")]);
         assert_eq!(milestone.lock().unwrap().bodies[0], json!({ "name": "Yard", "description": "" }));
         // Renamed in place and read back; not the private group or a group at the top, nor to the name of another folder beside it.
         let (status, renamed, _) = ask_cookie(at, "PUT", &one(&yard), &tester, r#"{ "name": "Yard west" }"#).await;
@@ -6860,9 +6863,10 @@ mod tests {
         let entries = |what: &str| app.store.audit_page(what, 0, 20).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries("View group created"), [
             ("Private / night (There is a folder named night here already)".to_string(), false),
-            ("Guards / Yard (Folders are made in the private group or in a group inside a top group)".to_string(), false),
+            ("[BASIC]\\anna / Yard (Folders are not made in the private group of somebody else)".to_string(), false),
             ("Private / Yard".to_string(), true),
             ("Doors / Back".to_string(), true),
+            ("Guards / Gate".to_string(), true),
         ]);
         assert_eq!(entries("View group renamed"), [
             ("Private / Yard: name: \"Yard\" -> \"Yard west\"".to_string(), true),
@@ -6881,7 +6885,9 @@ mod tests {
     async fn a_view_moves_to_another_folder_made_anew_there_whole_and_a_name_the_folder_has_is_refused_first() {
         let (base, milestone) = folders_milestone();
         let (app, at) = served("move-views", Some(&base), true).await;
-        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        // A user of its own: the limit of view changes a minute is kept per user, and other tests change views too.
+        sign_in(&app, "shift", "shifter", true, &base);
+        let tester = [("Cookie", "oxc_session=shift"), ("Content-Type", "application/json")];
         let move_ = |id: &str| format!("/api/viewing/xprotect/views/{id}/move");
         let to = |group: &str| json!({ "group": group }).to_string();
         // A folder that has a view of that name already: refused before anything is sent; so is the folder it is in, and a role's group at the top.

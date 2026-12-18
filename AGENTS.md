@@ -1327,7 +1327,7 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   the end of a day. **A button with a lock and their number** (owner's wish, 2026-12-18; an exception to "no numbers") stands in the
   control row while the cameras played have evidence locks, whenever they are (`countLocks` of `view.js`, `locks?all`, read when
   the cameras change and after a lock is set or lifted); a press lists them newest first in a dialog (`lockList` of `locks.js`: header, span,
-  cameras, how long it is kept, who set it, one line each, in a dialog up to 1000 px wide; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
+  cameras, one line each, how long it is kept and who set it in the tip, in a dialog up to 1000 px wide; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
   its camera chosen.
 
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
@@ -2708,8 +2708,9 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   each with an id of its own), then deletes the old one (`move_xview`); a name the folder has is refused before anything is sent,
   and when the old one cannot be deleted the answer (502, `made`) and Activity say both are there. The service keeps no view
   (2.9), so nothing is forgotten after a write.
-- **Folders** (`create_folder`, `rename_folder`, `delete_folder`, with the user's own login): a new one goes into the private group
-  or a group inside a top group (as views), with a name no folder beside it has (409 before anything is sent); `POST
+- **Folders** (`create_folder`, `rename_folder`, `delete_folder`, with the user's own login): a new one goes into any group but the private
+  group of somebody else, directly into a group at the top too (where the Smart Client keeps its views; a view directly there
+  stays refused, as Milestone lists none such), with a name no folder beside it has (409 before anything is sent); `POST
   viewGroups/<id>/viewGroups {name, description}`, `PATCH viewGroups/<id> {name}` (sent once, `change_once`), each read back (a
   rename Milestone answered and did not keep is 502). A group at the top, the private one included, is not renamed or deleted here.
   A folder is deleted only while empty: its views are asked for by themselves too (`viewGroups/<id>/views`), and one that holds

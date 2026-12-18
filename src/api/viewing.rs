@@ -667,16 +667,19 @@ fn named_twice_here(parent: &crate::milestone::ViewGroup, name: &str, not: &str)
 }
 
 /// `POST /api/viewing/xprotect/groups/{id}/groups`: a new folder in a folder, by the user's own login.
-/// As with views: in the user's own private group or in a group inside a top group.
+/// Anywhere the user may write but in the private group of somebody else: a folder directly in a group at the top is where
+/// the Smart Client keeps its views (only a view directly there is refused, as Milestone lists none such).
 pub async fn create_folder(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(parent): Path<String>, Json(ask): Json<FolderAsked>) -> R {
     let parent = super::devadmin::guid(parent.trim(), "This folder")?;
     let name = folder_name(ask.name.as_deref())?;
     super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
     let target = me.client.view_group(&parent).await.map_err(super::gone("This folder"))?;
-    let detail = format!("{} / {name}", shown_as(&target));
+    // The private group of somebody else is named by its owner, not as "Private".
+    let mine = !target.private || own_private(&target, me.client.milestone_name());
+    let detail = format!("{} / {name}", if mine { shown_as(&target) } else { target.name.clone() });
     let refused = |e: ApiError| { super::note_refused(&app, &who, "View group created", &detail, &e); e };
-    if target.top && !own_private(&target, me.client.milestone_name()) {
-        return Err(refused(bad("Folders are made in the private group or in a group inside a top group.")));
+    if !mine {
+        return Err(refused(bad("Folders are not made in the private group of somebody else.")));
     }
     named_twice_here(&target, &name, "").map_err(&refused)?;
     let result = async {

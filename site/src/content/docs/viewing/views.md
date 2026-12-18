@@ -107,8 +107,9 @@ Without the permission to read them, the tree says "Milestone does not let you r
 
 ### Folders
 
-The folders of the tree are the view groups of Milestone. New views and folders go into **Private** or into a folder
-inside a group at the top (the groups at the top are those of the roles).
+The folders of the tree are the view groups of Milestone. New views go into **Private** or into a folder inside a group
+at the top (the groups at the top are those of the roles); new folders go there too, and also directly into a group at
+the top.
 
 - **New folder…** in the menu of a folder makes one in it.
 - **Rename…** (**F2**) and **Delete…** (**Delete**) are in the menu of a folder inside another one. Only an empty
