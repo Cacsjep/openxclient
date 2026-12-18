@@ -307,7 +307,7 @@ mod tests {
         let one = bookmarks_of(FOUND).remove(0);
         let camera = one.camera.clone();
         let (from, to) = (one.begin, one.end);
-        let (found, cut) = in_range(vec![one], &[camera.clone()], from, to);
+        let (found, cut) = in_range(vec![one], std::slice::from_ref(&camera), from, to);
         assert_eq!((found.len(), cut), (1, false));
         let early = |b: &Bookmark| { let mut b = b.clone(); b.begin -= 10 * 86_400_000; b.at = b.begin; b.end = b.begin + 1000; b };
         let all: Vec<Bookmark> = (0..READ_AT_MOST).map(|_| early(&found[0])).collect();
