@@ -161,7 +161,8 @@ export function exportsCenter() {
     const pool = [camera, ...others.filter((c) => c && c.id !== camera.id && c.export !== false)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
     // The parts of the dialog: each has its element and adds its share to the request (or says what is wrong).
     // A field every export needs is one more part, in the place it belongs.
-    const picks = pool.length > 1 ? pool.map((c) => h('ak-check', { checked: c.id === camera.id || null, dataset: { id: c.id } }, c.name)) : [];
+    // One camera a line, the camera of the timeline first and ticked; a name too long for the line is cut, whole in the tip.
+    const picks = pool.length > 1 ? pool.map((c) => h('ak-check', { checked: c.id === camera.id || null, dataset: { id: c.id }, 'data-tip': c.name }, h('span', { class: 'nm' }, c.name))) : [];
     const camerasPart = {
       el: picks.length ? h('div', { class: 'vw-exp-cams' }, h('span', { class: 'cap' }, 'Cameras'), h('div', { class: 'vw-exp-picks' }, picks)) : null,
       order: () => {
@@ -181,13 +182,9 @@ export function exportsCenter() {
     };
     const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
     const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
-    const length = h('span', { class: 'sec', role: 'status' });
     const times = () => [begin.value, end.value];
-    const tell = () => { const [a, b] = times(); length.textContent = Number.isFinite(a) && Number.isFinite(b) && b > a ? lengthText(b - a) : ''; };
-    for (const f of [begin, end]) { f.addEventListener('input', tell); f.addEventListener('change', tell); f.addEventListener('click', tell); }
-    tell();
     const spanPart = {
-      el: h('div', { class: 'vw-exp-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end), length),
+      el: h('div', { class: 'vw-exp-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end)),
       order: () => {
         const [a, b] = times();
         if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error('Set both times.');
@@ -199,7 +196,8 @@ export function exportsCenter() {
     const why = await whenAsked(); // a reason, when one is asked of this user (reasons.js)
     if (dead) return false; // the Viewing mode was left, or the user signed out, while the service was asked
     const reasonPart = { el: why, order: () => (why ? { reason: reasonOf(why) } : {}) };
-    const parts = [camerasPart, formatPart, spanPart, reasonPart];
+    // What and when first, then which cameras, then how (owner's choice, 2026-12-18).
+    const parts = [spanPart, camerasPart, formatPart, reasonPart];
     // The interval belongs to still images only. No sentence about what comes of it: the choices say it (owner's decision).
     const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; };
     format.addEventListener('change', (e) => { if (e.target === format) showEvery(); });

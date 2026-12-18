@@ -935,12 +935,13 @@
   .vw-exp-row { gap: 8px; } .vw-exp-row .grow { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .vw-exp-row ak-progress { margin-top: 3px; }
   .vw-exp-row .sub.warn { color: var(--orange); } .vw-exp-row a.pill { text-decoration: none; }
   .vw-exp-cams, .vw-exp-format { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .vw-exp-cams > .cap, .vw-exp-format > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
-  .vw-exp-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 12px; max-height: 180px; overflow: auto; padding: 0 0 0 10px; }
+  .vw-exp-picks { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }
+  .vw-exp-picks > ak-check { min-height: 32px; min-width: 0; } .vw-exp-picks > ak-check > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A row of tabs is as wide as its tabs, also inside a column that stretches its children (owner's wish); the switch
      Cameras | Alarms at the foot of the side fills its width on purpose. */
   ak-seg:not(.vw-switch) { width: fit-content; }
   .vw-exp-format ak-seg { align-self: flex-start; } .vw-exp-every { max-width: 240px; } .vw-exp-every .ak-fl { padding-left: 10px; }
-  .vw-exp-span { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; } .vw-exp-span > div { display: flex; flex-direction: column; gap: 4px; } .vw-exp-span > div > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } .vw-exp-span .sec { padding-bottom: 7px; font-size: 13px; }
+  .vw-exp-span { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; } .vw-exp-span > div { display: flex; flex-direction: column; gap: 4px; } .vw-exp-span > div > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } .vw-exp-span .sec { padding-bottom: 7px; font-size: 13px; }
   /* The timeline: a thin row per camera (track, recordings, motion), the names in a column on the left, the scale beneath.
      Recordings are a quiet grey of the text colour and motion is the accent: two tones that differ in lightness as well as in hue,
      in both themes; red stays what it is elsewhere, a fault. Its height is set by archive.js from the number of rows. */
