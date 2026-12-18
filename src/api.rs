@@ -6159,7 +6159,8 @@ mod tests {
         let (app, at) = served("licence-tasks", None, true).await;
         // The service account cleans up the records of tasks.
         app.conn.connect(ConnectionSettings { server_url: milestone.clone(), username: "service".into(), password: Some("x".into()), ..Default::default() }).await.expect("the stand-in answers");
-        sign_in(&app, "boss-licence-7702", "boss", true, &milestone);
+        // A name of its own: the per-minute counts are kept per user for the whole run, and other tests sign in as "boss".
+        sign_in(&app, "boss-licence-7702", "licence-boss", true, &milestone);
         sign_in(&app, "sub-licence-7703", "sub", false, &milestone);
         let json = ("Content-Type", "application/json");
         let boss = [("Cookie", "oxc_session=boss-licence-7702"), json];
@@ -6219,7 +6220,7 @@ mod tests {
 
         // A request that hands out no file says so, and Activity has it as not done.
         let (milestone, _) = licence_milestone(false);
-        sign_in(&app, "boss-licence-7704", "boss2", true, &milestone);
+        sign_in(&app, "boss-licence-7704", "licence-boss2", true, &milestone);
         let (status, said) = ask(at, "POST", "/api/licenses/request", &[("Cookie", "oxc_session=boss-licence-7704"), json], "{}").await;
         assert_eq!((status, said.as_str()), (502, "Milestone made the request but handed out no file. Make it in Management Client."));
         assert!(app.store.audit_page("Licence request file made", 0, 5).0.iter().any(|a| !a.success));
