@@ -727,6 +727,20 @@ pub struct DeviceStatus {
     pub db_repair: bool,
 }
 
+/// One input or output as `GetCurrentDeviceStatus` gives it. `state` is Milestone's word: measured on 2026 R2
+/// `Activated` and `NotAvailable`; `Deactivated` is the likely word for one that is off [U].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct IoDeviceStatus {
+    pub id: String,
+    pub output: bool,
+    pub enabled: bool,
+    pub started: bool,
+    pub error: bool,
+    pub not_licensed: bool,
+    pub no_connection: bool,
+    pub state: String,
+}
+
 /// One stream of a camera as `GetVideoDeviceStatistics` gives it. `bps` is bytes per second: Milestone's `BPS` is bits
 /// per second ([M] 2026 R2: eight times `ImageSizeInBytes` × `FPS` on every stream), divided by 8 when it is read.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -812,6 +826,23 @@ pub fn read_device_status(name: &str, status: u16, body: &str) -> Result<Vec<Dev
         db_move: flag(n, "DbMoveInProgress"),
         db_repair: flag(n, "DbRepairInProgress"),
     })
+}
+
+/// Reads the reply of `GetCurrentDeviceStatus`: its inputs, then its outputs. A flag that is missing is off.
+pub fn read_io_status(name: &str, status: u16, body: &str) -> Result<Vec<IoDeviceStatus>, Trouble> {
+    let read = |output: bool| move |n: Node| IoDeviceStatus {
+        id: child(n, "DeviceId").unwrap_or_default().to_lowercase(),
+        output,
+        enabled: flag(n, "Enabled"),
+        started: flag(n, "Started"),
+        error: flag(n, "Error"),
+        not_licensed: flag(n, "ErrorNotLicensed"),
+        no_connection: flag(n, "ErrorNoConnection"),
+        state: child(n, "State").unwrap_or_default().trim().to_string(),
+    };
+    let mut all = answered(name, "GetCurrentDeviceStatus", "InputDeviceStatus", status, body, read(false))?;
+    all.extend(answered(name, "GetCurrentDeviceStatus", "OutputDeviceStatus", status, body, read(true))?);
+    Ok(all)
 }
 
 /// Reads the reply of `GetVideoDeviceStatistics`. A stream may come without `ImageResolution`.
@@ -1180,6 +1211,15 @@ impl Recorders {
         Ok(all)
     }
 
+    /// How these inputs and outputs are, as the recording server sees them: as `device_status`.
+    pub async fn io_status(&self, r: &Recorder, ids: &[String]) -> Result<Vec<IoDeviceStatus>, String> {
+        let mut all = vec![];
+        for part in ids.chunks(MAX_IDS) {
+            all.extend(self.soap(r, "GetCurrentDeviceStatus", Some(part), |status, body| read_io_status(&r.name, status, body)).await?);
+        }
+        Ok(all)
+    }
+
     /// The streams of these cameras with their figures, and the space each camera uses.
     pub async fn device_statistics(&self, r: &Recorder, ids: &[String]) -> Result<Vec<DeviceStatistics>, String> {
         let mut all = vec![];
@@ -1280,6 +1320,24 @@ pub(crate) mod tests {
         // A camera of which nothing is said has every flag off.
         let nothing = bare.replace("<GetCurrentDeviceStatusResult />", "<GetCurrentDeviceStatusResult><CameraDeviceStatusArray><CameraDeviceStatus><DeviceId>x</DeviceId></CameraDeviceStatus></CameraDeviceStatusArray></GetCurrentDeviceStatusResult>");
         assert_eq!(read_device_status("Rec", 200, &nothing), Ok(vec![DeviceStatus { id: "x".into(), ..Default::default() }]));
+    }
+
+    #[test]
+    fn the_device_status_reply_gives_every_input_and_output_with_its_state() {
+        let io = |kind: &str, id: &str, enabled: bool, started: bool, flags: (bool, bool, bool), state: &str| format!("<{kind}DeviceStatus><Time>2026-12-18T07:40:00.000Z</Time><DeviceId>{id}</DeviceId><IsChange>false</IsChange><Enabled>{enabled}</Enabled><Started>{started}</Started><Error>{}</Error><ErrorNotLicensed>{}</ErrorNotLicensed><ErrorNoConnection>{}</ErrorNoConnection><State>{state}</State></{kind}DeviceStatus>", flags.0, flags.1, flags.2);
+        let reply = DEVICE_STATUS_REPLY
+            .replace("<InputDeviceStatusArray />", &format!("<InputDeviceStatusArray>{}{}</InputDeviceStatusArray>", io("Input", "44444444-0000-4000-8000-00000000000A", true, true, (false, false, false), "Activated"), io("Input", "44444444-0000-4000-8000-00000000000b", true, true, (true, false, true), "NotAvailable")))
+            .replace("<OutputDeviceStatusArray />", &format!("<OutputDeviceStatusArray>{}{}</OutputDeviceStatusArray>", io("Output", "55555555-0000-4000-8000-000000000001", true, true, (false, false, false), "Deactivated"), io("Output", "55555555-0000-4000-8000-000000000002", false, false, (false, true, false), "NotAvailable")));
+        let all = read_io_status("Rec", 200, &reply).unwrap();
+        assert_eq!(all, vec![
+            IoDeviceStatus { id: "44444444-0000-4000-8000-00000000000a".into(), output: false, enabled: true, started: true, state: "Activated".into(), ..Default::default() },
+            IoDeviceStatus { id: "44444444-0000-4000-8000-00000000000b".into(), output: false, enabled: true, started: true, error: true, no_connection: true, state: "NotAvailable".into(), ..Default::default() },
+            IoDeviceStatus { id: "55555555-0000-4000-8000-000000000001".into(), output: true, enabled: true, started: true, state: "Deactivated".into(), ..Default::default() },
+            IoDeviceStatus { id: "55555555-0000-4000-8000-000000000002".into(), output: true, not_licensed: true, state: "NotAvailable".into(), ..Default::default() },
+        ]);
+        // The cameras are not inputs or outputs, and a reply without any has none.
+        assert_eq!(read_io_status("Rec", 200, DEVICE_STATUS_REPLY), Ok(vec![]));
+        assert!(matches!(read_io_status("Rec", 500, ASMX_FAULT), Err(Trouble::Refused(_))));
     }
 
     #[test]

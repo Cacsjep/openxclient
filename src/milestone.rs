@@ -156,6 +156,9 @@ pub struct Visible {
     pub lock_delete: std::collections::HashSet<String>,
     pub hardware: std::collections::HashSet<String>,
     pub recorders: std::collections::HashSet<String>,
+    /// The inputs and outputs it may read (an Inputs and outputs widget of a dashboard shows no other).
+    pub inputs: std::collections::HashSet<String>,
+    pub outputs: std::collections::HashSet<String>,
 }
 
 /// Reading or writing the permissions of a device (the task ChangeSecurityPermissions) keeps a
@@ -1490,6 +1493,11 @@ impl Milestone {
         Ok(list(&self.get("cameras?disabled").await?).to_vec())
     }
 
+    /// Every input, or every output (`outputs`), as Milestone lists it, one request. Read in iostatus.rs.
+    pub async fn io_all(&self, outputs: bool) -> Res<Vec<Value>> {
+        Ok(list(&self.get(if outputs { "outputs?disabled" } else { "inputEvents?disabled" }).await?).to_vec())
+    }
+
     /// Every hardware (the device a camera belongs to), one request.
     pub async fn hardware_all(&self) -> Res<Vec<Value>> {
         Ok(list(&self.get("hardware?disabled").await?).to_vec())
@@ -2232,17 +2240,17 @@ impl Milestone {
                 None => Ok((None, HashMap::new())),
             }
         };
-        let (cameras, hardware, recorders) = tokio::join!(masks("cameras"), masks("hardware"), masks("recordingServers"));
+        let (cameras, hardware, recorders, inputs, outputs) = tokio::join!(masks("cameras"), masks("hardware"), masks("recordingServers"), masks("inputEvents"), masks("outputs"));
         // Every id whose mask has all bits of the action; none when Milestone names no such action.
         let with = |(ns, masks): &(Option<&SecurityNamespace>, HashMap<String, u64>), action: &str| -> std::collections::HashSet<String> {
             let Some(bits) = ns.and_then(|ns| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action))).map(|a| a.1) else { return Default::default() };
             masks.iter().filter(|(_, mask)| *mask & bits == bits).map(|(id, _)| id.clone()).collect()
         };
-        let (cameras, hardware, recorders) = (cameras?, hardware?, recorders?);
+        let (cameras, hardware, recorders, inputs, outputs) = (cameras?, hardware?, recorders?, inputs?, outputs?);
         let read = with(&cameras, "GENERIC_READ");
         // Watching needs reading too, as everything on a device does.
         let also = |action: &str| -> std::collections::HashSet<String> { with(&cameras, action).into_iter().filter(|id| read.contains(id)).collect() };
-        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), bookmarks: also("READ_BOOKMARKS"), bookmark_add: also("CREATE_BOOKMARKS"), bookmark_edit: also("EDIT_BOOKMARKS"), bookmark_delete: also("DELETE_BOOKMARKS"), locks: also("READ_EVIDENCE_LOCK"), lock_add: also("CREATE_EVIDENCE_LOCK"), lock_delete: also("DELETE_EVIDENCE_LOCK"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ") })
+        Ok(Visible { live: also("VIEW_LIVE"), playback: also("PLAYBACK"), sequences: also("READ_SEQUENCES"), export: also("EXPORT"), ptz: also("PTZ_CONTROL"), preset: also("ACTIVATE_PTZ_PRESET"), preset_edit: also("MANAGE_PTZ_PRESET"), preset_lock: also("MANAGE_LOCK_PTZ_PRESET"), bookmarks: also("READ_BOOKMARKS"), bookmark_add: also("CREATE_BOOKMARKS"), bookmark_edit: also("EDIT_BOOKMARKS"), bookmark_delete: also("DELETE_BOOKMARKS"), locks: also("READ_EVIDENCE_LOCK"), lock_add: also("CREATE_EVIDENCE_LOCK"), lock_delete: also("DELETE_EVIDENCE_LOCK"), cameras: read, hardware: with(&hardware, "GENERIC_READ"), recorders: with(&recorders, "GENERIC_READ"), inputs: with(&inputs, "GENERIC_READ"), outputs: with(&outputs, "GENERIC_READ") })
     }
 
     /// The effective permissions of a role on every device of one kind ("cameras"), with the

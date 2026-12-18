@@ -1,5 +1,5 @@
 // Dashboards: OpenXClient's own objects (api\dashboards.rs) that show widgets instead of a camera (buttons, a clock, alarms,
-// states, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
+// states, inputs and outputs, a picture). Administrators make and change them on their page under Visuals (viewitems.js,
 // `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
 // (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
 // checked here again with the address this page was opened with.
@@ -18,6 +18,7 @@ export const KINDS = {
   clock: { word: 'Clock and text', icon: 'clock', w: 16, h: 8, minW: 6, minH: 3 },
   alarms: { word: 'Alarms', icon: 'bell', w: 24, h: 16, minW: 12, minH: 8 },
   state: { word: 'State', icon: 'server', w: 16, h: 10, minW: 8, minH: 6 },
+  io: { word: 'Inputs and outputs', icon: 'output', w: 16, h: 10, minW: 8, minH: 6 },
   image: { word: 'Image', icon: 'image', w: 16, h: 12, minW: 6, minH: 4 },
 };
 /** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
@@ -25,6 +26,10 @@ const PICTURE_SIDE = 1600;
 const PICTURE_BYTES = 600 * 1024;
 /** A dashboard is always drawn 16:9, wherever it shows, so its widgets keep their proportions (owner's decision). */
 const RATIO = 16 / 9;
+/** Inputs and outputs one widget shows (the service takes no more). */
+const DEVICES_AT_MOST = 20;
+/** How an input or output is, as `status/io` says: tone, word. */
+const IO_STATES = { active: ['ok', 'Active'], inactive: ['off', 'Inactive'], unavailable: ['na', 'Not available'] };
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
 
 /** Why an address is not shown, or '' when it may be: https, a host, no login in it, never this service or this computer
@@ -128,6 +133,25 @@ function drawWidget(w, { editing = false } = {}) {
       else list.replaceChildren(...(s.recorders || []).map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'done' : 'error', `${r.name}${r.ok ? '' : ' – not connected'}`)));
     };
     stops.push(share('status/system', 15000, show));
+  } else if (w.kind === 'io') {
+    // Read every 15 s, one reading for every widget of the page that names the same inputs and outputs. What the user may not
+    // read, or what Milestone no longer lists, the service leaves out, and so does the widget.
+    const list = h('div', { class: 'dw-list' }, h('div', { class: 'dw-sub' }, 'Reading…'));
+    box.append(list);
+    const devices = w.devices || [];
+    const show = (s) => {
+      const by = new Map((s?.items || []).map((x) => [String(x.id).toLowerCase(), x]));
+      const lines = devices.filter((d) => by.has(d.id)).map((d) => {
+        const x = by.get(d.id);
+        const [tone, word] = IO_STATES[x.state] || IO_STATES.unavailable;
+        const name = x.name || d.name || '';
+        return h('div', { class: `dw-state t-${tone}`, 'data-tip': x.reason ? `${word}: ${x.reason}` : null, 'aria-label': [name, word, x.reason].filter(Boolean).join(', ') },
+          icon(d.kind === 'output' ? 'output' : 'input'), h('span', { class: 'dw-grow' }, name), h('span', { class: 'dw-word' }, word));
+      });
+      list.replaceChildren(...(lines.length ? lines : [h('div', { class: 'dw-sub' }, 'Nothing to show')]));
+    };
+    if (devices.length) stops.push(share(`status/io?ids=${devices.map((d) => encodeURIComponent(d.id)).join(',')}`, 15000, show));
+    else list.replaceChildren(h('div', { class: 'dw-sub' }, 'No inputs or outputs chosen'));
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
     if (bad) box.append(title(w.title), h('div', { class: 'dw-sub dw-said' }, icon('image'), w.url ? bad : 'No picture yet'));
@@ -294,12 +318,13 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
 
 /** What a new widget of a kind holds before it is set. */
 function fresh(kind) {
-  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
+  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, io: { devices: [] }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
 }
 
 /** Why a widget cannot be kept as it is, or ''. */
 function whyNot(w) {
   if (w.kind === 'button') return !w.text?.trim() ? 'A button needs its text.' : !w.action?.id ? `The button “${w.text}” needs something to do.` : '';
+  if (w.kind === 'io') return w.devices?.length ? '' : 'An inputs and outputs widget needs at least one input or output.';
   if (w.kind === 'image') return w.picture ? '' : addressError(w.url) && `${KINDS[w.kind].word}: ${addressError(w.url)}`;
   return '';
 }
@@ -346,6 +371,27 @@ function settingsOf(w, changed) {
     const of = h('ak-select', { label: 'Shows', value: w.of }, h('option', { value: 'recorders' }, 'Recording servers'), h('option', { value: 'cameras' }, 'Cameras'));
     of.addEventListener('change', () => { w.of = of.value; changed(); });
     return [head, of];
+  }
+  if (w.kind === 'io') {
+    const names = h('div', { class: 'dash-col dash-gap' });
+    const paintNames = () => names.replaceChildren(...(w.devices.length ? w.devices.map((d) => h('div', { class: 'dw-state t-off' }, icon(d.kind === 'output' ? 'output' : 'input'), h('span', { class: 'dw-grow', 'data-tip': d.name || null }, d.name))) : [h('div', { class: 'dw-sub' }, 'None chosen')]));
+    const choose = async () => {
+      let inputs; let outputs;
+      try { [inputs, outputs] = await Promise.all([get('devices/inputs'), get('devices/outputs')]); } catch (e) { toast(e.message, { kind: 'bad' }); return; }
+      const row = (x, kind) => ({ id: String(x.id).toLowerCase(), name: x.name || x.id, icon: kind, group: kind === 'output' ? 'Outputs' : 'Inputs', off: x.enabled === false, kind });
+      const items = [...(inputs.devices || []).map((x) => row(x, 'input')), ...(outputs.devices || []).map((x) => row(x, 'output'))];
+      const kindOf = new Map(items.map((x) => [x.id, x.kind]));
+      const got = await pickDialog({ title: 'Inputs and outputs', primary: 'Choose', need: 'Tick at least one.', placeholder: 'Search inputs and outputs…', label: 'Inputs and outputs', items,
+        picked: new Set(w.devices.map((d) => d.id)), pickedFirst: true,
+        run: (chosen) => { if (chosen.length > DEVICES_AT_MOST) throw new Error(`A widget shows at most ${DEVICES_AT_MOST} inputs and outputs.`); } });
+      if (!got) return;
+      const before = new Map(w.devices.map((d) => [d.id, d]));
+      w.devices = got.map((x) => ({ kind: kindOf.get(x.id) || before.get(x.id)?.kind || 'input', id: x.id, name: x.name || before.get(x.id)?.name || '' }));
+      paintNames();
+      changed();
+    };
+    paintNames();
+    return [head, h('button', { type: 'button', class: 'pill', onclick: choose }, icon('output'), 'Choose inputs and outputs…'), names, h('div', { class: 'dw-sub' }, 'Read every 15 seconds.')];
   }
   // An image: a picture uploaded into the dashboard (kept by the service, shown without any other site), or an address.
   const from = h('ak-seg', { label: 'Picture', value: w.picture || !w.url ? 'upload' : 'address' }, h('option', { value: 'upload' }, 'Uploaded'), h('option', { value: 'address' }, 'From an address'));

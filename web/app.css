@@ -1528,7 +1528,7 @@
   .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
   .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
   .dw > * { min-height: 0; }
-  .dw-text, .dw-alarms .dw-list, .dw-state .dw-list { overflow: hidden; }
+  .dw-text, .dw-alarms .dw-list, .dw-state .dw-list, .dw-io .dw-list { overflow: hidden; }
   .dw { overflow: hidden; }
   .dw:not(.dw-button):not(.dw-web):not(.dw-image) { background: var(--group); background-clip: padding-box; border: 3px solid transparent; border-radius: calc(var(--r) + 3px); padding: 6px 9px; }
   .dw-title { color: var(--sec); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1552,6 +1552,9 @@
   .dw-alarm.p1 .dw-dot { background: var(--red); } .dw-alarm.p2 .dw-dot { background: var(--orange); } .dw-alarm.p3 .dw-dot { background: var(--blue); }
   .dw-state { display: flex; gap: 6px; align-items: center; white-space: nowrap; } .dw-state svg { flex: none; }
   .dw-state.t-ok svg { color: var(--green); } .dw-state.t-bad svg { color: var(--red); } .dw-state.t-warn svg { color: var(--orange); } .dw-state.t-off svg { color: var(--sec); }
+  /* An input or output: Active green, Inactive grey, Not available dimmed; the word always beside it. */
+  .dw-state .dw-word { flex: none; color: var(--sec); } .dw-state.t-ok .dw-word { color: var(--green); }
+  .dw-state.t-na { opacity: .55; } .dw-state.t-na svg { color: var(--sec); }
   .dw-img { flex: 1; width: 100%; min-height: 0; border: 0; border-radius: var(--r); background: var(--group); }
   .dw-img { object-fit: contain; }
   .dw-image, .dw-web { padding: 4px; }

@@ -1,10 +1,10 @@
 ---
 title: Dashboards
-description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states and a picture; who makes them, who sees them, how they go into a view, and why there is no web page.
+description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states, inputs and outputs and a picture; who makes them, who sees them, how they go into a view, and why there is no web page.
 ---
 
 A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
-recording servers or cameras, and a picture. It is always drawn
+recording servers or cameras, the state of inputs and outputs, and a picture. It is always drawn
 16:9, as large as its place allows, so the widgets keep their places inside it.
 
 Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
@@ -43,6 +43,7 @@ is gone.". **Take the dashboard out** is in the menu of its cell; administrators
 | **Clock and text** | The time (small, medium or large), the date if wanted, and a line of text. A button's text has the same three sizes. |
 | **Alarms** | The open alarms the viewer may see, highest priority first. A press opens the alarm. |
 | **State** | The recording servers (connected or not), or the cameras (online, offline, recording). |
+| **Inputs and outputs** | Up to 20 inputs and outputs you choose, each on a line with its name and **Active**, **Inactive** or **Not available** (switched off, no connection to its hardware, not licensed, or its recording server does not answer; the reason is in the tip). Read from the recording servers every 15 seconds. A viewer sees only the inputs and outputs Milestone lets them read. |
 | **Image** | A picture you upload (a floor plan, a logo, a notice), kept with the dashboard and shown without any other site; or a picture from an address, loaded again every few seconds to every hour, for example a weather radar. An uploaded picture is made smaller in the browser first. |
 
 The editor shows every widget as it will look.
