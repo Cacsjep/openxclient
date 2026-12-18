@@ -14,7 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Device permissions of a role**: The devices the role has permissions on come first, set apart by a line.
-- **Camera list of a recording server**: The column Why shows only when a camera has a reason.
+- **Camera list of a recording server**: Online shows the figures without state, Problems only the state and why.
 
 ## [0.5.1] - 2026-12-18
 

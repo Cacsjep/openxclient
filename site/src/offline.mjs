@@ -62,7 +62,7 @@ async function makeRelative(out, logger) {
 
 		// Inline scripts into files. Data blocks (JSON) stay.
 		const pending = [];
-		html = html.replace(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/g, (all, attrs = '', body) => {
+		html = html.replace(/<script(\s[^>]*)?>([\s\S]*?)<\/script\s*>/gi, (all, attrs = '', body) => {
 			if (/\ssrc=/.test(attrs) || !body.trim()) return all;
 			const type = /\stype="([^"]*)"/.exec(attrs)?.[1] ?? '';
 			if (type && type !== 'module' && type !== 'text/javascript') return all;

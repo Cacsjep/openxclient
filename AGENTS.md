@@ -1135,7 +1135,7 @@ Rules and alarm definitions in detail:
   permission task per group and role (6.5); they stay in the role editor. **Users** are a directory with
   the letters at the side.
 - The device permissions of a role list the devices the role may do something on first, then a line, then the others, each part by name (sorted when read, so a ticked row does not jump).
-- A camera table of a recording server has the column Why only while a row has a reason.
+- A camera table follows its rows: all online (the filter Online) shows no State and no Why; none online (Problems) only camera, state, Why (and the server over all of them); a mix has Why only while a row has a reason.
 - Device groups are a table that folds open (name, kind on the page of all kinds, devices of the group and
   below, groups below, state bar with words); a press opens the group, the menu, drop and Delete are the tree's.
 - A microphone, speaker, metadata device, input or output opens like a camera: from its row in the tree, in its group

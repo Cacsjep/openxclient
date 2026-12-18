@@ -58,7 +58,7 @@ for (const f of files.filter((f) => f.endsWith('.html'))) {
 	const dir = posix.dirname(f) === '.' ? '' : `${posix.dirname(f)}/`;
 	if (/class="(cl-landing|oxc-download)[ "]/.test(html)) errors.push(`the landing page or the download page was built: ${f}`);
 
-	for (const m of html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
+	for (const m of html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script\s*>/gi)) {
 		const [, attrs = '', body] = m;
 		const type = /\stype="([^"]*)"/.exec(attrs)?.[1] ?? '';
 		if (!/\ssrc=/.test(attrs) && body.trim() && (!type || type === 'module' || type === 'text/javascript')) errors.push(`inline script in ${f}`);

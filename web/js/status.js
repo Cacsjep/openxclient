@@ -279,11 +279,14 @@ function deviceTable(withRecorder) {
     { key: 'bytesPerSecond', label: 'Bitrate', width: '84px', align: 'end', format: (v) => (v ? bitrate(v) : '') },
     { key: 'recording', label: 'Recording', width: '88px', render: (row) => (row.recording ? h('span', { class: 'rec-on' }, 'Recording') : '') },
   ].filter(Boolean).map((c) => ({ ...c, sort: true })); // every column sorts by a press on its head
-  // The column Why only while a row has a reason: an online camera has none.
+  // The columns follow the rows: all online (the filter Online) needs no state and no reason; none online (Problems)
+  // has no figures, only state and why; a mix has Why only while a row has a reason.
   const all = table.columns;
-  const plain = all.filter((c) => c.key !== 'reason');
+  const FIGURES = new Set(['width', 'codec', 'fps', 'bytesPerSecond', 'recording']);
+  const sets = { online: all.filter((c) => c.key !== 'state' && c.key !== 'reason'), problems: all.filter((c) => !FIGURES.has(c.key)), plain: all.filter((c) => c.key !== 'reason') };
   table.show = (rows) => {
-    const want = rows.some((row) => whyOf(row)) ? all : plain;
+    const online = rows.filter((row) => row.state === 'online').length;
+    const want = rows.length && online === rows.length ? sets.online : rows.length && !online ? sets.problems : rows.some((row) => whyOf(row)) ? all : sets.plain;
     if (table.columns !== want) table.columns = want;
     table.rows = rows;
   };
