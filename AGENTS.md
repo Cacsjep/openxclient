@@ -2385,6 +2385,12 @@ devices of an own simulated hardware, each read back):
   in the body only: `GetRecorderStatus`, `GetRecordingStorageStatus`, `GetArchiveStorageStatus`,
   `GetCurrentDeviceStatus` (at most 500 ids per call), `GetVideoDeviceStatistics` (bit rate, frames per
   second, resolution, format per stream).
+- [M] 2026 R2, 2026-12-18 (one read with the service's recorder token): `GetCurrentDeviceStatus` with the ids of inputs and
+  outputs answers `InputDeviceStatusArray` / `OutputDeviceStatusArray`, each `<InputDeviceStatus>` / `<OutputDeviceStatus>` with
+  `Time`, `DeviceId`, `IsChange`, `Enabled`, `Started`, `Error`, `ErrorNotLicensed`, `ErrorNoConnection` and **`State`**. Seen:
+  `Activated` (one enabled output), `NotAvailable` (every disabled one, and five enabled outputs and inputs of hardware without a
+  connection); 13 of 15 inputs and 109 of 175 outputs were named. [U] the word for an output or input that is off (`Deactivated`
+  is likely), and whether an input that is active reads `Activated`. Not used by the code yet.
 - [C] The recorder leaves out devices it is not running. Back-off after failures 10, 20, 60, then 300 s. One that answered
   since the start is shown down only after three failures in a row (`SHOWN_DOWN_AFTER` of `sysstatus.rs`): a busy recording
   server (status calls of 2.7 s) once refused one connection and answered again 32 s later.
