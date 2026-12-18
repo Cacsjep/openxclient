@@ -135,82 +135,76 @@ html:has(dialog.oxc-zoom[open]) { overflow: hidden; }
 .cl-lead { max-width: 760px; }
 /* The trademark line under the facts of the start page (AGENTS.md 1: always in sight). */
 .cl-landing .cl-note { margin-top: 14px; max-width: 760px; font-size: 0.8rem; line-height: 1.5; color: var(--bh-text-2); }
-/* The main screenshot under the head, and the grid of more. */
+/* The main screenshot under the head. */
 .cl-section.cl-shot { padding-top: 0; }
-.cl-shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-@media (max-width: 760px) { .cl-shots { grid-template-columns: 1fr; } }
-.cl-shots figure { margin: 0; }
-.cl-shots figcaption { margin-top: 8px; font-size: 0.9rem; color: var(--bh-text-2); }
 .cl-landing .oxc-screen, .sl-markdown-content .oxc-screen { border: 0; border-radius: var(--pr); box-shadow: none; background: var(--face); }
 
-/* The gallery of the start page (src/components/Gallery.astro): thumbnails that are buttons, and one carousel. Its
-   colours are fixed dark on both themes, as a picture opened large; the current dot and the focus are the primary
-   colour. */
-.oxc-gallery-thumb:not(.pill) {
-	display: block; width: 100%; padding: 0; border: 0; border-radius: var(--pr); background: none; cursor: zoom-in;
-	transition: transform 0.2s var(--ease);
-}
-.oxc-gallery-thumb:not(.pill):hover { transform: translateY(-2px); }
-.oxc-gallery-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.oxc-gallery-all { margin-top: 18px !important; }
-dialog.oxc-carousel {
-	position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
-	display: none; flex-direction: column; overflow: hidden; border: 0; border-radius: 0;
-	background: rgb(0 0 0 / 0.96); color: #fff; color-scheme: dark;
-}
-dialog.oxc-carousel[open] { display: flex; }
-dialog.oxc-carousel::backdrop { background: none; }
-html:has(dialog.oxc-carousel[open]) { overflow: hidden; }
+/* The gallery of the start page (src/components/Gallery.astro): one carousel in the page and the same over the whole
+   screen. The one over the screen has fixed dark colours on both themes, as a picture opened large; the current dot and
+   the focus are the primary colour. */
 .oxc-carousel button { font: inherit; color: inherit; cursor: pointer; }
-.oxc-carousel button:focus-visible { outline: 2px solid var(--fill); outline-offset: 2px; }
-.oxc-carousel-close {
-	position: absolute; z-index: 2; top: 12px; right: 12px; display: grid; place-items: center; width: 44px; height: 44px;
-	padding: 0; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 50%; background: #1c1c1e;
-}
-.oxc-carousel-close:hover, .oxc-carousel-go:hover { background: #2c2c2e; }
-.oxc-carousel-close svg, .oxc-carousel-go svg { width: 22px; height: 22px; }
-.oxc-carousel-stage { position: relative; flex: 1; min-height: 0; margin-top: 68px; overflow: hidden; touch-action: pan-y; }
+.oxc-carousel button:focus-visible, .oxc-carousel-close:focus-visible { outline: 2px solid var(--fill); outline-offset: 2px; }
+.oxc-carousel:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; border-radius: var(--pr); }
+.oxc-carousel-stage { position: relative; overflow: hidden; touch-action: pan-y; }
 .oxc-carousel-track {
 	display: flex; height: 100%; margin: 0; padding: 0; list-style: none;
 	transition: transform 0.35s var(--ease-out); will-change: transform;
 }
 .oxc-carousel-track.still { transition: none; }
-.oxc-carousel-slide { flex: 0 0 100%; display: flex; align-items: center; justify-content: center; min-width: 0; margin: 0 !important; padding: 0 72px; }
+.oxc-carousel-slide { flex: 0 0 100%; display: flex; align-items: center; justify-content: center; min-width: 0; margin: 0 !important; }
 .oxc-carousel-slide img {
 	display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;
-	border-radius: 8px; background: #1c1c1e; user-select: none; -webkit-user-drag: none;
+	user-select: none; -webkit-user-drag: none;
 }
 .oxc-carousel-go {
 	position: absolute; z-index: 1; top: 50%; display: grid; place-items: center; width: 48px; height: 48px; margin-top: -24px;
-	padding: 0; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 50%; background: #1c1c1e;
+	padding: 0; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 50%; background: rgb(28 28 30 / 0.85); color: #fff !important;
 }
+.oxc-carousel-go:hover, .oxc-carousel-close:hover { background: #2c2c2e; }
 .oxc-carousel-go[hidden] { display: none; }
 .oxc-carousel-go.prev { left: 12px; }
 .oxc-carousel-go.next { right: 12px; }
-.oxc-carousel-caption {
-	display: flex; justify-content: center; gap: 12px; margin: 14px 0 0 !important; padding: 0 16px; font-size: 0.95rem; text-align: center;
-}
-.oxc-carousel-at { color: rgb(255 255 255 / 0.6); font-variant-numeric: tabular-nums; }
-.oxc-carousel-dots {
-	display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; max-width: 760px; margin: 6px auto 0 !important; padding: 0 12px 14px;
-}
-.oxc-carousel-dots button {
-	position: relative; width: 22px; height: 22px; padding: 0; border: 0; background: none;
-}
+.oxc-carousel-go svg, .oxc-carousel-close svg { width: 22px; height: 22px; }
+.oxc-carousel-caption { display: flex; justify-content: center; gap: 12px; margin: 14px 0 0 !important; padding: 0 16px; text-align: center; }
+.oxc-carousel-at { opacity: 0.65; font-variant-numeric: tabular-nums; }
+.oxc-carousel-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; max-width: 760px; margin: 6px auto 0 !important; padding: 0 12px; }
+.oxc-carousel-dots button { position: relative; width: 22px; height: 22px; padding: 0; border: 0; background: none; }
+.oxc-carousel-dots button[hidden] { display: none; }
 .oxc-carousel-dots button::after {
-	content: ''; position: absolute; inset: 7px; border-radius: 50%; background: rgb(255 255 255 / 0.35); transition: background 0.2s, transform 0.2s;
+	content: ''; position: absolute; inset: 7px; border-radius: 50%; background: currentColor; opacity: 0.35; transition: opacity 0.2s, transform 0.2s;
 }
-.oxc-carousel-dots button:hover::after { background: rgb(255 255 255 / 0.7); }
-.oxc-carousel-dots button[aria-current]::after { background: var(--fill); transform: scale(1.3); }
-/* A phone: the picture over the whole width, the buttons over its edges. */
+.oxc-carousel-dots button:hover::after { opacity: 0.7; }
+.oxc-carousel-dots button.more::after { transform: scale(0.6); }
+.oxc-carousel-dots button[aria-current]::after { background: var(--fill); opacity: 1; transform: scale(1.3); }
+/* In the page: the picture over the width of the section, a press on it opens the dialog. */
+.oxc-carousel.inline .oxc-carousel-slide img { border-radius: var(--pr); background: var(--face); cursor: zoom-in; }
+.oxc-carousel.inline .oxc-carousel-caption { color: var(--bh-text-2); font-size: 0.9rem; }
+.oxc-carousel.inline .oxc-carousel-title { color: var(--text); }
+/* Over the whole screen. */
+dialog.oxc-carousel-dialog {
+	position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0;
+	overflow: hidden; border: 0; border-radius: 0; background: rgb(0 0 0 / 0.96); color: #fff; color-scheme: dark;
+}
+dialog.oxc-carousel-dialog::backdrop { background: none; }
+html:has(dialog.oxc-carousel-dialog[open]) { overflow: hidden; }
+.oxc-carousel.full { display: flex; flex-direction: column; height: 100%; padding: 68px 0 14px; }
+.oxc-carousel.full .oxc-carousel-stage { flex: 1; min-height: 0; }
+.oxc-carousel.full .oxc-carousel-slide { padding: 0 72px; }
+.oxc-carousel.full .oxc-carousel-slide img { border-radius: 8px; background: #1c1c1e; }
+.oxc-carousel.full .oxc-carousel-caption { font-size: 0.95rem; }
+.oxc-carousel-close {
+	position: absolute; z-index: 2; top: 12px; right: 12px; display: grid; place-items: center; width: 44px; height: 44px;
+	padding: 0; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 50%; background: #1c1c1e; color: #fff; cursor: pointer;
+}
+/* A phone: the picture over the whole width, smaller buttons over its edges. */
 @media (max-width: 760px) {
-	.oxc-carousel-slide { padding: 0 8px; }
+	.oxc-carousel.full .oxc-carousel-slide { padding: 0 8px; }
 	.oxc-carousel-go { width: 36px; height: 36px; margin-top: -18px; background: rgb(28 28 30 / 0.7); }
 	.oxc-carousel-go.prev { left: 6px; }
 	.oxc-carousel-go.next { right: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
-	.oxc-carousel-track, .oxc-gallery-thumb, .oxc-carousel-dots button::after { transition: none !important; }
+	.oxc-carousel-track, .oxc-carousel-dots button::after { transition: none !important; }
 }
 
 /* Strips inside a docs page (the docs overview). */

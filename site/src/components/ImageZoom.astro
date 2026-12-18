@@ -1,7 +1,7 @@
 ---
 // A press on a picture of a page opens it large, in one dialog for the whole page; a picture inside a link, a button
-// or a dialog (the gallery of the start page, Gallery.astro) is left alone. On a screen too small for the whole
-// picture it keeps a size that can be read and is panned. Styles: "A picture opened large" in
+// or an element marked data-no-zoom (the gallery of the start page, Gallery.astro) is left alone. On a screen too
+// small for the whole picture it keeps a size that can be read and is panned. Styles: "A picture opened large" in
 // src/styles/openxclient.css. The script has no address in it, so the offline build can put it into a file.
 ---
 
@@ -67,7 +67,7 @@
 	};
 
 	for (const img of document.querySelectorAll<HTMLImageElement>('main img')) {
-		if (img.closest('a, button, dialog')) continue;
+		if (img.closest('a, button, [data-no-zoom]')) continue;
 		img.classList.add('oxc-zoomable');
 		img.tabIndex = 0;
 		img.setAttribute('role', 'button');
