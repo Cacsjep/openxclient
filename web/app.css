@@ -1557,8 +1557,8 @@
   /* The editor on the page of a dashboard: the canvas in its shape, the chosen widget's settings beside it. */
   .dash-editor { display: flex; flex-direction: column; gap: 10px; }
   .dash-work { display: flex; gap: 12px; align-items: flex-start; }
-  .dash-canvas-wrap { flex: 1; min-width: 0; display: flex; justify-content: center; }
-  .dash-edit { flex: none; width: min(100%, calc(62vh * var(--ar))); aspect-ratio: var(--ar); border-radius: var(--r); outline: 1px dashed var(--sep);
+  .dash-canvas-wrap { flex: 1; min-width: 0; }
+  .dash-edit { width: 100%; aspect-ratio: var(--ar); border-radius: var(--r); outline: 1px dashed var(--sep);
     background-image: linear-gradient(var(--sep) 1px, transparent 1px), linear-gradient(90deg, var(--sep) 1px, transparent 1px); background-size: calc(100% / 24) calc(100% / 24); }
   .dash-edit .dw { cursor: grab; touch-action: none; } .dash-edit .dw * { pointer-events: none; }
   .dash-edit .dw.chosen { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
