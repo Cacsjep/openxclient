@@ -296,7 +296,7 @@ fn copy_folder(from: &Path, to: &Path, checks: &Checks, made: &mut Made) -> Resu
 /// account cannot unseal. The service asks for the first setup then, with the data of the
 /// earlier installation in place, and takes it from whoever sits at this computer.
 pub fn first_setup_is_open(store: &crate::store::Store) -> Option<String> {
-    (store.setting("connection").is_some() && store.connection().is_none()).then(|| "the data of the installation under the earlier name was taken over, but its stored service account cannot be read by the account this service runs as: the first setup is asked for again, and whoever sits at this computer can do it, with the user groups, work schedules, views and Activity of the earlier installation in place. Do the first setup now, at https://localhost".to_string())
+    (store.setting("connection").is_some() && store.connection().is_none()).then(|| "the data of the installation under the earlier name was taken over, but its stored service account cannot be read by the account this service runs as: the first setup is asked for again, and whoever sits at this computer can do it, with the user groups, work schedules and Activity of the earlier installation in place. Do the first setup now, at https://localhost".to_string())
 }
 
 #[cfg(test)]

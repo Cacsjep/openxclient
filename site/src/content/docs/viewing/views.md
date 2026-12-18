@@ -1,6 +1,6 @@
 ---
 title: Viewing mode and views
-description: The Viewing mode of OpenXClient. The tree of cameras, groups and views, tabs and sequences, views of your own, shared views, XProtect views, the layout editor and links.
+description: The Viewing mode of OpenXClient. The tree of cameras, groups and views, tabs and sequences, views and their folders at Milestone, the layout editor and links.
 ---
 
 The **Viewing** mode shows cameras: live, and their recordings. It is for everybody who may see cameras in
@@ -23,8 +23,8 @@ On the left, with **Search cameras and views…** above it (**Ctrl+F**):
   icon. Every camera shows how it is by its icon: green online, red offline, dimmed when it is not licensed, its
   hardware is disabled or its state is unknown. Point at the row for the state in a word and the reason of the
   recording server.
-- **Views**: your own views and the views shared with everybody (marked "shared").
-- **XProtect views**: the view groups and views of XProtect.
+- **Views**: the views of XProtect, the same that Smart Client users have, in their folders (the view groups of
+  Milestone). Your own group is called **Private**.
 
 The switch **Cameras** | **Alarms** below it puts the [alarms](../alarms/) of XProtect in the place of the tree.
 
@@ -77,45 +77,45 @@ without what no longer exists.
 
 ## Views
 
-A view is a layout of cells with a camera in each, kept under a name. Views live in OpenXClient, not in
-Milestone.
+A view is a layout of cells with a camera in each, kept under a name **at Milestone**: the views here are the views
+of XProtect, and Smart Client shows the same ones. Their layouts are mapped to the grid of OpenXClient; a cell
+that holds something besides a camera (a map, a plug-in) shows its name and keeps it.
 
-- **New view…** (the + beside **Views**) asks for a **Name** and a **Layout**.
-- **Save as view…** keeps what is shown right now as a view: a selection of cameras, a group, a view of XProtect
-  or a shared view of somebody else. It is in the menu of a camera, of a selection, of a group, of **All
-  cameras** and of the pictures themselves (right mouse button); a view of XProtect and a shared view of
-  somebody else have it as a button below the tree.
+The views of your **Private** group, and for administrators every view, are changed here:
+
+- **New view…** (the **+** beside **Views**, or the menu of a folder) asks for a **Name** and a **Layout**.
+- **Save as view…** keeps what is shown right now as a view: a selection of cameras, a group, or a view you may
+  not change. It asks for a **Name**, a **Folder** (**Private** unless you choose another) and a **Layout**. It is
+  in the menu of a camera, of a selection, of a group, of **All cameras** and of the pictures themselves (right
+  mouse button); a view you may not change has it as a button below the tree.
 - **Drag** cameras, a selection or a group from the tree onto a cell. The first camera goes into that cell, the
-  others into the cells that follow. Dropping onto a filled cell replaces its camera.
-- A view of your own is saved by itself after every change; its row in the tree shows "Saving…" and then "Saved".
+  others into the cells that follow. Dropping onto a filled cell replaces its camera. The view is saved at once;
+  its row in the tree shows "Saving…" and then "Saved".
 - The tool **Take this camera out of the view** on a cell empties it.
 
-The menu of a view (the **…** on its row, or the right mouse button): **Rename…**, **Change layout…**,
-**Duplicate**, **Delete…** and, for administrators, **Share with everyone** or **Stop sharing**.
+The menu of a view (the **…** on its row, or the right mouse button): **Open in new tab**, **Rename…** (**F2**),
+**Change layout…**, **Move to…** and **Delete…** (**Delete**).
+
+A change other than the name makes the view anew at Milestone: Smart Client shows it as a new view of the same
+name. When somebody changed the view meanwhile, the change is refused and the view is shown as it is now.
 
 A camera of a view that you may not see, or that no longer exists, is left out, and its cell says so.
 
-### Shared views
+Administrators can put a [dashboard](../dashboards/) into a cell of a view: widgets instead of a camera.
 
-Only administrators share a view with everybody and change a shared view. Everybody else sees a shared view
-read-only and can keep it as a view of their own with **Save as view…**: the copy holds the cameras they see.
+Without the permission to read them, the tree says "Milestone does not let you read the views."
 
-### XProtect views
+### Folders
 
-The views that Smart Client users have in XProtect are shown here. Their layouts are mapped to the grid of
-OpenXClient; a cell that holds something besides a camera (a map, a plug-in) shows its name and keeps it. A
-view of XProtect can be kept as a view of your own with **Save as view…**.
+The folders of the tree are the view groups of Milestone. New views and folders go into **Private** or into a folder
+inside a group at the top (the groups at the top are those of the roles).
 
-The views of your **Private** group, and for administrators every view, are changed here as your own views
-are: drag cameras into cells, take them out, and choose **Rename…**, **Change layout…** or **Delete…** in the
-menu of the view. **+** beside "XProtect views" makes a new view in Private. A change other than the name
-makes the view anew in XProtect: Smart Client shows it as a new view of the same name. When somebody changed
-the view meanwhile, the change is refused and the view is shown as it is now.
-
-Administrators can put a [dashboard](../dashboards/) into a cell of an XProtect view: widgets
-instead of a camera.
-
-Without the permission to read them, the tree says "Milestone does not let you read the views of XProtect."
+- **New folder…** in the menu of a folder makes one in it.
+- **Rename…** (**F2**) and **Delete…** (**Delete**) are in the menu of a folder inside another one. Only an empty
+  folder is deleted; one that holds views or folders says what it holds.
+- **Move a view** to another folder by dragging it onto that folder, or with **Move to…** in its menu. The view is
+  made anew in the folder and the old one is deleted. When the folder has a view of that name already, nothing
+  is moved.
 
 ## The layout editor
 
@@ -167,7 +167,7 @@ are there after a reload.
 
 The address in the browser names what the open tab shows, so you can keep it as a bookmark or pass it on:
 
-- cameras, a camera group, a view of your own or a view of XProtect,
+- cameras, a camera group or a view,
 - an [alarm](../alarms/#an-alarm), which opens with its cameras,
 - with Archive open, also the moment on the timeline.
 

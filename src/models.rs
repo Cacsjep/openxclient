@@ -210,32 +210,6 @@ pub struct GroupPermissions {
     pub before: std::collections::BTreeMap<String, bool>,
 }
 
-/// A view of the Viewing mode: a layout and the camera of each of its cells. It belongs to who
-/// made it; a shared one is shown to everyone (with the cameras each may see).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SavedView {
-    pub id: Uuid,
-    pub name: String,
-    /// One of `LAYOUTS`, or "custom" with `grid`.
-    pub layout: String,
-    /// A layout of one's own: unit squares joined to cells. It decides when it is there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub grid: Option<Grid>,
-    /// The id of the camera per cell, in the order of the layout; None is an empty cell.
-    pub cells: Vec<Option<String>>,
-    pub shared: bool,
-    /// The user it belongs to, as signed in.
-    pub owner: String,
-    pub modified: DateTime<Utc>,
-}
-
-impl Default for SavedView {
-    fn default() -> Self {
-        SavedView { id: Uuid::new_v4(), name: String::new(), layout: "2x2".into(), grid: None, cells: vec![], shared: false, owner: String::new(), modified: Utc::now() }
-    }
-}
-
 /// A layout drawn by its user: `cols` × `rows` unit squares, and the cells as rectangles of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Grid {
@@ -281,8 +255,6 @@ impl Grid {
     }
 }
 
-/// The layouts a view can have, with the number of their cells.
-pub const LAYOUTS: &[(&str, usize)] = &[("1", 1), ("2x2", 4), ("3x3", 9), ("4x4", 16), ("1+5", 6), ("1+7", 8)];
 
 /// A moment as the service writes it into a sentence (Activity, the note of an export): ISO with
 /// the offset of the service's clock, to the second. The page shows it in the manner of the

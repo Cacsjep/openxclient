@@ -1,6 +1,6 @@
 // The smart bar: one field in the middle of the screen, opened by a key (Ctrl+K unless the Client Settings
-// say another) or from the menu of the corner, in both modes. It finds cameras, camera groups, views, views of
-// XProtect, open alarms, the pages of the Configuration (servers, hardware, users, roles, ...) and a few commands,
+// say another) or from the menu of the corner, in both modes. It finds cameras, camera groups, views, open
+// alarms, the pages of the Configuration (servers, hardware, users, roles, ...) and a few commands,
 // and goes there: into the Viewing mode with what was chosen, or to the page in the Configuration.
 // What it offers is what the page may show this user: the Viewing mode's lists come from the service
 // (already filtered), the pages from the tree of the Configuration (which leaves out what is not theirs).
@@ -22,12 +22,11 @@ import { formDialog, momentField } from './ui.js';
 const MOST = 50; // rows shown: the best of what matches
 const RECENT = 10; // picks remembered per user
 const GRID = svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3');
-const SHARED = svg('M16,13C15.71,13 15.38,13 15.03,13.05C16.19,13.89 17,15 17,16.5V19H23V16.5C23,14.17 18.33,13 16,13M8,13C5.67,13 1,14.17 1,16.5V19H15V16.5C15,14.17 10.33,13 8,13M8,11A3,3 0 0,0 11,8A3,3 0 0,0 8,5A3,3 0 0,0 5,8A3,3 0 0,0 8,11M16,11A3,3 0 0,0 19,8A3,3 0 0,0 16,5A3,3 0 0,0 13,8A3,3 0 0,0 16,11Z');
 const FULL = svg('M5,5H10V7H7V10H5V5M14,5H19V10H17V7H14V5M17,14H19V19H14V17H17V14M10,17V19H5V14H7V17H10Z');
 
 // The kinds, in the order they come when nothing else decides, each with its heading.
 const KINDS = {
-  recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', view: 'Views', xview: 'XProtect views', alarm: 'Alarms',
+  recent: 'Recent', cmd: 'Commands', cam: 'Cameras', grp: 'Camera groups', xview: 'Views', alarm: 'Alarms',
   page: 'Pages', recorder: 'Recording servers', hardware: 'Hardware', devgroup: 'Device groups', server: 'Servers',
   user: 'Users', role: 'Roles', usergroup: 'User groups', work: 'Work schedules',
 };
@@ -36,12 +35,12 @@ const ORDER = Object.keys(KINDS);
 const DEPTH = { page: 0, user: 1, devgroup: 1, hardware: 2, server: 2, recorder: 9, role: 9, work: 9, usergroup: 9 };
 // How a camera is, as both trees say it: the colour of its icon and, when it is not online, the word.
 const WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
-const VIEWING = new Set(['cam', 'grp', 'view', 'xview', 'alarm']);
+const VIEWING = new Set(['cam', 'grp', 'xview', 'alarm']);
 // The chips under the field: one kind of thing at a time (Alt+1…, Alt+0 all). A chip is there only when something of its kind is.
 const CHIPS = [
   { key: 'cam', label: 'Cameras', kinds: ['cam'] },
   { key: 'grp', label: 'Groups', kinds: ['grp'] },
-  { key: 'view', label: 'Views', kinds: ['view', 'xview'] },
+  { key: 'view', label: 'Views', kinds: ['xview'] },
   { key: 'alarm', label: 'Alarms', kinds: ['alarm'] },
   { key: 'cfg', label: 'Configuration', kinds: ['page', 'recorder', 'hardware', 'devgroup', 'server'] },
   { key: 'people', label: 'Users and roles', kinds: ['user', 'role', 'usergroup', 'work'] },
@@ -57,9 +56,9 @@ export const closeSmartBar = () => dialog?.close();
 
 // ---------- what the Viewing mode offers, read from the service and kept for a moment
 
-const cache = { cams: null, views: null, xview: null, alarms: null };
-const AGE = { cams: 120000, views: 60000, xview: 120000, alarms: 15000 };
-const PATH = { cams: 'viewing/cameras', views: 'viewing/views', xview: 'viewing/xprotect', alarms: 'alarms?state=open' };
+const cache = { cams: null, xview: null, alarms: null };
+const AGE = { cams: 120000, xview: 120000, alarms: 15000 };
+const PATH = { cams: 'viewing/cameras', xview: 'viewing/xprotect', alarms: 'alarms?state=open' };
 let readFor = ''; // whose lists the cache holds
 onReset(() => { for (const k of Object.keys(cache)) cache[k] = null; readFor = ''; });
 /** Reads what is older than its age; answers when all of it is there (or failed: then what was there stays, and the next opening asks again). */
@@ -132,7 +131,6 @@ function viewingItems(camPage) {
     const groups = (list, path) => { for (const g of list || []) { out.push({ id: `grp:${g.id}`, kind: 'grp', title: g.name, sub: path.join(' › '), icon: ic('folder'), run: () => view(inMode(`group/${g.id}`)) }); groups(g.groups, [...path, g.name]); } };
     groups(cams.groups, []);
   }
-  for (const v of cache.views?.body?.views || []) out.push({ id: `view:${v.id}`, kind: 'view', title: v.name, sub: v.shared && !v.mine ? v.owner : '', icon: v.shared ? SHARED : GRID, run: () => view(inMode(`view/${v.id}`)) });
   const xgroups = (list, path) => { for (const g of list || []) { for (const v of g.views || []) out.push({ id: `xview:${v.id}`, kind: 'xview', title: v.name, sub: [...path, g.name].join(' › '), icon: GRID, run: () => view(inMode(`xview/${v.id}`)) }); xgroups(g.groups, [...path, g.name]); } };
   xgroups(cache.xview?.body?.groups, []);
   for (const a of cache.alarms?.body?.alarms || []) {
@@ -144,7 +142,7 @@ function viewingItems(camPage) {
 /** A pick keeps Live or Archive as a pick in the tree does (one for all tabs): the Archive goes on at its moment, with its reason. */
 const inMode = (t) => (shown()?.archive ? `${t}/archive` : t);
 
-/** What is shown in the Viewing mode now ("cam/<ids>", "view/<id>", ...), and whether it plays recordings. */
+/** What is shown in the Viewing mode now ("cam/<ids>", "xview/<id>", ...), and whether it plays recordings. */
 function shown() {
   if (shell?.mode() !== 'viewing') return null;
   const [what, at] = location.hash.replace(/^#viewing\/?/, '').split(/\/archive\/?/);

@@ -20,8 +20,8 @@ use crate::wall::{Entry, Fired, ENTRIES_AT_MOST};
 /// Changes of entries and "Show now" a user may make in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 
-/// The names an entry's parts are said with: event, sources and cameras, users, user groups and
-/// own views, by id in small letters (SIDs in capitals). Views of XProtect are named by the page.
+/// The names an entry's parts are said with: event, sources and cameras, users and user groups,
+/// by id in small letters (SIDs in capitals). Views are named by the page.
 async fn names_for(app: &App, me: &Me, entries: &[Entry]) -> Map<String, Value> {
     let mut names = Map::new();
     let links: Vec<Value> = entries.iter().flat_map(|e| e.when.sources.iter().filter(|s| s.id.is_some()).map(|s| json!({ "type": s.kind, "id": s.id })).chain(e.show.cameras.iter().map(|c| json!({ "type": "cameras", "id": c })))).collect();
@@ -46,9 +46,6 @@ async fn names_for(app: &App, me: &Me, entries: &[Entry]) -> Map<String, Value> 
     for g in app.store.groups() {
         names.insert(g.id.to_string(), json!(g.name));
     }
-    for v in app.store.views() {
-        names.insert(v.id.to_string(), json!(v.name));
-    }
     names
 }
 
@@ -67,7 +64,8 @@ fn words(e: &Entry, names: &Map<String, Value>) -> String {
     let when = format!("when {}{}", name(&e.when.event), if sources.is_empty() { String::new() } else { format!(" from {}", sources.join(", ")) });
     let who: Vec<String> = e.who.users.iter().map(|u| name(u)).chain(e.who.groups.iter().map(|g| name(&g.to_string()))).collect();
     let show = match e.show.kind.as_str() {
-        "view" => format!("shows the view {}", name(&e.show.id)),
+        // An own view of an earlier version: they are gone.
+        "view" => "shows a view that is gone".to_string(),
         "xview" => format!("shows the XProtect view {}", name(&e.show.id)),
         "cameras" => format!("shows {}{}", e.show.cameras.iter().map(|c| name(c)).collect::<Vec<_>>().join(", "), e.show.cell.map(|c| format!(" into cell {c}")).unwrap_or_default()),
         "blank" => "shows nothing".to_string(),
@@ -98,7 +96,6 @@ async fn checked(app: &App, me: &Me, e: &mut Entry) -> Result<Map<String, Value>
         return Err(bad("A user group of this entry no longer exists."));
     }
     match e.show.kind.as_str() {
-        "view" if !app.store.views().iter().any(|v| v.id.to_string() == e.show.id) => return Err(bad("This view no longer exists.")),
         "xview" => match xview_name(me, &e.show.id).await {
             Err(err) if err.status == Some(404) => return Err(bad("This view of XProtect no longer exists.")),
             Err(err) => return Err(err.into()),
@@ -219,13 +216,13 @@ pub async fn socket(State(app): State<App>, Extension(me): Extension<Me>, header
 }
 
 /// What one user's page is told of a firing: a camera the user may not see stays an empty cell
-/// (its place kept), and an own view of somebody else that is not shared is not named.
+/// (its place kept), and an own view of an earlier version, which is gone, is not named.
 pub(crate) async fn shaped(app: &App, me: &Me, f: Fired) -> Value {
     let e = f.entry;
     let seen: Option<HashSet<String>> = me.sees(app, false).await.map(|s| s.cameras.clone());
     let cameras: Vec<Value> = e.show.cameras.iter().map(|c| if seen.as_ref().is_none_or(|s| s.contains(c)) { json!(c) } else { Value::Null }).collect();
     let id = match e.show.kind.as_str() {
-        "view" => app.store.views().into_iter().find(|v| v.id.to_string() == e.show.id).filter(|v| v.shared || v.owner.eq_ignore_ascii_case(&me.user)).map(|v| v.id.to_string()).unwrap_or_default(),
+        "view" => String::new(),
         _ => e.show.id.clone(),
     };
     json!({ "type": "wall", "entry": e.id, "name": e.name, "why": f.why, "show": { "kind": e.show.kind, "id": id, "cameras": cameras, "cell": e.show.cell }, "for": e.for_s })

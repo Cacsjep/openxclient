@@ -700,7 +700,7 @@ fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
 /// accounts of its computer, Activity, the reports (they are written with the login of the
 /// service and name every role and camera), user groups and work schedules. Open to everyone
 /// who is signed in stays what the Viewing mode and their own work need: their session, what
-/// the page reports about itself, their views and exports, live, archive and PTZ, and the
+/// the page reports about itself, their exports, live, archive and PTZ, and the
 /// pages of Milestone's own things, where Milestone decides.
 pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let path = path.strip_prefix("/api/").unwrap_or(path);
@@ -3288,11 +3288,12 @@ pub fn routes() -> Router<App> {
         .route("/api/licenses/devices", get(licenses::get_devices))
         .route("/api/licenses/{what}", post(licenses::act))
         .route("/api/viewing/cameras", get(viewing::cameras))
-        .route("/api/viewing/views", get(viewing::views).post(viewing::create_view))
-        .route("/api/viewing/views/{id}", put(viewing::update_view).delete(viewing::delete_view))
         .route("/api/viewing/xprotect", get(viewing::xprotect))
+        .route("/api/viewing/xprotect/groups/{id}", put(viewing::rename_folder).delete(viewing::delete_folder))
+        .route("/api/viewing/xprotect/groups/{id}/groups", post(viewing::create_folder))
         .route("/api/viewing/xprotect/groups/{id}/views", post(viewing::create_xview))
         .route("/api/viewing/xprotect/views/{id}", put(viewing::update_xview).delete(viewing::delete_xview))
+        .route("/api/viewing/xprotect/views/{id}/move", post(viewing::move_xview))
         .route("/api/viewing/viewgroups", get(viewing::view_groups))
         .route("/api/viewing/viewgroups/{id}", delete(viewing::delete_view_group))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
@@ -4569,7 +4570,7 @@ mod tests {
         assert_eq!(ask(at, "GET", "/api/settings/connection", &[("Cookie", &boss)], "").await.0, 200);
         assert_eq!(ask(at, "POST", "/api/groups", &[("Cookie", &boss), json], "{\"name\":\"Night\"}").await.0, 200);
         assert!(admin_only(&Method::DELETE, "/api/reports/x") && admin_only(&Method::GET, "/api/reports/x/pdf") && admin_only(&Method::GET, "/api/audit") && admin_only(&Method::GET, "/api/workschedules") && admin_only(&Method::GET, "/api/settings"));
-        for open in ["/api/groupsx", "/api/cameras/x", "/api/auditx", "/api/session", "/api/clientlog", "/api/viewing/views", "/api/exports", "/api/live/x", "/api/archive", "/api/ptz/x", "/api/data/local", "/api/status", "/api/roleeditor/roles/x"] {
+        for open in ["/api/groupsx", "/api/cameras/x", "/api/auditx", "/api/session", "/api/clientlog", "/api/viewing/xprotect", "/api/exports", "/api/live/x", "/api/archive", "/api/ptz/x", "/api/data/local", "/api/status", "/api/roleeditor/roles/x"] {
             assert!(!admin_only(&Method::GET, open) && !admin_only(&Method::PUT, open), "{open}");
         }
 
@@ -6271,7 +6272,7 @@ mod tests {
             support::tests::unzip(&zip)
         };
         let files = fetch(false).await;
-        assert_eq!(files.keys().map(String::as_str).collect::<Vec<_>>(), ["activity.csv", "db.txt", "errors.txt", "logs/client.log", "manifest.txt", "milestone.json", "open-tasks.csv", "reports.csv", "schedules.json", "system.json", "views.csv"]);
+        assert_eq!(files.keys().map(String::as_str).collect::<Vec<_>>(), ["activity.csv", "db.txt", "errors.txt", "logs/client.log", "manifest.txt", "milestone.json", "open-tasks.csv", "reports.csv", "schedules.json", "system.json"]);
         assert!(std::fs::read_dir(app.place.data.join("support")).map(|d| d.count()).unwrap_or(0) == 0, "nothing is left on the disk");
         let system: Value = serde_json::from_str(&files["system.json"]).unwrap();
         assert_eq!((&system["version"], &system["milestoneRequests"]["slots"]["atMost"], &system["settings"]["connection"]["passwordStored"], &system["settings"]["connection"]["username"], &system["listen"]["address"]), (&json!(env!("CARGO_PKG_VERSION")), &json!(6), &json!(true), &json!("service"), &json!("127.0.0.1:0")), "{system}");
@@ -6703,6 +6704,221 @@ mod tests {
         assert_eq!((status, &made["view"]["id"], &made["view"]["name"]), (200, &json!("dddddddd-0000-4000-8000-0000000000c1"), &json!("Yard")), "{made}");
         let entries = app.store.audit_page("XProtect view created", 0, 10).0.into_iter().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
         assert_eq!(entries, [("Private / Yard: 1 cell, 1 camera put in".to_string(), true)]);
+    }
+
+    /// Folders of the stand-in below: a role's group at the top, the user's private group, and folders in both.
+    const VF_NIGHT: &str = "dddddddd-0000-4000-8000-0000000000e1";
+    const VF_DOORS: &str = "dddddddd-0000-4000-8000-0000000000e2";
+
+    /// What the stand-in of folders holds and was sent.
+    #[derive(Default)]
+    struct Folders {
+        /// (id, name, the group it is in; "" at the top)
+        groups: Vec<(String, String, String)>,
+        views: Vec<Value>,
+        sent: Vec<String>,
+        bodies: Vec<Value>,
+        made: u32,
+        /// Views whose deletion Milestone refuses.
+        stuck: Vec<String>,
+        /// Milestone answers a rename and keeps the old name.
+        deaf: bool,
+    }
+
+    /// A Milestone with view groups inside others, as the views of 2026 R2 were measured and as making,
+    /// renaming and deleting a folder is expected to be (not measured): `POST viewGroups/<id>/viewGroups`,
+    /// `PATCH viewGroups/<id>`, `DELETE viewGroups/<id>`. Views directly in a group at the top are listed
+    /// only by `viewGroups/<id>/views`, as measured.
+    fn folders_milestone() -> (String, Arc<Mutex<Folders>>) {
+        let view = |id: &str, name: &str, group: &str| json!({ "id": id, "name": name, "lastModified": "2026-12-01T10:00:00.0000000Z", "shortcut": "", "viewLayoutType": "VideoOS.RemoteClient.Application.Data.ViewLayouts.ViewLayout1x1, VideoOS.RemoteClient.Application", "layoutCustomId": "x", "layoutIcon": "icon",
+            "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>",
+            "viewItem": [{ "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"m1\" displayname=\"Map\" type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, VideoOS.RemoteClient.Plugin.Map\"><iteminfo mapguid=\"m\" /></viewitem>" }],
+            "relations": { "parent": { "type": "viewGroups", "id": group }, "self": { "type": "views", "id": id } } });
+        let groups = vec![(XV_GROUP.to_string(), "[BASIC]\\tester".to_string(), String::new()), (VF_NIGHT.into(), "Night".into(), XV_GROUP.into()), (XV_TOP.into(), "Guards".into(), String::new()), (VF_DOORS.into(), "Doors".into(), XV_TOP.into())];
+        let state = Arc::new(Mutex::new(Folders { groups, views: vec![view(XV_GATES, "Gates", XV_GROUP), view("dddddddd-0000-4000-8000-0000000000b2", "Gates", VF_DOORS)], ..Default::default() }));
+        let held = state.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            let method = line.split(' ').next().unwrap_or("").to_string();
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let asked: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let mut all = held.lock().unwrap();
+            if method != "GET" {
+                all.sent.push(format!("{method} {path}"));
+                all.bodies.push(asked.clone());
+            }
+            let not_found = (404, json!({ "error": { "httpCode": 404, "details": [{ "errorText": "Path not found" }] } }).to_string());
+            let group_of = |all: &Folders, id: &str| all.groups.iter().find(|g| g.0 == id).cloned();
+            let parts: Vec<&str> = path.split(['/', '?']).collect();
+            match (method.as_str(), parts.as_slice()) {
+                ("GET", ["sites"]) => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                ("GET", ["roles"]) | ("GET", ["basicUsers"]) => (200, "{\"array\":[]}".into()),
+                ("GET", ["viewGroups", id, "views"]) => match group_of(&all, id) {
+                    Some(_) => (200, json!({ "array": all.views.iter().filter(|v| v["relations"]["parent"]["id"] == json!(id)).collect::<Vec<_>>() }).to_string()),
+                    None => not_found,
+                },
+                ("GET", ["viewGroups", id, _]) => match group_of(&all, id) {
+                    Some((id, name, parent)) => {
+                        let mut data = json!({ "id": id, "name": name, "displayName": if name.contains('\\') { "Private" } else { name.as_str() }, "relations": { "self": { "type": "viewGroups", "id": id } },
+                            "viewGroups": all.groups.iter().filter(|g| g.2 == id).map(|g| json!({ "id": g.0, "name": g.1 })).collect::<Vec<_>>() });
+                        if !parent.is_empty() {
+                            data["relations"]["parent"] = json!({ "type": "viewGroups", "id": parent });
+                            data["views"] = json!(all.views.iter().filter(|v| v["relations"]["parent"]["id"] == json!(id)).collect::<Vec<_>>());
+                        }
+                        (200, json!({ "data": data }).to_string())
+                    }
+                    None => not_found,
+                },
+                ("POST", ["viewGroups", id, "viewGroups"]) => {
+                    all.made += 1;
+                    let new = format!("dddddddd-0000-4000-8000-0000000000f{}", all.made);
+                    all.groups.push((new.clone(), asked["name"].as_str().unwrap_or("").to_string(), id.to_string()));
+                    (201, json!({ "result": { "id": new, "state": "Success" } }).to_string())
+                }
+                ("PATCH", ["viewGroups", id]) => {
+                    let deaf = all.deaf;
+                    match all.groups.iter_mut().find(|g| g.0 == *id) {
+                        Some(g) => { if !deaf { g.1 = asked["name"].as_str().unwrap_or("").to_string(); } (200, "{}".into()) }
+                        None => not_found,
+                    }
+                }
+                ("DELETE", ["viewGroups", id]) => { let id = id.to_string(); all.groups.retain(|g| g.0 != id); (200, "{\"state\":\"Success\"}".into()) }
+                ("POST", ["viewGroups", id, "views"]) => {
+                    if all.views.iter().any(|v| v["name"] == asked["name"] && v["relations"]["parent"]["id"] == json!(id)) {
+                        return (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "Bad request: Property: Name - View name already exists" }] } }).to_string());
+                    }
+                    all.made += 1;
+                    let new = format!("dddddddd-0000-4000-8000-0000000000c{}", all.made);
+                    let mut made = asked.clone();
+                    made["id"] = json!(new);
+                    for (at, item) in made["viewItem"].as_array_mut().into_iter().flatten().enumerate() {
+                        item["viewItemPosition"] = json!(at);
+                    }
+                    made["relations"] = json!({ "parent": { "type": "viewGroups", "id": id }, "self": { "type": "views", "id": new } });
+                    all.views.push(made.clone());
+                    (201, json!({ "result": made }).to_string())
+                }
+                ("GET", ["views", id]) => match all.views.iter().find(|v| v["id"] == json!(id)) {
+                    Some(v) => (200, json!({ "data": v }).to_string()),
+                    None => not_found,
+                },
+                ("DELETE", ["views", id]) => {
+                    if all.stuck.contains(&id.to_string()) {
+                        return (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "The view is in use" }] } }).to_string());
+                    }
+                    let id = id.to_string();
+                    all.views.retain(|v| v["id"] != json!(id));
+                    (200, "{\"state\":\"Success\"}".into())
+                }
+                _ => not_found,
+            }
+        });
+        (base, state)
+    }
+
+    #[tokio::test]
+    async fn a_folder_of_views_is_made_renamed_and_deleted_only_while_empty_and_activity_says_each() {
+        let (base, milestone) = folders_milestone();
+        let (app, at) = served("folders", Some(&base), true).await;
+        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let new_in = |group: &str| format!("/api/viewing/xprotect/groups/{group}/groups");
+        let one = |group: &str| format!("/api/viewing/xprotect/groups/{group}");
+        let sent = || milestone.lock().unwrap().sent.clone();
+        // Not for who is not signed in, nor from another page.
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &[("Content-Type", "application/json")], "{}").await.0, 401);
+        assert_eq!(ask(at, "DELETE", &one(VF_NIGHT), &[("Cookie", "oxc_session=tok"), ("Origin", "https://evil.example")], "").await.0, 403);
+        // Checked before anything is sent: a name, not one the folder has, not directly in a role's group at the top.
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": " " }"#).await, (400, "A folder needs a name of at most 80 characters".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "night" }"#).await, (409, "There is a folder named night here already".into()));
+        assert_eq!(ask(at, "POST", &new_in(XV_TOP), &tester, r#"{ "name": "Yard" }"#).await, (400, "Folders are made in the private group or in a group inside a top group.".into()));
+        assert!(sent().is_empty());
+        // In the private group, and in a folder inside a group at the top.
+        let (status, made, _) = ask_cookie(at, "POST", &new_in(XV_GROUP), &tester, r#"{ "name": "Yard" }"#).await;
+        assert_eq!((status, &made["group"]["name"], &made["parent"]), (200, &json!("Yard"), &json!(XV_GROUP)), "{made}");
+        let yard = made["group"]["id"].as_str().unwrap().to_string();
+        assert_eq!(ask(at, "POST", &new_in(VF_DOORS), &tester, r#"{ "name": "Back" }"#).await.0, 200);
+        assert_eq!(sent(), [format!("POST viewGroups/{XV_GROUP}/viewGroups"), format!("POST viewGroups/{VF_DOORS}/viewGroups")]);
+        assert_eq!(milestone.lock().unwrap().bodies[0], json!({ "name": "Yard", "description": "" }));
+        // Renamed in place and read back; not the private group or a group at the top, nor to the name of another folder beside it.
+        let (status, renamed, _) = ask_cookie(at, "PUT", &one(&yard), &tester, r#"{ "name": "Yard west" }"#).await;
+        assert_eq!((status, &renamed["group"]["name"]), (200, &json!("Yard west")), "{renamed}");
+        assert_eq!(sent().last().unwrap(), &format!("PATCH viewGroups/{yard}"));
+        assert_eq!(ask(at, "PUT", &one(XV_GROUP), &tester, r#"{ "name": "Mine" }"#).await, (409, "The private group and the groups at the top are not renamed here.".into()));
+        assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "NIGHT" }"#).await, (409, "There is a folder named NIGHT here already".into()));
+        // Milestone answers and keeps the old name: said, not taken for done.
+        milestone.lock().unwrap().deaf = true;
+        assert_eq!(ask(at, "PUT", &one(&yard), &tester, r#"{ "name": "Yard east" }"#).await, (502, "Milestone took the change, but the folder is still called “Yard west”".into()));
+        // Deleted only while empty: what is in it is said, and nothing is sent.
+        let before = sent().len();
+        assert_eq!(ask(at, "DELETE", &one(VF_NIGHT), &tester, "").await.0, 200, "an empty folder");
+        assert_eq!(ask(at, "DELETE", &one(VF_DOORS), &tester, "").await, (409, "This folder is not empty: it holds 1 folder and 1 view. Move or delete them first.".into()));
+        assert_eq!(ask(at, "DELETE", &one(XV_GROUP), &tester, "").await, (409, "The private group and the groups at the top are not deleted here.".into()));
+        assert_eq!(sent()[before..], [format!("DELETE viewGroups/{VF_NIGHT}")]);
+        let entries = |what: &str| app.store.audit_page(what, 0, 20).0.into_iter().rev().filter(|e| e.action == what).map(|e| (e.detail, e.success)).collect::<Vec<_>>();
+        assert_eq!(entries("View group created"), [
+            ("Private / night (There is a folder named night here already)".to_string(), false),
+            ("Guards / Yard (Folders are made in the private group or in a group inside a top group)".to_string(), false),
+            ("Private / Yard".to_string(), true),
+            ("Doors / Back".to_string(), true),
+        ]);
+        assert_eq!(entries("View group renamed"), [
+            ("Private / Yard: name: \"Yard\" -> \"Yard west\"".to_string(), true),
+            ("Private: name: \"Private\" -> \"Mine\" (The private group and the groups at the top are not renamed here)".to_string(), false),
+            ("Private / Yard west: name: \"Yard west\" -> \"NIGHT\" (There is a folder named NIGHT here already)".to_string(), false),
+            ("Private / Yard west: name: \"Yard west\" -> \"Yard east\" (Milestone took the change, but the folder is still called “Yard west”)".to_string(), false),
+        ]);
+        assert_eq!(entries("View group deleted"), [
+            ("Private / Night".to_string(), true),
+            ("Guards / Doors (This folder is not empty: it holds 1 folder and 1 view. Move or delete them first)".to_string(), false),
+            ("Private (The private group and the groups at the top are not deleted here)".to_string(), false),
+        ]);
+    }
+
+    #[tokio::test]
+    async fn a_view_moves_to_another_folder_made_anew_there_whole_and_a_name_the_folder_has_is_refused_first() {
+        let (base, milestone) = folders_milestone();
+        let (app, at) = served("move-views", Some(&base), true).await;
+        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let move_ = |id: &str| format!("/api/viewing/xprotect/views/{id}/move");
+        let to = |group: &str| json!({ "group": group }).to_string();
+        // A folder that has a view of that name already: refused before anything is sent; so is the folder it is in, and a role's group at the top.
+        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(VF_DOORS)).await, (409, "There is a view named Gates in this view group already".into()));
+        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(XV_GROUP)).await, (400, "The view is in this folder already.".into()));
+        assert_eq!(ask(at, "POST", &move_(XV_GATES), &tester, &to(XV_TOP)).await, (400, "Views are made in the private group or in a group inside a top group.".into()));
+        assert!(milestone.lock().unwrap().sent.is_empty());
+        // Made anew in the folder, every cell as it was (with an id of its own), then the old one deleted.
+        let (status, moved, _) = ask_cookie(at, "POST", &move_(XV_GATES), &tester, &to(VF_NIGHT)).await;
+        assert_eq!((status, &moved["view"]["name"], &moved["group"], &moved["replaced"], &moved["view"]["cells"][0]["other"]), (200, &json!("Gates"), &json!(VF_NIGHT), &json!(XV_GATES), &json!("Map")), "{moved}");
+        let new_id = moved["view"]["id"].as_str().unwrap().to_string();
+        let (sent, bodies) = { let m = milestone.lock().unwrap(); (m.sent.clone(), m.bodies.clone()) };
+        assert_eq!(sent, [format!("POST viewGroups/{VF_NIGHT}/views"), format!("DELETE views/{XV_GATES}")]);
+        let map = bodies[0]["viewItem"][0]["viewItemDefinitionXml"].as_str().unwrap();
+        assert!(map.contains("mapguid=\"m\"") && !map.contains("id=\"m1\"") && bodies[0]["layoutViewItems"].as_str().unwrap().contains("<Width>1000</Width>") && bodies[0]["viewLayoutType"].as_str().unwrap().contains("ViewLayout1x1"), "{}", bodies[0]);
+        // The old one cannot be deleted: both are there, and the answer and Activity say so.
+        milestone.lock().unwrap().stuck.push(new_id.clone());
+        let (status, both, _) = ask_cookie(at, "POST", &move_(&new_id), &tester, &to(XV_GROUP)).await;
+        assert_eq!(status, 502, "{both}");
+        assert!(both["error"].as_str().unwrap().starts_with("The view was made in “Private”, but the old one could not be deleted") && both["error"].as_str().unwrap().contains("Both are there now") && both["made"]["id"] != json!(new_id) && both["made"]["group"] == json!(XV_GROUP), "{both}");
+        let entries = app.store.audit_page("XProtect view moved", 0, 20).0.into_iter().rev().map(|e| (e.detail, e.success)).collect::<Vec<_>>();
+        assert_eq!(entries, [
+            ("Private / Gates -> Doors (There is a view named Gates in this view group already)".to_string(), false),
+            ("Private / Gates -> Private (The view is in this folder already)".to_string(), false),
+            ("Private / Gates -> Guards (Views are made in the private group or in a group inside a top group)".to_string(), false),
+            ("Private / Gates -> Night".to_string(), true),
+            ("Night / Gates -> Private; made there, but the old view could not be deleted, both are there (Milestone did not accept this: the view is in use)".to_string(), false),
+        ]);
+    }
+
+    #[tokio::test]
+    async fn the_own_views_of_an_earlier_version_have_no_route_any_more() {
+        let (_app, at) = served("no-own-views", None, true).await;
+        let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        for (method, path) in [("GET", "/api/viewing/views"), ("POST", "/api/viewing/views"), ("PUT", "/api/viewing/views/dddddddd-0000-4000-8000-0000000000b1"), ("DELETE", "/api/viewing/views/dddddddd-0000-4000-8000-0000000000b1")] {
+            assert_eq!(ask(at, method, path, &tester, "{}").await.0, 404, "{method} {path}");
+        }
     }
 
     #[tokio::test]
@@ -8492,16 +8708,6 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("16:00", &first["modified"])).await.0, 200);
         assert_eq!(ask(at, "POST", "/api/workschedules", &me, &work("17:00", &made["modified"])).await, (409, "This work schedule was changed by somebody else meanwhile. It is shown as it is now; make the change again.".into()));
         assert_eq!(app.store.work_schedules()[0].end, "16:00");
-        // A view shared with everyone; a private one goes by the last save.
-        for (shared, outcome) in [(true, 409), (false, 200)] {
-            let (_, made) = ask_json(at, "POST", "/api/viewing/views", &me, &json!({ "name": format!("Gate {shared}"), "layout": "2x2", "cells": [], "shared": shared }).to_string()).await;
-            let one = format!("/api/viewing/views/{}", made["view"]["id"].as_str().unwrap());
-            let layout = |layout: &str, seen: &Value| json!({ "layout": layout, "modified": seen }).to_string();
-            assert_eq!(ask(at, "PUT", &one, &me, &layout("3x3", &made["view"]["modified"])).await.0, 200);
-            assert_eq!(ask(at, "PUT", &one, &me, &layout("1", &made["view"]["modified"])).await.0, outcome);
-            assert_eq!(ask(at, "PUT", &one, &me, r#"{ "name": "Only a name" }"#).await.0, 200, "a request that does not say what it saw is taken");
-            assert_eq!(ask(at, "DELETE", &one, &me, "").await.0, 200);
-        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]

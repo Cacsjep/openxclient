@@ -3,7 +3,7 @@
 // and the timeline. Live cells are the live views of live.js, recordings come from archive.js,
 // a PTZ camera is moved through ptz.js. A part of a picture is shown larger by zoom.js, and what
 // arrives at a cell is counted by stats.js. What is shown is held by a tab of tabs.js.
-import { ic, h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
+import { ic, h, fill, svg, keep, kept, matches, toast, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
 import { liveView, streamFor, sameStep } from './live.js';
@@ -18,6 +18,7 @@ import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
 import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentField } from './ui.js';
+import { pickDialog } from './picker.js';
 import { alarmCenter } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
@@ -29,7 +30,6 @@ const I = {
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
   folder: svg('M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'),
   grid: svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3'),
-  shared: svg('M16,13C15.71,13 15.38,13 15.03,13.05C16.19,13.89 17,15 17,16.5V19H23V16.5C23,14.17 18.33,13 16,13M8,13C5.67,13 1,14.17 1,16.5V19H15V16.5C15,14.17 10.33,13 8,13M8,11A3,3 0 0,0 11,8A3,3 0 0,0 8,5A3,3 0 0,0 5,8A3,3 0 0,0 8,11M16,11A3,3 0 0,0 19,8A3,3 0 0,0 16,5A3,3 0 0,0 13,8A3,3 0 0,0 16,11Z'),
   chevron: svg('M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z'),
   plus: svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z'),
   more: svg('M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z'),
@@ -171,17 +171,16 @@ function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
 
 /**
  * Builds the Viewing mode. `tools` is the round button of the top right corner (the other
- * mode, the settings, signing out), `configure` leads an administrator to the Configuration from the switch below, `target` is what a link asked for ("cam/<id>", "view/<id>"…).
+ * mode, the settings, signing out), `configure` leads an administrator to the Configuration from the switch below, `target` is what a link asked for ("cam/<id>", "xview/<id>"…).
  */
 export function mountViewing({ tools, target = '', configure = null }) {
   let dead = false;
   let cams = new Map(); // id → { id, name, ptz, live, playback, move, preset }
   const aspects = new Map(); // camera id → width / height of its first live picture (a camera turned upright is below 1); kept, see sameStep
   let groups = [];
-  let views = [];
-  let xgroups = null; // null: not read yet
+  let xgroups = null; // the views and their folders (Milestone's view groups); null: not read yet
   let xerror = '';
-  let xTimer = null; // the cameras, then the views of XProtect, are asked for again after a failure
+  let xTimer = null; // the cameras, then the views, are asked for again after a failure
   let term = '';
   const open = new Set(JSON.parse(kept('oxc.view.open') || '["all","views"]'));
   let picked = []; // the cameras picked in the tree, in the order they were picked
@@ -259,7 +258,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     h('div', { class: 'pane' }, tabs.el, h('div', { class: 'surface' }, h('div', { class: 'vw-main' }, stage, bar)), h('div', { class: 'notch tr' }, tools), tab));
   const pane = el.lastElementChild;
   // The pictures have the menu of what is shown: a grid that has no row in the tree (cameras dropped into cells) is kept as a view from here.
-  // A cell of a view of XProtect takes a dashboard instead of a camera; administrators put one in, change it and take it out.
+  // A cell of a view takes a dashboard instead of a camera; administrators put one in, change it and take it out.
   grid.addEventListener('contextmenu', (e) => {
     const i = Number(e.target.closest('.vw-cell')?.dataset.cell);
     const dash = shown?.kind === 'xview' && shown.canEdit && S.admin && Number.isInteger(i) && !shown.cells[i] ? dashEntries(i) : [];
@@ -323,7 +322,26 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const camsIn = (g) => [...g.cameras, ...g.groups.flatMap(camsIn)].filter((id, i, all) => all.indexOf(id) === i && cams.has(id));
   const findGroup = (id, list = groups) => { for (const g of list) { if (g.id === id) return g; const inner = findGroup(id, g.groups); if (inner) return inner; } return null; };
   const xviews = (list = xgroups || []) => list.flatMap((g) => [...g.views, ...xviews(g.groups)]);
-  /** A view of XProtect with its group, and whether it is in the user's private group (or one inside it). */
+  /** A folder (a view group of Milestone) by its id, with whether it is in the user's private group. */
+  const xfolder = (id, list = xgroups || [], mine = null) => {
+    for (const g of list) {
+      const own = mine ?? !!g.private;
+      if (g.id === id) return { g, mine: own };
+      const inner = xfolder(id, g.groups, own);
+      if (inner) return inner;
+    }
+    return null;
+  };
+  // Views and folders are made in the user's private group or in a folder inside a group at the top, as the service takes them.
+  const takesViews = (g) => !!g.private || !g.top;
+  /** The folders a view may be saved or moved into by this user, with the way to each ("Private › Night"). */
+  const xtargets = (list = xgroups || [], mine = null, way = []) => list.flatMap((g) => {
+    const own = mine ?? !!g.private;
+    const here = [...way, g.name];
+    return [...((own || S.admin) && takesViews(g) ? [{ g, way: here.join(' › ') }] : []), ...xtargets(g.groups, own, here)];
+  });
+  const VIEW_DRAG = 'application/x-oxc-view';
+  /** A view with its folder, and whether it is in the user's private group (or a folder inside it). */
   const xfind = (id, list = xgroups || [], mine = null) => {
     for (const g of list) {
       const own = mine ?? !!g.private;
@@ -335,14 +353,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return null;
   };
 
-  function row({ key, depth, icon, text, has = false, sub = '', drag = null, tip = '', cls = '', more = null, menu = null }) {
+  function row({ key, depth, icon, text, has = false, sub = '', drag = null, view = null, tip = '', cls = '', more = null, menu = null }) {
     const isOpen = open.has(key) || (term && has);
-    const r = h('div', { class: `tn${shown?.key === key ? ' cur' : ''}${cls}`, role: 'treeitem', tabindex: '-1', 'aria-expanded': has ? String(!!isOpen) : null, draggable: drag ? 'true' : null, 'data-tip': tip || null, dataset: { key } },
+    const r = h('div', { class: `tn${shown?.key === key ? ' cur' : ''}${cls}`, role: 'treeitem', tabindex: '-1', 'aria-expanded': has ? String(!!isOpen) : null, draggable: drag || view ? 'true' : null, 'data-tip': tip || null, dataset: { key } },
       h('span', { class: `tw${has ? '' : ' none'}`, prop: { innerHTML: I.chevron } }), h('span', { class: 'ti', prop: { innerHTML: icon } }), h('span', { class: 'tt' }, text),
       sub ? h('span', { class: 'ts' }, sub) : null,
       more ? h('button', { class: 'tm', type: 'button', 'aria-label': `More for ${text}`, prop: { innerHTML: I.more }, onclick: (e) => { e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(); more(b.left, b.bottom); } }) : null);
     r.style.setProperty('--d', depth);
     if (drag) r.addEventListener('dragstart', (e) => { const ids = drag(); e.dataTransfer.setData('text/plain', ids.map((id) => cams.get(id)?.name || '').join('\n')); e.dataTransfer.setData('application/x-oxc-cameras', JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'copy'; });
+    // A view the user may change is dragged onto another folder to move it there.
+    if (view) r.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', text); e.dataTransfer.setData(VIEW_DRAG, view); e.dataTransfer.effectAllowed = 'move'; });
     if (more || menu) r.addEventListener('contextmenu', (e) => { e.preventDefault(); (more || menu)(e.clientX, e.clientY); });
     return r;
   }
@@ -404,34 +424,29 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const g of groups) groupRows(g, 0);
     if (!all.length) out.push(h('p', { class: 'hint' }, 'There is no camera you may see.'));
 
-    out.push(h('div', { class: 'cap vw-cap', oncontextmenu: (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, [{ label: 'New view…', run: () => newView() }], 'Views'); } }, h('span', { class: 'grow' }, 'Views'),
-      h('button', { class: 'tm on', type: 'button', 'aria-label': 'New view', 'data-tip': 'New view…', prop: { innerHTML: I.plus }, onclick: () => newView() })));
-    const mineViews = views.filter((v) => !term || hit(v.name));
-    for (const v of mineViews) { out.push(row({ key: `v:${v.id}`, depth: 0, icon: v.shared ? I.shared : I.grid, text: v.name, sub: v.shared ? 'shared' : '', tip: v.shared ? `Shared with everyone by ${v.owner}` : '', more: v.canEdit ? (x, y) => viewMenu(v, x, y) : null, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`v:${v.id}`, true) }], v.name) })); if (saveSaid.key === `v:${v.id}`) beside(out[out.length - 1], saveSaid.text); }
-    if (!views.length) out.push(h('p', { class: 'hint' }, 'No views yet'));
-
-    // A new view of XProtect goes into the user's private group from here, into another group from the menu of its row.
+    // The views of Milestone in their folders (its view groups). A new view or folder goes into the user's private group from here, elsewhere from the menu of a folder.
     const privateGroup = (xgroups || []).find((g) => g.private);
-    out.push(h('div', { class: 'cap vw-cap', oncontextmenu: privateGroup ? (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, [{ label: 'New view…', run: () => newXView(privateGroup) }], 'XProtect views'); } : null }, h('span', { class: 'grow' }, 'XProtect views'),
+    out.push(h('div', { class: 'cap vw-cap', oncontextmenu: privateGroup ? (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, folderEntries(privateGroup), 'Views'); } : null }, h('span', { class: 'grow' }, 'Views'),
       privateGroup ? h('button', { class: 'tm on', type: 'button', 'aria-label': 'New view in Private…', 'data-tip': 'New view in Private…', prop: { innerHTML: I.plus }, onclick: () => newXView(privateGroup) }) : null));
     const xRows = (g, depth, mine) => {
       const inside = xviews([g]);
       if (term && !inside.some((v) => hit(v.name)) && !hit(g.name)) return;
       const key = `xg:${g.id}`;
       const edits = mine || S.admin;
-      // A group at the top holds groups, not views (Milestone lists no view directly in one), but for the user's private group.
-      out.push(row({ key, depth, icon: I.folder, text: g.name, has: true, menu: edits && (depth > 0 || g.private) ? (x, y) => menuAt(x, y, [{ label: 'New view…', run: () => newXView(g) }], g.name) : null }));
+      const r = row({ key, depth, icon: I.folder, text: g.name, has: true, menu: edits && takesViews(g) ? (x, y) => menuAt(x, y, folderEntries(g), g.name) : null });
+      if (edits && takesViews(g)) takesDropped(r, g);
+      out.push(r);
       if (!(open.has(key) || term)) return;
       for (const inner of g.groups) xRows(inner, depth + 1, mine);
       for (const v of g.views) {
         if (term && !hit(v.name) && !hit(g.name)) continue;
         const k = `xv:${v.id}`;
-        out.push(row({ key: k, depth: depth + 1, icon: I.grid, text: v.name, more: edits ? (x, y) => xviewMenu(v, g, x, y) : null, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(k, true) }], v.name) }));
+        out.push(row({ key: k, depth: depth + 1, icon: I.grid, text: v.name, view: edits ? v.id : null, more: edits ? (x, y) => xviewMenu(v, g, x, y) : null, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(k, true) }], v.name) }));
         if (saveSaid.key === k) beside(out[out.length - 1], saveSaid.text);
       }
     };
     if (xgroups === null) out.push(h('p', { class: 'hint' }, xerror || 'Reading…'));
-    else if (!xgroups.length) out.push(h('p', { class: 'hint' }, 'XProtect has no views for you.'));
+    else if (!xgroups.length) out.push(h('p', { class: 'hint' }, 'There is no view for you.'));
     else for (const g of xgroups) xRows(g, 0, !!g.private);
     const top = treeBox.scrollTop;
     const had = treeBox.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
@@ -442,6 +457,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const stop = rowOf(had) || treeBox.querySelector('.tn.cur') || treeBox.querySelector('.tn');
     stop?.setAttribute('tabindex', '0');
     if (had) rowOf(had)?.focus({ preventScroll: true });
+  }
+
+  /** A folder row takes a view dragged onto it: the view is moved there. */
+  function takesDropped(r, g) {
+    r.addEventListener('dragover', (e) => { if (!e.dataTransfer.types.includes(VIEW_DRAG)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; r.classList.add('drop'); });
+    r.addEventListener('dragleave', () => r.classList.remove('drop'));
+    r.addEventListener('drop', (e) => { r.classList.remove('drop'); const id = e.dataTransfer.getData(VIEW_DRAG); if (!id) return; e.preventDefault(); moveView(id, g); });
   }
 
   // By keyboard, as in the tree of the Configuration: arrows move and unfold, Enter and Space open (with Ctrl or Shift: pick several), the menu key opens the menu.
@@ -457,6 +479,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     else if ((e.key === 'ArrowRight' && folds === 'false') || (e.key === 'ArrowLeft' && folds === 'true')) r.querySelector('.tw').click();
     else if (e.key === 'Enter' || e.key === ' ') r.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, metaKey: e.metaKey }));
     else if (isMenuKey(e)) { const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.bottom })); }
+    else if ((e.key === 'F2' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && keyed(r.dataset.key, e.key)) { /* done by keyed */ }
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.ctrlKey && !e.shiftKey) { /* nothing to fold here: the key is still the tree's, not a step in the recordings */ }
     else return;
     e.preventDefault();
@@ -490,6 +513,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     picked = [];
     return openKey(key);
   });
+  /** F2 renames and Delete deletes a folder or view the user may change, as their menus say; false where the key does nothing. */
+  function keyed(key, which) {
+    const f = key.startsWith('xg:') ? xfolder(key.slice(3)) : null;
+    if (f && (f.mine || S.admin) && !f.g.top) { if (which === 'F2') renameFolder(f.g); else deleteFolder(f.g); return true; }
+    const v = key.startsWith('xv:') ? xfind(key.slice(3)) : null;
+    if (v && (v.mine || S.admin)) { if (which === 'F2') renameXView(v.v); else deleteXView(v.v, v.g); return true; }
+    return false;
+  }
   /** Who opened something is done searching: the whole tree is there again, with the way to the row that was pressed. */
   function endSearch(r = null) {
     if (!term) return;
@@ -512,9 +543,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.button !== 1 || !r) return;
     e.preventDefault();
     const key = r.dataset.key;
-    if (key === 'all' || /^(c|g|v|xv):/.test(key)) endSearch(r);
+    if (key === 'all' || /^(c|g|xv):/.test(key)) endSearch(r);
     if (key.startsWith('c:')) show(camsShown([key.slice(2).split('@')[0]], key), true);
-    else if (key === 'all' || /^(g|v|xv):/.test(key)) openKey(key, true);
+    else if (key === 'all' || /^(g|xv):/.test(key)) openKey(key, true);
   });
 
   /** One camera or several picked ones; a selection is called so in its tab. */
@@ -533,10 +564,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const ids = g ? camsIn(g) : [...cams.keys()];
       return { key, kind: 'group', title: g ? g.name : 'All cameras', layout: 'auto', cells: ids.slice(0, MOST), more: Math.max(0, ids.length - MOST) };
     }
-    if (key.startsWith('v:')) {
-      const v = views.find((x) => x.id === key.slice(2));
-      return v ? { key, kind: 'view', title: v.name, layout: v.layout, grid: v.grid || null, cells: v.cells.map((id) => (id && cams.has(id) ? id : null)), unseen: v.cells.map((id) => (id && !cams.has(id) ? id : null)), view: v } : null;
-    }
     if (key.startsWith('xv:')) {
       const found = xfind(key.slice(3));
       if (!found) return null;
@@ -554,19 +581,18 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // ---------- what a tab holds
-  // A tab keeps what it shows as the link does ("cam/<ids>", "group/<id>", "view/<id>", "xview/<id>"); cameras
-  // dropped into a grid that is no view of one's own are kept as they are ({ temp }).
+  // A tab keeps what it shows as the link does ("cam/<ids>", "group/<id>", "xview/<id>"); cameras dropped into a
+  // grid that is no view are kept as they are ({ temp }). A tab of an own view of an earlier version ("view/<id>") is gone.
   function whatOf(s) {
     if (!s) return null;
     if (s.kind === 'cams') return `cam/${s.cells.join(',')}`;
     if (s.kind === 'group') return `group/${s.key === 'all' ? 'all' : s.key.slice(2)}`;
-    if (s.kind === 'view') return `view/${s.view.id}`;
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
     if (s.kind === 'alarmstats') return 'alarmstats';
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
   }
-  /** What a kept tab shows with what is known now: null when it is gone, undefined while the views of XProtect are still read. */
+  /** What a kept tab shows with what is known now: null when it is gone, undefined while the views are still read. */
   function resolve(what) {
     if (what && typeof what === 'object') {
       const t = what.temp;
@@ -578,27 +604,26 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (kind === 'alarmstats') return statsShown();
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
-    if (kind === 'view' && id) return shownOfKey(`v:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, view: I.grid, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart') };
+  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart') };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
     const one = s.kind === 'cams' && s.cells.length === 1 ? cams.get(s.cells[0]) : null;
-    return { title: s.title, icon: one ? (one.ptz ? I.ptz : I.camera) : s.kind === 'view' && s.view?.shared ? I.shared : KIND_ICON[s.kind] || I.grid };
+    return { title: s.title, icon: one ? (one.ptz ? I.ptz : I.camera) : KIND_ICON[s.kind] || I.grid };
   }
 
   search.addEventListener('input', () => { term = search.value.trim(); paintTree(); });
 
-  // ---------- views: new, save, rename, share, delete
+  // ---------- the dialog of a view
 
-  /** The dialog of a view: its name, its layout, and for administrators whether everyone sees it. Answers the saved view.
-   *  `send(data)` saves somewhere else than the own views (a view of XProtect); the cells are then whatever stands for their contents. */
-  async function viewDialog({ title, label, name = '', grid: from = gridOf('2x2'), shared = false, cells = null, existing = null, onlyLayout = false, send = null }) {
+  /** The dialog of a view: its name (unless `onlyLayout`), its layout, and what `before` adds (the folder of a new one).
+   *  `send(data)` saves it at Milestone and answers the saved view; the cells are whatever stands for their contents. */
+  async function viewDialog({ title, label, name = '', grid: from = gridOf('2x2'), cells = null, onlyLayout = false, before = null, send }) {
     const field = h('ak-field', { label: 'Name', value: name, maxlength: '80' });
-    const had = cells || existing?.cells || [];
+    const had = cells || [];
     const cameras = had.filter(Boolean).length;
     // Cameras keep their place by the order of the cells; those behind the last cell move up while there is room.
     const fitted = (count) => {
@@ -612,46 +637,38 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const tell = (g) => { const n = lost(g.cells.length); fits.textContent = n > 0 ? `${plural(n, 'camera')} of this view ${n === 1 ? 'does' : 'do'} not fit into this layout and ${n === 1 ? 'is' : 'are'} taken out of it.` : ''; fits.hidden = n <= 0; };
     const pick = layoutEditor(from, { aspect: stage.clientHeight > 50 ? stage.clientWidth / stage.clientHeight : 16 / 9, onChange: tell });
     tell(from);
-    const share = h('ak-check', { checked: shared ? true : null }, 'Share with everyone');
     let saved = null;
-    const body = onlyLayout ? [pick.el, fits]
-      : [field, h('div', { class: 'cap' }, 'Layout'), pick.el, fits, S.admin && !send ? share : null];
+    const body = onlyLayout ? [pick.el, fits] : [field, before, h('div', { class: 'cap' }, 'Layout'), pick.el, fits].filter(Boolean);
     await formDialog({ title, body, primary: { label, run: async () => {
       const grid = pick.value;
       const gone = lost(grid.cells.length);
-      const data = { grid, cells: fitted(grid.cells.length), ...(onlyLayout ? {} : { name: field.value.trim(), ...(S.admin && !send ? { shared: !!share.checked } : {}) }) };
-      if (send) saved = await send(data);
-      else {
-        try { saved = (existing ? await put(`viewing/views/${existing.id}`, { ...data, modified: existing.modified }) : await post('viewing/views', data)).view; }
-        catch (e) {
-          if (existing && e.status === 409) { await loadViews().catch(() => {}); if (shown?.view?.id === existing.id) openKey(`v:${existing.id}`); }
-          throw e;
-        }
-        await loadViews();
-      }
+      saved = await send({ grid, cells: fitted(grid.cells.length), ...(onlyLayout ? {} : { name: field.value.trim() }) });
       if (gone > 0) toast(`${plural(gone, 'camera')} did not fit into the layout and ${gone === 1 ? 'was' : 'were'} taken out of the view.`);
     } } });
     return saved;
   }
 
-  async function newView() {
-    const v = await viewDialog({ title: 'New view', label: 'Create' });
-    if (v) { picked = []; openKey(`v:${v.id}`); }
-  }
-
-  /** Keeps some cameras (what is shown, a selection, a group) as a view. */
+  /** Keeps some cameras (what is shown, a selection, a group) as a view at Milestone, in a folder the user chooses (their private group first). */
   async function saveAs(ids, name = '') {
+    if (xgroups === null) { try { await loadX(); } catch { /* said below */ } }
+    const targets = xtargets().sort((a, b) => Number(!!b.g.private) - Number(!!a.g.private));
+    if (!targets.length) { toast('There is no folder you may save a view in.', { kind: 'bad' }); return; }
+    const folder = h('ak-select', { label: 'Folder', value: targets[0].g.id }, targets.map((t) => h('option', { value: t.g.id }, t.way)));
     const list = ids.filter(Boolean);
     const asShown = shown?.cells === ids && !shown.rects;
-    const v = await viewDialog({ title: 'Save as view', label: 'Save', name, grid: asShown ? shown.grid || gridOf(shown.layout, ids.length) : gridOf('auto', list.length), cells: asShown ? ids : list });
-    if (v) { picked = []; toast(`Saved view “${v.name}”`, { kind: 'ok' }); openKey(`v:${v.id}`); }
+    const v = await viewDialog({ title: 'Save as view', label: 'Save', name, grid: asShown ? shown.grid || gridOf(shown.layout, ids.length) : gridOf('auto', list.length), cells: asShown ? ids : list, before: folder, send: async (data) => {
+      const g = folder.value;
+      const r = await post(`viewing/xprotect/groups/${g}/views`, { name: data.name, grid: data.grid, cells: data.cells.map((id) => id || null) });
+      await loadX();
+      open.add(`xg:${g}`);
+      keep('oxc.view.open', JSON.stringify([...open]));
+      return r.view;
+    } });
+    if (v) { picked = []; toast(`Saved view “${v.name}”`, { kind: 'ok' }); openKey(`xv:${v.id}`); }
   }
 
-  // A view the user may change keeps what is done to it: saved at once, one change after the other.
-  let saving = Promise.resolve();
-  const ours = new Map(); // `modified` of a view before a save of ours: the one after it, so saves in a row are not held for somebody else's
   let hintTimer = null;
-  let saveSaid = { key: '', text: '' }; // said on the row of the view (`v:<id>` or `xv:<id>`)
+  let saveSaid = { key: '', text: '' }; // said on the row of the view (`xv:<id>`)
   const hint = (key, text) => {
     clearTimeout(hintTimer);
     saveSaid = { key, text };
@@ -659,68 +676,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (r) beside(r, text);
     if (text === 'Saved') hintTimer = setTimeout(() => hint(key, ''), 2500);
   };
-  function autosave() {
-    const v = shown.view;
-    // A cell that looks empty may hold a camera this user may not see: it stays in the view, unless a camera was put in its place.
-    const data = { cells: shown.cells.map((id, i) => id ?? shown.unseen?.[i] ?? null) };
-    hint(`v:${v.id}`, 'Saving…');
-    let seen = v.modified;
-    saving = saving.then(() => {
-      while (ours.has(seen)) seen = ours.get(seen);
-      return put(`viewing/views/${v.id}`, { ...data, modified: seen });
-    }).then((r) => {
-      ours.set(seen, r.view.modified);
-      views = views.map((x) => (x.id === v.id ? r.view : x));
-      if (shown?.view?.id === v.id) shown.view = r.view;
-      hint(`v:${v.id}`, 'Saved');
-      if (!dead) paintTree(); // its row and its menu are of the view as it is now
-    }, async (e) => {
-      hint(`v:${v.id}`, '');
-      toast(`“${v.name}” could not be saved: ${e.message}`, { kind: 'bad' });
-      // The page shows what was not saved: it shows the view as the service has it again.
-      try { await loadViews(); } catch { /* shown as it is */ }
-      if (!dead && shown?.view?.id === v.id) openKey(`v:${v.id}`);
-    });
-  }
 
-  function viewMenu(listed, x, y) {
-    // The view as it is now: the row was painted before what was dropped into the view was saved.
-    const v = views.find((one) => one.id === listed.id) || listed;
-    const current = async () => { await saving; return views.find((one) => one.id === v.id) || v; };
-    const again = () => { if (shown?.view?.id === v.id) openKey(`v:${v.id}`); else paintTree(); };
-    const change = (data, text) => working(text, async () => { await put(`viewing/views/${v.id}`, data); await loadViews(); again(); });
-    menuAt(x, y, [
-      { label: 'Rename…', run: async () => {
-        const name = h('ak-field', { label: 'Name', value: v.name, maxlength: '80' });
-        await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await put(`viewing/views/${v.id}`, { name: name.value.trim() }); await loadViews(); again(); } } });
-      } },
-      { label: 'Change layout…', run: async () => { const now = await current(); if (await viewDialog({ title: `Layout of ${now.name}`, label: 'Change', grid: now.grid || gridOf(now.layout, now.cells.length), existing: now, onlyLayout: true })) again(); } },
-      { label: 'Duplicate', run: () => working('Duplicating the view…', async () => {
-        const names = new Set(views.map((x) => x.name.toLowerCase()));
-        let name = `${v.name} (copy)`;
-        for (let n = 2; names.has(name.toLowerCase()); n++) name = `${v.name} (copy ${n})`;
-        const now = await current();
-        const made = (await post('viewing/views', { name: name.slice(0, 80), ...(now.grid ? { grid: now.grid } : { layout: now.layout }), cells: now.cells })).view;
-        await loadViews();
-        openKey(`v:${made.id}`);
-      }) },
-      S.admin ? { label: v.shared ? 'Stop sharing' : 'Share with everyone', run: () => change({ shared: !v.shared }, v.shared ? 'Making the view private…' : 'Sharing the view…') } : null,
-      { label: 'Delete…', danger: true, run: async () => {
-        if (await confirmDialog(`The view is deleted${v.shared ? ' for everyone' : ''}. The cameras stay as they are.`, { title: `Delete view “${v.name}”?`, ok: 'Delete view', danger: true, run: async () => {
-          await del(`viewing/views/${v.id}`);
-          await loadViews();
-          tabs.drop((w) => w === `view/${v.id}`);
-          paintTree();
-        } })) toast(`Deleted view “${v.name}”`, { kind: 'ok' });
-      } },
-    ], v.name);
-  }
+  // ---------- views and their folders: new, save, rename, move, delete
+  // Saved to Milestone with the user's own login, which decides. Another layout, other cells or another folder make
+  // the view anew under a new id (the service deletes the old one after): the tree and the tabs follow the new id.
 
-  // ---------- views of XProtect: new, save, rename, delete
-  // Saved to Milestone with the user's own login, which decides. Another layout or other cells make the view
-  // anew under a new id (the service deletes the old one after): the tree and the tabs follow the new id.
-
-  /** Reads the views of XProtect again; tabs in the back say the names as they are now. */
+  /** Reads the views again; tabs in the back say the names as they are now. */
   async function loadX() {
     const x = await get('viewing/xprotect');
     if (dead) return;
@@ -730,14 +691,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const t of tabs.all()) if (t !== tabs.active && t.shown?.kind === 'xview') { const r = shownOfKey(t.shown.key); if (r) { renamed ||= r.title !== t.shown.title; t.shown = r; } }
     if (renamed) { tabs.paint(); tabs.save(); }
   }
-  /** What a cell of a view of XProtect is to show, as the service takes it: a camera put in, nothing, or what cell n showed before. */
+  /** What a cell of a view is to show, as the service takes it: a camera put in, nothing, or what cell n showed before. */
   const xcellsOf = (s) => s.cells.map((id, i) => {
     if (s.dash?.[i] && s.dashChanged?.[i]) return { dashboard: s.dash[i] };
     const was = s.from[i];
     if (id) return was !== null && s.view.cells[was]?.camera === id ? { keep: was } : id;
     return was !== null ? { keep: was } : null;
   });
-  const xmoved = new Map(); // id of a view of XProtect → the id it was made anew under
+  const xmoved = new Map(); // id of a view → the id it was made anew under
   const xnow = (id) => { for (let n = 0; xmoved.has(id) && n < 50; n++) id = xmoved.get(id); return id; };
   /** After a save: the view under its id now, in every tab that showed it. */
   async function afterX(r, oldId) {
@@ -756,7 +717,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   async function failedX(e, oldId) {
     if (e.body?.made?.id) { try { await afterX({ view: { id: e.body.made.id }, replaced: oldId }, oldId); } catch { /* shown as it is */ } }
   }
-  /** The entries of the menu of an empty cell or a dashboard cell of a view of XProtect. */
+  /** The entries of the menu of an empty cell or a dashboard cell of a view. */
   function dashEntries(i) {
     const s = shown;
     const box = cells[i]?.box;
@@ -776,7 +737,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     } }];
     return s.other?.[i] || s.unseen?.[i] ? [] : [{ label: 'Put a dashboard here…', icon: 'dashboard', run: edit }];
   }
-  // Cameras dropped into a view of XProtect, or taken out of it, are saved at once, one save after the other.
+  // Cameras dropped into a view, or taken out of it, are saved at once, one save after the other.
   let xsaving = Promise.resolve();
   function xautosave() {
     const s = shown;
@@ -799,7 +760,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (!dead && back) { shown = back; tabs.update(shown); render(); paintTree(); }
     });
   }
-  /** A layout of XProtect (places in thousandths) as squares of the editor, when it is one: else as many equal cells. */
+  /** A layout of Milestone (places in thousandths) as squares of the editor, when it is one: else as many equal cells. */
   function gridOfRects(rects) {
     let best = null;
     for (let rows = 1; rows <= SIDE; rows++) {
@@ -824,39 +785,94 @@ export function mountViewing({ tools, target = '', configure = null }) {
     } });
     if (v) { open.add(`xg:${g.id}`); keep('oxc.view.open', JSON.stringify([...open])); picked = []; openKey(`xv:${v.id}`); }
   }
+  // A save may make the view anew under another id meanwhile: the actions work on the id it has once that save is done.
+  const xnowShown = (v) => shownOfKey(`xv:${xnow(v.id)}`);
+  async function renameXView(v) {
+    const name = h('ak-field', { label: 'Name', value: v.name, maxlength: '80' });
+    await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await xsaving; const s = xnowShown(v); if (!s) throw new Error('This view no longer exists'); const id = xnow(v.id); await afterX(await put(`viewing/xprotect/views/${id}`, { name: name.value.trim(), seen: s.view.modified }), id); } } });
+  }
+  async function deleteXView(v, g) {
+    if (await confirmDialog(`The view is deleted at Milestone, for everyone who sees ${g.private ? 'it' : `the folder ${g.name}`}. The cameras stay as they are.`, { title: `Delete view “${v.name}”?`, ok: 'Delete view', danger: true, run: async () => {
+      await xsaving;
+      const id = xnow(v.id);
+      await del(`viewing/xprotect/views/${id}`);
+      await loadX();
+      tabs.drop((w) => w === `xview/${id}` || w === `xview/${v.id}`);
+      paintTree();
+    } })) toast(`Deleted view “${v.name}”`, { kind: 'ok' });
+  }
+  /** Moves a view into another folder: Milestone makes it anew there and the old one is deleted (the service does both). */
+  async function moveView(viewId, g) {
+    await xsaving;
+    const id = xnow(viewId);
+    const found = xfind(id);
+    if (!found || found.g.id === g.id) return;
+    const { v } = found;
+    const ok = await working(`Moving “${v.name}” to “${g.name}”…`, async () => {
+      let r;
+      try { r = await post(`viewing/xprotect/views/${id}/move`, { group: g.id, seen: v.modified }); } catch (e) { await failedX(e, id); throw e; }
+      open.add(`xg:${g.id}`);
+      keep('oxc.view.open', JSON.stringify([...open]));
+      await afterX(r, id);
+    });
+    if (ok) toast(`Moved view “${v.name}” to “${g.name}”`, { kind: 'ok' });
+  }
+  async function moveTo(v, g) {
+    const items = xtargets().filter((t) => t.g.id !== g.id).map((t) => ({ id: t.g.id, name: t.g.name, sub: t.way, icon: 'folder' }));
+    if (!items.length) { toast('There is no other folder you may move this view to.', { kind: 'bad' }); return; }
+    const p = await pickDialog({ title: `Move “${v.name}” to`, primary: 'Move', many: false, items, placeholder: 'Search folders…', label: 'Folders', need: 'Choose a folder.' });
+    const to = p?.[0] && xfolder(p[0].id);
+    if (to) await moveView(v.id, to.g);
+  }
   function xviewMenu(v, g, x, y) {
     const key = `xv:${v.id}`;
-    // A save may make the view anew under another id meanwhile: the actions work on the id it has once that save is done.
-    const now = () => shownOfKey(`xv:${xnow(v.id)}`);
     menuAt(x, y, [
       { label: 'Open in new tab', run: () => openKey(key, true) },
-      { label: 'Rename…', run: async () => {
-        const name = h('ak-field', { label: 'Name', value: v.name, maxlength: '80' });
-        await formDialog({ title: 'Rename view', body: [name], primary: { label: 'Rename', run: async () => { await xsaving; const s = now(); if (!s) throw new Error('This view no longer exists'); const id = xnow(v.id); await afterX(await put(`viewing/xprotect/views/${id}`, { name: name.value.trim(), seen: s.view.modified }), id); } } });
-      } },
+      { label: 'Rename…', key: 'F2', run: () => renameXView(v) },
       { label: 'Change layout…', run: async () => {
         await xsaving;
-        const s = now();
+        const s = xnowShown(v);
         if (!s) return;
-        // What each cell shows goes along with it: by the order of the cells, as with a view of one's own.
+        // What each cell shows goes along with it, by the order of the cells.
         const tokens = s.view.cells.map((c, i) => (c.camera || c.other || s.cells[i] ? { from: i } : null));
         await viewDialog({ title: `Layout of ${s.title}`, label: 'Change', grid: gridOfRects(s.rects), cells: tokens, onlyLayout: true, send: async (data) => {
           const cells = data.cells.map((t) => (t ? { keep: t.from } : null));
           const id = xnow(v.id); try { const r = await put(`viewing/xprotect/views/${id}`, { grid: data.grid, cells, seen: s.view.modified }); await afterX(r, id); return r.view; } catch (e) { await failedX(e, id); throw e; }
         } });
       } },
-      { label: 'Delete…', danger: true, run: async () => {
-        if (await confirmDialog(`The view is deleted in XProtect, for everyone who sees ${g.private ? 'it' : `the group ${g.name}`}. The cameras stay as they are.`, { title: `Delete view “${v.name}”?`, ok: 'Delete view', danger: true, run: async () => {
-          await xsaving;
-          const id = xnow(v.id);
-          await del(`viewing/xprotect/views/${id}`);
-          await loadX();
-          tabs.drop((w) => w === `xview/${id}` || w === `xview/${v.id}`);
-          paintTree();
-        } })) toast(`Deleted view “${v.name}”`, { kind: 'ok' });
-      } },
+      { label: 'Move to…', run: () => moveTo(v, g) },
+      { label: 'Delete…', danger: true, key: 'Del', run: () => deleteXView(v, g) },
     ], v.name);
   }
+
+  // A folder: views and folders are made in it; one inside another is renamed, and deleted while it is empty.
+  async function newFolder(g) {
+    const name = h('ak-field', { label: 'Name', maxlength: '80' });
+    await formDialog({ title: `New folder in ${g.name}`, body: [name], primary: { label: 'Create', run: async () => {
+      await post(`viewing/xprotect/groups/${g.id}/groups`, { name: name.value.trim() });
+      await loadX();
+      open.add(`xg:${g.id}`);
+      keep('oxc.view.open', JSON.stringify([...open]));
+      paintTree();
+    } } });
+  }
+  async function renameFolder(g) {
+    const name = h('ak-field', { label: 'Name', value: g.name, maxlength: '80' });
+    await formDialog({ title: 'Rename folder', body: [name], primary: { label: 'Rename', run: async () => { await put(`viewing/xprotect/groups/${g.id}`, { name: name.value.trim() }); await loadX(); paintTree(); } } });
+  }
+  async function deleteFolder(g) {
+    if (await confirmDialog('The folder is deleted at Milestone. Only an empty folder is deleted.', { title: `Delete folder “${g.name}”?`, ok: 'Delete folder', danger: true, run: async () => {
+      await del(`viewing/xprotect/groups/${g.id}`);
+      await loadX();
+      paintTree();
+    } })) toast(`Deleted folder “${g.name}”`, { kind: 'ok' });
+  }
+  const folderEntries = (g) => [
+    { label: 'New view…', run: () => newXView(g) },
+    { label: 'New folder…', run: () => newFolder(g) },
+    g.top ? null : { label: 'Rename…', key: 'F2', run: () => renameFolder(g) },
+    g.top ? null : { label: 'Delete…', danger: true, key: 'Del', run: () => deleteFolder(g) },
+  ];
 
   // ---------- the grid
 
@@ -1138,7 +1154,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
         mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name)), ' preset') : null,
         cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
-        shown.kind === 'view' && shown.view.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; autosave(); render(); }) : null,
         shown.kind === 'xview' && shown.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); putPlay(c, p); } }
@@ -1191,8 +1206,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     button.classList.toggle('on', !!c.ptz);
   }
 
-  // A view of XProtect and a shared view of somebody else are shown as they are: nothing is dropped into them (they can be saved as a view of one's own).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && !(shown.kind === 'xview' && !shown.canEdit) && !(shown.kind === 'view' && !shown.view.canEdit);
+  // A view the user may not change is shown as it is: nothing is dropped into it (it can be saved as another view).
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && !(shown.kind === 'xview' && !shown.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1200,39 +1215,34 @@ export function mountViewing({ tools, target = '', configure = null }) {
     while (next.length < cells.length) next.push(null);
     // The first camera goes where it was dropped, the others into the cells after it.
     known.slice(0, cells.length).forEach((id, n) => { next[(i + n) % cells.length] = id; });
-    if (shown.kind === 'view' && shown.view.canEdit) {
-      // A camera put into a cell that holds one the user may not see takes its place.
-      const unseen = (shown.unseen || []).map((id, n) => (next[n] ? null : id));
-      shown = { ...shown, cells: next, unseen };
-      autosave();
-    } else if (shown.kind === 'xview') {
-      // Into a view of XProtect: what the cells showed before gives way to the cameras put in, and the view is saved (made anew).
+    if (shown.kind === 'xview') {
+      // Into a view: what the cells showed before gives way to the cameras put in, and the view is saved (made anew).
       const touched = (n) => next[n] !== shown.cells[n];
       shown = { ...shown, cells: next, unseen: shown.unseen.map((id, n) => (touched(n) ? null : id)), other: shown.other.map((o, n) => (touched(n) ? null : o)), dash: shown.dash?.map((o, n) => (touched(n) ? null : o)), from: shown.from.map((f, n) => (touched(n) ? null : f)) };
       xautosave();
     }
     // Anything else is a grid for now: it stays until something else is picked, or it is saved as a view.
-    else shown = { ...shown, key: 'temp', kind: 'temp', title: shown.kind === 'view' || shown.kind === 'xview' ? `${shown.title} (changed, not saved)` : shown.kind === 'temp' ? shown.title : 'Selection', view: null, cells: next, unseen: null, more: 0 };
+    else shown = { ...shown, key: 'temp', kind: 'temp', title: shown.kind === 'xview' ? `${shown.title} (changed, not saved)` : shown.kind === 'temp' ? shown.title : 'Selection', view: null, cells: next, unseen: null, more: 0 };
     tabs.update(shown);
     sel = i;
     render();
     paintTree();
   }
 
-  // What is shown and is no view of the user's own can be kept as one.
-  const keepable = () => !!shown && (shown.kind !== 'view' || !shown.view.canEdit) && shown.cells.some(Boolean);
-  const others = () => (shown?.kind === 'view' && !shown.view.canEdit) || (shown?.kind === 'xview' && !shown.canEdit);
+  // What is shown can be kept as a view.
+  const keepable = () => !!shown && shown.cells.some(Boolean);
+  const others = () => shown?.kind === 'xview' && !shown.canEdit;
   const keepShown = () => saveAs(shown.cells, shown.kind === 'cams' || shown.kind === 'temp' ? '' : shown.title);
-  /** Under the tree, while a view of somebody else is shown (of XProtect, or shared): whose it is, and that it can be kept as an own one.
+  /** Under the tree, while a view the user may not change is shown: that it can be kept as another one.
    *  Cameras, a group or a selection have no such line: "Save as view…" is in the menu of their row and in the one of the pictures. */
   function paintPick() {
     pickBar.hidden = !(keepable() && others());
-    if (!pickBar.hidden) fill(pickBar, h('span', { class: 'grow' }, shown.kind === 'xview' ? 'A view of XProtect' : `A shared view of ${shown.view.owner}`), h('button', { class: 'pill tiny', type: 'button', onclick: keepShown }, 'Save as view…'));
+    if (!pickBar.hidden) fill(pickBar, h('span', { class: 'grow' }, 'A view you may not change'), h('button', { class: 'pill tiny', type: 'button', onclick: keepShown }, 'Save as view…'));
   }
 
   /** Shows what was picked (in the tree, by a link): in the open tab, or in a new one when it is pinned or `fresh` is asked for. A running sequence ends. */
   function show(next, fresh = false, here = false) {
-    pendingX = null; // something else was picked while the views of XProtect were still read
+    pendingX = null; // something else was picked while the views were still read
     tabs.stop();
     if (next) tabs.put(next, fresh ? 'new' : here ? 'here' : 'auto');
     apply(next ? tabs.active?.shown || next : null);
@@ -1260,9 +1270,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const base = { key: 'wall', kind: 'wall', title: word.name || 'XVideo-Wall', wall: word.entry, more: 0, unseen: null, other: null, view: null, blank: false };
     const alone = (text, blank = false) => ({ ...base, layout: '1', cells: [null], other: [text], blank });
     if (s.kind === 'blank') return alone('', true);
-    if (s.kind === 'view' || s.kind === 'xview') {
-      const r = s.id ? shownOfKey(`${s.kind === 'view' ? 'v' : 'xv'}:${s.id}`) : null;
-      if (!r) return alone(s.kind === 'xview' && xgroups === null ? 'The views of XProtect are still read' : 'A view that is not yours to see, or gone');
+    if (s.kind === 'view') return alone('A view that is gone'); // an own view of an earlier version
+    if (s.kind === 'xview') {
+      const r = s.id ? shownOfKey(`xv:${s.id}`) : null;
+      if (!r) return alone(xgroups === null ? 'The views are still read' : 'A view that is not yours to see, or gone');
       return { ...r, ...base, cells: [...r.cells], unseen: r.unseen ? [...r.unseen] : null, other: r.other ? [...r.other] : null };
     }
     // A camera the user may not see comes as nothing (the service leaves it out): its cell says so.
@@ -1630,13 +1641,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // A link to what is gone, or not this user's to see, says so; the open tab stays.
     const opens = (key, what) => { if (shownOfKey(key)) { openKey(key); return true; } if (!quiet) toast(`The ${what} of this link is not yours to see, or gone.`, { kind: 'warn' }); return false; };
     if (kind === 'group' && id && opens(id === 'all' ? 'all' : `g:${id}`, 'camera group')) return undefined;
-    if (kind === 'view' && views.some((v) => v.id === id)) return openKey(`v:${id}`);
-    // A view that was made elsewhere since the list was read.
-    if (kind === 'view' && id) return loadViews().then(() => { if (!opens(`v:${id}`, 'view')) openTarget(''); }, () => openTarget(''));
+    // An own view of an earlier version: they are gone.
+    if (kind === 'view' && id && !quiet) toast('The view of this link is gone.', { kind: 'warn' });
     if (kind === 'xview' && id) {
       if (xgroups === null) {
         pendingX = { id, quiet };
-        if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // not left at "Reading the cameras" until the views of XProtect are read
+        if (!applied) apply(tabs.active ? tabs.active.shown ?? null : null); // not left at "Reading the cameras" until the views are read
         return undefined;
       }
       if (opens(`xv:${id}`, 'view')) return undefined;
@@ -1649,20 +1659,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   // ---------- reading
 
-  async function loadViews() {
-    const got = (await get('viewing/views')).views.sort(byNameOf);
-    if (dead) return; // the tabs are kept by user: not those of one who is gone
-    views = got;
-    // The tabs in the back say the names of their views as they are now; the open one is shown anew by who read the list.
-    let renamed = false;
-    for (const t of tabs.all()) if (t !== tabs.active && t.shown?.kind === 'view') { const r = shownOfKey(`v:${t.shown.view.id}`); if (r) { renamed ||= r.title !== t.shown.title; t.shown = r; } }
-    if (renamed) { tabs.paint(); tabs.save(); }
-  }
   (async () => {
     fill(grid, h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' }));
     for (let wait = 5000; !loaded; wait = Math.min(wait * 2, 60000)) {
       try {
-        const [c] = await Promise.all([get('viewing/cameras'), loadViews()]);
+        const c = await get('viewing/cameras');
         if (dead) return;
         cams = new Map(c.cameras.map((x) => [x.id, x]));
         playMost = Number(c.limits?.cells) || playMost;
@@ -1687,7 +1688,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     readStates();
     if (wallLater) { const w = wallLater; wallLater = null; wallWord(w); }
     const xviewsRead = () => {
-      // Tabs of views of XProtect could be worked out only now.
+      // Tabs of views could be worked out only now.
       const waiting = tabs.all().filter((t) => !t.shown && typeof t.what === 'string' && t.what.startsWith('xview/'));
       const gone = waiting.filter((t) => { const r = resolve(t.what); if (r) t.shown = r; return !r; });
       const was = tabs.active;
@@ -1697,11 +1698,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (tabs.active !== was || (waiting.includes(was) && was.shown)) return apply(tabs.active?.shown ?? null);
       return paintTree();
     };
-    // Only a refusal or "not there" says the views of XProtect are not to be had: else the tabs of them wait, and they are asked for again.
+    // Only a refusal or "not there" says the views are not to be had: else the tabs of them wait, and they are asked for again.
     let xwait = 15000;
     const readX = () => get('viewing/xprotect').then((x) => { if (dead) return; xerror = ''; xgroups = x.groups; xviewsRead(); }, (e) => {
       if (dead) return;
-      if (e.status === 403 || e.status === 404) { xerror = e.status === 403 ? 'Milestone does not let you read the views of XProtect.' : e.message; xgroups = []; xviewsRead(); xgroups = null; return; }
+      if (e.status === 403 || e.status === 404) { xerror = e.status === 403 ? 'Milestone does not let you read the views.' : e.message; xgroups = []; xviewsRead(); xgroups = null; return; }
       xerror = e.message;
       paintTree();
       xTimer = setTimeout(readX, xwait);

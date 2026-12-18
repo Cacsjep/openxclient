@@ -1,5 +1,6 @@
-//! The Viewing mode: the cameras a user may look at with their groups, saved views, the views
-//! of XProtect (made, saved and deleted in Milestone), recordings (archive.rs), the timeline and PTZ (ptz.rs).
+//! The Viewing mode: the cameras a user may look at with their groups, the views of XProtect and
+//! their folders (Milestone's view groups: made, saved, moved and deleted in Milestone), recordings
+//! (archive.rs), the timeline and PTZ (ptz.rs).
 //! Lists are read from Milestone with the login of who is signed in, so they hold what that
 //! user may read; what may be done with each camera comes from `Me::sees`.
 
@@ -11,14 +12,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{bad, conflict, cookie, done, fail, not_found, ApiError, App, Me, Who, NO_PLAYBACK, R};
 use crate::milestone::Visible;
-use crate::models::{Grid, SavedView, LAYOUTS};
+use crate::models::Grid;
 use crate::report::natural;
 
 const VIEW_NAME_AT_MOST: usize = 80;
@@ -108,117 +108,6 @@ pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R 
     Ok(Json(json!({ "cameras": cameras, "groups": tree, "limits": { "cells": app.archive.limits.max_cells, "exportMinutes": app.exports.limits.span_ms / 60_000 } })))
 }
 
-// ---------- saved views
-
-fn view_out(v: &SavedView, me: &Me) -> Value {
-    let mine = v.owner.eq_ignore_ascii_case(&me.user);
-    json!({ "id": v.id, "name": v.name, "layout": v.layout, "grid": v.grid, "cells": v.cells, "shared": v.shared, "owner": v.owner, "mine": mine, "canEdit": mine || (v.shared && me.admin), "modified": v.modified })
-}
-
-/// `GET /api/viewing/views`: the user's own views and those shared with everyone.
-pub async fn views(State(app): State<App>, Extension(me): Extension<Me>) -> R {
-    let mut all: Vec<SavedView> = app.store.views().into_iter().filter(|v| v.shared || v.owner.eq_ignore_ascii_case(&me.user)).collect();
-    all.sort_by(|a, b| natural(&a.name, &b.name));
-    Ok(Json(json!({ "views": all.iter().map(|v| view_out(v, &me)).collect::<Vec<_>>(), "layouts": LAYOUTS.iter().map(|l| l.0).collect::<Vec<_>>() })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewAsked {
-    name: Option<String>,
-    layout: Option<String>,
-    grid: Option<Grid>,
-    cells: Option<Vec<Option<String>>>,
-    shared: Option<bool>,
-    /// The `modified` of the view the page changed.
-    modified: Option<DateTime<Utc>>,
-}
-
-/// Puts what was asked into a view, or says what is wrong with it.
-pub(crate) fn fill(view: &mut SavedView, ask: ViewAsked, admin: bool, others: &[SavedView]) -> Result<(), ApiError> {
-    if let Some(name) = ask.name {
-        let name = name.trim().to_string();
-        if name.is_empty() || name.chars().count() > VIEW_NAME_AT_MOST {
-            return Err(bad(format!("A view needs a name of at most {VIEW_NAME_AT_MOST} characters")));
-        }
-        view.name = name;
-    }
-    if view.name.is_empty() {
-        return Err(bad("A view needs a name"));
-    }
-    if let Some(layout) = ask.layout {
-        if !LAYOUTS.iter().any(|l| l.0 == layout) {
-            return Err(bad("This layout is not known"));
-        }
-        view.layout = layout;
-        view.grid = None;
-    }
-    // A layout of one's own comes as its squares and cells, and is kept only when it is whole.
-    if let Some(grid) = ask.grid {
-        grid.check().map_err(bad)?;
-        view.layout = "custom".into();
-        view.grid = Some(grid);
-    }
-    let count = view.grid.as_ref().map(|g| g.cells.len()).unwrap_or_else(|| LAYOUTS.iter().find(|l| l.0 == view.layout).map_or(4, |l| l.1));
-    if let Some(cells) = ask.cells {
-        if cells.len() > CELLS_AT_MOST {
-            return Err(bad(format!("A view has at most {CELLS_AT_MOST} cells")));
-        }
-        view.cells = cells.into_iter().map(|c| c.filter(|id| !id.trim().is_empty()).map(|id| camera_id(&id)).transpose()).collect::<Result<_, _>>()?;
-    }
-    view.cells.resize(count, None);
-    if let Some(shared) = ask.shared {
-        if shared != view.shared && !admin {
-            return Err(fail(StatusCode::FORBIDDEN, "Only administrators can share a view with everyone, or stop sharing it"));
-        }
-        view.shared = shared;
-    }
-    // Two views with one name in the same list could not be told apart.
-    if others.iter().any(|o| o.id != view.id && o.name.eq_ignore_ascii_case(&view.name) && ((o.shared && view.shared) || (!o.shared && !view.shared && o.owner.eq_ignore_ascii_case(&view.owner)))) {
-        return Err(conflict(format!("There is a view named {} already", view.name)));
-    }
-    Ok(())
-}
-
-pub async fn create_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(ask): Json<ViewAsked>) -> R {
-    let mut view = SavedView { owner: me.user.clone(), ..SavedView::default() };
-    let _editing = app.store.editing();
-    fill(&mut view, ask, me.admin, &app.store.views())?;
-    super::kept(app.store.try_save_view(&mut view))?;
-    app.store.audit(&who, "View saved", &format!("{}{}", view.name, if view.shared { " (shared with everyone)" } else { "" }), true);
-    Ok(Json(json!({ "ok": true, "view": view_out(&view, &me) })))
-}
-
-/// A view the user may change: their own, or a shared one for an administrator.
-fn editable(app: &App, me: &Me, id: &str) -> Result<SavedView, ApiError> {
-    let id = Uuid::parse_str(id).map_err(|_| not_found("This view"))?;
-    let view = app.store.views().into_iter().find(|v| v.id == id).filter(|v| v.shared || v.owner.eq_ignore_ascii_case(&me.user)).ok_or_else(|| not_found("This view"))?;
-    if !(view.owner.eq_ignore_ascii_case(&me.user) || (view.shared && me.admin)) {
-        return Err(fail(StatusCode::FORBIDDEN, "A view that is shared with everyone can only be changed by administrators"));
-    }
-    Ok(view)
-}
-
-pub async fn update_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<ViewAsked>) -> R {
-    let _editing = app.store.editing();
-    let mut view = editable(&app, &me, &id)?;
-    // Only a shared view is changed by several people.
-    if view.shared {
-        super::unchanged_since(ask.modified, view.modified, "This view", "It is shown as it is now; make the change again.")?;
-    }
-    fill(&mut view, ask, me.admin, &app.store.views())?;
-    super::kept(app.store.try_save_view(&mut view))?;
-    app.store.audit(&who, "View saved", &format!("{}{}", view.name, if view.shared { " (shared with everyone)" } else { "" }), true);
-    Ok(Json(json!({ "ok": true, "view": view_out(&view, &me) })))
-}
-
-pub async fn delete_view(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
-    let view = editable(&app, &me, &id)?;
-    super::kept(app.store.try_delete_view(view.id))?;
-    app.store.audit(&who, "View deleted", &view.name, true);
-    done()
-}
-
 // ---------- the views of XProtect
 
 /// The number of a tag like `<X>250</X>` inside a piece of XML.
@@ -264,14 +153,16 @@ pub(crate) fn xprotect_view(v: &Value) -> Value {
     json!({ "id": v["id"].as_str().map(str::to_lowercase), "name": v["name"].as_str().or(v["displayName"].as_str()).unwrap_or(""), "modified": v["lastModified"], "cells": cells })
 }
 
-fn xprotect_group(g: &Value) -> Option<Value> {
-    let mut groups: Vec<Value> = g["viewGroups"].as_array().map(|a| a.iter().filter_map(xprotect_group).collect()).unwrap_or_default();
+/// A view group as the page shows it, a folder of views. `top`: it is in no other group.
+fn xprotect_group(g: &Value, top: bool) -> Option<Value> {
+    let mut groups: Vec<Value> = g["viewGroups"].as_array().map(|a| a.iter().filter_map(|inner| xprotect_group(inner, false)).collect()).unwrap_or_default();
     groups.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     let mut views: Vec<Value> = g["views"].as_array().map(|a| a.iter().map(xprotect_view).filter(|v| v["cells"].as_array().is_some_and(|c| !c.is_empty())).collect()).unwrap_or_default();
     views.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     // The user's private group is shown as Milestone's clients show it, also while it is empty: a new view goes there.
+    // So is a folder inside another one: views and folders are made in it. An empty group at the top (a role's) is left out.
     let private = crate::milestone::is_private_group(g);
-    (private || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private" } else { g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("") }, "private": private, "groups": groups, "views": views }))
+    (private || !top || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private" } else { g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("") }, "private": private, "top": top, "groups": groups, "views": views }))
 }
 
 /// `GET /api/viewing/xprotect`: the view groups of XProtect the user may read, with their
@@ -289,7 +180,7 @@ pub async fn xprotect(Extension(me): Extension<Me>) -> R {
             }
         }
     }
-    let mut groups: Vec<Value> = node["array"].as_array().map(|a| a.iter().filter_map(xprotect_group).collect()).unwrap_or_default();
+    let mut groups: Vec<Value> = node["array"].as_array().map(|a| a.iter().filter_map(|g| xprotect_group(g, true)).collect()).unwrap_or_default();
     // The private group first, as in the Smart Client.
     groups.sort_by(|a, b| b["private"].as_bool().cmp(&a["private"].as_bool()).then_with(|| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""))));
     Ok(Json(json!({ "groups": groups })))
@@ -304,7 +195,8 @@ pub async fn xprotect(Extension(me): Extension<Me>) -> R {
 // that changes more than the name makes the view anew in its group and deletes the old one
 // after: a failure never loses the view, at worst both are there.
 
-/// How often a user changes views of XProtect in a minute, at most (new, saved, deleted).
+/// How often a user changes views of XProtect and their folders in a minute, at most (new, saved,
+/// moved, deleted, renamed).
 const XVIEW_CHANGES_A_MINUTE: u32 = 30;
 const CUSTOM_LAYOUT: &str = "VideoOS.RemoteClient.Application.Data.ViewLayouts.ViewLayoutCustom, VideoOS.RemoteClient.Application";
 const CAMERA_ITEM: &str = "VideoOS.RemoteClient.Application.Data.ContentTypes.CameraContentType.CameraViewItem, VideoOS.RemoteClient.Application";
@@ -693,15 +585,186 @@ pub async fn delete_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     done()
 }
 
+#[derive(Deserialize)]
+pub struct MoveAsked {
+    /// The folder (view group) the view goes into.
+    group: String,
+    /// Milestone's time of the last change of the view as the page had it.
+    seen: Option<String>,
+}
+
+/// `POST /api/viewing/xprotect/views/{id}/move`: a view of XProtect into another folder. Milestone
+/// has no move for a view, so it is made anew there, whole (every cell as it was), and the old one
+/// is deleted after; when that delete fails both are there, and the answer and Activity say so.
+pub async fn move_xview(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<MoveAsked>) -> R {
+    let id = super::devadmin::guid(id.trim(), "This view")?;
+    let to = super::devadmin::guid(ask.group.trim(), "This folder")?;
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    let old = xview_now(&me, &id).await?;
+    let name = old["name"].as_str().unwrap_or("").to_string();
+    let from = old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
+    let from_name = group_name(&me, &from).await;
+    let target = me.client.view_group(&to).await.map_err(super::gone("This folder"))?;
+    let to_name = if target.private { "Private".to_string() } else { target.name.clone() };
+    let detail = format!("{from_name} / {name} -> {to_name}");
+    let refused = |e: ApiError| { super::note_refused(&app, &who, "XProtect view moved", &detail, &e); e };
+    if ask.seen.as_deref().is_some_and(|seen| old["lastModified"].as_str() != Some(seen)) {
+        return Err(refused(conflict("This view was changed by somebody else meanwhile. It is shown as it is now; make the change again.")));
+    }
+    if to == from {
+        return Err(refused(bad("The view is in this folder already.")));
+    }
+    if target.top && !own_private(&target, me.client.milestone_name()) {
+        return Err(refused(bad("Views are made in the private group or in a group inside a top group.")));
+    }
+    // A name the folder has already is refused before anything is sent: Milestone takes no second one.
+    named_twice(&names_in(&me, &to).await.map_err(&refused)?, &name, "").map_err(&refused)?;
+    let mut before = old["viewItem"].as_array().cloned().unwrap_or_default();
+    before.sort_by_key(|i| i["viewItemPosition"].as_u64().unwrap_or(u64::MAX));
+    let items: Vec<Value> = before.iter().map(|i| json!({ "viewItemDefinitionXml": kept_item(i["viewItemDefinitionXml"].as_str().unwrap_or(""), &Uuid::new_v4().to_string()) })).collect();
+    let mut body = json!({ "name": name, "shortcut": old["shortcut"].as_str().unwrap_or(""), "clientId": Uuid::new_v4().to_string(), "viewItem": items });
+    for key in ["viewLayoutType", "layoutCustomId", "layoutIcon", "layoutViewItems"] {
+        body[key] = old[key].clone();
+    }
+    let (new_id, view) = make_xview(&me, &to, body).await.map_err(&refused)?;
+    if let Err(e) = drop_xview(&app, &me, &who, &id, &name).await.or_else(|e| if e.0 == StatusCode::NOT_FOUND { Ok(()) } else { Err(e) }) {
+        let why = e.1["error"].as_str().unwrap_or("Milestone gave no reason").trim_end_matches('.').to_string();
+        super::note_refused(&app, &who, "XProtect view moved", &format!("{detail}; made there, but the old view could not be deleted, both are there"), &e);
+        return Err(ApiError(StatusCode::BAD_GATEWAY, json!({ "error": format!("The view was made in “{to_name}”, but the old one could not be deleted: {why}. Both are there now; delete the one that is not wanted."), "made": { "id": new_id, "name": name, "group": to }, "view": view })));
+    }
+    app.store.audit(&who, "XProtect view moved", &detail, true);
+    Ok(Json(json!({ "ok": true, "view": view, "group": to, "replaced": id })))
+}
+
+// ---------- folders of views: the view groups of XProtect inside others
+//
+// Not measured on a real system: Milestone's answers to `POST viewGroups/<id>/viewGroups` and to
+// `PATCH viewGroups/<id> {name}`. Each is sent once and read back.
+
+#[derive(Deserialize)]
+pub struct FolderAsked {
+    name: Option<String>,
+}
+
+fn folder_name(name: Option<&str>) -> Result<String, ApiError> {
+    let name = name.unwrap_or("").trim();
+    if name.is_empty() || name.chars().count() > VIEW_NAME_AT_MOST || name.chars().any(char::is_control) {
+        return Err(bad(format!("A folder needs a name of at most {VIEW_NAME_AT_MOST} characters")));
+    }
+    Ok(name.to_string())
+}
+
+/// A folder as Activity names it: "Private" for the user's own group.
+fn shown_as(g: &crate::milestone::ViewGroup) -> String {
+    if g.private { "Private".into() } else { g.name.clone() }
+}
+
+fn named_twice_here(parent: &crate::milestone::ViewGroup, name: &str, not: &str) -> Result<(), ApiError> {
+    if parent.inner.iter().any(|(id, n)| id != not && n.eq_ignore_ascii_case(name)) {
+        return Err(conflict(format!("There is a folder named {name} here already")));
+    }
+    Ok(())
+}
+
+/// `POST /api/viewing/xprotect/groups/{id}/groups`: a new folder in a folder, by the user's own login.
+/// As with views: in the user's own private group or in a group inside a top group.
+pub async fn create_folder(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(parent): Path<String>, Json(ask): Json<FolderAsked>) -> R {
+    let parent = super::devadmin::guid(parent.trim(), "This folder")?;
+    let name = folder_name(ask.name.as_deref())?;
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    let target = me.client.view_group(&parent).await.map_err(super::gone("This folder"))?;
+    let detail = format!("{} / {name}", shown_as(&target));
+    let refused = |e: ApiError| { super::note_refused(&app, &who, "View group created", &detail, &e); e };
+    if target.top && !own_private(&target, me.client.milestone_name()) {
+        return Err(refused(bad("Folders are made in the private group or in a group inside a top group.")));
+    }
+    named_twice_here(&target, &name, "").map_err(&refused)?;
+    let result = async {
+        let made = me.client.change_once(Method::POST, &format!("viewGroups/{parent}/viewGroups"), json!({ "name": name, "description": "" })).await?;
+        let said = made["result"]["id"].as_str().or(made["result"]["relations"]["self"]["id"].as_str()).map(str::to_lowercase);
+        // No id in the answer: the folder is looked for by its name in the one it was made in.
+        let id = match said {
+            Some(id) => id,
+            None => me.client.view_group(&parent).await.ok().and_then(|g| g.inner.into_iter().find(|(_, n)| n == &name).map(|(id, _)| id)).filter(|id| !id.is_empty())
+                .ok_or_else(|| fail(StatusCode::BAD_GATEWAY, format!("Milestone made the folder “{name}” but did not say which one it is, and it was not found where it was made")))?,
+        };
+        // Read back: the name Milestone keeps is the one the page shows.
+        let back = me.client.view_group(&id).await.map(|g| g.name).unwrap_or_else(|_| name.clone());
+        Ok::<_, ApiError>((id, back))
+    }.await;
+    super::note(&app, &who, "View group created", &detail, &result);
+    let (id, kept) = result?;
+    Ok(Json(json!({ "ok": true, "group": { "id": id, "name": kept }, "parent": parent })))
+}
+
+/// The folder of a request, read now, and how Activity names it: "<the folder it is in> / <name>".
+async fn inner_folder(me: &Me, id: &str) -> Result<(crate::milestone::ViewGroup, String), ApiError> {
+    let g = me.client.view_group(id).await.map_err(super::gone("This folder"))?;
+    if g.id != id {
+        return Err(not_found("This folder"));
+    }
+    let named = if g.top { shown_as(&g) } else { format!("{} / {}", group_name(me, &g.parent).await, g.name) };
+    Ok((g, named))
+}
+
+/// `PUT /api/viewing/xprotect/groups/{id}` `{name}`: a folder renamed, by the user's own login, and read back.
+pub async fn rename_folder(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(ask): Json<FolderAsked>) -> R {
+    let id = super::devadmin::guid(id.trim(), "This folder")?;
+    let name = folder_name(ask.name.as_deref())?;
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    let (g, named) = inner_folder(&me, &id).await?;
+    let detail = format!("{named}: name: \"{}\" -> \"{name}\"", shown_as(&g));
+    let refused = |e: ApiError| { super::note_refused(&app, &who, "View group renamed", &detail, &e); e };
+    if g.top {
+        return Err(refused(conflict("The private group and the groups at the top are not renamed here.")));
+    }
+    if g.name == name {
+        return Ok(Json(json!({ "ok": true, "group": { "id": id, "name": name } })));
+    }
+    let siblings = me.client.view_group(&g.parent).await.map_err(super::gone("The folder it is in")).map_err(&refused)?;
+    named_twice_here(&siblings, &name, &id).map_err(&refused)?;
+    let result = async {
+        me.client.change_once(Method::PATCH, &format!("viewGroups/{id}"), json!({ "name": name })).await.map_err(super::gone("This folder"))?;
+        let now = me.client.view_group(&id).await.map_err(super::gone("This folder"))?;
+        if now.name != name {
+            return Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone took the change, but the folder is still called “{}”", now.name)));
+        }
+        Ok(())
+    }.await;
+    super::note(&app, &who, "View group renamed", &detail, &result);
+    result?;
+    Ok(Json(json!({ "ok": true, "group": { "id": id, "name": name } })))
+}
+
+/// `DELETE /api/viewing/xprotect/groups/{id}`: an empty folder deleted, by the user's own login.
+/// One that holds views or folders is refused with what is in it: that is somebody's work.
+pub async fn delete_folder(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = super::devadmin::guid(id.trim(), "This folder")?;
+    super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
+    let (mut g, detail) = inner_folder(&me, &id).await?;
+    let refused = |e: ApiError| { super::note_refused(&app, &who, "View group deleted", &detail, &e); e };
+    if g.top {
+        return Err(refused(conflict("The private group and the groups at the top are not deleted here.")));
+    }
+    // The views directly in it are asked for by themselves too: what a reading of the group lists of them is not all measured.
+    g.views = g.views.max(names_in(&me, &id).await.map_err(&refused)?.len());
+    if !g.empty() {
+        return Err(refused(conflict(format!("This folder is not empty: it holds {}. Move or delete them first.", holds(&g, "folder")))));
+    }
+    delete_seen_view_group(&app, &me, &who, &g, &detail).await?;
+    done()
+}
+
 // ---------- the view groups of XProtect, as far as an administrator tidies them
 
-/// What a view group holds, as a person says it: "2 view groups and 5 views".
-fn holds(g: &crate::milestone::ViewGroup) -> String {
+/// What a view group holds, as a person says it: "2 view groups and 5 views" (`group` is the word
+/// of a group: "view group", or "folder" in the Viewing mode).
+fn holds(g: &crate::milestone::ViewGroup, group: &str) -> String {
     let some = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match (g.groups, g.views) {
-        (groups, 0) => some(groups, "view group"),
+        (groups, 0) => some(groups, group),
         (0, views) => some(views, "view"),
-        (groups, views) => format!("{} and {}", some(groups, "view group"), some(views, "view")),
+        (groups, views) => format!("{} and {}", some(groups, group), some(views, "view")),
     }
 }
 
@@ -713,14 +776,14 @@ pub async fn view_groups(Extension(me): Extension<Me>) -> R {
     Ok(Json(json!({ "groups": groups.iter().map(|g| json!({ "id": g.id, "name": g.name, "views": g.views, "groups": g.groups })).collect::<Vec<_>>() })))
 }
 
-/// Deletes a view group that was just seen to be at the top level and empty, and writes it to Activity.
-async fn delete_seen_view_group(app: &App, me: &Me, who: &str, group: &crate::milestone::ViewGroup) -> Result<(), ApiError> {
+/// Deletes a view group that was just seen to be empty, and writes it to Activity as `detail`.
+async fn delete_seen_view_group(app: &App, me: &Me, who: &str, group: &crate::milestone::ViewGroup, detail: &str) -> Result<(), ApiError> {
     let result = match me.client.delete_view_group(&group.id).await {
         Ok(started) => super::devadmin::follow(&app.store, &me.client, app.conn.client().as_deref(), &started, std::time::Duration::from_secs(60), "Deleting the view group", (who, &group.name)).await.map(|_| ()),
         Err(e) if e.status == Some(404) => Err(not_found("This view group")),
         Err(e) => Err(e.into()),
     };
-    super::note(app, who, "View group deleted", &group.name, &result);
+    super::note(app, who, "View group deleted", detail, &result);
     result
 }
 
@@ -739,9 +802,9 @@ pub async fn delete_view_group(State(app): State<App>, Extension(me): Extension<
         return Err(conflict("This is the private view group of a user. It is not deleted here."));
     }
     if !group.empty() {
-        return Err(conflict(format!("This view group is not empty: it holds {}. Delete or move them in the Smart Client first.", holds(&group))));
+        return Err(conflict(format!("This view group is not empty: it holds {}. Delete or move them in the Smart Client first.", holds(&group, "view group"))));
     }
-    delete_seen_view_group(&app, &me, &who, &group).await?;
+    delete_seen_view_group(&app, &me, &who, &group, &group.name).await?;
     done()
 }
 
@@ -757,15 +820,15 @@ pub(super) async fn delete_view_group_of(app: &App, me: &Me, who: &str, role: &s
     let named: Vec<&crate::milestone::ViewGroup> = all.iter().filter(|g| g.top && !g.private && g.name == role).collect();
     match named.as_slice() {
         [] => ("none", None),
-        [one] if !one.empty() => ("kept", Some(format!("The view group “{role}” was kept: it holds {}.", holds(one)))),
+        [one] if !one.empty() => ("kept", Some(format!("The view group “{role}” was kept: it holds {}.", holds(one, "view group")))),
         // The list is a moment old and names the group by its name only: read again by its id
         // right before it goes, and still the same empty group at the top, or it stays.
         [one] => match me.client.view_group(&one.id).await {
             Err(e) if e.status == Some(404) => ("none", None),
             Err(e) => ("kept", Some(format!("The view group “{role}” was kept: it could not be read again before deleting it: {}", super::said(&e)))),
             Ok(now) if now.id != one.id || now.name != role || now.private || !now.top => ("kept", Some(format!("The view group “{role}” was kept: it changed while the role was deleted."))),
-            Ok(now) if !now.empty() => ("kept", Some(format!("The view group “{role}” was kept: it has {}.", holds(&now)))),
-            Ok(now) => match delete_seen_view_group(app, me, who, &now).await {
+            Ok(now) if !now.empty() => ("kept", Some(format!("The view group “{role}” was kept: it has {}.", holds(&now, "view group")))),
+            Ok(now) => match delete_seen_view_group(app, me, who, &now, &now.name).await {
                 Ok(()) => ("deleted", None),
                 Err(e) => ("kept", Some(format!("The view group “{role}” could not be deleted: {}", e.1["error"].as_str().unwrap_or("Milestone gave no reason")))),
             },
@@ -1106,10 +1169,6 @@ mod tests {
         assert_eq!(own_host(&"/api/viewing".parse().unwrap(), &none), None);
     }
 
-    fn asked(name: Option<&str>, layout: Option<&str>, cells: Option<Vec<Option<&str>>>, shared: Option<bool>) -> ViewAsked {
-        ViewAsked { name: name.map(str::to_string), layout: layout.map(str::to_string), grid: None, cells: cells.map(|c| c.into_iter().map(|id| id.map(str::to_string)).collect()), shared, modified: None }
-    }
-
     const CAM: &str = "11111111-2222-4333-8444-555555555555";
 
     #[test]
@@ -1133,65 +1192,6 @@ mod tests {
         for outside in [cell(1, 0, 2, 1), cell(0, 2, 1, 1), cell(0, 0, 0, 1), cell(0, 0, 1, u32::MAX), cell(u32::MAX, 0, 2, 1)] {
             assert_eq!(grid(2, 2, vec![outside]).check(), Err("A cell of the layout is outside of it"));
         }
-        // In a view: the cells follow the layout, cameras stay by the order of the cells.
-        let mut view = SavedView { owner: "guard".into(), ..SavedView::default() };
-        fill(&mut view, ViewAsked { grid: Some(good.clone()), ..asked(Some("Yard"), None, Some(vec![Some(CAM)]), None) }, false, &[]).unwrap();
-        assert_eq!((view.layout.as_str(), view.cells.len(), view.cells[0].as_deref(), view.grid.as_ref()), ("custom", 8, Some(CAM), Some(&good)));
-        assert_eq!(fill(&mut view.clone(), ViewAsked { grid: Some(grid(2, 2, vec![cell(0, 0, 2, 1)])), ..asked(None, None, None, None) }, false, &[]).unwrap_err().0, StatusCode::BAD_REQUEST);
-        // A known layout after it takes the drawn one away.
-        fill(&mut view, asked(None, Some("2x2"), None, None), false, &[]).unwrap();
-        assert_eq!((view.layout.as_str(), view.cells.len(), &view.grid), ("2x2", 4, &None));
-    }
-
-    #[test]
-    fn a_view_is_checked_before_it_is_kept() {
-        let mut view = SavedView { owner: "guard".into(), ..SavedView::default() };
-        // A name, a known layout, cameras that are ids; the cells are filled up to the layout.
-        fill(&mut view, asked(Some("  Gates "), Some("1+5"), Some(vec![Some(&CAM.to_uppercase()), None, Some("")]), None), false, &[]).unwrap();
-        assert_eq!((view.name.as_str(), view.layout.as_str(), view.cells.len(), view.cells[0].as_deref(), &view.cells[1], &view.cells[2], view.shared), ("Gates", "1+5", 6, Some(CAM), &None, &None, false));
-        // A smaller layout cuts the cells; only what was asked is changed.
-        fill(&mut view, asked(None, Some("1"), None, None), false, &[]).unwrap();
-        assert_eq!((view.name.as_str(), view.cells.clone()), ("Gates", vec![Some(CAM.to_string())]));
-        let status = |r: Result<(), ApiError>| r.unwrap_err().0;
-        assert_eq!(status(fill(&mut view.clone(), asked(Some(" "), None, None, None), false, &[])), StatusCode::BAD_REQUEST);
-        assert_eq!(status(fill(&mut view.clone(), asked(Some(&"x".repeat(81)), None, None, None), false, &[])), StatusCode::BAD_REQUEST);
-        assert_eq!(status(fill(&mut view.clone(), asked(None, Some("5x5"), None, None), false, &[])), StatusCode::BAD_REQUEST);
-        assert_eq!(status(fill(&mut view.clone(), asked(None, None, Some(vec![Some("not-an-id")]), None), false, &[])), StatusCode::BAD_REQUEST);
-        assert_eq!(status(fill(&mut SavedView::default(), asked(None, None, None, None), false, &[])), StatusCode::BAD_REQUEST);
-        // Sharing is for administrators, and so is taking it back.
-        assert_eq!(status(fill(&mut view.clone(), asked(None, None, None, Some(true)), false, &[])), StatusCode::FORBIDDEN);
-        let mut shared = view.clone();
-        fill(&mut shared, asked(None, None, None, Some(true)), true, &[]).unwrap();
-        assert!(shared.shared);
-        assert_eq!(status(fill(&mut shared.clone(), asked(None, None, None, Some(false)), false, &[])), StatusCode::FORBIDDEN);
-        fill(&mut shared.clone(), asked(Some("Gates 2"), None, None, Some(true)), false, &[]).unwrap();
-        // One name once per list: the user's own views, and the shared ones.
-        let other = SavedView { name: "gates".into(), owner: "GUARD".into(), ..SavedView::default() };
-        assert_eq!(status(fill(&mut view.clone(), asked(None, None, None, None), false, std::slice::from_ref(&other))), StatusCode::CONFLICT);
-        fill(&mut view.clone(), asked(None, None, None, None), false, &[SavedView { owner: "someone else".into(), ..other.clone() }, SavedView { shared: true, ..other }]).unwrap();
-        fill(&mut view.clone(), asked(None, None, None, None), false, std::slice::from_ref(&view)).unwrap();
-    }
-
-    #[test]
-    fn views_are_kept_per_user_and_shared_ones_are_for_everyone() {
-        let store = crate::store::Store::open(&std::env::temp_dir().join(format!("oxc-views-{}.db", Uuid::new_v4().simple()))).unwrap();
-        let mut mine = SavedView { name: "Mine".into(), owner: "guard".into(), layout: "1+7".into(), cells: vec![Some(CAM.into()), None], ..SavedView::default() };
-        let mut theirs = SavedView { name: "Theirs".into(), owner: "boss".into(), ..SavedView::default() };
-        let mut common = SavedView { name: "Common".into(), owner: "boss".into(), shared: true, ..SavedView::default() };
-        for v in [&mut mine, &mut theirs, &mut common] {
-            store.save_view(v);
-        }
-        let all = store.views();
-        assert_eq!(all.len(), 3);
-        assert_eq!(all.iter().find(|v| v.id == mine.id).unwrap(), &mine);
-        let seen_by = |user: &str| { let mut names: Vec<String> = all.iter().filter(|v| v.shared || v.owner.eq_ignore_ascii_case(user)).map(|v| v.name.clone()).collect(); names.sort(); names };
-        assert_eq!((seen_by("Guard"), seen_by("boss"), seen_by("visitor")), (vec!["Common".to_string(), "Mine".into()], vec!["Common".to_string(), "Theirs".into()], vec!["Common".to_string()]));
-        // Saved again it is changed, not doubled; deleted it is gone.
-        mine.name = "Mine 2".into();
-        store.save_view(&mut mine);
-        assert_eq!((store.views().len(), store.views().iter().find(|v| v.id == mine.id).unwrap().name.as_str()), (3, "Mine 2"));
-        store.delete_view(theirs.id);
-        assert_eq!(store.views().len(), 2);
     }
 
     #[test]
@@ -1220,12 +1220,15 @@ mod tests {
         let of = |name: &str| crate::milestone::ViewGroup { name: name.into(), private: true, ..Default::default() };
         assert!(own_private(&of("[BASIC]\\anna"), "Anna") && own_private(&of("CORP\\anna"), "corp\\anna"));
         assert!(!own_private(&of("CORP\\anna"), "anna") && !own_private(&of("[BASIC]\\anna"), "CORP\\anna"), "a Windows user and a basic user of one name are two people");
-        // Groups without a view in them are not shown, but for the user's private group, which is called so.
+        // A group at the top without a view in it is not shown, but for the user's private group, which is called so.
+        // A folder inside another one is shown also while it is empty: views and folders are made in it.
         let groups = json!({ "id": "g", "name": "Top", "viewGroups": [{ "id": "e", "name": "Nothing here", "views": [] }, { "id": "p", "name": "Gates", "views": [view] }] });
-        let out = xprotect_group(&groups).unwrap();
-        assert_eq!((out["groups"].as_array().unwrap().len(), &out["groups"][0]["name"], &out["groups"][0]["views"][0]["name"], &out["private"]), (1, &json!("Gates"), &json!("Entrance"), &json!(false)));
-        let mine = xprotect_group(&json!({ "id": "P", "name": "[BASIC]\\anna", "displayName": "Private" })).unwrap();
-        assert_eq!(mine, json!({ "id": "p", "name": "Private", "private": true, "groups": [], "views": [] }));
+        let out = xprotect_group(&groups, true).unwrap();
+        assert_eq!((out["groups"].as_array().unwrap().len(), &out["groups"][0]["name"], &out["groups"][0]["views"][0]["name"], &out["private"], &out["top"]), (2, &json!("Gates"), &json!("Entrance"), &json!(false), &json!(true)));
+        assert_eq!((&out["groups"][1]["name"], &out["groups"][1]["top"], &out["groups"][1]["views"]), (&json!("Nothing here"), &json!(false), &json!([])));
+        assert_eq!(xprotect_group(&json!({ "id": "r", "name": "Guards", "viewGroups": [], "views": [] }), true), None);
+        let mine = xprotect_group(&json!({ "id": "P", "name": "[BASIC]\\anna", "displayName": "Private" }), true).unwrap();
+        assert_eq!(mine, json!({ "id": "p", "name": "Private", "private": true, "top": true, "groups": [], "views": [] }));
     }
 
     #[test]
@@ -1290,10 +1293,6 @@ mod tests {
         assert_eq!(cameras_asked(&format!("{CAM},../roles")).unwrap_err().0, StatusCode::BAD_REQUEST);
         assert_eq!(cameras_asked(&vec![CAM; 64].join(",")).unwrap().len(), 64);
         assert_eq!(cameras_asked(&vec![CAM; 65].join(",")).unwrap_err().0, StatusCode::BAD_REQUEST);
-        // A view takes no more cells than a layout can have either.
-        let mut view = SavedView { owner: "guard".into(), ..SavedView::default() };
-        assert_eq!(fill(&mut view, asked(Some("Many"), None, Some(vec![Some(CAM); 65]), None), false, &[]).unwrap_err().0, StatusCode::BAD_REQUEST);
-        fill(&mut view, asked(Some("Many"), None, Some(vec![Some(CAM); 64]), None), false, &[]).unwrap();
     }
 
     #[test]

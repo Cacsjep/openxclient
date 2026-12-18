@@ -27,8 +27,7 @@ does not is listed item by item on the [feature completeness](../../project/feat
 
 Viewing:
 
-- **[Views](../../viewing/views/)**: cameras, camera groups, views of your own, shared views and the views of
-  XProtect.
+- **[Views](../../viewing/views/)**: cameras, camera groups and the views of XProtect in their folders.
 - **[Live](../../viewing/live/)** and **[Archive](../../viewing/archive/)**: up to 16 cameras on one clock, with
   a timeline of recordings and motion.
 - **[PTZ](../../viewing/ptz/)**, **[snapshots and exports](../../viewing/export/)**.
