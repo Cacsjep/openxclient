@@ -825,7 +825,8 @@ fn asked_more(e: &MsError) -> bool {
 /// (`action`, saying it was created switched off); its steps are log lines. A step that fails is an
 /// entry of its own, and the entry of the creation then says where the rule was left. Every error
 /// after the POST says what exists now (`after_made`). The caller has read the rules right before.
-async fn make(app: &App, me: &Me, body: &Map<String, Value>, on: bool, action: &str, detail: &str) -> Result<String, ApiError> {
+/// `tail` ends the detail of each entry of the creation ("; imported").
+async fn make(app: &App, me: &Me, body: &Map<String, Value>, on: bool, action: &str, detail: &str, tail: &str) -> Result<String, ApiError> {
     let name = body["name"].as_str().unwrap_or("").to_string();
     let mut first = body.clone();
     if !on {
@@ -835,27 +836,27 @@ async fn make(app: &App, me: &Me, body: &Map<String, Value>, on: bool, action: &
     let made = match result {
         Ok(made) => made,
         Err(e) => {
-            note_refused(app, &me.user, action, &format!("{detail}{}", if on { "" } else { "; to be created switched off" }), &e);
+            note_refused(app, &me.user, action, &format!("{detail}{}{tail}", if on { "" } else { "; to be created switched off" }), &e);
             return Err(if asked_more(&e) { fail(StatusCode::INTERNAL_SERVER_ERROR, "Milestone asked for more than the service checked. Nothing was made.") } else { refused(e) });
         }
     };
     let Some(id) = made["result"]["id"].as_str().and_then(|id| guid(id, "a rule").ok()) else {
-        app.store.audit(&me.user, action, &format!("{detail}: Milestone made it and did not say which rule it made"), false);
+        app.store.audit(&me.user, action, &format!("{detail}: Milestone made it and did not say which rule it made{tail}"), false);
         return Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone made the rule “{name}” and did not say which rule it made. Look at the list of rules before you make it again.")));
     };
     if on {
-        app.store.audit(&me.user, action, detail, true);
+        app.store.audit(&me.user, action, &format!("{detail}{tail}"), true);
         read_back(app, me, &id, &name).await.map_err(|e| after_made(e, &id, &name, "switched on"))?;
         return Ok(id);
     }
     crate::info!("rule created held back by conditions that are never true {} {}", crate::log::kv("rule", &name), crate::log::kv("id", &id));
     match finish_off(app, me, &id, &name, body).await {
         Ok(()) => {
-            app.store.audit(&me.user, action, &format!("{detail}; created switched off"), true);
+            app.store.audit(&me.user, action, &format!("{detail}; created switched off{tail}"), true);
             Ok(id)
         }
         Err((left, e)) => {
-            app.store.audit(&me.user, action, &format!("{detail}; {left}"), true);
+            app.store.audit(&me.user, action, &format!("{detail}; {left}{tail}"), true);
             Err(after_made(e, &id, &name, left))
         }
     }
@@ -1141,7 +1142,7 @@ pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Json(a
     let body = checked_rule(&app, &me, &values).await?;
     let name = body["name"].as_str().unwrap_or("").to_string();
     rules_readable(&app, &me).await?;
-    let id = make(&app, &me, &body, on, "Rule created", &name).await?;
+    let id = make(&app, &me, &body, on, "Rule created", &name, "").await?;
     Ok(Json(json!({ "ok": true, "id": id, "name": name })))
 }
 
@@ -1185,12 +1186,25 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
     }
     let rule = asked["rule"].as_object().cloned().ok_or_else(|| bad("The rule is missing"))?;
     let body = checked_rule(&app, &me, &rule).await?;
-    let changed: Vec<String> = body.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, v)| format!("{k}: {} -> {}", shown(before.get(k).unwrap_or(&Value::Null)), shown(v))).collect();
+    patch_whole(&app, &me, &id, &name, &before, body, "").await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The keys of a checked rule that differ from the rule as it was read, as Activity says them.
+fn changes_of(before: &Value, body: &Map<String, Value>) -> Vec<String> {
+    body.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, v)| format!("{k}: {} -> {}", shown(before.get(k).unwrap_or(&Value::Null)), shown(v))).collect()
+}
+
+/// A checked rule written over the rule `before` in one PATCH, then read back; nothing is sent when
+/// nothing differs (answers whether something was written). One Activity entry, its detail ended by
+/// `tail`. A rule that is given an action with devices it did not have answers 409 `replace`.
+async fn patch_whole(app: &App, me: &Me, id: &str, name: &str, before: &Value, body: Map<String, Value>, tail: &str) -> Result<bool, ApiError> {
+    let changed = changes_of(before, &body);
     if changed.is_empty() {
-        return Ok(Json(json!({ "ok": true })));
+        return Ok(false);
     }
     let result = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(Value::Object(body))).await;
-    note(&app, &me.user, "Rule changed", &format!("{name}: {}", changed.join(", ")), &result);
+    note(app, &me.user, "Rule changed", &format!("{name}: {}{tail}", changed.join(", ")), &result);
     match result {
         Ok(_) => {}
         Err(e) if e.status == Some(404) && e.message.contains("Element group not found") => {
@@ -1198,8 +1212,8 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Path(i
         }
         Err(e) => return Err(refused(e)),
     }
-    read_back(&app, &me, &id, &name).await?;
-    Ok(Json(json!({ "ok": true })))
+    read_back(app, me, id, name).await?;
+    Ok(true)
 }
 
 /// `POST /api/rules/{id}/replace {rule}`: the rule made anew with the changes (checked as a new
@@ -1212,9 +1226,17 @@ pub async fn replace(State(app): State<App>, Extension(me): Extension<Me>, Path(
     let name = before["name"].as_str().unwrap_or(&id).to_string();
     let rule = asked["rule"].as_object().cloned().ok_or_else(|| bad("The rule is missing"))?;
     let body = checked_rule(&app, &me, &rule).await?;
-    let new_name = body["name"].as_str().unwrap_or("").to_string();
     let on = before["enabled"] != false;
-    let new = make(&app, &me, &body, false, "Rule made anew", &format!("{name} (was {id})")).await.map_err(|ApiError(status, mut said)| {
+    let (new, new_name) = make_anew(&app, &me, &id, &name, &body, on, "").await?;
+    Ok(Json(json!({ "ok": true, "id": new, "name": new_name })))
+}
+
+/// The rule `id` (called `name`) made anew from a checked body: made switched off and held back, the
+/// old one deleted, then switched on when `on`. Answers the new id and name. `tail` ends the detail
+/// of the entries of the creation and of the delete.
+async fn make_anew(app: &App, me: &Me, id: &str, name: &str, body: &Map<String, Value>, on: bool, tail: &str) -> Result<(String, String), ApiError> {
+    let new_name = body["name"].as_str().unwrap_or("").to_string();
+    let new = make(app, me, body, false, "Rule made anew", &format!("{name} (was {id})"), tail).await.map_err(|ApiError(status, mut said)| {
         if let Some(now) = said["error"].as_str().filter(|_| said.get("made").is_some()).map(String::from) {
             said["error"] = json!(format!("{now} The old rule “{name}” is as it was."));
         }
@@ -1226,8 +1248,8 @@ pub async fn replace(State(app): State<App>, Extension(me): Extension<Me>, Path(
         other => other,
     };
     match &gone {
-        Ok(_) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: replaced by the rule made anew"), true),
-        Err(e) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: to be replaced by the rule made anew ({}); both are there, the new one “{new_name}” switched off", said(e)), false),
+        Ok(_) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: replaced by the rule made anew{tail}"), true),
+        Err(e) => app.store.audit(&me.user, "Rule deleted", &format!("{name}: to be replaced by the rule made anew ({}); both are there, the new one “{new_name}” switched off{tail}", said(e)), false),
     }
     if let Err(e) = gone {
         return Err(after_made(fail(StatusCode::BAD_GATEWAY, format!("Milestone did not delete the old rule “{name}”: {}.", said(&e))), &new, &new_name, "switched off, beside the old rule, which is as it was"));
@@ -1241,9 +1263,9 @@ pub async fn replace(State(app): State<App>, Extension(me): Extension<Me>, Path(
         if let Err(e) = result {
             return Err(after_made(refused(e), &new, &new_name, "switched off, and the old rule is deleted"));
         }
-        read_back(&app, &me, &new, &new_name).await.map_err(|e| after_made(e, &new, &new_name, "switched on, and the old rule is deleted"))?;
+        read_back(app, me, &new, &new_name).await.map_err(|e| after_made(e, &new, &new_name, "switched on, and the old rule is deleted"))?;
     }
-    Ok(Json(json!({ "ok": true, "id": new, "name": new_name })))
+    Ok((new, new_name))
 }
 
 /// `POST /api/rules/{id}/copy {name}`: the same rule under another name, made switched off.
@@ -1253,23 +1275,29 @@ pub async fn copy(State(app): State<App>, Extension(me): Extension<Me>, Path(id)
     let before = read_rule(&app, &me, &id).await?;
     let from = before["name"].as_str().unwrap_or("").to_string();
     let name = asked["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| format!("{from} (copy)"));
+    let mut values = values_of(&before);
+    values.insert("name".into(), json!(name));
+    let body = checked_rule(&app, &me, &values).await.map_err(|e| ApiError(e.0, json!({ "error": format!("This rule cannot be copied as it is: {}", e.1["error"].as_str().unwrap_or("")) })))?;
+    let new = make(&app, &me, &body, false, "Rule copied", &format!("{from} → {name}"), "").await?;
+    Ok(Json(json!({ "ok": true, "id": new, "name": name })))
+}
+
+/// The values of a stored rule that are written to make it again: its start and its stop. What
+/// Milestone keeps of a condition that is off (its time, its days) is not asked again.
+fn values_of(stored: &Value) -> Map<String, Value> {
     let mut values = Map::new();
-    for (k, v) in before.as_object().into_iter().flatten() {
+    for (k, v) in stored.as_object().into_iter().flatten() {
         if !(is_start(k) || is_stop(k)) {
             continue;
         }
-        // What Milestone keeps of a condition that is off (its time, its days) is not asked again.
         if let Some((parent, _)) = k.split_once('.').filter(|_| is_condition(k)) {
-            if before[parent] != true {
+            if stored[parent] != true {
                 continue;
             }
         }
         values.insert(k.clone(), v.clone());
     }
-    values.insert("name".into(), json!(name));
-    let body = checked_rule(&app, &me, &values).await.map_err(|e| ApiError(e.0, json!({ "error": format!("This rule cannot be copied as it is: {}", e.1["error"].as_str().unwrap_or("")) })))?;
-    let new = make(&app, &me, &body, false, "Rule copied", &format!("{from} → {name}")).await?;
-    Ok(Json(json!({ "ok": true, "id": new, "name": name })))
+    values
 }
 
 /// `DELETE /api/rules/{id}`
