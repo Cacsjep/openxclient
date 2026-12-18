@@ -1483,6 +1483,7 @@
   .st-num { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; } .st-num b { font-size: 24px; line-height: 1.1; font-weight: 650; font-variant-numeric: tabular-nums; } .st-num small { color: var(--sec); }
   .st-state { min-height: 18px; font-size: 12px; color: var(--sec); }
   .st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .st-grid.st-one { grid-template-columns: minmax(0, 1fr); width: min(760px, 80vw); } /* the curves of one camera, in a dialog */
   .st-card { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--group); }
   .st-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; } .st-card > header .cap { margin: 0; padding: 0; font-size: 13px; } .st-card > header .sec { font-size: 12px; }
   .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table), .st-which { grid-column: 1 / -1; }

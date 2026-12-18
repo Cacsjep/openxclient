@@ -174,7 +174,8 @@ export function statisticsPage(main, { chrome }) {
   let range = chosenBefore || '24h';
   let tab = TABS.some(([v]) => v === kept('oxc.stats.tab')) ? kept('oxc.stats.tab') : 'milestone';
   let own = null;
-  let chosen = { kind: null, recorder: kept('oxc.stats.recorder') || null, camera: null };
+  let chosen = { recorder: kept('oxc.stats.recorder') || null };
+  let shown = null; // the dialog of one camera, while it is open
   let charts = [];
   let timer = null;
   let asked = 0;
@@ -198,9 +199,7 @@ export function statisticsPage(main, { chrome }) {
   const query = () => {
     const [from, to] = span();
     const q = [`from=${Math.round(from)}`, `to=${Math.round(to)}`];
-    if (tab === 'milestone' && chosen.kind) q.push(`kind=${encodeURIComponent(chosen.kind)}`);
     if (tab === 'recorders' && chosen.recorder) q.push(`recorder=${encodeURIComponent(chosen.recorder)}`);
-    if (tab === 'cameras' && chosen.camera) q.push(`camera=${encodeURIComponent(chosen.camera)}`);
     return q.join('&');
   };
   const csv = downloadButton('CSV', 'statistics as CSV', () => `statistics/${tab}/csv?${query()}`);
@@ -231,6 +230,36 @@ export function statisticsPage(main, { chrome }) {
     if (!over && range !== 'own') timer = setTimeout(() => { if (!document.hidden) read(); else timer = setTimeout(read, AGAIN); }, AGAIN);
   }
 
+  /** The curves of one camera in a dialog over the page (owner's wish, 2026-12-18), read for the range of the page. */
+  async function cameraDialog(id, name) {
+    shown?.close();
+    const box = h('div', { class: 'st-grid st-one' }, h('ak-empty', { kind: 'loading', heading: 'Reading the statistics' }));
+    const d = h('ak-dialog', { label: name || 'Camera', class: 'wide' }, box, h('button', { slot: 'foot', class: 'pill primary', type: 'button', 'data-close': true }, 'Close'));
+    const mine = [];
+    const redraw = debounce(() => mine.forEach((c) => c.draw()), 150);
+    const sized = 'ResizeObserver' in window ? new ResizeObserver(redraw) : null;
+    d.addEventListener('close', (e) => { if (e.target !== d) return; sized?.disconnect(); if (shown === d) shown = null; setTimeout(() => d.remove(), 400); });
+    shown = d;
+    document.body.append(d);
+    d.open();
+    try {
+      const got = await get(`statistics/cameras?${query()}&camera=${encodeURIComponent(id)}`);
+      const one = got.chosen;
+      if (shown !== d) return;
+      if (!one) { fill(box, h('ak-empty', { heading: 'Nothing was written for this camera in this range' })); return; }
+      const t = got.t || [];
+      const coarse = Math.max(0, Math.ceil(300 / (got.step || 300)) - 1); // a single camera is written every 5 minutes
+      const add = (c) => { mine.push(c); return c.el; };
+      fill(box,
+        card('Frames a second', 'what came and what the camera was asked for', add(chart(t, [{ name: 'Received', values: one.fps }, { name: 'Asked for', values: one.asked }], { fmt: fps, join: coarse }))),
+        card('Bit rate per stream', null, one.streams.length ? add(chart(t, one.streams.slice(0, 4).map((x) => ({ name: x.name, values: x.bps })), { fmt: rate, join: coarse })) : h('ak-empty', { heading: 'No stream figures in this range' })));
+      mine.forEach((c) => c.draw());
+      sized?.observe(box);
+    } catch (e) {
+      if (shown === d) fill(box, h('ak-empty', { kind: 'error', heading: 'Could not read the statistics', text: e.message }));
+    }
+  }
+
   function paint(d) {
     charts = [];
     if (d.empty) return fill(body, h('ak-empty', { heading: 'No statistics yet' }));
@@ -240,17 +269,6 @@ export function statisticsPage(main, { chrome }) {
     if (tab === 'milestone') {
       const f = d.figures || {};
       const perMinute = f.requests && t.length > 1 ? f.requests / ((t[t.length - 1] - t[0] + d.step * 1000) / MIN) : null;
-      const kinds = h('table', { class: 'st-table' },
-        h('thead', {}, h('tr', {}, ['Request', 'Count', 'Median', '95 % within', 'Slowest', 'Failed'].map((x, i) => h('th', { class: i ? 'num' : null }, x)))),
-        h('tbody', {}, (d.kinds || []).map((k) => h('tr', { tabindex: '0', class: chosen.kind === k.kind ? 'on' : null, dataset: { kind: k.kind }, 'aria-pressed': String(chosen.kind === k.kind) },
-          h('td', { class: 'mono' }, k.kind), h('td', { class: 'num', dataset: { value: k.count } }, num(k.count)), h('td', { class: 'num', dataset: { value: k.median ?? '' } }, ms(k.median)),
-          h('td', { class: 'num', dataset: { value: k.p95 ?? '' } }, ms(k.p95)), h('td', { class: 'num', dataset: { value: k.max ?? '' } }, ms(k.max)),
-          h('td', { class: 'num', dataset: { value: k.failed ?? '' } }, k.failed ? said('warn', num(k.failed), 'warn') : '0')))));
-      sortable(kinds, 'stats.kinds');
-      const pick = (row) => { chosen.kind = chosen.kind === row.dataset.kind ? null : row.dataset.kind; read(); };
-      kinds.addEventListener('click', (e) => { const row = e.target.closest('tr[data-kind]'); if (row) pick(row); });
-      kinds.addEventListener('keydown', (e) => { const row = e.target.closest('tr[data-kind]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(row); } });
-      const one = d.chosen;
       kept(h('div', { class: 'st-tab' },
         h('div', { class: 'st-figs' },
           figure('Answer time, median', ms(f.median), null, said('clock', `95 % within ${ms(f.p95)}`, 'idle')),
@@ -260,9 +278,7 @@ export function statisticsPage(main, { chrome }) {
         h('div', { class: 'st-grid' },
           card('Answer time of the management server', 'every request', add(chart(t, [{ name: 'Median', values: d.answer.median }, { name: '95 % within', values: d.answer.p95 }, { name: 'Slowest', values: d.answer.max }], { fmt: ms, height: 200 }))),
           card('Requests a minute', null, add(chart(t, [{ name: 'Requests', values: d.requests.all }, { name: 'Failed', values: d.requests.failed }], { fmt: per }))),
-          card('Waiting for a slot', 'at most 6 requests at once', add(chart(t, [{ name: 'Longest wait', values: d.wait }], { fmt: ms }))),
-          card('Slowest kinds of request', 'press a row for its curve', d.kinds?.length ? kinds : h('ak-empty', { heading: 'No requests in this range' })),
-          one ? card(one.kind, 'answer time', add(chart(t, [{ name: 'Median', values: one.lines.median }, { name: '95 % within', values: one.lines.p95 }, { name: 'Slowest', values: one.lines.max }], { fmt: ms }))) : null)));
+          card('Waiting for a slot', 'at most 6 requests at once', add(chart(t, [{ name: 'Longest wait', values: d.wait }], { fmt: ms }))))));
     } else if (tab === 'recorders') {
       const st = d.state || {};
       const names = (i) => [st.middleNames?.[i], st.badNames?.[i] ? `Not connected: ${st.badNames[i]}` : ''].filter(Boolean).join(' · ');
@@ -303,7 +319,7 @@ export function statisticsPage(main, { chrome }) {
           });
         }
         const v = (x) => ({ value: x === null || x === undefined ? '' : x });
-        fill(tbody, list.slice(0, ROWS).map((r) => h('tr', { tabindex: '0', class: chosen.camera === r.id ? 'on' : null, dataset: { id: r.id }, 'aria-pressed': String(chosen.camera === r.id) },
+        fill(tbody, list.slice(0, ROWS).map((r) => h('tr', { tabindex: '0', dataset: { id: r.id, name: r.name } },
           h('td', {}, r.name), h('td', { class: 'num', dataset: v(r.online) }, r.online === null ? '–' : `${num(r.online, 1)} %`), h('td', { class: 'num', dataset: v(r.lost) }, r.lost ? said('warn', num(r.lost), 'warn') : '0'),
           h('td', { class: 'num', dataset: v(r.bps) }, rate(r.bps)), h('td', { class: 'num', dataset: v(r.fps) }, fps(r.fps)), h('td', { class: 'num', dataset: v(r.asked) }, fps(r.asked)), h('td', {}, spark(r.spark)))));
         more.textContent = list.length > ROWS ? `${num(list.length - ROWS)} more. Narrow the search to see them.` : '';
@@ -311,15 +327,11 @@ export function statisticsPage(main, { chrome }) {
       };
       fillRows();
       find.addEventListener('input', debounce(() => { search = find.value.trim(); fillRows(); }, 150));
-      const pick = (row) => { chosen.camera = chosen.camera === row.dataset.id ? null : row.dataset.id; read(); };
+      const pick = (row) => cameraDialog(row.dataset.id, row.dataset.name);
       tbody.addEventListener('click', (e) => { const row = e.target.closest('tr[data-id]'); if (row) pick(row); });
       tbody.addEventListener('keydown', (e) => { const row = e.target.closest('tr[data-id]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(row); } });
-      const one = d.chosen;
-      const coarse = Math.max(0, Math.ceil(300 / (d.step || 300)) - 1); // a single camera is written every 5 minutes
       kept(h('div', { class: 'st-tab' }, h('div', { class: 'st-grid' },
         card('Cameras offline', 'how many at a time', add(chart(t, [{ name: 'Offline', values: off.bad || [], c: 2 }, { name: 'Not licensed', values: off.middle || [], c: 4 }], { step: true, names }))),
-        one ? card(`${one.name}: frames a second`, 'what came and what the camera was asked for', add(chart(t, [{ name: 'Received', values: one.fps }, { name: 'Asked for', values: one.asked }], { fmt: fps, join: coarse }))) : null,
-        one ? card(`${one.name}: bit rate per stream`, null, one.streams.length ? add(chart(t, one.streams.slice(0, 4).map((x) => ({ name: x.name, values: x.bps })), { fmt: rate, join: coarse })) : h('ak-empty', { heading: 'No stream figures in this range' })) : null,
         card('Cameras', 'press a camera for its curves', rows.length > 8 ? find : null,
           rows.length ? (camTable = h('table', { class: 'st-table' },
             h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 6 ? 'num' : null, 'data-nosort': i === 6 ? '' : null }, x)))), tbody))
@@ -377,7 +389,7 @@ export function statisticsPage(main, { chrome }) {
     });
   }
   return {
-    stop() { over = true; clearTimeout(timer); sized?.disconnect(); main.classList.remove('st-page'); },
+    stop() { over = true; shown?.close(); clearTimeout(timer); sized?.disconnect(); main.classList.remove('st-page'); },
   };
 }
 

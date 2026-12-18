@@ -1286,7 +1286,7 @@ impl Milestone {
         // What the service asks by itself again and again: its first failure and when it works again, not every repeat.
         let background = crate::log::rid().is_empty();
         let again = endpoint(&method, path);
-        crate::statistics::milestone_call(&again, ms as u64, waited, result.is_ok());
+        crate::statistics::milestone_call(ms as u64, waited, result.is_ok());
         if result.is_ok() {
             crate::log::recovered("milestone", &again, &again);
         }

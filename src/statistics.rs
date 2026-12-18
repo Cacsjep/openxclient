@@ -29,7 +29,6 @@ pub const DEFAULT_MB: u64 = 1024;
 pub const MB_LEAST: u64 = 100;
 pub const MB_MOST: u64 = 100 * 1024;
 /// Kinds of Milestone requests kept apart in one window; more are not counted by kind.
-const KINDS_AT_MOST: usize = 300;
 const RECORDERS_AT_MOST: usize = 500;
 /// The failover servers are read this often, to know which recording server one stands in for.
 const FAILOVER_EVERY: Duration = Duration::from_secs(300);
@@ -115,7 +114,6 @@ impl Hist {
 #[derive(Default)]
 struct Window {
     milestone: Hist,
-    kinds: HashMap<String, Hist>,
     wait_most: u64,
     recorders: HashMap<String, Hist>,
     routes: Hist,
@@ -130,14 +128,12 @@ fn window() -> std::sync::MutexGuard<'static, Window> {
     WINDOW.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// One request to Milestone (`kind` as `milestone::endpoint` writes it), how long it took and waited for a slot.
-pub fn milestone_call(kind: &str, ms: u64, waited: u64, ok: bool) {
+/// One request to Milestone: how long it took and waited for a slot. Not by kind of request (owner's decision,
+/// 2026-12-18: nobody needs that depth).
+pub fn milestone_call(ms: u64, waited: u64, ok: bool) {
     let mut w = window();
     w.milestone.add(ms, ok);
     w.wait_most = w.wait_most.max(waited);
-    if w.kinds.len() < KINDS_AT_MOST || w.kinds.contains_key(kind) {
-        w.kinds.entry(kind.to_string()).or_default().add(ms, ok);
-    }
 }
 
 /// One call of the status service of a recording server.
@@ -574,7 +570,7 @@ impl Statistics {
         let Some(c) = self.open(&mut db) else { return Err("The statistics cannot be read: the log of the service says why.".into()) };
         let frame = Frame::of(ask.from, ask.to, now);
         let read = match ask.part {
-            Part::Milestone => milestone(c, &frame, ask.kind.as_deref()),
+            Part::Milestone => milestone(c, &frame),
             Part::Recorders => recorders(c, &frame, ask.recorder.as_deref()),
             Part::Cameras => cameras(c, &frame, ask.camera.as_deref()),
             Part::Service => service(c, &frame),
@@ -654,6 +650,7 @@ fn named(key: &str, label: &str) -> String {
     if !plain.is_empty() {
         return plain.into();
     }
+    // Written by builds before 2026-12-18, kept until pruned.
     if let Some(kind) = key.strip_prefix("ms.kind:") {
         return format!("{kind} (answer time, ms)");
     }
@@ -729,13 +726,12 @@ pub struct Ask {
     pub part: Part,
     pub from: i64,
     pub to: i64,
-    pub kind: Option<String>,
     pub recorder: Option<String>,
     pub camera: Option<String>,
 }
 
 impl Ask {
-    /// `part` of the address; `from` and `to` in ms since 1970; `kind`, `recorder`, `camera` as they apply.
+    /// `part` of the address; `from` and `to` in ms since 1970; `recorder`, `camera` as they apply.
     pub fn parse(part: &str, q: &HashMap<String, String>, now: i64) -> Result<Ask, String> {
         let part = match part {
             "milestone" => Part::Milestone,
@@ -752,8 +748,7 @@ impl Ask {
             return Err("The range is not one the statistics can show: at most a year, its end after its beginning.".into());
         }
         let id = |key: &str| q.get(key).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
-        let kind = q.get("kind").map(|k| k.trim().to_string()).filter(|k| !k.is_empty() && k.len() <= 300);
-        Ok(Ask { part, from, to, kind, recorder: id("recorder"), camera: id("camera") })
+        Ok(Ask { part, from, to, recorder: id("recorder"), camera: id("camera") })
     }
 }
 
@@ -882,42 +877,17 @@ fn per_minute(frame: &Frame, rows: &[Row], f: impl Fn(&Hist) -> u64) -> Vec<Opti
 
 // ---------- the four tabs
 
-fn milestone(c: &Connection, frame: &Frame, kind: Option<&str>) -> rusqlite::Result<Value> {
+fn milestone(c: &Connection, frame: &Frame) -> rusqlite::Result<Value> {
     let answer = rows_of(c, frame, "ms.answer")?;
     let wait = rows_of(c, frame, "ms.wait")?;
     let held = rows_of(c, frame, "ms.held")?;
     let all = merged(&answer);
     let worst = answer.iter().filter_map(|r| r.hist.as_ref().map(|h| (r.t, h.failed))).max_by_key(|(_, f)| *f).filter(|(_, f)| *f > 0);
-    let mut kinds: Vec<Value> = vec![];
-    for (id, key, label) in Statistics::series(c, "ms.kind:")? {
-        let h = merged(&frame.merge(Statistics::read_rows(c, id, frame.res.max(300), frame.from, frame.to)?));
-        if h.total() > 0 {
-            kinds.push(json!({ "key": key, "kind": label, "count": h.total(), "median": round(h.quantile(0.5)), "p95": round(h.quantile(0.95)), "max": h.max, "failed": h.failed }));
-        }
-    }
-    kinds.sort_by(|a, b| b["p95"].as_f64().partial_cmp(&a["p95"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
-    kinds.truncate(50);
-    let chosen = match kind {
-        Some(k) => {
-            let key = format!("ms.kind:{k}");
-            let id: Option<i64> = c.query_row("SELECT id FROM series WHERE key = ?1", params![key], |r| r.get(0)).optional()?;
-            match id {
-                Some(id) => {
-                    let rows = frame.merge(Statistics::read_rows(c, id, frame.res.max(300), frame.from, frame.to)?);
-                    json!({ "kind": k, "lines": timing(frame, &rows) })
-                }
-                None => Value::Null,
-            }
-        }
-        None => Value::Null,
-    };
     Ok(json!({
         "figures": { "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "requests": all.total(), "failed": all.failed, "worstAt": worst.map(|(t, f)| json!({ "t": t * 1000, "failed": f })), "heldBack": held.iter().map(Row::total).sum::<f64>().round() },
         "answer": timing(frame, &answer),
         "requests": { "all": per_minute(frame, &answer, Hist::total), "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
         "wait": frame.line(&wait, |r| Some(r.hi)),
-        "kinds": kinds,
-        "chosen": chosen,
     }))
 }
 
@@ -1105,9 +1075,6 @@ fn gather(app: &AppState, w: Window, k: &mut Taking) -> Sample {
     let mut s = Sample::default();
     s.hist("ms.answer", "Milestone", true, w.milestone);
     s.gauge("ms.wait", "Longest wait for a slot", true, w.wait_most as f64);
-    for (kind, h) in w.kinds {
-        s.hist(format!("ms.kind:{kind}"), kind, false, h);
-    }
     // Counted by the client since the start of the service: written as the number within the sample.
     let held = crate::milestone::stats()["requests"]["heldBack"].as_u64().unwrap_or(0);
     s.gauge("ms.held", "Requests held back", true, held.saturating_sub(k.held.unwrap_or(held)) as f64);
