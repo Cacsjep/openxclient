@@ -344,12 +344,12 @@ export function securityArea(main, { chrome }) {
           card('Roles', ['go:roles', 'All roles'], counted.length ? rows(counted.slice(0, 6).map(([r, k]) => line(`go:role:${r.id}`, mark('shield', isAdminRole(r) ? 'warn' : 'idle'), r.name, n(k))),
             counted.length > 6 ? line('go:roles', null, `${plural(counted.length - 6, 'more role')}`, n(counted.slice(6).reduce((sum, [, k]) => sum + k, 0)), 'quiet') : null) : calm('Milestone lists no roles.')),
           S.admin ? card('Signing in', null, rows(
-            line('go:idp', mark('login', idp ? (idp.enabled ? 'ok' : 'off') : 'idle'), two('External identity provider', idp === undefined ? 'Reading' : idp ? `${idp.name} · ${idp.enabled ? 'enabled' : 'disabled'}` : 'None')),
+            line('go:idp', mark('login', idp?.failed ? 'warn' : idp ? (idp.enabled ? 'ok' : 'off') : 'idle'), two('External identity provider', idp === undefined ? 'Reading' : idp?.failed ? idp.failed : idp ? `${idp.name} · ${idp.enabled ? 'enabled' : 'disabled'}` : 'None')),
             line('go:groups', null, 'User groups that ask for a reason', n(asking)))) : null,
         ]));
     },
     start: (paint) => {
-      if (S.admin) get('loginproviders').then((r) => { idp = r.items?.[0] || null; paint(); }, () => { idp = null; paint(); });
+      if (S.admin) get('loginproviders').then((r) => { idp = r.items?.[0] || null; paint(); }, (e) => { idp = { failed: e.message }; paint(); }); // a failed reading is not "None"
       return () => {};
     },
   });

@@ -302,9 +302,11 @@ function paintRail(all) {
 
 /** Presses a rail button: it opens the page of the Overview or of the area, with the area's tree beside it. System without a page shows its tree. */
 function pressArea(key) {
+  if (key === 'overview' && unfolded) { unfolded = false; endSearch(false); paint(); } // opened anew, it stands beside the rail alone again
   if (key === 'overview' || (hasPage(key) && current !== key)) return go(key);
   endSearch(false);
   chooseArea(key);
+  unfolded = true; // an area without a page shows its tree, beside the Overview too
   paint();
   return undefined;
 }
@@ -714,7 +716,8 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     else if (e.key === 'ArrowUp') { e.preventDefault(); focus(rows[at - 1]); }
     else if (e.key === 'ArrowRight' && n.kids?.length && !n.area && !open.has(n.key)) { e.preventDefault(); toggle(n); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
     else if (e.key === 'ArrowLeft' && open.has(n.key) && n.kids?.length && !n.area) { e.preventDefault(); toggle(n); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
-    else if (e.key === 'ArrowLeft' && el.style.getPropertyValue('--d') === '0') { e.preventDefault(); rail?.querySelector('.rb[tabindex="0"]')?.focus(); } // from the top of the tree to its rail
+    // A top row is one at depth 0, or a row just under the area's own row.
+    else if (e.key === 'ArrowLeft' && (el.style.getPropertyValue('--d') === '0' || (el.style.getPropertyValue('--d') === '1' && nodes.get(rows[0]?.dataset.key)?.area))) { e.preventDefault(); rail?.querySelector('.rb[tabindex="0"]')?.focus(); } // from the top of the tree to its rail
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(n); }
     else if (e.key === 'Escape' && picked.size) { e.preventDefault(); forget(); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
     else if (e.key === 'Delete') { e.preventDefault(); removeChosen(n); }

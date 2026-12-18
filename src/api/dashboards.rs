@@ -82,7 +82,10 @@ pub fn address(raw: &str, own_host: Option<&str>) -> Result<String, String> {
         return Err("An address must not carry a user name or password.".into());
     }
     let host = url.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
-    let local = host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
+    let local = host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| {
+        let ip = ip.to_canonical(); // an IPv4 address written as IPv6 (::ffff:127.0.0.1) too
+        ip.is_loopback() || ip.is_unspecified()
+    });
     let own = own_host.is_some_and(|o| o.trim_end_matches('.').eq_ignore_ascii_case(&host));
     if local || own {
         return Err("A dashboard does not show pages of OpenXClient or of this computer.".into());

@@ -2715,7 +2715,8 @@ user-defined event, one added, changed and deleted through the product):
   `TimeBegin` / `TimeTrigged` / `TimeEnd` (UTC, 100 ns), `User` (a rule's is "NT AUTHORITY\NETWORK SERVICE", a basic
   user's "[BASIC]\<name>"). A rule's default is 10 s before to 30 s after the event.
 - `BookmarkSearchTime2`: `time`, `timeLimit` in microseconds (negative goes back), `countLimit`, `deviceTypes`
-  (Camera), `optDeviceIds`; it finds a bookmark by its begin, so the service asks from a day before the range.
+  (Camera), `optDeviceIds`; it finds a bookmark by its begin, so the service asks from the end of the range back to a
+  day before it, the newest first, and says `cut` when 1000 came (the page warns once).
   `BookmarkCreate` takes the reference of `BookmarkGetNewReference` and answers the bookmark; `BookmarkUpdate` takes
   every field again; `BookmarkDelete` answers nothing. All within about 10 to 50 ms.
 - Rights of the camera: `CREATE_BOOKMARKS` 1024, `READ_BOOKMARKS` 2048, `EDIT_BOOKMARKS` 4096, `DELETE_BOOKMARKS` 8192.

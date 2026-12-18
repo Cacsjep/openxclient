@@ -149,29 +149,33 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     if readable.is_empty() {
         return Ok(Json(json!({ "bookmarks": [], "may": rights })));
     }
-    // A bookmark that began before the range and reaches into it is found from a day earlier.
+    // A bookmark that began before the range and reaches into it is found from a day earlier. Asked from the end
+    // backwards (a negative limit), so that the newest in sight come first when there are more than are read at once.
     let start = from - SPAN_AT_MOST_MS;
     let ids_xml: String = readable.iter().map(|id| format!("<guid xmlns=\"http://schemas.microsoft.com/2003/10/Serialization/Arrays\">{}</guid>", xml_escape(id))).collect();
     let inner = format!(
         "<time>{}</time><timeLimit><MicroSeconds>{}</MicroSeconds></timeLimit><countLimit>{READ_AT_MOST}</countLimit><deviceTypes><MediaDeviceType>Camera</MediaDeviceType></deviceTypes><optDeviceIds>{ids_xml}</optDeviceIds>",
-        stamp(start),
-        (to - start).saturating_mul(1000)
+        stamp(to),
+        (start - to).saturating_mul(1000)
     );
     let token = token(&me).await?;
     let reply = server_command(&me.client, "BookmarkSearchTime2", &token, &inner, true).await.map_err(super::refused)?;
-    let found: Vec<Value> = bookmarks_of(&reply).into_iter().filter(|b| readable.contains(&b.camera) && b.end >= from && b.begin <= to).map(|b| b.json()).collect();
-    Ok(Json(json!({ "bookmarks": found, "may": rights })))
+    let all = bookmarks_of(&reply);
+    let cut = all.len() >= READ_AT_MOST as usize;
+    let found: Vec<Value> = all.into_iter().filter(|b| readable.contains(&b.camera) && b.end >= from && b.begin <= to).map(|b| b.json()).collect();
+    Ok(Json(json!({ "bookmarks": found, "may": rights, "cut": cut })))
 }
 
 /// `POST /api/bookmarks`: a new bookmark on a camera, `{camera, header, description, begin, at, end}`.
 pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Asked>) -> R {
     let camera = camera_id(asked.camera.as_deref().unwrap_or(""))?;
     let (header, description) = checked(&asked)?;
+    // Counted before the rights are read afresh: a refused loop must cost Milestone nothing.
+    not_too_often(&me.user, "bookmark changes", CHANGES_A_MINUTE)?;
     let seen = me.sees(&app, true).await;
     if !right(&seen, &camera, |s| &s.bookmarks) || !right(&seen, &camera, |s| &s.bookmark_add) {
         return Err(fail(StatusCode::FORBIDDEN, NO_ADD));
     }
-    not_too_often(&me.user, "bookmark changes", CHANGES_A_MINUTE)?;
     let name = camera_name(&me, &camera).await;
     let made = async {
         let token = token(&me).await?;

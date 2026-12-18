@@ -8,6 +8,7 @@ import { get, post } from './api.js';
 import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
+import { onReset } from './state.js';
 
 export const COLS = 48;
 export const ROWS = 48;
@@ -41,7 +42,7 @@ export function addressError(raw) {
   if (u.username || u.password) return 'An address must not carry a user name or password.';
   const host = u.hostname.replace(/\.$/, '').toLowerCase();
   const own = location.hostname.replace(/\.$/, '').toLowerCase();
-  if (!host || host === own || host === 'localhost' || host.endsWith('.localhost') || /^127\.|^\[?::1\]?$|^0\.0\.0\.0$|^\[?::\]?$/.test(host)) return 'A dashboard does not show pages of OpenXClient or of this computer.';
+  if (!host || host === own || host === 'localhost' || host.endsWith('.localhost') || /^127\.|^\[?::1\]?$|^0\.0\.0\.0$|^\[?::\]?$|^\[::ffff:(7f[0-9a-f]{2}:|127\.|0:0\]|0\.0\.0\.0)/.test(host)) return 'A dashboard does not show pages of OpenXClient or of this computer.';
   return '';
 }
 
@@ -66,9 +67,11 @@ async function press(w, button) {
 // alarms, every State widget one of the system status. The service limits the alarm list per user and minute (20) and
 // the alarm panel counts against the same limit, so a widget never asks for itself. After a refusal it waits a minute.
 // A reading outlives its last widget by LINGER: the editor draws its widgets anew at every change, and each would else
-// ask again (and soon be refused).
+// ask again (and soon be refused). A taker gets (reading) or, while nothing was read yet, (undefined, why it was refused).
 const LINGER = 30000;
-const readings = new Map(); // path -> { takers: Set, timer, last, linger }
+const readings = new Map(); // path -> { takers: Set, timer, last, error, linger }
+// What was read with one login is never shown to the next.
+onReset(() => { for (const r of readings.values()) { clearTimeout(r.timer); clearTimeout(r.linger); } readings.clear(); });
 function share(path, ms, take) {
   let r = readings.get(path);
   if (r) clearTimeout(r.linger);
@@ -78,7 +81,16 @@ function share(path, ms, take) {
     const round = async () => {
       let wait = ms;
       if (!document.hidden) {
-        try { r.last = await get(path); for (const t of r.takers) t(r.last); } catch (e) { if (e.status === 429) wait = 60000; /* the last state stays */ }
+        try {
+          const got = await get(path);
+          if (readings.get(path) !== r) return; // let go (or signed out) meanwhile
+          r.last = got; r.error = null;
+          for (const t of r.takers) t(r.last);
+        } catch (e) {
+          if (readings.get(path) !== r) return;
+          if (e.status === 429) wait = 60000; // the last state stays
+          else if (r.last === undefined) { r.error = e.message; for (const t of r.takers) t(undefined, r.error); }
+        }
       }
       if (readings.get(path) === r) r.timer = setTimeout(round, wait); // not after it was let go meanwhile
     };
@@ -87,13 +99,16 @@ function share(path, ms, take) {
   const first = !r.started;
   r.started = true;
   r.takers.add(take);
-  if (r.last !== undefined) take(r.last);
+  if (r.last !== undefined) take(r.last); else if (r.error) take(undefined, r.error);
   if (first) r.round();
   return () => {
     r.takers.delete(take);
     if (!r.takers.size) r.linger = setTimeout(() => { if (!r.takers.size) { clearTimeout(r.timer); readings.delete(path); } }, LINGER);
   };
 }
+
+/** A taker of `share` that says a refusal in `list` and hands a reading to `show`. */
+const fed = (list, show) => (got, why) => (why ? list.replaceChildren(h('div', { class: 'dw-sub dw-said' }, why)) : show(got));
 
 /** One widget as the Viewing mode draws it; `editing` draws it as a preview: nothing pressed, no picture loaded again. */
 function drawWidget(w, { editing = false } = {}) {
@@ -121,7 +136,7 @@ function drawWidget(w, { editing = false } = {}) {
       list.replaceChildren(...(rows.length ? rows.map((a) => h('button', { type: 'button', class: `dw-alarm p${a.priority?.level ?? 0}`, onclick: (e) => { e.stopPropagation(); if (!editing) openInViewing(`alarm/${a.id}`); } },
         h('span', { class: 'dw-dot' }), h('span', { class: 'dw-grow' }, [a.name, a.source].filter(Boolean).join(' – ')), h('span', { class: 'dw-sub' }, when(a.time, 'minute')))) : [h('div', { class: 'dw-sub' }, 'No open alarms')]));
     };
-    stops.push(share('alarms?state=open', 15000, (a) => show([...(a.alarms || [])])));
+    stops.push(share('alarms?state=open', 15000, fed(list, (a) => show([...(a.alarms || [])]))));
   } else if (w.kind === 'state') {
     const list = h('div', { class: 'dw-list' }, h('div', { class: 'dw-sub' }, 'Reading…'));
     box.append(title(w.of === 'cameras' ? 'Cameras' : 'Recording servers'), list);
@@ -132,7 +147,7 @@ function drawWidget(w, { editing = false } = {}) {
       if (w.of === 'cameras') list.replaceChildren(...[line('ok', 'done', `${c.online} online`), c.offline ? line('bad', 'error', `${c.offline} offline`) : null, c.unlicensed ? line('warn', 'error', `${c.unlicensed} not licensed`) : null, line('off', 'pulse', `${c.recording} recording`)].filter(Boolean));
       else list.replaceChildren(...(s.recorders || []).map((r) => line(r.ok ? 'ok' : 'bad', r.ok ? 'done' : 'error', `${r.name}${r.ok ? '' : ' – not connected'}`)));
     };
-    stops.push(share('status/system', 15000, show));
+    stops.push(share('status/system', 15000, fed(list, show)));
   } else if (w.kind === 'io') {
     // Read every 15 s, one reading for every widget of the page that names the same inputs and outputs. What the user may not
     // read, or what Milestone no longer lists, the service leaves out, and so does the widget.
@@ -151,7 +166,7 @@ function drawWidget(w, { editing = false } = {}) {
       });
       list.replaceChildren(...(lines.length ? lines : [h('div', { class: 'dw-sub' }, 'Nothing to show')]));
     };
-    if (devices.length) stops.push(share(`status/io?ids=${devices.map((d) => encodeURIComponent(d.id)).join(',')}`, 15000, show));
+    if (devices.length) stops.push(share(`status/io?ids=${devices.map((d) => encodeURIComponent(d.id)).join(',')}`, 15000, fed(list, show)));
     else list.replaceChildren(h('div', { class: 'dw-sub' }, 'No inputs or outputs chosen'));
   } else if (w.kind === 'image') {
     const bad = w.picture ? '' : addressError(w.url);
@@ -161,7 +176,8 @@ function drawWidget(w, { editing = false } = {}) {
       if (w.title) box.append(h('div', { class: 'dw-host' }, w.title));
     } else {
       const img = h('img', { class: 'dw-img', alt: w.title || hostOf(w.url), referrerpolicy: 'no-referrer' });
-      const load = () => { const u = new URL(w.url); u.searchParams.set('_', Date.now()); img.src = u.toString(); };
+      // The editor draws its widgets anew at every change: there the address is taken as it is, so the browser's cache answers.
+      const load = () => { if (editing) { img.src = w.url; return; } const u = new URL(w.url); u.searchParams.set('_', Date.now()); img.src = u.toString(); };
       load();
       if (!editing) { const t = setInterval(() => { if (!document.hidden) load(); }, w.every * 1000); stops.push(() => clearInterval(t)); }
       box.append(img, h('div', { class: 'dw-host' }, w.title || hostOf(w.url)));
@@ -334,7 +350,7 @@ function whyNot(w) {
 
 /** The fields of the chosen widget. */
 function settingsOf(w, changed) {
-  const text = (label, key, most, more = {}) => { const f = h('ak-field', { label, value: w[key] ?? '', maxlength: String(most), ...more }); f.addEventListener('input', () => { w[key] = f.value; changed(); }); return f; };
+  const text = (label, key, most, more = {}, on = 'input') => { const f = h('ak-field', { label, value: w[key] ?? '', maxlength: String(most), ...more }); f.addEventListener(on, () => { w[key] = f.value; changed(); }); return f; };
   const toggle = (label, key) => { const s = h('ak-switch', { checked: w[key] || null }, label); s.addEventListener('change', () => { w[key] = s.checked; changed(); }); return s; };
   const head = h('div', { class: 'cap' }, KINDS[w.kind].word);
   const sized = () => {
@@ -352,7 +368,8 @@ function settingsOf(w, changed) {
       const kind = what.value;
       if (!kind) return;
       const event = kind === 'event';
-      const items = event ? (await get('events/userevents')).items || [] : (await get('devices/outputs')).devices || [];
+      let items;
+      try { items = event ? (await get('events/userevents')).items || [] : (await get('devices/outputs')).devices || []; } catch (e) { toast(e.message, { kind: 'bad' }); return; }
       const got = await pickDialog({ title: event ? 'User-defined event' : 'Output', many: false, need: 'Choose one.', items: items.map((x) => ({ id: String(x.id).toLowerCase(), name: x.name || x.displayName || x.id, icon: event ? 'bell' : 'output', off: x.enabled === false })) });
       if (!got?.length) return;
       w.action = event ? { kind: 'event', id: got[0].id, name: got[0].name } : { kind: 'output', id: got[0].id, how: kind, name: got[0].name };
@@ -411,7 +428,7 @@ function settingsOf(w, changed) {
       part.replaceChildren(file, h('button', { type: 'button', class: 'pill', onclick: () => file.click() }, icon('image'), w.picture ? 'Another picture…' : 'Choose a picture…'));
       return;
     }
-    const url = text('Address', 'url', 2000, { placeholder: 'https://' });
+    const url = text('Address', 'url', 2000, { placeholder: 'https://' }, 'change'); // taken when it is left, not at every letter: each would be loaded
     const said = h('div', { class: 'form-error', role: 'alert' });
     const check = () => { said.textContent = w.url ? addressError(w.url) : ''; said.hidden = !said.textContent; };
     url.addEventListener('input', check);

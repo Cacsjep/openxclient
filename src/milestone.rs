@@ -1272,7 +1272,12 @@ impl Milestone {
         STATS.wait_ms_most.fetch_max(waited, Relaxed);
         // What a request with a login may bring back in an error: taken out before anything is said
         // (Activity names the reason of every refusal).
-        let secrets = body.as_ref().map(secret_values).unwrap_or_default();
+        let mut secrets = body.as_ref().map(secret_values).unwrap_or_default();
+        // The user name of My Milestone is never in the log either (5.5), should Milestone repeat it.
+        if path.contains("task=ActivateLicense") {
+            secrets.extend(body.as_ref().and_then(|b| b["userName"].as_str()).filter(|u| !u.is_empty()).map(str::to_string));
+            secrets.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        }
         let started = Instant::now();
         let (mut tries, mut status) = (0u32, None);
         let result = {
