@@ -826,31 +826,18 @@ async fn own_site(client: &Milestone) -> Result<String, ApiError> {
     all["array"].as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_str()).filter(|id| is_guid(id)).map(String::from).ok_or_else(|| not_found("The site"))
 }
 
-/// The account the management server runs as, in words where it is one of Windows' own (Milestone names it by its SID).
-fn account_words(sid: &str) -> String {
-    match sid.to_ascii_uppercase().as_str() {
-        "S-1-5-18" => "Local System".into(),
-        "S-1-5-19" => "Local Service".into(),
-        "S-1-5-20" => "Network Service".into(),
-        _ => sid.to_string(),
-    }
-}
-
-/// `GET /api/site`: the site of the management server, with the user's own login: what may be changed (name,
-/// description, with Milestone's definitions of them) and what is only read. Nothing else is handed over.
+/// `GET /api/site`: the site of the management server, with the user's own login: its name, which may be changed (with
+/// Milestone's definition of it), its version, computer and time zone. Nothing else is handed over.
 pub async fn site(Extension(me): Extension<Me>) -> R {
     let id = own_site(&me.client).await?;
     let read = get(&me.client, format!("sites/{id}?definitions")).await.map_err(gone(SITE.this))?;
     let s = &read["data"];
     let text = |key: &str| s[key].as_str().filter(|v| !v.trim().is_empty() && *v != "[Not Available]").map(|v| crate::models::cut(v, 400));
-    let site = json!({ "id": id, "name": text("name"), "description": s["description"].as_str().unwrap_or(""), "version": text("version"), "computer": text("computerName"),
-        "domain": text("domainName"), "timeZone": text("timeZone"), "account": text("serviceAccount").map(|a| account_words(&a)), "handshake": text("lastStatusHandshake"),
-        "modified": text("lastModified"), "parent": text("masterSiteAddress") });
-    let wanted = |key: &str| read["definitions"][key].clone();
-    Ok(Json(json!({ "site": site, "definitions": { "site": { "name": wanted("name"), "description": wanted("description") } } })))
+    let site = json!({ "id": id, "name": text("name"), "version": text("version"), "computer": text("computerName"), "timeZone": text("timeZone") });
+    Ok(Json(json!({ "site": site, "definitions": { "site": { "name": read["definitions"]["name"].clone() } } })))
 }
 
-/// `PUT /api/site` with `name` and `description`: written with the user's own login, one Activity entry.
+/// `PUT /api/site` with `name`: written with the user's own login, one Activity entry.
 pub async fn update_site(State(app): State<App>, Extension(me): Extension<Me>, Json(asked): Json<Value>) -> R {
     let id = own_site(&me.client).await?;
     change_item(&app, &me, &SITE, &id, &asked).await

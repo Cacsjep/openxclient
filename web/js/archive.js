@@ -620,12 +620,13 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   }
   const paint = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
 
-  let drag = null; // { x, centre, moved }
+  let drag = null; // { x, centre, moved, on: the bookmark or evidence lock pressed }
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    const px = e.clientX - canvas.getBoundingClientRect().left;
+    const box = canvas.getBoundingClientRect();
+    const px = e.clientX - box.left;
     try { canvas.setPointerCapture(e.pointerId); } catch { /* no capture */ }
-    drag = { x: px, centre: centre(), moved: false };
+    drag = { x: px, centre: centre(), moved: false, on: bookAt(px, e.clientY - box.top) };
     glide = null;
     paint();
   });
@@ -635,7 +636,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     hover = { x: px, y: e.clientY - box.top };
     showCard(drag?.moved ? null : bookAt(px, hover.y));
     canvas.style.cursor = cardOf ? 'pointer' : '';
-    if (drag && (drag.moved || Math.abs(px - drag.x) > 3)) {
+    // A press on an icon moves the band only when the hand clearly drags: a small slip still opens it.
+    if (drag && (drag.moved || Math.abs(px - drag.x) > (drag.on ? 8 : 3))) {
       drag.moved = true;
       el.classList.add('panning');
       held = within(drag.centre - ((px - drag.x) / width()) * span);
@@ -653,15 +655,14 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       held = null;
       // As far as the present is the newest recordings, not a time without pictures.
       if (to >= Date.now() - 1500) latest(); else seekSoon(to, true);
-    } else if (e.type === 'pointerup' && bookAt(was.x, e.clientY - canvas.getBoundingClientRect().top)) {
-      // A press on a bookmark goes to where it begins; a second one opens it.
-      const b = bookAt(was.x, e.clientY - canvas.getBoundingClientRect().top);
-      const again = lastPress && lastPress.book === b.id && performance.now() - lastPress.at < 400;
-      lastPress = again ? null : { at: performance.now(), time: b.begin, book: b.id };
-      if (again) { showCard(null); opened(b); } else { glide = { from: centre(), to: within(b.begin), t0: performance.now() }; seekSoon(within(b.begin), true); }
+    } else if (e.type === 'pointerup' && was.on) {
+      // A press on a bookmark or an evidence lock opens it where it is; the band stays.
+      lastPress = null;
+      showCard(null);
+      opened(was.on);
     } else if (e.type === 'pointerup') {
       const at = within(t(e.clientX - canvas.getBoundingClientRect().left));
-      const again = lastPress && !lastPress.book && performance.now() - lastPress.at < 400 ? lastPress : null;
+      const again = lastPress && performance.now() - lastPress.at < 400 ? lastPress : null;
       lastPress = again ? null : { at: performance.now(), time: at };
       const to = again ? again.time : at;
       const dir = again ? recordingAt(to) : 0;

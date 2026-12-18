@@ -533,6 +533,8 @@
   .rec > button.row:hover:not(:disabled) { background: var(--strip-hover); }
   .stos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 28px; padding: 4px 18px 14px calc(var(--row) + 12px); }
   .matrix.lic :is(thead th, td) { text-align: left; } .matrix.lic td { font-variant-numeric: tabular-nums; } .lic-bad { color: var(--red); font-weight: 600; } .lic-v { font-variant-numeric: tabular-nums; user-select: text; }
+  .lic-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-bottom: 12px; } .lic-top > .set-card { margin: 0; }
+  .lic-top .set-rows > .row > :is(ak-field, .cam-ctl) { flex: 0 1 250px; width: 250px; max-width: 60%; margin-left: auto; } .lic-top .cam-ctl > ak-field { width: 100%; }
   .lic-box > .set-card { margin: 0 0 12px; } .lic-box .matrix-wrap { margin: 6px 0 2px; }
   .lic-note { margin: 10px 0 0; } .lic-note.warn { color: var(--text); } .lic-warn { display: inline-grid; vertical-align: -3px; margin-right: 6px; color: var(--orange); } .lic-warn svg { width: 16px; height: 16px; }
   .status-cams { margin-top: 22px; scroll-margin-top: 60px; }

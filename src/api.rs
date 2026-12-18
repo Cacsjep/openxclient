@@ -2033,13 +2033,14 @@ const RECORDER: Kind = Kind {
     parts: &["recordingServerFailovers", "recordingServerMulticasts"],
 };
 
-/// The site of the management server: Milestone lets its name and description be changed, nothing else (2026 R2).
+/// The site of the management server: its name only. Milestone lets its description be changed too (2026 R2), but the
+/// Management Client shows no such field, so it is left alone (owner's decision, 2026-12-18).
 const SITE: Kind = Kind {
     resource: "sites",
     word: "site",
     this: "This site",
     audit: "Site changed",
-    text: &["name", "description"],
+    text: &["name"],
     switch: &[],
     number: &[],
     parts: &[],
@@ -8598,7 +8599,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_site_hands_over_only_what_it_shows_and_changes_only_its_name_and_description() {
+    async fn the_site_hands_over_only_what_it_shows_and_changes_only_its_name() {
         const SITE_ID: &str = "aaaaaaaa-0000-4000-8000-0000000000a1";
         let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(vec![]));
         let log = sent.clone();
@@ -8625,13 +8626,14 @@ mod tests {
         let (status, body) = ask(at, "GET", "/api/site", &me, "").await;
         let read: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(status, 200, "{body}");
-        assert_eq!((&read["site"]["name"], &read["site"]["account"], &read["site"]["parent"]), (&json!("North"), &json!("Network Service"), &Value::Null));
-        assert!(read["site"].get("platform").is_none() && read["definitions"]["site"].get("version").is_none());
+        assert_eq!((&read["site"]["name"], &read["site"]["timeZone"]), (&json!("North"), &json!("W. Europe Standard Time")));
+        assert!(["platform", "description", "account", "parent", "handshake"].iter().all(|k| read["site"].get(*k).is_none()) && read["definitions"]["site"].get("version").is_none());
         // What Milestone does not let be changed is refused before anything is sent.
         assert_eq!(ask(at, "PUT", "/api/site", &me, "{\"version\":\"27\"}").await.0, 400);
+        assert_eq!(ask(at, "PUT", "/api/site", &me, "{\"description\":\"HQ\"}").await.0, 400);
         assert!(sent.lock().unwrap().is_empty());
-        assert_eq!(ask(at, "PUT", "/api/site", &me, "{\"name\":\"South\",\"description\":\"HQ\"}").await.0, 200);
-        assert_eq!(*sent.lock().unwrap(), vec![(format!("sites/{SITE_ID}"), json!({ "name": "South", "description": "HQ" }))]);
+        assert_eq!(ask(at, "PUT", "/api/site", &me, "{\"name\":\"South\"}").await.0, 200);
+        assert_eq!(*sent.lock().unwrap(), vec![(format!("sites/{SITE_ID}"), json!({ "name": "South" }))]);
         let entries = app.store.audit_page("Site changed", 0, 10).0;
         assert!(entries.len() == 1 && entries[0].success && entries[0].detail.contains("name: \"North\" -> \"South\""), "{:?}", entries.iter().map(|e| &e.detail).collect::<Vec<_>>());
     }
