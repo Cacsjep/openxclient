@@ -1296,7 +1296,8 @@ see: Visuals and System are for administrators only, and Security shows others t
 
 **Viewing mode: layout and pictures**
 
-- **Black only behind an actual picture** (empty or waiting cells have the surface colour). **One
+- **Black only behind an actual picture** (empty or waiting cells have the surface colour; in the light theme the room beside a
+  picture that keeps its shape is a quiet grey a step darker than the cell, owner's decision 2026-12-18). **One
   subscription per camera per page**: further cells mirror the first. Colours over a picture (scrims,
   PTZ ring) are fixed black and white on purpose.
 - **No title above the pictures** (the tab, the tree row and the document title say it) and **no bar

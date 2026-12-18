@@ -781,6 +781,8 @@
   .vw-cell > .live, .vw-cell > .vw-empty { position: absolute; inset: 1px; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; }
   /* Black is behind a picture only; a cell without one has the surfaces of the theme. */
   .vw-cell > .live { background: var(--group); } .vw-cell > .live[data-shows='pic'] { background: #000; }
+  /* In the light theme the room beside a picture that keeps its shape is a quiet grey a step darker than the cell, not black. */
+  [data-theme='light'] .live-pic, [data-theme='light'] .vw-cell > .live[data-shows='pic'] { background: color-mix(in srgb, var(--group) 96%, var(--text)); }
   .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools { background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); }
   .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools .vw-tool:not(.on) { color: var(--text); } .vw-cell > .live:not([data-shows='pic']) ~ .vw-tools .vw-tool:not(.on):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
   @container (max-height: 260px) { .vw-cell .live-card p { display: none; } }
@@ -812,6 +814,8 @@
   .vw-tab { transition: transform var(--t2) var(--ease), opacity var(--t2) var(--ease); }
   .vw-tab.away { transform: translateY(100%); opacity: 0; pointer-events: none; }
   /* Live: the switch comes over the pictures, so it is no cut-out of the surface there (a cut-out on a picture is a dark shape with odd flanks) but a pill that floats above the bottom edge. In the Archive it is the tab of the bar, on the surface. */
+  /* In the light theme the track of the mode switch is fainter than the kit's (9 %): less contrast on the surface and over pictures. */
+  [data-theme='light'] .vw-tab ak-seg { background: color-mix(in srgb, var(--text) 5%, transparent); }
   /* In the Archive the cut-out follows the round switch in it: its top corners as round as the pill plus the inset around it. */
   .vw.is-archive .vw-tab { border-radius: calc(var(--ctl) / 2 + var(--inset)) calc(var(--ctl) / 2 + var(--inset)) 0 0; }
   .vw:not(.is-archive) .vw-tab { bottom: 10px; padding: var(--inset); border-radius: calc(var(--pr) + var(--inset)); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
@@ -851,6 +855,8 @@
   /* No transition of the colours: from dark to the accent it ran through a reddish brown. */
   .dial-row { position: relative; display: grid; place-items: center; width: var(--ctl); height: var(--ctl); padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 18px rgba(0, 0, 0, 0.45); color: var(--text); cursor: pointer; outline: 0; animation: dial-out var(--t2) var(--ease) calc(var(--n) * 35ms) backwards; }
   .dial-row svg { width: 20px; height: 20px; pointer-events: none; }
+  /* In the light theme they look like the round button they come from (`.pill`), not greyed out; a softer shadow. */
+  [data-theme='light'] .dial-row { background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 14px rgba(0, 0, 0, 0.16); } [data-theme='light'] .dial-row:hover, [data-theme='light'] .dial-row:focus-visible { background: var(--surface-hover); }
   /* The tasks Milestone is working on: a number on the button, a card under the buttons (tasks.js). */
   .task-btn { position: relative; } .task-btn[hidden] { display: none; }
   .task-btn svg { animation: task-turn 2.4s linear infinite; }
