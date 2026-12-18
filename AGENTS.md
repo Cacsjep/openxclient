@@ -327,6 +327,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `recorders.rs` | Recorder side: SOAP login for the recorder token, `server_command` (another call of the management server's `ServerCommandService` with a user's token: bookmarks), recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
 | `iostatus.rs` | How inputs and outputs are, for the Inputs and outputs widget of a dashboard (`GET /api/status/io?ids=`, `get_io`; at most `IDS_AT_MOST` 40, GUIDs): the lists of inputs, outputs, hardware and recording servers with the service account (`listed`), `GetCurrentDeviceStatus` of each recording server with the service's recorder token (`said`, `said_of`), what the user may read (`Visible.inputs`, `.outputs`) only; `answer`. |
+| `mobilestatus.rs` | How the mobile servers are and who uses the mobile app (`GET /api/status/mobile`, `admin_only`; 6.10): the sign-in of the communication channel ported from `tools\probe-mobile.ps1` (`public_key`, `shared_key`, `encrypt` with ISO 10126 padding, `chap`; `sign_in`, `Session::send`, `sign_out`), the reading every 15 s while watched (`run`, `round`, `read_one`, `ends`), `parse_status` (lenient: attribute or child element), `without_own` (the service's own session is no user), `communication_url` (https only), `name_cameras`, `close_all` at the stop, `figures` for the server report. |
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
@@ -346,7 +347,9 @@ Before writing to a kind of Milestone item, read its part of section 6.
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
 tokio-tungstenite for the events socket of the management server,
 rustls with ring through axum-server for the listener, rusqlite (bundled), rust-embed,
-windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, flate2, zeroize.
+windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, flate2, zeroize; num-bigint, aes and cbc
+for the sign-in at a mobile server (approved by the owner, 2026-12-18, at the versions Cargo.lock named already; SHA-512 and
+random numbers come from ring).
 **No outbound client follows a redirect** (`redirect(Policy::none())` in `milestone.rs`,
 `recorders.rs` and the mobile-server probe), and clients are shared, never built per request.
 
@@ -373,10 +376,10 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `picker.js` | The one picker of the page (`picker`): search, ticks or one choice, fixed entries on top (`top`: "All cameras", "Nobody"), locked rows, folders whose items are read when opened or when a search needs them (one folder at a time), the keys of the trees (arrows, Space, Shift ranges, Ctrl+A, Enter confirms, Escape empties the search). `pickDialog` (a dialog of one picker), `pickEvent` (the event of a rule or an alarm definition: a folder per event group), `userPicker` (users to tick inside another dialog). |
 | `regions.js` | Painted grids: motion `excludeRegions` and the privacy mask. |
 | `role.js` | Role editor: members, overall security, device permissions with origin, Clear dialogs. |
-| `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`; `storageTab` draws each storage as what happens to a recording, Record → Archive → Deleted, with the time and the schedule at each arrow), failover, mobile server, own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
+| `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`; `storageTab` draws each storage as what happens to a recording, Record → Archive → Deleted, with the time and the schedule at each arrow), failover, mobile server (`mobilePage`; for administrators its tab Status, `mobileStatus`: facts, the users and their connections as two sortable tables, `status/mobile` every 15 s while the tab shows, stopped in `stop()`), own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `idp.js` | The page External identity provider (Security, administrators; `mount`, so that it can become a tab): the settings with a save bar (`pageEdits`), Claims, Redirect addresses. Claims of a role are the tab Claims of `role.js`. |
 | `licenses.js` | The page Licence and system (`licensePage`, key `licenses`): one page of cards (owner's decision, 2026-12-18), `pane` of `device.js` with one tab and so without a tab row or search: the cards Licence and Management server side by side (the site's name to change, version, computer, time zone), then the tables of the licence as cards (`licences`); `deviceLicences()` for the Overview figure; for administrators "Activate online…" and a menu with the request file, the activated file, another licence file and stopping automatic activation (`activation`). |
-| `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). The pieces of the Overview that the area pages share: `figure`, `line`, `card`, `mark`, `n`, `cameraFigure`, `recorderFigure`, `storageFigure`, `licenceFigure`, `camerasCard`, `otherServersCard`, `remember` (a reading of `status/system` the tree follows). |
+| `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). The pieces of the Overview that the area pages share: `figure`, `line`, `card`, `mark`, `n`, `cameraFigure`, `recorderFigure`, `storageFigure`, `licenceFigure`, `camerasCard`, `otherServersCard`, `mobileUsersCard` (administrators: a row per user of the mobile app, read with the Overview from `status/mobile` while there is a mobile server), `remember` (a reading of `status/system` the tree follows). |
 | `areas.js` | The page of each area of the Configuration (`areaOf(key)`: `servers`, `rx`, `viewitems`, `devices`, `security`, `system`; 4.5): `serversArea`, `rulesArea`, `visualsArea`, `devicesArea`, `securityArea`, `systemArea`, each in the frame `areaPage` (a band of figures, cards; one listener of `data-act`, `morph`); `followStatus` reads `status/system` while one shows. |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
@@ -675,6 +678,14 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   changes=N", failures through `trouble` (part `changes`).
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
   mode is open, 4.5), **and all the time while statistics are kept**.
+- **Mobile servers** (`mobilestatus::run`, 6.10): while `status/mobile` was asked in the last 90 s, every 15 s the service
+  account is signed in to each mobile server Milestone names (at most 32; the list read again every 5 minutes or when
+  `changes` moved) and `GetServerStatus` asked; the session is kept between readings (the mobile server ends one after
+  30 s without a command), signed in again once when a command fails, and signed out (`Disconnect`) when nobody looks,
+  when the connection changes, when a mobile server leaves the list and at the stop (`close_all`, within the 10 s of the
+  sockets). A sign-in that failed is not tried again for 60 s, doubling to 10 minutes (`Held`: each try is an entry
+  of Milestone's audit log, and enough refused ones may lock the account). 8 s for each command, answers up to 1 MiB,
+  500 users and 2000 connections a server (`cut`).
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
@@ -712,6 +723,8 @@ to it.
   `events`, `matched`, `reason`), and one INFO line per firing: "wall fired" with `entry`, `event`, `source`, `id`,
   `lag_ms` (the event's time to its arrival) and `delivered` (pages told; 0 within `ONCE_PER`); "wall shown now";
   "wall socket open / closed" per page (`user`, `s`, `sent`, `reason`).
+- **Mobile servers**: "mobile server signed in" (`server`, `ms`), "mobile server sessions signed out" (`reason`, `sessions`,
+  `ended`); a reading that fails through `trouble` (part `mobile`, per server). Never the login, the shared key, a challenge or a name of a user.
 - **WebSockets** (`live`, `archive`, `ptz`): "… socket open" with camera and user, "… socket closed"
   with `s` (seconds), `sent`, `bytes`, the counters of the kind and `reason` (PTZ also `stopped`). A
   PTZ stop that fails: "ptz stop not done, trying again" (WARN once), "ptz stop got through"; at the
@@ -752,7 +765,8 @@ downloaded" with the options and the size.
 
 - Contents: `manifest.txt`, `system.json`, `milestone.json` (version, sites, counts, recorders with
   state, licence summary without codes, the client's figures and breaker state, the figures of XVideo-Wall: pages,
-  viewing, listening, events, matched), `logs\` (our files of
+  viewing, listening, events, matched; `mobileStatus`: per mobile server when it was read, how many users and
+  connections, or why not, never a name), `logs\` (our files of
   the chosen days and `client.log`, the lines of the part `client`), `activity.csv`, `open-tasks.csv`,
   `schedules.json`, `reports.csv`, `db.txt`, `errors.txt` (warnings and errors grouped by
   what they say, ids and numbers taken out, with count, first and last time).
@@ -803,6 +817,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
+| Mobile servers: the list, the sessions, the last reading of each, camera names (`mobilestatus.rs`) | one; server | list 5 min (a failure 30 s); a session while watched; a reading until the next; camera names 5 min | changes (list), 90 s unwatched (sessions), another connection (all), the stop |
 | Names of recording servers looked up (`RESOLVED`, `recorders.rs`), failed lookups too | name and port | 5 min, 256 names | time |
 | Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
 | External sign-ins on their way | state | 10 min, 20 an address, 500 in all; good once | its use, time, another server |
@@ -1259,7 +1274,8 @@ nearly full, else its fullest; Incoming and Recorded, the bit rates of all its s
 "Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
 a failover server has none in Milestone) and "Cameras" (bar and a key per
 state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with
-numbers, for others the two system cards side by side. **No "Needs attention" list**: what is wrong is
+numbers, and "Mobile users" (a row per user of the mobile app or Web Client with the bandwidth out and in, the server's name
+when there are several; pressed, the mobile server's page; nobody or nothing read: no card), for others the two system cards side by side. **No "Needs attention" list**: what is wrong is
 said where it belongs (figure state, server or storage row, camera keys, warning row; a source that is
 down is a banner above). Status colour never stands alone (icon and words); numbers keep the text
 colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<state>`) for one listener;
@@ -1766,6 +1782,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 | Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
 | Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first |
 | Evidence locks: read, set, lift | the same token and service; the three rights of each camera asked first |
+| The status of the mobile servers and who uses them (`status/mobile`, 6.10) | service account, signed in to each mobile server as `Basic` or, a Windows account, `ActiveDirectory`; administrators only |
 | States of inputs and outputs (`status/io`, a dashboard widget) | service account and its recorder token, kept 10 s for everybody; then filtered to the inputs and outputs the user's own login may read (`Me::sees`) |
 | Recorder token for live view | SOAP login of the service, as one connection serves every viewer of a camera; the user's right is checked first and again every 20 s |
 | Archive, playback in a live cell, timeline and sequences, export | the user's own recorder token (`Me::vms_token`, `recorders::OwnToken`), so the recording server refuses what the user may not play; our own check stays |
@@ -1789,7 +1806,7 @@ Decided by path in `admin_only(method, path)`, whatever the method: `settings` (
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
 `groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards made, changed, copied, deleted and read whole with their roles), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
 open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
-empty one), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
+empty one), `status/mobile` (who uses the mobile app is personal), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
@@ -1847,7 +1864,8 @@ else makes a self-signed one. A PFX put into `tls\` by hand is taken at the next
 self-signed certificate taken over from the earlier name still names the old product in its
 organisation field until it is renewed. Outbound calls verify Milestone's certificate, unless
 the connection says "Accept untrusted certificates" (off by default, set by administrators; it holds for the
-management server, its events socket and the recording servers). The mobile-server reachability probe accepts any
+management server, its events socket, the recording servers and the sign-in at a mobile server, which sends the
+service account's login and so goes over https only, `communication_url`). The mobile-server reachability probe accepts any
 certificate (it sends nothing and follows no redirect).
 
 ### 5.7 A reason before playback and export
@@ -2425,7 +2443,11 @@ devices of an own simulated hardware, each read back):
   `mipKinds/9947f340-397c-483b-9e03-f27253f7f403/mipItems/<item-id>`, about 80 flat text properties,
   all `canSet:true` without types, two of them secrets (5.5). [M] A `PATCH` with a flat body of the
   changed properties works. The product edits an allow-list (`MOBILE`).
-- **The mobile server's own status** (not built): its communication channel `<mobile server>/XProtectMobile/Communication` (8081 http, 8082 https) takes XML commands `<Communication><ConnectionId/><Command SequenceId><Type>Request</Type><Name/><InputParams><Param Name Value/>…`, answers end with an empty line, `Processing` answers come before the `Response` [D] (Milestone's web SDK `mipsdkmobile-web`, MIT). `Connect` sends a Diffie-Hellman public key (2048-bit prime of the SDK, generator 2, numbers as little-endian bytes in base64) and gets `ConnectionId`, the server's key, `SecurityEnabled`, `CHAPSupported`; `LogIn` (`LoginType` `Basic`, `ActiveDirectory` or `External` with `IdpClientId`, `IdentityToken`, `AccessToken`, `RefreshToken` of the identity server) carries user name and password encrypted with AES-256-CBC, IV and key the hex characters 0 to 31 and 32 to 95 of the shared key; every later command carries a `Challenge` of those handed out and `ChalAnswer`, base64 of SHA-512 over both in capitals [D]. `GetServerStatus` [D] answers `ServerStatus`; the web SDK reads `CpuUsage` and `DiskUsage` only, the Management Client's plug-in names `UpSince`, `ServerVersion`, `CpuUsage`, `ThreadsCount`, `MobileUsers` (`User`: `Id`, `Name`, `State`, end points, `Connections` with `Type` Live / Playback / Upload, `Stream` Transcoded / fMP4, `StreamData` Video / Audio, `InBand` / `OutBand` with `BandWidthKb`, `FpsTousends`), `Cameras`, `ServerEndpoint`, `ServerIp`, and adds up the bandwidth per user itself [D, read from the names in its assemblies]. [U] all of it against a real server, which login may ask it, and whether a token of the management server's own sign-in is taken as `External`: `tools\probe-mobile.ps1` asks it once, run by the owner.
+- **The mobile server's own status** (`mobilestatus.rs`): its communication channel `<mobile server>/XProtectMobile/Communication` (8081 http, 8082 https) takes XML commands `<Communication><ConnectionId/><Command SequenceId><Type>Request</Type><Name/><InputParams><Param Name Value/>…`, answers end with an empty line, `Processing` answers come before the `Response` [D] (Milestone's web SDK `mipsdkmobile-web`, MIT). `Connect` sends a Diffie-Hellman public key (2048-bit prime of the SDK, generator 2, a random secret of 160 bits, numbers as little-endian bytes and a 0 byte in base64) and gets `ConnectionId`, the server's key, `SecurityEnabled`, `CHAPSupported`; `LogIn` (`LoginType` `Basic`, `ActiveDirectory` or `External` with `IdpClientId`, `IdentityToken`, `AccessToken`, `RefreshToken` of the identity server) carries user name and password encrypted with AES-256-CBC (ISO 10126 padding), IV and key the hex characters 0 to 31 and 32 to 95 of the shared key; every later command carries a `Challenge` of those handed out (each answer hands out one more) and `ChalAnswer`, base64 of SHA-512 over both in capitals [D]. The product's code was checked against vectors made with the probe's functions.
+  - [M] 2026 R2, 2026-12-18 (the owner ran `tools\probe-mobile.ps1` with a basic user): `Connect` OK with `Timeout` 30, `SecurityEnabled`, `CHAPSupported`, `ServerVersion`; `LogIn` OK with 100 challenges; `GetServerStatus` without parameters answered `<ServerStatus><ServerVersion><Major>26</Major><Minor>2</Minor><Build>…</Build><Revision>1</Revision><VersionString>26.2a (…)</VersionString></ServerVersion><UpSince>` (ms since 1970) `<CpuUsage>0</CpuUsage><ThreadsCount>16</ThreadsCount><MobileUsers><User Id="<zero GUID>" State="LoggedInXProtect"><Connections /></User></MobileUsers><Cameras /><EndpointsLastCheck>…</EndpointsLastCheck><ServerIp>…</ServerIp><HwAcceleratedCount>0</HwAcceleratedCount></ServerStatus>`, Result OK. The one user was the probe's own session: id the zero GUID, no `Name`, no connections.
+  - [D] from the names in the assemblies of the Management Client's plug-in: a `User` has `Id`, `Name`, `State`, end points and `Connections`; a connection has `Type` (Live / Playback / Upload), `Stream` (Transcoded / fMP4), `StreamData` (Video / Audio), `CameraId`, `InBand` / `OutBand` with `BandWidthKb`, `BandWidthDecimalKb`, `FpsTousends`; the plug-in adds up the bandwidth per user itself.
+  - [U] all of a user with connections (never seen): whether these are attributes or elements (`parse_status` takes either), whether `BandWidthKb` is kilobits (taken so) or kilobytes, whether `FpsTousends` is frames a second times 1000, whether `Name` is sent for other users, and what other `State` words there are. [U] a Windows account as `ActiveDirectory` with `DOMAIN\name`, and whether `ClientType` `WebClient` counts against a licence or a session limit of the mobile server.
+  - In the product (`mobilestatus.rs`, owner's wish 2026-12-18): the service account signs in while an administrator looks (5.2, 2.6), over https only (an http address of Milestone is read as https on 8082 of its host), the certificate as the connection says (5.6). Its own session is taken out of the users: the one named as the service account, else one without a name or connections whose id is none or the zero GUID (`without_own`; [U] whether other basic users have the zero GUID too: only one entry is ever taken out).
 - **2-step verification** is of the mobile server, not of a role: [D] its method (no login, none, e-mail with an address) is set per
   user or group on the server's tab, Windows groups cannot have one, and it asks who signs in through the mobile server (Mobile,
   Web Client). [M] 2026 R2: while nobody has a method the item has the general keys only. [U] the form of the keys per user: the plug-in's files
@@ -3428,7 +3450,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8);
   an output activated, deactivated or triggered by hand.
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
-  exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server.
+  exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server, its status and who uses it (6.10).
 - Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).
 - Licence and system (System › Milestone): one page with the licence and the management server (the site's name changed; 6.10).
 - Licence activation online and offline, another licence file, automatic activation stopped (6.9).
@@ -3481,6 +3503,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
+- The status of a mobile server read by the service and its users with connections (6.10; the protocol tested with a stand-in, the answer
+  without connections measured with the probe).
 - Export and import of a file of rules (6.17; tested with stand-ins only).
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).

@@ -366,6 +366,8 @@ pub struct AppState {
     pub sysstatus: crate::sysstatus::SysStatus,
     /// How inputs and outputs are, for the dashboards: what was read lately, for everybody.
     pub io: crate::iostatus::IoStatus,
+    /// How the mobile servers are and who uses the mobile app, read while an administrator looks.
+    pub mobile: crate::mobilestatus::MobileStatus,
     /// The views of recordings that are open.
     pub archive: Arc<crate::archive::Archive>,
     /// Recordings that are written to files, and the files that wait for their download.
@@ -709,7 +711,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems", "status/mobile"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -3370,6 +3372,7 @@ pub fn routes() -> Router<App> {
         .route("/api/status/devices", get(crate::sysstatus::get_devices))
         .route("/api/status/devices/{id}", get(crate::sysstatus::get_device))
         .route("/api/status/io", get(crate::iostatus::get_io))
+        .route("/api/status/mobile", get(crate::mobilestatus::get_mobile))
         .route("/api/status/refresh", post(crate::sysstatus::post_refresh))
         .route("/api/live/{camera}", get(live_view))
         .route("/api/walls", get(walls::list).post(walls::create))
@@ -3658,6 +3661,7 @@ mod tests {
             recorders,
             sysstatus: crate::sysstatus::SysStatus::default(),
             io: crate::iostatus::IoStatus::default(),
+            mobile: Default::default(),
             sessions: Mutex::new(HashMap::new()),
             signins: Default::default(),
             external: Default::default(),
@@ -3821,7 +3825,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems", "/api/status/mobile"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -4592,7 +4596,8 @@ mod tests {
         app.store.groups().iter().for_each(|g| app.store.delete_group(g.id));
         assert_eq!(ask(at, "GET", "/api/settings/connection", &[("Cookie", &boss)], "").await.0, 200);
         assert_eq!(ask(at, "POST", "/api/groups", &[("Cookie", &boss), json], "{\"name\":\"Night\"}").await.0, 200);
-        assert!(admin_only(&Method::DELETE, "/api/reports/x") && admin_only(&Method::GET, "/api/reports/x/pdf") && admin_only(&Method::GET, "/api/audit") && admin_only(&Method::GET, "/api/workschedules") && admin_only(&Method::GET, "/api/settings"));
+        assert!(admin_only(&Method::DELETE, "/api/reports/x") && admin_only(&Method::GET, "/api/reports/x/pdf") && admin_only(&Method::GET, "/api/audit") && admin_only(&Method::GET, "/api/workschedules") && admin_only(&Method::GET, "/api/settings") && admin_only(&Method::GET, "/api/status/mobile"));
+        assert_eq!((ask(at, "GET", "/api/status/mobile", &[("Cookie", &sub)], "").await.0, ask(at, "GET", "/api/status/mobile", &[("Cookie", &boss)], "").await.0), (403, 200));
         for open in ["/api/groupsx", "/api/cameras/x", "/api/auditx", "/api/session", "/api/clientlog", "/api/viewing/xprotect", "/api/exports", "/api/live/x", "/api/archive", "/api/ptz/x", "/api/data/local", "/api/status", "/api/roleeditor/roles/x"] {
             assert!(!admin_only(&Method::GET, open) && !admin_only(&Method::PUT, open), "{open}");
         }

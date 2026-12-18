@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Mobile users**: The Overview lists who uses the mobile app now with their bandwidth, and the mobile server has a Status tab.
+
 ### Fixed
 
 - **Recorded bit rate**: Recorded counts only the cameras that are recording now, so it no longer equals Incoming.

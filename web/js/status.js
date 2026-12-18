@@ -424,6 +424,18 @@ export function otherServersCard() {
   })));
 }
 
+/** Who uses the mobile app now, for administrators: a row per user of every mobile server with what goes out to them and
+ * comes in. Read with the Overview (`status/mobile`) while there is a mobile server; nobody, or nothing read: no card. */
+let mobileNow = null;
+onReset(() => { mobileNow = null; });
+export function mobileUsersCard() {
+  const rows = (mobileNow?.servers || []).flatMap((m) => (m.status?.users || []).map((u) => [m, u]));
+  if (!rows.length) return null;
+  const several = new Set(rows.map(([m]) => m.id)).size > 1;
+  return card('Mobile users', null, h('div', { class: 'ov-rows' }, rows.map(([m, u]) => line(`go:mobile:${m.id}`, null,
+    h('span', { class: 'ov-two' }, h('strong', {}, u.name || 'Unknown user'), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
+}
+
 /** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */
 export function camerasCard(c) {
   const parts = [['online', 'Online', 'ok', 'check'], ['offline', 'Offline', 'bad', 'cameraoff'], ['unlicensed', 'Not licensed', 'warn', 'lock'], ['disabled', 'Disabled', 'off', 'pause'], ['unknown', 'Unknown', 'off', 'info']]
@@ -511,7 +523,8 @@ export function statusPage(main, { chrome, options }) {
             line('go:users:warnings', mark(people.warnings ? 'warn' : 'check', people.warnings ? 'warn' : 'ok'), people.warnings ? (people.warnings === 1 ? 'One user has a warning' : `${n(people.warnings)} users have a warning`) : 'No warnings'))),
           card('Work schedules', null, h('div', { class: 'ov-rows' },
             line('go:works', null, 'Schedules', n(people.schedules)), line('go:works', null, 'On shift now', n(people.onShift)), line('go:works', null, 'Deactivated by a schedule', n(people.deactivated)),
-            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet')))) : null));
+            line('go:works', mark('clock', 'idle'), people.next ? `Next change ${people.next}` : people.schedules ? 'No change ahead' : 'No work schedules yet', null, 'quiet'))),
+          mobileUsersCard()) : null));
     const sorted = next.querySelector('.ov-table');
     if (sorted) sortable(sorted, 'overview.recorders');
     const had = body.firstElementChild;
@@ -532,6 +545,11 @@ export function statusPage(main, { chrome, options }) {
     try {
       const s = await get('status/system');
       if (!main.isConnected) return EVERY;
+      // Who uses the mobile app, beside it: only administrators may know, and only where there is a mobile server.
+      if (S.admin && serversData()?.mobile?.length) {
+        try { mobileNow = await get('status/mobile'); } catch { mobileNow = null; }
+        if (!main.isConnected) return EVERY;
+      } else mobileNow = null;
       tell(failed, '');
       return show(s);
     } catch (e) {

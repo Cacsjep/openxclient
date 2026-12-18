@@ -46,6 +46,12 @@ open the server. In a narrow window the bit rates and the version are left out.
 Shown when Milestone has failover or mobile servers: one row per server with its group or kind and how it is:
 **Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**; a mobile server also with its version. Press a row to open the server.
 
+## Mobile users
+
+For administrators only, while somebody uses the mobile app or the Web Client: one row per user with the
+bandwidth out and in, and the mobile server's name when there are several. Press a row to open the
+**Status** of the [mobile server](../servers/#mobile-servers). Nobody: no card.
+
 ## Cameras
 
 A bar and one entry per state: **Online**, **Offline**, **Not licensed**, **Disabled** and, when there are any,

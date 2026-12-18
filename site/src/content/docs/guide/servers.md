@@ -120,6 +120,18 @@ server are never shown and not changed here.
 **Video Push** has the switch and shows the number of channels. Channels are added, changed and removed in
 Management Client.
 
+**Status** (administrators only) is what the mobile server says of itself: its version, since when it runs, its
+CPU load, its threads and hardware-accelerated streams. Below it the users of the mobile app and the Web Client
+now, each with their state, number of connections and the bandwidth in and out, and their connections: live,
+playback or upload, video or audio, the camera, the bandwidth and the frame rate. It is read every 15 seconds
+while the tab shows.
+
+To ask, OpenXClient signs in to the mobile server with its service account, over https, as a Web Client does;
+the mobile server's own log and Milestone's audit log show that sign-in. It stays signed in while an
+administrator looks at the tab or at the Overview, and signs out 90 seconds after the last look. The certificate
+of the mobile server is checked unless the connection to Milestone accepts untrusted certificates. Who
+OpenXClient is signed in as is not listed as a user.
+
 ## Not built, on purpose
 
 Use Management Client for these; a mistake costs recordings or a server:
@@ -128,6 +140,6 @@ Use Management Client for these; a mistake costs recordings or a server:
 - disabling, removing or installing a recording server or a failover server.
 
 :::note
-Hot standby, failover with more than one failover server and the mobile server settings could be tried on a
-small test system only. Look at the result in Management Client when it matters.
+Hot standby, failover with more than one failover server, the mobile server settings and its users could be tried on a
+small test system only; the bandwidth and the connections of a user were never seen there. Look at the result in Management Client when it matters.
 :::

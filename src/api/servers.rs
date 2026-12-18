@@ -144,12 +144,13 @@ pub(crate) async fn failover_all(client: &Milestone) -> Result<Value, MsError> {
     Ok(json!({ "groups": groups, "ungrouped": loose.as_ref().map(|l| rows(l).iter().map(failover_row).collect::<Vec<_>>()).unwrap_or_default() }))
 }
 
-/// The mobile servers: the MIP items of their kind, each with the address its service is registered at.
-pub(super) async fn mobile_items(client: &Milestone) -> Result<Vec<(Value, String)>, MsError> {
+/// The mobile servers: the MIP items of their kind, each with the address its service is registered at (an
+/// https one where Milestone names several).
+pub(crate) async fn mobile_items(client: &Milestone) -> Result<Vec<(Value, String)>, MsError> {
     let (items, services) = tokio::join!(get(client, format!("mipKinds/{MOBILE_KIND}/mipItems")), get(client, "servers"));
     let services = services.unwrap_or(Value::Null);
     Ok(rows(&items?).iter().map(|item| {
-        let address = rows(&services).iter().find(|s| same(s["id"].as_str().unwrap_or(""), item["ServerId"].as_str().unwrap_or("-"))).and_then(|s| s["addresses"][0].as_str()).unwrap_or("").to_string();
+        let address = rows(&services).iter().find(|s| same(s["id"].as_str().unwrap_or(""), item["ServerId"].as_str().unwrap_or("-"))).and_then(|s| { let all = s["addresses"].as_array()?; all.iter().filter_map(Value::as_str).find(|a| a.to_ascii_lowercase().starts_with("https://")).or_else(|| all.first()?.as_str()) }).unwrap_or("").to_string();
         (item.clone(), address)
     }).collect())
 }
