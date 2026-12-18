@@ -42,7 +42,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 	</details>
 </div>
 
-<h2 id="planned">Planned</h2>
+<h2 id="coming-next">Coming next</h2>
 <ul class="fs-planned not-content">{coming.map((r) => <li><a href={`#${anchor(r)}`}>{r.name}</a></li>)}</ul>
 {!offline && <p class="fs-open">The plan is open: <a href={`${repoUrl}/issues`}>suggest something on GitHub</a>.</p>}
 
