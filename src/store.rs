@@ -341,7 +341,7 @@ impl Store {
     // ---------- dashboards
 
     pub fn dashboards(&self) -> Vec<crate::models::Dashboard> {
-        let mut all: Vec<crate::models::Dashboard> = self.read("dashboards");
+        let mut all: Vec<crate::models::Dashboard> = self.read::<crate::models::Dashboard>("dashboards").into_iter().map(crate::models::Dashboard::on_today_grid).collect();
         all.sort_by_key(|d| d.name.to_lowercase());
         all
     }

@@ -78,11 +78,37 @@ pub struct Dashboard {
     pub roles: Vec<String>,
     pub widgets: Vec<Value>,
     pub modified: DateTime<Utc>,
+    /// Squares of the grid its widgets are placed on, across and down: 48 (owner's wish, 2026-12-18); a dashboard kept
+    /// before has none and was on 24, so its places are doubled when it is read (`on_today_grid`).
+    #[serde(default = "Dashboard::earlier_grid")]
+    pub grid: u64,
 }
 
 impl Default for Dashboard {
     fn default() -> Self {
-        Dashboard { id: Uuid::new_v4(), name: String::new(), roles: vec![], widgets: vec![], modified: Utc::now() }
+        Dashboard { id: Uuid::new_v4(), name: String::new(), roles: vec![], widgets: vec![], modified: Utc::now(), grid: Dashboard::GRID }
+    }
+}
+
+impl Dashboard {
+    pub const GRID: u64 = 48;
+    fn earlier_grid() -> u64 {
+        24
+    }
+    /// A dashboard as it is placed today: a grid of 24 becomes 48, every place and size doubled.
+    pub fn on_today_grid(mut self) -> Self {
+        if self.grid != Dashboard::GRID && self.grid > 0 && Dashboard::GRID.is_multiple_of(self.grid) {
+            let times = Dashboard::GRID / self.grid;
+            for w in &mut self.widgets {
+                for k in ["x", "y", "w", "h"] {
+                    if let Some(n) = w.get(k).and_then(Value::as_u64) {
+                        w[k] = Value::from(n.saturating_mul(times));
+                    }
+                }
+            }
+        }
+        self.grid = Dashboard::GRID;
+        self
     }
 }
 

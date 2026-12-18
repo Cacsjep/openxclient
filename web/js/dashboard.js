@@ -9,16 +9,16 @@ import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 
-export const COLS = 24;
-export const ROWS = 24;
+export const COLS = 48;
+export const ROWS = 48;
 const COLOURS = [['red', 'Red'], ['orange', 'Orange'], ['green', 'Green'], ['blue', 'Blue'], ['grey', 'Grey']];
 /** The kinds, in the order of the menu: word, icon, size when added, least size (squares of the grid). */
 export const KINDS = {
-  button: { word: 'Button', icon: 'bolt', w: 6, h: 4, minW: 2, minH: 2 },
-  clock: { word: 'Clock and text', icon: 'clock', w: 8, h: 4, minW: 4, minH: 2 },
-  alarms: { word: 'Alarms', icon: 'bell', w: 12, h: 8, minW: 6, minH: 4 },
-  state: { word: 'State', icon: 'server', w: 8, h: 5, minW: 4, minH: 3 },
-  image: { word: 'Image', icon: 'image', w: 8, h: 6, minW: 3, minH: 2 },
+  button: { word: 'Button', icon: 'bolt', w: 8, h: 5, minW: 3, minH: 3 },
+  clock: { word: 'Clock and text', icon: 'clock', w: 16, h: 8, minW: 6, minH: 3 },
+  alarms: { word: 'Alarms', icon: 'bell', w: 24, h: 16, minW: 12, minH: 8 },
+  state: { word: 'State', icon: 'server', w: 16, h: 10, minW: 8, minH: 6 },
+  image: { word: 'Image', icon: 'image', w: 16, h: 12, minW: 6, minH: 4 },
 };
 /** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
 const PICTURE_SIDE = 1600;

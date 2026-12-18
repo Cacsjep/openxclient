@@ -1440,7 +1440,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   `viewitems`; others do not see it), with the node Dashboards (a map would be one more node). Dashboards opens the cards
   of all of them (who sees each as chips, or "Administrators only"); a dashboard opens its page: Name, Who sees it
   (the one picker of the roles but the Administrators role, "Choose roles…") and Add widget and Remove widget in one row, the editor (the 16:9 canvas, a grid of
-  24 × 24 squares, "Add widget" (a menu) puts the widget into the first free place at its size, else at a smaller one,
+  48 × 48 squares (a dashboard kept on 24 × 24 is read with its places doubled, `on_today_grid`), "Add widget" (a menu) puts the widget into the first free place at its size, else at a smaller one,
   else a toast "There is no free space for … Make some room first."; drag moves, the corner sizes, arrows and Shift +
   arrows do the same, Delete removes; no two widgets lie over each other; settings of the chosen widget beside it), and the
   save bar (Save checks every widget first). New (page action and the node's menu), Rename (F2), Copy, Delete (Delete key,
