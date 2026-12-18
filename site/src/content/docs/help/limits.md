@@ -64,6 +64,7 @@ settings in the database of the service, and the defaults suit a system of a few
 | | |
 | --- | --- |
 | Span retrieved at once | 24 hours |
+| Cameras retrieved from at once | 16 |
 | Its end | at most a minute after now |
 
 ## Towards Milestone

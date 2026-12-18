@@ -1633,7 +1633,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   async function addRetrieve() {
     if (!session || !lineCam || retrievable.get(lineCam) !== true) return;
     const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
-    if ((await retrieveDialog({ camera: camOf(lineCam), ...span })) !== 'saved' || dead) return;
+    // The cameras shown beside it may be ticked too, as in an export; one Milestone said no to is left out, the service asks each.
+    const others = cells.map((c) => c.cam).filter((c) => c && c.id !== lineCam && retrievable.get(c.id) !== false);
+    if ((await retrieveDialog({ camera: camOf(lineCam), others, ...span })) !== 'saved' || dead) return;
     // The recording server fetches them meanwhile: the timeline is read again a few times while it may.
     retrieveTimers.forEach(clearTimeout);
     retrieveTimers = [15000, 60000, 180000].map((wait) => setTimeout(() => { if (!dead) line?.reload(); }, wait));

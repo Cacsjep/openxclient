@@ -390,7 +390,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `work.js` | Work schedules: the list as cards (`workList`: the shift on a 24-hour dial with a hand for now (`dial`), the days of this week with a shift, who is on shift, the next change, the groups and users it names), and the calendar of one schedule (`workPage`); times of day through `clock` of `util.js`, days in the browser's language (`dayWord` of `fields.js`). |
 | `view.js` | Viewing mode: tree of cameras and of the views in their folders (Milestone's view groups; `xRows`, `folderEntries`, `newFolder`, `renameFolder`, `deleteFolder`; a view dragged onto a folder or "Move to…" moves it, `moveView`, `moveTo`), grid with drag and drop, layout editor, Live or Archive, control row, export marks, keyboard, hash links. What a tab holds (`whatOf`, `resolve`, `lookOf`); `show` places a pick into the tabs, `apply` puts it into the grid; `render` hands a live connection of a camera that stays to its new cell. Camera states (`camState`, `readStates`), figures over the pictures (`figuresOf`, `paintFigures`), client settings on the cells (`dress`). Views changed in place (`xviewMenu`, `newXView`, `xautosave`; a tab follows a view made anew, `afterX`); "Save as view…" saves one into a folder (`saveAs`, `xtargets`); the dashboards the user sees under their own heading (`dashes`, `viewing/dashboards`), one in a tab of its own (kind `dashboard`, `dashShown`, hash `dashboard/<id>`) or dragged into a cell of a view the user may change (`DASH_DRAG`, `dropDash`; `dashEntries`, the menu of such a cell; `shown.dash` holds its id, sent as `{dashboard: id}` only when it changed, else kept). |
 | `locks.js` | Evidence locks on the timeline of the Archive (4.5): `readLocks` (with the rows), `lockCard` (the card under the pointer), `lockDialog` (a new one: the cameras shown that may be locked, header, description, From, To, kept until it is lifted or until a day), `lockView` (one lock, Lift where the user may), `firstSpan` (the export marks, else a minute round the time shown), `lockList` (the dialog of all locks of the cameras played). |
-| `retrieve.js` | Recordings from the camera's own storage in the Archive (4.5, 6.8): `mayRetrieve(id)` (whether the button shows), `retrieveDialog` (From, To, the camera; the toast). |
+| `retrieve.js` | Recordings from the camera's own storage in the Archive (4.5, 6.8): `mayRetrieve(id)` (whether the button shows), `retrieveDialog` (From, To, then the cameras as ticks like an export's, the timeline's ticked; the toast). |
 | `bookmarks.js` | Bookmarks on the timeline of the Archive (4.5): `readBookmarks` (with the rows), `bookmarkCard` (the card under the pointer), `bookmarkDialog` (add, change, delete; times on `momentField`, a time left as it was keeps Milestone's to the millisecond). |
 | `dashboard.js` | Dashboards (4.5): `dashboardShown(id)` (one read and drawn 16:9, in a tab or a cell of a view; "This dashboard is gone.", "This dashboard is not shared with you."), `dashboardCell` (the widgets drawn, readings every 15 s while the tab is in sight, one for all widgets of a kind (`share`; a minute after a 429), stopped by `destroy`), `dashboardEditor` (the editor on the page of a dashboard: the 16:9 canvas, Add widget and Remove widget for the page's head row (`tools`) into the first free place, drag, corner, keys, settings of the chosen widget, `check`), `addressError` (the address check, again with the host the page was opened with), `KINDS`. |
 | `viewitems.js` | The area Visuals of the Configuration, administrators only (4.5): `viewItemsNode` (its node with Dashboards; a map would be one more), the list read when the node is first open and again after every change (`needDashboards`, `loadDashboards`, `whenDashboardsChange`), `dashboardsPage` (cards with who sees each), `dashboardPage` (name, who sees it and the editor's buttons in one row; who sees it by the one picker, `dashboardEditor`, `pageEdits` of `rules.js`), `newDashboard`, `renameDashboard` (F2), copy, `deleteDashboard` (Delete), `viewItemActions` (the menu of a row). |
@@ -1387,8 +1387,9 @@ see: Visuals and System are for administrators only, and Security shows others t
   cameras, three lines each, how long it is kept and who set it in the tip, in a dialog up to 520 px wide; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
   its camera chosen.
 - **Recordings from the camera** (owner's decision, 2026-12-18): "Retrieve from camera…" (an arrow into a tray, after "Lock evidence…") for the selected
-  camera, shown only where the service says it may (`retrieve.js`; edge storage on, the right Retrieve remote recordings); the span as
-  for a lock (`firstSpan`), at most 24 hours, changed in the dialog. The toast says it began; the round button of the tasks shows it,
+  camera, shown only where the service says it may (`retrieve.js`; enabled, the right Retrieve remote recordings); the span as
+  for a lock (`firstSpan`), at most 24 hours, changed in the dialog; the other cameras of the grid can be ticked too, as in an export
+  (owner's wish), a task each. The toast says it began; the round button of the tasks shows it,
   and the timeline is read again 15 s, 1 min and 3 min later.
 
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
@@ -2308,7 +2309,8 @@ Administrators; the camera list is filtered to what the caller may read.
   `enabled`; the rule actions `RetrieveEdgeStorage` and `RetrieveEdgeStorageTimeOrMetadata` (6.17); the right "Retrieve remote
   recordings" (`READ_REMOTE_RECORDINGS` 64) and, in `ServerCommandService`, `RetrieveEdgeRecordings`, `EdgeStorageSupported`
   and `EdgeStoragePlayback` of a camera. [U] all of the call: never sent, as no camera records on its own storage.
-  - What the product sends (`POST /api/cameras/{id}/retrieve {from, to}`, ms; `GET` of the same says `may`), with the user's own
+  - What the product sends (`POST /api/cameras/{id}/retrieve {from, to, also}`, ms; `also` up to 15 more cameras, each started after
+    the one before as its own task, the first refusal keeping none back, answered with `cameras: [{id, ok, said}]`, counted once; `GET` of the same says `may`), with the user's own
     login: only for a camera the user may read, that is enabled (read with that login right before) and on which the user has
     `READ_REMOTE_RECORDINGS` (`Visible.retrieve`). Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
     retrieval for a camera whose `edgeStorageEnabled` read false (its recorded stream had `useEdge`, "Fill gaps from the camera"); a span that begins before it ends, ends at
@@ -3581,7 +3583,7 @@ hardware to another recording server and of hot standby.
   permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
   AVI, burnt-in timestamps or cameras side by side (6.13).
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
-- Recordings are retrieved from a camera's own storage for one camera and at most 24 hours at a time (6.8).
+- Recordings are retrieved from cameras' own storage for at most 16 cameras and 24 hours at a time, a task per camera (6.8).
 - Bookmarks are seen on the timelines only (Archive, playback in a live cell, the alarm dialog), with no search and no list (owner's decision, 2026-12-17); evidence locks
   also as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened.
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).

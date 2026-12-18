@@ -79,7 +79,8 @@ Some cameras keep recordings on their own storage, for example a memory card tha
 connection to the recording server is down. **Retrieve from camera…** (the button with an arrow into a tray) has the
 recording server fetch the recordings of a span from the selected camera: the span between the two export marks
 (with one mark only, a minute after the start or before the end), else from a minute before the time shown to a minute
-after. You can change the times in the dialog; at most 24 hours are retrieved at once.
+after. You can change the times in the dialog, and tick the other cameras of the view as for an export: each gets its own
+retrieval. At most 24 hours and 16 cameras are retrieved at once.
 
 The recording server fetches them while you go on: the round button of the tasks in the corner shows the retrieval while
 Milestone works on it, and the timeline shows the recordings when they are there. How it ended is in Activity.

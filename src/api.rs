@@ -6070,6 +6070,18 @@ mod tests {
         assert_eq!(*cleaned.lock().unwrap(), ["tasks/77?task=TaskCleanup"]);
         assert!(app.store.open_tasks().is_empty());
         assert_eq!(sent.lock().unwrap().len(), 1);
+
+        // Several cameras in one request: a task each, in their order; one refused does not keep the others back.
+        let several = |also: Value| json!({ "from": from, "to": to, "also": also }).to_string();
+        assert_eq!(ask(at, "POST", &way(CAM1), &me, &several(json!([CAM2, CAM1]))).await.0, 400, "a camera twice");
+        assert_eq!(ask(at, "POST", &way(CAM1), &me, &several(json!(["no camera"]))).await.0, 400);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        let (status, said) = ask(at, "POST", &way(CAM2), &me, &several(json!([CAM1, OUT3]))).await;
+        let said: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(status, 200, "{said}");
+        assert_eq!(said["cameras"].as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap().to_string(), c["ok"] == true)).collect::<Vec<_>>(), [(CAM2.to_lowercase(), false), (CAM1.to_lowercase(), true), (OUT3.to_lowercase(), false)]);
+        assert_eq!((said["ok"].clone(), said["cameras"][0]["said"].clone()), (json!(false), json!("Milestone does not allow you to retrieve the recordings of this camera.")));
+        assert_eq!(sent.lock().unwrap().iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(), vec![format!("cameras/{CAM1}?task=RetrieveEdgeStorage"); 2]);
     }
 
     fn edge_stamp(ms: i64) -> String {
