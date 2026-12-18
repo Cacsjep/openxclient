@@ -1,7 +1,7 @@
 // Tile Servers under Visuals > Maps, for administrators: where the maps get their pictures from (api\tileservers.rs). An entry is a raster
 // address (with {z}/{x}/{y}) or a vector style; one is active, and a light entry may have a dark one for the dark theme. The service
 // calls the addresses, never the browser. The key of an entry is written here and never read back: the page only learns that there
-// is one. No map draws from an entry yet; the page stores the entries.
+// is one. A geographic map draws from the active entry (geomap.js); a preset only fills the form, nothing is called by it.
 import { h, fill, icon, toast, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { onReset } from './state.js';
@@ -32,6 +32,19 @@ export async function loadTileServers() {
   }
 }
 
+/** What a preset fills in. Nothing is called by choosing one; the provider's terms are the customer's own (see the page Tile servers in the docs). */
+const PRESETS = [
+  ['', 'Custom'],
+  ['osm', 'OpenStreetMap (public server, light use only)'],
+  ['self-raster', 'Self-hosted, raster tiles'],
+  ['self-vector', 'Self-hosted, vector style'],
+];
+const PRESET_FILLS = {
+  osm: { name: 'OpenStreetMap', kind: 'raster', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© OpenStreetMap contributors' },
+  'self-raster': { kind: 'raster', url: '', attribution: '' },
+  'self-vector': { kind: 'vector', url: '', attribution: '' },
+};
+
 const KIND = { raster: 'Raster address', vector: 'Vector style' };
 
 /** The host of an address for the list: never the whole address, which may be long and names a path of the provider. */
@@ -59,12 +72,21 @@ export function tileServerDialog(t = null) {
   const geocoder = field('Search address (geocoder)', t?.geocoder, { placeholder: 'https://geocoder.example/search?q={q}' });
   const active = h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the maps draw from this entry');
   const showKind = () => { vector.hidden = kind.value !== 'vector'; };
+  // Presets are for a new entry: they set the form and nothing else.
+  const preset = t ? null : h('ak-select', { label: 'Start from', value: '' }, PRESETS.map(([v, text]) => h('option', { value: v }, text)));
+  preset?.addEventListener('change', () => {
+    const fill = PRESET_FILLS[preset.value];
+    if (!fill) return;
+    for (const [field, value] of [[name, fill.name], [url, fill.url], [attribution, fill.attribution]]) if (value !== undefined && (value || !field.value)) field.value = value;
+    kind.value = fill.kind;
+    showKind();
+  });
   kind.addEventListener('change', showKind);
   showKind();
   return formDialog({
     title: t ? `Tile server “${t.name}”` : 'New tile server', wide: true,
-    body: [h('div', { class: 'dash-col dash-gap' }, name, kind, url, vector, attribution, key, clear, dark, geocoder, active,
-      h('div', { class: 'mp-note' }, 'The service calls these addresses; the browser never does. Where an address has {key}, the service writes the key there.'))],
+    body: [h('div', { class: 'dash-col dash-gap' }, preset, name, kind, url, vector, attribution, key, clear, dark, geocoder, active,
+      h('div', { class: 'mp-note' }, 'The service calls these addresses; the browser never does. Where an address has {key}, the service writes the key there. In the search address {q} is the text to look for. PMTiles files are not supported.'))],
     ready: () => setTimeout(() => name.focus?.(), 60),
     primary: { label: t ? 'Save' : 'Add', run: async () => {
       const body = { name: String(name.value || '').trim(), kind: kind.value, url: String(url.value || '').trim(), attribution: String(attribution.value || '').trim(), dark: dark.value || '', geocoder: String(geocoder.value || '').trim(), active: !!active.checked,
@@ -107,7 +129,7 @@ export function tileServersPage(main, { chrome }) {
   const paint = () => {
     if (!list) return fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     return fill(box,
-      h('div', { class: 'ov-calm' }, icon('info', 'ov-i is-idle'), 'The service calls these addresses, never the browser. With one entry set it is used for both themes; with a light and a dark entry the map follows the theme. No map draws from an entry yet.'),
+      h('div', { class: 'ov-calm' }, icon('info', 'ov-i is-idle'), 'The service calls these addresses, never the browser. With one entry set it is used for both themes; with a light and a dark entry the map follows the theme. The service stores no tiles.'),
       list.length ? h('div', { class: 'group' }, list.map(entry)) : h('ak-empty', { heading: 'No tile server set. Add one to draw a map.' }),
       list.length && !list.some((t) => t.active) ? h('div', { class: 'mp-note' }, said('warn', 'No entry is active.', 'warn')) : null);
   };

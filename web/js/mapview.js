@@ -1,7 +1,8 @@
 // A map in a tab of the Viewing mode (view.js, kind `map`, link `map/<id>`): read by its id as the user may see it (the service
 // leaves out the cameras they may not read and says of each link whether it opens), drawn by floorplan.js, with the colours of the
 // cameras following their states, a still over a camera that is rested on, the live picture of one that is pressed, and the trail
-// of the maps a link led through, with a way back. Gone or not shared, it says so. A geographic map is drawn in a later version.
+// of the maps a link led through, with a way back. Gone or not shared, it says so. A floor plan and a geographic map are the same stage
+// (floorplan.js) over another ground.
 import { h, icon, toast } from './util.js';
 import { get } from './api.js';
 import { floorPlan } from './floorplan.js';
@@ -58,12 +59,13 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     return open(l.target, l.start || null, [...trail, { id: map.id, name: map.name }].slice(-TRAIL_AT_MOST));
   };
 
-  Promise.all([get(`viewing/maps/${encodeURIComponent(id)}`), loadCameraNames()]).then(([map]) => {
+  // The other maps this user sees, for the search box; the box goes without them when they cannot be read.
+  const others = get('viewing/maps').then((r) => r.items || [], () => null);
+  Promise.all([get(`viewing/maps/${encodeURIComponent(id)}`), loadCameraNames(), others]).then(([map, , seen]) => {
     if (over) return;
     named(map.name);
-    if (map.kind !== 'floorplan') return say('Geographic maps are not drawn yet.');
     plan = floorPlan({
-      map, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
+      map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, [...trail, { id: map.id, name: map.name }].slice(-TRAIL_AT_MOST)) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
       pressCamera: (c) => showLive(c), follow: follow(map),
       // A card over a camera shows one picture of it, the way a small live view does: one at a time, nothing for a camera that is down.
       still: (c) => {

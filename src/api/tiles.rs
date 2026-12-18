@@ -14,16 +14,16 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::Response;
-use axum::Extension;
-use serde_json::Value;
+use axum::{Extension, Json};
+use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::dashboards::own_host;
 use super::tileservers::{encoded, fill, may_be_called};
-use super::{fail, not_found, not_too_often, ApiError, App, Me};
+use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
 use crate::models::TileServer;
 
 /// The deepest zoom of a tile, as maps of the web have it.
@@ -39,6 +39,11 @@ const ASSETS_A_MINUTE: u32 = 600;
 /// Calls to providers at once, of one user and of all.
 const AT_ONCE_PER_USER: usize = 8;
 const AT_ONCE_ALL: usize = 64;
+/// What a search may ask: characters of the text, results passed on, searches a minute for one user.
+const SEARCH_AT_MOST: usize = 200;
+const RESULTS_AT_MOST: usize = 8;
+const SEARCHES_A_MINUTE: u32 = 30;
+const BASE_A_MINUTE: u32 = 120;
 const NOT_IN_USE: &str = "This tile server is not in use.";
 const ASSETS: [&str; 5] = ["style", "sprite.json", "sprite.png", "sprite@2x.json", "sprite@2x.png"];
 
@@ -282,7 +287,7 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
 
 /// Makes the call, as the request's own task so that the place it holds is given back when the call is over, whether
 /// or not the browser still waits.
-async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (uri, headers): (&Uri, &HeaderMap), expect: Expect) -> Result<Response, ApiError> {
+async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (own, tag): (Option<String>, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
     let key = app.store.tile_key(entry.id);
     let mut values = values;
     if let Some(k) = &key {
@@ -291,14 +296,20 @@ async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, v
     let pairs: Vec<(&str, &str)> = values.iter().map(|(n, v)| (*n, v.as_str())).collect();
     // Checked again: what the settings hold is not trusted just because it was checked when it was saved.
     let url = reqwest::Url::parse(&fill(&template, &pairs)).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The address of this tile server is not valid. An administrator can correct it."))?;
-    may_be_called(&url, own_host(uri, headers).as_deref()).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
-    let tag = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
+    may_be_called(&url, own.as_deref()).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
     let slot = Slot::take(&me.user).ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
     let done = crate::log::spawn(async move {
         let _slot = slot;
         fetch(entry, url, tag, expect, key).await
     });
-    let got = done.await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))??;
+    done.await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))?
+}
+
+/// `call`, the answer passed on as it is, with what the provider allows to be kept.
+async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, from: (&Uri, &HeaderMap), expect: Expect) -> Result<Response, ApiError> {
+    let (uri, headers) = from;
+    let tag = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
+    let got = call(app, me, entry, template, values, (own_host(uri, headers), tag), expect).await?;
     let mut response = Response::new(Body::from(got.body));
     *response.status_mut() = got.status;
     let h = response.headers_mut();
@@ -370,6 +381,75 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
         return Err(unknown());
     };
     pass_through(&app, &me, entry, template, values, (&uri, &headers), expect).await
+}
+
+/// `GET /api/viewing/mapbase`: which entries a map draws from, for every signed-in user: the id, the kind and the
+/// attribution of the active entry and of its dark one, and whether a search address is set. Never an address or a key.
+pub async fn base(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    not_too_often(&me.user, "map base", BASE_A_MINUTE)?;
+    let all = app.store.tile_servers();
+    let part = |t: &TileServer| json!({ "id": t.id, "kind": t.kind, "attribution": t.attribution });
+    let Some(active) = all.iter().find(|t| t.active) else {
+        return Ok(Json(json!({ "light": null, "dark": null, "search": false })));
+    };
+    let dark = active.dark.and_then(|d| all.iter().find(|t| t.id == d));
+    Ok(Json(json!({ "light": part(active), "dark": dark.map(part), "search": searcher(&all).is_some() })))
+}
+
+/// The entry whose search address answers: the active one, else its dark one.
+fn searcher(all: &[TileServer]) -> Option<TileServer> {
+    let active = all.iter().find(|t| t.active)?;
+    if !active.geocoder.is_empty() {
+        return Some(active.clone());
+    }
+    active.dark.and_then(|d| all.iter().find(|t| t.id == d && !t.geocoder.is_empty())).cloned()
+}
+
+/// A number the geocoder gave as text or as a number, when it lies within `from` to `to`.
+fn coordinate(v: &Value, from: f64, to: f64) -> Option<f64> {
+    let n = match v {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) if s.len() <= 32 => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    (n.is_finite() && (from..=to).contains(&n)).then_some(n)
+}
+
+/// What a Nominatim-compatible answer says, as the page may use it: at most `RESULTS_AT_MOST` places with a name of one
+/// line and a place on the map; the box (west, south, east, north) when the geocoder gave a good one.
+fn places(answer: &Value) -> Vec<Value> {
+    answer.as_array().map(|list| list.iter().filter_map(|p| {
+        let o = p.as_object()?;
+        let (lat, lon) = (coordinate(o.get("lat")?, -90.0, 90.0)?, coordinate(o.get("lon")?, -180.0, 180.0)?);
+        let name: String = o.get("display_name").or_else(|| o.get("name")).and_then(Value::as_str)?.chars().filter(|c| !c.is_control()).take(200).collect();
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let bounds = o.get("boundingbox").and_then(Value::as_array).filter(|b| b.len() == 4).and_then(|b| {
+            let (s, n, w, e) = (coordinate(&b[0], -90.0, 90.0)?, coordinate(&b[1], -90.0, 90.0)?, coordinate(&b[2], -180.0, 180.0)?, coordinate(&b[3], -180.0, 180.0)?);
+            (s <= n && w <= e).then(|| json!([w, s, e, n]))
+        });
+        Some(json!({ "name": name, "lat": lat, "lon": lon, "box": bounds }))
+    }).take(RESULTS_AT_MOST).collect()).unwrap_or_default()
+}
+
+/// `GET /api/viewing/mapsearch?q=`: places by name, from the search address of the active entry (a Nominatim-compatible
+/// one, set by an administrator). The text is only put into that address, encoded; no redirect is followed; nothing of
+/// the user goes with it, and the text is not logged. Without an address the answer says so.
+pub async fn search(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Query(asked): Query<HashMap<String, String>>) -> R {
+    not_too_often(&me.user, "map search", SEARCHES_A_MINUTE)?;
+    let text = asked.get("q").map(|q| q.trim()).unwrap_or("");
+    if text.is_empty() || text.chars().count() > SEARCH_AT_MOST || text.chars().any(char::is_control) {
+        return Err(fail(StatusCode::BAD_REQUEST, format!("A search is a text of one line, up to {SEARCH_AT_MOST} characters.")));
+    }
+    let Some(entry) = searcher(&app.store.tile_servers()) else {
+        return Ok(Json(json!({ "available": false, "results": [] })));
+    };
+    let template = entry.geocoder.clone();
+    let got = call(&app, &me, entry, template, vec![("q", encoded(text))], (own_host(&uri, &headers), None), Expect::Json).await.map_err(|e| if e.0 == StatusCode::NOT_FOUND { fail(StatusCode::BAD_GATEWAY, "The search address gave no answer.") } else { e })?;
+    let answer: Value = serde_json::from_slice(&got.body).unwrap_or(Value::Null);
+    Ok(Json(json!({ "available": true, "results": places(&answer) })))
 }
 
 #[cfg(test)]

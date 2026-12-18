@@ -1,6 +1,6 @@
-// Maps in the Configuration, for administrators: floor plans (and later geographic maps), OpenXClient's own (api\maps.rs). The list as
-// last read, the nodes of the tree under Visuals > Maps, new, rename, copy and delete, the list as cards and the page of one floor plan
-// with its editor (floorplan.js): the picture, cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
+// Maps in the Configuration, for administrators: floor plans and geographic maps, OpenXClient's own (api\maps.rs). The list as
+// last read, the nodes of the tree under Visuals > Maps, new, rename, copy and delete, the list as cards and the page of one map
+// with its editor (floorplan.js): the picture of a plan, cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
 // map is chosen by Milestone's roles, as for dashboards; administrators see all. Viewing: mapview.js.
 import { h, fill, icon, toast, byNameOf, matches, findToggle } from './util.js';
 import { get, post, put, del, putFile } from './api.js';
@@ -68,7 +68,7 @@ export function mapsNode() {
 
 /** What the menu of a row of the maps offers. */
 export function mapItemActions(n, newTileServer) {
-  if (n.kind === 'mapsroot' || n.kind === 'maplist') return [{ label: 'New floor plan…', icon: 'plus', run: newFloorPlan }];
+  if (n.kind === 'mapsroot' || n.kind === 'maplist') return [{ label: 'New floor plan…', icon: 'plus', run: newFloorPlan }, { label: 'New geographic map…', icon: 'plus', run: newGeoMap }];
   if (n.kind === 'tiles') return [{ label: 'New tile server…', icon: 'plus', run: newTileServer }];
   if (n.kind === 'map') return mapActions(n.map);
   return [];
@@ -90,6 +90,14 @@ const askName = (title, start, label, run) => {
 export function newFloorPlan() {
   return askName('New floor plan', '', 'Create', async (name) => {
     const made = await post('viewitems/maps', { name, kind: 'floorplan' });
+    await loadMaps();
+    go(`map:${made.id}`);
+  });
+}
+
+export function newGeoMap() {
+  return askName('New geographic map', '', 'Create', async (name) => {
+    const made = await post('viewitems/maps', { name, kind: 'geo' });
     await loadMaps();
     go(`map:${made.id}`);
   });
@@ -133,7 +141,7 @@ export function mapListPage(main, { chrome }) {
   let term = '';
   const search = h('ak-field', { type: 'search', placeholder: 'Search maps…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
   const find = findToggle(search, 'Search maps');
-  chrome({ title: 'Maps', icon: 'floorplan', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')] });
+  chrome({ title: 'Maps', icon: 'floorplan', actions: [find, h('button', { class: 'pill', type: 'button', onclick: newGeoMap }, 'New geographic map'), h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')] });
   const box = h('div', { class: 'lc-cards' });
   let chosenId = null;
   const card = (m) => h('button', { class: `lc-card${m.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: m.id } },
@@ -142,7 +150,7 @@ export function mapListPage(main, { chrome }) {
   const paint = () => {
     if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
     const rows = list.filter((m) => matches([m.name, seenBy(m), kindWord(m)].join(' '), term));
-    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No map matches' : 'No maps yet', text: list.length ? '' : 'Make a floor plan, put a picture on it and drag the cameras onto it.' }));
+    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No map matches' : 'No maps yet', text: list.length ? '' : 'Make a floor plan or a geographic map, and drag the cameras onto it.' }));
     find.hidden = !list.length;
   };
   const mapOf = (el) => list?.find((m) => m.id === el?.dataset.id);
@@ -157,9 +165,9 @@ export function mapListPage(main, { chrome }) {
   return { update: () => true, stop: off };
 }
 
-// ---------- one floor plan
+// ---------- one map
 
-/** The page of one floor plan: name, who sees it and the buttons in one row, the plan and its editor below, Save and Discard. */
+/** The page of one map: name, who sees it and the buttons in one row, the map and its editor below, Save and Discard. */
 export function mapPage(main, { chrome, param: id }) {
   const listed = list?.find((m) => m.id === id);
   chrome({ title: listed?.name || 'Map', icon: listed ? kindIcon(listed) : 'floorplan' });
@@ -222,7 +230,7 @@ export function mapPage(main, { chrome, param: id }) {
   });
   const tools = h('div', { class: 'mp-gap' });
   function drawTools() {
-    if (!item) return;
+    if (!item || item.kind !== 'floorplan') return;
     fill(tools, file,
       h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…'),
       item.picture ? h('button', { class: 'pill', type: 'button', onclick: removePicture }, 'Remove the picture') : null);
@@ -260,14 +268,10 @@ export function mapPage(main, { chrome, param: id }) {
     drawTools();
     plan?.stop();
     stopStates?.();
-    if (item.kind !== 'floorplan') {
-      fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who)), h('ak-empty', { heading: 'Geographic maps are drawn in a later version.' }), edits.bar);
-      return;
-    }
     const addLink = h('button', { class: 'pill', type: 'button', onclick: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'map', target: '', x: 0.5, y: 0.5 }) }, icon('plus'), 'Add a link');
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
-      changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name })) : null),
+      changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
     fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addLink),

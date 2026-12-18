@@ -93,6 +93,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Rules and events', slug: 'guide/rules-events' },
 						{ label: 'XVideo-Wall', slug: 'guide/video-wall' },
+						{ label: 'Tile servers', slug: 'guide/tile-servers' },
 					],
 				},
 				{

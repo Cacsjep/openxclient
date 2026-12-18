@@ -127,7 +127,7 @@ pub fn template(raw: &str, places: &[&str], needs: &[&str], own_host: Option<&st
     }
     for place in needs {
         if !raw.contains(&format!("{{{place}}}")) {
-            return Err(format!("This address needs {{{place}}} where the {} goes.", match *place { "z" => "zoom level", "x" => "column", "y" => "row", "fontstack" => "name of the font", "range" => "range of the characters", _ => "key" }));
+            return Err(format!("This address needs {{{place}}} where the {} goes.", match *place { "z" => "zoom level", "x" => "column", "y" => "row", "fontstack" => "name of the font", "range" => "range of the characters", "q" => "text to search for", _ => "key" }));
         }
     }
     let dummy: Vec<(&str, &str)> = places.iter().map(|p| (*p, match *p { "range" => "0-255", "key" => "k", "fontstack" => "f", _ => "1" })).collect();
@@ -207,7 +207,7 @@ fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own_host: Op
     if attribution.chars().count() > ATTRIBUTION_AT_MOST || attribution.chars().any(char::is_control) {
         return Err(bad(format!("The attribution has at most {ATTRIBUTION_AT_MOST} characters, on one line.")));
     }
-    let geocoder = optional(&pick(&asked.geocoder, &before.geocoder), &["key"], &[])?;
+    let geocoder = optional(&pick(&asked.geocoder, &before.geocoder), &["q", "key"], &["q"])?;
     let key = match asked.key.as_deref().filter(|k| !k.is_empty()) {
         _ if asked.clear_key => KeyChange::Clear,
         Some(k) if k.chars().count() > KEY_AT_MOST || !k.bytes().all(|b| (0x21..=0x7e).contains(&b)) => return Err(bad(format!("A key has at most {KEY_AT_MOST} characters, without spaces."))),
@@ -483,5 +483,9 @@ mod tests {
         assert!(shaped(ask(json!({ "kind": "vector" })), &light, &[], None).is_err());
         assert!(shaped(ask(json!({ "kind": "vector", "styleUrl": "https://t.example.org/style.json", "glyphsUrl": "https://t.example.org/f/{fontstack}/{range}.pbf" })), &light, &[], None).is_ok());
         assert!(shaped(ask(json!({ "kind": "wms" })), &light, &[], None).is_err());
+        // The search address has the place of the text, and no other.
+        for (address, good) in [("https://find.example.org/search?format=jsonv2&q={q}", true), ("https://find.example.org/search?format=jsonv2", false), ("https://find.example.org/{z}?q={q}", false), ("https://{q}.example.org/search", false), ("http://find.example.org/search?q={q}", false), ("https://localhost/search?q={q}", false)] {
+            assert_eq!(shaped(ask(json!({ "geocoder": address })), &light, &[], None).is_ok(), good, "{address}");
+        }
     }
 }

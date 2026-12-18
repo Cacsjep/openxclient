@@ -804,8 +804,12 @@ async fn as_sentence(response: Response, method: &Method) -> Response {
 /// The query of a request for the log: the value of anything named like a secret is left out,
 /// and so is a reason given before recordings were opened (free text: Activity keeps it, and
 /// the server report gives it a stand-in there).
-fn shown_query(query: Option<&str>) -> String {
+fn shown_query(path: &str, query: Option<&str>) -> String {
     let Some(query) = query.filter(|q| !q.is_empty()) else { return String::new() };
+    // What somebody looks for on a map is theirs: the line says that a text was given, with their name beside it.
+    if path == "/api/viewing/mapsearch" {
+        return "?q=(given)".to_string();
+    }
     let pairs: Vec<String> = query.split('&').map(|pair| match pair.split_once('=') {
         Some((key, _)) if crate::milestone::secret_name(key) || key.eq_ignore_ascii_case("key") || key.eq_ignore_ascii_case("slc") => format!("{key}=***"),
         Some((key, value)) if key.eq_ignore_ascii_case("reason") && !value.is_empty() => format!("{key}=(given)"),
@@ -833,7 +837,7 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let rid = crate::log::given_id(request.headers().get("x-request-id").and_then(|v| v.to_str().ok())).unwrap_or_else(crate::log::new_id);
     let method = request.method().clone();
-    let query = shown_query(request.uri().query());
+    let query = shown_query(&path, request.uri().query());
     let peer = request.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0.ip().to_canonical().to_string()).unwrap_or_default();
     let agent: String = request.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("").chars().take(160).collect();
     let socket = request.headers().get(header::UPGRADE).is_some();
@@ -3475,6 +3479,8 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/maps/{id}/picture", get(maps::picture_seen))
         .route("/api/viewing/maptiles/{server}/{z}/{x}/{y}", get(tiles::tile))
         .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
+        .route("/api/viewing/mapbase", get(tiles::base))
+        .route("/api/viewing/mapsearch", get(tiles::search))
         .route("/api/viewitems/maps", get(maps::list).post(maps::create))
         .route("/api/viewitems/maps/{id}", get(maps::one).put(maps::change).delete(maps::remove))
         .route("/api/viewitems/maps/{id}/copy", post(maps::copy))
@@ -3576,11 +3582,12 @@ mod tests {
 
     #[test]
     fn the_end_line_of_a_route_shows_no_secret_and_no_reason_of_its_address() {
-        assert_eq!(shown_query(Some("cameras=a,b&time=5&reason=Theft%20at%20the%20gate%20%7C%20ask%20Anna")), "?cameras=a,b&time=5&reason=(given)");
-        assert_eq!(shown_query(Some("Reason=x&password=pw&slc=M01")), "?Reason=(given)&password=***&slc=***");
+        assert_eq!(shown_query("/api/x", Some("cameras=a,b&time=5&reason=Theft%20at%20the%20gate%20%7C%20ask%20Anna")), "?cameras=a,b&time=5&reason=(given)");
+        assert_eq!(shown_query("/api/x", Some("Reason=x&password=pw&slc=M01")), "?Reason=(given)&password=***&slc=***");
         // An empty reason is no reason: what the line says matches what the service decided.
-        assert_eq!(shown_query(Some("cameras=a&reason=")), "?cameras=a&reason=");
-        assert_eq!(shown_query(None), "");
+        assert_eq!(shown_query("/api/x", Some("cameras=a&reason=")), "?cameras=a&reason=");
+        assert_eq!(shown_query("/api/x", None), "");
+        assert_eq!(shown_query("/api/viewing/mapsearch", Some("q=Vienna%20Hauptbahnhof")), "?q=(given)");
     }
 
     #[test]
@@ -10445,5 +10452,90 @@ mod tests {
         let mut raster = TileServer { name: "Raster".into(), url: entry.url.clone(), active: true, ..Default::default() };
         app.store.try_save_tile_server(&mut raster, crate::store::KeyChange::Keep).unwrap();
         assert_eq!(ask(at, "GET", &format!("/api/viewing/mapassets/{}/style", raster.id), &anna, "").await.0, 404);
+    }
+
+    #[tokio::test]
+    async fn the_page_learns_which_entries_a_map_draws_from_and_never_an_address_or_a_key() {
+        let (app, at) = served("map-base", None, true).await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        let anna = [("Cookie", "oxc_session=anna")];
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await, (200, json!({ "light": null, "dark": null, "search": false })));
+        let mut dark = TileServer { name: "Night".into(), url: "https://night.example.org/{z}/{x}/{y}.png".into(), attribution: "© Night".into(), ..Default::default() };
+        app.store.try_save_tile_server(&mut dark, crate::store::KeyChange::Keep).unwrap();
+        let mut day = TileServer { name: "Day".into(), url: "https://day.example.org/{z}/{x}/{y}.png?k={key}".into(), geocoder: "https://find.example.org/s?q={q}".into(), attribution: "© Day".into(), dark: Some(dark.id), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut day, crate::store::KeyChange::Set(TILE_KEY.into())).unwrap();
+        let (status, said) = ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await;
+        assert_eq!(status, 200);
+        assert_eq!(said, json!({ "light": { "id": day.id, "kind": "raster", "attribution": "© Day" }, "dark": { "id": dark.id, "kind": "raster", "attribution": "© Night" }, "search": true }));
+        let text = said.to_string();
+        assert!(!text.contains(TILE_KEY) && !text.contains("example.org") && !text.contains("keySet"), "{text}");
+        assert_eq!(ask(at, "GET", "/api/viewing/mapbase", &[], "").await.0, 401, "behind the sign-in");
+    }
+
+    #[tokio::test]
+    async fn a_search_for_a_place_goes_to_the_address_of_the_entry_with_the_text_encoded_and_nothing_of_the_user() {
+        let (port, heads) = tile_stand_in(move |path| {
+            let json = |v: serde_json::Value| (200, vec![("Content-Type", "application/json; charset=utf-8".to_string())], v.to_string().into_bytes(), 0);
+            if path.contains("q=Redirect") {
+                return (302, vec![("Location", "/leak".into())], vec![], 0);
+            }
+            if path.contains("q=Html") {
+                return (200, vec![("Content-Type", "text/html".into())], b"<script>1</script>".to_vec(), 0);
+            }
+            if path.contains("q=Empty") {
+                return json(json!([]));
+            }
+            let mut found: Vec<serde_json::Value> = (0..12).map(|i| json!({ "display_name": format!("Place {i}\u{7}, Land"), "lat": format!("{}", 40 + i), "lon": "16.5", "boundingbox": ["39.0", "41.0", "16.0", "17.0"] })).collect();
+            found.insert(0, json!({ "display_name": "Nowhere", "lat": "91", "lon": "0" }));
+            found.insert(1, json!({ "display_name": "No number", "lat": "x", "lon": "0" }));
+            found.insert(2, json!({ "display_name": "", "lat": "1", "lon": "1" }));
+            found.insert(3, json!({ "display_name": "Wrong box", "lat": 5.5, "lon": 6.5, "boundingbox": ["9", "1", "1", "2"] }));
+            json(json!(found))
+        }).await;
+        let (app, at) = served("map-search", None, true).await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        let anna = [("Cookie", "oxc_session=anna")];
+        // No entry, or one without a search address: nothing is called, and the page is told.
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapsearch?q=Vienna", &anna, "").await, (200, json!({ "available": false, "results": [] })));
+        let mut plain = TileServer { name: "Plain".into(), url: format!("http://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png"), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut plain, crate::store::KeyChange::Keep).unwrap();
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapsearch?q=Vienna", &anna, "").await, (200, json!({ "available": false, "results": [] })));
+        assert!(heads.lock().unwrap().is_empty());
+        let mut entry = TileServer { geocoder: format!("http://127.0.0.1:{port}/search?format=jsonv2&k={{key}}&q={{q}}"), ..plain.clone() };
+        app.store.try_save_tile_server(&mut entry, crate::store::KeyChange::Set(TILE_KEY.into())).unwrap();
+        let (status, said) = ask_json(at, "GET", "/api/viewing/mapsearch?q=Wien%20%26%20Co%3Fx%23y", &anna, "").await;
+        assert_eq!(status, 200, "{said}");
+        let head = heads.lock().unwrap()[0].clone();
+        assert!(head.starts_with(&format!("GET /search?format=jsonv2&k={TILE_KEY}&q=Wien%20%26%20Co%3Fx%23y ")), "{head}");
+        let lower = head.to_lowercase();
+        assert!(!lower.contains("anna") && !lower.contains("cookie") && !lower.contains("authorization") && lower.contains("user-agent: openxclient"), "{head}");
+        // Only the places that are well formed, at most eight, a name of one line, a box only when it is a box.
+        let results = said["results"].as_array().unwrap();
+        assert_eq!(said["available"], json!(true));
+        assert_eq!(results.len(), 8, "{said}");
+        assert_eq!(results[0], json!({ "name": "Wrong box", "lat": 5.5, "lon": 6.5, "box": null }));
+        assert_eq!(results[1], json!({ "name": "Place 0, Land", "lat": 40.0, "lon": 16.5, "box": [16.0, 39.0, 17.0, 41.0] }));
+        assert!(!said.to_string().contains("Nowhere") && !said.to_string().contains(TILE_KEY));
+        // What is not a search, or not answered as one, is not passed on; a redirect is not followed.
+        let before = heads.lock().unwrap().len();
+        for bad in ["", "?q=", "?q=%20%20", "?q=a%0Ab", "?x=1", &format!("?q={}", "a".repeat(201))] {
+            assert_eq!(ask(at, "GET", &format!("/api/viewing/mapsearch{bad}"), &anna, "").await.0, 400, "{bad}");
+        }
+        assert_eq!(heads.lock().unwrap().len(), before, "nothing was called for them");
+        assert_eq!(ask(at, "GET", "/api/viewing/mapsearch?q=Redirect", &anna, "").await.0, 502);
+        assert!(!heads.lock().unwrap().iter().any(|h| h.contains("/leak")));
+        assert_eq!(ask(at, "GET", "/api/viewing/mapsearch?q=Html", &anna, "").await, (502, "The tile server did not answer with a tile.".into()));
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapsearch?q=Empty", &anna, "").await, (200, json!({ "available": true, "results": [] })));
+        // A place on the computer of the service is not called, even when the settings were changed under the service.
+        let mut tampered = TileServer { geocoder: "https://localhost/search?q={q}".into(), ..entry.clone() };
+        app.store.try_save_tile_server(&mut tampered, crate::store::KeyChange::Keep).unwrap();
+        let before = heads.lock().unwrap().len();
+        let (status, said) = ask(at, "GET", "/api/viewing/mapsearch?q=Vienna", &anna, "").await;
+        assert!(status == 502 && said.starts_with("The address of this tile server cannot be used"), "{status} {said}");
+        assert_eq!(heads.lock().unwrap().len(), before);
+        // A few searches a minute for one user.
+        let all = futures::future::join_all((0..40).map(|_| ask(at, "GET", "/api/viewing/mapsearch?q=Empty", &anna, ""))).await;
+        assert!(all.iter().any(|a| a.0 == 429), "{:?}", all.iter().map(|a| a.0).collect::<Vec<_>>());
+        assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY) || l.contains("Wien")), "the log has the key or the text");
     }
 }
