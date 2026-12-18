@@ -30,7 +30,7 @@ const wholeRules = (items) => !!items && (!items.length || items.some((x) => 'st
 const wholeDefs = (items) => !!items && (!items.length || items.some((x) => 'eventType' in x || 'sourceList' in x || 'eventTypeGroup' in x));
 
 /** `{rules, defs}` that name `x`, each a list of `{kind, id, name}`, or null where it is not known. */
-function usersOf(x, said = x.usedBy) {
+export function usersOf(x, said = x.usedBy) {
   if (Array.isArray(said)) return { rules: said.filter(isRule).sort(byNameOf), defs: said.filter((u) => !isRule(u)).sort(byNameOf) };
   const ids = [x.id, x.shadowId].filter(Boolean).map((i) => String(i).toLowerCase());
   const scan = (items, kind) => textsOf(items).filter(([y, t]) => String(y.id).toLowerCase() !== ids[0] && ids.some((id) => t.includes(id))).map(([y]) => ({ kind, id: y.id, name: y.name })).sort(byNameOf);

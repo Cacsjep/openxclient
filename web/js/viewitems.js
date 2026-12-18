@@ -41,7 +41,10 @@ export async function loadDashboards() {
 /** Reads the list when the tree first shows the node open (as the kinds of "Rules and events"). */
 export const needDashboards = () => { if (S.admin && !list && !busy && !error) loadDashboards(); };
 
-const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
+/** The dashboards as last read, or null before. */
+export const dashboardList = () => list;
+export const dashboardsError = () => error;
+export const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
 /** Who sees a dashboard, in words: its roles, or administrators only. */
 const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Administrators only');
 

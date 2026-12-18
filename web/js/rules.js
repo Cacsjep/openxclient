@@ -27,7 +27,7 @@ export const kindOf = (key) => KINDS.find((k) => k.key === key);
 export const canKind = (k) => (k.admin ? !!S.admin : can(k.may));
 /** The kind in a sentence ("No rules", "Search XVideo-Wall entries…"). */
 const many = (k) => k.many || k.title.toLowerCase();
-const kindsShown = () => KINDS.filter((k) => !k.admin || S.admin);
+export const kindsShown = () => KINDS.filter((k) => !k.admin || S.admin);
 const PLAIN = new Set(['timeprofiles', 'notificationprofiles', 'userevents', 'analyticsevents', 'genericevents']);
 
 // ---------- the lists as last read, per kind: read when a kind is first opened and after every change
@@ -59,6 +59,7 @@ export async function loadKind(kind) {
       // What the items name (sources, time profiles, events, priorities), when the service names them with the list.
       for (const [id, name] of Object.entries(r.names || {})) if (name) linkNames.set(id.toLowerCase(), name);
       learnWhy(r.why);
+      c.why = r.why || {};
       c.events = r.events || {};
     }
   } catch (e) {
@@ -72,6 +73,8 @@ export const reloadKinds = () => Promise.all([...cache.keys()].map(loadKind));
 export const unreadableOf = (kind) => cache.get(kind)?.unreadable || null;
 /** The names of events the list's items name, by id in small letters, as the service gave them with the list. */
 export const eventsOf = (kind) => cache.get(kind)?.events || {};
+/** Why Milestone cannot name an id the list's items name, by id in small letters, as the service gave it with the list. */
+export const whyOf = (kind) => cache.get(kind)?.why || {};
 
 // ---------- the tree
 

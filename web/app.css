@@ -123,7 +123,11 @@
   .rb:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
   .rb.on { background: color-mix(in srgb, var(--text) 6%, var(--panel)); color: var(--text); }
   .rb.on:hover { background: color-mix(in srgb, var(--text) 8%, var(--panel)); }
-  .rb.shown { background: color-mix(in srgb, var(--text) 3%, transparent); color: var(--text); }
+  /* Beside the Overview the side is the rail alone, unless the connection line has something to say; its search button unfolds the tree. */
+  .rb-find { margin-top: auto; } .rb-find[hidden] { display: none; }
+  .pane.side.bare:not(:has(.side-in > .status:not([hidden]))) { width: 70px !important; }
+  .pane.side.bare:not(:has(.side-in > .status:not([hidden]))) :is(.resizer, .tsplit > .tree, .side-in > ak-field) { display: none; }
+  .pane.side.bare:not(:has(.side-in > .status:not([hidden]))) .rail { border-right: 0; }
   .rbi { position: relative; display: grid; place-items: center; width: 34px; height: 24px; }
   .rbi > .ti, .rbi > .ti svg { width: 20px; height: 20px; color: inherit; }
   .rbl { font-size: 10px; line-height: 12px; max-width: 46px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -136,6 +140,7 @@
   :is(.rbk, .tmk).t-bad { color: var(--red); } :is(.rbk, .tmk).t-warn { color: var(--orange); }
   .tsplit > .tree { margin: 0; padding: 0 4px 8px 0; }
   .tarea { margin: 4px 0 6px 8px; font-size: 15px; font-weight: 650; color: var(--text); }
+  .tn.tarea { margin: 0 0 2px; font-size: 13px; } .tn.tarea .tt { font-weight: 650; } /* the area's own row, which opens its page */
   .tarea ~ .tarea { margin-top: 14px; }
   .tnone { margin: 4px 8px; font-size: 13px; color: var(--sec); }
   /* A camera or a hardware: the picture on the left stays in view, the properties take the other half. */
@@ -304,7 +309,8 @@
   button.ov-row:hover, .ov-fig:hover, .ov-key:hover { background: var(--group-hover); }
   :is(button.ov-row, .ov-fig, .ov-key, .ov-more):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .ov-calm { display: flex; align-items: center; gap: 10px; padding: 12px 18px 6px; color: var(--sec); }
-  .ov-figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0; overflow: hidden; }
+  .ov-figs { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); padding: 0; overflow: hidden; } /* an area page has fewer figures (areas.js) */
+  .ov-card > .ov-strips, .ov-card > .ov-cards { padding: 10px 12px 4px; }
   .ov-fig { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 16px 18px 18px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
   .ov-fig + .ov-fig { box-shadow: -1px 0 0 var(--sep); }
   .ov-label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--sec); font-size: 12px; font-weight: 600; white-space: nowrap; }

@@ -50,7 +50,8 @@ export const hardwareById = (id) => byHardware.get(id);
 /** Reads the tree's recording servers, hardware and cameras again now, after something was renamed or switched. */
 export const rereadTree = () => readTree().catch(() => { /* the next round shows it */ });
 
-function remember(snapshot) {
+/** Takes an answer of api/status/system as the last one: the tree follows it. */
+export function remember(snapshot) {
   // Recording servers and their storages by name, as every list is (util.js).
   snapshot.recorders?.sort(byNameOf);
   for (const r of snapshot.recorders || []) r.storages?.sort(byNameOf);
@@ -292,30 +293,30 @@ function deviceTable(withRecorder) {
 // and nothing is built again under the pointer or the focus.
 
 const NUM = new Intl.NumberFormat();
-const ONE = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
-const n = (v) => NUM.format(v ?? 0);
-const ICON = { ok: 'check', warn: 'warn', bad: 'warn', off: 'pause', idle: 'info' };
-const mark = (name, tone = '') => icon(name, `ov-i${tone ? ` is-${tone}` : ''}`);
+export const ONE = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+export const n = (v) => NUM.format(v ?? 0);
+export const ICON = { ok: 'check', warn: 'warn', bad: 'warn', off: 'pause', idle: 'info' };
+export const mark = (name, tone = '') => icon(name, `ov-i${tone ? ` is-${tone}` : ''}`);
 const chevron = () => icon('chevron', 'ov-i ov-go');
 
 /** One of the four figures: label with icon, number with unit, meter, one line with the icon of its state. */
-const figure = (act, icon, label, value, unit, bar, tone, note, tip) => h('button', { class: 'ov-fig', type: 'button', dataset: { act } },
+export const figure = (act, icon, label, value, unit, bar, tone, note, tip) => h('button', { class: 'ov-fig', type: 'button', dataset: { act } },
   h('span', { class: 'ov-label' }, mark(icon), label),
   h('span', { class: 'ov-num' }, h('b', {}, value), unit ? h('span', {}, unit) : null),
   bar,
   h('span', { class: 'ov-note', 'data-tip': tip || null }, mark(ICON[tone], tone), h('span', {}, note)));
 
 /** A row of a list: an icon or none, what it is, a number or none; a button when it leads somewhere. */
-const line = (act, icon, text, value = null, cls = '') => h(act ? 'button' : 'div', { class: `ov-row${cls ? ` ${cls}` : ''}`, type: act ? 'button' : null, dataset: act ? { act } : null },
+export const line = (act, icon, text, value = null, cls = '') => h(act ? 'button' : 'div', { class: `ov-row${cls ? ` ${cls}` : ''}`, type: act ? 'button' : null, dataset: act ? { act } : null },
   icon, h('span', { class: 'ov-what' }, text), value === null ? null : h('span', { class: 'ov-val' }, value), act ? chevron() : null);
 
-const card = (title, more, ...kids) => h('section', { class: 'ov-card' },
+export const card = (title, more, ...kids) => h('section', { class: 'ov-card' },
   h('header', {}, h('h3', {}, title), more ? h('button', { class: 'ov-more', type: 'button', dataset: { act: more[0] } }, more[1]) : null), ...kids);
 
 /** The storage that matters most of a list: one that is gone, else the fullest that has figures. */
 const worst = (list) => list.find((x) => x.available === false) || list.filter((x) => x.percent !== null && x.percent !== undefined).sort((a, b) => b.percent - a.percent)[0] || null;
 
-function cameraFigure(c) {
+export function cameraFigure(c) {
   const [total, off, gone, bare, unknown] = [c.cameras ?? 0, c.disabled ?? 0, c.offline ?? 0, c.unlicensed ?? 0, c.unknown ?? 0];
   const wrong = [gone ? `${n(gone)} offline` : null, bare ? `${n(bare)} not licensed` : null].filter(Boolean);
   const note = !total ? 'Milestone lists no cameras' : [...(wrong.length ? wrong : total > off ? ['All online'] : []), `${n(off)} disabled`].join(' · ');
@@ -323,7 +324,7 @@ function cameraFigure(c) {
     shareBar([[c.online ?? 0, 'ok', 'Online'], [gone, 'bad', 'Offline'], [bare, 'warn', 'Not licensed'], [unknown, 'off', 'Unknown']]), !total ? 'idle' : wrong.length ? 'warn' : 'ok', note, note);
 }
 
-function recorderFigure(recorders) {
+export function recorderFigure(recorders) {
   const ok = recorders.filter((r) => r.ok).length;
   const off = recorders.filter((r) => !r.enabled).length;
   const down = recorders.length - ok - off;
@@ -335,7 +336,7 @@ function recorderFigure(recorders) {
     shareBar([[ok, 'ok', 'Connected'], [down, 'bad', 'Not connected'], [off, 'off', 'Disabled']]), !recorders.length ? 'idle' : down ? 'bad' : covered ? 'warn' : ok ? 'ok' : 'off', note, note);
 }
 
-function storageFigure(recorders) {
+export function storageFigure(recorders) {
   const all = recorders.flatMap((r) => (r.storages || []).map((st) => ({ ...st, recorder: r.id })));
   const gone = all.filter((x) => x.available === false).length;
   const top = worst(all.filter((x) => x.available !== false));
@@ -347,7 +348,7 @@ function storageFigure(recorders) {
     shareBar([[top.percent, top.level, 'Used', bytes(top.used)], [Math.max(0, 100 - top.percent), '', 'Free', bytes(top.free)]]), gone ? 'bad' : top.level, note, `${top.name}: ${note}`);
 }
 
-function licenceFigure(f) {
+export function licenceFigure(f) {
   if (!f?.known) return figure('go:licenses', 'tag', 'Device licences', '–', '', shareBar([]), 'idle', f ? 'Milestone gives no figures' : 'No figures yet');
   const free = f.free ?? 0;
   const wrong = [[f.graceExpired, 'grace period expired'], [f.notLicensed, 'without licence'], [f.inGrace, 'in grace period']].filter((x) => x[0] > 0).map((x) => `${n(x[0])} ${x[1]}`);
@@ -395,7 +396,7 @@ function recorderRows(r) {
 
 /** The failover and mobile servers, as the tree last read them (servers.js): a row each, with its group or kind, how it is
  * and, of a mobile server, its version (a failover server tells none). None of them: no card. */
-function otherServersCard() {
+export function otherServersCard() {
   const data = serversData();
   const fo = data?.failover;
   const all = [...(fo?.groups || []).flatMap((g) => g.servers.map((s) => [s, `Failover · ${g.name}`, `fo:server:${s.id}`])),
@@ -407,6 +408,15 @@ function otherServersCard() {
     const [tone, why] = reachOf(s);
     return line(`go:${key}`, mark(TONE_ICON[tone] || 'clock', tone || 'idle'), h('span', { class: 'ov-two' }, h('strong', {}, s.name), h('small', {}, why ? `${what} · ${why}` : what)), s.version || null, 'ov-plain');
   })));
+}
+
+/** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */
+export function camerasCard(c) {
+  const parts = [['online', 'Online', 'ok', 'check'], ['offline', 'Offline', 'bad', 'cameraoff'], ['unlicensed', 'Not licensed', 'warn', 'lock'], ['disabled', 'Disabled', 'off', 'pause'], ['unknown', 'Unknown', 'off', 'info']]
+    .map(([key, label, tone, icon]) => ({ key, label, tone, icon, n: c[key] ?? 0 })).filter((x) => x.n || x.key !== 'unknown');
+  return card('Cameras', ['go:dev:cameras', 'All cameras'],
+    h('div', { class: 'ov-split' }, shareBar(parts.map((x) => [x.n, x.tone, x.label]))),
+    h('div', { class: 'ov-legend' }, parts.map((x) => h('button', { class: 'ov-key', type: 'button', dataset: { act: `cams:${x.key}` } }, h('span', {}, mark(x.icon, x.tone), x.label), h('b', {}, n(x.n))))));
 }
 
 const STATES = [['', 'All'], ['online', 'Online'], ['offline', 'Offline'], ['unlicensed', 'Not licensed'], ['disabled', 'Disabled']];
@@ -479,8 +489,6 @@ export function statusPage(main, { chrome, options }) {
     }
     const c = s.counts || {};
     const recorders = s.recorders || [];
-    const parts = [['online', 'Online', 'ok', 'check'], ['offline', 'Offline', 'bad', 'cameraoff'], ['unlicensed', 'Not licensed', 'warn', 'lock'], ['disabled', 'Disabled', 'off', 'pause'], ['unknown', 'Unknown', 'off', 'info']]
-      .map(([key, label, tone, icon]) => ({ key, label, tone, icon, n: c[key] ?? 0 })).filter((x) => x.n || x.key !== 'unknown');
     // Users, roles and work schedules are for administrators: the others get the two cards of the system side by side.
     const people = S.admin ? options?.people?.() || null : null;
     const next = h('div', { class: `ov${people ? '' : ' solo'}` },
@@ -492,9 +500,7 @@ export function statusPage(main, { chrome, options }) {
               h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [['', 'Server'], ['num', 'Cameras'], ['num ov-wide', 'Incoming'], ['num ov-wide', 'Recorded'], ['', 'Storage'], ['num ov-wide', 'Version']].map(([cls, text]) => h('th', { class: cls || null, role: 'columnheader' }, text)))),
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
           otherServersCard(),
-          card('Cameras', ['go:dev:cameras', 'All cameras'],
-            h('div', { class: 'ov-split' }, shareBar(parts.map((x) => [x.n, x.tone, x.label]))),
-            h('div', { class: 'ov-legend' }, parts.map((x) => h('button', { class: 'ov-key', type: 'button', dataset: { act: `cams:${x.key}` } }, h('span', {}, mark(x.icon, x.tone), x.label), h('b', {}, n(x.n))))))),
+          camerasCard(c)),
         people ? h('div', { class: 'ov-stack ov-side' },
           card('Users and roles', null, h('div', { class: 'ov-rows' },
             line('go:users:basic', null, 'Users', n(people.users)), line('go:roles', null, 'Roles', n(people.roles)), line('go:groups', null, 'User groups', n(people.groups)),

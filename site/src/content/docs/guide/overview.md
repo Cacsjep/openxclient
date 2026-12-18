@@ -60,17 +60,19 @@ now, who is deactivated by a schedule, and when the next change comes. Each row 
 ## The rail and the tree
 
 The left side of the Configuration is a narrow rail of the areas and, beside it, the tree of the area you chose.
-**Overview** on the rail opens this page and leaves the tree of the last area beside it.
+A button of the rail opens the page of its area (below), with the area's tree beside it; the name of the area is the top
+row of its tree and opens the same page. **Overview** on the rail opens this page with the rail alone beside it: the
+search button at the foot of the rail, or **Ctrl+F**, unfolds the tree with its search field.
 
 | Area | Its tree |
 | --- | --- |
-| **Overview** | This page |
+| **Overview** | This page; no tree beside it until you search |
 | **Servers** | **Recording servers** (each with its hardware, and below a hardware its cameras), **Failover servers**, **Mobile servers**. See [Servers](../servers/). |
 | **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events), Alarm definitions and, for administrators, XVideo-Wall. See [Rules and events](../rules-events/) and [XVideo-Wall](../video-wall/). |
 | **Visuals** | Administrators only: **Dashboards**, widgets that a tab or a cell of a view shows instead of a camera. See [Dashboards](../../viewing/dashboards/). |
 | **Devices** | Milestone's device groups: Cameras, Microphones, Speakers, Metadata, Inputs, Outputs. See [Devices](../devices/). |
 | **Security** | **Warnings** (users with a warning, only while there are any), **Users** (Basic users, Windows users and, for administrators, Not in any group and User groups; see [Users](../users/)), **Roles** (every role with its members; see [Roles](../roles/)) and, for administrators, **Work schedules** (see [Work schedules](../work-schedules/)). |
-| **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, Event log, Licence and system. |
+| **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, Event log, Licence and system. The page of System is for administrators; for others its button shows its tree. |
 
 You see the areas you have. **Alt** + **1** to the number of areas chooses one by its place (**1** is the Overview).
 With the keyboard, **Tab** reaches the rail, the arrow keys, **Home** and **End** move in it, **Enter** or
@@ -81,6 +83,21 @@ inside an area is down or warns, its rail button carries a state icon (red for d
 so does a folded row whose branch holds it; point at it to read what. Rows carry no numbers.
 
 The search at the foot of the tree looks through every area, with the hits under the name of their area.
+
+### The page of an area
+
+Each area has a page built like this one: a band of figures, then cards, and whatever you press opens the page it names.
+You see only what you may see: Visuals and the page of System are for administrators, and Security shows others the users and
+roles alone.
+
+| Area | Figures | Cards |
+| --- | --- | --- |
+| **Servers** | Recording servers connected, the fullest storage, failover servers standing in, mobile servers answering (the last two when there are any) | A strip per recording server (state, cameras, every storage, version, the reason when it is not connected), the failover and mobile servers |
+| **Rules and events** | Rules on, with those Milestone cannot read or name; alarm definitions enabled; events by kind; time profiles in use | The rules Milestone cannot read or name, the rules by how they start, the time profiles with the rules and alarm definitions that use them, XVideo-Wall entries (administrators) |
+| **Visuals** | Dashboards, shared with roles, in views | The dashboards with who sees them, the cells of views that name a dashboard, and those that name one that is gone |
+| **Devices** | Cameras online, hardware enabled, other devices enabled, device groups (with one over Milestone's advised size) | The first cameras that are not online, the cameras by state, hardware by recording server, other devices by kind |
+| **Security** | Users who can sign in, users deactivated by a work schedule now, roles, warnings | Work schedules with who is on shift, the warnings with their roles, the roles with the most members, signing in (the external identity provider, user groups that ask for a reason) |
+| **System** | Days left of the licence and of the certificate, the size of the statistics, the days the log is kept | The licence and the management server, the daily report and its folder |
 
 ### Using the tree
 
@@ -95,7 +112,7 @@ It behaves like a list in Windows:
 | **F2** | Rename a hardware, a camera or a device group |
 | **Del** | Take users out of the group or role they are shown under, devices out of their group; remove hardware or delete groups, after a question |
 | **F5** | Read everything again from Milestone |
-| **Ctrl+F** | The search at the foot of the tree, which looks through every area; it is emptied when you open something or choose another area |
+| **Ctrl+F** | The search at the foot of the tree, which looks through every area (beside the Overview it unfolds the tree first); it is emptied when you open something or choose another area |
 | **Ctrl+K** | The [smart bar](../../start/smart-bar/): a page, a camera or a view by its name, in both modes |
 | Drag | Users onto a user group or a role; cameras, devices or a hardware onto a device group; users and user groups onto the days of a work schedule. Dragging one of several chosen rows takes all of its kind. |
 

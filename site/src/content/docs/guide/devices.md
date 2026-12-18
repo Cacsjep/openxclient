@@ -26,7 +26,8 @@ For what is not built use Management Client.
 
 ## Device groups
 
-**Devices** opens **Device groups**, the groups of all kinds, with a chip per kind; a kind opens the groups of
+**Devices** opens the page of the area (see [The page of an area](../overview/#the-page-of-an-area)); its figures
+**Other devices** and **Device groups** open **Device groups**, the groups of all kinds, with a chip per kind; a kind opens the groups of
 that kind (for cameras, see [The Cameras page](#the-cameras-page)). The groups are a table that folds open: name,
 kind (on the page of all kinds), the devices of the group and below, the groups below, and a bar with the state of
 its devices in words. A press opens a group; its menu, **Delete** and dropping onto it work as in the tree.

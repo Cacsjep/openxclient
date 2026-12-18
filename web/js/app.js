@@ -32,6 +32,7 @@ import { licensePage } from './licenses.js';
 import * as idp from './idp.js';
 import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
+import { areaOf } from './areas.js';
 
 const app = document.getElementById('app');
 let page = null; // { key, options, view }
@@ -372,7 +373,7 @@ function route(key) {
   if ((key.startsWith('status/') || key.startsWith('dg:')) && last.startsWith('dev:')) return [devicePage, last.slice(4)]; // "<kind>:<id>", from its hardware or out of a device group
   if (key.startsWith('many:')) return [manyPage, key.slice(5)]; // several cameras set at once
   if (key.startsWith('dg:')) return [deviceGroupPage, key.split('/')[0].slice(3)];
-  if (key === 'devices') return [deviceKindPage, 'all']; // the device groups of every kind
+  if (areaOf(key)) return [areaOf(key), '']; // the page of an area (Servers, Rules and events, Visuals, Devices, Security, System)
   if (key.startsWith('dev:')) return [deviceKindPage, key.slice(4)];
   if (key.startsWith('rx:')) return [rxPage, key.slice(3)];
   if (key.startsWith('status/') && last.startsWith('hw:')) return [hardwarePage, last.slice(3)];
@@ -539,7 +540,7 @@ async function shell({ fresh = false } = {}) {
     try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
     const [mount, param] = route(key);
     keepPage(key);
-    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key === 'overview' || key === 'log' || key === 'activity' ? ' wide' : ''}` });
+    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key === 'overview' || key === 'log' || key === 'activity' || areaOf(key) ? ' wide' : ''}` });
     fill(main, banner, box);
     main.scrollTop = 0;
     const again = page?.key === key && !page.asked;
@@ -578,7 +579,7 @@ async function shell({ fresh = false } = {}) {
     shell.keys = true;
     document.addEventListener('keydown', (e) => {
       const field = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' ? shell.find?.() : null;
-      if (field) { e.preventDefault(); field.focus(); }
+      if (field) { e.preventDefault(); tree.unfold(); field.focus(); } // beside the Overview the tree is folded away: the search unfolds it
     });
   }
 

@@ -1,6 +1,7 @@
-// The side of the Configuration: a rail of the areas (Overview, Servers, Rules and events, Devices, Security, System) and beside it
-// the tree of the chosen area. Selecting opens a page, the right mouse button opens what can be done, users, groups and devices are
-// dragged onto their targets. A search looks through every area.
+// The side of the Configuration: a rail of the areas (Overview, Servers, Rules and events, Visuals, Devices, Security, System) and
+// beside it the tree of the chosen area, whose top row is the area itself and opens its page (areas.js). Beside the Overview the
+// side is the rail alone, until its search button or Ctrl+F unfolds the tree. Selecting opens a page, the right mouse button opens
+// what can be done, users, groups and devices are dragged onto their targets. A search looks through every area.
 import { h, ic, icon, disc, plural, toast, byName, byNameOf } from './util.js';
 import { post, del } from './api.js';
 import { S, CAM_TONE, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
@@ -33,6 +34,10 @@ let rail = null;
 const AREA = 'oxc.area';
 let area = (() => { try { return sessionStorage.getItem(AREA) || 'servers'; } catch { return 'servers'; } })();
 const SHORT = { rx: 'Rules' }; // the words under the rail buttons, where the area's name is too long for 10 px
+/** Whether an area has a page of its own: all but the Overview, and System only for administrators (its pages are theirs). */
+const hasPage = (key) => key !== 'overview' && (key !== 'system' || !!S.admin);
+let unfolded = false; // the tree shows beside the Overview: its search button or Ctrl+F was pressed
+const onOverview = () => current === 'overview' || current === 'status';
 
 const userTip = (u) => [u.account, u.kind !== 'Windows' && isDisabled(u.sid) ? 'Deactivated: cannot sign in to Milestone' : null, rolesOf(u.sid).length ? `Roles: ${rolesOf(u.sid).join(', ')}` : 'No roles', ...warningsOf(u.sid).map((w) => `⚠ ${w.text}`)].filter(Boolean).join('\n');
 
@@ -245,10 +250,10 @@ function row(n, depth) {
   if (n.kind === 'dashboards' && isOpen) needDashboards();
   if (n.kind === 'devkind' && isOpen) devadmin.needGroups(n.devKind); // read when first opened; not again by itself after a failure
   const el = h('div', {
-    class: `tn${isCurrent(n) ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(isCurrent(n) || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: isCurrent(n) ? '0' : '-1',
-    'aria-expanded': has ? String(isOpen) : null, 'aria-selected': String(isCurrent(n) || chosen), draggable: draggable ? 'true' : null, 'data-tip': n.tip || null, dataset: { key: n.key },
+    class: `tn${n.area ? ' tarea' : ''}${isCurrent(n) ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(isCurrent(n) || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: isCurrent(n) ? '0' : '-1',
+    'aria-expanded': has && !n.area ? String(isOpen) : null, 'aria-selected': String(isCurrent(n) || chosen), draggable: draggable ? 'true' : null, 'data-tip': n.tip || null, dataset: { key: n.key },
   },
-    icon('chevron', `tw${has ? '' : ' none'}`),
+    icon('chevron', `tw${has && !n.area ? '' : ' none'}`),
     icon(n.icon, 'ti'),
     h('span', { class: 'tt' }, n.title),
     n.busy ? h('span', { class: 'tb', role: 'status', 'aria-label': 'Starting', prop: { innerHTML: ic('spinner') } }) : null,
@@ -280,26 +285,38 @@ const chooseArea = (key) => {
 function paintRail(all) {
   if (!rail) return;
   const had = rail.contains(document.activeElement) ? document.activeElement.dataset.area : null;
-  const onOverview = current === 'overview' || current === 'status';
+  const overview = onOverview();
   rail.replaceChildren(...all.map((n, i) => {
-    const on = n.key === 'overview' ? onOverview : n.key === area && !onOverview;
-    const shown = n.key === area && onOverview && !term.trim(); // its tree stays beside the rail while the Overview is open (a search shows every area)
-    return h('button', { class: `rb${on ? ' on' : ''}${shown ? ' shown' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(on), 'aria-label': n.title, 'data-tip': `${n.title} (Alt+${i + 1})`,
+    const on = n.key === 'overview' ? overview : n.key === area && !overview;
+    return h('button', { class: `rb${on ? ' on' : ''}`, type: 'button', role: 'tab', 'aria-selected': String(on), 'aria-label': n.title, 'data-tip': `${n.title} (Alt+${i + 1})`,
       tabindex: on ? '0' : '-1', dataset: { area: n.key } },
     h('span', { class: 'rbi' }, icon(n.icon, 'ti'), n.kids ? marker(n, 'rbk') : null),
     h('span', { class: 'rbl' }, SHORT[n.key] || n.title));
-  }));
-  if (!rail.querySelector('[tabindex="0"]')) rail.querySelector('.rb.on, .rb.shown, .rb')?.setAttribute('tabindex', '0');
+  }),
+  // Beside the Overview the tree is folded away: this unfolds it with its search, at the foot of the rail.
+  h('button', { class: 'rb rb-find', type: 'button', 'aria-label': 'Search', 'data-tip': 'Search (Ctrl+F)', tabindex: '-1', hidden: !isBare() },
+    h('span', { class: 'rbi' }, icon('search', 'ti'))));
+  if (!rail.querySelector('[tabindex="0"]')) rail.querySelector('.rb.on, .rb')?.setAttribute('tabindex', '0');
   if (had) rail.querySelector(`[data-area="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
 }
 
-/** Presses a rail button: Overview opens its page, an area shows its tree beside the rail. */
+/** Presses a rail button: it opens the page of the Overview or of the area, with the area's tree beside it. System without a page shows its tree. */
 function pressArea(key) {
-  if (key === 'overview') return go('overview');
+  if (key === 'overview' || (hasPage(key) && current !== key)) return go(key);
   endSearch(false);
   chooseArea(key);
   paint();
   return undefined;
+}
+
+/** Whether the side is the rail alone: beside the Overview, until the tree is unfolded or something is searched. */
+const isBare = () => onOverview() && !unfolded && !term.trim();
+
+/** Unfolds the tree beside the Overview, with its search: the rail's search button and Ctrl+F. */
+export function unfold() {
+  if (!isBare()) return;
+  unfolded = true;
+  paint();
 }
 
 export function paint() {
@@ -310,11 +327,13 @@ export function paint() {
   const all = build();
   if (!all.some((n) => n.key === area && n.kids)) chooseArea('servers');
   paintRail(all);
-  // Searching looks through every area: the hits stand under the name of their area. Else the tree of the chosen area alone.
+  rail?.closest('.pane.side')?.classList.toggle('bare', isBare());
+  // Searching looks through every area: the hits stand under the name of their area. Else the tree of the chosen area alone, its
+  // name a row of its own that opens the area's page (an area without a page has a heading).
   const head = (n) => h('h2', { class: 'tarea' }, n.title);
   const shown = term.trim()
     ? filter(all.filter((n) => n.kids)).flatMap((n) => [head(n), ...n.kids.flatMap((k) => row(k, 0))])
-    : all.filter((n) => n.key === area).flatMap((n) => [head(n), ...n.kids.flatMap((k) => row(k, 0))]);
+    : all.filter((n) => n.key === area).flatMap((n) => (hasPage(n.key) ? row({ ...n, area: true, forced: true }, 0) : [head(n), ...n.kids.flatMap((k) => row(k, 0))]));
   root.replaceChildren(...(shown.length ? shown : [h('p', { class: 'tnone' }, 'Nothing found')]));
   for (const k of [...picked]) if (!nodes.has(k)) picked.delete(k); // what is gone from the tree is not chosen any more
   root.classList.toggle('choosing', picked.size > 0);
@@ -339,6 +358,7 @@ export function select(key, { follow = true } = {}) {
   const direct = /^status\/recorder:([^/]+)\/cam:(.+)$/.exec(key);
   const hw = direct && hardwareIn(direct[1]).find((x) => x.cameraIds.includes(direct[2]));
   if (hw) key = `status/recorder:${direct[1]}/hw:${hw.id}/cam:${direct[2]}`;
+  if (follow && key !== current) unfolded = false; // the Overview opened anew stands beside the rail alone again
   current = key;
   if (follow && !key.startsWith('many:')) endSearch(false); // who opened something is done searching: the whole tree is there again
   if (!key.startsWith('many:')) picked.clear(); // the page of several cameras is about the chosen rows: they stay chosen
@@ -385,10 +405,11 @@ export function endSearch(draw = true) {
 
 function activate(n) {
   if (term && n.key === current) return select(n.key); // open already: the search ends at its row all the same
+  if (n.area) return n.key === current ? undefined : go(n.key); // the area's own row: its page; it never folds
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
   if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash') return go(n.key);
   // A folder opens its list on the right and its children here.
-  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'dashboards' || (n.kind === 'category' && (n.key.startsWith('users:') || n.key === 'devices'))) {
+  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'dashboards' || (n.kind === 'category' && n.key.startsWith('users:'))) {
     if (current === n.key) return toggle(n); // a second press folds it again
     open.add(n.key);
     return go(n.key);
@@ -606,7 +627,7 @@ async function drop(target) {
 document.addEventListener('keydown', (e) => {
   if (!rail?.isConnected || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code || '')) return;
   if (rail.closest('[hidden]') || document.querySelector('dialog[open]')) return;
-  const b = rail.querySelectorAll('.rb')[Number(e.code.slice(5)) - 1];
+  const b = rail.querySelectorAll('.rb[data-area]')[Number(e.code.slice(5)) - 1];
   if (!b) return;
   e.preventDefault();
   pressArea(b.dataset.area);
@@ -618,7 +639,7 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
   // A new shell (somebody else signed in, or other rights): nothing of the search, the selection or the open row of the one before.
   picked.clear();
   barred = new Set();
-  [current, term, lastPicked] = ['', '', ''];
+  [current, term, lastPicked, unfolded] = ['', '', '', false];
   root = container;
   go = onOpen;
   root.setAttribute('role', 'tree');
@@ -628,11 +649,15 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     rail.setAttribute('role', 'tablist');
     rail.setAttribute('aria-orientation', 'vertical');
     rail.setAttribute('aria-label', 'Areas');
-    rail.addEventListener('click', (e) => { const b = e.target.closest('.rb'); if (b) pressArea(b.dataset.area); });
+    rail.addEventListener('click', (e) => {
+      const b = e.target.closest('.rb');
+      if (b?.dataset.area) pressArea(b.dataset.area);
+      else if (b) { unfold(); rail.closest('.pane.side')?.querySelector('.side-in > ak-field input')?.focus(); }
+    });
     rail.addEventListener('keydown', (e) => {
       const b = e.target.closest('.rb');
       if (!b) return;
-      const all = [...rail.querySelectorAll('.rb')];
+      const all = [...rail.querySelectorAll('.rb:not([hidden])')];
       const to = { ArrowDown: all.indexOf(b) + 1, ArrowUp: all.indexOf(b) - 1, Home: 0, End: all.length - 1 }[e.key];
       if (to !== undefined) { e.preventDefault(); const t = all[Math.max(0, Math.min(all.length - 1, to))]; all.forEach((x) => { x.tabIndex = x === t ? 0 : -1; }); t.focus(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); root.querySelector('.tn[tabindex="0"]')?.focus(); }
@@ -647,7 +672,7 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     const n = nodeOf(e);
     menuAsked += 1; // a menu that is still asked for belongs to before this press
     if (!n) return;
-    if (e.target.closest('.tw') && n.kids?.length) return toggle(n);
+    if (e.target.closest('.tw') && n.kids?.length && !n.area) return toggle(n);
     // Ctrl toggles a row, Shift takes the rows from the last one pressed to this one; a plain press chooses one and opens it.
     if (CHOOSABLE.has(n.kind) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
       const rows = [...root.querySelectorAll('.tn')].map((el) => el.dataset.key).filter((k) => CHOOSABLE.has(nodes.get(k)?.kind));
@@ -687,8 +712,8 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     const focus = (to) => { if (to) { to.tabIndex = 0; to.focus(); } };
     if (e.key === 'ArrowDown') { e.preventDefault(); focus(rows[at + 1]); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); focus(rows[at - 1]); }
-    else if (e.key === 'ArrowRight' && n.kids?.length && !open.has(n.key)) { e.preventDefault(); toggle(n); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
-    else if (e.key === 'ArrowLeft' && open.has(n.key) && n.kids?.length) { e.preventDefault(); toggle(n); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
+    else if (e.key === 'ArrowRight' && n.kids?.length && !n.area && !open.has(n.key)) { e.preventDefault(); toggle(n); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
+    else if (e.key === 'ArrowLeft' && open.has(n.key) && n.kids?.length && !n.area) { e.preventDefault(); toggle(n); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }
     else if (e.key === 'ArrowLeft' && el.style.getPropertyValue('--d') === '0') { e.preventDefault(); rail?.querySelector('.rb[tabindex="0"]')?.focus(); } // from the top of the tree to its rail
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(n); }
     else if (e.key === 'Escape' && picked.size) { e.preventDefault(); forget(); focus(root.querySelector(`[data-key="${CSS.escape(n.key)}"]`)); }

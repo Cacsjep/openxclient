@@ -419,7 +419,7 @@ function storageStrip(st) {
     h('span', { class: 'rs-keep sec' }, st.retainMinutes ? keeps(st.retainMinutes) : ''));
 }
 
-function recorderStrip(r) {
+export function recorderStrip(r) {
   const fo = r.enabled !== false && standInFor(r.id);
   const [iconName, text, tone] = r.enabled === false ? ['minuscircle', 'Disabled', 'off'] : fo ? ['warn', `Failover ${fo.name} stands in`, 'warn'] : r.ok ? ['done', 'Connected', 'on'] : ['error', 'Not connected', 'bad'];
   const why = r.enabled !== false && !r.ok ? r.error || (r.attach && r.connection ? `It says it is ${r.attach} / ${r.connection}, not Attached / Connected.` : '') : '';
