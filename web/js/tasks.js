@@ -28,8 +28,9 @@ async function read() {
   if (asking || refused || document.hidden) return;
   asking = true;
   try {
+    const round = generation;
     const now = await get('tasks');
-    if (timer === null) return; // signed out meanwhile
+    if (timer === null || round !== generation) return; // signed out meanwhile, or somebody else signed in
     shown = { count: now.count || 0, tasks: now.tasks || [] };
     tell();
   } catch (e) {
@@ -45,8 +46,10 @@ async function read() {
 
 const seen = () => { if (!document.hidden) read(); };
 
+let generation = 0; // raised at every start and stop: an answer of before is not drawn
 export function startTasks() {
   if (timer !== null) return;
+  generation++;
   refused = false;
   timer = setInterval(read, EVERY);
   document.addEventListener('visibilitychange', seen);
@@ -54,6 +57,7 @@ export function startTasks() {
 }
 
 export function stopTasks() {
+  generation++;
   clearInterval(timer);
   timer = null;
   document.removeEventListener('visibilitychange', seen);

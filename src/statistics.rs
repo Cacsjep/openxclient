@@ -236,6 +236,9 @@ struct Acc {
     hist: Hist,
 }
 
+/// Series ids kept in memory at most (cameras and streams that come and go would add to it for the whole run).
+const SERIES_KEPT: usize = 20_000;
+
 #[derive(Default)]
 struct Db {
     conn: Option<Connection>,
@@ -329,6 +332,10 @@ impl Statistics {
         let Some(c) = db.conn.as_ref() else { return Err(rusqlite::Error::InvalidQuery) };
         c.execute("INSERT INTO series(key, label) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET label = excluded.label", params![key, label])?;
         let id: i64 = c.query_row("SELECT id FROM series WHERE key = ?1", params![key], |r| r.get(0))?;
+        // The map only spares the file a question: past its upper end it starts again, and a key is asked anew.
+        if db.ids.len() >= SERIES_KEPT {
+            db.ids.clear();
+        }
         db.ids.insert(key.to_string(), (id, label.to_string()));
         Ok(id)
     }

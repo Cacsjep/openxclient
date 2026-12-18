@@ -4,12 +4,14 @@
 import { h, toast, when, matches, ic } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, momentField } from './ui.js';
+import { onReset } from './state.js';
 
 const MINUTE = 60000;
 const DAY = 86400000;
 
 /** The evidence locks of some cameras that touch a span: { list (one entry per camera row it holds), may: camera → {add, delete} }. */
-let cutSaid = false; // said once a page: the service read the newest 5000 locks and stopped there
+let cutSaid = false; // said once a user: the service read the newest 5000 locks and stopped there
+onReset(() => { cutSaid = false; });
 export async function readLocks(ids, from, to) {
   const got = await get(`locks?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}`);
   if (got.cut && !cutSaid) { cutSaid = true; toast('These cameras have more evidence locks than are read at once. Older ones may be missing on the timeline.', { kind: 'warn' }); }

@@ -794,6 +794,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Inputs and outputs with their recording servers; what a recording server said of each (`iostatus.rs`) | one; recording server and device | 5 min (a failure: tried again after 30 s); 10 s, 5000 at most | changes, time; dropped at the next request after 10 s |
 | System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched (never while statistics are kept) |
 | Statistics: the window of calls, the running averages of the coarse points, the failover hosts | one; series | 30 s; until their 5-minute or hour is over (`retain` after each sample); 5 min | the sample, time |
+| Statistics: ids of the series, the last state of each recording server and camera | key | 20,000 ids (`SERIES_KEPT`, then started again); states of things there | "Delete all statistics", a state of a thing gone |
 | Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
 | Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
 | Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
@@ -819,6 +820,9 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | Device groups; lists of "Rules and events"; dashboards (`viewitems.js`) | until read again | own write, F5, opening the page |
 | Lists of the link picker (`thingsOf`) | 60 s | any reading of a list of "Rules and events" |
 | Smart bar lists | 15 s to 2 min | age |
+| Readings of dashboard widgets (`readings` of `dashboard.js`, one per address) | 30 s after the last widget that uses it | `onReset` |
+| Tasks Milestone is working on (`shown` of `tasks.js`) | 10 s | `stopTasks` |
+| Evidence locks of the cameras played (`allLocks` of `view.js`) | until the cameras change | leaving the Viewing mode |
 | Definitions, event lists of a wizard | while it lives | closing it |
 | Stop actions, link names, view names, `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
 | Shape of each camera's live picture (`aspects`, `view.js`); the dashboards the user sees (`dashes`) | while the Viewing mode lives | leaving it |
