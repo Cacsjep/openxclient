@@ -23,8 +23,8 @@ use crate::models::{counted, cut, Dashboard};
 pub const DASHBOARD_ITEM: &str = "OpenXClient.Dashboard, OpenXClient";
 const PLATFORM_ITEM: &str = "VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application";
 /// The grid a dashboard's widgets are placed on; a dashboard is always drawn 16:9 (owner's decision, 2026-12-18).
-pub const COLS: u64 = 24;
-pub const ROWS: u64 = 24;
+pub const COLS: u64 = Dashboard::GRID;
+pub const ROWS: u64 = Dashboard::GRID;
 const WIDGETS_AT_MOST: usize = 40;
 /// What one dashboard may take of the database.
 const BYTES_AT_MOST: usize = 1536 * 1024;
@@ -32,6 +32,8 @@ const BYTES_AT_MOST: usize = 1536 * 1024;
 /// (the page makes it smaller first). An SVG is never taken: it could carry a script.
 const PICTURE_KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const PICTURE_AT_MOST: usize = 820 * 1024;
+/// The text sizes of a button and of a clock (13, 20 and 32 px in the page).
+const SIZES: [&str; 3] = ["small", "medium", "large"];
 const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
 const DASHBOARDS_AT_MOST: usize = 200;
 const ROLES_AT_MOST: usize = 500;
@@ -99,9 +101,14 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
     let mut out = json!({ "id": id, "kind": kind, "x": x, "y": y, "w": wide, "h": high });
     let o = out.as_object_mut().expect("an object");
     let mut put = |k: &str, v: Value| { o.insert(k.into(), v); };
+    let size = || -> Result<Value, String> {
+        let s = w.get("size").and_then(Value::as_str).unwrap_or("small");
+        SIZES.iter().find(|x| **x == s).map(|x| json!(x)).ok_or_else(|| "A text is small, medium or large.".to_string())
+    };
     match kind {
         "button" => {
             put("text", json!(text(w, "text", 60, true)?));
+            put("size", size()?);
             let colour = w.get("colour").and_then(Value::as_str).unwrap_or("grey");
             put("colour", json!(COLOURS.iter().find(|c| **c == colour).ok_or("A button has one of the colours offered.")?));
             put("ask", json!(text(w, "ask", 200, false)?));
@@ -120,6 +127,7 @@ fn widget(w: &Value, own_host: Option<&str>) -> Result<Value, String> {
         }
         "clock" => {
             put("note", json!(text(w, "note", 200, false)?));
+            put("size", size()?);
             put("seconds", json!(w.get("seconds").and_then(Value::as_bool).unwrap_or(false)));
             put("date", json!(w.get("date").and_then(Value::as_bool).unwrap_or(true)));
         }
@@ -302,7 +310,7 @@ fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own
         None => before.widgets.clone(),
         Some(list) => checked(&json!({ "widgets": list }), own_host).map_err(bad)?["widgets"].as_array().cloned().unwrap_or_default(),
     };
-    Ok(Dashboard { id: before.id, name, roles, widgets, modified: before.modified })
+    Ok(Dashboard { id: before.id, name, roles, widgets, modified: before.modified, grid: Dashboard::GRID })
 }
 
 /// A widget in words, for Activity: "button “Gate”", "image from example.com".
@@ -491,15 +499,27 @@ mod tests {
         }
         assert!(one(json!({ "kind": "image", "url": "https://example.com/" })).is_ok());
         assert!(one(json!({ "kind": "web", "url": "https://example.com/" })).is_err(), "no web page (4.5)");
-        assert!(one(json!({ "kind": "clock", "x": 20, "w": 6 })).is_err(), "outside");
+        assert!(one(json!({ "kind": "clock", "x": 44, "w": 6 })).is_err(), "outside");
         assert!(one(json!({ "kind": "script" })).is_err());
         assert!(one(json!({ "kind": "button", "text": "x", "colour": "pink", "action": { "kind": "event", "id": "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77" } })).is_err());
         assert!(one(json!({ "kind": "button", "text": "x", "action": { "kind": "rule", "id": "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77" } })).is_err());
         assert!(one(json!({ "kind": "clock", "note": "a\nb" })).is_err());
+        assert!(one(json!({ "kind": "clock", "size": "huge" })).is_err());
+        assert_eq!(one(json!({ "kind": "clock", "size": "large" })).unwrap()["widgets"][0]["size"], "large");
+        assert_eq!(one(json!({ "kind": "clock" })).unwrap()["widgets"][0]["size"], "small");
         let two = json!({ "widgets": [{ "kind": "clock" }, { "kind": "clock", "x": 3, "y": 3 }] });
         assert!(checked(&two, None).is_err(), "over each other");
         let many = json!({ "widgets": (0..41).map(|i| json!({ "kind": "clock", "x": i % 24, "y": i / 24, "w": 1, "h": 1 })).collect::<Vec<_>>() });
         assert!(checked(&many, None).is_err());
+    }
+
+    #[test]
+    fn a_dashboard_kept_on_a_grid_of_24_is_read_on_one_of_48_with_its_places_doubled() {
+        let kept: Dashboard = serde_json::from_value(json!({ "name": "Old", "widgets": [{ "kind": "clock", "x": 3, "y": 2, "w": 8, "h": 4 }] })).unwrap();
+        let today = kept.on_today_grid();
+        assert_eq!((today.grid, &today.widgets[0]["x"], &today.widgets[0]["y"], &today.widgets[0]["w"], &today.widgets[0]["h"]), (48, &json!(6), &json!(4), &json!(16), &json!(8)));
+        assert_eq!(today.clone().on_today_grid().widgets, today.widgets, "once only");
+        assert!(checked(&json!({ "widgets": today.widgets }), None).is_ok());
     }
 
     #[test]

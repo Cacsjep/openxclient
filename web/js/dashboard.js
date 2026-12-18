@@ -9,16 +9,16 @@ import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 
-export const COLS = 24;
-export const ROWS = 24;
+export const COLS = 48;
+export const ROWS = 48;
 const COLOURS = [['red', 'Red'], ['orange', 'Orange'], ['green', 'Green'], ['blue', 'Blue'], ['grey', 'Grey']];
 /** The kinds, in the order of the menu: word, icon, size when added, least size (squares of the grid). */
 export const KINDS = {
-  button: { word: 'Button', icon: 'bolt', w: 6, h: 4, minW: 2, minH: 2 },
-  clock: { word: 'Clock and text', icon: 'clock', w: 8, h: 4, minW: 4, minH: 2 },
-  alarms: { word: 'Alarms', icon: 'bell', w: 12, h: 8, minW: 6, minH: 4 },
-  state: { word: 'State', icon: 'server', w: 8, h: 5, minW: 4, minH: 3 },
-  image: { word: 'Image', icon: 'image', w: 8, h: 6, minW: 3, minH: 2 },
+  button: { word: 'Button', icon: 'bolt', w: 8, h: 5, minW: 3, minH: 3 },
+  clock: { word: 'Clock and text', icon: 'clock', w: 16, h: 8, minW: 6, minH: 3 },
+  alarms: { word: 'Alarms', icon: 'bell', w: 24, h: 16, minW: 12, minH: 8 },
+  state: { word: 'State', icon: 'server', w: 16, h: 10, minW: 8, minH: 6 },
+  image: { word: 'Image', icon: 'image', w: 16, h: 12, minW: 6, minH: 4 },
 };
 /** A picture uploaded into an image widget is made at most this wide or high, and at most this large once encoded. */
 const PICTURE_SIDE = 1600;
@@ -97,12 +97,12 @@ function drawWidget(w, { editing = false } = {}) {
   // No title is an empty text: append() would write a null as "null".
   const title = (text) => (text ? h('div', { class: 'dw-title' }, text) : '');
   if (w.kind === 'button') {
-    const b = h('button', { type: 'button', class: `dw-button c-${w.colour}`, title: doesWords(w.action) }, w.text);
+    const b = h('button', { type: 'button', class: `dw-button c-${w.colour} s-${w.size || 'small'}`, title: doesWords(w.action) }, w.text);
     if (!editing) b.addEventListener('click', (e) => { e.stopPropagation(); press(w, b); });
     else b.tabIndex = -1;
     box.append(b);
   } else if (w.kind === 'clock') {
-    const time = h('div', { class: 'dw-time' });
+    const time = h('div', { class: `dw-time s-${w.size || 'small'}` });
     const day = h('div', { class: 'dw-sub' });
     const paint = () => { const now = new Date(); time.textContent = when(now, w.seconds ? 'time' : 'minute'); day.textContent = [w.date ? when(now, 'weekday') : '', w.note].filter(Boolean).join(' · '); };
     paint();
@@ -238,9 +238,17 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
       const at = size ? { x: from.x, y: from.y, w: from.w + dx, h: from.h + dy } : { x: from.x + dx, y: from.y + dy, w: from.w, h: from.h };
       if (fits(widgets, at, w) && (at.x !== w.x || at.y !== w.y || at.w !== w.w || at.h !== w.h)) { Object.assign(w, at); moved = true; paint(); }
     };
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); canvas.querySelector('.dw.chosen')?.focus(); if (moved) changed(); };
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
+    // Captured by the canvas, which stays while the widgets are drawn anew; ended by a release, a cancel or a lost capture.
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
+    const up = () => {
+      canvas.removeEventListener('pointermove', move);
+      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.removeEventListener(t, up);
+      try { canvas.releasePointerCapture(e.pointerId); } catch { /* released already */ }
+      canvas.querySelector('.dw.chosen')?.focus();
+      if (moved) changed();
+    };
+    canvas.addEventListener('pointermove', move);
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, up);
   };
   // Arrows move, Shift with arrows sizes, Delete removes.
   const keys = (e, w) => {
@@ -281,7 +289,7 @@ export function dashboardEditor(start, { changed: told = () => {} } = {}) {
 
 /** What a new widget of a kind holds before it is set. */
 function fresh(kind) {
-  return { button: { text: 'Button', colour: 'grey', ask: '', action: null }, clock: { note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
+  return { button: { text: 'Button', size: 'small', colour: 'grey', ask: '', action: null }, clock: { size: 'small', note: '', seconds: false, date: true }, alarms: { most: 6 }, state: { of: 'recorders' }, image: { url: '', picture: '', title: '', every: 30 } }[kind];
 }
 
 /** Why a widget cannot be kept as it is, or ''. */
@@ -296,6 +304,11 @@ function settingsOf(w, changed) {
   const text = (label, key, most, more = {}) => { const f = h('ak-field', { label, value: w[key] ?? '', maxlength: String(most), ...more }); f.addEventListener('input', () => { w[key] = f.value; changed(); }); return f; };
   const toggle = (label, key) => { const s = h('ak-switch', { checked: w[key] || null }, label); s.addEventListener('change', () => { w[key] = s.checked; changed(); }); return s; };
   const head = h('div', { class: 'cap' }, KINDS[w.kind].word);
+  const sized = () => {
+    const s = h('ak-seg', { label: 'Text size', value: w.size || 'small' }, h('option', { value: 'small' }, 'Small'), h('option', { value: 'medium' }, 'Medium'), h('option', { value: 'large' }, 'Large'));
+    s.addEventListener('change', () => { w.size = s.value; changed(); });
+    return [h('label', { class: 'ak-fl' }, 'Text size'), s];
+  };
   if (w.kind === 'button') {
     const colours = h('div', { class: 'dash-colours', role: 'radiogroup', 'aria-label': 'Colour' }, COLOURS.map(([c, word]) => h('button', { type: 'button', class: `dash-colour c-${c}`, role: 'radio', 'aria-checked': String(w.colour === c), 'aria-label': word, title: word,
       onclick: (e) => { w.colour = c; for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-checked', String(b === e.currentTarget)); changed(); } })));
@@ -316,9 +329,9 @@ function settingsOf(w, changed) {
     };
     what.addEventListener('change', () => { if (w.action && (what.value === 'event') !== (w.action.kind === 'event')) { w.action = null; targetName.textContent = 'Choose…'; delete target.dataset.tip; } else if (w.action?.kind === 'output') w.action.how = what.value; changed(); pick(); });
     target.addEventListener('click', pick);
-    return [head, text('Text', 'text', 60), h('label', { class: 'ak-fl' }, 'Colour'), colours, what, target, text('Ask first', 'ask', 200, { placeholder: 'No question' })];
+    return [head, text('Text', 'text', 60), ...sized(), h('label', { class: 'ak-fl' }, 'Colour'), colours, what, target, text('Ask first', 'ask', 200, { placeholder: 'No question' })];
   }
-  if (w.kind === 'clock') return [head, text('Text under the time', 'note', 200), toggle('Seconds', 'seconds'), toggle('Date', 'date')];
+  if (w.kind === 'clock') return [head, ...sized(), text('Text under the time', 'note', 200), toggle('Seconds', 'seconds'), toggle('Date', 'date')];
   if (w.kind === 'alarms') {
     const most = h('ak-select', { label: 'Alarms shown', value: String(w.most) }, [3, 4, 6, 8, 10, 15, 20].map((n) => h('option', { value: String(n) }, String(n))));
     most.addEventListener('change', () => { w.most = Number(most.value); changed(); });

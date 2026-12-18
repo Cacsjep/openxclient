@@ -1440,7 +1440,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   `viewitems`; others do not see it), with the node Dashboards (a map would be one more node). Dashboards opens the cards
   of all of them (who sees each as chips, or "Administrators only"); a dashboard opens its page: Name, Who sees it
   (the one picker of the roles but the Administrators role, "Choose roles…") and Add widget and Remove widget in one row, the editor (the 16:9 canvas, a grid of
-  24 × 24 squares, "Add widget" (a menu) puts the widget into the first free place at its size, else at a smaller one,
+  48 × 48 squares (a dashboard kept on 24 × 24 is read with its places doubled, `on_today_grid`), "Add widget" (a menu) puts the widget into the first free place at its size, else at a smaller one,
   else a toast "There is no free space for … Make some room first."; drag moves, the corner sizes, arrows and Shift +
   arrows do the same, Delete removes; no two widgets lie over each other; settings of the chosen widget beside it), and the
   save bar (Save checks every widget first). New (page action and the node's menu), Rename (F2), Copy, Delete (Delete key,
@@ -1458,8 +1458,9 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   priority first, a press opens it), State (recording servers or cameras, of `status/system`), Image (a picture uploaded,
   kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
   or one of another site, loaded again every 5 s to an hour). No audio stream (owner's decision, 2026-12-18). 40 widgets at
-  most. Each kind has a least size (`KINDS` of `dashboard.js`); its text is at most 13 px whatever its size
-  (owner's decision, 2026-12-18). The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
+  most. Each kind has a least size (`KINDS` of `dashboard.js`); its text is 13 px whatever its size, but the
+  time of a clock and the text of a button, which are Small (13 px), Medium (20) or Large (32) by `size` (owner's decisions,
+  2026-12-18). A drag in the editor holds the pointer on the canvas and ends at a release, a cancel or a lost capture. The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
 - **Pictures of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
   call to an address from a request, 0.7), with `referrerpolicy="no-referrer"` and the site's host in a corner. Only `https`;
   never an address of this computer or of the host the page was opened with (checked at the save and again before it is

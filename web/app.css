@@ -1537,6 +1537,8 @@
   .dw-said svg { width: 22px; height: 22px; }
   .dw-time { font-size: 13px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
   .dw-button { padding: 6px; }
+  /* Text size of a clock and a button, chosen per widget (owner's exception to 13 px, 2026-12-18). */
+  .dw-time.s-medium, .dw-button > button.s-medium { font-size: 20px; } .dw-time.s-large, .dw-button > button.s-large { font-size: 32px; }
   .dw-button > button { flex: 1; border: 0; border-radius: calc(var(--r) * 1.5); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; padding: 6px; overflow: hidden; overflow-wrap: anywhere; line-height: 1.15; }
   .dw-button > button:hover { filter: brightness(1.1); } .dw-button > button:active { filter: brightness(.9); } .dw-button > button:disabled { opacity: .6; cursor: progress; }
   .dw-button > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1559,7 +1561,7 @@
   .dash-work { display: flex; gap: 12px; align-items: flex-start; }
   .dash-canvas-wrap { flex: 1; min-width: 0; }
   .dash-edit { width: 100%; aspect-ratio: var(--ar); border-radius: var(--r); outline: 1px dashed var(--sep);
-    background-image: linear-gradient(var(--sep) 1px, transparent 1px), linear-gradient(90deg, var(--sep) 1px, transparent 1px); background-size: calc(100% / 24) calc(100% / 24); }
+    background-image: linear-gradient(var(--sep) 1px, transparent 1px), linear-gradient(90deg, var(--sep) 1px, transparent 1px); background-size: calc(100% / 48) calc(100% / 48); }
   .dash-edit .dw { cursor: grab; touch-action: none; } .dash-edit .dw * { pointer-events: none; }
   .dash-edit .dw.chosen { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
   .dash-edit .dw:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
