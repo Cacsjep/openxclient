@@ -1305,11 +1305,11 @@ see: Visuals and System are for administrators only, and Security shows others t
   dialog (the private group first). The line under the tree remains only for a view the user may not change. "Saving…" / "Saved" stands
   on the view's row; a cell whose camera the user may not see says so.
 - **Every camera in the Viewing tree says how it is**, as in the Configuration tree (icon green online,
-  red offline, dimmed not licensed / disabled hardware / unknown); the word ("Offline") and the recording
+  red offline, dimmed not licensed / unknown; a switched-off camera, or one of switched-off hardware, is not listed at all:
+  `viewing/cameras` leaves both out, the hardware read with the user's own login, owner's decision 2026-12-18); the word ("Offline") and the recording
   server's reason are in the tip and the `aria-label`, **no word beside the name** (owner's decision); a group row
   says nothing. `view.js` asks every 15 s while the tab is in sight (stopped in `destroy()`):
-  `GET status/system` and `GET status/devices?state=problem`, plus `GET status/hardware` at the first
-  reading and every five minutes (switched-off hardware); all from the snapshot, filtered by `Me::sees`
+  `GET status/system` and `GET status/devices?state=problem`; all from the snapshot, filtered by `Me::sees`
   (so the system status is collected while a Viewing mode is open). Rows change in place.
 - **The side folds away** when dragged under half its least width (240 px) or by arrow keys on its edge;
   a 24 × 50 px tab (`.vw-unfold`) appears when the pointer is within 60 px of the left edge and restores

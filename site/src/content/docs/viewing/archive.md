@@ -85,7 +85,7 @@ From left to right:
 - the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
 - **Latest**: the newest recordings,
 - **Add a bookmark here**, **Lock evidence…**,
-- the two marks and **Export…** for an [export](../export/), and the list of your exports.
+- the two marks and the export button (a save icon) for an [export](../export/), and the list of your exports.
 
 Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in
 steps of about a second.

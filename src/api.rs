@@ -9271,6 +9271,32 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_viewing_mode_lists_no_camera_of_switched_off_hardware() {
+        const ON: &str = "cccccccc-0000-4000-8000-0000000000e1";
+        const OFF: &str = "cccccccc-0000-4000-8000-0000000000e2";
+        let base = stand_in(|head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            match path.as_str() {
+                "cameras?disabled" => (200, json!({ "array": [
+                    { "id": ON, "name": "Gate", "enabled": true, "relations": { "parent": { "type": "hardware", "id": "AAAAAAAA-0000-4000-8000-0000000000E1" } } },
+                    { "id": OFF, "name": "Yard", "enabled": true, "relations": { "parent": { "type": "hardware", "id": "AAAAAAAA-0000-4000-8000-0000000000E2" } } }] }).to_string()),
+                "hardware?disabled" => (200, json!({ "array": [{ "id": "aaaaaaaa-0000-4000-8000-0000000000e1", "enabled": true }, { "id": "aaaaaaaa-0000-4000-8000-0000000000e2", "enabled": false }] }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (app, at) = served("viewing-hardware-off", Some(&base), true).await;
+        sign_in(&app, "boss", "boss", true, &base);
+        let (status, body) = ask(at, "GET", "/api/viewing/cameras", &[("Cookie", "oxc_session=boss")], "").await;
+        assert_eq!(status, 200, "{body}");
+        let names: Vec<Value> = serde_json::from_str::<Value>(&body).unwrap()["cameras"].as_array().unwrap().iter().map(|c| c["name"].clone()).collect();
+        assert_eq!(names, [json!("Gate")]);
+    }
+
     const LOCK: &str = "bbbbbbbb-0000-4000-8000-0000000000c1";
 
     /// Milestone's `ServerCommandService` for evidence locks, with one lock on CAM1, and the rights of the camera:

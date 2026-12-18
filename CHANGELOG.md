@@ -16,6 +16,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Device permissions of a role**: The devices the role has permissions on come first, set apart by a line.
 - **Camera list of a recording server**: Online shows the figures without state, Problems only the state and why.
+- **Archive controls**: Add a bookmark stands first, Latest and Export are icons, and the switch has even room on both sides.
+- **Viewing cameras**: Cameras of switched-off hardware are no longer listed in the Viewing mode.
 
 ## [0.5.1] - 2026-12-18
 

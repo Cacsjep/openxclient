@@ -82,13 +82,16 @@ fn group_out(g: &Value, known: &HashSet<String>) -> Option<Value> {
     (!inner.is_empty() || !cameras.is_empty()).then(|| json!({ "id": g["id"], "name": g["name"], "groups": inner, "cameras": cameras.into_iter().map(|c| c.1).collect::<Vec<_>>() }))
 }
 
-/// `GET /api/viewing/cameras`: the enabled cameras the user may read, what the user may do
-/// with each, and the camera groups of Milestone. Two requests to Milestone.
+/// `GET /api/viewing/cameras`: the enabled cameras of enabled hardware the user may read, what the user may do
+/// with each, and the camera groups of Milestone. Three requests to Milestone; when the hardware cannot be read, a
+/// camera of switched-off hardware stays in the list (it says so by its state) rather than none.
 pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R {
-    let (all, groups, seen) = tokio::join!(me.client.cameras_all(), me.client.call(Method::GET, "cameraGroups?includeChildren=cameraGroups,cameras(id,name)", None), me.sees(&app, false));
+    let (all, groups, seen, hardware) = tokio::join!(me.client.cameras_all(), me.client.call(Method::GET, "cameraGroups?includeChildren=cameraGroups,cameras(id,name)", None), me.sees(&app, false), me.client.hardware_all());
+    let off: HashSet<String> = hardware.map(|all| all.iter().filter(|h| h["enabled"] == false).filter_map(|h| h["id"].as_str().map(str::to_lowercase)).collect()).unwrap_or_default();
     let mut cameras: Vec<Value> = all?
         .iter()
         .filter(|c| c["enabled"].as_bool().unwrap_or(false))
+        .filter(|c| !c["relations"]["parent"]["id"].as_str().is_some_and(|h| off.contains(&h.to_lowercase())))
         .filter_map(|c| {
             let id = c["id"].as_str()?.to_lowercase();
             if !may(&seen, &id, |s| &s.cameras) {

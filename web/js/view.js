@@ -235,7 +235,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // The span for an export: its begin and its end are set at the time of the clock, of the selected camera.
   const markIn = ctl(I.markIn, 'Start of the export here (I)', () => mark('from'));
   const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
-  const exportBtn = h('button', { class: 'pill', type: 'button', disabled: true, onclick: () => exportSpan() }, 'Export…');
+  // A save icon (the round button beside it with the arrow lists the exports): its tip says what it exports.
+  const exportBtn = h('button', { class: 'pill icon', type: 'button', disabled: true, 'aria-label': 'Export…', onclick: () => exportSpan(), prop: { innerHTML: I.save } });
   // Takes the marks away, beside Export… while one is set.
   const clearMarks = ctl(ic('close'), 'Clear the export marks', () => { marks = { from: null, to: null }; paintMarks(); });
   clearMarks.hidden = true;
@@ -1521,8 +1522,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function paintBar() {
     const archive = mode === 'archive' && !!session;
     bar.hidden = !archive;
-    // The room of the tab counts its two curved flanks (14 px each, the kit's `.notch.bc`), so the buttons keep the row's gap to them.
-    gap.style.width = `${tab.offsetWidth + 28}px`;
+    // A little room beside the tab, so that with the row's gap the buttons stand 16 px off it on both sides.
+    gap.style.width = `${tab.offsetWidth + 8}px`;
     centreTab();
     tabShow(tab.matches(':hover'));
     modeSeg.toggleAttribute('disabled', !shown && !configure); // with nothing shown only the way to the Configuration is of use
@@ -1896,8 +1897,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let statesAt = 0;
   let statesBusy = false;
   let notYet = 0; // readings in a row before the service had asked the recording servers
-  let hwOff = new Set(); // the cameras of hardware that is switched off
-  let hwRead = 0; // readings since the hardware was read
   async function readStates() {
     clearTimeout(statesTimer);
     if (dead) return;
@@ -1914,13 +1913,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
           const rows = [...first.rows];
           for (let n = 1; rows.length < first.total && n < 10; n++) rows.push(...(await page(n)).rows);
           if (dead) return;
-          if (hwRead % 20 === 0) hwOff = new Set(((await get('status/hardware')).rows || []).filter((x) => !x.enabled).flatMap((x) => x.cameraIds || []).map((id) => id.toLowerCase()));
-          hwRead++; // only after it was read: a failed reading is done again with the next
-          if (dead) return;
           const whole = rows.length >= first.total; // else the rest is not known, rather than said to be online
           const said = new Map(rows.map((r) => [r.id.toLowerCase(), r]));
           const next = new Map();
-          for (const id of cams.keys()) { const r = said.get(id); if (r) next.set(id, { state: r.state, reason: r.reason || '' }); else if (hwOff.has(id)) next.set(id, { state: 'disabled', reason: 'The hardware is disabled' }); else if (whole) next.set(id, { state: 'online', reason: '' }); }
+          for (const id of cams.keys()) { const r = said.get(id); if (r) next.set(id, { state: r.state, reason: r.reason || '' }); else if (whole) next.set(id, { state: 'online', reason: '' }); }
           const changed = new Set([...cams.keys()].filter((id) => next.get(id)?.state !== states?.get(id)?.state || next.get(id)?.reason !== states?.get(id)?.reason));
           states = next;
           if (changed.size) paintStates(changed);

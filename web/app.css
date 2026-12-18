@@ -812,11 +812,13 @@
   .vw-tab { transition: transform var(--t2) var(--ease), opacity var(--t2) var(--ease); }
   .vw-tab.away { transform: translateY(100%); opacity: 0; pointer-events: none; }
   /* Live: the switch comes over the pictures, so it is no cut-out of the surface there (a cut-out on a picture is a dark shape with odd flanks) but a pill that floats above the bottom edge. In the Archive it is the tab of the bar, on the surface. */
+  /* In the Archive the cut-out follows the round switch in it: its top corners as round as the pill plus the inset around it. */
+  .vw.is-archive .vw-tab { border-radius: calc(var(--ctl) / 2 + var(--inset)) calc(var(--ctl) / 2 + var(--inset)) 0 0; }
   .vw:not(.is-archive) .vw-tab { bottom: 10px; padding: var(--inset); border-radius: calc(var(--pr) + var(--inset)); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); }
   .vw:not(.is-archive) .vw-tab::before, .vw:not(.is-archive) .vw-tab::after { content: none; }
   .vw:not(.is-archive) .vw-tab.away { transform: translateY(calc(100% + 10px)); }
   @media (prefers-reduced-motion: reduce) { .vw-tab { transition: none; } }
-  .vw-ctl { display: flex; align-items: center; gap: 8px; min-width: 0; } .vw-ctl.left { grid-column: 1; justify-content: flex-end; } .vw-ctl.right { grid-column: 3; }
+  .vw-ctl { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; } /* margin: not that of the plain `.right` above */ .vw-ctl.left { grid-column: 1; justify-content: flex-end; } .vw-ctl.right { grid-column: 3; }
   .vw-ctl .pill { flex: none; } .vw-ctl .pill.icon svg { width: 18px; height: 18px; }
   /* Too narrow for the controls on both sides of the switch: they share the first row, the switch has the one below. */
   @container vw-main (max-width: 1170px) { .vw-row { grid-template-columns: auto auto; justify-content: center; row-gap: 6px; } .vw-ctl.right { grid-column: 2; } .vw-gap { grid-column: 1 / -1; grid-row: 2; height: calc(var(--ctl) + var(--inset)); } .vw-said { display: none; } }
