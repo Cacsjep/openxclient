@@ -391,8 +391,9 @@ function route(key) {
   if (key === 'dashboards') return S.admin ? [dashboardsPage, ''] : [overview, ''];
   if (key.startsWith('dash:')) return S.admin ? [dashboardPage, key.slice(5)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
-  const plain = { overview, status: overview, roles: rolesPage, licenses: licensePage, ...(S.admin ? { groups: pages.groupsPage, activity: pages.activityPage, reports: pages.reportsPage, works: workList, log: pages.logPage, connection: pages.settingsPage, statsettings: statisticsSettings, statistics: statisticsPage, idp: idp.mount } : {}) };
-  return [Object.hasOwn(plain, key) ? plain[key] : overview, '']; // a key like "constructor" is no page
+  // A Map, not an object: a key that came from the address or the browser's storage never reaches a property of Object ("constructor").
+  const plain = new Map([['overview', overview], ['status', overview], ['roles', rolesPage], ['licenses', licensePage], ...(S.admin ? [['groups', pages.groupsPage], ['activity', pages.activityPage], ['reports', pages.reportsPage], ['works', workList], ['log', pages.logPage], ['connection', pages.settingsPage], ['statsettings', statisticsSettings], ['statistics', statisticsPage], ['idp', idp.mount]] : [])]);
+  return [plain.get(key) || overview, ''];
 }
 
 // The first page: how Milestone is doing (recording servers, cameras, storage) and who is on shift.
