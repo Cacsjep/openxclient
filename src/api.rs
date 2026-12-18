@@ -45,6 +45,9 @@ mod edge;
 mod bookmarks;
 mod locks;
 mod dashboards;
+mod maps;
+mod tileservers;
+mod tiles;
 mod timeprofiles;
 mod roles;
 mod rules;
@@ -881,7 +884,10 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let mut response = if socket { response } else { without_os_errors(response).await };
     secure_headers(response.headers_mut());
-    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    // A tile is passed on with the provider's own wishes for its cache (`tiles.rs`: the answer says `no-store` itself where it has none).
+    if response.extensions().get::<tiles::KeepCache>().is_none() {
+        response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    }
     if let Ok(value) = header::HeaderValue::from_str(&rid) {
         response.headers_mut().insert("x-request-id", value);
     }
@@ -3463,6 +3469,15 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
         .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
         .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
+        .route("/api/viewing/maps", get(maps::seen))
+        .route("/api/viewing/maps/{id}", get(maps::seen_one))
+        .route("/api/viewing/maptiles/{server}/{z}/{x}/{y}", get(tiles::tile))
+        .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
+        .route("/api/viewitems/maps", get(maps::list).post(maps::create))
+        .route("/api/viewitems/maps/{id}", get(maps::one).put(maps::change).delete(maps::remove))
+        .route("/api/viewitems/maps/{id}/copy", post(maps::copy))
+        .route("/api/viewitems/tileservers", get(tileservers::list).post(tileservers::create))
+        .route("/api/viewitems/tileservers/{id}", put(tileservers::change).delete(tileservers::remove))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/archive", get(viewing::archive))
         .route("/api/archive/sequence", get(viewing::sequence))
@@ -10035,5 +10050,290 @@ mod tests {
         let (_, ok, detail) = entry("Patrolling profile created");
         assert!(!ok && detail.contains("; it was deleted again (") && detail.contains("no more of these"), "{detail}");
         assert_eq!(list().await["items"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn maps_are_made_by_administrators_seen_by_their_roles_and_audited() {
+        let (base, milestone) = views_milestone();
+        let (app, at) = served("maps", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let all = "/api/viewitems/maps";
+        let one = |id: &Value| format!("/api/viewitems/maps/{}", id.as_str().unwrap());
+        let plan = json!({ "name": "Ground floor", "kind": "floorplan", "roles": [XV_GUARDS.to_uppercase()], "items": { "cameras": [{ "camera": XV_CAM, "kind": "dome", "x": 0.2, "y": 0.4, "cone": { "dir": 90, "angle": 120, "range": 0.3 } }] } });
+        // Not for who is no administrator, reading included.
+        assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", all, &anna, &plan.to_string()).await, (403, ADMIN_ONLY.into()));
+        // Checked: the kind, the cone, a role Milestone has.
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "No kind" }).to_string()).await, (400, "A map is a floor plan or a geographic map.".into()));
+        let wide = json!({ "name": "Wide", "kind": "floorplan", "items": { "cameras": [{ "camera": XV_CAM, "x": 0.2, "y": 0.4, "cone": { "angle": 400, "range": 0.3 } }] } });
+        assert_eq!(ask(at, "POST", all, &admin, &wide.to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "Ghost", "kind": "geo", "roles": ["eeeeeeee-0000-4000-8000-000000000009"] }).to_string()).await, (400, "A role of this map is not known to Milestone. Choose it again.".into()));
+        assert!(app.store.map_heads().is_empty());
+        let (status, made) = ask_json(at, "POST", all, &admin, &plan.to_string()).await;
+        assert_eq!((status, &made["roles"], &made["items"]["cameras"][0]["cone"]["angle"]), (200, &json!([XV_GUARDS]), &json!(120.0)), "{made}");
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "ground FLOOR", "kind": "geo" }).to_string()).await.0, 409);
+        let link = json!({ "name": "Upstairs", "icon": "stairs", "target": made["id"], "x": 0.5, "y": 0.5 });
+        let (_, night) = ask_json(at, "POST", all, &admin, &json!({ "name": "Night plan", "kind": "floorplan", "roles": [XV_NIGHT], "items": { "links": [link] } }).to_string()).await;
+        let (_, geo) = ask_json(at, "POST", all, &admin, &json!({ "name": "Campus", "kind": "geo", "roles": [XV_GUARDS], "items": { "links": [
+            { "name": "Night building", "target": night["id"], "x": 16.37, "y": 48.21 }, { "name": "Main", "target": made["id"], "x": 16.38, "y": 48.22, "start": { "x": 0.5, "y": 0.5, "zoom": 1 } }, { "name": "Gone", "target": Uuid::new_v4().to_string(), "x": 16.39, "y": 48.23 }] } }).to_string()).await;
+        // A user sees the maps of their roles, an administrator every one; the list holds no items.
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/maps", &anna, "").await;
+        assert_eq!(seen["items"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Campus", "Ground floor"]);
+        assert!(seen["items"][0].get("items").is_none());
+        assert_eq!(ask_json(at, "GET", "/api/viewing/maps", &admin, "").await.1["items"].as_array().unwrap().len(), 3);
+        let shown = |id: &Value| format!("/api/viewing/maps/{}", id.as_str().unwrap());
+        assert_eq!(ask(at, "GET", &shown(&night["id"]), &anna, "").await, (403, "This map is not shared with you.".into()));
+        assert_eq!(ask(at, "GET", &shown(&json!(Uuid::new_v4().to_string())), &anna, "").await.0, 404);
+        // The cameras Milestone does not let her read are not drawn; a link to a map she does not see does not open and names nothing.
+        let (_, floor) = ask_json(at, "GET", &shown(&made["id"]), &anna, "").await;
+        assert_eq!(floor["items"]["cameras"], json!([]), "{floor}");
+        assert_eq!(ask_json(at, "GET", &shown(&made["id"]), &admin, "").await.1["items"]["cameras"].as_array().unwrap().len(), 1);
+        let (_, campus) = ask_json(at, "GET", &shown(&geo["id"]), &anna, "").await;
+        let links = campus["items"]["links"].as_array().unwrap();
+        assert_eq!((links[0]["open"].clone(), links[0].get("target"), links[1]["open"].clone(), links[1]["target"].clone(), links[2]["gone"].clone()), (json!(false), None, json!(true), made["id"].clone(), json!(true)), "{campus}");
+        assert!(!campus.to_string().contains(night["id"].as_str().unwrap()), "{campus}");
+        // Changed: by what the page read, never over somebody else's change, and the kind stays.
+        let (status, changed) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Entrance floor", "roles": [XV_GUARDS, XV_NIGHT], "modified": made["modified"] }).to_string()).await;
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Back", "modified": made["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "night PLAN", "modified": changed["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "kind": "geo", "modified": changed["modified"] }).to_string()).await, (400, "The kind of a map cannot be changed.".into()));
+        assert_eq!(app.store.map(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).unwrap().name, "Entrance floor");
+        let (status, copied) = ask_json(at, "POST", &format!("{}/copy", one(&made["id"])), &admin, r#"{ "name": "Entrance floor 2" }"#).await;
+        assert_eq!((status, &copied["roles"], copied["items"]["cameras"].as_array().map(Vec::len)), (200, &changed["roles"], Some(1)), "{copied}");
+        assert_eq!(ask(at, "DELETE", &one(&copied["id"]), &admin, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &one(&copied["id"]), &admin, "").await.0, 404);
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of a map is written to Milestone");
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Map", 0, 30).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map created" && d == "Ground floor: floor plan, seen by Guards; 1 camera, 0 links"), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map created" && d.ends_with("(A role of this map is not known to Milestone. Choose it again)")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map changed" && d == "Ground floor: name: \"Ground floor\" -> \"Entrance floor\"; seen by: \"Guards\" -> \"Guards, Night\""), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map changed" && d.starts_with("Entrance floor (This map was changed by somebody else meanwhile")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map copied" && d == "Entrance floor → Entrance floor 2"), "{audit:?}");
+        assert!(audit.iter().any(|(a, _, ok)| *ok && a == "Map deleted"), "{audit:?}");
+    }
+
+    /// A tile server on this computer for a test, which the service may call over http only because the test says so:
+    /// `answer` gets the path of a request and gives the status, the headers, the body and how long to wait first.
+    /// Gives its port and the heads of the requests it got.
+    async fn tile_stand_in(answer: impl Fn(&str) -> (u16, Vec<(&'static str, String)>, Vec<u8>, u64) + Send + Sync + 'static) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tileservers::allow_stand_in(port);
+        let heads = Arc::new(Mutex::new(vec![]));
+        let (kept, answer) = (heads.clone(), Arc::new(answer));
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let (kept, answer) = (kept.clone(), answer.clone());
+                tokio::spawn(async move {
+                    let (mut buffer, mut got) = (vec![0u8; 8192], 0);
+                    while !buffer[..got].windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut buffer[got..]).await {
+                            Ok(n) if n > 0 => got += n,
+                            _ => break,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buffer[..got]).to_string();
+                    let path = head.lines().next().unwrap_or("").split(' ').nth(1).unwrap_or("").to_string();
+                    kept.lock().unwrap().push(head);
+                    let (status, headers, body, wait) = answer(&path);
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    let mut out = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+                    headers.iter().for_each(|(k, v)| out += &format!("{k}: {v}\r\n"));
+                    let _ = stream.write_all(format!("{out}\r\n").as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        (port, heads)
+    }
+
+    const TILE_KEY: &str = "Tile-Key-7731-Secret";
+
+    #[tokio::test]
+    async fn a_tile_server_has_its_key_sealed_and_no_answer_activity_or_log_line_has_it() {
+        let (app, at) = served("tileservers", None, true).await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let all = "/api/viewitems/tileservers";
+        let mut answers: Vec<String> = vec![];
+        let good = json!({ "name": "Streets", "url": "https://tiles.example.org/{z}/{x}/{y}.png?subscription-key={key}", "attribution": "© Example <b>contributors</b>", "key": TILE_KEY, "active": true });
+        assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", all, &anna, &good.to_string()).await, (403, ADMIN_ONLY.into()));
+        // Every address that could lead into the computer or its network is refused, before anything is kept.
+        for url in ["http://tiles.example.org/{z}/{x}/{y}", "https://127.0.0.1/{z}/{x}/{y}", "https://localhost/{z}/{x}/{y}", &format!("https://{}/{{z}}/{{x}}/{{y}}", std::net::Ipv4Addr::new(10, 0, 0, 5)), "https://u:p@tiles.example.org/{z}/{x}/{y}", "https://[::1]/{z}/{x}/{y}", "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
+            let (status, said) = ask(at, "POST", all, &admin, &json!({ "name": "Bad", "url": url }).to_string()).await;
+            assert_eq!(status, 400, "{url}: {said}");
+            assert!(!said.contains("Pasted-Key-1"), "{said}");
+        }
+        assert!(app.store.tile_servers().is_empty());
+        let (status, made) = ask_json(at, "POST", all, &admin, &good.to_string()).await;
+        assert_eq!((status, &made["keySet"], &made["active"], made.get("key")), (200, &json!(true), &json!(true), None), "{made}");
+        answers.push(made.to_string());
+        // The key is in the database sealed, and nowhere in the entry.
+        let stored = app.store.setting(&format!("tilekey:{}", made["id"].as_str().unwrap())).unwrap();
+        assert!(stored.starts_with("u1:") && !stored.contains(TILE_KEY), "{stored}");
+        assert_eq!(app.store.tile_key(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).as_deref(), Some(TILE_KEY));
+        answers.push(serde_json::to_string(&app.store.tile_servers()).unwrap());
+        let (_, listed) = ask_json(at, "GET", all, &admin, "").await;
+        answers.push(listed.to_string());
+        // Changed without the key: it stays. A stale page is refused. A second entry that becomes active takes it from the first.
+        let one = |id: &Value| format!("{all}/{}", id.as_str().unwrap());
+        let (status, renamed) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 2", "modified": made["modified"] }).to_string()).await;
+        assert_eq!((status, &renamed["keySet"]), (200, &json!(true)), "{renamed}");
+        answers.push(renamed.to_string());
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 3", "modified": made["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "key": "Another Key" }).to_string()).await.0, 400, "a key has no space");
+        let (status, dark) = ask_json(at, "POST", all, &admin, &json!({ "name": "Dark", "url": "https://dark.example.org/{z}/{x}/{y}.png", "active": true }).to_string()).await;
+        assert_eq!(status, 200, "{dark}");
+        let active: Vec<String> = app.store.tile_servers().into_iter().filter(|t| t.active).map(|t| t.name).collect();
+        assert_eq!(active, ["Dark"]);
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "streets 2", "url": "https://x.example.org/{z}/{x}/{y}" }).to_string()).await.0, 409);
+        // Its key goes with it, and the entry that had it as its dark one has none then.
+        let (status, paired) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "dark": dark["id"] }).to_string()).await;
+        assert_eq!((status, &paired["dark"]), (200, &dark["id"]), "{paired}");
+        assert_eq!(ask(at, "DELETE", &one(&dark["id"]), &admin, "").await.0, 200);
+        assert_eq!(app.store.tile_server(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).unwrap().dark, None);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "clearKey": true, "url": "https://tiles.example.org/{z}/{x}/{y}.png" }).to_string()).await.0, 200);
+        assert_eq!(app.store.tile_key(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()), None);
+        assert_eq!(app.store.setting(&format!("tilekey:{}", made["id"].as_str().unwrap())), None);
+        assert_eq!(ask(at, "DELETE", &one(&made["id"]), &admin, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &one(&made["id"]), &admin, "").await.0, 404);
+        // Nowhere: not in an answer, not in Activity, not in the log, not in the database as it is written.
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Tile server", 0, 30).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
+        assert!(answers.iter().all(|a| !a.contains(TILE_KEY)), "{answers:?}");
+        assert!(audit.iter().all(|(_, d, _)| !d.contains(TILE_KEY) && !d.contains("subscription-key")), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Tile server created" && d == "Streets: raster, tiles.example.org, key set, active"), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Tile server changed" && d == "Streets 2: address changed; key: (removed)"), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Tile server created" && d.starts_with("Bad (")), "{audit:?}");
+        assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY)), "the log has the key");
+        assert!(!std::fs::read(app.place.data.join("openxclient.db")).map(|b| b.windows(TILE_KEY.len()).any(|w| w == TILE_KEY.as_bytes())).unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn a_tile_is_fetched_for_every_request_with_the_key_the_page_never_has_and_nothing_is_kept_or_followed() {
+        let png = b"tile-bytes-0123".to_vec();
+        let big = vec![b'a'; 3 * 1024 * 1024];
+        let (port, heads) = tile_stand_in(move |path| {
+            let z: u32 = path.trim_start_matches('/').split('/').next().and_then(|z| z.parse().ok()).unwrap_or(99);
+            let image = |extra: Vec<(&'static str, String)>| { let mut h = vec![("Content-Type", "image/png".to_string())]; h.extend(extra); h };
+            match z {
+                1 => (200, image(vec![("Cache-Control", "public, max-age=3600".into()), ("ETag", "\"abc\"".into()), ("Set-Cookie", "tracker=1".into())]), png.clone(), 0),
+                2 => (200, image(vec![]), big.clone(), 0),
+                3 => (302, vec![("Location", "/leak".into())], vec![], 0),
+                4 => (200, vec![("Content-Type", "text/html".into())], b"<script>alert(1)</script>".to_vec(), 0),
+                5 => (404, vec![], vec![], 0),
+                6 => (403, vec![("Content-Type", "text/plain".into())], format!("bad key {TILE_KEY}").into_bytes(), 0),
+                7 => (304, vec![("ETag", "\"abc\"".into())], vec![], 0),
+                8 => (200, image(vec![]), png.clone(), 800),
+                _ => (500, vec![], vec![], 0),
+            }
+        }).await;
+        let (app, at) = served("tiles", None, true).await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        let anna = [("Cookie", "oxc_session=anna")];
+        let mut entry = TileServer { name: "Local".into(), url: format!("http://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png?k={{key}}"), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut entry, crate::store::KeyChange::Set(TILE_KEY.into())).unwrap();
+        let path = |z: u32| format!("/api/viewing/maptiles/{}/{z}/0/0", entry.id);
+        let sent = || heads.lock().unwrap().len();
+        // A signed-in user who is no administrator gets the picture, as the provider allows it kept, and not a thing more of it.
+        let (status, head, body) = ask_whole(at, "GET", &path(1), &anna, "").await;
+        assert_eq!((status, body.as_slice()), (200, b"tile-bytes-0123".as_slice()), "{head}");
+        assert_eq!((header(&head, "content-type"), header(&head, "cache-control"), header(&head, "etag")), (Some("image/png"), Some("private, max-age=3600"), Some("\"abc\"")), "{head}");
+        assert!(header(&head, "set-cookie").is_none() && !head.contains(TILE_KEY), "{head}");
+        assert!(heads.lock().unwrap()[0].contains(&format!("k={TILE_KEY}")), "the key is sent to the provider");
+        // No cache: the same tile again is a second call, and no neighbour or other zoom level is fetched ahead.
+        let (status, _, _) = ask_whole(at, "GET", &path(1), &anna, "").await;
+        assert_eq!((status, sent()), (200, 2));
+        assert!(heads.lock().unwrap().iter().all(|h| h.starts_with("GET /1/0/0.png?")), "{:?}", heads.lock().unwrap());
+        // A browser that holds the tile asks with its ETag, and gets the provider's 304.
+        let (status, head, body) = ask_whole(at, "GET", &path(7), &[anna[0], ("If-None-Match", "\"abc\"")], "").await;
+        assert_eq!((status, body.len(), header(&head, "etag")), (304, 0, Some("\"abc\"")), "{head}");
+        assert!(heads.lock().unwrap().last().unwrap().to_lowercase().contains("if-none-match: \"abc\""));
+        // A provider that sends on is not followed; one that sends no picture, or too much, is not passed on.
+        let before = sent();
+        fn said(status: u16, text: &str) -> impl Fn((u16, String)) + '_ {
+            move |got| assert_eq!(got, (status, text.to_string()))
+        }
+        said(502, "The tile server sends the request on to another address, which is not followed.")(ask(at, "GET", &path(3), &anna, "").await);
+        assert_eq!(sent(), before + 1, "the redirect was not followed");
+        said(502, "The tile server did not answer with a tile.")(ask(at, "GET", &path(4), &anna, "").await);
+        said(502, "An answer of the tile server is larger than 2 MiB, which is not passed on.")(ask(at, "GET", &path(2), &anna, "").await);
+        said(404, "There is no tile here.")(ask(at, "GET", &path(5), &anna, "").await);
+        said(502, "The tile server refused the request. Check its key.")(ask(at, "GET", &path(6), &anna, "").await);
+        said(502, "The tile server answered with an error (500).")(ask(at, "GET", &path(9), &anna, "").await);
+        assert!(!heads.lock().unwrap().iter().any(|h| h.contains("/leak")));
+        // What is not a tile of the map is refused before anything is called.
+        let before = sent();
+        for bad in ["/23/0/0", "/3/8/0", "/3/0/8", "/-1/0/0", "/a/0/0", "/1/0/0.5", "/1/%30/0", "/1/../0"] {
+            let (status, said) = ask(at, "GET", &format!("/api/viewing/maptiles/{}{bad}", entry.id), &anna, "").await;
+            assert!(status == 400 || status == 404, "{bad}: {status} {said}");
+        }
+        assert_eq!(ask(at, "GET", "/api/viewing/maptiles/not-an-id/1/0/0", &anna, "").await.0, 404);
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/maptiles/{}/1/0/0", Uuid::new_v4()), &anna, "").await, (404, "This tile server is not in use.".into()));
+        assert_eq!(sent(), before);
+        // An entry that is not the active one (or its dark one) gives nothing; and a few calls at once for one user, not more.
+        let mut other = TileServer { name: "Other".into(), url: entry.url.clone(), ..Default::default() };
+        app.store.try_save_tile_server(&mut other, crate::store::KeyChange::Keep).unwrap();
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/maptiles/{}/1/0/0", other.id), &anna, "").await, (404, "This tile server is not in use.".into()));
+        let slow_path = path(8);
+        let slow = futures::future::join_all((0..12).map(|_| ask(at, "GET", &slow_path, &anna, ""))).await;
+        let count = |status: u16| slow.iter().filter(|a| a.0 == status).count();
+        assert_eq!((count(200), count(429)), (8, 4), "{:?}", slow.iter().map(|a| a.0).collect::<Vec<_>>());
+        // An address that was changed in the database to one that may not be called is not called either.
+        let mut tampered = TileServer { url: format!("https://{}/{{z}}/{{x}}/{{y}}.png", std::net::Ipv4Addr::new(10, 0, 0, 5)), ..entry.clone() };
+        app.store.try_save_tile_server(&mut tampered, crate::store::KeyChange::Keep).unwrap();
+        let before = sent();
+        let (status, said) = ask(at, "GET", &path(1), &anna, "").await;
+        assert!(status == 502 && said.starts_with("The address of this tile server cannot be used"), "{status} {said}");
+        assert_eq!(sent(), before);
+        assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY)), "the log has the key");
+    }
+
+    #[tokio::test]
+    async fn the_parts_of_a_vector_style_are_fetched_by_name_and_never_by_an_address_of_the_request() {
+        let (port, heads) = tile_stand_in(move |path| {
+            let json = |text: String| (200, vec![("Content-Type", "application/json".to_string())], text.into_bytes(), 0);
+            if path.starts_with("/style") {
+                return json(format!("{{\"version\":8,\"sprite\":\"https://p.example/s?key={TILE_KEY}\",\"name\":\"x\"}}"));
+            }
+            if path.starts_with("/sprite") && path.contains(".json") {
+                return json("{}".into());
+            }
+            if path.starts_with("/glyphs/") {
+                return (200, vec![("Content-Type", "application/x-protobuf".to_string())], b"glyph-bytes".to_vec(), 0);
+            }
+            (404, vec![], vec![], 0)
+        }).await;
+        let (app, at) = served("style-assets", None, true).await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        let anna = [("Cookie", "oxc_session=anna")];
+        let site = format!("http://127.0.0.1:{port}");
+        let mut entry = TileServer { name: "Vector".into(), kind: "vector".into(), url: format!("{site}/{{z}}/{{x}}/{{y}}.pbf"), style_url: format!("{site}/style?k={{key}}"), glyphs_url: format!("{site}/glyphs/{{fontstack}}/{{range}}.pbf?k={{key}}"), sprite_url: format!("{site}/sprite?k={{key}}"), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut entry, crate::store::KeyChange::Set(TILE_KEY.into())).unwrap();
+        let asset = |name: &str| format!("/api/viewing/mapassets/{}/{name}", entry.id);
+        let (status, head, body) = ask_whole(at, "GET", &asset("style"), &anna, "").await;
+        let style = String::from_utf8(body).unwrap();
+        assert_eq!((status, header(&head, "content-type")), (200, Some("application/json")), "{head}");
+        assert!(!style.contains(TILE_KEY) && style.contains("\"version\":8"), "a style that repeats the key is passed on without it: {style}");
+        assert_eq!(ask(at, "GET", &asset("sprite@2x.json"), &anna, "").await, (200, "{}".into()));
+        assert!(heads.lock().unwrap().last().unwrap().starts_with("GET /sprite@2x.json?k="), "{:?}", heads.lock().unwrap());
+        let (status, _, body) = ask_whole(at, "GET", &asset("glyphs/Noto+Sans+Regular/0-255.pbf"), &anna, "").await;
+        assert_eq!((status, body.as_slice()), (200, b"glyph-bytes".as_slice()));
+        assert!(heads.lock().unwrap().last().unwrap().starts_with("GET /glyphs/Noto%20Sans%20Regular/0-255.pbf?k="), "{:?}", heads.lock().unwrap());
+        let before = heads.lock().unwrap().len();
+        for name in ["http://evil.example/x", "style/../x", "sprite", "sprite.gif", "glyphs/x/0-255", "glyphs/x/a-b.pbf", "glyphs//0-255.pbf", "glyphs/x/0-255.pbf/more", "glyphs/x y/0-255.pbf", "glyphs/x%2fy/0-255.pbf", "tiles"] {
+            let (status, said) = ask(at, "GET", &asset(name), &anna, "").await;
+            assert!(matches!(status, 400 | 404), "{name}: {status} {said}");
+        }
+        assert_eq!(heads.lock().unwrap().len(), before, "nothing was called for them");
+        // A raster entry has no style.
+        let mut raster = TileServer { name: "Raster".into(), url: entry.url.clone(), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut raster, crate::store::KeyChange::Keep).unwrap();
+        assert_eq!(ask(at, "GET", &format!("/api/viewing/mapassets/{}/style", raster.id), &anna, "").await.0, 404);
     }
 }

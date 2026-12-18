@@ -1,0 +1,444 @@
+//! The one way the page gets the pictures of a geographic map: a tile by (server id, z, x, y) and the assets of a
+//! vector style by name. The page never calls a provider, and never names an address or holds a key: the service reads
+//! the entry of the settings (`tileservers.rs`), puts the key into the address and fetches (owner's decision, 2026-12-18).
+//!
+//! **Nothing is stored and nothing is fetched ahead**: every request is one call to the provider, its answer passed on
+//! with the provider's own `Cache-Control` and `ETag` (a browser may keep a tile as the provider allows). No redirect is
+//! followed, the certificate is checked, a call has a time limit and a size limit, each user has a few at once, and
+//! a name is resolved to public addresses only, so that no entry of the settings (or a name that changes) leads into the
+//! network of the service.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::Response;
+use axum::Extension;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::dashboards::own_host;
+use super::tileservers::{encoded, fill, may_be_called};
+use super::{fail, not_found, not_too_often, ApiError, App, Me};
+use crate::models::TileServer;
+
+/// The deepest zoom of a tile, as maps of the web have it.
+const ZOOM_AT_MOST: u32 = 22;
+/// The largest answer of a provider that is passed on.
+const BYTES_AT_MOST: usize = 2 * 1024 * 1024;
+const CALL_WITHIN: Duration = Duration::from_secs(10);
+const CONNECT_WITHIN: Duration = Duration::from_secs(5);
+const RESOLVE_WITHIN: Duration = Duration::from_secs(5);
+/// Tiles and assets one user gets in a minute: a map fills with some tens of tiles and fills again at every move.
+const TILES_A_MINUTE: u32 = 1200;
+const ASSETS_A_MINUTE: u32 = 600;
+/// Calls to providers at once, of one user and of all.
+const AT_ONCE_PER_USER: usize = 8;
+const AT_ONCE_ALL: usize = 64;
+const NOT_IN_USE: &str = "This tile server is not in use.";
+const ASSETS: [&str; 5] = ["style", "sprite.json", "sprite.png", "sprite@2x.json", "sprite@2x.png"];
+
+/// Marks an answer whose `Cache-Control` is the provider's: the guard leaves it as it is (otherwise it says `no-store`).
+#[derive(Clone)]
+pub struct KeepCache;
+
+// ---------- the one client
+
+/// Resolves a name to public addresses only. One address of a private network among them refuses the name whole.
+struct PublicOnly;
+
+/// The addresses of `host`, when all are public (the call itself goes to what this answered, so a name cannot lead
+/// into the network of the service by changing between the check and the call).
+pub async fn resolve_public(host: &str) -> Result<Vec<SocketAddr>, String> {
+    let found: Vec<SocketAddr> = tokio::time::timeout(RESOLVE_WITHIN, tokio::net::lookup_host((host, 0))).await.map_err(|_| "the name did not resolve in time".to_string())?.map_err(|_| "the name does not resolve".to_string())?.collect();
+    if found.is_empty() {
+        return Err("the name does not resolve".into());
+    }
+    if found.iter().any(|a| !super::tileservers::is_public(a.ip())) {
+        return Err("the name leads into a private network".into());
+    }
+    Ok(found)
+}
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let found = resolve_public(&host).await?;
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+pub(crate) static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(CALL_WITHIN)
+        .connect_timeout(CONNECT_WITHIN)
+        .dns_resolver(std::sync::Arc::new(PublicOnly))
+        .user_agent("OpenXClient")
+        .build()
+        .ok()
+});
+
+// ---------- how many at once
+
+static BUSY: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// A place among the calls to providers; given back when dropped.
+struct Slot(String);
+
+impl Slot {
+    fn take(user: &str) -> Option<Slot> {
+        let user = user.to_lowercase();
+        let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if all.values().sum::<usize>() >= AT_ONCE_ALL || all.get(&user).copied().unwrap_or(0) >= AT_ONCE_PER_USER {
+            return None;
+        }
+        *all.entry(user.clone()).or_insert(0) += 1;
+        Some(Slot(user))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut all = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = all.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
+
+// ---------- what is asked, what is accepted
+
+/// A whole number of at most eight digits: no sign, no space.
+fn whole(text: &str) -> Option<u32> {
+    (!text.is_empty() && text.len() <= 8 && text.bytes().all(|b| b.is_ascii_digit())).then(|| text.parse().ok()).flatten()
+}
+
+/// The tile `z/x/y` of the request, when it lies on the map: zoom 0 to 22, and column and row below 2^zoom.
+pub fn coordinates(z: &str, x: &str, y: &str) -> Option<(u32, u32, u32)> {
+    let (z, x, y) = (whole(z)?, whole(x)?, whole(y)?);
+    (z <= ZOOM_AT_MOST && x < (1u32 << z) && y < (1u32 << z)).then_some((z, x, y))
+}
+
+/// What an answer must be for what was asked, and what it is called when it is passed on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Expect {
+    Raster,
+    Vector,
+    Json,
+    Png,
+}
+
+impl Expect {
+    /// The type the answer is passed on as, when the provider's is one of those this may be. Nothing else comes out of
+    /// the service: a page from a provider could not be shown from the origin of the service.
+    fn accepts(self, content_type: &str) -> Option<&'static str> {
+        let ct = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        match (self, ct.as_str()) {
+            (Expect::Raster, "image/png") | (Expect::Png, "image/png") => Some("image/png"),
+            (Expect::Raster, "image/jpeg" | "image/jpg") => Some("image/jpeg"),
+            (Expect::Raster, "image/webp") => Some("image/webp"),
+            (Expect::Raster, "image/avif") => Some("image/avif"),
+            (Expect::Vector, "application/x-protobuf" | "application/protobuf" | "application/vnd.mapbox-vector-tile" | "application/octet-stream" | "binary/octet-stream") => Some("application/x-protobuf"),
+            (Expect::Json, "application/json" | "text/json" | "text/plain" | "application/octet-stream") => Some("application/json"),
+            _ => None,
+        }
+    }
+}
+
+/// A `Cache-Control` of the provider as it is passed on: one line of plain characters, and `public` made `private`
+/// (what is answered to a signed-in user is not for a cache between).
+pub fn cache_control(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 200 || !value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return None;
+    }
+    Some(value.split(',').map(|t| if t.trim().eq_ignore_ascii_case("public") { "private".to_string() } else { t.trim().to_string() }).collect::<Vec<_>>().join(", "))
+}
+
+/// An `ETag` as it is passed on (and as the browser's `If-None-Match` is sent on): visible characters, not long.
+fn validator(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty() && value.len() <= 200 && value.bytes().all(|b| (0x21..0x7f).contains(&b) || b == b' ')).then_some(value)
+}
+
+/// The entry the page asked for, when it is in use: the active one or the dark one of the active one.
+fn in_use(app: &App, id: &str) -> Result<TileServer, ApiError> {
+    let id = Uuid::parse_str(id).map_err(|_| not_found("This tile server"))?;
+    let all = app.store.tile_servers();
+    let active = all.iter().find(|t| t.active);
+    let used = active.is_some_and(|a| a.id == id || a.dark == Some(id));
+    all.iter().find(|t| t.id == id && used).cloned().ok_or_else(|| fail(StatusCode::NOT_FOUND, NOT_IN_USE))
+}
+
+// ---------- the call
+
+struct Fetched {
+    status: StatusCode,
+    content_type: &'static str,
+    body: Vec<u8>,
+    cache_control: Option<String>,
+    etag: Option<String>,
+}
+
+/// A word for the log about why no tile came: never the address (it may hold the key), never the provider's text.
+fn said_once(entry: &TileServer, why: &str) {
+    crate::log::trouble("maps", &format!("tiles {}", entry.id), &format!("a tile server gave no tile {} {}", crate::log::kv("name", &entry.name), crate::log::kv("why", why)));
+}
+
+/// Replaces `key` (and its encoded form) in every text of a JSON value: a style that repeats it is passed on without it.
+fn without_key(v: &mut Value, key: &str) {
+    match v {
+        Value::String(s) => {
+            for secret in [key.to_string(), encoded(key)] {
+                if !secret.is_empty() && s.contains(&secret) {
+                    *s = s.replace(&secret, "");
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| without_key(x, key)),
+        Value::Object(o) => o.values_mut().for_each(|x| without_key(x, key)),
+        _ => {}
+    }
+}
+
+/// One call to a provider. The error is the sentence for the page.
+async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<String>, expect: Expect, key: Option<String>) -> Result<Fetched, ApiError> {
+    let Some(client) = CLIENT.as_ref() else {
+        return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The service could not set up its connection to tile servers"));
+    };
+    let mut request = client.get(url);
+    if let Some(tag) = if_none_match {
+        request = request.header(header::IF_NONE_MATCH, tag);
+    }
+    let mut answer = match request.send().await {
+        Ok(a) => a,
+        Err(e) => {
+            said_once(&entry, if e.is_timeout() { "no answer in time" } else { "not reached" });
+            return Err(fail(StatusCode::BAD_GATEWAY, if e.is_timeout() { "The tile server did not answer in time." } else { "The tile server could not be reached." }));
+        }
+    };
+    let status = answer.status();
+    let (cache_control, etag) = (
+        answer.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()).and_then(cache_control),
+        answer.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string),
+    );
+    if status == StatusCode::NOT_MODIFIED {
+        return Ok(Fetched { status, content_type: "application/octet-stream", body: vec![], cache_control, etag });
+    }
+    if !status.is_success() {
+        said_once(&entry, &format!("status {}", status.as_u16()));
+        return Err(match status.as_u16() {
+            300..=399 => fail(StatusCode::BAD_GATEWAY, "The tile server sends the request on to another address, which is not followed."),
+            404 | 410 => fail(StatusCode::NOT_FOUND, "There is no tile here."),
+            401 | 403 | 407 => fail(StatusCode::BAD_GATEWAY, "The tile server refused the request. Check its key."),
+            429 => fail(StatusCode::TOO_MANY_REQUESTS, "The tile server asks for fewer requests. Wait a moment"),
+            n => fail(StatusCode::BAD_GATEWAY, format!("The tile server answered with an error ({n}).")),
+        });
+    }
+    let content_type = answer.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(|c| expect.accepts(c));
+    let Some(content_type) = content_type else {
+        said_once(&entry, "not a tile");
+        return Err(fail(StatusCode::BAD_GATEWAY, "The tile server did not answer with a tile."));
+    };
+    let too_large = || fail(StatusCode::BAD_GATEWAY, format!("An answer of the tile server is larger than {} MiB, which is not passed on.", BYTES_AT_MOST / 1024 / 1024));
+    if answer.content_length().is_some_and(|n| n > BYTES_AT_MOST as u64) {
+        return Err(too_large());
+    }
+    let mut body: Vec<u8> = vec![];
+    loop {
+        match answer.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len() + chunk.len() > BYTES_AT_MOST {
+                    return Err(too_large());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => {
+                said_once(&entry, "broke off");
+                return Err(fail(StatusCode::BAD_GATEWAY, "The tile server did not answer in time."));
+            }
+        }
+    }
+    if expect == Expect::Json {
+        let mut json: Value = serde_json::from_slice(&body).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The tile server did not answer with a tile."))?;
+        if let Some(key) = key.as_deref() {
+            without_key(&mut json, key);
+        }
+        body = serde_json::to_vec(&json).map_err(|_| too_large())?;
+    }
+    Ok(Fetched { status, content_type, body, cache_control, etag })
+}
+
+/// Makes the call, as the request's own task so that the place it holds is given back when the call is over, whether
+/// or not the browser still waits.
+async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (uri, headers): (&Uri, &HeaderMap), expect: Expect) -> Result<Response, ApiError> {
+    let key = app.store.tile_key(entry.id);
+    let mut values = values;
+    if let Some(k) = &key {
+        values.push(("key", encoded(k)));
+    }
+    let pairs: Vec<(&str, &str)> = values.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    // Checked again: what the settings hold is not trusted just because it was checked when it was saved.
+    let url = reqwest::Url::parse(&fill(&template, &pairs)).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The address of this tile server is not valid. An administrator can correct it."))?;
+    may_be_called(&url, own_host(uri, headers).as_deref()).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
+    let tag = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
+    let slot = Slot::take(&me.user).ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
+    let done = crate::log::spawn(async move {
+        let _slot = slot;
+        fetch(entry, url, tag, expect, key).await
+    });
+    let got = done.await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))??;
+    let mut response = Response::new(Body::from(got.body));
+    *response.status_mut() = got.status;
+    let h = response.headers_mut();
+    if got.status != StatusCode::NOT_MODIFIED {
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static(got.content_type));
+    }
+    // What the provider allows is what is passed on; where it says nothing, nothing may be kept.
+    h.insert(header::CACHE_CONTROL, got.cache_control.and_then(|c| HeaderValue::from_str(&c).ok()).unwrap_or_else(|| HeaderValue::from_static("no-store")));
+    if let Some(tag) = got.etag.and_then(|t| HeaderValue::from_str(&t).ok()) {
+        h.insert(header::ETAG, tag);
+    }
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+    response.extensions_mut().insert(KeepCache);
+    Ok(response)
+}
+
+fn invalid() -> ApiError {
+    fail(StatusCode::BAD_REQUEST, "This tile is not valid.")
+}
+
+/// `GET /api/viewing/maptiles/{server}/{z}/{x}/{y}`: one tile, fetched now. For every signed-in user: it shows
+/// nothing of the settings but a picture.
+pub async fn tile(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Path((server, z, x, y)): Path<(String, String, String, String)>) -> Result<Response, ApiError> {
+    not_too_often(&me.user, "map tiles", TILES_A_MINUTE)?;
+    let (z, x, y) = coordinates(&z, &x, &y).ok_or_else(invalid)?;
+    let entry = in_use(&app, &server)?;
+    let expect = if entry.kind == "vector" { Expect::Vector } else { Expect::Raster };
+    let template = entry.url.clone();
+    pass_through(&app, &me, entry, template, vec![("z", z.to_string()), ("x", x.to_string()), ("y", y.to_string())], (&uri, &headers), expect).await
+}
+
+/// `GET /api/viewing/mapassets/{server}/{*asset}`: the style, a sprite or a range of glyphs of a vector entry, by
+/// the names `style`, `sprite.json`, `sprite.png`, `sprite@2x.json`, `sprite@2x.png` and
+/// `glyphs/<fontstack>/<from>-<to>.pbf` (a space in the font's name is a `+`). Never an address.
+pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Path((server, asset)): Path<(String, String)>) -> Result<Response, ApiError> {
+    not_too_often(&me.user, "map assets", ASSETS_A_MINUTE)?;
+    let entry = in_use(&app, &server)?;
+    if entry.kind != "vector" {
+        return Err(fail(StatusCode::NOT_FOUND, "This tile server has no style."));
+    }
+    let unknown = || fail(StatusCode::NOT_FOUND, "There is no such part of the style.");
+    let (template, values, expect) = if ASSETS.contains(&asset.as_str()) {
+        let (base, expect) = match asset.as_str() {
+            "style" => (&entry.style_url, Expect::Json),
+            a if a.ends_with(".png") => (&entry.sprite_url, Expect::Png),
+            _ => (&entry.sprite_url, Expect::Json),
+        };
+        if base.is_empty() {
+            return Err(unknown());
+        }
+        // The key may stand in the query of the sprite's address: the part of the name goes before it.
+        let suffix = asset.strip_prefix("sprite").unwrap_or("");
+        let template = match base.split_once('?') {
+            Some((path, query)) if !suffix.is_empty() => format!("{path}{suffix}?{query}"),
+            _ => format!("{base}{suffix}"),
+        };
+        (template, vec![], expect)
+    } else if let Some(rest) = asset.strip_prefix("glyphs/") {
+        let mut parts = rest.split('/');
+        let (stack, range, end) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next());
+        let range = range.strip_suffix(".pbf").unwrap_or("");
+        let numbers: Vec<&str> = range.split('-').collect();
+        let well_formed = numbers.len() == 2 && numbers.iter().all(|n| whole(n).is_some());
+        if end.is_some() || entry.glyphs_url.is_empty() || !well_formed || stack.is_empty() || stack.len() > 200 || !stack.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'_' | b',' | b'-' | b'.')) {
+            return Err(unknown());
+        }
+        (entry.glyphs_url.clone(), vec![("fontstack", encoded(&stack.replace('+', " "))), ("range", range.to_string())], Expect::Vector)
+    } else {
+        return Err(unknown());
+    };
+    pass_through(&app, &me, entry, template, values, (&uri, &headers), expect).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_is_asked_for_by_whole_numbers_that_lie_on_the_map() {
+        assert_eq!(coordinates("0", "0", "0"), Some((0, 0, 0)));
+        assert_eq!(coordinates("3", "7", "0"), Some((3, 7, 0)));
+        assert_eq!(coordinates("22", "4194303", "4194303"), Some((22, 4_194_303, 4_194_303)));
+        for (z, x, y) in [("23", "0", "0"), ("3", "8", "0"), ("3", "0", "8"), ("0", "1", "0"), ("-1", "0", "0"), ("1", "-1", "0"), ("1", "+1", "0"), ("1", "0.5", "0"), ("1", "", "0"), ("a", "0", "0"), ("1", "0x1", "0"), ("1", " 1", "0"), ("99999999999", "0", "0"), ("1", "000000001", "0"), ("2", "1e1", "0"), ("１", "0", "0")] {
+            assert_eq!(coordinates(z, x, y), None, "{z}/{x}/{y}");
+        }
+    }
+
+    #[test]
+    fn only_a_picture_or_the_protobuf_or_json_that_was_asked_for_is_passed_on() {
+        assert_eq!(Expect::Raster.accepts("image/PNG; charset=binary"), Some("image/png"));
+        assert_eq!(Expect::Raster.accepts("image/jpg"), Some("image/jpeg"));
+        assert_eq!(Expect::Vector.accepts("application/vnd.mapbox-vector-tile"), Some("application/x-protobuf"));
+        assert_eq!(Expect::Json.accepts("text/plain"), Some("application/json"));
+        for (expect, wrong) in [(Expect::Raster, "text/html"), (Expect::Raster, "image/svg+xml"), (Expect::Raster, "application/json"), (Expect::Raster, ""), (Expect::Vector, "text/html"), (Expect::Vector, "image/png"), (Expect::Json, "text/html"), (Expect::Png, "image/jpeg"), (Expect::Png, "text/html")] {
+            assert_eq!(expect.accepts(wrong), None, "{expect:?} {wrong}");
+        }
+    }
+
+    #[test]
+    fn the_cache_control_of_a_provider_is_passed_on_made_private() {
+        assert_eq!(cache_control("public, max-age=3600").as_deref(), Some("private, max-age=3600"));
+        assert_eq!(cache_control("PUBLIC,max-age=60, immutable").as_deref(), Some("private, max-age=60, immutable"));
+        assert_eq!(cache_control("max-age=60").as_deref(), Some("max-age=60"));
+        assert_eq!(cache_control(""), None);
+        assert_eq!(cache_control("max-age=60\r\nSet-Cookie: x"), None);
+        assert_eq!(cache_control(&"a".repeat(201)), None);
+    }
+
+    #[test]
+    fn a_user_has_a_few_calls_at_once_and_gives_the_place_back() {
+        let user = "slots-test-user";
+        let held: Vec<Slot> = (0..AT_ONCE_PER_USER).map(|_| Slot::take(user).expect("a place")).collect();
+        assert!(Slot::take(user).is_none(), "the ninth");
+        assert!(Slot::take("somebody-else-for-slots").is_some(), "another user is not held back");
+        drop(held);
+        assert!(Slot::take(user).is_some());
+        assert!(!BUSY.lock().unwrap().contains_key(user) || BUSY.lock().unwrap()[user] <= 1);
+    }
+
+    #[test]
+    fn a_style_that_repeats_the_key_is_passed_on_without_it() {
+        let mut style = serde_json::json!({ "sprite": "https://t.example/s?key=Secret-Key-3380", "layers": [{ "id": "a b", "x": "Secret Key&3380" }], "n": 1 });
+        without_key(&mut style, "Secret-Key-3380");
+        without_key(&mut style, "Secret Key&3380");
+        assert!(!style.to_string().contains("3380"), "{style}");
+        assert_eq!(style["n"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_that_leads_into_this_computer_is_not_called_even_when_it_passes_the_check_of_the_address() {
+        // The name resolves, to the computer itself: refused whole.
+        assert!(resolve_public("localhost").await.is_err());
+        // A stand-in on this computer is not reached through a name either, by the client the service calls providers with.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = hits.clone();
+        tokio::spawn(async move { while listener.accept().await.is_ok() { seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst); } });
+        let reached = CLIENT.as_ref().unwrap().get(format!("http://localhost:{port}/")).send().await;
+        assert!(reached.is_err(), "the name was resolved to this computer and called");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+}

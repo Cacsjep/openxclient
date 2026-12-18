@@ -91,6 +91,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
   view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
   dashboard then); no button was pressed there.
+- Maps, the service side only (phase 1 of `docs\plans\maps.md`; there is no page yet, so the public sheet says "planned"): the table `maps` (floor plans and geographic maps with cameras, view cones and links, shared with Milestone roles), the tile-server entries with a sealed key, and the one tile route and the one style-asset route, which fetch each request from the provider and keep and fetch ahead nothing (5.9). Tried with a stand-in server on this computer and not against a real provider: a provider's own answers (its content types, its way to say a key is wrong) are [U].
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
 

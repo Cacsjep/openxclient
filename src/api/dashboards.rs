@@ -252,7 +252,7 @@ pub fn reference(xml: &str) -> Option<Option<Uuid>> {
 
 /// The host the page was opened with: a dashboard never shows a page of it. Over HTTP/2 a browser sends no `Host`:
 /// the host is the authority of the address, as `same_origin` reads it.
-fn own_host(uri: &Uri, headers: &HeaderMap) -> Option<String> {
+pub(super) fn own_host(uri: &Uri, headers: &HeaderMap) -> Option<String> {
     let host = uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()))?;
     let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")) } else { host.split(':').next().map(str::to_string) };
     host.filter(|h| !h.is_empty())
@@ -263,7 +263,7 @@ fn own_host(uri: &Uri, headers: &HeaderMap) -> Option<String> {
 /// The roles (ids, small letters) of the user the dashboards are shown to; None for an administrator,
 /// who sees every one. Read with the login of the service, whoever asks (5.2); while that is away, with
 /// the user's own. Only members of a role by their own account: one through a Windows group is not named.
-async fn roles_of(app: &App, me: &Me) -> Result<Option<HashSet<String>>, ApiError> {
+pub(super) async fn roles_of(app: &App, me: &Me) -> Result<Option<HashSet<String>>, ApiError> {
     if me.is_admin() {
         return Ok(None);
     }
@@ -352,7 +352,7 @@ pub struct Asked {
 }
 
 /// The names of Milestone's roles by id in small letters, read with the administrator's own login.
-async fn role_names(app: &App, me: &Me) -> Result<HashMap<String, String>, ApiError> {
+pub(super) async fn role_names(app: &App, me: &Me) -> Result<HashMap<String, String>, ApiError> {
     Ok(me.roles(app).await?.into_iter().map(|r| (r.id.to_lowercase(), r.name)).collect())
 }
 
