@@ -74,7 +74,12 @@ async fn nested(me: &Me, kind: &str) -> Option<Result<Vec<Value>, MsError>> {
             let groups = read["array"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             groups.iter().flat_map(|g| g["layouts"].as_array().into_iter().flatten().map(|l| item(l, g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("").to_string()))).collect()
         })),
+        // One request of the page costs 1 + servers + storages readings at Milestone: kept a minute per login (`ARCHIVES_FOR`).
         "archiveStorages" => Some(async {
+            if let Some(Value::Array(kept)) = kept_now(&me.client, ARCHIVES) {
+                return Ok(kept);
+            }
+            let began = reading_begins(&me.client);
             let servers = me.client.call(Method::GET, "recordingServers", None).await?;
             let servers = servers["array"].as_array().cloned().unwrap_or_default();
             // Measured on 2026 R2: `includeChildren=archiveStorages` on the list of storages leaves the archives out, so each
@@ -95,6 +100,7 @@ async fn nested(me: &Me, kind: &str) -> Option<Result<Vec<Value>, MsError>> {
             for one in futures::future::join_all(reads).await {
                 out.extend(one?);
             }
+            keep(&me.client, ARCHIVES, &Value::Array(out.clone()), began);
             Ok(out)
         }.await),
         _ => None,
@@ -987,10 +993,16 @@ const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 static FAILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, String), std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
 const FAILED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The archives of every storage for the rule picker (`nested`), kept only `ARCHIVES_FOR`: the page keeps
+/// its picker lists a minute too, and an archive made meanwhile shows that much later at most.
+const ARCHIVES: &str = "archiveStorages";
+const ARCHIVES_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// One look into the kept value, inside the lock: `pick` takes what is wanted of it.
 fn kept_with<T>(client: &crate::milestone::Milestone, what: &str, pick: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
     let kept = KEPT.lock().unwrap();
-    kept.values.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < KEPT_FOR).and_then(|(_, v)| pick(v))
+    let fresh_for = if what == ARCHIVES { ARCHIVES_FOR } else { KEPT_FOR };
+    kept.values.get(&(client.login_key(), what.to_string())).filter(|(at, _)| at.elapsed() < fresh_for).and_then(|(_, v)| pick(v))
 }
 
 pub(crate) fn kept_now(client: &crate::milestone::Milestone, what: &str) -> Option<Value> {

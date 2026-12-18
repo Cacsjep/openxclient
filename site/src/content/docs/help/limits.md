@@ -105,6 +105,9 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Patrolling profiles: new, changed, deleted | 60 |
 | Patrolling started or stopped | 30 |
 | XVideo-Wall entries: new, changed, deleted, shown now | 30 |
+| Bookmarks and evidence locks of a part of the timeline, read | 120 each |
+| Every evidence lock of the cameras played (the button with their number) | 20 |
+| Dashboards shown: the list and each one opened, together | 120 |
 
 Reading everything again from Milestone (F5 on the tree) is taken 30 times a minute per person. Beyond that the
 service answers with what it read last, without an error.
