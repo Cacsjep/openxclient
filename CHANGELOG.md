@@ -11,7 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Privacy masks**: Cameras with a privacy mask are shown with the mask painted over the picture; who may lift masks can lift the liftable ones.
 - **Lift approved by another user**: Who may not lift a privacy mask can have another user who may approve the lift with their login.
-- **Recordings from the camera**: Recordings of a span can be fetched from a camera's own storage in the Archive.
+- **Recordings from the camera**: Recordings of a span can be fetched from the cameras' own storage in the Archive, from several cameras at once.
 - **Mobile users**: The Overview lists who uses the mobile app now with their bandwidth, and the mobile server has a Status tab.
 
 ### Fixed
@@ -25,6 +25,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Camera list of a recording server**: Online shows the figures without state, Problems only the state and why.
 - **Archive controls**: Add a bookmark stands first, Latest and Export are icons, and the switch has even room on both sides.
 - **Viewing cameras**: Cameras of switched-off hardware are no longer listed in the Viewing mode.
+- **Light theme**: The space beside a picture is a quiet grey instead of black, and the menu buttons no longer look switched off.
+- **Current tasks**: A task started here names its camera and span.
 
 ## [0.5.1] - 2026-12-18
 
