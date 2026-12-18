@@ -6,10 +6,10 @@ import { h, fill, toast, icon, plural, byNameOf, matches, choiceChips } from './
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, tag, tags } from './ui.js';
+import { confirmDialog, formDialog, menuAt, said, tag, tags, working } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
-import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark, rowMenu } from './rules.js';
+import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
 const KIND = 'rules';
@@ -950,7 +950,8 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
   let made = null; // the strips of the items last shown: [{x, el, text}]
   let of = null;
   const box = h('div', {});
-  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), search);
+  const more = h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'More for the rules', onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); menuAt(r.left, r.bottom + 4, fileEntries(), 'Rules'); } }, '⋯');
+  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), search, more);
   return {
     bar,
     show(items) {
@@ -974,7 +975,63 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
   };
 };
 
+// ---------- a file of rules: export and import (AGENTS.md 6.17)
+
+/** Export and import, in the ⋯ menu of the list: the rules chosen in the tree, else all. */
+function fileEntries() {
+  const chosen = hooks.chosen();
+  return [
+    { label: chosen.length > 1 ? `Export ${plural(chosen.length, 'rule')}` : 'Export', icon: 'download', run: () => exportRules(chosen.length > 1 ? chosen.map((x) => x.id) : []) },
+    can('rules') && { label: 'Import…', icon: 'upload', run: importRules },
+  ];
+}
+
+const FILE_AT_MOST = 2 * 1024 * 1024; // what the service takes as the body of a request
+const LOOK_WORDS = { new: ['plus', 'New', 'acc'], replaces: ['edit', 'Replaces', 'work'], unchanged: ['equal', 'Unchanged', 'off'], refused: ['error', 'Not imported', 'bad'] };
+const DONE_WORDS = { created: ['done', 'Created', 'on'], changed: ['done', 'Changed', 'on'], 'made anew': ['done', 'Made anew', 'on'], unchanged: ['equal', 'Unchanged', 'off'],
+  refused: ['error', 'Not imported', 'bad'], failed: ['error', 'Failed', 'bad'], 'not done': ['minuscircle', 'Not done', 'off'] };
+/** The rules of a file, each with what becomes or became of it. */
+const outcomeRows = (list, words) => h('div', { class: 'group ask-list' }, list.map((r) => h('div', { class: 'row' },
+  h('span', { class: 'grow' }, h('span', { class: 'title' }, r.name), r.was && r.was !== r.name ? h('span', { class: 'sub' }, `Now “${r.was}”`) : null, r.said ? h('span', { class: 'sub' }, r.said) : null),
+  said(...(words[r.outcome] || ['infofill', r.outcome, ''])))));
+
+/** A file of rules as the export writes it: the service says first what would become of each rule, then writes them after a question. */
+function importRules() {
+  const input = h('input', { type: 'file', accept: '.json,application/json' });
+  input.addEventListener('change', () => { const f = input.files?.[0]; if (f) importFile(f); });
+  input.click();
+}
+let importing = false; // one import at a time
+async function importFile(f) {
+  if (importing) return;
+  if (f.size > FILE_AT_MOST) return void toast('This file is larger than 2 MB: it is not imported.', { kind: 'bad' });
+  let file;
+  try { file = JSON.parse(await f.text()); } catch { return void toast('This file is not JSON: it is not imported.', { kind: 'bad' }); }
+  importing = true;
+  try {
+    let looked = null;
+    if (!(await working('Checking the rules of the file…', async () => { looked = await post('rules/import?look', file); }))) return;
+    const rules = looked.rules || [];
+    const taken = rules.filter((r) => r.outcome === 'new' || r.outcome === 'replaces').length;
+    if (!taken) {
+      await formDialog({ title: 'Nothing to import', wide: true, cancel: null, body: outcomeRows(rules, LOOK_WORDS), primary: { label: 'Close', run: () => {} } });
+      return;
+    }
+    let done = null;
+    const how = await formDialog({ title: `Import rules from “${f.name}”`, wide: true,
+      body: [h('p', { class: 'ak-ask' }, 'Every rule is imported switched off. A rule that replaces another switches that one off first.'), outcomeRows(rules, LOOK_WORDS)],
+      primary: { label: `Import ${plural(taken, 'rule')}`, async run({ say }) { say('Writing the rules one after the other…'); done = await post('rules/import', file); await loadKind(KIND); } } });
+    if (how !== 'saved' || !done) return;
+    const list = done.rules || [];
+    const good = list.filter((r) => DONE_WORDS[r.outcome]?.[2] === 'on').length;
+    if (good === taken && !done.stopped) return void toast(`Imported ${plural(good, 'rule')}, switched off`, { kind: 'ok' });
+    await formDialog({ title: done.stopped ? 'The import stopped' : `Imported ${good} of ${plural(taken, 'rule')}`, wide: true, cancel: null,
+      body: [done.stopped ? h('p', { class: 'ak-ask' }, done.stopped) : null, outcomeRows(list, DONE_WORDS)], primary: { label: 'Close', run: () => {} } });
+  } finally { importing = false; }
+}
+
 hooks.create[KIND] = createRule;
+hooks.more[KIND] = (x) => [{ label: 'Export', icon: 'download', run: () => exportRules([x.id]) }];
 hooks.copy[KIND] = copyRule;
 hooks.remove[KIND] = (x) => removeRule(x);
 hooks.page[KIND] = rulePage;

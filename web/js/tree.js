@@ -10,7 +10,7 @@ import * as dialogs from './dialogs.js';
 import { lastStatus, trouble, camerasIn, hardwareIn, cameraById, hardwareStarting } from './status.js';
 import { isStarting } from './live.js';
 import * as devadmin from './devadmin.js';
-import { rulesNode, rxActions, needKind, reloadKinds, EVENT_KINDS, EVENTS_KEY } from './rules.js';
+import { rulesNode, rxActions, needKind, reloadKinds, exportRules, hooks as rxHooks, EVENT_KINDS, EVENTS_KEY } from './rules.js';
 import { viewItemsNode, viewItemActions, needDashboards, renameDashboard, deleteDashboard, loadDashboards } from './viewitems.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
@@ -19,9 +19,11 @@ const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'di
 // Open at the start: only what stays short. Roles and user groups can be hundreds of rows.
 // System stays closed; opened, it shows the pages of its two folders at once.
 const open = new Set(['security', 'usersroot', 'works', 'openxclient', 'milestone', 'servers', 'recorders', 'devices']);
-const picked = new Set(); // keys of the rows chosen with Ctrl or Shift: users, devices, hardware, device groups
+const picked = new Set(); // keys of the rows chosen with Ctrl or Shift: users, devices, hardware, device groups, rules
 let barred = new Set(); // the rows whose bar of the selection is shown already
 const CHOOSABLE = new Set(['user', 'camera', 'device', 'hardware', 'devgroup']);
+/** Whether a row may be chosen with Ctrl or Shift: those kinds, and rules (to be exported together). */
+const choosable = (n) => CHOOSABLE.has(n?.kind) || (n?.kind === 'rxitem' && n.rxKind === 'rules');
 let current = '';
 let term = '';
 let emptied = () => {}; // tells the search field that the search is over
@@ -529,6 +531,8 @@ function actions(n) {
 /** The rows that are chosen when `at` is one of several chosen ones; else `at` alone. */
 const chosenWith = (at) => (picked.has(at.key) && picked.size > 1 ? [...picked].map((k) => nodes.get(k)).filter(Boolean) : [at]);
 const forget = () => { picked.clear(); paint(); };
+// The rules chosen, for the menu of the list of rules.
+rxHooks.chosen = () => [...picked].map((k) => nodes.get(k)).filter((n) => n?.kind === 'rxitem' && n.rxKind === 'rules').map((n) => n.item);
 
 /** Users out of the group or the role each is shown under, one after another. */
 async function removeUsers(list) {
@@ -542,6 +546,7 @@ async function removeUsers(list) {
 
 /** What the menu offers for several chosen rows: only what is valid for all of them. */
 function actionsOfMany(list) {
+  if (list.every((n) => n.kind === 'rxitem' && n.rxKind === 'rules')) return [{ label: `Export ${plural(list.length, 'rule')}`, icon: 'download', run: () => exportRules(list.map((n) => n.item.id)) }];
   if (list.every((n) => n.kind === 'user')) {
     const all = S.admin && list.every((n) => n.inGroup || n.inRole);
     return [all && { label: `Remove ${plural(list.length, 'user')} from where they are shown`, icon: 'minus', run: () => removeUsers(list) },
@@ -676,8 +681,8 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     if (!n) return;
     if (e.target.closest('.tw') && n.kids?.length && !n.area) return toggle(n);
     // Ctrl toggles a row, Shift takes the rows from the last one pressed to this one; a plain press chooses one and opens it.
-    if (CHOOSABLE.has(n.kind) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
-      const rows = [...root.querySelectorAll('.tn')].map((el) => el.dataset.key).filter((k) => CHOOSABLE.has(nodes.get(k)?.kind));
+    if (choosable(n) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+      const rows = [...root.querySelectorAll('.tn')].map((el) => el.dataset.key).filter((k) => choosable(nodes.get(k)));
       if (e.shiftKey && lastPicked && rows.includes(lastPicked)) {
         const [a, b] = [rows.indexOf(lastPicked), rows.indexOf(n.key)].sort((x, y) => x - y);
         rows.slice(a, b + 1).forEach((k) => picked.add(k));

@@ -9,6 +9,7 @@ short line in plain words (what the user gets, not how).
 
 ### Added
 
+- Rules to and from a file: the ⋯ button of the list of rules exports all rules, or those chosen in the tree, as one JSON file, and imports such a file of up to 200 rules after showing what becomes of each; every imported rule arrives switched off.
 - A page for each area of the Configuration: its rail button, and its name at the top of its tree, open figures and cards of Servers, Rules and events, Visuals, Devices, Security and System. The Overview has the rail alone beside it; the search button at the foot of the rail, or Ctrl+F, brings the tree back.
 - Folders of views: made in your private group, in a group at the top or in a folder inside one, renamed, and deleted while empty; a view is moved to another folder by dragging it there or with Move to….
 - Evidence locks on the timeline of the Archive: seen on the rows, set for the span of the export marks on one or more cameras, kept until lifted or until a day, and lifted, as far as the role allows. A button with their number lists the locks of the cameras played, whenever they are, and goes to the one chosen.
