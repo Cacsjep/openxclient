@@ -1,10 +1,11 @@
 ---
 // The body of the start page in the community look (the Catalog of the MS Community Plugins site): the main
-// screenshot under the head, the sections with their entries as strips, a few more screenshots, the call to
+// screenshot under the head, the sections with their entries as strips, every screenshot in a carousel, the call to
 // contribute, the three steps of the installation, then the closing band with the requirements and the one row of
 // buttons. Only what is built stands here; what is missing is on the feature completeness page.
 import Actions from './Actions.astro';
 import Rows from './Rows.astro';
+import Gallery from '../components/Gallery.astro';
 import Screen from '../components/Screen.astro';
 import site from '../community.config.mjs';
 import { completeness } from './completeness.mjs';
@@ -57,12 +58,6 @@ const anywhere = [
 	{ name: 'The people: any system with a browser', href: '/start/signing-in/', icon: 'monitor', text: "Windows, Linux, macOS or another device with a current browser. Milestone's Management Client and Smart Client are Windows programs; OpenXClient is a page." },
 	{ name: 'The service: Windows, next to XProtect', href: '/start/installation/', icon: 'server', text: 'One Windows service, often on the management server itself, talks to Milestone and serves the page.' },
 	{ name: 'Browsers', href: '/viewing/live/', icon: 'video', text: 'Tried with current Chrome and Edge; Firefox and Safari are not tried yet. Video is decoded with WebCodecs, with JPEG pictures where that is missing.' },
-];
-const shots = [
-	{ file: 'view-tabs.png', caption: 'The Viewing mode with its tabs' },
-	{ file: 'archive.png', caption: 'Archive with the timeline' },
-	{ file: 'role-devices.png', caption: 'The permissions of a role on every camera' },
-	{ file: 'smart-bar.png', caption: 'The smart bar finds cameras, views, alarms and pages' },
 ];
 const contribute = [
 	{ name: 'The repository on GitHub', href: repoUrl, icon: 'git', text: 'The service in Rust, the page in plain JavaScript, the installer and these pages.' },
@@ -117,9 +112,7 @@ const steps = [
 				<h2>A look inside</h2>
 			</div>
 			<p class="cl-section-text">Dark and light, as each visitor chooses.</p>
-			<div class="cl-shots">
-				{shots.map((s) => <figure><Screen file={s.file} /><figcaption>{s.caption}</figcaption></figure>)}
-			</div>
+			<Gallery />
 		</div>
 	</section>
 	<section class="cl-section" id="contribute">

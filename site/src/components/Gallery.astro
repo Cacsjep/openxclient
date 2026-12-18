@@ -1,0 +1,218 @@
+---
+// The screenshots of the start page as a carousel in the page: one large picture with buttons, dots, swipe and the
+// arrow keys. A press on the picture opens the same carousel over the whole screen (a modal dialog) at that picture;
+// closing it leaves the one in the page where the dialog ended. Every entry of src/data/screens.json whose file is in
+// src/assets/screens/ is in it, in that order, the title as its caption. Both carousels are one markup and one
+// script; only the picture shown and its neighbours are loaded. ImageZoom.astro leaves it alone (data-no-zoom).
+// Styles: "The gallery of the start page" in src/styles/openxclient.css. The script has no address in it.
+import { getImage } from 'astro:assets';
+import screens from '../data/screens.json';
+
+const found = import.meta.glob<{ default: ImageMetadata }>('../assets/screens/*.{png,jpg,jpeg,webp}', { eager: true });
+const slides = await Promise.all(
+	screens.flatMap((s) => {
+		const image = found[`../assets/screens/${s.file}`]?.default;
+		return image ? [{ ...s, image }] : [];
+	}).map(async (s) => {
+		const widths = [640, 960, 1280, s.image.width].filter((w, i, a) => w <= s.image.width && a.indexOf(w) === i);
+		const shown = await getImage({ src: s.image, widths, format: 'webp' });
+		return { ...s, src: shown.src, srcset: shown.srcSet.attribute };
+	}),
+);
+const kinds = [
+	{ kind: 'inline', sizes: '(min-width: 1248px) 1152px, calc(100vw - 40px)' },
+	{ kind: 'full', sizes: 'min(100vw, 1600px)' },
+];
+const first = slides[0]?.image;
+---
+
+{slides.length > 0 && (
+	<div class="oxc-gallery" data-no-zoom>
+		{kinds.map(({ kind, sizes }) => {
+			const carousel = (
+				<div class={`oxc-carousel ${kind}`} role="region" aria-roledescription="carousel" aria-label="Screenshots" tabindex={kind === 'inline' ? 0 : undefined}>
+					<div class="oxc-carousel-stage" style={kind === 'inline' ? `aspect-ratio: ${first.width} / ${first.height}` : undefined}>
+						<ul class="oxc-carousel-track">
+							{slides.map((s, i) => (
+								<li class="oxc-carousel-slide" role="group" aria-roledescription="slide" aria-label={`${i + 1} of ${slides.length}: ${s.title}`}>
+									<img alt={s.title} width={s.image.width} height={s.image.height} data-src={s.src} data-srcset={s.srcset} sizes={sizes} decoding="async" draggable="false" />
+								</li>
+							))}
+						</ul>
+						<button type="button" class="oxc-carousel-go prev" aria-label="Previous screenshot">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+						</button>
+						<button type="button" class="oxc-carousel-go next" aria-label="Next screenshot">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+						</button>
+					</div>
+					<p class="oxc-carousel-caption" aria-live="polite"><span class="oxc-carousel-title"></span><span class="oxc-carousel-at"></span></p>
+					<div class="oxc-carousel-dots">
+						{slides.map((s, i) => <button type="button" data-at={i} aria-label={`Screenshot ${i + 1}: ${s.title}`}></button>)}
+					</div>
+				</div>
+			);
+			return kind === 'inline' ? carousel : (
+				<dialog class="oxc-carousel-dialog" aria-label="Screenshots">
+					<button type="button" class="oxc-carousel-close" aria-label="Close">
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+					</button>
+					{carousel}
+				</dialog>
+			);
+		})}
+	</div>
+)}
+
+<script>
+	// A swipe of more than SWIPE pixels, or a quick flick, goes to the next picture.
+	const SWIPE = 50;
+	const FLICK = 0.4;
+	// On a narrow screen only WINDOW dots around the current one are shown; the caption says where it is.
+	const WINDOW = 9;
+	const narrow = matchMedia('(max-width: 760px)');
+
+	/**
+	 * One carousel: `root` holds the stage, the caption and the dots; `keys` is where its keys are listened for.
+	 * `press` is called for a press on the picture.
+	 */
+	function carousel(root: HTMLElement, keys: HTMLElement, press?: () => void) {
+		const stage = root.querySelector<HTMLElement>('.oxc-carousel-stage')!;
+		const track = root.querySelector<HTMLElement>('.oxc-carousel-track')!;
+		const slides = [...track.children] as HTMLElement[];
+		const dots = [...root.querySelectorAll<HTMLButtonElement>('.oxc-carousel-dots button')];
+		const prev = root.querySelector<HTMLButtonElement>('.prev')!;
+		const next = root.querySelector<HTMLButtonElement>('.next')!;
+		const title = root.querySelector<HTMLElement>('.oxc-carousel-title')!;
+		const at = root.querySelector<HTMLElement>('.oxc-carousel-at')!;
+		const last = slides.length - 1;
+		let current = 0;
+
+		const load = (i: number) => {
+			const img = slides[i]?.querySelector('img');
+			if (!img || img.getAttribute('src')) return;
+			img.srcset = img.dataset.srcset!;
+			img.src = img.dataset.src!;
+		};
+
+		const placeDots = () => {
+			const from = narrow.matches ? Math.max(0, Math.min(current - (WINDOW >> 1), slides.length - WINDOW)) : 0;
+			const to = narrow.matches ? from + WINDOW - 1 : last;
+			dots.forEach((d, j) => {
+				d.hidden = j < from || j > to;
+				// A dot at the edge of the window, with more beyond it, is drawn smaller.
+				d.classList.toggle('more', (j === from && from > 0) || (j === to && to < last));
+			});
+		};
+
+		// The ends do not wrap: the button of an end is hidden.
+		const show = (i: number, animate = true) => {
+			current = Math.max(0, Math.min(last, i));
+			track.classList.toggle('still', !animate);
+			track.style.transform = `translateX(${-current * 100}%)`;
+			for (const j of [current, current - 1, current + 1]) load(j);
+			slides.forEach((s, j) => {
+				s.inert = j !== current;
+				s.setAttribute('aria-hidden', String(j !== current));
+			});
+			dots.forEach((d, j) => (j === current ? d.setAttribute('aria-current', 'true') : d.removeAttribute('aria-current')));
+			placeDots();
+			// A button that is hidden cannot keep the focus.
+			for (const b of [prev, next]) if (document.activeElement === b && ((b === prev && current === 0) || (b === next && current === last))) root.querySelector<HTMLElement>(b === prev ? '.next' : '.prev')!.focus();
+			prev.hidden = current === 0;
+			next.hidden = current === last;
+			title.textContent = slides[current].querySelector('img')!.alt;
+			at.textContent = `${current + 1} / ${slides.length}`;
+		};
+
+		prev.addEventListener('click', () => show(current - 1));
+		next.addEventListener('click', () => show(current + 1));
+		for (const d of dots) d.addEventListener('click', () => show(Number(d.dataset.at)));
+		narrow.addEventListener('change', placeDots);
+		keys.addEventListener('keydown', (e) => {
+			if (e.key === 'ArrowLeft') show(current - 1);
+			else if (e.key === 'ArrowRight') show(current + 1);
+			else if (e.key === 'Home') show(0);
+			else if (e.key === 'End') show(last);
+			else if (press && e.key === 'Enter' && e.target === root) press();
+			else return;
+			e.preventDefault();
+		});
+
+		// Swipe: the track follows the finger sideways; up and down stays the browser's (touch-action: pan-y).
+		let startX = 0;
+		let startY = 0;
+		let startT = 0;
+		let dragging: number | null = null;
+		let moved = false;
+		stage.addEventListener('pointerdown', (e) => {
+			if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('button')) return;
+			dragging = e.pointerId;
+			moved = false;
+			startX = e.clientX;
+			startY = e.clientY;
+			startT = performance.now();
+		});
+		stage.addEventListener('pointermove', (e) => {
+			if (e.pointerId !== dragging) return;
+			const dx = e.clientX - startX;
+			if (!moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(e.clientY - startY)) {
+				moved = true;
+				stage.setPointerCapture(e.pointerId);
+			}
+			if (!moved) return;
+			// At an end the track gives only a little.
+			const edge = (current === 0 && dx > 0) || (current === last && dx < 0);
+			track.classList.add('still');
+			track.style.transform = `translateX(calc(${-current * 100}% + ${edge ? dx / 4 : dx}px))`;
+		});
+		const end = (e: PointerEvent) => {
+			if (e.pointerId !== dragging) return;
+			dragging = null;
+			if (!moved) return;
+			const dx = e.clientX - startX;
+			const fast = Math.abs(dx) / (performance.now() - startT) > FLICK;
+			show(e.type === 'pointerup' && (Math.abs(dx) > SWIPE || fast) ? current - Math.sign(dx) : current);
+			// The click that follows a swipe is no press.
+			setTimeout(() => (moved = false));
+		};
+		stage.addEventListener('pointerup', end);
+		stage.addEventListener('pointercancel', end);
+		stage.addEventListener('click', (e) => {
+			if (!moved && press && (e.target as HTMLElement).tagName === 'IMG') press();
+		});
+
+		show(0, false);
+		return { show, get current() { return current; }, get moved() { return moved; } };
+	}
+
+	for (const gallery of document.querySelectorAll<HTMLElement>('.oxc-gallery')) {
+		const dialog = gallery.querySelector<HTMLDialogElement>('dialog.oxc-carousel-dialog')!;
+		const inlineRoot = gallery.querySelector<HTMLElement>('.oxc-carousel.inline')!;
+		// The dialog listens for the keys, as its close button is not inside the carousel.
+		const full = carousel(gallery.querySelector<HTMLElement>('.oxc-carousel.full')!, dialog);
+		const inline = carousel(inlineRoot, inlineRoot, () => {
+			full.show(inline.current, false);
+			dialog.showModal();
+			dialog.querySelector<HTMLElement>('.oxc-carousel-close')!.focus();
+		});
+		// Closed by a press, the focus goes back without its ring; closed by a key, with it.
+		let byPointer = false;
+		const close = (e: MouseEvent) => {
+			byPointer = e.detail > 0;
+			dialog.close();
+		};
+		dialog.querySelector<HTMLElement>('.oxc-carousel-close')!.addEventListener('click', close);
+		// Closed, the carousel of the page shows where the dialog ended, and has the focus again.
+		dialog.addEventListener('close', () => {
+			inline.show(full.current, false);
+			inlineRoot.focus({ preventScroll: true, focusVisible: !byPointer } as FocusOptions);
+			byPointer = false;
+		});
+		// A press beside the picture, on the dark, closes.
+		dialog.addEventListener('click', (e) => {
+			const t = e.target as HTMLElement;
+			if (!full.moved && (t === dialog || t.classList.contains('oxc-carousel-stage') || t.classList.contains('oxc-carousel-slide') || t.classList.contains('oxc-carousel'))) close(e);
+		});
+	}
+</script>
