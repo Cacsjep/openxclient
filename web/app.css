@@ -747,6 +747,7 @@
   .pill.busy::after { margin-left: 8px; vertical-align: -1px; }
   .form-busy { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--sec); font-size: 13px; overflow-wrap: anywhere; }
   .ask-list, .progress-failed { max-height: 260px; overflow-y: auto; }
+  .ask-list > .row { flex-shrink: 0; } /* a row of the kit hides what overflows it: shrunk to fit a long list, it showed only the middle of its lines */
   /* several chosen on a wall or in a list */
   .wallhead { position: relative; display: flow-root; }
   .selbar { position: absolute; inset: 10px 0 10px; z-index: 10; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-radius: var(--r); background: color-mix(in srgb, var(--accent) 26%, var(--panel)); font-size: 13px; font-weight: 600; }

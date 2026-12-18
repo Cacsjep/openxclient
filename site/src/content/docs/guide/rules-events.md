@@ -119,12 +119,16 @@ one JSON file, "rules <date>.json": all of them, or those you chose in the tree 
 then says **Export N rules**). The menu of a rule has **Export** for that rule alone. Every export is written to
 [Activity](../activity-log/).
 
-The file holds each rule as Milestone stores it, with the ids of what it names (cameras, events, time profiles, …), so
-you can copy a rule in the file, change its name and its ids by hand and bring it back:
+The file holds each rule as Milestone stores it, with the ids of what it names (cameras, events, time profiles, …), and
+beside the rules the names of those things, so that another system can say what it lacks. You can also copy a rule in
+the file, change its name and its ids by hand and bring it back:
 
 ```json
-{ "openxclient": "rules", "version": 1, "rules": [ { "id": "…", "name": "…", "startRuleType": "Event", … } ] }
+{ "openxclient": "rules", "version": 2, "rules": [ { "id": "…", "name": "…", "startRuleType": "Event", … } ],
+  "names": { "<id>": { "kind": "cameras", "name": "Gate" } }, "events": { "<id>": "Motion started" } }
 ```
+
+A file of version 1, without the names, is read too.
 
 **Import…** takes such a file of up to 200 rules and at most 2 MB. Before anything is written, a dialog lists every rule
 with what would become of it:
@@ -133,14 +137,30 @@ with what would become of it:
 - **Replaces**: its id is a rule of this system, which is switched off and then given the rule of the file. Where
   Milestone does not take the change in place (an action with devices the rule did not have), the rule is made anew
   with a new id and the old one deleted.
+- **Needs a choice**: the rule names something this system does not have (it is of another system, it was deleted, or
+  you may not see it). Choose what takes its place above the list.
 - **Unchanged**: the rule is so already, and switched off.
-- **Not imported**: why, as when a rule is made by hand. A rule that names something this system does not have (or you
-  may not see) says so with the id; nothing is written for it.
+- **Not imported**: why, as when a rule is made by hand. A rule whose event this system does not have says "This system
+  has no event “…”."; choose the event in the wizard of a rule here instead. A rule that Milestone stores without an event
+  group (some rules of the Management Client and of plug-ins) is not taken back: "Milestone stores this rule without an
+  event group and does not take it back in that form."
+
+Each rule that can be imported has a tick, ticked at first; untick those you do not want, they stay as they are. The
+button says how many rules are imported.
+
+Above the rules, **What this system lacks** lists, once each, what the ticked rules name and this system does not have:
+the name it has in the file (or "Unknown camera" and the like) and a button with what takes its place here. Where this
+system has exactly one thing of that kind with the same name, it stands there at first ("Yard (same name)"); else the
+button says **Choose…** and opens the picker of that kind. A rule whose thing has nothing in its place is not imported
+and says so. Nothing is ever replaced by "the device of the event". A rule that replaces a rule of this system may keep
+what that rule names already, even when it was deleted since. Presets, patrolling profiles and video wall monitors are
+not chosen there: rules that lack one are not imported.
 
 Only the start and the stop of a rule are taken from the file; its id, its switch and what Milestone keeps for itself
 are not. **Every imported rule arrives switched off**, also one that replaces a rule that was on: look at it, then
 switch it on. **Import N rules** writes them one after the other, each read back as a rule made by hand, and each with
-its entry in Activity ending "; imported". When not every rule went in, a list says what came of each.
+its entry in Activity ending "; imported", and then what took the place of what ("; imported, Gate → Gate west"). When
+not every rule went in, a list says what came of each.
 
 ### When Milestone cannot read its rules
 

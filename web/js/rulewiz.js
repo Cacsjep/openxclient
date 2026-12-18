@@ -8,7 +8,7 @@ import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, progressDialog, menuAt, said, tag, tags, working } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
-import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
+import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, pickLinks, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
 import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, whyOf, namingTrouble, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
 import './rxlists.js'; // the lists of the plain kinds, which draw rules with `hooks.strip`
 
@@ -1079,11 +1079,15 @@ function fileEntries() {
 }
 
 const FILE_AT_MOST = 2 * 1024 * 1024; // what the service takes as the body of a request
-const LOOK_WORDS = { new: ['plus', 'New', 'acc'], replaces: ['edit', 'Replaces', 'work'], unchanged: ['equal', 'Unchanged', 'off'], refused: ['error', 'Not imported', 'bad'] };
+const LOOK_WORDS = { new: ['plus', 'New', 'acc'], replaces: ['edit', 'Replaces', 'work'], needs: ['arrow', 'Needs a choice', 'work'], unchanged: ['equal', 'Unchanged', 'off'], refused: ['error', 'Not imported', 'bad'] };
 const DONE_WORDS = { created: ['done', 'Created', 'on'], changed: ['done', 'Changed', 'on'], 'made anew': ['done', 'Made anew', 'on'], unchanged: ['equal', 'Unchanged', 'off'],
   refused: ['error', 'Not imported', 'bad'], failed: ['error', 'Failed', 'bad'], 'not done': ['minuscircle', 'Not done', 'off'] };
-/** The rules of a file, each with what becomes or became of it. */
-const outcomeRows = (list, words) => h('div', { class: 'group ask-list' }, list.map((r) => h('div', { class: 'row' },
+/** What the import may write: the rules of the file that are ticked at first. */
+const TAKEN = ['new', 'replaces', 'needs'];
+/** Kinds whose list belongs to a camera or a video wall: what takes their place is not chosen here. */
+const OWNED = ['ptzPresets', 'patrollingProfiles', 'monitors', 'videoWallPresets'];
+/** The rules of a file, each with what becomes or became of it; with `tick(i)`, a tick before each. */
+const outcomeRows = (list, words, tick = null) => h('div', { class: 'group ask-list' }, list.map((r, i) => h('div', { class: 'row' }, tick?.(i, r),
   h('span', { class: 'grow' }, h('span', { class: 'title' }, r.name), r.was && r.was !== r.name ? h('span', { class: 'sub' }, `Now “${r.was}”`) : null, r.said ? h('span', { class: 'sub' }, r.said) : null),
   said(...(words[r.outcome] || ['infofill', r.outcome, ''])))));
 
@@ -1104,20 +1108,65 @@ async function importFile(f) {
     let looked = null;
     if (!(await working('Checking the rules of the file…', async () => { looked = await post('rules/import?look', file); }))) return;
     const rules = looked.rules || [];
-    const taken = rules.filter((r) => r.outcome === 'new' || r.outcome === 'replaces').length;
-    if (!taken) {
+    const missing = looked.missing || [];
+    const ticked = new Set(rules.map((r, i) => (TAKEN.includes(r.outcome) ? i : -1)).filter((i) => i >= 0));
+    if (!ticked.size) {
       await formDialog({ title: 'Nothing to import', wide: true, cancel: null, body: outcomeRows(rules, LOOK_WORDS), primary: { label: 'Close', run: () => {} } });
       return;
     }
+    // What takes the place of each thing this system lacks: the one of the same name here, until another is chosen.
+    const chosen = new Map(missing.filter((m) => m.suggested).map((m) => [m.id, { id: m.suggested, name: m.suggestedName, found: true }]));
+    const called = (m) => m.name || `Unknown ${m.what}`;
+    const lacks = h('div');
+    let save = null;
+    const choose = async (m) => {
+      const types = m.kind === 'unknown' ? ['mipItems', 'mipKinds'] : [m.kind];
+      const now = chosen.get(m.id);
+      const r = await pickLinks({ title: `In place of the ${m.what} “${called(m)}”`, types, many: false, picked: now ? [{ type: types[0], id: now.id }] : [] });
+      if (!r?.[0]?.id) return;
+      chosen.set(m.id, { id: r[0].id, name: nameOf(r[0]), found: false });
+      redraw();
+    };
+    const lackRow = (m) => {
+      const now = chosen.get(m.id);
+      const users = m.rules.filter((i) => ticked.has(i)).map((i) => `“${rules[i].name}”`).join(', ');
+      return h('div', { class: 'row' },
+        h('span', { class: 'grow' }, h('span', { class: 'title' }, called(m)), h('span', { class: 'sub' }, `${m.what[0].toUpperCase()}${m.what.slice(1)}, used by ${users}`)),
+        OWNED.includes(m.kind) ? h('span', { class: 'sub' }, 'Not chosen here: its rules are not imported')
+          : h('button', { class: 'pill', type: 'button', 'aria-label': `In place of the ${m.what} “${called(m)}”: ${now ? now.name : 'nothing chosen'}`, onclick: () => choose(m) },
+            now ? (now.found ? `${now.name} (same name)` : now.name) : 'Choose…'));
+    };
+    const redraw = () => {
+      const needed = missing.filter((m) => m.rules.some((i) => ticked.has(i)));
+      fill(lacks, needed.length ? [h('div', { class: 'cap' }, 'What this system lacks'), h('div', { class: 'group ask-list' }, needed.map(lackRow)), h('div', { class: 'cap' }, 'Rules')] : null);
+      if (save) { save.textContent = `Import ${plural(ticked.size, 'rule')}`; save.disabled = !ticked.size; }
+    };
+    const tick = (i, r) => {
+      const can = TAKEN.includes(r.outcome);
+      const c = h('ak-check', { checked: can || null, disabled: can ? null : true, label: `Import “${r.name}”` });
+      c.addEventListener('change', () => { if (c.checked) ticked.add(i); else ticked.delete(i); redraw(); });
+      return c;
+    };
+    redraw();
     let done = null;
+    let sent = 0;
     const how = await formDialog({ title: `Import rules from “${f.name}”`, wide: true,
-      body: [h('p', { class: 'ak-ask' }, 'Every rule is imported switched off. A rule that replaces another switches that one off first.'), outcomeRows(rules, LOOK_WORDS)],
-      primary: { label: `Import ${plural(taken, 'rule')}`, async run({ say }) { say('Writing the rules one after the other…'); done = await post('rules/import', file); await loadKind(KIND); } } });
+      body: [h('p', { class: 'ak-ask' }, 'Every rule is imported switched off. A rule that replaces another switches that one off first.'), lacks, outcomeRows(rules, LOOK_WORDS, tick)],
+      ready: (x) => { save = x.save; redraw(); },
+      primary: { label: `Import ${plural(ticked.size, 'rule')}`, async run({ say }) {
+        if (!ticked.size) return false;
+        const map = Object.fromEntries([...chosen].filter(([id]) => missing.some((m) => m.id === id && m.rules.some((i) => ticked.has(i)))).map(([id, x]) => [id, x.id]));
+        const only = (file.rules || []).filter((_, i) => ticked.has(i));
+        sent = only.length;
+        say('Writing the rules one after the other…');
+        done = await post('rules/import', { ...file, rules: only, map });
+        await loadKind(KIND);
+      } } });
     if (how !== 'saved' || !done) return;
     const list = done.rules || [];
     const good = list.filter((r) => DONE_WORDS[r.outcome]?.[2] === 'on').length;
-    if (good === taken && !done.stopped) return void toast(`Imported ${plural(good, 'rule')}, switched off`, { kind: 'ok' });
-    await formDialog({ title: done.stopped ? 'The import stopped' : `Imported ${good} of ${plural(taken, 'rule')}`, wide: true, cancel: null,
+    if (good === sent && !done.stopped) return void toast(`Imported ${plural(good, 'rule')}, switched off`, { kind: 'ok' });
+    await formDialog({ title: done.stopped ? 'The import stopped' : `Imported ${good} of ${plural(sent, 'rule')}`, wide: true, cancel: null,
       body: [done.stopped ? h('p', { class: 'ak-ask' }, done.stopped) : null, outcomeRows(list, DONE_WORDS)], primary: { label: 'Close', run: () => {} } });
   } finally { importing = false; }
 }
