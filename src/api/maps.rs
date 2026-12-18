@@ -19,10 +19,31 @@ use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, 
 use crate::models::{counted, cut, Map};
 
 const KINDS: [&str; 2] = ["floorplan", "geo"];
-/// How a camera is drawn: its own icon.
-const CAMERA_KINDS: [&str; 4] = ["fixed", "dome", "panoramic", "default"];
-/// What a link shows as its icon.
-const ICONS: [&str; 5] = ["building", "floor", "stairs", "gate", "map"];
+/// How a camera is drawn: its own icon (the cone may have any angle up to 360 for both).
+const CAMERA_KINDS: [&str; 2] = ["default", "ptz"];
+/// What a link shows as its icon; "link" when none is given.
+const ICONS: [&str; 7] = ["link", "building", "floor-up", "floor-down", "floors", "stairs", "pin"];
+
+/// A name that is a text when it is there (absent or null: the default).
+fn named<'a>(o: &'a Object<String, Value>, key: &str, default: &'a str) -> Result<&'a str, String> {
+    match o.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::String(s)) => Ok(s),
+        Some(_) => Err(format!("The {key} of an item is a text.")),
+    }
+}
+
+/// A kind or icon stored before the sets were cut down is read as the one that replaced it, so a stored map still loads
+/// and is written back with the new name. Anything else that is not in the set is refused by the caller.
+fn earlier(value: &str) -> &str {
+    match value {
+        "dome" => "ptz",
+        "fixed" | "panoramic" => "default",
+        "map" | "gate" => "link",
+        "floor" => "floors",
+        other => other,
+    }
+}
 const MAPS_AT_MOST: usize = 200;
 const CAMERAS_AT_MOST: usize = 500;
 const LINKS_AT_MOST: usize = 50;
@@ -82,8 +103,8 @@ fn cone(v: &Value, kind: &str) -> Result<Value, String> {
 fn camera(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A camera of a map is an object.")?;
     let id = o.get("camera").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or("A camera of a map is named by its id.")?;
-    let how = o.get("kind").and_then(Value::as_str).unwrap_or("default");
-    let how = CAMERA_KINDS.iter().find(|k| **k == how).ok_or("A camera is fixed, a dome, panoramic or plain.")?;
+    let how = earlier(named(o, "kind", "default")?);
+    let how = CAMERA_KINDS.iter().find(|k| **k == how).ok_or("A camera is a default camera or a PTZ dome.")?;
     let (x, y) = place(o, kind)?;
     let mut out = json!({ "id": short_id(o), "camera": id, "kind": how, "x": x, "y": y });
     if let Some(c) = o.get("cone").filter(|c| !c.is_null()) {
@@ -98,7 +119,7 @@ fn link(v: &Value, kind: &str) -> Result<Value, String> {
     if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
         return Err("A link needs a name of up to 100 characters, on one line.".into());
     }
-    let icon = o.get("icon").and_then(Value::as_str).unwrap_or("map");
+    let icon = earlier(named(o, "icon", "link")?);
     let icon = ICONS.iter().find(|i| **i == icon).ok_or("A link has one of the icons offered.")?;
     let target = o.get("target").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or("A link names the map it leads to by its id.")?;
     let (x, y) = place(o, kind)?;
@@ -648,6 +669,18 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_is_a_default_camera_or_a_ptz_dome_and_earlier_kinds_are_read_as_those() {
+        let kind_of = |k: Value| with(json!({ "camera": CAM, "kind": k, "x": 0.5, "y": 0.5 }), "floorplan").map(|v| v["cameras"][0]["kind"].clone());
+        assert_eq!(kind_of(json!("default")), Ok(json!("default")));
+        assert_eq!(kind_of(json!("ptz")), Ok(json!("ptz")));
+        assert_eq!(kind_of(Value::Null), Ok(json!("default")));
+        for (old, new) in [("dome", "ptz"), ("fixed", "default"), ("panoramic", "default")] {
+            assert_eq!(kind_of(json!(old)), Ok(json!(new)), "{old}");
+        }
+        assert!(kind_of(json!("bullet")).is_err() && kind_of(json!(7)).is_err() && kind_of(json!("")).is_err());
+    }
+
+    #[test]
     fn the_angle_the_range_and_the_place_of_a_camera_have_limits_that_depend_on_the_kind_of_map() {
         let c = |cone: Value, x: f64, y: f64| json!({ "camera": CAM, "x": x, "y": y, "cone": cone });
         // Angle 1 to 360.
@@ -672,7 +705,7 @@ mod tests {
         assert!(with(c(Value::Null, 16.37, 89.0), "geo").is_err());
         assert!(with(json!({ "camera": CAM, "x": "0.5", "y": 0.5 }), "floorplan").is_err(), "a number, not a text");
         assert!(with(json!({ "camera": "x", "x": 0.5, "y": 0.5 }), "floorplan").is_err());
-        assert!(with(json!({ "camera": CAM, "kind": "ptz", "x": 0.5, "y": 0.5 }), "floorplan").is_err());
+        assert!(with(json!({ "camera": CAM, "kind": "bullet", "x": 0.5, "y": 0.5 }), "floorplan").is_err());
     }
 
     #[test]
@@ -684,13 +717,23 @@ mod tests {
         assert!(checked(&links(LINKS_AT_MOST), "floorplan").is_ok());
         assert!(checked(&links(LINKS_AT_MOST + 1), "floorplan").is_err());
         let link = |o: Value| {
-            let mut l = json!({ "name": "A", "target": CAM, "x": 0.5, "y": 0.5, "icon": "map" });
+            let mut l = json!({ "name": "A", "target": CAM, "x": 0.5, "y": 0.5, "icon": "link" });
             l.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
             checked(&json!({ "links": [l] }), "floorplan")
         };
         assert!(link(json!({})).is_ok());
         assert!(link(json!({ "name": "" })).is_err() && link(json!({ "name": "a\nb" })).is_err() && link(json!({ "name": "x".repeat(101) })).is_err());
-        assert!(link(json!({ "icon": "skull" })).is_err() && link(json!({ "target": "../x" })).is_err());
+        // Every icon offered is kept as text; none is "link"; the names of earlier versions are read as their successors.
+        for name in ICONS {
+            assert_eq!(link(json!({ "icon": name })).unwrap()["links"][0]["icon"], name);
+        }
+        let mut bare = json!({ "name": "A", "target": CAM, "x": 0.5, "y": 0.5 });
+        assert_eq!(checked(&json!({ "links": [bare.clone()] }), "floorplan").unwrap()["links"][0]["icon"], "link");
+        for (old, new) in [("map", "link"), ("gate", "link"), ("floor", "floors")] {
+            bare["icon"] = json!(old);
+            assert_eq!(checked(&json!({ "links": [bare.clone()] }), "floorplan").unwrap()["links"][0]["icon"], new);
+        }
+        assert!(link(json!({ "icon": "skull" })).is_err() && link(json!({ "icon": 3 })).is_err() && link(json!({ "target": "../x" })).is_err());
         assert!(link(json!({ "start": { "x": 1, "y": 1, "zoom": 25 } })).is_err() && link(json!({ "start": { "x": 1, "y": 1, "zoom": 3 } })).is_ok());
         assert!(checked(&json!({ "cameras": "x" }), "floorplan").is_err());
     }

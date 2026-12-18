@@ -10,9 +10,7 @@ const STATE = {
   down: '<path d="m2.5 2.5 11 11"/>',
   unknown: '',
 };
-const FIXED = '<rect x="1.8" y="3.2" width="11" height="5" rx="1.8"/><path d="M10 3.2v5M6.4 8.2v3.2M3.8 13h5.2"/>';
-const DOME = '<path d="M2 3h12"/><path d="M3.2 3a4.8 4.8 0 0 0 9.6 0"/><circle cx="8" cy="8.4" r="1.3" fill="currentColor" stroke="none"/>';
-const PANO = '<circle cx="8" cy="8" r="4.6"/><circle cx="8" cy="8" r="1.6"/><path d="M8 1.4v1.2M8 13.4v1.2M1.4 8h1.2M13.4 8h1.2"/>';
+const PTZ = '<path d="M8 1.6V3.6"/><circle cx="8" cy="8.8" r="5.2"/><path d="M2.8 8.8h10.4"/><circle cx="8" cy="11.4" r="1.2" fill="currentColor" stroke="none"/>';
 const PLAIN = '<rect x="1.5" y="4.5" width="9" height="7" rx="1.6"/><path d="m10.5 7 4-2v6l-4-2"/>';
 
 const DRAW = {
@@ -24,9 +22,10 @@ const DRAW = {
   'link-off': '<path d="M7.2 4.6l.9-.9a3 3 0 0 1 4.2 4.2l-.9.9M8.8 11.4l-.9.9a3 3 0 0 1-4.2-4.2l.9-.9"/><path d="m3 3 10 10"/>',
   back: '<path d="M6 3.5 2.5 7 6 10.5"/><path d="M3 7h6.2a3.8 3.8 0 0 1 0 7.5H7"/>',
   building: '<rect x="3.5" y="2" width="9" height="12.2" rx="1.2"/><path d="M6.2 5h.1M9.7 5h.1M6.2 7.6h.1M9.7 7.6h.1"/><path d="M6.8 14.2v-3h2.4v3"/>',
-  floor: '<path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3"/><path d="m2 11 6 3 6-3"/>',
+  floors: '<path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3"/><path d="m2 11 6 3 6-3"/>',
+  'floor-up': '<path d="M8 6.4V1.6M5.6 3.8 8 1.4l2.4 2.4"/><path d="m2.4 9.2 5.6 2.8 5.6-2.8M2.4 12.4 8 15.2l5.6-2.8"/>',
+  'floor-down': '<path d="m2.4 1.2 5.6 2.8 5.6-2.8M2.4 4.4 8 7.2l5.6-2.8"/><path d="M8 9.6v4.8M5.6 12.2 8 14.6l2.4-2.4"/>',
   stairs: '<path d="M2 13.5h3.5V10H9V6.5h3.5V3H14"/>',
-  gate: '<path d="M3 14V3.5M13 14V3.5M3 6h10M3 10h10"/>',
   map: '<path d="m1.8 3.8 4-1.6 4.4 1.8 4-1.6v10l-4 1.6-4.4-1.8-4 1.6z"/><path d="M5.8 2.2v10M10.2 4v10"/>',
   live: '<circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none"/><path d="M5 5a4.2 4.2 0 0 0 0 6M11 5a4.2 4.2 0 0 1 0 6M3 3a7 7 0 0 0 0 10M13 3a7 7 0 0 1 0 10"/>',
   expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>',
@@ -39,7 +38,15 @@ const DRAW = {
   'circle-area': '<circle cx="8" cy="8" r="5.6"/><path d="M8 8h5.6"/><circle cx="8" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="13.6" cy="8" r=".9" fill="currentColor" stroke="none"/>',
   grid: '<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>',
   search: '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8"/>',
-  place: '<path d="M8 14.4S3.2 10.4 3.2 6.8a4.8 4.8 0 0 1 9.6 0c0 3.6-4.8 7.6-4.8 7.6z"/><circle cx="8" cy="6.8" r="1.7"/>',
+  pin: '<path d="M8 14.4S3.2 10.4 3.2 6.8a4.8 4.8 0 0 1 9.6 0c0 3.6-4.8 7.6-4.8 7.6z"/><circle cx="8" cy="6.8" r="1.7"/>',
+  area: '<path d="M3 4.4 11.2 2.8 14 8l-3 5.2-7.4-1.4z" stroke-dasharray="2.4 2.2"/><circle cx="3" cy="4.4" r="1.2" fill="currentColor" stroke="none"/><circle cx="11.2" cy="2.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="11" cy="13.2" r="1.2" fill="currentColor" stroke="none"/><circle cx="3.6" cy="11.8" r="1.2" fill="currentColor" stroke="none"/>',
+  // The devices and the note: drawn for items that maps do not have yet (a later task); nothing uses them now.
+  input: '<path d="M1.8 8h6.6M5.8 5.4 8.4 8l-2.6 2.6"/><rect x="10" y="3" width="4.2" height="10" rx="1.4"/>',
+  output: '<circle cx="3.2" cy="11.4" r="1.2"/><circle cx="12.8" cy="11.4" r="1.2"/><path d="M4 10.2 11.2 4.6"/>',
+  microphone: '<rect x="6" y="1.8" width="4" height="7.4" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.4M5.6 14.4h4.8"/>',
+  speaker: '<path d="M2 6.2h2.6L8 3v10l-3.4-3.2H2z"/><path d="M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.2 4a5.6 5.6 0 0 1 0 8"/>',
+  server: '<rect x="2" y="2.4" width="12" height="4.6" rx="1.2"/><rect x="2" y="9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.7h.01M4.8 11.3h.01M8 4.7h4M8 11.3h4"/>',
+  note: '<path d="M3 2.5h10v7.5l-3.5 3.5H3z"/><path d="M9.5 13.5V10H13M5.5 5.6h5M5.5 8h3"/>',
   'st-warn': '<path d="M8 4.6v4M8 11.2v.1"/>',
   'st-down': '<path d="m5.4 5.4 5.2 5.2M10.6 5.4l-5.2 5.2"/>',
   cam: PLAIN,
@@ -47,21 +54,23 @@ const DRAW = {
   'cam-warn': `${PLAIN}${STATE.warn}`,
   'cam-down': `${PLAIN}${STATE.down}`,
 };
-for (const [kind, drawing] of [['fixed', FIXED], ['dome', DOME], ['panoramic', PANO]]) for (const [state, mark] of Object.entries(STATE)) DRAW[`cam-${kind}-${state}`] = `${drawing}${mark}`;
+for (const [state, mark] of Object.entries(STATE)) DRAW[`cam-ptz-${state}`] = `${PTZ}${mark}`;
 
 /** An icon as an element: our own drawing only goes into the markup. */
 export const mi = (name, cls = '') => h('span', { class: 'mic', prop: { innerHTML: `<svg class="mi${cls ? ` ${cls}` : ''}" viewBox="0 0 16 16" aria-hidden="true">${DRAW[name] || ''}</svg>` } });
 
 /** The name of the drawing of a camera of this kind in this state ("ok", "warn", "down", "unknown"). */
-export const camGlyph = (kind, state) => (kind === 'fixed' || kind === 'dome' || kind === 'panoramic' ? `cam-${kind}-${state}` : state === 'ok' || state === 'unknown' ? 'cam' : `cam-${state}`);
+export const camGlyph = (kind, state) => (kind === 'ptz' ? `cam-ptz-${state}` : state === 'ok' || state === 'unknown' ? 'cam' : `cam-${state}`);
 
-/** The kinds of a camera, as the editor names them, and the angle each begins with. */
+/** The kinds of a camera, as the editor names them, and the angle each begins with (the cone may be any angle up to 360 for both). */
 export const CAMERA_KINDS = [
-  ['fixed', 'Fixed (box or bullet)', 90],
-  ['dome', 'Dome or PTZ', 90],
-  ['panoramic', 'Panoramic or fisheye', 360],
   ['default', 'Camera (default)', 90],
+  ['ptz', 'PTZ dome', 90],
 ];
 /** The icons a link may have, and how the editor names them. */
-export const LINK_ICONS = [['map', 'Map'], ['building', 'Building'], ['floor', 'Floor'], ['stairs', 'Stairs'], ['gate', 'Gate']];
+export const LINK_ICONS = [['link', 'Link'], ['building', 'Building'], ['floor-up', 'Floor up'], ['floor-down', 'Floor down'], ['floors', 'Floors'], ['stairs', 'Stairs'], ['pin', 'Pin']];
 export const STATE_WORDS = { ok: 'Online', warn: 'Not fully online', down: 'No connection', unknown: 'State not known yet' };
+/** The icon of a link as it is stored: names of earlier versions and anything unknown give the plain link. */
+export const linkIcon = (name) => (LINK_ICONS.some(([v]) => v === name) ? name : name === 'floor' ? 'floors' : 'link');
+/** The kind of a camera as it is stored: "dome" of earlier versions is the PTZ dome, any other kind (and anything unknown) the default. */
+export const cameraKind = (k) => (k === 'ptz' || k === 'dome' ? 'ptz' : 'default');

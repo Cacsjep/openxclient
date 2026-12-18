@@ -7,7 +7,7 @@
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
 import { h, fill, icon, toast } from './util.js';
-import { mi, camGlyph, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
+import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
 import { dragged } from './tree.js';
 import { get } from './api.js';
 import { geoSurface } from './geomap.js';
@@ -24,7 +24,13 @@ const SVG = 'http://www.w3.org/2000/svg';
 const sv = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 const kindWord = (k) => CAMERA_KINDS.find(([v]) => v === k)?.[1] || 'Camera';
 const defaultAngle = (k) => CAMERA_KINDS.find(([v]) => v === k)?.[2] || 90;
-const copyOf = (x) => JSON.parse(JSON.stringify(x));
+/** A copy to edit; a camera kind or link icon an earlier version stored is read as the one that replaced it. */
+const copyOf = (x) => {
+  const o = JSON.parse(JSON.stringify(x));
+  for (const c of o.cameras || []) c.kind = cameraKind(c.kind);
+  for (const l of o.links || []) l.icon = linkIcon(l.icon);
+  return o;
+};
 export const START_RANGE = 0.15;
 /** The view cone a camera gets on a geographic map, in metres. */
 export const START_RANGE_GEO = 40;
@@ -276,7 +282,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     const label = denied ? 'No access' : l.name;
     const b = h('button', { type: 'button', class: `mp-lk ${st}${selected?.id === l.id ? ' sel' : ''}`, dataset: { id: l.id },
       'aria-label': denied ? `${l.name}, no access` : broken ? `${l.name}: this map is gone` : editing ? `Link ${l.name}` : `Open ${l.name}` },
-    h('span', { class: 'mp-ico' }, mi(broken ? 'link-off' : denied ? 'lock' : l.icon || 'map')),
+    h('span', { class: 'mp-ico' }, mi(broken ? 'link-off' : denied ? 'lock' : linkIcon(l.icon))),
     h('span', { class: 'mp-lbl' }, label, broken ? h('small', {}, 'This map is gone.') : null));
     const box = h('div', { class: 'mp-pm' }, b);
     put(box, l);
@@ -582,8 +588,12 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
   function linkPanel(l) {
     const name = h('ak-field', { label: 'Name', value: l.name, maxlength: '100' });
     name.addEventListener('input', () => { l.name = String(name.value || '').trim() || l.name; relabel(); tell(); });
-    const icons = h('ak-select', { label: 'Icon', value: l.icon || 'map' }, LINK_ICONS.map(([v, t]) => h('option', { value: v }, t)));
-    icons.addEventListener('change', () => { l.icon = icons.value; drawMarkers(); tell(); });
+    const icons = h('div', { class: 'mp-sws mp-ics', role: 'radiogroup', 'aria-label': 'Icon' }, LINK_ICONS.map(([v, t]) => {
+      const b = h('button', { type: 'button', class: 'mp-icb', role: 'radio', 'aria-checked': String(linkIcon(l.icon) === v), 'aria-label': t, title: t }, mi(v));
+      b.addEventListener('click', () => { l.icon = v; for (const o of icons.children) o.setAttribute('aria-checked', String(o === b)); head.replaceChildren(mi(v)); drawMarkers(); tell(); });
+      return b;
+    }));
+    const head = h('span', { class: 'mp-hic' }, mi(linkIcon(l.icon)));
     const list = maps() || [];
     const targets = list.filter((m) => m.id !== map.id);
     const target = h('ak-select', { label: 'Opens', value: l.target || '', placeholder: 'Choose a map…' }, targets.map((m) => h('option', { value: m.id }, m.name)),
@@ -610,7 +620,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     const close = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Close', title: 'Close', onclick: () => choose(null) }, mi('close'));
     const gone = l.target && maps() && !list.some((m) => m.id === l.target);
     const el = h('div', { class: 'mp-panel mp-ap', role: 'region', 'aria-label': `Link ${l.name}` },
-      h('h4', {}, mi(l.icon || 'map'), h('span', { class: 'grow' }, l.name), close), name, icons, target,
+      h('h4', {}, head, h('span', { class: 'grow' }, l.name), close), name, h('div', { class: 'mp-f' }, h('span', {}, 'Icon'), icons), target,
       gone ? h('div', { class: 'mp-note bad' }, 'This map is gone. Choose another one or remove the link.') : null,
       startOn, h('div', { class: 'mp-cf' }, fx.el, fy.el, fz.el), h('div', { class: 'mp-note' }, toMap ? 'The place and zoom are those of the geographic map it opens.' : 'The place and zoom are those of the plan it opens: the middle of the picture, as it looks at that zoom.'), del);
     return { el, sync: syncStart, focus: () => name.focus?.() };
@@ -626,7 +636,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
       broken.length ? h('div', { class: 'mp-note bad', role: 'status' }, broken.length === 1 ? 'One link opens a map that is gone.' : `${broken.length} links open a map that is gone.`) : null,
       items.cameras.length || items.links.length || items.areas.length ? h('div', { class: 'mp-rows' },
         items.cameras.map((c) => row('camera', c, cameraName(c.camera), kindWord(c.kind), mi(camGlyph(c.kind, state(c.camera))))),
-        items.links.map((l) => row('link', l, l.name, broken.includes(l) ? 'This map is gone.' : '', mi(broken.includes(l) ? 'link-off' : l.icon || 'map'), broken.includes(l))),
+        items.links.map((l) => row('link', l, l.name, broken.includes(l) ? 'This map is gone.' : '', mi(broken.includes(l) ? 'link-off' : linkIcon(l.icon)), broken.includes(l))),
         items.areas.map((a) => row('area', a, a.name, `Area, ${shapeWord(a)}, ${countWords(camsIn(a).length)}`, swatch(a))))
         : h('div', { class: 'mp-note' }, `Drag cameras from the tree onto the ${geo ? 'map' : 'plan'}, add a link, or draw an area with the tools on the left.`));
     return { el, sync() {}, focus() {} };
@@ -992,14 +1002,14 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
   const lookUp = async (text) => {
     const r = await get(`viewing/mapsearch?q=${encodeURIComponent(text)}`);
     if (!r.available) throw new Error('No search address is set under Tile Servers, so places cannot be looked up.');
-    return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'place', data: p }));
+    return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'pin', data: p }));
   };
   const finder = searchBox({
     note: geo ? 'Places come from the search address set under Visuals > Maps > Tile Servers.' : 'This box finds the cameras, links and areas of this plan.',
     groups: () => [
       { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), sub: STATE_WORDS[state(c.camera)], icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
-      { title: 'Links', icon: 'link', items: items.links.map((l) => ({ label: l.name, sub: 'Link', icon: l.icon || 'map', data: { type: 'link', id: l.id } })) },
-      { title: 'Areas', icon: 'polygon', items: items.areas.map((a) => ({ label: a.name, sub: `Area, ${countWords(camsIn(a).length)}`, icon: 'polygon', data: { type: 'area', id: a.id } })) },
+      { title: 'Links', icon: 'link', items: items.links.map((l) => ({ label: l.name, sub: 'Link', icon: linkIcon(l.icon), data: { type: 'link', id: l.id } })) },
+      { title: 'Areas', icon: 'area', items: items.areas.map((a) => ({ label: a.name, sub: `Area, ${countWords(camsIn(a).length)}`, icon: 'area', data: { type: 'area', id: a.id } })) },
       ...(geo && search?.maps?.() ? [{ title: 'Maps', icon: 'map', items: search.maps().filter((m) => m.id !== map.id).map((m) => ({ label: m.name, sub: m.kind === 'geo' ? 'Geographic map' : 'Floor plan', icon: m.kind === 'geo' ? 'map' : 'building', data: { type: 'map', id: m.id } })) }] : []),
     ],
     onPick: (item, kind) => {

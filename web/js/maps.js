@@ -268,7 +268,7 @@ export function mapPage(main, { chrome, param: id }) {
     drawTools();
     plan?.stop();
     stopStates?.();
-    const addLink = h('button', { class: 'pill', type: 'button', onclick: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'map', target: '', x: 0.5, y: 0.5 }) }, icon('plus'), 'Add a link');
+    const addLink = h('button', { class: 'pill', type: 'button', onclick: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) }, icon('plus'), 'Add a link');
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
