@@ -1,0 +1,283 @@
+// Maps in the Configuration, for administrators: floor plans (and later geographic maps), OpenXClient's own (api\maps.rs). The list as
+// last read, the nodes of the tree under Visuals > Maps, new, rename, copy and delete, the list as cards and the page of one floor plan
+// with its editor (floorplan.js): the picture, cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
+// map is chosen by Milestone's roles, as for dashboards; administrators see all. Viewing: mapview.js.
+import { h, fill, icon, toast, byNameOf, matches, findToggle } from './util.js';
+import { get, post, put, del, putFile } from './api.js';
+import { S, onReset, isAdminRole } from './state.js';
+import { go } from './nav.js';
+import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { pickDialog } from './picker.js';
+import { pageEdits } from './rules.js';
+import { floorPlan } from './floorplan.js';
+import { pictureOf } from './mapview.js';
+import { cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
+
+export const PICTURE_AT_MOST = 6 * 1024 * 1024;
+
+// ---------- the list as last read: read when the tree first shows it and after every change
+
+let list = null; // [{ id, name, kind, roles }]
+let names = {}; // role id (small letters) -> name, as the service read them with the list
+let error = '';
+let asked = 0;
+let busy = false;
+const listeners = new Set();
+onReset(() => { asked++; list = null; names = {}; error = ''; busy = false; });
+export const whenMapsChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+const tell = () => { for (const fn of [...listeners]) fn(); };
+
+/** Reads the maps again. The last reading that was started counts; what was read before stays after a failure. */
+export async function loadMaps() {
+  const mine = ++asked;
+  busy = true;
+  try {
+    const r = await get('viewitems/maps');
+    if (mine !== asked) return;
+    list = (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() })).sort(byNameOf);
+    names = r.names || {};
+    error = '';
+  } catch (e) {
+    if (mine === asked) error = e.message;
+  } finally {
+    if (mine === asked) { busy = false; tell(); }
+  }
+}
+/** Reads the list when the tree first shows the node open. */
+export const needMaps = () => { if (S.admin && !list && !busy && !error) loadMaps(); };
+export const mapList = () => list;
+export const mapsError = () => error;
+export const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
+export const seenBy = (m) => (m.roles.length ? m.roles.map(roleName).join(', ') : 'Administrators only');
+export const kindWord = (m) => (m.kind === 'geo' ? 'Geographic map' : 'Floor plan');
+const kindIcon = (m) => (m.kind === 'geo' ? 'map' : 'floorplan');
+
+// ---------- the tree
+
+const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
+
+/** Visuals > Maps: Tile Servers first, then the folder of the maps themselves. */
+export function mapsNode() {
+  const kids = list ? (list.length ? list.map((m) => ({ key: `map:${m.id}`, kind: 'map', map: m, title: m.name, icon: kindIcon(m), tip: `${m.name}\n${kindWord(m)}\nSeen by ${seenBy(m)}` })) : [note('maps/none', 'No maps')])
+    : [error ? note('maps/failed', 'Could not read them. Press F5 to try again.', error) : note('maps/wait', 'Reading…')];
+  return { key: 'maps', kind: 'mapsroot', title: 'Maps', icon: 'map', kids: [
+    { key: 'tiles', kind: 'tiles', title: 'Tile Servers', icon: 'tiles' },
+    { key: 'maplist', kind: 'maplist', title: 'Maps', icon: 'floorplan', kids },
+  ] };
+}
+
+/** What the menu of a row of the maps offers. */
+export function mapItemActions(n, newTileServer) {
+  if (n.kind === 'mapsroot' || n.kind === 'maplist') return [{ label: 'New floor plan…', icon: 'plus', run: newFloorPlan }];
+  if (n.kind === 'tiles') return [{ label: 'New tile server…', icon: 'plus', run: newTileServer }];
+  if (n.kind === 'map') return mapActions(n.map);
+  return [];
+}
+const mapActions = (m) => [
+  { label: 'Open', icon: kindIcon(m), run: () => go(`map:${m.id}`) },
+  { label: 'Rename…', icon: 'edit', run: () => renameMap(m) },
+  { label: 'Copy…', icon: 'copy', run: () => copyMap(m) },
+  { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteMap(m) },
+];
+
+// ---------- actions
+
+const askName = (title, start, label, run) => {
+  const field = h('ak-field', { label: 'Name', value: start, maxlength: '256' });
+  return formDialog({ title, body: [field], ready: () => setTimeout(() => field.focus?.(), 60), primary: { label, run: () => run(String(field.value || '').trim()) } });
+};
+
+export function newFloorPlan() {
+  return askName('New floor plan', '', 'Create', async (name) => {
+    const made = await post('viewitems/maps', { name, kind: 'floorplan' });
+    await loadMaps();
+    go(`map:${made.id}`);
+  });
+}
+
+/** F2 and Rename…: the name alone, by the state the list read. */
+export async function renameMap(m) {
+  const now = await get(`viewitems/maps/${m.id}`).then((r) => r.map, () => null); // `modified` as it is now: the list does not carry it
+  return askName(`Rename “${m.name}”`, m.name, 'Rename', async (name) => {
+    if (name === m.name) return;
+    await put(`viewitems/maps/${m.id}`, { name, modified: now?.modified });
+    await loadMaps();
+    renamed(m.id);
+  });
+}
+
+function copyMap(m) {
+  return askName(`Copy “${m.name}”`, `${m.name} copy`, 'Copy', async (name) => {
+    const made = await post(`viewitems/maps/${m.id}/copy`, { name });
+    await loadMaps();
+    go(`map:${made.id}`);
+  });
+}
+
+/** Delete, after a question that names it; from its own page the list comes next. */
+export async function deleteMap(m) {
+  const done = await confirmDialog('Links on other maps that lead to it then say it is gone. Its picture goes too. It cannot be brought back.', { title: `Delete “${m.name}”?`, ok: 'Delete', danger: true,
+    run: async () => { await del(`viewitems/maps/${m.id}`); await loadMaps(); } });
+  if (!done) return;
+  toast(`Deleted “${m.name}”`, { kind: 'ok' });
+  if (shownId === m.id) go('maplist');
+}
+
+let shownId = null; // the map whose page is open
+let renamed = () => {}; // that page reads its map again after a rename from the tree
+
+// ---------- the list
+
+/** The page of the node Maps: a card per map with who sees it. */
+export function mapListPage(main, { chrome }) {
+  let term = '';
+  const search = h('ak-field', { type: 'search', placeholder: 'Search maps…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
+  const find = findToggle(search, 'Search maps');
+  chrome({ title: 'Maps', icon: 'floorplan', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newFloorPlan }, 'New floor plan')] });
+  const box = h('div', { class: 'lc-cards' });
+  let chosenId = null;
+  const card = (m) => h('button', { class: `lc-card${m.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: m.id } },
+    h('span', { class: 'lc-head' }, icon(kindIcon(m), 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, m.name), h('span', { class: 'sub' }, kindWord(m)))),
+    m.roles.length ? tags(...m.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
+  const paint = () => {
+    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
+    const rows = list.filter((m) => matches([m.name, seenBy(m), kindWord(m)].join(' '), term));
+    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No map matches' : 'No maps yet', text: list.length ? '' : 'Make a floor plan, put a picture on it and drag the cameras onto it.' }));
+    find.hidden = !list.length;
+  };
+  const mapOf = (el) => list?.find((m) => m.id === el?.dataset.id);
+  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
+  const menu = (c, x, y) => { const m = mapOf(c); if (!m) return; choose(c); menuAt(x, y, mapActions(m).map((it) => (it.label === 'Open' ? { ...it, key: 'Enter' } : it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), m.name); };
+  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`map:${c.dataset.id}`); });
+  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, open: (c) => go(`map:${c.dataset.id}`), del: (c) => { const m = mapOf(c); if (m) deleteMap(m); } });
+  const off = whenMapsChange(paint);
+  fill(main, box);
+  paint();
+  loadMaps();
+  return { update: () => true, stop: off };
+}
+
+// ---------- one floor plan
+
+/** The page of one floor plan: name, who sees it and the buttons in one row, the plan and its editor below, Save and Discard. */
+export function mapPage(main, { chrome, param: id }) {
+  const listed = list?.find((m) => m.id === id);
+  chrome({ title: listed?.name || 'Map', icon: listed ? kindIcon(listed) : 'floorplan' });
+  let item = null;
+  let plan = null;
+  let stopStates = null;
+  let gone = false;
+  let over = false;
+  shownId = id;
+  const body = h('div', {});
+  const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', items: 'The plan' }[key] || key),
+    async write(changes, saved) {
+      if ('items' in changes) {
+        const open = (plan?.items().links || []).find((l) => !l.target);
+        if (open) throw new Error(`Choose the map the link “${open.name}” opens, or remove the link.`);
+      }
+      const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
+      saved();
+      item = r;
+      if ('items' in changes) plan?.load(r.items); // as the service kept it
+      chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
+      loadMaps();
+    } });
+  const read = async () => {
+    try {
+      const [r] = await Promise.all([get(`viewitems/maps/${id}`), loadCameraNames()]);
+      if (over || !main.isConnected) return;
+      Object.assign(names, r.names || {});
+      item = r.map;
+      paint();
+    } catch (e) {
+      if (over || !main.isConnected) return;
+      gone = true;
+      chrome({ title: listed?.name || 'Map', icon: 'floorplan' });
+      fill(body, h('ak-empty', { heading: e.message }));
+    }
+  };
+  renamed = (changed) => { if (changed === id && main.isConnected && !edits.dirty()) read(); };
+  const actions = () => [
+    h('button', { class: 'pill', type: 'button', onclick: () => copyMap(item) }, 'Copy'),
+    h('button', { class: 'pill', type: 'button', onclick: () => deleteMap(item) }, 'Delete'),
+  ];
+
+  // The picture is its own request: it takes effect at once, and the map's `modified` it gives is the one the next save names.
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true });
+  file.addEventListener('change', async () => {
+    const f = file.files?.[0];
+    file.value = '';
+    if (!f) return;
+    if (f.size > PICTURE_AT_MOST) return toast(`A floor plan picture is at most ${PICTURE_AT_MOST / 1024 / 1024} MB.`, { kind: 'bad' });
+    try {
+      const r = await putFile(`viewitems/maps/${id}/picture`, f);
+      if (over) return undefined;
+      item = { ...item, picture: r.picture, modified: r.modified };
+      plan?.pictureChanged(item);
+      drawTools();
+      toast('The picture is set', { kind: 'ok' });
+    } catch (e) { toast(e.message, { kind: 'bad' }); }
+    return undefined;
+  });
+  const tools = h('div', { class: 'mp-gap' });
+  function drawTools() {
+    if (!item) return;
+    fill(tools, file,
+      h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…'),
+      item.picture ? h('button', { class: 'pill', type: 'button', onclick: removePicture }, 'Remove the picture') : null);
+  }
+  async function removePicture() {
+    try {
+      const r = await del(`viewitems/maps/${id}/picture`);
+      if (over) return;
+      item = { ...item, picture: r.picture, modified: r.modified };
+      plan?.pictureChanged(item);
+      drawTools();
+    } catch (e) { toast(e.message, { kind: 'bad' }); }
+  }
+
+  function paint() {
+    if (gone || !item) return;
+    const now = { ...item, ...edits.changes };
+    chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
+    const name = h('ak-field', { label: 'Name', value: now.name, maxlength: '256' });
+    name.addEventListener('input', () => edits.set('name', String(name.value || '').trim(), !!String(name.value || '').trim()));
+    const who = h('div', { class: 'dash-who' });
+    const drawWho = (roles) => fill(who, roles.length ? tags(...roles.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
+      h('button', { class: 'pill', type: 'button', onclick: chooseRoles }, 'Choose roles…'));
+    async function chooseRoles() {
+      const roles = (S.data?.roles || []).filter((r) => !isAdminRole(r));
+      const picked = new Set(({ ...item, ...edits.changes }).roles);
+      const got = await pickDialog({ title: `Who sees “${now.name}”`, primary: 'Use', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', picked,
+        items: roles.map((r) => ({ id: r.id.toLowerCase(), name: r.name, icon: 'shield', sub: r.description || '' })) });
+      if (!got) return;
+      const ids = got.map((r) => r.id);
+      edits.set('roles', ids);
+      drawWho(ids);
+    }
+    drawWho(now.roles);
+    drawTools();
+    plan?.stop();
+    stopStates?.();
+    if (item.kind !== 'floorplan') {
+      fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who)), h('ak-empty', { heading: 'Geographic maps are drawn in a later version.' }), edits.bar);
+      return;
+    }
+    const addLink = h('button', { class: 'pill', type: 'button', onclick: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'map', target: '', x: 0.5, y: 0.5 }) }, icon('plus'), 'Add a link');
+    plan = floorPlan({
+      map: { ...item, items: now.items || item.items }, editing: true, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
+      changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name })) : null),
+    });
+    stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
+    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addLink),
+      h('div', { class: 'mp-editor' }, plan.el), edits.bar);
+    edits.mark();
+  }
+  const offList = whenMapsChange(() => { if (!over && plan && item && !edits.dirty()) plan.redraw(); });
+  fill(main, body);
+  fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+  needMaps();
+  read();
+  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { over = true; if (shownId === id) shownId = null; renamed = () => {}; offList(); stopStates?.(); plan?.stop(); } };
+}

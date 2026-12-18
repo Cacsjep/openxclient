@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+- **Floor plans**: Administrators can draw floor plans with cameras, view cones and links, share them with roles and open them in Viewing.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

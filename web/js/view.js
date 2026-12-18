@@ -24,6 +24,7 @@ import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
+import { mapShown, TRAIL_AT_MOST } from './mapview.js';
 import { go as goConfig } from './nav.js';
 import { liftable } from './privacy.js';
 
@@ -37,6 +38,7 @@ const I = {
   folder: svg('M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'),
   grid: svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3'),
   dash: ic('widgets'),
+  map: ic('floorplan'),
   chevron: svg('M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z'),
   plus: svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z'),
   more: svg('M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z'),
@@ -191,6 +193,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let xerror = '';
   let dashes = null; // the dashboards this user sees ([{ id, name }]); null: not read yet
   let board = null; // the dashboard of a tab of its own
+  let plans = null; // the maps this user sees ([{ id, name, kind }]); null: not read yet
+  let mapHost = null; // the map of a tab of its own
   let xTimer = null; // the cameras, then the views, are asked for again after a failure
   let term = '';
   const open = new Set(JSON.parse(kept('oxc.view.open') || '["all","views"]'));
@@ -538,6 +542,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
         out.push(r);
       }
     }
+    // The maps shared with this user: a press opens one in a tab.
+    const atlas = (plans || []).filter((m) => !term || hit(m.name));
+    if (atlas.length) {
+      out.push(h('div', { class: 'cap vw-cap' }, 'Maps'));
+      for (const m of atlas) out.push(row({ key: `m:${m.id}`, depth: 0, icon: I.map, text: m.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`m:${m.id}`, true) }, S.admin && { label: 'Change the map…', icon: 'edit', run: () => goConfig(`map:${m.id}`) }].filter(Boolean), m.name) }));
+    }
     const top = treeBox.scrollTop;
     const had = treeBox.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
     fill(treeBox, ...out);
@@ -648,6 +658,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** A dashboard in a tab of its own. Its cell reads it, and says when it is gone or not shared: no list needs to be read first. */
   const dashShown = (id) => ({ key: `d:${id}`, kind: 'dashboard', title: dashes?.find((d) => d.id === id)?.name || 'Dashboard', dash: id, layout: '1', cells: [], more: 0, unseen: null, view: null });
 
+  /** A map in a tab of its own, from a row of the tree or a link; `pos` is where a link begins it, `trail` the maps passed to reach it. */
+  const mapTabShown = (id, pos = null, trail = []) => ({ key: `m:${id}`, kind: 'map', title: plans?.find((m) => m.id === id)?.name || 'Map', map: id, pos, trail, layout: '1', cells: [], more: 0, unseen: null, view: null });
+  /** A link on a map: the target replaces the map in this tab, with the way back. */
+  const openMap = (id, pos, trail) => { const next = mapTabShown(String(id).toLowerCase(), pos, (trail || []).slice(-TRAIL_AT_MOST)); tabs.update(next); apply(next); };
+
   /** What a row of the tree shows, or null when it is gone. */
   function shownOfKey(key) {
     if (key === 'all' || key.startsWith('g:')) {
@@ -665,6 +680,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
+    if (key.startsWith('m:')) return mapTabShown(key.slice(2));
     return null;
   }
   /** Shows a row of the tree: in the open tab, or in a new one (`fresh`, or the open tab is pinned). */
@@ -683,6 +699,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
     if (s.kind === 'alarmstats') return 'alarmstats';
     if (s.kind === 'dashboard') return `dashboard/${s.dash}`;
+    if (s.kind === 'map') return `map/${s.map}`;
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
   }
@@ -697,12 +714,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const [kind, id] = String(what || '').split('/');
     if (kind === 'alarmstats') return statsShown();
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return dashShown(id.toLowerCase());
+    if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) return mapTabShown(id.toLowerCase());
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash };
+  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash, map: I.map };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
@@ -983,6 +1001,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     resized.disconnect();
     board?.destroy();
     board = null;
+    mapHost?.destroy();
+    mapHost = null;
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     line?.destroy();
@@ -1198,13 +1218,18 @@ export function mountViewing({ tools, target = '', configure = null }) {
       paintBar();
       return;
     }
-    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard') {
+    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard' || shown.kind === 'map') {
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       grid.classList.remove('lines');
       mode = 'live';
       modeSeg.value = mode;
-      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); } else { fill(grid, stats.el); stats.shown(true); }
+      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); }
+      else if (shown.kind === 'map') {
+        const mine = shown;
+        mapHost = mapShown(mine.map, { pos: mine.pos, trail: mine.trail, open: openMap, named: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
+        fill(grid, mapHost.el);
+      } else { fill(grid, stats.el); stats.shown(true); }
       paintBar();
       return;
     }
@@ -1369,7 +1394,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // A view the user may not change is shown as it is: nothing is dropped into it (it can be saved as another view).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && !(shown.kind === 'xview' && !shown.canEdit);
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && shown.kind !== 'map' && !(shown.kind === 'xview' && !shown.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1414,7 +1439,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function apply(next) {
     applied = true;
     shown = next;
-    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard') beforeWall = next;
+    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard' && next.kind !== 'map') beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
     sel = 0;
     render();
@@ -1874,6 +1899,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
     picked = [];
     if (kind === 'alarmstats') return show(statsShown());
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
+    if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) {
+      // `map/<id>/<x>,<y>,<zoom>`: the place a link opens it at.
+      const [x, y, zoom] = String(wants || '').split(',').map(Number);
+      return show(mapTabShown(id.toLowerCase(), [x, y, zoom].every(Number.isFinite) && x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y, zoom } : null));
+    }
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);
       const mine = asked.filter((x) => cams.has(x));
@@ -1964,6 +1994,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (renamed) { tabs.paint(); tabs.save(); }
       paintTree();
     }, () => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
+    // The maps this user sees: their rows, and the names of their tabs.
+    get('viewing/maps').then((r) => {
+      if (dead) return;
+      plans = (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() }));
+      let renamed = false;
+      for (const t of tabs.all()) if (t.shown?.kind === 'map') { const m = plans.find((x) => x.id === t.shown.map); if (m && m.name !== t.shown.title) { t.shown.title = m.name; renamed = true; } }
+      if (renamed) { tabs.paint(); tabs.save(); }
+      paintTree();
+    }, () => { /* no rows of maps: their tabs read each one by itself */ });
   })();
 
   // ---------- how the cameras are

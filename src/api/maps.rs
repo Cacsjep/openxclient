@@ -230,7 +230,7 @@ fn shaped(asked: Asked, before: &Map, names: &HashMap<String, String>, making: b
         None => before.items.clone(),
         Some(v) => checked(&v, &kind).map_err(bad)?,
     };
-    Ok(Map { id: before.id, name, kind, roles, items, modified: before.modified })
+    Ok(Map { id: before.id, name, kind, roles, items, picture: before.picture.clone(), modified: before.modified })
 }
 
 fn seen_by(m: &Map, names: &HashMap<String, String>) -> String {
@@ -344,7 +344,21 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     let from = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let name = name_of(asked.name.as_deref(), "A map", NAME_AT_MOST).inspect_err(|e| note_refused(&app, &who, "Map copied", &from.name, e))?;
     let mut m = Map { id: Uuid::new_v4(), name, ..from.clone() };
-    let written = write_new(&app, &mut m);
+    // The picture is copied with the plan, as long as the pictures take no more room than they may.
+    let picture = app.store.map_picture(from.id).filter(|_| !from.picture.is_empty());
+    let (_, taken) = app.store.map_pictures_size();
+    if picture.as_ref().is_some_and(|p| taken + i64::try_from(p.1.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST) {
+        let e = conflict("The pictures of the floor plans take as much room as they may. Remove one first.");
+        note_refused(&app, &who, "Map copied", &from.name, &e);
+        return Err(e);
+    }
+    if picture.is_none() {
+        m.picture = String::new();
+    }
+    let written = write_new(&app, &mut m).and_then(|()| match &picture {
+        Some((mime, data)) => kept(app.store.try_save_map_picture(m.id, mime, data)),
+        None => Ok(()),
+    });
     note(&app, &who, "Map copied", &format!("{} → {}", from.name, m.name), &written);
     written?;
     Ok(Json(json!(m)))
@@ -360,6 +374,157 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     super::done()
 }
 
+// ---------- the picture of a floor plan
+
+/// What a picture may be: its bytes, and what the browser is made to draw of it (one side, and all pixels).
+pub const PICTURE_AT_MOST: usize = 6 * 1024 * 1024;
+const PICTURES_AT_MOST: i64 = 256 * 1024 * 1024;
+const PICTURES_COUNT_AT_MOST: usize = 200;
+const SIDE_AT_MOST: u32 = 12_000;
+const PIXELS_AT_MOST: u64 = 80_000_000;
+/// Pictures read, together with the maps shown.
+const PICTURES_A_MINUTE: u32 = 120;
+const NO_PICTURE: &str = "This floor plan has no picture.";
+const NOT_A_PICTURE: &str = "A floor plan picture is a PNG or a JPEG file.";
+
+/// What the content says it is, never what a name or the browser says: the type and the size in pixels, read from the
+/// header of a PNG, or from the first frame header of a JPEG. SVG is not accepted (it can carry script; a drawing
+/// is exported as a PNG first). Nothing else is.
+pub fn sniff(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
+    const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let be32 = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
+    if bytes.starts_with(&PNG) {
+        return (bytes.get(12..16)? == b"IHDR").then(|| be32(16).zip(be32(20))).flatten().map(|(w, h)| ("image/png", w, h));
+    }
+    if !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return None;
+    }
+    let mut at = 2;
+    loop {
+        // Fill bytes (FF FF) may come before a marker.
+        while *bytes.get(at)? == 0xFF && *bytes.get(at + 1)? == 0xFF {
+            at += 1;
+        }
+        if *bytes.get(at)? != 0xFF {
+            return None;
+        }
+        let marker = *bytes.get(at + 1)?;
+        match marker {
+            // A frame header: precision, height, width.
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
+                let h = u32::from(u16::from_be_bytes([*bytes.get(at + 5)?, *bytes.get(at + 6)?]));
+                let w = u32::from(u16::from_be_bytes([*bytes.get(at + 7)?, *bytes.get(at + 8)?]));
+                return Some(("image/jpeg", w, h));
+            }
+            // The data begins, or it ends, with no frame header seen.
+            0xD9 | 0xDA => return None,
+            // Markers without a length.
+            0x01 | 0xD0..=0xD8 => at += 2,
+            _ => at += 2 + usize::from(u16::from_be_bytes([*bytes.get(at + 2)?, *bytes.get(at + 3)?])),
+        }
+    }
+}
+
+/// A picture that may be kept: a PNG or a JPEG within the limits, with its size.
+fn picture_checked(bytes: &[u8]) -> Result<(&'static str, u32, u32), String> {
+    if bytes.is_empty() {
+        return Err("Choose a picture file.".into());
+    }
+    if bytes.len() > PICTURE_AT_MOST {
+        return Err(format!("A floor plan picture is at most {} MB.", PICTURE_AT_MOST / 1024 / 1024));
+    }
+    let (mime, w, h) = sniff(bytes).ok_or(NOT_A_PICTURE)?;
+    if w == 0 || h == 0 || w > SIDE_AT_MOST || h > SIDE_AT_MOST || u64::from(w) * u64::from(h) > PIXELS_AT_MOST {
+        return Err(format!("A floor plan picture is at most {SIDE_AT_MOST} pixels on a side and {} million pixels.", PIXELS_AT_MOST / 1_000_000));
+    }
+    Ok((mime, w, h))
+}
+
+/// `PUT /api/viewitems/maps/{id}/picture`: the picture of a floor plan, as the bytes of the file in the body. Sets or replaces.
+pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> R {
+    not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
+    let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
+    let refused = |e: ApiError| { note_refused(&app, &who, "Map picture set", &before.name, &e); e };
+    // Bytes, not a form: a page of another site cannot send this type without asking first.
+    if headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/octet-stream") {
+        return Err(refused(fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The picture is sent as the bytes of the file, with Content-Type: application/octet-stream.")));
+    }
+    if before.kind != "floorplan" {
+        return Err(refused(bad("Only a floor plan has a picture.")));
+    }
+    let (mime, w, h) = picture_checked(&body).map_err(|e| refused(bad(e)))?;
+    let written = {
+        let _editing = app.store.editing();
+        let (count, size) = app.store.map_pictures_size();
+        let old = app.store.map_picture(id).map_or(0, |p| i64::try_from(p.1.len()).unwrap_or(0));
+        let has = old > 0;
+        match app.store.map(id) {
+            None => Err(not_found(WHAT)),
+            Some(_) if !has && count >= PICTURES_COUNT_AT_MOST => Err(conflict(format!("There are {PICTURES_COUNT_AT_MOST} pictures already, the most there may be."))),
+            Some(_) if size - old + i64::try_from(body.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
+            Some(mut m) => kept(app.store.try_save_map_picture(id, mime, &body)).and_then(|()| {
+                m.picture = Uuid::new_v4().simple().to_string();
+                kept(app.store.try_save_map(&mut m)).map(|()| m)
+            }),
+        }
+    };
+    note(&app, &who, "Map picture set", &format!("{}: {}, {w} × {h} pixels, {} KB", before.name, if mime == "image/png" { "PNG" } else { "JPEG" }, body.len().div_ceil(1024)), &written);
+    Ok(Json(json!(written?)))
+}
+
+/// `DELETE /api/viewitems/maps/{id}/picture`: the picture away; the cameras and links stay where they are.
+pub async fn picture_remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
+    let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
+    let written = {
+        let _editing = app.store.editing();
+        match app.store.map(id) {
+            None => Err(not_found(WHAT)),
+            Some(mut m) => kept(app.store.try_delete_map_picture(id)).and_then(|()| {
+                m.picture = String::new();
+                kept(app.store.try_save_map(&mut m)).map(|()| m)
+            }),
+        }
+    };
+    note(&app, &who, "Map picture removed", &before.name, &written);
+    Ok(Json(json!(written?)))
+}
+
+/// `GET /api/viewing/maps/{id}/picture`: the picture of a floor plan this user sees. Its type is the one the content
+/// had when it was written, `nosniff` and a policy that lets nothing run if the browser opens it as a page.
+pub async fn picture_seen(State(app): State<App>, Extension(me): Extension<Me>, headers: axum::http::HeaderMap, Path(id): Path<Uuid>) -> Result<axum::response::Response, ApiError> {
+    use axum::http::{header, HeaderValue};
+    not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
+    let m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
+    let roles = roles_of(&app, &me).await?;
+    if !sees(&m.roles, &roles) {
+        return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
+    }
+    let tag = format!("\"{}\"", m.picture);
+    let mut response = if !m.picture.is_empty() && headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(tag.as_str()) {
+        let mut r = axum::response::Response::new(axum::body::Body::empty());
+        *r.status_mut() = StatusCode::NOT_MODIFIED;
+        r
+    } else {
+        let store = app.store.clone();
+        let (mime, data) = tokio::task::spawn_blocking(move || store.map_picture(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be read"))?.filter(|_| !m.picture.is_empty()).ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_PICTURE))?;
+        let mut r = axum::response::Response::new(axum::body::Body::from(data));
+        // Only what the sniff gave when it was written; anything else in the database is not sent as a picture.
+        let mime = if mime == "image/png" { "image/png" } else if mime == "image/jpeg" { "image/jpeg" } else { return Err(fail(StatusCode::NOT_FOUND, NO_PICTURE)) };
+        r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+        r
+    };
+    let h = response.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    if let Ok(v) = HeaderValue::from_str(&tag) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
+    response.extensions_mut().insert(super::tiles::KeepCache);
+    Ok(response)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,6 +533,48 @@ mod tests {
 
     fn with(camera: Value, kind: &str) -> Result<Value, String> {
         checked(&json!({ "cameras": [camera] }), kind)
+    }
+
+    fn jpeg_of(w: u16, h: u16, before: &[u8]) -> Vec<u8> {
+        let mut b = vec![0xFF, 0xD8];
+        b.extend(before);
+        b.extend([0xFF, 0xC2, 0, 11, 8]);
+        b.extend(h.to_be_bytes());
+        b.extend(w.to_be_bytes());
+        b.extend([1, 1, 0x11, 0]);
+        b
+    }
+
+    #[test]
+    fn a_picture_is_known_by_its_content_and_nothing_else_is_taken() {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 3, 32, 0, 0, 2, 88];
+        assert_eq!(sniff(&png), Some(("image/png", 800, 600)));
+        // A first chunk that is not the header, or cut off before the sizes.
+        png[12] = b'X';
+        assert_eq!(sniff(&png), None);
+        assert_eq!(sniff(&png[..20]), None);
+        // JPEG: the frame header after a segment with a length, after fill bytes, and a marker without one.
+        let app0 = [0xFF, 0xE0, 0, 4, 0xAA, 0xBB];
+        assert_eq!(sniff(&[0xFF, 0xD8, 0x00, 0xFF, 0xC0, 0, 11, 8, 1, 224, 2, 128]), None, "a JPEG starts with FF D8 FF");
+        assert_eq!(sniff(&jpeg_of(640, 480, &app0)), Some(("image/jpeg", 640, 480)));
+        assert_eq!(sniff(&jpeg_of(640, 480, &[&app0[..], &[0xFF, 0xFF, 0xFF, 0x01], &app0[..]].concat())), Some(("image/jpeg", 640, 480)));
+        // Data before any frame header, a segment that says it is longer than the file, and the end of the file.
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 1, 2]), None);
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF, 1]), None);
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF]), None);
+        // Whatever else: a page, a drawing with script, a GIF, a WebP, a PDF, nothing.
+        for other in [&b"<!doctype html><script>1</script>"[..], b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"GIF89a", b"RIFF\0\0\0\0WEBPVP8 ", b"%PDF-1.7", b""] {
+            assert_eq!(sniff(other), None);
+        }
+        // Limits: size of the file, each side, and all pixels; an empty picture is none.
+        assert!(picture_checked(&[]).is_err());
+        assert!(picture_checked(&jpeg_of(12_000, 100, &app0)).is_ok());
+        assert!(picture_checked(&jpeg_of(12_001, 100, &app0)).is_err() && picture_checked(&jpeg_of(0, 100, &app0)).is_err() && picture_checked(&jpeg_of(9_000, 9_000, &app0)).is_err());
+        let mut big = jpeg_of(10, 10, &app0);
+        big.resize(PICTURE_AT_MOST + 1, 0);
+        assert!(picture_checked(&big).is_err());
+        big.truncate(PICTURE_AT_MOST);
+        assert!(picture_checked(&big).is_ok());
     }
 
     #[test]

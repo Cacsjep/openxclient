@@ -91,7 +91,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS map_pictures(id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);",
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
         // What later versions added to a table that is there already.
@@ -406,7 +407,26 @@ impl Store {
     }
 
     pub fn try_delete_map(&self, id: Uuid) -> Result<(), String> {
+        self.try_delete_map_picture(id)?;
         self.delete("maps", "the removal of the map", id)
+    }
+
+    /// The picture of a floor plan: its type (from the content, checked when it was written) and its bytes.
+    pub fn map_picture(&self, id: Uuid) -> Option<(String, Vec<u8>)> {
+        self.db().query_row("SELECT mime, data FROM map_pictures WHERE lower(id) = ?1", params![id.to_string()], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
+    }
+
+    /// How many pictures there are and what they take of the database, without reading them.
+    pub fn map_pictures_size(&self) -> (usize, i64) {
+        self.db().query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM map_pictures", [], |r| Ok((usize::try_from(r.get::<_, i64>(0)?).unwrap_or(0), r.get::<_, i64>(1)?))).unwrap_or((0, 0))
+    }
+
+    pub fn try_save_map_picture(&self, id: Uuid, mime: &str, data: &[u8]) -> Result<(), String> {
+        wrote("the picture of the map", self.db().execute("INSERT INTO map_pictures(id, mime, data) VALUES(?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET mime = excluded.mime, data = excluded.data", params![id.to_string(), mime, data]))
+    }
+
+    pub fn try_delete_map_picture(&self, id: Uuid) -> Result<(), String> {
+        wrote("the removal of the picture of the map", self.db().execute("DELETE FROM map_pictures WHERE lower(id) = ?1", params![id.to_string()]))
     }
 
     // ---------- tile servers. The key of an entry is sealed like the password of the connection and lives apart from it.

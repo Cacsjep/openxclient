@@ -141,6 +141,8 @@ Rules and alarm definitions in detail:
 
 **General**
 
+- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; the page never trusts a name for a camera: names reach it through `h()` as text. A map in a tab keeps its Back trail in the shown object (at most 8) and loses it with the Viewing mode.
+
 - **Tabs first**: a page with several aspects uses `ak-seg` tabs on the page, not extra tree nodes.
 - **Edit in place**: fields are editable where shown; a change marks the page dirty and shows the save
   bar (`.cam-save`). Leaving a dirty page asks (`unsavedDialog`: save, discard, stay).

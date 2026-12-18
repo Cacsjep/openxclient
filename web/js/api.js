@@ -49,10 +49,11 @@ export function socketUrl(path) {
 async function ask(method, path, data, read = (res) => res.json()) {
   const id = newId();
   const headers = { Accept: 'application/json', 'X-Request-Id': id };
-  if (data !== undefined) headers['Content-Type'] = 'application/json';
+  const bytes = data instanceof Blob; // a file goes as its bytes, never as a form
+  if (data !== undefined) headers['Content-Type'] = bytes ? 'application/octet-stream' : 'application/json';
   let res;
   try {
-    res = await fetch(`api/${path}`, { method, cache: 'no-store', credentials: 'same-origin', headers, body: data === undefined ? undefined : JSON.stringify(data) });
+    res = await fetch(`api/${path}`, { method, cache: 'no-store', credentials: 'same-origin', headers, body: data === undefined ? undefined : bytes ? data : JSON.stringify(data) });
   } catch {
     const err = new Error('The service does not answer. Is it running?');
     err.ref = id;
@@ -85,6 +86,8 @@ export const get = (path) => ask('GET', path);
 export const post = (path, data = {}) => ask('POST', path, data);
 export const put = (path, data = {}) => ask('PUT', path, data);
 export const del = (path, data) => ask('DELETE', path, data);
+/** Sends a file (a Blob) as the bytes of the body. */
+export const putFile = (path, file) => ask('PUT', path, file);
 
 /** Fetches a file and hands it to the browser to save: a refusal is an error as everywhere, not a page of the browser. Answers what the service says it left out, or ''. */
 export async function download(path) {

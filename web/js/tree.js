@@ -12,6 +12,7 @@ import { isStarting } from './live.js';
 import * as devadmin from './devadmin.js';
 import { rulesNode, rxActions, needKind, reloadKinds, exportRules, hooks as rxHooks, EVENT_KINDS, EVENTS_KEY } from './rules.js';
 import { viewItemsNode, viewItemActions, needDashboards, renameDashboard, deleteDashboard, loadDashboards } from './viewitems.js';
+import { needMaps, renameMap, deleteMap, loadMaps } from './maps.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
 const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
@@ -250,6 +251,7 @@ function row(n, depth) {
   const chosen = picked.has(n.key);
   if (n.kind === 'rxkind' && isOpen) needKind(n.rxKind);
   if (n.kind === 'dashboards' && isOpen) needDashboards();
+  if ((n.kind === 'maplist' || n.kind === 'mapsroot') && isOpen) needMaps();
   if (n.kind === 'devkind' && isOpen) devadmin.needGroups(n.devKind); // read when first opened; not again by itself after a failure
   const el = h('div', {
     class: `tn${n.area ? ' tarea' : ''}${isCurrent(n) ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(isCurrent(n) || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: isCurrent(n) ? '0' : '-1',
@@ -372,7 +374,7 @@ export function select(key, { follow = true } = {}) {
     : ['recorders', 'failover', 'mobile'].includes(head) ? ['servers'] : head.startsWith('mobile:') ? ['servers', 'mobile'] : head.startsWith('fo:group:') ? ['servers', 'failover']
     : head.startsWith('fo:server:') ? ['servers', 'failover', failoverGroupOf(head.slice(10)) ? `fo:group:${failoverGroupOf(head.slice(10)).id}` : 'fo:none']
     : head.startsWith('rx:') ? ['rx', ...(EVENT_KINDS.has(head.slice(3)) ? [EVENTS_KEY] : [])]
-    : head === 'dashboards' ? ['viewitems'] : head.startsWith('dash:') ? ['viewitems', 'dashboards'] : [];
+    : head === 'dashboards' || head === 'maps' || head === 'tiles' ? ['viewitems'] : head.startsWith('dash:') ? ['viewitems', 'dashboards'] : head === 'maplist' ? ['viewitems', 'maps'] : head.startsWith('map:') ? ['viewitems', 'maps', 'maplist'] : [];
   const at = areaOf(key, above);
   if (at && follow) chooseArea(at); // the rail goes to the area that holds the page, not when the same page is drawn again
   for (const k of parts.length > 1 ? [...above, head] : above) open.add(k);
@@ -411,9 +413,9 @@ function activate(n) {
   if (term && n.key === current) return select(n.key); // open already: the search ends at its row all the same
   if (n.area) return n.key === current ? undefined : go(n.key); // the area's own row: its page; it never folds
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
-  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash') return go(n.key);
+  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash' || n.kind === 'map' || n.kind === 'tiles') return go(n.key);
   // A folder opens its list on the right and its children here.
-  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'dashboards' || (n.kind === 'category' && n.key.startsWith('users:'))) {
+  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'dashboards' || n.kind === 'mapsroot' || n.kind === 'maplist' || (n.kind === 'category' && n.key.startsWith('users:'))) {
     if (current === n.key) return toggle(n); // a second press folds it again
     open.add(n.key);
     return go(n.key);
@@ -504,7 +506,7 @@ function actions(n) {
     case 'serverfolder': return n.key === 'failover' && can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }] : [];
     case 'fogroup': return can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteFailoverGroup(n.foGroup) }] : [];
     case 'rxkind': case 'rxitem': return rxActions(n);
-    case 'dashboards': case 'dash': return S.admin ? viewItemActions(n) : [];
+    case 'dashboards': case 'dash': case 'mapsroot': case 'maplist': case 'map': case 'tiles': return S.admin ? viewItemActions(n) : [];
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];
     case 'devgroup': return devadmin.groupActions(n.devKind, n.devGroup);
@@ -567,14 +569,15 @@ function keyed(list, items) {
   const del = list.every((n) => n.kind === 'user')
     ? (list.every((n) => n.key.startsWith('users:basic/') && n.user.kind !== 'Windows') ? (l) => /^Delete (user|\d+ users)…$/.test(l)
       : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : (l) => /^Remove \d+ users from where they are shown$/.test(l))
-    : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' || one?.kind === 'dash' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
-  const f2 = one && ['hardware', 'camera', 'device', 'devgroup', 'dash'].includes(one.kind);
+    : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' || one?.kind === 'dash' || one?.kind === 'map' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
+  const f2 = one && ['hardware', 'camera', 'device', 'devgroup', 'dash', 'map'].includes(one.kind);
   return items.map((it) => !it || it.sep ? it : f2 && it.label === 'Rename…' ? { ...it, key: 'F2' } : del(it.label) ? { ...it, key: 'Del' } : one && it.label === 'Open' ? { ...it, key: 'Enter' } : it);
 }
 
 /** The Delete key: users out of the group or role they are shown under (in the list of basic users: deleted, after a question), devices out of their group, hardware and device groups after a question. With the other chosen rows when it is one of them. */
 function removeChosen(at) {
   if (at.kind === 'dash') return S.admin ? deleteDashboard(at.dash) : undefined;
+  if (at.kind === 'map') return S.admin ? deleteMap(at.map) : undefined;
   const list = chosenWith(at);
   if (list.length > 1 && list.every((n) => n.kind === 'rxitem' && n.rxKind === 'rules')) return can('rules') ? rxHooks.removeMany.rules?.(list.map((n) => n.item)) : undefined;
   if (list.every((n) => n.kind === 'user')) {
@@ -734,7 +737,8 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     else if (e.key === 'F2' && n.kind === 'device' && can(n.devKind)) { e.preventDefault(); devadmin.renameItem(`devices/${n.devKind}/${n.device.id}`, { ...n.device, devKind: n.devKind }, devadmin.DEVICE_KINDS.find((k) => k.kind === n.devKind).one); }
     else if (e.key === 'F2' && n.kind === 'devgroup' && !n.devGroup.builtIn && can('management')) { e.preventDefault(); devadmin.renameGroup(n.devKind, n.devGroup); }
     else if (e.key === 'F2' && n.kind === 'dash' && S.admin) { e.preventDefault(); renameDashboard(n.dash); }
-    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) loadDashboards(); }
+    else if (e.key === 'F2' && n.kind === 'map' && S.admin) { e.preventDefault(); renameMap(n.map); }
+    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) { loadDashboards(); loadMaps(); } }
     else if (isMenuKey(e)) {
       e.preventDefault();
       const r = el.getBoundingClientRect();
