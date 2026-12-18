@@ -408,6 +408,7 @@ function deviceLicenceLine(then) {
 
 /** The page of an area key, or nothing: Visuals and System are for administrators only. */
 export function areaOf(key) {
-  if (key === 'viewitems' || key === 'system') return S.admin ? { viewitems: visualsArea, system: systemArea }[key] : null;
-  return { servers: serversArea, rx: rulesArea, devices: devicesArea, security: securityArea }[key] || null;
+  // A Map, not an object: a key from the address or the browser's storage never reaches a property of Object ("constructor").
+  if (key === 'viewitems' || key === 'system') return S.admin ? new Map([['viewitems', visualsArea], ['system', systemArea]]).get(key) : null;
+  return new Map([['servers', serversArea], ['rx', rulesArea], ['devices', devicesArea], ['security', securityArea]]).get(key) || null;
 }
