@@ -1364,14 +1364,17 @@ dependencies = [
 name = "openxclient"
 version = "0.5.1"
 dependencies = [
+ "aes",
  "axum",
  "axum-server",
  "base64 0.22.1",
  "bytes",
+ "cbc",
  "chrono",
  "flate2",
  "futures",
  "mime_guess",
+ "num-bigint",
  "p12-keystore",
  "rcgen",
  "reqwest",
