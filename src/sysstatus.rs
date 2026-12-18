@@ -640,7 +640,9 @@ impl Inner {
         let own = || rows.iter().filter(|row| row.recorder_id.eq_ignore_ascii_case(&r.id));
         let streams = || own().filter_map(|row| self.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter());
         let bytes = || streams().map(|s| s.bps).sum::<u64>();
-        let recorded = || streams().filter(|s| s.recording).map(|s| s.bps).sum::<u64>();
+        // `RecordingStream` names the stream set up for recording, also while the camera records nothing (on motion,
+        // say): only the cameras recording now count, else Recorded was Incoming wherever one stream serves both.
+        let recorded = || own().filter(|row| row.recording).filter_map(|row| self.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter()).filter(|s| s.recording).map(|s| s.bps).sum::<u64>();
         RecorderOut {
             id: r.id.clone(),
             name: r.name.clone(),
@@ -1581,7 +1583,8 @@ mod tests {
                     }
                     // A token that ran out early: refused once, taken after the renewal.
                     "GetVideoDeviceStatistics" if body.contains("<token>TOKEN#1a1b2c3d") => (500, ASMX_FAULT.into()),
-                    "GetVideoDeviceStatistics" => (200, DEVICE_STATISTICS_REPLY.into()),
+                    // The second camera sends on its recording stream while it records nothing (as on motion only).
+                    "GetVideoDeviceStatistics" => (200, DEVICE_STATISTICS_REPLY.replacen("<BPS>0</BPS>", "<BPS>40000</BPS>", 1)),
                     _ => (404, String::new()),
                 }
             } else {
@@ -1617,8 +1620,8 @@ mod tests {
         assert_eq!(all["counts"], json!({ "recorders": 2, "recordersOk": 1, "cameras": 7, "online": 1, "offline": 1, "unlicensed": 0, "disabled": 2, "unknown": 3, "recording": 1, "storageAlerts": 1 }), "{all}");
         let (gone, one) = (&all["recorders"][0], &all["recorders"][1]);
         assert_eq!((&one["id"], &one["ok"], &one["attach"], &one["connection"], &one["error"], &one["uri"]), (&json!(R1), &json!(true), &json!("Attached"), &json!("Connected"), &Value::Null, &json!(format!("{base}/"))));
-        assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(108_550)));
-        assert_eq!(one["recordedBytesPerSecond"], json!(12_300), "of the streams it records only");
+        assert_eq!((&one["cameras"], &one["camerasOnline"], &one["camerasOffline"], &one["bytesPerSecond"]), (&json!(4), &json!(1), &json!(1), &json!(113_550)));
+        assert_eq!(one["recordedBytesPerSecond"], json!(12_300), "of the cameras recording now only");
         assert_eq!(one["storages"], json!([{ "id": S1, "name": "Local default", "path": "C:\\MediaDatabase", "archive": false, "available": true, "used": 31_418_307_979u64, "free": 793_946_741, "total": 32_212_254_720u64, "percent": 97.5, "level": "bad", "maxSizeMb": 30720, "retainMinutes": 4320 }]));
         assert!(one["at"].is_string() && one["storagesAt"].is_string());
         assert_eq!((&gone["name"], &gone["ok"], &gone["attach"], &gone["cameras"]), (&json!("Rec gone"), &json!(false), &Value::Null, &json!(0)));

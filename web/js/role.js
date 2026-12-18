@@ -250,7 +250,10 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       return fill(body, h('div', { class: 'bar' }, picker), e.status === 501 ? h('ak-empty', { heading: 'Not with this Milestone', text: e.message }) : h('ak-empty', { kind: 'error', heading: 'Could not read the devices', text: e.message }));
     }
     if (away()) return;
-    rows.sort((a, b) => byName(a.deviceName, b.deviceName));
+    // The devices the role may do something on first, then a line, then the others; each part by name. Decided once
+    // when read, so that a row does not jump while it is ticked.
+    for (const d of rows) d.given = Object.values(d.can).some(Boolean);
+    rows.sort((a, b) => Number(b.given) - Number(a.given) || byName(a.deviceName, b.deviceName));
     const READ = 'GENERIC_READ';
     const allKeys = [...new Set([...rows.flatMap((d) => Object.keys(d.can)), ...groups.flatMap((g) => Object.keys(g.values || {}))])];
     const more = (values) => { for (const k of Object.keys(values)) if (!allKeys.includes(k)) allKeys.push(k); };
@@ -392,7 +395,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const paintDevices = () => {
       shown = rows.filter((d) => (!groupName || d.groups.some((p) => p === groupName || p.startsWith(`${groupName} / `))) && matches(`${d.deviceName} ${d.groups.join(' ')}`, term));
       fill(table, shown.length ? h('table', { class: 'matrix' }, head('Device'),
-        h('tbody', {}, shown.slice(0, 400).map((d) => h('tr', { class: isChanged(d) ? 'changed' : '', dataset: { id: d.deviceId } },
+        h('tbody', {}, shown.slice(0, 400).flatMap((d, i, all) => [i && all[i - 1].given && !d.given ? h('tr', { class: 'matrix-gap', 'aria-hidden': 'true' }, h('td', { colspan: keys.length + 1 })) : null, h('tr', { class: isChanged(d) ? 'changed' : '', dataset: { id: d.deviceId } },
           h('th', { scope: 'row' }, h('button', { class: `rowname${d.own ? ' read' : ''}`, type: 'button', dataset: { own: '1' }, 'data-tip': [d.groups.join(', '), d.own ? 'The row shows what is set on the device itself and what comes from elsewhere' : 'Press to read what is set on this device itself'].filter(Boolean).join(' · ') }, d.deviceName)),
           keys.map((k) => {
             const o = origin(d, k);
@@ -402,7 +405,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
             return h('td', { class: `mid${o ? ` o-${o.replace('?', '')}` : ''}`, 'data-tip': o ? tips[o](d, k) : lost },
               o.startsWith('in') ? h('button', { class: 'inh', type: 'button', dataset: { key: k }, 'aria-label': `${d.deviceName}: ${label(k)}, ${tips[o](d, k)}` }, '✓')
                 : k in d.can || (d.own && k in d.own) ? h('ak-check', { checked: shows(d, k) || !!d.own?.[k], label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }) : null, k === 'PLAYBACK' && timed(d) ? limitButton(d, d.deviceName) : null);
-          }))))) : h('ak-empty', { heading: rows.length ? 'No device matches' : 'No devices of this type' }),
+          }))].filter(Boolean)))) : h('ak-empty', { heading: rows.length ? 'No device matches' : 'No devices of this type' }),
         shown.length > 400 ? h('p', { class: 'hint' }, `${shown.length - 400} more. Narrow the search to see them. Column headers still apply to all.`) : null);
     };
     const paintGroups = () => {

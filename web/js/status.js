@@ -261,13 +261,16 @@ function sourceBanners(s) {
   return Object.entries(s.sources || {}).filter(([, v]) => v && v.ok === false).map(([k, v]) => h('ak-banner', { kind: 'bad' }, v.error || `${names[k] || k} could not be read from Milestone.`));
 }
 
+/** Why a camera is not online, in words; nothing for one that is, and for one switched off (its state says it). */
+const whyOf = (row) => { const why = row.state === 'online' ? '' : asShown(row).reason || ''; return /^disabled$/i.test(why) ? '' : why; };
+
 /** The cameras as a table, for those who want the figures. A press on a row opens the camera large. */
 function deviceTable(withRecorder) {
   const table = h('ak-table', { density: 'compact', empty: 'No camera matches', label: 'Cameras', selectable: true, class: 'devices' });
   table.columns = [
     { key: 'name', label: 'Camera', width: '18%' },
     { key: 'state', label: 'State', width: '104px', render: (row) => stateWord(row) },
-    { key: 'reason', label: 'Why', render: (row) => { const why = row.state === 'online' ? '' : asShown(row).reason || ''; return /^disabled$/i.test(why) ? '' : h('span', { 'data-tip': why || null }, why); } },
+    { key: 'reason', label: 'Why', render: (row) => { const why = whyOf(row); return h('span', { 'data-tip': why || null }, why); } },
     // Over all recording servers the server takes the place of codec and frame rate.
     withRecorder ? { key: 'recorderName', label: 'Recording server', width: '18%' } : null,
     { key: 'width', label: 'Resolution', width: '92px', format: (v, row) => (row.width && row.height ? `${row.width} × ${row.height}` : '') },
@@ -276,6 +279,14 @@ function deviceTable(withRecorder) {
     { key: 'bytesPerSecond', label: 'Bitrate', width: '84px', align: 'end', format: (v) => (v ? bitrate(v) : '') },
     { key: 'recording', label: 'Recording', width: '88px', render: (row) => (row.recording ? h('span', { class: 'rec-on' }, 'Recording') : '') },
   ].filter(Boolean).map((c) => ({ ...c, sort: true })); // every column sorts by a press on its head
+  // The column Why only while a row has a reason: an online camera has none.
+  const all = table.columns;
+  const plain = all.filter((c) => c.key !== 'reason');
+  table.show = (rows) => {
+    const want = rows.some((row) => whyOf(row)) ? all : plain;
+    if (table.columns !== want) table.columns = want;
+    table.rows = rows;
+  };
   table.addEventListener('rowclick', (e) => openLive(e.detail));
   // The column it is sorted by is kept in this browser, as that of the plain tables (`sortable`).
   const store = 'oxc.sort.cameras.recorder';
@@ -454,7 +465,7 @@ export function statusPage(main, { chrome, options }) {
       const r = await get(`status/devices?state=${at.state}&q=${encodeURIComponent(at.term)}&page=${at.page}&take=50&sort=name`);
       if (list !== at || mine !== at.asked) return; // an older answer that came late
       tell(at.failed, '');
-      at.table.rows = r.rows;
+      at.table.show(r.rows);
       at.pages.set(r);
     } catch (e) {
       if (list !== at || mine !== at.asked) return;
@@ -640,7 +651,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
     } else if (mode === 'live') showTiles(r.rows);
     else {
       clearTiles();
-      table.rows = r.rows;
+      table.show(r.rows);
       if (!table.isConnected) fill(body, table);
     }
     mark();

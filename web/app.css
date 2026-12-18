@@ -476,6 +476,7 @@
   .matrix { border-collapse: collapse; font-size: 13px; width: 100%; }
   .matrix th, .matrix td { padding: 4px 10px; height: 34px; border-bottom: 1px solid var(--sep); white-space: nowrap; }
   .matrix tbody tr:last-child :is(th, td) { border-bottom: 0; }
+  .matrix tr.matrix-gap td { height: 0; padding: 0; border-bottom: 2px solid var(--sec); opacity: .5; }
   .matrix thead th { position: sticky; top: 0; z-index: 2; background: var(--group); font-weight: 500; color: var(--sec); font-size: 12px; text-align: center; }
   .matrix thead th:first-child, .matrix tbody th { text-align: left; position: sticky; left: 0; background: var(--group); font-weight: 500; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
   .matrix thead th:first-child { z-index: 3; }

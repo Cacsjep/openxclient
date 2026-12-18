@@ -7,6 +7,15 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Fixed
+
+- **Recorded bit rate**: Recorded counts only the cameras that are recording now, so it no longer equals Incoming.
+
+### Changed
+
+- **Device permissions of a role**: The devices the role has permissions on come first, set apart by a line.
+- **Camera list of a recording server**: The column Why shows only when a camera has a reason.
+
 ## [0.5.1] - 2026-12-18
 
 ### Fixed
