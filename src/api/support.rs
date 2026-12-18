@@ -946,6 +946,10 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     for secret in client.iter().flat_map(|c| c.secrets()) {
         cleaner.secret(&secret);
     }
+    // The login of My Milestone kept for the licence page, whatever its length.
+    if let Some(user) = super::licenses::login_kept(&app.store).and_then(|v| v["user"].as_str().map(String::from)) {
+        cleaner.service_password(&user);
+    }
 
     if options.anonymise {
         // First, so that a site or a recording server named like the computer is "host-1" everywhere.
