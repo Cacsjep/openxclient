@@ -14,9 +14,9 @@ The page has two modes; the menu of the round button at the top right leads to t
 - **Viewing**: cameras live, recordings with a timeline, PTZ, snapshots and exports. For everybody who may see
   cameras.
 
-While Milestone is working on tasks (a scan, hardware being added or removed, and the like), the round button carries
-their number, as far as your role lets you see them. Hovering over it shows them, each with its progress, under the
-buttons of its menu.
+While Milestone is working on tasks (a scan, hardware being added or removed, and the like), a second round button
+with their number stands left of it, as far as your role lets you see them. Hovering over it shows them, each with its
+progress. It goes when the tasks are done.
 
 It runs next to Milestone's Management Client and Smart Client and replaces neither. What it covers and what it
 does not is listed item by item on the [feature completeness](../../project/feature-status/) page.

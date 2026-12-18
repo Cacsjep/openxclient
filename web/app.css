@@ -533,6 +533,7 @@
   .rec > button.row:hover:not(:disabled) { background: var(--strip-hover); }
   .stos { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px 28px; padding: 4px 18px 14px calc(var(--row) + 12px); }
   .matrix.lic :is(thead th, td) { text-align: left; } .matrix.lic td { font-variant-numeric: tabular-nums; } .lic-bad { color: var(--red); font-weight: 600; } .lic-v { font-variant-numeric: tabular-nums; user-select: text; }
+  .lic-box > .set-card { margin: 0 0 12px; } .lic-box .matrix-wrap { margin: 6px 0 2px; }
   .lic-note { margin: 10px 0 0; } .lic-note.warn { color: var(--text); } .lic-warn { display: inline-grid; vertical-align: -3px; margin-right: 6px; color: var(--orange); } .lic-warn svg { width: 16px; height: 16px; }
   .status-cams { margin-top: 22px; scroll-margin-top: 60px; }
   .status-box > ak-banner, ak-banner.status-box { margin-bottom: 8px; }
@@ -790,6 +791,7 @@
   .vw-own .tline.mtl { flex: 1; min-width: 0; --text: #fff; --panel: #000; --tl-lane: rgba(255, 255, 255, 0.16); --tl-rec: #3a7a99; --tl-tick: rgba(255, 255, 255, 0.35); --tl-sec: rgba(255, 255, 255, 0.75); --tl-cursor: #fff; --tl-motion: #ff453a; }
   .vw-own-time { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; } @container (max-width: 260px) { .vw-own-time { display: none; } }
   .vw-cell.at-corner > .vw-tools, .vw-cell.big > .vw-tools { right: calc(var(--ctl) + var(--inset) + 10px); }
+  .vw:has(.task-btn:not([hidden])) .vw-cell.at-corner > .vw-tools { right: calc(2 * var(--ctl) + var(--inset) + 18px); }
   .vw-tool { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; }
   .vw-tool svg { width: 16px; height: 16px; } .vw-tool:hover { background: color-mix(in srgb, #fff 22%, transparent); } .vw-tool:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
   .vw-tool.on, .vw-tool.on:hover { background: var(--accent); color: var(--on-fg); }
@@ -837,8 +839,10 @@
   .dial-row { position: relative; display: grid; place-items: center; width: var(--ctl); height: var(--ctl); padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 18px rgba(0, 0, 0, 0.45); color: var(--text); cursor: pointer; outline: 0; animation: dial-out var(--t2) var(--ease) calc(var(--n) * 35ms) backwards; }
   .dial-row svg { width: 20px; height: 20px; pointer-events: none; }
   /* The tasks Milestone is working on: a number on the button, a card under the buttons (tasks.js). */
-  .dial-btn .dial-count { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--fill); color: var(--on-fill); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }
-  .dial-btn[aria-expanded='true'] .dial-count { opacity: 0; }
+  .task-btn { position: relative; } .task-btn[hidden] { display: none; }
+  .task-btn svg { animation: task-turn 2.4s linear infinite; }
+  @keyframes task-turn { to { transform: rotate(-360deg); } }
+  .task-btn .dial-count { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; background: var(--fill); color: var(--on-fill); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }
   .task-card { width: 280px; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 18px rgba(0, 0, 0, 0.45); animation: dial-out var(--t2) var(--ease) backwards; }
   .task-card .cap { margin: 0 0 6px; padding: 0; }
   .task-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
@@ -849,8 +853,8 @@
   .dial-row::after { content: attr(aria-label); position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 6px 10px; border-radius: 9px; background: var(--on-bg); color: var(--on-fg); font-size: 12px; font-weight: 500; white-space: nowrap; pointer-events: none; visibility: hidden; }
   .dial-row:hover::after, .dial-row:focus-visible::after { visibility: visible; } .dial:hover .dial-row:not(:hover)::after { visibility: hidden; }
   @keyframes dial-out { from { opacity: 0; transform: translateY(-14px); } }
-  @media (prefers-reduced-motion: reduce) { .dial-row { animation: none; } .dial-btn svg { transition: none; } }
-  [motion='off'] .dial-row { animation: none; } [motion='off'] .dial-btn svg { transition: none; }
+  @media (prefers-reduced-motion: reduce) { .task-btn svg { animation: none; } .dial-row { animation: none; } .dial-btn svg { transition: none; } }
+  [motion='off'] .task-btn svg { animation: none; } [motion='off'] .dial-row { animation: none; } [motion='off'] .dial-btn svg { transition: none; }
   /* The smart bar (smartbar.js): a field in the upper middle with what it found below, in the colours of the dialogs. */
   dialog.sb { position: fixed; top: 12vh; margin: 0 auto; width: min(640px, calc(100vw - 32px)); max-height: min(70vh, 640px); padding: 0; border: 0; border-radius: var(--pr); background: var(--panel); color: var(--text); box-shadow: var(--shadow); overflow: hidden; flex-direction: column; opacity: 0; transform: translateY(-8px) scale(0.99); transition: opacity var(--t2) var(--ease), transform var(--t2) var(--ease); }
   dialog.sb[open] { display: flex; opacity: 1; transform: none; }
@@ -955,6 +959,7 @@
   .tl-card .sec { color: var(--sec); }
   .tl-card-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
   .bm-form { display: flex; flex-direction: column; gap: 10px; }
+  .bm-form > ak-field { width: 100%; } .bm-form > ak-field textarea { resize: none; } /* as wide as the row of times, and it keeps its size */
   .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
   .bm-span > div { display: flex; flex-direction: column; gap: 4px; }
 

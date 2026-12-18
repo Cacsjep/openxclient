@@ -93,5 +93,10 @@ export async function lockView({ l, names, may = {} }) {
   return outcome === 'removed' ? outcome : '';
 }
 
-/** The span a new lock is shown with first: the export marks when both are set, else a minute before the time shown to a minute after. */
-export const firstSpan = (marks, at) => (marks.from !== null && marks.to !== null ? { from: marks.from, to: marks.to } : { from: at - MINUTE, to: Math.min(Date.now(), at + MINUTE) });
+/** The span a new lock is shown with first: the export marks; one mark alone with a minute after or before it; else a minute before the time shown to a minute after. */
+export const firstSpan = (marks, at) => {
+  if (marks.from !== null && marks.to !== null) return { from: marks.from, to: marks.to };
+  if (marks.from !== null) return { from: marks.from, to: Math.min(Date.now(), marks.from + MINUTE) };
+  if (marks.to !== null) return { from: marks.to - MINUTE, to: marks.to };
+  return { from: at - MINUTE, to: Math.min(Date.now(), at + MINUTE) };
+};

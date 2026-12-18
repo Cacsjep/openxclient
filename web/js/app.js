@@ -10,7 +10,7 @@ import { smartBar, openSmartBar, closeSmartBar } from './smartbar.js';
 import { dial, closeDial } from './dial.js';
 import { offerTour } from './tour.js';
 import { startWall, stopWall, wallViewing } from './wall.js';
-import { startTasks, stopTasks, taskCount, taskCard } from './tasks.js';
+import { startTasks, stopTasks, taskButton } from './tasks.js';
 import * as tree from './tree.js';
 import * as pages from './pages.js';
 import { rolesPage } from './roles.js';
@@ -500,13 +500,13 @@ async function shell({ fresh = false } = {}) {
     // The other mode first: the one that shows needs no entry. The Client Settings are offered in the Viewing mode only.
     // The documentation is the copy of the website that came with the service, when this build carries it. The settings
     // offer "Install as app" when the browser says the page can be installed (a secure address, and not installed yet).
-    return dial(() => [
+    return [taskButton(), dial(() => [
       mode === 'viewing' ? { label: 'Configuration', icon: 'cog', run: () => setMode('config') } : { label: 'Viewing', icon: 'camera', run: () => setMode('viewing') },
       { label: `Smart bar (${client.keys})`, icon: 'search', run: openSmartBar },
       mode === 'viewing' ? { label: 'Client Settings', icon: 'tune', run: () => openSettings({ install: installPrompt ? installApp : null }) } : null,
       S.docs ? { label: 'Documentation', icon: 'help', href: 'docs/index.html' } : null,
       { label: `Sign out ${S.user || ''}`.trim(), icon: 'logout', run: signOut },
-    ], { badge: taskCount(), card: taskCard });
+    ])];
   }
   onView((target) => setMode('viewing', target));
   // The smart bar works in both modes: it switches the mode, opens the settings and signs out as the corner does.

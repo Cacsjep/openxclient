@@ -10,7 +10,7 @@ page and its settings are for members of the Administrators role only.
 ## The page
 
 The button **Statistics** at the bottom of the Overview opens it. Its head is one row: the tabs, the time range (the last hour,
-24 hours, 7 or 30 days, 365 days, or **From … to …**), how much is kept and since when, and **CSV**, which
+24 hours, 7 or 30 days, 365 days, or **From … to …**; until you choose one, the shortest that holds all that is kept), how much is kept and since when, and **CSV**, which
 downloads every series of the open tab in that range.
 
 - **Milestone**: the answer time of the management server (median, 95 % within, slowest), requests a minute and

@@ -1,9 +1,8 @@
 // The one round button of the corner: under the mouse, or at a press, further round buttons come out
 // below it, each with its word as a tooltip to its left. Both modes have it.
 //
-//   dial(items, more)  the button; items() answers [{ label, icon, run(button), href }] anew at every
-//                   opening, null for what is not there. `href` opens in a tab of its own. `more.badge`: an element
-//                   on the button (a number); `more.card()`: an element under the buttons while it is open.
+//   dial(items)     the button; items() answers [{ label, icon, run(button), href }] anew at every
+//                   opening, null for what is not there. `href` opens in a tab of its own.
 //   closeDial()     closes the one that is open, if any
 import { openPopup } from '../kit/kit.js';
 import { h, ic } from './util.js';
@@ -11,7 +10,7 @@ import { h, ic } from './util.js';
 let shut = null;
 export const closeDial = () => shut?.();
 
-export function dial(items, more = {}) {
+export function dial(items) {
   const button = h('button', { class: 'pill icon dial-btn', type: 'button', 'aria-label': 'Menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', prop: { innerHTML: `${ic('more')}${ic('close')}` } });
   let byHover = false; // opened by the mouse passing over it: goes again when the mouse leaves
   let timer = null;
@@ -31,7 +30,7 @@ export function dial(items, more = {}) {
       row.addEventListener('click', () => { shut?.(true); item.run?.(button); });
       return row;
     });
-    const menu = h('div', { class: 'dial', role: 'menu', 'aria-label': 'Menu' }, rows, more.card?.() || null);
+    const menu = h('div', { class: 'dial', role: 'menu', 'aria-label': 'Menu' }, rows);
     document.body.append(menu);
     const gone = (why) => {
       shut = null;
@@ -72,6 +71,5 @@ export function dial(items, more = {}) {
     if (shut) shut();
     open(e.key === 'ArrowUp' ? 'last' : 'first');
   });
-  if (more.badge) button.append(more.badge);
   return button;
 }
