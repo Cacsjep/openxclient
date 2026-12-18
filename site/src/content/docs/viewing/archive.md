@@ -44,7 +44,7 @@ clients: a yellow bookmark icon on the camera's row at its moment, and a thin ye
 pointer on it shows its header, time, description and who made it. Bookmarks set by a rule show the same way.
 
 **Add a bookmark here** (the bookmark button, or **B**) adds one to the selected camera at the time shown: from 10
-seconds before to 30 seconds after, which you can change before it is added. A double press on the icon opens a
+seconds before to 30 seconds after, which you can change before it is added. A press on the icon opens a
 bookmark to change its header, description and times, or to delete it.
 
 What you see and do follows the four bookmark rights of your role on the camera in Milestone (read, create, edit,
@@ -59,7 +59,7 @@ time it spans. The pointer on it shows its header, time, how long it is kept and
 
 **Lock evidence…** (the lock button) locks recordings of the selected camera: the span between the two export marks
 (with one mark only, a minute after the start or before the end), else from a minute before the time shown to a minute after. In the dialog you can tick the other
-cameras shown, change the times (at most 31 days), and keep it until it is lifted or until a day you choose. A double
+cameras shown, change the times (at most 31 days), and keep it until it is lifted or until a day you choose. A
 press on the lock icon opens the lock; **Lift**, pressed twice, takes it away.
 
 What you see and do follows the evidence lock rights of your role on the camera in Milestone (read, create and

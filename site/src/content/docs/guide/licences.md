@@ -10,10 +10,8 @@ Management Client, and the site of the management server:
 
 - **Licence**: the product, the **software licence code**, Milestone Care and whether activation is automatic.
   Milestone does not say which login of My Milestone automatic activation uses.
-- **Site**: its **name** and **description**, which you can change and save as on the other settings pages
-  (Milestone lets nothing else of a site be changed). Every change is in Activity.
-- **Management server**: its version, computer, time zone, the account it runs as and when it last reported its
-  state.
+- **Management server**: the **site name**, which you can change and save as on the other settings pages (every
+  change is in Activity), and its version, computer and time zone.
 - **Installed products** with their licence codes and expiration dates.
 - **Licences of all sites**: per licence type how many are activated.
 - **Licences of this site**: activated, changes without activation, in grace period, grace period expired, without

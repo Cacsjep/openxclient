@@ -1,12 +1,12 @@
-// The page "Licence and system": the licence (as Management Client's "License information" has it) and the site of the
-// management server (name and description to change, the rest to read), all as cards on one page. Also the
+// The page "Licence and system": the licence (as Management Client's "License information" has it) and the management
+// server (the site's name to change, its version, computer and time zone to read), all as cards on one page. Also the
 // figure on the Overview and the line before a hardware is added. The software licence code comes
 // from the service in full only for administrators; the card and the line never get one.
 import { h, fill, icon, ic, when, toast } from './util.js';
 import { get, post } from './api.js';
 import { sortable, formDialog, confirmDialog, menuAt, field } from './ui.js';
 import { S } from './state.js';
-import { chosen, rowsOf, section, card, cards, fact, day as dayAndTime } from './sheet.js';
+import { chosen, rowsOf, section, card, fact } from './sheet.js';
 import { pane, NAME_AT_MOST } from './device.js';
 
 const EVERY = 60000;
@@ -94,7 +94,7 @@ function activation(last, shown) {
   return [h('button', { class: 'pill primary', type: 'button', onclick: online }, 'Activate online…'), more];
 }
 
-const SITE_FIELDS = [['Site', 'General', 'name', 'Name', { maxLength: NAME_AT_MOST }], ['Site', 'General', 'description', 'Description', { maxLength: 400 }]];
+const SITE_FIELDS = [['Site', 'General', 'name', 'Site name', { maxLength: NAME_AT_MOST }]];
 
 export function licensePage(main, { chrome }) {
   let last = {};
@@ -117,10 +117,8 @@ export function licensePage(main, { chrome }) {
   const page = (cfg, x) => {
     draw();
     const site = cfg.site;
-    return [head, cards(licenceCard,
-      site ? section('Site', rowsOf(entries(cfg), 'Site', 'General', x)) : null,
-      site ? section('Management server', fact('Version', site.version), fact('Computer', site.computer), fact('Domain', site.domain), fact('Time zone', site.timeZone),
-        fact('Runs as', site.account), fact('Parent site', site.parent), fact('Last status handshake', dayAndTime(site.handshake)), fact('Changed', dayAndTime(site.modified))) : null), box];
+    return [head, h('div', { class: 'set-cards lic-top' }, licenceCard,
+      site ? section('Management server', rowsOf(entries(cfg), 'Site', 'General', x), fact('Version', site.version), fact('Computer', site.computer), fact('Time zone', site.timeZone)) : null), box];
   };
   const side = pane({ tabs: [['all', 'Licence and system']], store: 'oxc.system.tab', base: 'site', own: 'site', parts: new Set(), locked: false,
     read: async () => { const [cfg] = await Promise.all([get('site').catch(() => ({ site: null })), readLicences()]); return cfg; },
