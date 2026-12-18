@@ -1526,23 +1526,23 @@
   .dash-fit { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; }
   .dash { position: relative; background: var(--panel); container-type: size; }
   .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
-  .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; container-type: size; }
+  .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
   .dw > * { min-height: 0; }
   .dw-text, .dw-alarms .dw-list, .dw-state .dw-list { overflow: hidden; }
   .dw { overflow: hidden; }
   .dw:not(.dw-button):not(.dw-web):not(.dw-image) { background: var(--group); background-clip: padding-box; border: 3px solid transparent; border-radius: calc(var(--r) + 3px); padding: 6px 9px; }
-  .dw-title { color: var(--sec); font-size: clamp(11px, 7cqmin, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dw-title { color: var(--sec); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dw-sub { color: var(--sec); font-size: 12px; }
   .dw-said { flex: 1; display: grid; place-content: center; justify-items: center; gap: 6px; text-align: center; }
   .dw-said svg { width: 22px; height: 22px; }
-  .dw-time { font-size: clamp(12px, min(60cqh, 22cqw), 200px); font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+  .dw-time { font-size: 13px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
   .dw-button { padding: 6px; }
-  .dw-button > button { flex: 1; border: 0; border-radius: calc(var(--r) * 1.5); font: inherit; font-size: clamp(11px, min(32cqh, 13cqw), 96px); font-weight: 600; cursor: pointer; color: #fff; padding: 6px; overflow: hidden; overflow-wrap: anywhere; line-height: 1.15; }
+  .dw-button > button { flex: 1; border: 0; border-radius: calc(var(--r) * 1.5); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; padding: 6px; overflow: hidden; overflow-wrap: anywhere; line-height: 1.15; }
   .dw-button > button:hover { filter: brightness(1.1); } .dw-button > button:active { filter: brightness(.9); } .dw-button > button:disabled { opacity: .6; cursor: progress; }
   .dw-button > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .c-red { background: var(--red); } .c-orange { background: var(--orange); } .c-green { background: var(--green); } .c-blue { background: var(--blue); } .c-grey { background: var(--surface); color: var(--text) !important; }
-  .dw-list { display: flex; flex-direction: column; gap: 4px; font-size: clamp(11px, 6cqmin, 20px); }
-  .dw-list svg { width: 1.1em; height: 1.1em; }
+  .dw-list { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .dw-list svg { width: 14px; height: 14px; }
   .dw-alarm { display: flex; gap: 8px; align-items: center; border: 0; background: none; color: var(--text); font: inherit; text-align: left; padding: 2px 0; cursor: pointer; }
   .dw-alarm:hover .dw-grow { text-decoration: underline; }
   .dw-grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

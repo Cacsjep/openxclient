@@ -1458,8 +1458,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   priority first, a press opens it), State (recording servers or cameras, of `status/system`), Image (a picture uploaded,
   kept in the dashboard: PNG, JPEG, WebP or GIF, made at most 1600 px and about 600 KB by the page, never an SVG, `picture`;
   or one of another site, loaded again every 5 s to an hour). No audio stream (owner's decision, 2026-12-18). 40 widgets at
-  most. Each kind has a least size (`KINDS` of `dashboard.js`); its text grows and shrinks with the widget (container
-  queries). The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
+  most. Each kind has a least size (`KINDS` of `dashboard.js`); its text is at most 13 px whatever its size
+  (owner's decision, 2026-12-18). The editor draws every widget as it will show, with live readings, but nothing pressed and no picture loaded again.
 - **Pictures of other sites** are loaded by the viewer's browser, never by the service (no proxy: that would be a
   call to an address from a request, 0.7), with `referrerpolicy="no-referrer"` and the site's host in a corner. Only `https`;
   never an address of this computer or of the host the page was opened with (checked at the save and again before it is

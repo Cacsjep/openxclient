@@ -45,7 +45,7 @@ is gone.". **Take the dashboard out** is in the menu of its cell; administrators
 | **State** | The recording servers (connected or not), or the cameras (online, offline, recording). |
 | **Image** | A picture you upload (a floor plan, a logo, a notice), kept with the dashboard and shown without any other site; or a picture from an address, loaded again every few seconds to every hour, for example a weather radar. An uploaded picture is made smaller in the browser first. |
 
-The text of a widget grows and shrinks with its size. The editor shows every widget as it will look.
+The editor shows every widget as it will look.
 
 ## Where a dashboard is kept
 
