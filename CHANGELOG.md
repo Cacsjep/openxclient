@@ -7,6 +7,12 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-18
+
+### Fixed
+
+- **Service stop**: The service stops within its time again, so an upgrade no longer hangs on "stopping" and needs the process ended by hand.
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

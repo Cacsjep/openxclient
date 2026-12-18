@@ -170,7 +170,7 @@ fn main() {
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    if let Err(e) = runtime().block_on(run(args, stop)) {
+    if let Err(e) = run_to_the_end(run(args, stop)) {
         eprintln!("{e}");
         std::process::exit(1);
     }
@@ -178,6 +178,19 @@ fn main() {
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("the runtime starts")
+}
+
+/// How long blocking work (a name lookup, a file) still running after the service has stopped is waited for. A
+/// dropped runtime waits for it without end, and the service manager was told "stopping" all the while: an
+/// upgrade gave up after 30 s and the process had to be ended by hand.
+const LEFT_BEHIND_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Runs `work` on a runtime of its own and ends that runtime within `LEFT_BEHIND_AFTER`.
+fn run_to_the_end<T>(work: impl std::future::Future<Output = T>) -> T {
+    let runtime = runtime();
+    let result = runtime.block_on(work);
+    runtime.shutdown_timeout(LEFT_BEHIND_AFTER);
+    result
 }
 
 /// Serves until `stop` is done. An error is a sentence about why it could not start.
@@ -480,7 +493,7 @@ mod service {
                 }
             });
         };
-        let result = super::runtime().block_on(super::run(args, stop));
+        let result = super::run_to_the_end(super::run(args, stop));
         let mut stopped = stopped.lock().unwrap_or_else(|e| e.into_inner());
         *stopped = true;
         let _ = handle.set_service_status(status(ServiceState::Stopped, if result.is_ok() { 0 } else { 1 }, 0));
@@ -490,6 +503,17 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_the_service_does_not_wait_for_blocking_work_that_hangs() {
+        let began = std::time::Instant::now();
+        let answer = run_to_the_end(async {
+            tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(60)));
+            7
+        });
+        assert_eq!(answer, 7);
+        assert!(began.elapsed() < LEFT_BEHIND_AFTER + std::time::Duration::from_secs(3), "took {:?}", began.elapsed());
+    }
 
     #[test]
     fn a_setting_comes_from_the_command_line_then_the_new_variable_then_the_old_one() {
