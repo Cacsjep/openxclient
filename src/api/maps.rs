@@ -350,10 +350,12 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
 
 /// Writes a new map, unless there are as many as there may be or one has its name.
 fn write_new(app: &App, m: &mut Map) -> Result<(), ApiError> {
-    write_new_in(&app.store, m)
+    write_new_in(&app.store, m, None)
 }
 
-fn write_new_in(store: &crate::store::Store, m: &mut Map) -> Result<(), ApiError> {
+/// With a picture (a copy): the room the pictures take is asked here, under the same lock that writes it, and the map and
+/// its picture are written in one transaction.
+fn write_new_in(store: &crate::store::Store, m: &mut Map, picture: Option<&(String, Vec<u8>)>) -> Result<(), ApiError> {
     let _editing = store.editing();
     let all = store.map_heads();
     if all.len() >= MAPS_AT_MOST {
@@ -362,7 +364,16 @@ fn write_new_in(store: &crate::store::Store, m: &mut Map) -> Result<(), ApiError
     if all.iter().any(|x| x.1.eq_ignore_ascii_case(&m.name)) {
         return Err(conflict(format!("A map named “{}” exists already.", m.name)));
     }
-    kept(store.try_save_map(m))
+    match picture {
+        None => kept(store.try_save_map(m)),
+        Some((mime, data)) => {
+            let (count, size) = store.map_pictures_size();
+            if count >= PICTURES_COUNT_AT_MOST || size + i64::try_from(data.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST {
+                return Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first."));
+            }
+            kept(store.try_save_map_with_picture(m, (mime.as_str(), data.as_slice())))
+        }
+    }
 }
 
 /// `GET /api/viewitems/maps`: every map without its items, with the names of Milestone's roles.
@@ -433,22 +444,14 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     // The picture is copied with the plan, as long as the pictures take no more room than they may.
     let store = app.store.clone();
     let from_id = from.id;
-    let (picture, taken) = tokio::task::spawn_blocking(move || (store.map_picture(from_id), store.map_pictures_size().1)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be read"))?;
+    let picture = tokio::task::spawn_blocking(move || store.map_picture(from_id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be read"))?;
     let picture = picture.filter(|_| !from.picture.is_empty());
-    if picture.as_ref().is_some_and(|p| taken + i64::try_from(p.1.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST) {
-        let e = conflict("The pictures of the floor plans take as much room as they may. Remove one first.");
-        note_refused(&app, &who, "Map copied", &from.name, &e);
-        return Err(e);
-    }
     if picture.is_none() {
         m.picture = String::new();
     }
     let store = app.store.clone();
     let (written, m) = tokio::task::spawn_blocking(move || {
-        let written = write_new_in(&store, &mut m).and_then(|()| match &picture {
-            Some((mime, data)) => kept(store.try_save_map_picture(m.id, mime, data)),
-            None => Ok(()),
-        });
+        let written = write_new_in(&store, &mut m, picture.as_ref());
         (written, m)
     })
     .await
@@ -462,7 +465,10 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "map changes", CHANGES_A_MINUTE)?;
     let m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
-    let written = kept(app.store.try_delete_map(id));
+    let written = {
+        let _editing = app.store.editing();
+        kept(app.store.try_delete_map(id))
+    };
     note(&app, &who, "Map deleted", &m.name, &written);
     written?;
     super::done()
@@ -537,7 +543,7 @@ fn picture_checked(bytes: &[u8]) -> Result<(&'static str, u32, u32), String> {
 /// `PUT /api/viewitems/maps/{id}/picture`: the picture of a floor plan, as the bytes of the file in the body. Sets or replaces.
 pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> R {
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
-    let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
+    let before = app.store.map(id).ok_or_else(|| { let e = not_found(WHAT); note_refused(&app, &who, "Map picture set", &id.to_string(), &e); e })?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map picture set", &before.name, &e); e };
     // Bytes, not a form: a page of another site cannot send this type without asking first.
     if headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/octet-stream") {
@@ -558,10 +564,10 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
             None => Err(not_found(WHAT)),
             Some(_) if !has && count >= PICTURES_COUNT_AT_MOST => Err(conflict(format!("There are {PICTURES_COUNT_AT_MOST} pictures already, the most there may be."))),
             Some(_) if size - old + i64::try_from(bytes.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
-            Some(mut m) => kept(store.try_save_map_picture(id, mime, &bytes)).and_then(|()| {
+            Some(mut m) => {
                 m.picture = Uuid::new_v4().simple().to_string();
-                kept(store.try_save_map(&mut m)).map(|()| m)
-            }),
+                kept(store.try_save_map_with_picture(&mut m, (mime, &bytes[..]))).map(|()| m)
+            }
         }
     })
     .await
@@ -573,7 +579,7 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
 /// `DELETE /api/viewitems/maps/{id}/picture`: the picture away; the cameras and links stay where they are.
 pub async fn picture_remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
-    let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
+    let before = app.store.map(id).ok_or_else(|| { let e = not_found(WHAT); note_refused(&app, &who, "Map picture removed", &id.to_string(), &e); e })?;
     let written = {
         let _editing = app.store.editing();
         match app.store.map(id) {

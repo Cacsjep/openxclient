@@ -37,7 +37,7 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
     const out = [];
     const group = (title, items, kind) => {
       if (!items.length) return;
-      out.push(h('div', { class: 'mp-sg', role: 'presentation' }, title));
+      out.push(h('div', { class: 'mp-sh', role: 'presentation' }, title));
       for (const item of items) {
         const row = h('button', { type: 'button', class: 'mp-so', role: 'option', 'aria-selected': 'false', tabindex: '-1', onmousedown: (e) => e.preventDefault(), onclick: () => choose(item, kind) },
           mi(item.icon || 'cam'), h('span', { class: 'mp-st2' }, h('span', { class: 'mp-rt' }, item.label), item.sub ? h('small', {}, item.sub) : null));
@@ -47,7 +47,7 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
     };
     if (places && text) {
       if (found?.text === text && found.items) group('Places', found.items, 'places');
-      else if (busy) out.push(h('div', { class: 'mp-sg' }, 'Looking for places…'));
+      else if (busy) out.push(h('div', { class: 'mp-sh' }, 'Looking for places…'));
       else out.push(h('div', { class: 'mp-sn mp-first' }, mi('pin'), found?.text === text && found.said ? found.said : 'Press Enter to look for places with this name.'));
       if (found?.text === text && found.items && !found.items.length) out.push(h('div', { class: 'mp-sn' }, 'No place has this name.'));
     }
@@ -57,7 +57,7 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
       any ||= items.length > 0;
       group(g.title, items, g.title);
     }
-    if (!any && !(places && text)) out.push(h('div', { class: 'mp-sg' }, text ? 'Nothing found' : 'Nothing on this map yet'));
+    if (!any && !(places && text)) out.push(h('div', { class: 'mp-sh' }, text ? 'Nothing found' : 'Nothing on this map yet'));
     out.push(h('div', { class: 'mp-sn' }, note));
     list.replaceChildren(...out);
   }

@@ -18,6 +18,9 @@ export const GRID_AT_MOST = 16;
 /** The address of the picture of a plan this user sees; the token of the map makes the browser ask again after a change. */
 export const pictureOf = (m) => (m.picture ? `api/viewing/maps/${encodeURIComponent(m.id)}/picture?v=${encodeURIComponent(m.picture)}` : '');
 
+/** Whether a start { x, y } lies on a map of the kind: a share of the picture of a plan, a longitude and a latitude of a map. */
+const onMap = (p, kind) => (kind === 'geo' ? Math.abs(p.x) <= 180 && Math.abs(p.y) <= 90 : p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+
 /**
  * The map `id` for a tab: `pos` { x, y, zoom } where a link begins it, `trail` [{ id, name }] the maps passed to reach it,
  * `open(id, start, trail)` to show another map in the same tab, `named(name)` when its name is known,
@@ -29,7 +32,9 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
   let plan = null;
   let stopStates = null;
   let live = null; // { camera, view, panel }
-  const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('map'), text));
+  // A map that is gone keeps the way back: the page of the map before it.
+  const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('map'), text,
+    trail.length ? h('button', { type: 'button', class: 'pill', onclick: () => open(trail[trail.length - 1].id, null, trail.slice(0, -1)) }, `Back to ${trail[trail.length - 1].name}`) : null));
 
   const closeLive = () => { if (live) { live.view.destroy(); live.panel.remove(); live = null; } };
   function showLive(c) {
@@ -83,7 +88,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     const trailEl = trailPanel(map);
     if (trailEl) plan.el.append(trailEl);
     el.replaceChildren(plan.el);
-    if (pos) plan.look(pos);
+    if (pos && onMap(pos, map.kind)) plan.look(pos);
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
   }, (e) => {
     if (!over) say(e.status === 404 ? 'This map is gone.' : e.status === 403 ? 'This map is not shared with you.' : e.message);

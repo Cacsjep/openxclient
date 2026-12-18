@@ -25,22 +25,35 @@ export function niceLength(perPixel, most = 120) {
 }
 
 /**
- * Gathers points that lie within one `cell` (pixels) of each other on the screen. `points` are { id, px, py }; the ids in `keep`
- * are never gathered (a chosen camera). Answers { clusters: [{ x, y, ids }] }: x and y the middle of the members in pixels, and
- * only groups of two or more; the others stay as they are. Every point is in at most one cluster.
+ * Gathers points that lie within `cell` pixels of each other on the screen (a point joins a group when it is that near to
+ * one member of it). `points` are { id, px, py }; the ids in `keep` are never gathered (a chosen camera). Answers
+ * { clusters: [{ x, y, ids }] }: x and y the middle of the members in pixels, and only groups of two or more; the others stay
+ * as they are. Every point is in at most one cluster.
  */
 export function clusterPoints(points, cell, keep = new Set()) {
   const grid = new Map();
-  for (const p of points) {
-    if (keep.has(p.id) || !Number.isFinite(p.px) || !Number.isFinite(p.py)) continue;
-    const key = `${Math.floor(p.px / cell)}:${Math.floor(p.py / cell)}`;
-    const group = grid.get(key);
-    if (group) group.push(p); else grid.set(key, [p]);
-  }
+  const list = points.filter((p) => !keep.has(p.id) && Number.isFinite(p.px) && Number.isFinite(p.py));
+  const parent = list.map((_, i) => i);
+  const root = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  list.forEach((p, i) => {
+    const cx = Math.floor(p.px / cell);
+    const cy = Math.floor(p.py / cell);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const j of grid.get(`${cx + dx}:${cy + dy}`) || []) {
+          if (Math.hypot(list[j].px - p.px, list[j].py - p.py) <= cell) parent[root(i)] = root(j);
+        }
+      }
+    }
+    const key = `${cx}:${cy}`;
+    if (grid.has(key)) grid.get(key).push(i); else grid.set(key, [i]);
+  });
+  const groups = new Map();
+  list.forEach((p, i) => { const k = root(i); if (groups.has(k)) groups.get(k).push(p); else groups.set(k, [p]); });
   const clusters = [];
-  for (const group of grid.values()) {
+  for (const group of groups.values()) {
     if (group.length < 2) continue;
-    clusters.push({ x: group.reduce((a, p) => a + p.px, 0) / group.length, y: group.reduce((a, p) => a + p.py, 0) / group.length, ids: group.map((p) => p.id) });
+    clusters.push({ x: group.reduce((t, p) => t + p.px, 0) / group.length, y: group.reduce((t, p) => t + p.py, 0) / group.length, ids: group.map((p) => p.id) });
   }
   return { clusters };
 }

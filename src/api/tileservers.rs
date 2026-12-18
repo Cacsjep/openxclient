@@ -50,8 +50,12 @@ pub fn is_public(ip: IpAddr) -> bool {
         }
         IpAddr::V6(a) => {
             let s = a.segments();
-            // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address: it decides.
-            let inner = if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || s[0] == 0x2002 {
+            // The local-use NAT64 prefix 64:ff9b:1::/48 reaches addresses of the network of the provider's own gateway.
+            if s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1 {
+                return false;
+            }
+            // NAT64 (64:ff9b::/96), the IPv4-compatible form (::a.b.c.d) and 6to4 (2002::/16) carry an IPv4 address: it decides.
+            let inner = if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || s[..6] == [0; 6] || s[0] == 0x2002 {
                 let v4 = if s[0] == 0x2002 { [(s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8] } else { [(s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8] };
                 Some(IpAddr::from(v4))
             } else {
@@ -227,8 +231,10 @@ fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own_host: Op
         Some("") => None,
         Some(id) => {
             let id = Uuid::parse_str(id).map_err(|_| bad("The dark entry is named by its id."))?;
-            let other = others.iter().find(|o| o.id == id && o.id != before.id).ok_or_else(|| bad("The dark entry is not one of the tile servers."))?;
-            if other.dark.is_some() || others.iter().any(|o| o.dark == Some(before.id)) {
+            if !others.iter().any(|o| o.id == id && o.id != before.id) {
+                return Err(bad("The dark entry is not one of the tile servers."));
+            }
+            if !pair_ok(others, before.id, id) {
                 return Err(bad("An entry is the light one or the dark one of a pair, not both."));
             }
             Some(id)
@@ -239,6 +245,12 @@ fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own_host: Op
     }
     let active = asked.active.unwrap_or(before.active);
     Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, key_set, dark, geocoder, active, modified: before.modified }, key))
+}
+
+/// Whether `dark` may be the dark entry of `id` among `all`: it has none of its own, `id` is nobody's dark one, and it
+/// is nobody else's dark one.
+fn pair_ok(all: &[TileServer], id: Uuid, dark: Uuid) -> bool {
+    all.iter().find(|o| o.id == dark).is_some_and(|o| o.dark.is_none()) && !all.iter().any(|o| o.dark == Some(id) || (o.id != id && o.dark == Some(dark)))
 }
 
 /// An entry in words, for Activity: its kind, the host (never the whole address, never the key).
@@ -295,6 +307,10 @@ fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTim
     }
     if all.iter().any(|x| x.id != t.id && x.name.eq_ignore_ascii_case(&t.name)) {
         return Err(conflict(format!("A tile server named “{}” exists already.", t.name)));
+    }
+    // The pair was checked against the list read before: it is checked again against this one.
+    if t.dark.is_some_and(|d| d == t.id || !pair_ok(&all, t.id, d)) {
+        return Err(conflict(format!("The dark entry of this tile server was changed by somebody else meanwhile. {OPEN_AGAIN}")));
     }
     // The entry and the end of the earlier active one are written together: never two are the active one.
     let mut others: Vec<TileServer> = if t.active { all.into_iter().filter(|x| x.id != t.id && x.active).collect() } else { vec![] };
@@ -444,10 +460,10 @@ mod tests {
         for ip in not_public {
             assert!(!is_public(ip), "{ip}");
         }
-        for ip in ["127.0.0.1", "169.254.1.1", "100.100.1.1", "0.1.2.3", "198.18.0.1", "192.0.0.8", "240.0.0.1", "::1", "::", "fc00::1", "fe80::1", "ff02::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b::a00:1", "2002:c0a8:101::"] {
+        for ip in ["127.0.0.1", "169.254.1.1", "100.100.1.1", "0.1.2.3", "198.18.0.1", "192.0.0.8", "240.0.0.1", "::1", "::", "fc00::1", "fe80::1", "ff02::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b::a00:1", "2002:c0a8:101::", "::a00:1", "::7f00:1", "64:ff9b:1::1", "64:ff9b:1:ffff::8"] {
             assert!(!is_public(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["8.8.8.8", "203.0.113.9", "198.51.100.4", "192.0.2.1", "2001:db8::1", "2606:4700::1111", "::ffff:8.8.8.8"] {
+        for ip in ["8.8.8.8", "203.0.113.9", "198.51.100.4", "192.0.2.1", "2001:db8::1", "2606:4700::1111", "::ffff:8.8.8.8", "::808:808"] {
             assert!(is_public(ip.parse().unwrap()), "{ip}");
         }
     }
@@ -461,6 +477,11 @@ mod tests {
         assert_eq!(shaped(ask(json!({ "dark": dark.id.to_string() })), &light, &others, None).unwrap().0.dark, Some(dark.id));
         assert!(shaped(ask(json!({ "dark": Uuid::new_v4().to_string() })), &light, &others, None).is_err(), "not an entry");
         assert!(shaped(ask(json!({ "dark": light.id.to_string() })), &light, std::slice::from_ref(&light), None).is_err(), "not itself");
+        assert!(pair_ok(std::slice::from_ref(&dark), light.id, dark.id));
+        assert!(!pair_ok(std::slice::from_ref(&dark), light.id, Uuid::new_v4()), "gone meanwhile");
+        assert!(!pair_ok(&[TileServer { dark: Some(Uuid::new_v4()), ..dark.clone() }], light.id, dark.id), "became a light one meanwhile");
+        assert!(!pair_ok(&[dark.clone(), TileServer { dark: Some(light.id), ..entry("Other") }], light.id, dark.id), "became a dark one meanwhile");
+        assert!(!pair_ok(&[dark.clone(), TileServer { dark: Some(dark.id), ..entry("Other") }], light.id, dark.id), "taken as dark one by another");
         let paired = TileServer { dark: Some(Uuid::new_v4()), ..dark.clone() };
         assert!(shaped(ask(json!({ "dark": paired.id.to_string() })), &light, &[paired], None).is_err(), "a dark one that has a dark one");
         let takes = TileServer { dark: Some(light.id), ..dark.clone() };

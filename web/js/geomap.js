@@ -58,6 +58,8 @@ export function geoSurface({ moved = () => {} }) {
   let frame = 0;
   let asked = 0;
   let panned = 0;
+  let failed = 0; // requests of the tile server that failed since a tile last came (a missing tile, 404, is no failure)
+  let failing = false; // the sentence about it is shown
   let panning = true; // the drag moves the map; off while an area is drawn by a drag
 
   const say = (...children) => { notice.hidden = !children.length; notice.replaceChildren(...children); };
@@ -75,6 +77,8 @@ export function geoSurface({ moved = () => {} }) {
       const style = await styleOf(entry);
       if (dead || mine !== asked) return;
       usedId = wanted;
+      failed = 0;
+      failing = false;
       map.setStyle(style, { diff: false });
       attribution.hidden = !entry?.attribution;
       attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
@@ -112,7 +116,17 @@ export function geoSurface({ moved = () => {} }) {
     map.on('move', tell);
     map.on('dragend', () => { panned = performance.now(); });
     map.on('resize', tell);
-    map.on('error', () => {}); // a tile that is not there is a hole in the map, not a reason to stop
+    // A tile that is not there is a hole in the map, not a reason to stop; several requests that fail are said once.
+    map.on('error', (e) => {
+      if ([404, 410].includes(e?.error?.status) || !entryNow() || failing || ++failed < 3) return;
+      failing = true;
+      say(h('b', {}, 'The tile server did not answer. Check it under Tile Servers.'));
+    });
+    map.on('data', (e) => {
+      if (e.dataType !== 'source' || !e.tile) return;
+      failed = 0;
+      if (failing) { failing = false; say(); }
+    });
     attribution.hidden = !entry?.attribution;
     attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
     if (entry) say(); else noEntry();

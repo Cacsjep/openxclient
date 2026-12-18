@@ -11,7 +11,7 @@ import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
-import { cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
+import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
 export const PICTURE_AT_MOST = 6 * 1024 * 1024;
 
@@ -128,11 +128,12 @@ export async function deleteMap(m) {
     run: async () => { await del(`viewitems/maps/${m.id}`); await loadMaps(); } });
   if (!done) return;
   toast(`Deleted “${m.name}”`, { kind: 'ok' });
-  if (shownId === m.id) go('maplist');
+  if (shownId === m.id) { forgetEdits(); go('maplist'); }
 }
 
 let shownId = null; // the map whose page is open
 let renamed = () => {}; // that page reads its map again after a rename from the tree
+let forgetEdits = () => {}; // that page drops its unsaved changes: its map is gone, so nobody is asked to save them
 
 // ---------- the list
 
@@ -205,7 +206,19 @@ export function mapPage(main, { chrome, param: id }) {
       fill(body, h('ak-empty', { heading: e.message }));
     }
   };
-  renamed = (changed) => { if (changed === id && main.isConnected && !edits.dirty()) read(); };
+  renamed = async (changed) => {
+    if (changed !== id || !main.isConnected) return;
+    if (!edits.dirty()) return read();
+    // The changes stay; the name and `modified` are the new ones, so that Save does not meet a conflict.
+    try {
+      const r = await get(`viewitems/maps/${id}`);
+      if (over || !item) return undefined;
+      item = { ...item, name: r.map.name, modified: r.map.modified };
+      chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
+    } catch { /* the map is read again at the next save or open */ }
+    return undefined;
+  };
+  forgetEdits = () => { for (const key of Object.keys(edits.changes)) delete edits.changes[key]; edits.mark(); };
   const actions = () => [
     h('button', { class: 'pill', type: 'button', onclick: () => copyMap(item) }, 'Copy'),
     h('button', { class: 'pill', type: 'button', onclick: () => deleteMap(item) }, 'Delete'),
@@ -269,12 +282,18 @@ export function mapPage(main, { chrome, param: id }) {
     plan?.stop();
     stopStates?.();
     const addLink = h('button', { class: 'pill', type: 'button', onclick: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) }, icon('plus'), 'Add a link');
+    const addCamera = h('button', { class: 'pill', type: 'button', onclick: async () => {
+      await loadCameraNames();
+      const got = await pickDialog({ title: 'Add cameras', primary: 'Add', need: 'Tick at least one camera.', placeholder: 'Search cameras…', empty: 'No camera matches.', label: 'Cameras', many: true,
+        items: cameraList().map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })) });
+      if (got?.length && !over) plan.addHere(got.map((c) => ({ id: c.id, name: c.name })));
+    } }, icon('plus'), 'Add cameras…');
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
-    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addLink),
+    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addCamera, addLink),
       h('div', { class: 'mp-editor' }, plan.el), edits.bar);
     edits.mark();
   }
@@ -283,5 +302,5 @@ export function mapPage(main, { chrome, param: id }) {
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   needMaps();
   read();
-  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { over = true; if (shownId === id) shownId = null; renamed = () => {}; offList(); stopStates?.(); plan?.stop(); } };
+  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { over = true; if (shownId === id) shownId = null; renamed = () => {}; forgetEdits = () => {}; offList(); stopStates?.(); plan?.stop(); } };
 }
