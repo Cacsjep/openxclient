@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 ### Added
 
 - **Privacy masks**: Cameras with a privacy mask are shown with the mask painted over the picture; who may lift masks can lift the liftable ones.
