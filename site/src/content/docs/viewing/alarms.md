@@ -3,9 +3,13 @@ title: Alarms
 description: The alarms of XProtect in the Viewing mode of OpenXClient. The list, the number of new alarms, an alarm and its cameras, acknowledge, put on hold, close, assign, change the priority and comment, and the alarm statistics.
 ---
 
-The alarms of XProtect are in the Viewing mode. The switch **Cameras** | **Alarms** at the bottom of the side
-changes what the side shows; the browser remembers the choice. **Alarms** carries the number of new alarms you
-may see; with none, there is no number.
+The alarms of XProtect are in the Viewing mode. A strip at the bottom of the side names the newest new alarm (its
+name and source) and the number of new alarms you may see, in the colour of the highest priority among them (High red,
+Medium orange, Low grey). With none it says **Alarms** alone.
+
+A press on the strip, **Enter** or **Space** on it, or **Alt+A** anywhere in the Viewing mode slides the list of alarms
+up over the cameras. A press on its head, **Esc** or **Alt+A** again lets it down. The browser remembers whether it was
+open. When the side is folded away, the tab at the left edge shows the bell and the number while there are new alarms.
 
 Milestone decides which alarms you see and what you may do with them: OpenXClient asks with your own login.
 Alarms need the Alarm Manager in the licence of XProtect. Without it, or without the permission of your role, the
@@ -18,7 +22,7 @@ The newest alarm comes first. Each row is one line: an icon for the state (a bel
 Medium orange, Low grey), the name of the alarm (bold while it is new) and its time. Point at a row to read its
 priority, state and source.
 
-![The list of alarms beside a view, with the number of new alarms on the switch](../../../assets/screens/alarms.png)
+![The list of alarms beside a view, with the number of new alarms](../../../assets/screens/alarms.png)
 
 - **Search alarms…** finds alarms by name, message and source (**Ctrl+F** while the list is shown).
 - The state beside it: **Open** (New, In progress and On hold together; the start), **New**, **In progress**,
@@ -86,7 +90,8 @@ More than 20,000 alarms in a range are not counted: the newest ones are, and a s
 
 The list follows XProtect every 5 seconds while the Viewing mode is on the screen and the browser tab is in sight.
 A new alarm shows a message "New alarm: <name> – <source>"; a press on it opens the alarm. Several at once are one
-message ("3 new alarms") that shows the list.
+message ("3 new alarms") that shows the list. The strip at the bottom of the side names the newest new alarm until it is
+acknowledged, put on hold or closed.
 
 With **Sound for a new alarm** in the [Client Settings](../views/#client-settings) two short quiet tones come with the
 message, once for several alarms and once when OpenXClient is open in several windows of the browser. The setting is off

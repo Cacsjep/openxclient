@@ -1,5 +1,5 @@
-// The alarms of Milestone in the Viewing mode: the panel that takes the place of the camera tree,
-// the reading of what changed every 5 s (for the number on the switch and the toast of a new
+// The alarms of Milestone in the Viewing mode: the panel that slides up over the camera tree,
+// the reading of what changed every 5 s (for the strip at the foot of the side and the toast of a new
 // alarm), the dialog of one alarm, and what is done to one or several of them. What a user sees
 // and may change is Milestone's decision: the service asks with the user's own login.
 //
@@ -7,7 +7,10 @@
 //     .el            the panel (search, state filter, list)
 //     .open(id)      opens the dialog of an alarm: its cameras play inside it, the grid of the Viewing mode stays as it is
 //     .focus()       puts the cursor into the search
-//     .shown(on)     the panel is in sight (or not)
+//     .focusList()   puts the focus on the first alarm of the list (or the list)
+//     .shown(on)     the panel is in sight (or not); the page that holds it shows and hides it
+//   onCount({ count, newest, top }): the New alarms: how many, the newest of them, and the highest priority among them
+//     ({ level: 'high' | 'medium' | 'low', name }), each null when there is none
 //     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
 //                    (onGiven), null: its own list again. onChanged(alarms) gets what was read anew; onStats: the chart icon
 //     .destroy()
@@ -78,7 +81,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   const closeAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => closeAsk(rows().filter((a) => fits('close', a))) }, icon('done'), 'Close all…');
   const allBar = h('div', { class: 'al-all', hidden: true }, ackAll, closeAll);
   const list = h('div', { class: 'tree al-list', role: 'listbox', 'aria-label': 'Alarms', 'aria-multiselectable': 'true', tabindex: '-1' });
-  const el = h('div', { class: 'al-panel', hidden: true }, h('div', { class: 'al-head' }, search, state, stats), chip, allBar, list);
+  const el = h('div', { class: 'al-panel' }, h('div', { class: 'al-head' }, search, state, stats), chip, allBar, list);
 
   const all = () => (given ? given.alarms : filter === 'closed' ? closed || [] : [...open.values()].filter((a) => filter === 'open' || a.state.level === LEVEL[filter]));
   const hit = (a) => !term || matches(`${a.name} ${a.message} ${a.source} ${a.localId}`, term);
@@ -478,8 +481,16 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   function count() {
     let n = 0;
-    for (const a of open.values()) if (a.state.level === 1) n++;
-    onCount(n);
+    let newest = null;
+    let top = null;
+    for (const a of open.values()) {
+      if (a.state.level !== 1) continue;
+      n++;
+      if (!newest || String(a.time).localeCompare(String(newest.time)) > 0) newest = a;
+      const level = a.priority?.level;
+      if (PRIORITY[level] && (!top || level < top.priority.level)) top = a;
+    }
+    onCount({ count: n, newest, top: top ? { level: PRIORITY[top.priority.level], name: top.priority.name || '' } : null });
   }
 
   /** Takes changed alarms in: open ones are kept, closed ones go (and join the closed list while it is shown). Answers the new ones. */
@@ -586,7 +597,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     open: openAlarm,
     give,
     focus: () => search.querySelector('input')?.focus(),
-    shown(on) { inSight = on; el.hidden = !on; if (on) paint(); },
+    focusList() { const r = list.querySelector('.al-row[tabindex="0"]') || list.querySelector('.al-row'); if (r) { r.tabIndex = 0; r.focus(); } else list.focus(); },
+    shown(on) { inSight = on; if (on) paint(); },
     get inSight() { return inSight; },
     destroy() {
       dead = true;

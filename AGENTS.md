@@ -355,7 +355,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `app.js` | Start: session check, sign-in and first-setup cards, shell with the two modes, the side as search, rail and tree (`tree.mount(treeBox, go, railBox)`), "service is starting" state, "Install as app" (`beforeinstallprompt`). Hands the smart bar the modes, settings and sign-out (`smartBar({...})`); `nav.go(key)` while the Viewing mode shows brings back the Configuration with that page. `leave()` ends everything of a signed-in user; `rest()` / `wake()` stop and resume the Configuration while the Viewing mode shows; `rights()` re-reads the session; `cameBack()` takes `code` and `state` of an external sign-in out of the address before anything else (the link open before is kept in `sessionStorage` `oxc.link`); the open page is kept in `sessionStorage` (`oxc.page`). `userList`: a list of users as a directory, cards under the first letter of the name with the letters at the side (status with icon and word, roles and user groups as chips); Ctrl / Shift choose, a menu, Delete only in Basic users (`tree.deleteUsers`). Takes the kit's tip away when its element is gone (the kit leaves it standing). |
 | `api.js` | `fetch` wrapper; a 401 calls the signed-out handler; a 403 "Only members of the Administrators role…" calls `whenRefusedAsNoAdmin`; errors carry the server's sentence; `report` (own faults, 2.7); `isOutdated` (2.5); `socketUrl(path)`, the address of a WebSocket of the service; `download(path)` fetches a file and hands it to the browser, so that a refusal is a sentence and a download that breaks off saves nothing. |
 | `state.js` | Shared state `S` (session, `S.admin`, `S.may`, `S.docs`, tree data, caches); `can(what)`; `onReset(fn)` / `resetAll()`: every module that keeps something of a user registers how to forget it (`role.js`, `servers.js`, `status.js`, `devadmin.js`, `smartbar.js`, `reasons.js`, `rules.js`, `rulewiz.js`, `roles.js`, `viewitems.js`; `tree.js` forgets in `mount`; `view.js` keys its browser storage by user: `oxc.view.last.<user>`, `oxc.view.tabs.<user>`). A 429 on a read of `data` means "use what there is" once something is loaded; on the very first read it shows the service's sentence. |
-| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash**, but every page opened is an entry of the browser's history (`{oxc: key}`, the address stays; `open` of `app.js`, `onpopstate`), and the Viewing mode is one more (`#viewing`), so Back and Forward go through pages and modes (owner's wish, 2026-12-17). Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/xview/<id>` (a view; the word stays so that links keep working, and `/view/<id>`, an own view of an earlier version, says it is gone), then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel, cursor in its search) open beside the grid and leave it as it is. |
+| `nav.js` | Navigation by key: `nav.go(key)`; `nav.view(target)` opens the Viewing mode. **Configuration has no router and no hash**, but every page opened is an entry of the browser's history (`{oxc: key}`, the address stays; `open` of `app.js`, `onpopstate`), and the Viewing mode is one more (`#viewing`), so Back and Forward go through pages and modes (owner's wish, 2026-12-17). Only the Viewing mode writes a hash (`#viewing/cam/<ids>`, `/group/<id>`, `/xview/<id>` (a view; the word stays so that links keep working, and `/view/<id>`, an own view of an earlier version, says it is gone), then `/archive[/<ms>]`; a time outside the bounds of 6.13 is ignored). `alarm/<id>` (its dialog) and `alarms` (the panel over the tree, cursor in its search) open beside the grid and leave it as it is. |
 | `tree.js` | The side of the Configuration: a rail of the areas (`rail`; Overview, Servers, Rules, Devices, Security with Users, Roles and Work schedules, System; a button per area the user has, the chosen one with a quiet grey fill and no bar, a state icon when something inside is down or warns, never a number; Alt+1… by place, 1 is the Overview) and beside it the tree of the chosen area alone under its name (`area`, kept in `sessionStorage` `oxc.area`). `select(key)` switches the rail to the area that holds the key (`areaOf`). The Overview opens its page and leaves the tree of the last area beside the rail, whose button then has a faint tint only. A search looks through every area, hits under the name of their area. A folded row whose branch holds a problem has the state icon at its end (`marker`, `problemsIn`). Node kinds, lazy loading, multi-select (Ctrl, Shift, Esc), context menus, F2 / F5 / Del, drag and drop, `deleteUsers`. `allNodes()`: the rows of all areas as this user has them, unfiltered (used by the smart bar). |
 | `pages.js` | The simpler pages (overview, user groups as cards (`groupsPage`: members as faces, "Asks for a reason", the work schedules that name it as chips), users, audit, logs (Milestone's event log: `eventLogPage`, administrators only), reports (`reportsPage`: three control cards, daily report, folder with its `folderError`, camera permissions, then the reports under the day they were written), settings). |
 | `roles.js` | The Roles page (`rolesPage`): one matrix, roles down the side, columns by lens (`ak-seg` Members · Areas, kept in `oxc.roles.lens`), chips for the column groups, a column filter, "Only columns with something set", "Administrator roles", the row search; head and role column stay while it scrolls both ways, the row and column under the pointer are marked; a press or Enter opens the role, menu and Delete as in the tree. Members: a column group per user group (folded: a pie whole / part / none, a part drawn as at least an eighth and at most seven eighths; unfolded: its users), then "In no user group", and the count of members. Areas: the areas of `catalog.rs` in five groups (`AREA_GROUPS`), a cell all allowed / some allowed / something denied / nothing set / not read yet; the Administrators role and a role Milestone does not let the user read are one cell across the row. Reads `roleeditor/overall` every 3 s while Areas shows and the reading is not done (`readAreas`; stopped in `stop()`). |
@@ -395,7 +395,7 @@ windows-service, rcgen, x509-parser, p12-keystore, roxmltree, rust_xlsxwriter, f
 | `ptz.js` | PTZ layer over a live picture: ring, zoom, click to centre, presets (`presetMenu`; `go(name)` through its socket, after a stop), home; stops asking after a refusal. |
 | `presets.js` | PTZ presets: `presetMenu` (the menu of the cell's pin icon and of the PTZ layer: the presets, the patrolling profiles, then "Save this position…" and "Edit presets…" for who may; from 16 on a search, `pickDialog`), `presetsPane` (the presets as rows with a ⋯ menu, below them the patrolling profiles: the content of the dialog "Edit presets…" and the tab Presets of a camera page). |
 | `patrols.js` | Patrolling profiles: `patrolList` (a card per profile in the look of the Storage tab: preset → after N seconds → preset …, from the top again, what comes when it ends), the dialog of one (`profileDialog`: rows with a grip, dragged or moved with ↑ ↓; presets added through `pickDialog`, several at once), `patrolEntries` (Start and Stop patrolling for the menu of a live cell; waits 1.5 s at most for `running`). |
-| `alarms.js` | Alarm panel of the Viewing mode (`alarmCenter`, `alarmPictures`; 4.5); more than 100 alarms go out in parts of 100 (`inParts`). |
+| `alarms.js` | Alarm panel of the Viewing mode (`alarmCenter`, `alarmPictures`; 4.5): `onCount({count, newest, top})` hands the strip of `view.js` the New alarms, `focusList`; more than 100 alarms go out in parts of 100 (`inParts`). |
 | `alarmstats.js` | The tab Alarm statistics (`alarmStats`): counts the rows of `alarms/stats` by time, camera, priority and state, by the clock of the browser. |
 | `exports.js` | Export dialog (`ask`, built of parts, each with its element and its share of the request) and the list of the user's exports with progress (`exportsCenter`). |
 | `reasons.js` | The reason before recordings are opened (5.7): `askReason`, `openArchive`, `reasonOwed`, `heldReason`, `forgetReason`, `whenAsked`, `reasonOf`. |
@@ -1261,7 +1261,8 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   (so the system status is collected while a Viewing mode is open). Rows change in place.
 - **The side folds away** when dragged under half its least width (240 px) or by arrow keys on its edge;
   a 24 × 50 px tab (`.vw-unfold`) appears when the pointer is within 60 px of the left edge and restores
-  the old width. Kept in `oxc.view.side`; Ctrl+F restores it too.
+  the old width. While there are New alarms it stays in sight, 86 px high, with the bell and their number (as the strip,
+  below). Kept in `oxc.view.side`; Ctrl+F and Alt+A restore it too.
 - **The Live | Archive switch has a third entry "Configuration" for administrators** (`configure` of
   `mountViewing`); others use the corner menu. It is the kit's `notch bc` in the Archive (the tab of the
   control bar), a floating pill without flanks in Live.
@@ -1404,7 +1405,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   at its foot** (Move, Open, Settings, Choose, Only, Close; owner's wish, an exception to "no extra
   text"). Escape forgets the chosen, then the chip, then closes; its key again or a press beside closes.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
-  (`#viewing/alarms`), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
+  (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
   Documentation (when built in), Sign out. **Nothing that deletes or changes Milestone.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,
   `viewing/xprotect`, `alarms?state=open`, kept 15 s to 2 min) and `tree.allNodes()`;
@@ -1472,9 +1473,18 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
 
 **Alarms in the Viewing mode** (`alarms.js`):
 
-- The switch **Cameras | Alarms** (`ak-seg .vw-switch`) at the foot of the side swaps the camera tree for
-  the alarm panel (`oxc.view.panel`). **Owner's exception to "no numbers":** Alarms carries the number
-  of New alarms the user may see (`.vw-count`, hidden at 0).
+- **The cameras always fill the side; the alarms slide up over them as a sheet** (owner's choice, 2026-12-18, option D of
+  its drafts; `sideTo` in `view.js`). At the foot of the side a strip (`.vw-strip`, a button) names the newest New alarm
+  ("name – source", one line, cut with "…"), its bell in that alarm's priority colour; with no New alarm it is the grey bell
+  and "Alarms" alone. **Owner's exception to "no numbers":** the strip carries the number of New alarms the user may see
+  (`.vw-count`, hidden at 0), a pill in the colour of the highest priority among them (High red, Medium orange, Low grey),
+  always beside the bell, the words in tip and `aria-label` ("Alarms, 3 new, the highest High. The newest: …").
+  A press, Enter or Space on the strip, or **Alt+A** anywhere in the Viewing mode (not over a dialog or a menu; AltGr is
+  Ctrl+Alt and is left), slides the panel up (`.vw-sheet`, `--t2`, none where less motion is asked for) from under the
+  tree's search to the foot, the tree dimmed and inert beneath (a press on it lets the sheet down). Its head (bell, "Alarms",
+  the pill) or Alt+A again lets it down, and so does **Escape** while the focus is in the sheet, after a menu, a list's
+  selection and a search with text in it had it; the focus goes back to the strip. Opened by a key the focus goes to the
+  list, by a press to the head. Open or not is kept in `oxc.view.panel` (`alarms` or nothing).
 - Panel: search (name, message, source), state filter (Open, New, In progress, On hold, Closed;
   `oxc.alarms.filter`), newest first, **one line per alarm** (owner's decision): state icon (bell New,
   tick In progress, pause On hold, ticked circle Closed) in the priority's colour, name (bold while New),
@@ -2808,7 +2818,7 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   `time`, `lastUpdatedTime`, `priority{id,level,name}`, `state{id,level,name}`, `assignedTo`
   (`{displayName}` or null), `cameraId`, `category`, `tag` and `data` (`description`, `references`,
   `rules` (`rules[0].id` is the alarm definition), `objects`, `startTime`, `endTime`, …). The product
-  lists the newest 1000 of a state (also what the switch counts).
+  lists the newest 1000 of a state (also what the strip counts).
 - [M] States of the test system: 1 New, 4 In progress, 9 On hold, 11 Closed (`alarmStates`; the product
   looks states up by level, never by a fixed id). Priorities from `alarmPriorities` (level 1 High,
   2 Medium, 3 Low; the page colours by level). [U] whether other systems have other levels.
@@ -3301,7 +3311,7 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
 - Snapshot of the shown picture; export of up to 24 hours of up to 16 cameras as MP4, Matroska or still
   images (JPEG), as one ZIP with `export.txt` and SHA-256 sums.
 - A reason before playback and export (5.7).
-- Alarms in the Viewing mode (6.16): list, search, state filter, number of new ones on the switch, toast
+- Alarms in the Viewing mode (6.16): list, search, state filter, number of new ones on the strip at the foot of the side, toast
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
   cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
   somebody else or to nobody, change of the priority and comment for one alarm or several.

@@ -88,6 +88,9 @@
   .vw-unfold { position: absolute; left: 0; top: calc(50% - 25px); z-index: 8; display: grid; place-items: center; width: 24px; height: 50px; padding: 0; border: 0; border-radius: 0 14px 14px 0; background: color-mix(in srgb, var(--text) 16%, var(--panel)); color: var(--accent); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45); cursor: pointer; transition: transform var(--t2) var(--ease), opacity var(--t2) var(--ease), background var(--t1) var(--ease); }
   .vw-unfold[hidden] { display: none; }
   .vw-unfold svg { width: 20px; height: 20px; }
+  .vw-unfold > span { display: grid; } .vw-unfold.tall { height: 86px; top: calc(50% - 43px); align-content: center; gap: 6px; }
+  .vw-unfold .vw-bell svg { width: 14px; height: 14px; } .vw-unfold .vw-count { min-width: 18px; padding: 0 4px; }
+  .vw-unfold:hover .vw-bell { color: inherit; }
   .vw-unfold:hover { background: var(--accent); color: var(--on-fg); }
   .vw-unfold.away:not(:focus-visible) { transform: translateX(-100%); opacity: 0; }
   .vw-unfold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -940,9 +943,8 @@
   .vw-exp-cams, .vw-exp-format { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .vw-exp-cams > .cap, .vw-exp-format > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
   .vw-exp-picks { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }
   .vw-exp-picks > ak-check { min-height: 32px; min-width: 0; } .vw-exp-picks > ak-check > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* A row of tabs is as wide as its tabs, also inside a column that stretches its children (owner's wish); the switch
-     Cameras | Alarms at the foot of the side fills its width on purpose. */
-  ak-seg:not(.vw-switch) { width: fit-content; }
+  /* A row of tabs is as wide as its tabs, also inside a column that stretches its children (owner's wish). */
+  ak-seg { width: fit-content; }
   .vw-exp-format ak-seg { align-self: flex-start; } .vw-exp-every { max-width: 240px; } .vw-exp-every .ak-fl { padding-left: 10px; }
   .vw-exp-span { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; } .vw-exp-span > div { display: flex; flex-direction: column; gap: 4px; } .vw-exp-span > div > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } .vw-exp-span .sec { padding-bottom: 7px; font-size: 13px; }
   /* The timeline: a thin row per camera (track, recordings, motion), the names in a column on the left, the scale beneath.
@@ -978,12 +980,29 @@
   .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
   .bm-span > div { display: flex; flex-direction: column; gap: 4px; }
 
-  /* The side of the Viewing mode: the cameras and views, or the alarms in their place; the switch between them at its bottom. */
+  /* The side of the Viewing mode: the cameras and views, at its foot a strip of the New alarms, and the alarms as a sheet that
+     slides up over the tree (and down again) in --t2, which the kit sets to nothing where less motion is asked for. */
   .vw-cams, .al-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
   :is(.vw-cams, .al-panel)[hidden] { display: none; }
   .vw-cams > ak-field { width: auto; flex: none; }
-  .vw-switch { flex: none; display: flex; } .vw-switch > button { flex: 1; justify-content: center; }
-  .vw-count { display: inline-block; box-sizing: border-box; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: var(--on-danger); font-size: 11px; font-weight: 650; line-height: 18px; text-align: center; }
+  :is(.vw-strip, .vw-sheet-head) { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px; border: 0; background: var(--group); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .vw-strip { height: 40px; border-radius: 12px; }
+  .vw-sheet-head { height: 34px; border-radius: 10px; font-weight: 600; }
+  :is(.vw-strip, .vw-sheet-head):hover { background: var(--group-hover); }
+  :is(.vw-strip, .vw-sheet-head):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .vw-strip-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sec); }
+  .vw-strip-text.named, .vw-sheet-head .vw-strip-text { color: var(--text); } .vw-strip-text.named { font-weight: 600; }
+  .vw-bell, .vw-strip-arrow { display: grid; flex: none; color: var(--sec); } :is(.vw-bell, .vw-strip-arrow) svg { width: 16px; height: 16px; }
+  .vw-bell.high { color: var(--red); } .vw-bell.medium { color: var(--orange); }
+  .vw-strip-arrow { transform: rotate(-90deg); } .vw-sheet-head .vw-strip-arrow { transform: rotate(90deg); }
+  .vw-count { flex: none; display: inline-block; box-sizing: border-box; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: color-mix(in srgb, var(--text) 18%, var(--panel)); color: var(--text); font-size: 11px; font-weight: 650; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+  .vw-count[hidden], .vw-bell[hidden] { display: none; }
+  .vw-count.high { background: var(--danger); color: var(--on-danger); } .vw-count.medium { background: var(--orange); color: #000; }
+  .vw-dim { position: absolute; inset: 0; z-index: 1; background: color-mix(in srgb, var(--bg) 35%, transparent); opacity: 0; pointer-events: none; transition: opacity var(--t2) var(--ease); }
+  .side.alarms .vw-dim { opacity: 1; pointer-events: auto; }
+  .vw-sheet { position: absolute; left: 0; right: 0; bottom: 0; top: 52px; z-index: 2; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-radius: 16px 16px 0 0; background: var(--surface); box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.45); transform: translateY(100%); visibility: hidden; transition: transform var(--t2) var(--ease), visibility 0s linear var(--t2); }
+  .side.alarms .vw-sheet { transform: none; visibility: visible; transition: transform var(--t2) var(--ease), visibility 0s; }
+  :root[data-theme='light'] .vw-sheet { box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.14); }
   .al-head { flex: none; display: flex; gap: 8px; } .al-head > ak-field { flex: 1; min-width: 0; width: auto; } .al-filter { flex: none; width: 104px; }
   .al-list { display: flex; flex-direction: column; gap: 1px; }
   .al-row { flex: none; gap: 8px; } .al-row > .al-i { display: grid; flex: none; } .al-i svg { width: 16px; height: 16px; }
