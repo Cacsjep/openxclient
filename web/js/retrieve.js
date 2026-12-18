@@ -45,9 +45,11 @@ export async function retrieveDialog({ camera, others = [], from, to }) {
       const failed = (said?.cameras || []).filter((c) => !c.ok);
       // Several: what was started stays started; the dialog says which ones Milestone or the service refused.
       if (failed.length === ids.length) throw new Error(failed.map((c) => `${names([c.id])[0]}: ${c.said}`).join(' '));
-      toldOf = failed.length ? `Retrieving the recordings of ${names(ids.filter((id) => !failed.some((c) => c.id === id))).join(', ')}. Not of ${failed.map((c) => `${names([c.id])[0]} (${c.said})`).join(', ')}.` : `Retrieving the recordings of ${names(ids).join(', ')} from the camera${ids.length > 1 ? 's' : ''}.`;
+      // Short whatever the number: which camera refused, and why, is in Activity.
+      const started = ids.length - failed.length;
+      toldOf = `Edge retrieval started for ${started === 1 && ids.length === 1 ? names(ids)[0] : `${started} camera${started === 1 ? '' : 's'}`}${failed.length ? `; ${failed.length} refused (see Activity)` : ''}.`;
     } },
   });
-  if (outcome === 'saved') toast(toldOf, { kind: toldOf.includes('. Not of ') ? 'warn' : 'ok' });
+  if (outcome === 'saved') toast(toldOf, { kind: toldOf.includes('refused') ? 'warn' : 'ok' });
   return outcome === 'saved' ? outcome : '';
 }
