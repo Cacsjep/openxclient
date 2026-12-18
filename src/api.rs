@@ -5975,7 +5975,7 @@ mod tests {
     }
 
     /// Milestone with three cameras that the user may read ("Gate": edge storage on and the right to retrieve;
-    /// "Yard": edge storage on, no right; `OUT3` "Door": the right, edge storage off). The retrieval task is
+    /// "Yard": no right; `OUT3` "Door": the right, but the camera is disabled). The retrieval task is
     /// answered with `answer`, its record (`tasks/77`) with `ended`. Gives its address, the POSTs that change
     /// something and the clean-ups of task records.
     #[allow(clippy::type_complexity)]
@@ -5996,7 +5996,7 @@ mod tests {
                 kept.lock().unwrap().push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
                 return (answer.0, answer.1.to_string());
             }
-            let camera = |id: &str, name: &str, edge: bool| (200, json!({ "data": { "id": id, "name": name, "enabled": true, "edgeStorageEnabled": edge } }).to_string());
+            let camera = |id: &str, name: &str, enabled: bool| (200, json!({ "data": { "id": id, "name": name, "enabled": enabled, "edgeStorageEnabled": false } }).to_string());
             match path.as_str() {
                 "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
                 "securitynamespaces" => (200, json!({ "array": [{ "id": "ns-cam", "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "READ_REMOTE_RECORDINGS", "securityMask": 64 }] }] }).to_string()),
@@ -6045,7 +6045,7 @@ mod tests {
         }
         assert_eq!(ask(at, "GET", &way("cccccccc-0000-4000-8000-000000000009"), &me, "").await.0, 404);
 
-        // Refused before anything is sent: no right, no edge storage (each an entry), no such camera, a span that is none (none).
+        // Refused before anything is sent: no right, a disabled camera (each an entry), no such camera, a span that is none (none).
         assert_eq!(ask(at, "POST", &way(CAM2), &me, &span).await.0, 403);
         assert_eq!(ask(at, "POST", &way(OUT3), &me, &span).await.0, 409);
         assert_eq!(ask(at, "POST", &way("cccccccc-0000-4000-8000-000000000009"), &me, &span).await.0, 404);
@@ -6054,7 +6054,7 @@ mod tests {
             assert!(status == 400 || status == 422, "{body}: {status}");
         }
         assert!(sent.lock().unwrap().is_empty());
-        assert_eq!(entries_come(&app, action, 2).await, [(format!("{} (This camera does not keep recordings on its own storage. Switch that on for the camera in Milestone first)", words("Door")), false), (format!("{} (Milestone does not allow you to retrieve the recordings of this camera)", words("Yard")), false)]);
+        assert_eq!(entries_come(&app, action, 2).await, [(format!("{} (This camera is disabled)", words("Door")), false), (format!("{} (Milestone does not allow you to retrieve the recordings of this camera)", words("Yard")), false)]);
 
         // Started once with the body Milestone names; the route answers at once, the end is told when the task ended.
         let (status, said) = ask(at, "POST", &way(CAM1), &me, &span).await;

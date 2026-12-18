@@ -84,8 +84,8 @@ after. You can change the times in the dialog; at most 24 hours are retrieved at
 The recording server fetches them while you go on: the round button of the tasks in the corner shows the retrieval while
 Milestone works on it, and the timeline shows the recordings when they are there. How it ended is in Activity.
 
-The button is there only where Milestone keeps recordings on the camera's own storage (switched on for the camera in
-the Management Client) and your role has **Retrieve remote recordings** on the camera.
+The button is there where your role has **Retrieve remote recordings** on the camera. Whether the camera has recordings
+for the span is for the camera to say: the recording server fetches what is there.
 
 ## The control row
 

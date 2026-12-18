@@ -1,7 +1,8 @@
 //! Recordings retrieved from a camera's own storage (edge storage, 6.8): the recording server fetches the
 //! recordings of a span from the camera, started from the Archive. With the user's own login: Milestone
-//! decides; the service asks first whether the camera keeps recordings on its own storage and whether the
-//! user has "Retrieve remote recordings" on it, so that the page offers only what will be taken.
+//! decides; the service asks first whether the camera is enabled and whether the user has "Retrieve remote
+//! recordings" on it. Not whether `edgeStorageEnabled` is on: [M] 2026 R2, the Smart Client retrieves from a camera
+//! whose property reads false; what the camera has is Milestone's to say.
 //! The task is followed in the background: the route answers once it is started, the round button of
 //! the tasks shows it meanwhile (`devadmin::running`), and Activity gets its outcome when it ends.
 
@@ -30,7 +31,6 @@ const EARLIEST_MS: i64 = 946_684_800_000;
 const FOLLOWED_FOR: Duration = Duration::from_secs(30 * 60);
 const ACTION: &str = "Recordings retrieved from the camera";
 const NO_RIGHT: &str = "Milestone does not allow you to retrieve the recordings of this camera.";
-const NO_EDGE: &str = "This camera does not keep recordings on its own storage. Switch that on for the camera in Milestone first.";
 
 /// What may be sent; any other key is refused. Times in milliseconds.
 #[derive(Deserialize)]
@@ -77,8 +77,6 @@ fn why_not(item: &Value, right: bool) -> Option<ApiError> {
         Some(fail(StatusCode::FORBIDDEN, NO_RIGHT))
     } else if item["enabled"] != true {
         Some(conflict("This camera is disabled."))
-    } else if item["edgeStorageEnabled"] != true {
-        Some(conflict(NO_EDGE))
     } else {
         None
     }

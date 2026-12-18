@@ -2309,8 +2309,9 @@ Administrators; the camera list is filtered to what the caller may read.
   recordings" (`READ_REMOTE_RECORDINGS` 64) and, in `ServerCommandService`, `RetrieveEdgeRecordings`, `EdgeStorageSupported`
   and `EdgeStoragePlayback` of a camera. [U] all of the call: never sent, as no camera records on its own storage.
   - What the product sends (`POST /api/cameras/{id}/retrieve {from, to}`, ms; `GET` of the same says `may`), with the user's own
-    login: only for a camera the user may read, that is enabled, whose `edgeStorageEnabled` is true (read with that login right
-    before) and on which the user has `READ_REMOTE_RECORDINGS` (`Visible.retrieve`); a span that begins before it ends, ends at
+    login: only for a camera the user may read, that is enabled (read with that login right before) and on which the user has
+    `READ_REMOTE_RECORDINGS` (`Visible.retrieve`). Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
+    retrieval for a camera whose `edgeStorageEnabled` read false (its recorded stream had `useEdge`, "Fill gaps from the camera"); a span that begins before it ends, ends at
     most a minute ahead and is at most 24 hours. Then once, never again (`change_once`), the body
     `{"startTime": "<ISO UTC>", "endTime": "<ISO UTC>", "identifier": "", "relatedTasks": []}`. A task record is followed in the
     background with `devadmin::follow` (30 minutes, written into `open_tasks`, cleaned up; one that runs longer is told by the timer
