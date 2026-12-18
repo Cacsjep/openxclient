@@ -20,6 +20,7 @@
 //   liveStats()          { views, sockets, decoders, ticking }: what is alive, for checks
 //   streamFor(boxes, aspect, fill)  what a picture shown in boxes of [width, height] asks for: the smallest step of the
 //                        service's (STEPS of live.rs) that covers it, in the picture's shape ('<w>x<h>'), or 'full'
+//   sharpest(aspect)     what a zoomed picture asks for: the last step in the picture's shape
 //   sameStep(a, b)       whether two such answers are one step: only then a connection stays as it is
 //
 // Options besides the four above: `open: false` (a tile that does not open the full view on a
@@ -44,7 +45,7 @@ const QUEUE = 8; // frames the decoder may be behind before frames are dropped
 const BLOCKED = new Set(['offline', 'unlicensed', 'disabled']); // by the status row: no connection at all
 const WAITING = new Set(['offline', 'unlicensed', 'disabled', 'unavailable']); // the service keeps checking
 const FINAL = new Set(['masked', 'limit', 'error']); // asked again by itself after a minute
-const STEPS = [480, 640, 960, 1280, 1920]; // the longer side of a picture the service takes, as live.rs does
+const STEPS = [480, 640, 960, 1280, 1920, 3840]; // the longer side of a picture the service takes, as live.rs does
 const SHAPES = [16 / 9, 4 / 3, 1]; // the shapes it takes, either way up (shorter_sides of live.rs)
 const RESTS = 700; // a tile that needs another stream asks for it once its size rested this long
 
@@ -61,7 +62,14 @@ export function streamFor(boxes, aspect = 16 / 9, fill = false) {
     need = Math.max(need, shownH * Math.max(aspect, 1));
   }
   const step = STEPS.find((s) => s >= need);
-  if (!step) return 'full';
+  return step ? inShape(step, aspect) : 'full';
+}
+
+/** What a zoomed picture asks for: the last step, which the camera's largest stream covers. Not 'full': that is the camera's
+ *  default live stream, which may be its smallest (6.12). */
+export const sharpest = (aspect = 16 / 9) => inShape(STEPS[STEPS.length - 1], aspect);
+
+function inShape(step, aspect) {
   const wide = Math.max(aspect, 1 / aspect);
   const r = SHAPES.reduce((best, x) => (Math.abs(Math.log(x / wide)) < Math.abs(Math.log(best / wide)) ? x : best));
   const short = Math.round(step / r);
@@ -738,7 +746,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   }
 
   /** What this tile asks for now: its element, the picture's shape (16:9 before the first), zoomed or stretched. */
-  const need = () => (times > 1 ? 'full' : streamFor([[boxW, boxH]], shape || 16 / 9, fills));
+  const need = () => (times > 1 ? sharpest(shape || 16 / 9) : streamFor([[boxW, boxH]], shape || 16 / 9, fills));
 
   function start() {
     if (dead || started) return;

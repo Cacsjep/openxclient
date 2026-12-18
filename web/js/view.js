@@ -6,7 +6,7 @@
 import { ic, h, fill, svg, keep, kept, matches, toast, byNameOf, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
-import { liveView, streamFor, sameStep } from './live.js';
+import { liveView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
 import { bookmarkDialog } from './bookmarks.js';
@@ -983,7 +983,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     sharpen(c);
   }
   /** A picture that is shown larger (in this cell, or in another one of the same camera) is drawn with as many more pixels,
-   *  and once the zoom rests it is asked for in full: the small picture of a tile has nothing more to show. */
+   *  and once the zoom rests it is asked for as sharp as the camera has it: the small picture of a tile has nothing more to show. */
   function sharpen(c) {
     const first = c.same || c;
     if (!first.live) return;
@@ -992,11 +992,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!sameStep(sizeOf(first), first.size)) first.resize = setTimeout(() => { if (cells.includes(first) && !sameStep(sizeOf(first), first.size)) liveInto(first, sizeOf(first)); }, 700);
   }
   /** What the live connection of a camera asks for: the smallest stream that covers its picture as the cells of the camera show it, in the
-   *  camera's own shape (16:9 until a picture said otherwise), on steps the viewers share; the full stream while zoomed, beyond the last step
-   *  and with the Client Setting "Adaptive streaming" off. */
+   *  camera's own shape (16:9 until a picture said otherwise), on steps the viewers share; while zoomed the last step, which the largest
+   *  stream covers (not 'full', the default live stream, which may be the smallest); 'full' beyond the last step and with the Client
+   *  Setting "Adaptive streaming" off. */
   function sizeOf(first) {
     const all = cells.filter((x) => (x.same || x) === first);
-    if (!client.adaptive || all.some((x) => x.zoom?.z > 1)) return 'full';
+    if (!client.adaptive) return 'full';
+    if (all.some((x) => x.zoom?.z > 1)) return sharpest(aspects.get(first.cam.id));
     return streamFor(all.map((x) => [x.box.clientWidth, x.box.clientHeight]), aspects.get(first.cam.id), client.fit === 'fill');
   }
   // A cell that changes its size (the window, an enlarged cell, the side) may need another stream; sharpen() waits until it rests.

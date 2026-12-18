@@ -18,7 +18,7 @@ path to the recording servers and no plug-in.
 - A cell asks for the smallest live stream of the camera that is large enough for it, by its size on the screen and
   the shape of the picture (an upright camera too). A camera with one live stream always sends that one; more
   streams are added on the camera's Settings page. A cell whose size changes asks again for its stream (enlarged: at once; a resized
-  window: once it rests); zoomed, or larger than 1920 pixels, it gets the camera's default live stream.
+  window: once it rests); zoomed, it asks for the largest live stream, and larger than 3840 pixels it gets the camera's default live stream.
   The Client Setting **Adaptive streaming** switches this off.
 - A camera is fetched once per page, however many cells show it, and once from the recording server, however
   many people watch.
@@ -41,7 +41,7 @@ and moves no camera.
 | **Esc**, or the badge (such as **2.4×**) at the bottom right of the picture | Back to the whole picture |
 
 A cell that is enlarged keeps its zoom: the first **Esc** goes back to the whole picture, the second one to the
-grid. A zoomed cell is sent the camera's full picture. The zoom ends when another camera
+grid. A zoomed cell is sent the camera's largest live stream. The zoom ends when another camera
 comes into the cell or you pick something else in the tree.
 
 While **PTZ control** is on, the wheel and the pointer move the camera, and the picture is shown whole.
