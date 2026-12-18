@@ -13,6 +13,8 @@ The button **Statistics** at the bottom of the Overview opens it. Its head is on
 24 hours, 7 or 30 days, 365 days, or **From … to …**; until you choose one, the shortest that holds all that is kept), how much is kept and since when, and **CSV**, which
 downloads every series of the open tab in that range.
 
+![The Statistics page on the tab Milestone](../../../assets/screens/statistics.png)
+
 - **Milestone**: the answer time of the management server (median, 95 % within, slowest), requests a minute and
   how many failed, and the longest wait for one of the six request slots.
 - **Recording servers**: how many were connected, on failover or not connected (the tip names them), and of one

@@ -10,6 +10,8 @@ entries are OpenXClient's own. A kind lists its items when it is opened. **New �
 the kind and on its list page; **Copy…** and **Delete…** are in the menu of an item and on its page. In a list, a
 press chooses an item; a double press, **Enter** or **Open** opens its page.
 
+![The page of the area Rules and events: rules, alarm definitions, events and time profiles, the rules Milestone cannot read or name, the rules by how they start, the time profiles and the XVideo-Wall entries](../../../assets/screens/rules-area.png)
+
 Everything here is read and written with your own Milestone login: Milestone decides what you may see and change.
 Every change is written to [Activity](../activity-log/), also when Milestone refused it.
 
@@ -47,6 +49,8 @@ failover) or **State** (On, Off, and "Milestone cannot read or name it"). A rule
 or conditions stands under each of them. What a rule does not have comes last ("No source", "Not started by an
 event"). A press on a heading folds it. The chips and the search still narrow the list, and the choice is kept in
 this browser.
+
+![The list of rules grouped by Action](../../../assets/screens/rules-grouped.png)
 
 An event group of a plug-in is named once the event tree of a rule has been opened (Milestone names its groups only
 there); until then such rules stand under "An event group of a plug-in".
@@ -165,6 +169,8 @@ not every rule went in, a list says what came of each.
 #### From another system
 
 A file of one system can be imported into another:
+
+![Import rules: what this system lacks with a button to choose what takes its place, and every rule of the file with what would become of it](../../../assets/screens/rules-import.png)
 
 - What the rules name (cameras, inputs, device groups, time profiles, …) is chosen anew under **What this system lacks**.
 - Built-in events (Motion started, Input activated, …) and "the device of the event" of an action mean the same on every

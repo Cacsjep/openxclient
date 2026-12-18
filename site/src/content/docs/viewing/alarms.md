@@ -22,7 +22,7 @@ The newest alarm comes first. Each row is one line: an icon for the state (a bel
 Medium orange, Low grey), the name of the alarm (bold while it is new) and its time. Point at a row to read its
 priority, state and source.
 
-![The list of alarms beside a view, with the number of new alarms](../../../assets/screens/alarms.png)
+![The alarms slid up over the side, beside four live cameras, with the number of new alarms](../../../assets/screens/alarms.png)
 
 - **Search alarms…** finds alarms by name, message and source (**Ctrl+F** while the list is shown).
 - The state beside it: **Open** (New, In progress and On hold together; the start), **New**, **In progress**,
@@ -77,6 +77,8 @@ The address names the alarm (`#viewing/alarm/<id>`): a link opens it for whoever
 The chart icon beside the search opens the tab **Alarm statistics** (also in the smart bar, **Ctrl+K**): the alarms of a
 time range, closed ones too, by **Time**, **Cameras**, **Priority** and **State**. An alarm with several cameras counts
 for each of them.
+
+![Alarm statistics: the alarms of the last 7 days by time, cameras, priority and state](../../../assets/screens/alarm-stats.png)
 
 - The range is today, the last 24 hours, 7, 30 or 365 days, or **From … to …** with a begin and an end of your own.
 - A press on a bar shows its alarms in the list at the side, where you open, acknowledge or close them as always. The name of

@@ -6,6 +6,8 @@ description: Device groups for cameras, microphones, speakers, metadata, inputs 
 **Devices** in the tree are Milestone's device groups, the same ones Management Client shows. There is one
 branch per kind:
 
+![The page of the area Devices: cameras online, hardware, other devices and device groups, then the cameras by state, the hardware by recording server and the other devices by kind](../../../assets/screens/devices-area.png)
+
 **Cameras · Microphones · Speakers · Metadata · Inputs · Outputs**
 
 A kind is read from Milestone when you open it for the first time.
@@ -78,6 +80,8 @@ and below…**; see [Clearing](../roles/#clearing-a-roles-permissions-in-a-group
 a bar with the state in words. Recording servers start open, hardware folded. A press opens a camera or a hardware;
 **Ctrl** and **Shift** choose several, and the menus and **Del** are those of the tree. The live pictures are on
 the page of a [recording server](../servers/#the-cameras); the camera groups are in the tree.
+
+![The Cameras page: recording server, hardware and cameras with address and state](../../../assets/screens/cameras.png)
 
 ## Cameras
 

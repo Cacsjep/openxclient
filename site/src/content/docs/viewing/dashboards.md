@@ -22,6 +22,8 @@ members see each one; administrators see them all.
    arrow keys sizes it, Delete removes it. Widgets snap to a grid and never lie over each other.
 6. Set the chosen widget on the right, then press **Save**.
 
+![The page of a dashboard: name, who sees it, Add widget and the editor with its widgets](../../../assets/screens/dashboard-editor.png)
+
 In the list and in the tree, **Rename…** (F2), **Copy…** and **Delete…** (Delete) are in the menu of a dashboard.
 When two administrators change one dashboard at the same time, the second save is refused: open the dashboard again
 to see it as it is now, and make the change there.
@@ -30,6 +32,8 @@ to see it as it is now, and make the change there.
 
 In the Viewing mode, **Dashboards** under the views lists the ones shared with you. A press opens one in a tab of
 its own; the smart bar finds them too, and a link `#viewing/dashboard/<id>` opens one.
+
+![A dashboard in a tab of its own: buttons, a clock, a picture, the open alarms, the state of the recording servers and cameras, inputs and outputs](../../../assets/screens/dashboard.png)
 
 To put one into a view, drag it from the tree onto a cell of a view you may change. The view is saved at once, and the
 cell shows the dashboard from then on: a change to the dashboard shows in every view that has it. Who sees the view but
@@ -53,6 +57,8 @@ The editor shows every widget as it will look.
 
 OpenXClient keeps the dashboards in its own database. A cell of a view at Milestone holds only which dashboard it shows.
 The Smart Client does not know this kind of cell. What it shows there has not been tried yet.
+
+![The page of the area Visuals: the dashboards, with whom each is shared and the views that show it](../../../assets/screens/visuals-area.png)
 
 ## Pictures of other sites
 

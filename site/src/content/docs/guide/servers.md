@@ -7,6 +7,8 @@ description: Recording servers with their settings and storages, failover server
 What you may change here Milestone decides by your role; a non-administrator needs the matching permissions
 under overall security.
 
+![The page of the area Servers: the figures, a strip per recording server, the failover and mobile servers](../../../assets/screens/servers-area.png)
+
 ## Recording servers
 
 The folder **Recording servers** shows a strip per server: its state (**Connected**, **Not connected** or

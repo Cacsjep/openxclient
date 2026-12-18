@@ -49,6 +49,8 @@ Administrators also find the **Event log** there: the events XProtect kept, such
 lost, a recording server deleting recordings, an alarm changed, or a camera's motion. It works like the logs above, with
 these differences:
 
+![The event log of Milestone: time, event, device, kind and message](../../../assets/screens/event-log.png)
+
 - **Search** looks in the message of an event.
 - **Filter** offers **Event** and **Device**: the events and the devices of the time range, with how often each occurs (the
   numbers are left out when the range holds more than the newest 2,000 events, of which the lists are made).

@@ -42,6 +42,8 @@ A **bookmark** marks a moment of a camera's recordings, with a header and a desc
 clients: a yellow round badge with a bookmark in it on the camera's row at its moment, and a thin yellow line along the time it spans. The
 pointer on it shows its header, time, description and who made it. Bookmarks set by a rule show the same way.
 
+![Bookmarks and an evidence lock as badges on the rows of the Archive timeline](../../../assets/screens/bookmarks.png)
+
 **Add a bookmark here** (the bookmark button, or **B**) adds one to the selected camera at the time shown: from 10
 seconds before to 30 seconds after, which you can change before it is added. A press on the icon opens a
 bookmark to change its header, description and times, or to delete it.
@@ -55,6 +57,8 @@ changed or deleted is in Activity.
 An **evidence lock** keeps recordings of one or more cameras from being deleted when their retention time is over, as
 in Milestone's own clients: an orange round badge with a lock in it on each locked camera's row at its begin, and a thin orange line along the
 time it spans. The pointer on it shows its header, time, how long it is kept and who set it.
+
+![The evidence locks of the cameras played, newest first](../../../assets/screens/locks.png)
 
 **Lock evidence…** (the lock button) locks recordings of the selected camera: the span between the two export marks
 (with one mark only, a minute after the start or before the end), else from a minute before the time shown to a minute after. In the dialog you can tick the other

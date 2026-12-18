@@ -90,6 +90,8 @@ a camera state opens **Devices › Cameras**.
 You see only what you may see: Visuals and the page of System are for administrators, and Security shows others the users and
 roles alone.
 
+![The page of the area Security: users, deactivated users, roles and warnings, then the work schedules, the roles with the most members and how people sign in](../../../assets/screens/security-area.png)
+
 | Area | Figures | Cards |
 | --- | --- | --- |
 | **Servers** | Recording servers connected, the fullest storage, failover servers standing in, mobile servers answering (the last two when there are any) | A strip per recording server (state, cameras, every storage, version, the reason when it is not connected), the failover and mobile servers |

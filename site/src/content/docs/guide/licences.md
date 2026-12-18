@@ -32,6 +32,8 @@ its last four characters.
 - When you [replace a hardware](../hardware/#replace), the dialog reminds you that a device with another MAC
   address counts as new hardware for the licence.
 
+![The page of the area System: days left of the licence and the certificate, the statistics, the log, then the licence, the management server and the reports](../../../assets/screens/system-area.png)
+
 ## Activating
 
 Members of the Administrators role activate the licence on the same page:
