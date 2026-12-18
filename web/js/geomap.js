@@ -53,7 +53,7 @@ export function geoSurface({ moved = () => {} }) {
   const notice = h('div', { class: 'mp-panel mp-notice', role: 'status', hidden: true });
   let map = null;
   let dead = false;
-  let usedId = null; // the entry the style of the map was made from
+  let usedId = null; // what the style of the map was made from: the entry, or the theme where there is none (the flat colour follows it)
   let base = null;
   let frame = 0;
   let asked = 0;
@@ -68,12 +68,13 @@ export function geoSurface({ moved = () => {} }) {
   /** Draws the style of the entry for the theme now, when it is another than the one drawn. */
   async function restyleFor() {
     const entry = entryNow();
-    if (!map || (entry?.id || null) === usedId) return;
+    const wanted = entry ? entry.id : `none:${theme()}`;
+    if (!map || wanted === usedId) return;
     const mine = ++asked;
     try {
       const style = await styleOf(entry);
       if (dead || mine !== asked) return;
-      usedId = entry?.id || null;
+      usedId = wanted;
       map.setStyle(style, { diff: false });
       attribution.hidden = !entry?.attribution;
       attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
@@ -93,7 +94,7 @@ export function geoSurface({ moved = () => {} }) {
     const entry = entryNow();
     const style = await styleOf(entry);
     if (dead) return false;
-    usedId = entry?.id || null;
+    usedId = entry ? entry.id : `none:${theme()}`;
     try {
       map = new ml.Map({
         container: el, style, center: [10, 30], zoom: 1.5, maxZoom: ZOOM_AT_MOST, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,

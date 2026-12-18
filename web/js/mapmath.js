@@ -75,18 +75,21 @@ export function restyle(style, where) {
   const out = { version: 8, sources: {}, layers: [] };
   if (typeof given.name === 'string') out.name = given.name.slice(0, 100);
   const sources = given.sources && typeof given.sources === 'object' ? given.sources : {};
+  // Which ids were kept is a Set: `in` on an object also finds "constructor", and a source called "__proto__" would set the prototype.
+  const kept = new Set();
   for (const [id, s] of Object.entries(sources)) {
-    if (!s || typeof s !== 'object') continue;
+    if (!s || typeof s !== 'object' || id === '__proto__') continue;
     if (s.type === 'vector') {
       out.sources[id] = { type: 'vector', tiles: [where.tiles] };
       for (const key of ['minzoom', 'maxzoom']) if (number(s[key]) !== undefined) out.sources[id][key] = s[key];
     } else if (s.type === 'geojson' && s.data && typeof s.data === 'object') {
       out.sources[id] = { type: 'geojson', data: JSON.parse(JSON.stringify(s.data)) };
-    }
+    } else continue;
+    kept.add(id);
   }
   for (const l of Array.isArray(given.layers) ? given.layers : []) {
     if (!l || typeof l !== 'object' || typeof l.id !== 'string') continue;
-    if (l.source !== undefined && !(l.source in out.sources)) continue;
+    if (l.source !== undefined && !kept.has(l.source)) continue;
     out.layers.push(l);
   }
   if (typeof given.glyphs === 'string' && given.glyphs) out.glyphs = where.glyphs;

@@ -37,8 +37,13 @@ const RESOLVE_WITHIN: Duration = Duration::from_secs(5);
 const TILES_A_MINUTE: u32 = 1200;
 const ASSETS_A_MINUTE: u32 = 600;
 /// Calls to providers at once, of one user and of all.
-const AT_ONCE_PER_USER: usize = 8;
+const AT_ONCE_PER_USER: usize = 16;
 const AT_ONCE_ALL: usize = 64;
+/// How long a request waits for a place before it is refused (a map asks for tens of tiles together).
+const SLOT_WAIT: Duration = Duration::from_secs(5);
+/// The longest a tile may be kept by the browser, whatever the provider says: an entry changed or deleted by an
+/// administrator, or another user of the same browser, must not be served old tiles for long.
+const KEEP_AT_MOST: u64 = 3600;
 /// What a search may ask: characters of the text, results passed on, searches a minute for one user.
 const SEARCH_AT_MOST: usize = 200;
 const RESULTS_AT_MOST: usize = 8;
@@ -84,6 +89,8 @@ pub(crate) static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
         .redirect(reqwest::redirect::Policy::none())
         .timeout(CALL_WITHIN)
         .connect_timeout(CONNECT_WITHIN)
+        // A proxy would resolve the name itself and so go past the check of `PublicOnly`.
+        .no_proxy()
         .dns_resolver(std::sync::Arc::new(PublicOnly))
         .user_agent("OpenXClient")
         .build()
@@ -106,6 +113,22 @@ impl Slot {
         }
         *all.entry(user.clone()).or_insert(0) += 1;
         Some(Slot(user))
+    }
+}
+
+impl Slot {
+    /// A place, waiting for one to be free for at most `within`.
+    async fn wait_for(user: &str, within: Duration) -> Option<Slot> {
+        let ends = tokio::time::Instant::now() + within;
+        loop {
+            if let Some(slot) = Slot::take(user) {
+                return Some(slot);
+            }
+            if tokio::time::Instant::now() >= ends {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 }
 
@@ -167,7 +190,17 @@ pub fn cache_control(value: &str) -> Option<String> {
     if value.is_empty() || value.len() > 200 || !value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
         return None;
     }
-    Some(value.split(',').map(|t| if t.trim().eq_ignore_ascii_case("public") { "private".to_string() } else { t.trim().to_string() }).collect::<Vec<_>>().join(", "))
+    let capped = |t: &str, name: &str| -> Option<String> {
+        let (n, v) = t.split_once('=')?;
+        n.trim().eq_ignore_ascii_case(name).then(|| format!("{name}={}", v.trim().trim_matches('"').parse::<u64>().map_or(KEEP_AT_MOST, |s| s.min(KEEP_AT_MOST))))
+    };
+    let tokens: Vec<String> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.eq_ignore_ascii_case("immutable"))
+        .map(|t| if t.eq_ignore_ascii_case("public") { "private".to_string() } else { capped(t, "max-age").or_else(|| capped(t, "s-maxage")).unwrap_or_else(|| t.to_string()) })
+        .collect();
+    (!tokens.is_empty()).then(|| tokens.join(", "))
 }
 
 /// An `ETag` as it is passed on (and as the browser's `If-None-Match` is sent on): visible characters, not long.
@@ -193,6 +226,11 @@ struct Fetched {
     body: Vec<u8>,
     cache_control: Option<String>,
     etag: Option<String>,
+}
+
+/// A provider's 204 is a tile with nothing in it (an empty vector tile has no content type): passed on empty.
+fn empty_answer(status: StatusCode, expect: Expect) -> bool {
+    status == StatusCode::NO_CONTENT && expect != Expect::Json
 }
 
 /// A word for the log about why no tile came: never the address (it may hold the key), never the provider's text.
@@ -238,6 +276,9 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
         answer.headers().get(header::ETAG).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string),
     );
     if status == StatusCode::NOT_MODIFIED {
+        return Ok(Fetched { status, content_type: "application/octet-stream", body: vec![], cache_control, etag });
+    }
+    if empty_answer(status, expect) {
         return Ok(Fetched { status, content_type: "application/octet-stream", body: vec![], cache_control, etag });
     }
     if !status.is_success() {
@@ -297,7 +338,7 @@ async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: V
     // Checked again: what the settings hold is not trusted just because it was checked when it was saved.
     let url = reqwest::Url::parse(&fill(&template, &pairs)).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The address of this tile server is not valid. An administrator can correct it."))?;
     may_be_called(&url, own.as_deref()).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
-    let slot = Slot::take(&me.user).ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
+    let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
     let done = crate::log::spawn(async move {
         let _slot = slot;
         fetch(entry, url, tag, expect, key).await
@@ -310,10 +351,15 @@ async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, v
     let (uri, headers) = from;
     let tag = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
     let got = call(app, me, entry, template, values, (own_host(uri, headers), tag), expect).await?;
+    Ok(respond(got))
+}
+
+/// The answer to the page: the provider's status, type (when it has a body) and what it allows to be kept.
+fn respond(got: Fetched) -> Response {
     let mut response = Response::new(Body::from(got.body));
     *response.status_mut() = got.status;
     let h = response.headers_mut();
-    if got.status != StatusCode::NOT_MODIFIED {
+    if got.status != StatusCode::NOT_MODIFIED && got.status != StatusCode::NO_CONTENT {
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static(got.content_type));
     }
     // What the provider allows is what is passed on; where it says nothing, nothing may be kept.
@@ -323,7 +369,12 @@ async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, v
     }
     h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; sandbox"));
     response.extensions_mut().insert(KeepCache);
-    Ok(response)
+    response
+}
+
+/// A text of dots only: put into a path it would be read as `.` or `..` and lead to another path of the provider.
+fn dots_only(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b == b'.')
 }
 
 fn invalid() -> ApiError {
@@ -373,7 +424,7 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
         let range = range.strip_suffix(".pbf").unwrap_or("");
         let numbers: Vec<&str> = range.split('-').collect();
         let well_formed = numbers.len() == 2 && numbers.iter().all(|n| whole(n).is_some());
-        if end.is_some() || entry.glyphs_url.is_empty() || !well_formed || stack.is_empty() || stack.len() > 200 || !stack.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'_' | b',' | b'-' | b'.')) {
+        if end.is_some() || entry.glyphs_url.is_empty() || !well_formed || stack.is_empty() || stack.len() > 200 || dots_only(stack) || !stack.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'_' | b',' | b'-' | b'.')) {
             return Err(unknown());
         }
         (entry.glyphs_url.clone(), vec![("fontstack", encoded(&stack.replace('+', " "))), ("range", range.to_string())], Expect::Vector)
@@ -440,7 +491,7 @@ fn places(answer: &Value) -> Vec<Value> {
 pub async fn search(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Query(asked): Query<HashMap<String, String>>) -> R {
     not_too_often(&me.user, "map search", SEARCHES_A_MINUTE)?;
     let text = asked.get("q").map(|q| q.trim()).unwrap_or("");
-    if text.is_empty() || text.chars().count() > SEARCH_AT_MOST || text.chars().any(char::is_control) {
+    if text.is_empty() || text.chars().count() > SEARCH_AT_MOST || text.chars().any(char::is_control) || dots_only(text) {
         return Err(fail(StatusCode::BAD_REQUEST, format!("A search is a text of one line, up to {SEARCH_AT_MOST} characters.")));
     }
     let Some(entry) = searcher(&app.store.tile_servers()) else {
@@ -480,8 +531,11 @@ mod tests {
     #[test]
     fn the_cache_control_of_a_provider_is_passed_on_made_private() {
         assert_eq!(cache_control("public, max-age=3600").as_deref(), Some("private, max-age=3600"));
-        assert_eq!(cache_control("PUBLIC,max-age=60, immutable").as_deref(), Some("private, max-age=60, immutable"));
+        assert_eq!(cache_control("PUBLIC,max-age=60, immutable").as_deref(), Some("private, max-age=60"));
         assert_eq!(cache_control("max-age=60").as_deref(), Some("max-age=60"));
+        assert_eq!(cache_control("public, max-age=31536000, immutable").as_deref(), Some("private, max-age=3600"));
+        assert_eq!(cache_control("max-age=60, s-maxage=99999").as_deref(), Some("max-age=60, s-maxage=3600"));
+        assert_eq!(cache_control("immutable"), None);
         assert_eq!(cache_control(""), None);
         assert_eq!(cache_control("max-age=60\r\nSet-Cookie: x"), None);
         assert_eq!(cache_control(&"a".repeat(201)), None);
@@ -491,11 +545,45 @@ mod tests {
     fn a_user_has_a_few_calls_at_once_and_gives_the_place_back() {
         let user = "slots-test-user";
         let held: Vec<Slot> = (0..AT_ONCE_PER_USER).map(|_| Slot::take(user).expect("a place")).collect();
-        assert!(Slot::take(user).is_none(), "the ninth");
+        assert!(Slot::take(user).is_none(), "one more than a user may hold");
         assert!(Slot::take("somebody-else-for-slots").is_some(), "another user is not held back");
         drop(held);
         assert!(Slot::take(user).is_some());
         assert!(!BUSY.lock().unwrap().contains_key(user) || BUSY.lock().unwrap()[user] <= 1);
+    }
+
+    #[tokio::test]
+    async fn a_request_waits_for_a_place_and_is_refused_only_after_the_time_limit() {
+        let user = "waits-test-user";
+        let held: Vec<Slot> = (0..AT_ONCE_PER_USER).map(|_| Slot::take(user).expect("a place")).collect();
+        let started = tokio::time::Instant::now();
+        assert!(Slot::wait_for(user, Duration::from_millis(150)).await.is_none());
+        assert!(started.elapsed() >= Duration::from_millis(150), "refused without waiting");
+        let waiting = tokio::spawn(async move { Slot::wait_for("waits-test-user", Duration::from_secs(3)).await.is_some() });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(held);
+        assert!(waiting.await.unwrap(), "the waiting request got the place that was given back");
+    }
+
+    #[test]
+    fn an_empty_answer_of_a_provider_is_passed_on_empty() {
+        assert!(empty_answer(StatusCode::NO_CONTENT, Expect::Vector));
+        assert!(empty_answer(StatusCode::NO_CONTENT, Expect::Raster));
+        assert!(!empty_answer(StatusCode::NO_CONTENT, Expect::Json), "a style or a search with nothing is not a tile");
+        assert!(!empty_answer(StatusCode::OK, Expect::Vector));
+        let r = respond(Fetched { status: StatusCode::NO_CONTENT, content_type: "application/octet-stream", body: vec![], cache_control: None, etag: None });
+        assert_eq!(r.status(), StatusCode::NO_CONTENT);
+        assert!(r.headers().get(header::CONTENT_TYPE).is_none());
+    }
+
+    #[test]
+    fn a_text_of_dots_does_not_reach_the_provider_as_a_path() {
+        for t in [".", "..", "..."] {
+            assert!(dots_only(t), "{t}");
+        }
+        for t in ["", "a.b", ".a", "a,..", "Noto Sans"] {
+            assert!(!dots_only(t), "{t}");
+        }
     }
 
     #[test]

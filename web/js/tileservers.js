@@ -36,8 +36,8 @@ export async function loadTileServers() {
 const PRESETS = [
   ['', 'Custom'],
   ['osm', 'OpenStreetMap (public server, light use only)'],
-  ['self-raster', 'Self-hosted, raster tiles'],
-  ['self-vector', 'Self-hosted, vector style'],
+  ['self-raster', 'Own server (public address), raster tiles'],
+  ['self-vector', 'Own server (public address), vector style'],
 ];
 const PRESET_FILLS = {
   osm: { name: 'OpenStreetMap', kind: 'raster', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© OpenStreetMap contributors' },
