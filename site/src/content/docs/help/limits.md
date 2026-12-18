@@ -35,7 +35,7 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | Rows of the [smart bar](../../start/smart-bar/) | 50 | no |
 | Recent picks of the smart bar, per user and browser | 10 | no |
 | Cells of a view | 64 | no |
-| A [dashboard](../../viewing/dashboards/) | 40 widgets on a grid of 24 × 24; button texts of 60 characters, other texts of 200; addresses of 2000 characters, `https://` only; 256 KB in all | no |
+| A [dashboard](../../viewing/dashboards/) | 200 dashboards; 40 widgets each on a grid of 24 × 24; button texts of 60 characters, other texts of 200; addresses of 2000 characters, `https://` only; 256 KB in all | no |
 | PTZ calls a second per person | 5 | no |
 | A PTZ preset | a name of 256 characters, once per camera; a description of 1024 | no |
 | A patrolling profile | a name of 256 characters, once per camera; 1 to 50 presets, up to 86,400 seconds at each, 1 to 3,600 seconds for a movement | no |

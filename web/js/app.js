@@ -30,6 +30,7 @@ import './rulewiz.js'; // hangs its pages into rules.js
 import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys } from './ui.js';
 import { licensePage } from './licenses.js';
 import * as idp from './idp.js';
+import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
 import { recorderFrame, serverFolderPage, failoverGroupPage, failoverServerPage, mobilePage, whenServersChange, watchServers, stopServers } from './servers.js';
 
 const app = document.getElementById('app');
@@ -386,6 +387,8 @@ function route(key) {
   // What OpenXClient keeps itself (user groups, work schedules, reports, Activity, the log, the connection) is for administrators: the others have no such page.
   if (key.startsWith('work:')) return S.admin ? [workPage, key.slice(5)] : [overview, ''];
   if (key === 'mslog:events') return S.admin ? [pages.eventLogPage, ''] : [overview, ''];
+  if (key === 'dashboards') return S.admin ? [dashboardsPage, ''] : [overview, ''];
+  if (key.startsWith('dash:')) return S.admin ? [dashboardPage, key.slice(5)] : [overview, ''];
   if (key.startsWith('mslog:')) return [pages.milestoneLogPage, key.slice(6)];
   return [{ overview, status: overview, roles: rolesPage, licenses: licensePage, ...(S.admin ? { groups: pages.groupsPage, activity: pages.activityPage, reports: pages.reportsPage, works: workList, log: pages.logPage, connection: pages.settingsPage, statsettings: statisticsSettings, statistics: statisticsPage, idp: idp.mount } : {}) }[key] || overview, ''];
 }
@@ -536,7 +539,7 @@ async function shell({ fresh = false } = {}) {
     try { page?.view?.stop?.(); } catch { /* the next page comes all the same */ }
     const [mount, param] = route(key);
     keepPage(key);
-    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key === 'overview' || key === 'log' || key === 'activity' ? ' wide' : ''}` });
+    const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key === 'overview' || key === 'log' || key === 'activity' ? ' wide' : ''}` });
     fill(main, banner, box);
     main.scrollTop = 0;
     const again = page?.key === key && !page.asked;
@@ -562,6 +565,7 @@ async function shell({ fresh = false } = {}) {
   watchServers();
   if (!shell.groups) shell.groups = whenGroupsChange(() => tree.paint()); // the device groups under Devices
   if (!shell.rules) shell.rules = whenRulesChange(() => tree.paint()); // what is under Rules and events
+  if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under View items
   watchTree();
   reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
 

@@ -1,23 +1,42 @@
-//! Dashboards: a cell of a view of XProtect that shows widgets (buttons, a clock, alarms, states,
-//! an audio stream, a picture) instead of a camera. The whole dashboard is kept in the
-//! view item itself, as a plug-in's cell is kept (6.13), so it lives at Milestone with the view.
-//! Only administrators put one into a view or change it (`viewing.rs`); everything read back from
-//! Milestone is checked again here, as anybody who may change the view elsewhere may change it.
+//! Dashboards: OpenXClient's own objects under the area View items, which show widgets (buttons, a
+//! clock, alarms, states, an audio stream, a picture) instead of a camera. Administrators make,
+//! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles
+//! whose members see them; administrators see every one. A viewer opens one in a tab of its own, or
+//! sees it in a cell of a view of XProtect, which holds only its id (`item`, `reference`). A dashboard
+//! grants nothing: its widgets act with the viewer's own login.
 
+use std::collections::{HashMap, HashSet};
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::{Extension, Json};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
+
+use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use crate::models::{counted, cut, Dashboard};
 
 /// The type of the plug-in's view item manager the cell names. No plug-in has it: measured on
 /// 2026 R2, Milestone keeps such a cell whole (6.13).
 pub const DASHBOARD_ITEM: &str = "OpenXClient.Dashboard, OpenXClient";
 const PLATFORM_ITEM: &str = "VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application";
-/// The grid a dashboard's widgets are placed on, whatever the shape of its cell.
+/// The grid a dashboard's widgets are placed on, whatever its shape.
 pub const COLS: u64 = 24;
 pub const ROWS: u64 = 24;
 const WIDGETS_AT_MOST: usize = 40;
-/// Far below the 3 MB a cell was measured to hold.
+/// What one dashboard may take of the database.
 const BYTES_AT_MOST: usize = 256 * 1024;
 const COLOURS: [&str; 5] = ["red", "orange", "green", "blue", "grey"];
+/// The shapes a dashboard is drawn in, in a tab and in a cell alike, so that its widgets keep their proportions.
+const SHAPES: [&str; 4] = ["16:9", "4:3", "1:1", "9:16"];
+const DASHBOARDS_AT_MOST: usize = 200;
+const ROLES_AT_MOST: usize = 500;
+/// Dashboards made, changed, copied and deleted by one user in a minute.
+const CHANGES_A_MINUTE: u32 = 30;
+const WHAT: &str = "This dashboard";
+const NOT_SHARED: &str = "This dashboard is not shared with you.";
 
 /// A text of a widget: at most `most` characters, no control characters.
 fn text(w: &Map<String, Value>, key: &str, most: usize, needed: bool) -> Result<String, String> {
@@ -146,25 +165,269 @@ pub fn checked(v: &Value, own_host: Option<&str>) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The view item of a dashboard, as a plug-in's cell is written (6.13).
-pub fn item(id: &str, client: &str, dashboard: &Value) -> String {
+/// The cell of a view of XProtect that shows a dashboard: its id only, as a plug-in's cell is written (6.13).
+pub fn item(id: &str, client: &str, dashboard: &Uuid) -> String {
     let inner = Uuid::new_v4();
-    let value = crate::recorders::xml_escape(&dashboard.to_string());
-    format!("<viewitem id=\"{id}\" displayname=\"OpenXClient dashboard\" shortcut=\"\" type=\"{PLATFORM_ITEM}\" smartClientId=\"{client}\"><iteminfo id=\"{inner}\" displayname=\"OpenXClient dashboard\" type=\"{PLATFORM_ITEM}\"><viewitem id=\"{inner}\" type=\"{DASHBOARD_ITEM}\"><properties><property name=\"dashboard\" value=\"{value}\" /></properties></viewitem></iteminfo><properties /></viewitem>")
+    format!("<viewitem id=\"{id}\" displayname=\"OpenXClient dashboard\" shortcut=\"\" type=\"{PLATFORM_ITEM}\" smartClientId=\"{client}\"><iteminfo id=\"{inner}\" displayname=\"OpenXClient dashboard\" type=\"{PLATFORM_ITEM}\"><viewitem id=\"{inner}\" type=\"{DASHBOARD_ITEM}\"><properties><property name=\"dashboardId\" value=\"{dashboard}\" /></properties></viewitem></iteminfo><properties /></viewitem>")
 }
 
-/// The dashboard of a view item: None when the item is no dashboard, an error when it is one that
-/// is not whole or not allowed (changed elsewhere).
-pub fn of_item(xml: &str) -> Option<Result<Value, String>> {
+/// The dashboard a view item names: None when the item is no dashboard's; `Some(None)` when it is one
+/// that names none (a whole dashboard of an earlier build, which is kept as it is and shown as gone).
+pub fn reference(xml: &str) -> Option<Option<Uuid>> {
     if !xml.contains(DASHBOARD_ITEM) {
         return None;
     }
     let doc = roxmltree::Document::parse(xml).ok();
-    let found = doc.as_ref().and_then(|d| d.descendants().find(|n| n.has_tag_name("viewitem") && n.attribute("type") == Some(DASHBOARD_ITEM)))
-        .and_then(|n| n.descendants().find(|p| p.has_tag_name("property") && p.attribute("name") == Some("dashboard")))
+    Some(doc.as_ref().and_then(|d| d.descendants().find(|n| n.has_tag_name("viewitem") && n.attribute("type") == Some(DASHBOARD_ITEM)))
+        .and_then(|n| n.descendants().find(|p| p.has_tag_name("property") && p.attribute("name") == Some("dashboardId")))
         .and_then(|p| p.attribute("value"))
-        .and_then(|v| serde_json::from_str::<Value>(v).ok());
-    Some(found.ok_or_else(|| "This dashboard cannot be read.".to_string()).and_then(|v| checked(&v, None)))
+        .and_then(|v| Uuid::parse_str(v.trim()).ok()))
+}
+
+/// The host the page was opened with: a dashboard never shows a page of it. Over HTTP/2 a browser sends no `Host`:
+/// the host is the authority of the address, as `same_origin` reads it.
+fn own_host(uri: &Uri, headers: &HeaderMap) -> Option<String> {
+    let host = uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()))?;
+    let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")) } else { host.split(':').next().map(str::to_string) };
+    host.filter(|h| !h.is_empty())
+}
+
+// ---------- who sees one
+
+/// The roles (ids, small letters) of the user the dashboards are shown to; None for an administrator,
+/// who sees every one. Read with the login of the service, whoever asks (5.2); while that is away, with
+/// the user's own. Only members of a role by their own account: one through a Windows group is not named.
+async fn roles_of(app: &App, me: &Me) -> Result<Option<HashSet<String>>, ApiError> {
+    if me.is_admin() {
+        return Ok(None);
+    }
+    let all = match app.conn.memberships().await {
+        Ok(all) => all,
+        Err(_) => me.memberships(app).await?,
+    };
+    let sid = me.sid().to_uppercase();
+    Ok(Some(all.into_iter().filter(|m| m.sid == sid).map(|m| m.role_id.to_lowercase()).collect()))
+}
+
+fn sees(d: &Dashboard, roles: &Option<HashSet<String>>) -> bool {
+    roles.as_ref().is_none_or(|mine| d.roles.iter().any(|r| mine.contains(r)))
+}
+
+/// `GET /api/viewing/dashboards`: the dashboards this user sees, without their widgets.
+pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    let roles = roles_of(&app, &me).await?;
+    let items: Vec<Value> = app.store.dashboards().iter().filter(|d| sees(d, &roles)).map(|d| json!({ "id": d.id, "name": d.name, "shape": d.shape })).collect();
+    Ok(Json(json!({ "items": items })))
+}
+
+/// `GET /api/viewing/dashboards/{id}`: one dashboard to draw. 404 when it is gone, 403 when it is
+/// not shared with this user: a cell of a view says which.
+pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    let d = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+    if !sees(&d, &roles_of(&app, &me).await?) {
+        return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
+    }
+    Ok(Json(json!({ "id": d.id, "name": d.name, "shape": d.shape, "widgets": d.widgets })))
+}
+
+/// The dashboards a save of a view puts into its cells: each must be there and shared with who saves
+/// it (a dashboard grants nothing, and nobody puts in one they do not see). Answers their names.
+pub(super) async fn put_in(app: &App, me: &Me, ids: &[Uuid]) -> Result<Vec<String>, ApiError> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let roles = roles_of(app, me).await?;
+    ids.iter().map(|id| {
+        let d = app.store.dashboard(*id).ok_or_else(|| not_found(WHAT))?;
+        if sees(&d, &roles) { Ok(d.name) } else { Err(fail(StatusCode::FORBIDDEN, NOT_SHARED)) }
+    }).collect()
+}
+
+// ---------- made and changed by administrators
+
+/// What a page sends of a dashboard; what it leaves out stays as it was.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Asked {
+    name: Option<String>,
+    roles: Option<Vec<String>>,
+    shape: Option<String>,
+    widgets: Option<Vec<Value>>,
+    /// When it was last written as the page read it: a change of somebody else since is a conflict.
+    modified: Option<DateTime<Utc>>,
+}
+
+/// The names of Milestone's roles by id in small letters, read with the administrator's own login.
+async fn role_names(app: &App, me: &Me) -> Result<HashMap<String, String>, ApiError> {
+    Ok(me.roles(app).await?.into_iter().map(|r| (r.id.to_lowercase(), r.name)).collect())
+}
+
+/// What was asked, checked, over what was there before: a name, roles Milestone has, a shape, the
+/// widgets. A role that went from Milestone meanwhile goes from the dashboard; one it never had is refused.
+fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own_host: Option<&str>) -> Result<Dashboard, ApiError> {
+    let name = name_of(Some(asked.name.as_deref().unwrap_or(&before.name)), "A dashboard", NAME_AT_MOST)?;
+    let shape = asked.shape.unwrap_or_else(|| before.shape.clone());
+    if !SHAPES.contains(&shape.as_str()) {
+        return Err(bad("A dashboard is drawn as 16:9, 4:3, 1:1 or 9:16."));
+    }
+    let mut roles: Vec<String> = vec![];
+    for r in asked.roles.unwrap_or_else(|| before.roles.clone()) {
+        if roles.len() >= ROLES_AT_MOST {
+            return Err(bad(format!("A dashboard names at most {ROLES_AT_MOST} roles.")));
+        }
+        let id = Uuid::parse_str(r.trim()).map(|u| u.to_string()).map_err(|_| bad("A role is named by its id."))?;
+        if !names.contains_key(&id) && !before.roles.contains(&id) {
+            return Err(bad("A role of this dashboard is not known to Milestone. Choose it again."));
+        }
+        if names.contains_key(&id) && !roles.contains(&id) {
+            roles.push(id);
+        }
+    }
+    let widgets = match asked.widgets {
+        None => before.widgets.clone(),
+        Some(list) => checked(&json!({ "widgets": list }), own_host).map_err(bad)?["widgets"].as_array().cloned().unwrap_or_default(),
+    };
+    Ok(Dashboard { id: before.id, name, roles, shape, widgets, modified: before.modified })
+}
+
+/// A widget in words, for Activity: "button “Gate”", "image from example.com".
+fn widget_words(w: &Value) -> String {
+    let s = |k: &str| w[k].as_str().unwrap_or("").to_string();
+    let host = || reqwest::Url::parse(&s("url")).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    match s("kind").as_str() {
+        "button" => format!("button “{}”", s("text")),
+        "state" => format!("state of {}", if s("of") == "cameras" { "cameras" } else { "recording servers" }),
+        "audio" => format!("audio stream from {}", host()),
+        "image" => format!("image from {}", host()),
+        kind => kind.to_string(),
+    }
+}
+
+fn seen_by(d: &Dashboard, names: &HashMap<String, String>) -> String {
+    if d.roles.is_empty() {
+        return "administrators only".into();
+    }
+    d.roles.iter().map(|r| names.get(r).cloned().unwrap_or_else(|| r.clone())).collect::<Vec<_>>().join(", ")
+}
+
+/// A dashboard in words, for Activity: "seen by Guards, Night; 3 widgets; 16:9".
+fn words(d: &Dashboard, names: &HashMap<String, String>) -> String {
+    format!("seen by {}; {}; {}", seen_by(d, names), counted(d.widgets.len(), "widget"), d.shape)
+}
+
+/// What a change changed, in words.
+fn changes(before: &Dashboard, after: &Dashboard, names: &HashMap<String, String>) -> Vec<String> {
+    let quoted = |v: &str| json!(cut(v, 200)).to_string();
+    let mut parts = vec![];
+    if before.name != after.name {
+        parts.push(format!("name: {} -> {}", quoted(&before.name), quoted(&after.name)));
+    }
+    if before.roles != after.roles {
+        parts.push(format!("seen by: {} -> {}", quoted(&seen_by(before, names)), quoted(&seen_by(after, names))));
+    }
+    if before.shape != after.shape {
+        parts.push(format!("shape: {} -> {}", quoted(&before.shape), quoted(&after.shape)));
+    }
+    if before.widgets != after.widgets {
+        let list = |d: &Dashboard| d.widgets.iter().map(widget_words).collect::<Vec<_>>().join(", ");
+        let (old, new) = (list(before), list(after));
+        parts.push(if old == new { "widgets: placed or set anew".to_string() } else { format!("widgets: {} -> {}", quoted(&old), quoted(&new)) });
+    }
+    parts
+}
+
+/// Writes a new dashboard, unless there are as many as there may be or one has its name.
+fn write_new(app: &App, d: &mut Dashboard) -> Result<(), ApiError> {
+    let _editing = app.store.editing();
+    let all = app.store.dashboards();
+    if all.len() >= DASHBOARDS_AT_MOST {
+        return Err(conflict(format!("There are {DASHBOARDS_AT_MOST} dashboards already, the most there may be.")));
+    }
+    if all.iter().any(|x| x.name.eq_ignore_ascii_case(&d.name)) {
+        return Err(conflict(format!("A dashboard named “{}” exists already.", d.name)));
+    }
+    kept(app.store.try_save_dashboard(d))
+}
+
+/// `GET /api/viewitems/dashboards`: every dashboard, with the names of Milestone's roles.
+pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    let names = role_names(&app, &me).await.unwrap_or_default();
+    Ok(Json(json!({ "items": app.store.dashboards(), "names": names })))
+}
+
+/// `GET /api/viewitems/dashboards/{id}`: one dashboard, with the names of Milestone's roles.
+pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    let d = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+    let names = role_names(&app, &me).await.unwrap_or_default();
+    Ok(Json(json!({ "dashboard": d, "names": names })))
+}
+
+/// `POST /api/viewitems/dashboards`: a new dashboard.
+pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Json(asked): Json<Asked>) -> R {
+    not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
+    let named = name_of(asked.name.as_deref(), "A dashboard", NAME_AT_MOST)?;
+    let refused = |e: ApiError| { note_refused(&app, &who, "Dashboard created", &named, &e); e };
+    let names = role_names(&app, &me).await.map_err(&refused)?;
+    let mut d = shaped(asked, &Dashboard::default(), &names, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
+    let written = write_new(&app, &mut d);
+    note(&app, &who, "Dashboard created", &format!("{}: {}", d.name, words(&d, &names)), &written);
+    written?;
+    Ok(Json(json!(d)))
+}
+
+/// `PUT /api/viewitems/dashboards/{id}`: a dashboard changed.
+pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, uri: Uri, headers: HeaderMap, Json(asked): Json<Asked>) -> R {
+    not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
+    let before = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+    let refused = |e: ApiError| { note_refused(&app, &who, "Dashboard changed", &before.name, &e); e };
+    super::unchanged_since(asked.modified, before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
+    let names = role_names(&app, &me).await.map_err(&refused)?;
+    let mut d = shaped(asked, &before, &names, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
+    let parts = changes(&before, &d, &names);
+    if parts.is_empty() {
+        return Ok(Json(json!(before)));
+    }
+    // Milestone was asked meanwhile: what is written goes by the dashboards as they are now.
+    let written = {
+        let _editing = app.store.editing();
+        let all = app.store.dashboards();
+        match all.iter().find(|x| x.id == id) {
+            None => Err(not_found(WHAT)),
+            Some(now) if now.modified != before.modified => Err(conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))),
+            _ if all.iter().any(|x| x.id != id && x.name.eq_ignore_ascii_case(&d.name)) => Err(conflict(format!("A dashboard named “{}” exists already.", d.name))),
+            _ => kept(app.store.try_save_dashboard(&mut d)),
+        }
+    };
+    note(&app, &who, "Dashboard changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
+    written?;
+    Ok(Json(json!(d)))
+}
+
+#[derive(Deserialize)]
+pub struct CopyAsked {
+    name: Option<String>,
+}
+
+/// `POST /api/viewitems/dashboards/{id}/copy`: a copy under another name, seen by the same roles.
+pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<CopyAsked>) -> R {
+    not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
+    let from = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+    let name = name_of(asked.name.as_deref(), "A dashboard", NAME_AT_MOST).inspect_err(|e| note_refused(&app, &who, "Dashboard copied", &from.name, e))?;
+    let mut d = Dashboard { id: Uuid::new_v4(), name, ..from.clone() };
+    let written = write_new(&app, &mut d);
+    note(&app, &who, "Dashboard copied", &format!("{} → {}", from.name, d.name), &written);
+    written?;
+    Ok(Json(json!(d)))
+}
+
+/// `DELETE /api/viewitems/dashboards/{id}`. Cells of views that name it say it is gone.
+pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+    not_too_often(&me.user, "dashboard changes", CHANGES_A_MINUTE)?;
+    let d = app.store.dashboard(id).ok_or_else(|| not_found(WHAT))?;
+    let written = kept(app.store.try_delete_dashboard(id));
+    note(&app, &who, "Dashboard deleted", &d.name, &written);
+    written?;
+    super::done()
 }
 
 #[cfg(test)]
@@ -176,18 +439,37 @@ mod tests {
     }
 
     #[test]
-    fn a_dashboard_keeps_only_the_keys_of_its_widgets_and_reads_back_whole_from_its_item() {
+    fn a_dashboard_keeps_only_the_keys_of_its_widgets() {
         let d = checked(&json!({ "v": 1, "extra": 1, "widgets": [
             { "id": "a1", "kind": "button", "x": 0, "y": 0, "w": 6, "h": 4, "text": "Gate \"open\" <b>&", "colour": "red", "ask": "Sure?", "action": { "kind": "event", "id": "6EB95DD6-7CCC-4BCE-99F8-AF0D0B582D77", "name": "Gate", "more": 1 }, "onclick": "x" },
             { "kind": "clock", "x": 6, "y": 0, "w": 6, "h": 4, "note": "Night shift" },
             { "kind": "image", "x": 0, "y": 4, "w": 24, "h": 20, "url": "https://example.com/a?b=1&c=<2>", "title": "Departures", "every": 60 } ] }), Some("oxc.example")).unwrap();
         assert!(d.get("extra").is_none() && d["widgets"][0].get("onclick").is_none() && d["widgets"][0]["action"].get("more").is_none());
         assert_eq!(d["widgets"][0]["action"]["id"], "6eb95dd6-7ccc-4bce-99f8-af0d0b582d77");
-        let xml = item("i", "c", &d);
-        assert!(!xml.contains("<b>") && xml.contains(DASHBOARD_ITEM));
-        assert_eq!(of_item(&xml).unwrap().unwrap(), d);
-        assert!(of_item("<viewitem type=\"x.CameraViewItem\" />").is_none());
-        assert!(of_item(&xml.replace("Gate", "Gate\u{1}")).unwrap().is_err());
+        assert_eq!(d["widgets"][0]["text"], "Gate \"open\" <b>&");
+    }
+
+    #[test]
+    fn the_host_the_page_was_opened_with_is_known_over_http2_without_a_host_header() {
+        let none = HeaderMap::new();
+        let mut host = HeaderMap::new();
+        host.insert(axum::http::header::HOST, "vms.example:5290".parse().unwrap());
+        // Over HTTP/2 the host is the authority of the address, and there is no Host header.
+        assert_eq!(own_host(&"https://vms.example:5290/api/viewing/xprotect/views/x".parse().unwrap(), &none).as_deref(), Some("vms.example"));
+        assert_eq!(own_host(&"https://[2001:db8::1]:5290/api".parse().unwrap(), &none).as_deref(), Some("[2001:db8::1]"));
+        assert_eq!(own_host(&"/api/viewing".parse().unwrap(), &host).as_deref(), Some("vms.example"));
+        assert_eq!(own_host(&"/api/viewing".parse().unwrap(), &none), None);
+    }
+
+    #[test]
+    fn a_cell_of_a_view_names_its_dashboard_by_id_only_and_the_whole_one_of_an_earlier_build_names_none() {
+        let id = Uuid::new_v4();
+        let xml = item("i", "c", &id);
+        assert!(xml.contains(DASHBOARD_ITEM) && !xml.contains("widgets"), "{xml}");
+        assert_eq!(reference(&xml), Some(Some(id)));
+        assert_eq!(reference("<viewitem type=\"x.CameraViewItem\" />"), None);
+        let earlier = format!("<viewitem id=\"i\" type=\"{PLATFORM_ITEM}\"><iteminfo><viewitem type=\"{DASHBOARD_ITEM}\"><properties><property name=\"dashboard\" value=\"{{&quot;v&quot;:1,&quot;widgets&quot;:[]}}\" /></properties></viewitem></iteminfo></viewitem>");
+        assert_eq!(reference(&earlier), Some(None));
     }
 
     #[test]

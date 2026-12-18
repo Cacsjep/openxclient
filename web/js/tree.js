@@ -10,6 +10,7 @@ import { lastStatus, trouble, camerasIn, hardwareIn, cameraById, hardwareStartin
 import { isStarting } from './live.js';
 import * as devadmin from './devadmin.js';
 import { rulesNode, rxActions, needKind, reloadKinds, EVENT_KINDS, EVENTS_KEY } from './rules.js';
+import { viewItemsNode, viewItemActions, needDashboards, renameDashboard, deleteDashboard, loadDashboards } from './viewitems.js';
 import { serversData, failoverGroupOf, reachOf, newFailoverGroup, deleteFailoverGroup } from './servers.js';
 
 const CAM_WORD = { offline: 'offline', unlicensed: 'not licensed', disabled: 'disabled', unknown: 'unknown' };
@@ -146,6 +147,9 @@ function build() {
     { key: 'overview', kind: 'status', title: 'Overview', icon: 'dashboard' },
     serversNode(),
     rulesNode(), // owner's decision: between Servers and Devices
+    // What a cell can show besides a camera (dashboards): OpenXClient's own, for administrators. Beside Rules, which act on what
+    // happens, and before the Devices the other cells show.
+    ...(S.admin ? [viewItemsNode()] : []),
     devicesNode(),
     // What OpenXClient keeps itself (user groups and what follows from them, work schedules, reports, Activity,
     // the log, the connection) is shown to administrators of Milestone only: the service gives it to nobody else.
@@ -238,6 +242,7 @@ function row(n, depth) {
   const draggable = ((n.kind === 'user' || n.kind === 'group') && S.admin) || ((n.kind === 'camera' || n.kind === 'device' || n.kind === 'hardware') && can('management'));
   const chosen = picked.has(n.key);
   if (n.kind === 'rxkind' && isOpen) needKind(n.rxKind);
+  if (n.kind === 'dashboards' && isOpen) needDashboards();
   if (n.kind === 'devkind' && isOpen) devadmin.needGroups(n.devKind); // read when first opened; not again by itself after a failure
   const el = h('div', {
     class: `tn${isCurrent(n) ? ' cur' : ''}${picked.has(n.key) ? ' sel' : ''}${(isCurrent(n) || picked.has(n.key)) && !barred.has(n.key) ? ' fresh' : ''}${n.warn ? ' warn' : ''}${n.on ? ' on' : ''}${n.tone ? ` is-${n.tone}` : ''}${n.kind === 'note' ? ' note' : ''}`, role: 'treeitem', tabindex: isCurrent(n) ? '0' : '-1',
@@ -342,7 +347,8 @@ export function select(key, { follow = true } = {}) {
   const above = head.startsWith('dev:') ? ['devices'] : head.startsWith('dg:') ? devGroupWay(head) : head.startsWith('users:') || head === 'groups' ? ['security', 'usersroot'] : head.startsWith('group:') ? ['security', 'usersroot', 'groups'] : head.startsWith('role:') || ['usersroot', 'roles', 'works', 'idp'].includes(head) ? ['security', ...(head.startsWith('role:') ? ['roles'] : [])] : head.startsWith('work:') ? ['security', 'works'] : ['activity', 'connection', 'reports', 'log', 'statsettings'].includes(head) ? ['system', 'openxclient'] : head.startsWith('mslog:') || head === 'licenses' ? ['system', 'milestone']
     : ['recorders', 'failover', 'mobile'].includes(head) ? ['servers'] : head.startsWith('mobile:') ? ['servers', 'mobile'] : head.startsWith('fo:group:') ? ['servers', 'failover']
     : head.startsWith('fo:server:') ? ['servers', 'failover', failoverGroupOf(head.slice(10)) ? `fo:group:${failoverGroupOf(head.slice(10)).id}` : 'fo:none']
-    : head.startsWith('rx:') ? ['rx', ...(EVENT_KINDS.has(head.slice(3)) ? [EVENTS_KEY] : [])] : [];
+    : head.startsWith('rx:') ? ['rx', ...(EVENT_KINDS.has(head.slice(3)) ? [EVENTS_KEY] : [])]
+    : head === 'dashboards' ? ['viewitems'] : head.startsWith('dash:') ? ['viewitems', 'dashboards'] : [];
   const at = areaOf(key, above);
   if (at && follow) chooseArea(at); // the rail goes to the area that holds the page, not when the same page is drawn again
   for (const k of parts.length > 1 ? [...above, head] : above) open.add(k);
@@ -380,9 +386,9 @@ export function endSearch(draw = true) {
 function activate(n) {
   if (term && n.key === current) return select(n.key); // open already: the search ends at its row all the same
   if (n.kind === 'camera' || n.kind === 'device') return go(n.key);
-  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem') return go(n.key);
+  if (n.kind === 'user' || n.kind === 'role' || n.kind === 'page' || n.kind === 'work' || n.kind === 'server' || n.kind === 'rxitem' || n.kind === 'dash') return go(n.key);
   // A folder opens its list on the right and its children here.
-  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || (n.kind === 'category' && (n.key.startsWith('users:') || n.key === 'devices'))) {
+  if (n.kind === 'roles' || n.kind === 'groups' || n.kind === 'works' || n.kind === 'status' || n.kind === 'hardware' || n.kind === 'devkind' || n.kind === 'devgroup' || n.kind === 'serverfolder' || n.kind === 'fogroup' || n.kind === 'rxkind' || n.kind === 'dashboards' || (n.kind === 'category' && (n.key.startsWith('users:') || n.key === 'devices'))) {
     if (current === n.key) return toggle(n); // a second press folds it again
     open.add(n.key);
     return go(n.key);
@@ -473,6 +479,7 @@ function actions(n) {
     case 'serverfolder': return n.key === 'failover' && can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }] : [];
     case 'fogroup': return can('management') ? [{ label: 'New failover group…', icon: 'plus', run: newFailoverGroup }, { label: 'Delete group…', icon: 'trash', danger: true, run: () => deleteFailoverGroup(n.foGroup) }] : [];
     case 'rxkind': case 'rxitem': return rxActions(n);
+    case 'dashboards': case 'dash': return S.admin ? viewItemActions(n) : [];
     case 'hardware': return devadmin.hardwareActions(n.hardware); // asks Milestone first what this hardware can do
     case 'devkind': return [can('management') && { label: 'New group…', icon: 'plus', run: () => devadmin.newGroup(n.devKind) }];
     case 'devgroup': return devadmin.groupActions(n.devKind, n.devGroup);
@@ -531,13 +538,14 @@ function keyed(list, items) {
   const del = list.every((n) => n.kind === 'user')
     ? (list.every((n) => n.key.startsWith('users:basic/') && n.user.kind !== 'Windows') ? (l) => /^Delete (user|\d+ users)…$/.test(l)
       : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : (l) => /^Remove \d+ users from where they are shown$/.test(l))
-    : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
-  const f2 = one && ['hardware', 'camera', 'device', 'devgroup'].includes(one.kind);
+    : one?.kind === 'hardware' ? (l) => l === 'Remove hardware…' : one?.kind === 'devgroup' || one?.kind === 'dash' ? (l) => l === 'Delete…' : shownUnder ? (l) => l === `Remove from “${shownUnder.name}”` : () => false;
+  const f2 = one && ['hardware', 'camera', 'device', 'devgroup', 'dash'].includes(one.kind);
   return items.map((it) => !it || it.sep ? it : f2 && it.label === 'Rename…' ? { ...it, key: 'F2' } : del(it.label) ? { ...it, key: 'Del' } : one && it.label === 'Open' ? { ...it, key: 'Enter' } : it);
 }
 
 /** The Delete key: users out of the group or role they are shown under (in the list of basic users: deleted, after a question), devices out of their group, hardware and device groups after a question. With the other chosen rows when it is one of them. */
 function removeChosen(at) {
+  if (at.kind === 'dash') return S.admin ? deleteDashboard(at.dash) : undefined;
   const list = chosenWith(at);
   if (list.every((n) => n.kind === 'user')) {
     // Deleted only from the list of basic users: in "Not in any group" and "Warnings" the key takes nobody out of anything.
@@ -690,7 +698,8 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     else if (e.key === 'F2' && n.kind === 'camera' && can('cameras')) { e.preventDefault(); devadmin.renameItem(`cameras/${n.camera.id}`, n.camera, 'camera'); }
     else if (e.key === 'F2' && n.kind === 'device' && can(n.devKind)) { e.preventDefault(); devadmin.renameItem(`devices/${n.devKind}/${n.device.id}`, { ...n.device, devKind: n.devKind }, devadmin.DEVICE_KINDS.find((k) => k.kind === n.devKind).one); }
     else if (e.key === 'F2' && n.kind === 'devgroup' && !n.devGroup.builtIn && can('management')) { e.preventDefault(); devadmin.renameGroup(n.devKind, n.devGroup); }
-    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); }
+    else if (e.key === 'F2' && n.kind === 'dash' && S.admin) { e.preventDefault(); renameDashboard(n.dash); }
+    else if (e.key === 'F5' && !e.ctrlKey) { e.preventDefault(); reloadKinds(); devadmin.refreshTree(); if (S.admin) loadDashboards(); }
     else if (isMenuKey(e)) {
       e.preventDefault();
       const r = el.getBoundingClientRect();
