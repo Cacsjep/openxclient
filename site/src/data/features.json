@@ -1,6 +1,6 @@
 {
   "basedOn": "0.4.0",
-  "updated": "2026-12-17",
+  "updated": "2026-12-18",
   "statuses": {
     "built": { "label": "Built", "weight": 1, "meaning": "In OpenXClient. If something does not work on your system, open an issue on GitHub." },
     "differ": { "label": "Built differently", "weight": 1, "meaning": "The same need is met in OpenXClient's own way; the row says how." },
@@ -285,6 +285,7 @@
     "items": [
       { "name": "Dashboards", "status": "built", "text": "Widgets instead of a camera: buttons for user-defined events and outputs, a clock, open alarms, states and a picture (uploaded or of another site). Made by administrators under Visuals and shared with the Milestone roles they choose; opened in a tab of their own or dragged into a cell of a view. No web page, on purpose: most sites refuse to be framed.", "milestone": "The Smart Client has plug-in view items and an HTML page item; a free arrangement of widgets in one cell needs a plug-in.", "where": "api/dashboards.rs, dashboard.js, viewitems.js", "docs": "viewing/dashboards/" },
       { "name": "Administration in a browser", "status": "built", "text": "Users, roles, devices, servers, rules and events from any computer with a browser, through one Windows service.", "milestone": "Management Client is a Windows program; Milestone's Web Client is a browser client for viewing only." },
+      { "name": "A page for each area", "status": "built", "text": "Servers, Rules and events, Visuals, Devices, Security and System each open a page of figures and cards: what is down, what Milestone cannot read or name, what is in use, each leading to its page.", "milestone": "Management Client opens a list for each node; System Monitor shows the servers and cameras.", "where": "areas.js", "docs": "guide/overview/#the-page-of-an-area" },
       { "name": "User groups for basic users", "status": "built", "text": "Named lists of basic users, kept by the service, used by work schedules and by the reason before playback.", "milestone": "Basic users have no groups in Milestone; Windows users have their directory's groups.", "where": "api.rs: /api/groups", "docs": "guide/user-groups/" },
       { "name": "Work schedules", "status": "built", "text": "A month calendar of shifts for user groups and users: basic users can sign in during their shift and are deactivated outside it.", "milestone": "Milestone limits sign-in per role with a sign-in time profile.", "where": "sync.rs, shifts.rs, work.js", "docs": "guide/work-schedules/" },
       { "name": "A reason before playback and export", "status": "built", "text": "A user group can ask its members why they open recordings: before Archive opens, before an alarm plays from its moment, and with every export. The reason goes into Activity; the service refuses without one.", "milestone": "No such prompt was found in Milestone's documentation; Milestone has restrictions of recordings and dual authorization, which are other things.", "where": "api/reasons.rs, reasons.js", "docs": "guide/user-groups/#ask-for-a-reason" },
