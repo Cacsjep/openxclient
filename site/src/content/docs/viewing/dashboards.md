@@ -12,7 +12,7 @@ members see each one; administrators see them all.
 
 ## Making one
 
-1. In the Configuration, choose **View items** on the rail and open **Dashboards**.
+1. In the Configuration, choose **Visuals** on the rail and open **Dashboards**.
 2. Press **New dashboard** and give it a name. Its page opens.
 3. Choose its **Shape**, and under **Who sees it** press **Choose roles…** to tick the roles whose members see it. With
    no role ticked, only administrators see it.

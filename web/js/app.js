@@ -565,7 +565,7 @@ async function shell({ fresh = false } = {}) {
   watchServers();
   if (!shell.groups) shell.groups = whenGroupsChange(() => tree.paint()); // the device groups under Devices
   if (!shell.rules) shell.rules = whenRulesChange(() => tree.paint()); // what is under Rules and events
-  if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under View items
+  if (!shell.dashboards) shell.dashboards = whenDashboardsChange(() => tree.paint()); // the dashboards under Visuals
   watchTree();
   reloadGroups(); // after signing in again: the device groups that could not be read meanwhile
 
