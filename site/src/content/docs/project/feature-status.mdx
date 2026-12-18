@@ -7,14 +7,12 @@ tableOfContents:
 
 import FeatureStatus from '../../../components/FeatureStatus.astro';
 
-OpenXClient does not replace Milestone's clients. This page goes through what XProtect 2026 offers, area by area, and
-says for every row what OpenXClient does with it: built, built differently, or missing. A missing row says whether it is planned and how much work it would be; "Impossible"
-means nothing OpenXClient could reach does it. Each row was checked in the code, and each claim about Milestone
-against the project's measurements or Milestone's documentation; where neither settles it, the row says "Unknown".
+This page goes through what XProtect 2026 offers, area by area, and
+says for every row what OpenXClient does with it: built, built differently, or missing.
 
 <FeatureStatus />
 
 ## How this page is kept
 
-The tables and the percentage come from one file, `site/src/data/features.json`; the percentage is reckoned when the
-site is built. A change that adds or finishes a feature changes that file in the same step.
+The tables, the two figures and the rows chosen for the short lists come from one file, `site/src/data/features.json`;
+the figures are reckoned when the site is built. A change that adds or finishes a feature changes that file in the same step.
