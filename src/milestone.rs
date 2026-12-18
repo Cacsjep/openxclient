@@ -2096,7 +2096,7 @@ impl Milestone {
         let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
         const ENDED: &[&str] = &["success", "completed", "error", "failed", "stopped", "cancelled", "canceled"];
         Ok(list(&all).iter().filter(|t| !t["alreadyCleaned"].as_bool().unwrap_or(false) && !ENDED.contains(&s(t, "state").to_lowercase().as_str()))
-            .map(|t| json!({ "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
+            .map(|t| json!({ "id": crate::models::cut(t["relations"]["self"]["id"].as_str().unwrap_or(""), 64), "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
             .collect())
     }
 

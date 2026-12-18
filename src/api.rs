@@ -7231,6 +7231,16 @@ mod tests {
         // The current tasks: only the one still working, and of it only its name, type, state and progress.
         let (status, body) = ask(at, "GET", "/api/tasks", &tester, "").await;
         assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
+        // One this service started for this user says what it is about; for anybody else, or of another server, nothing more.
+        app.store.task_opened("12", "Retrieving the recordings", &base, "tester", "Gate: 2026-12-18T17:00:00+01:00 to 2026-12-18T17:01:00+01:00");
+        let about = |body: String| serde_json::from_str::<Value>(&body).unwrap()["tasks"][0]["about"].clone();
+        assert_eq!(about(ask(at, "GET", "/api/tasks", &tester, "").await.1), json!("Gate: 2026-12-18T17:00:00+01:00 to 2026-12-18T17:01:00+01:00"));
+        for (user, server) in [("anna", base.as_str()), ("tester", "https://vms.example")] {
+            app.store.task_closed("12");
+            app.store.task_opened("12", "Retrieving the recordings", server, user, "Gate");
+            assert_eq!(about(ask(at, "GET", "/api/tasks", &tester, "").await.1), Value::Null, "{user} {server}");
+        }
+        app.store.task_closed("12");
         // A list that cannot be read: nothing is cleaned up by guessing, and the page is told Milestone's refusal.
         milestone.lock().unwrap().sent.clear();
         milestone.lock().unwrap().tasks_hidden = true;

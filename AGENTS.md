@@ -1411,7 +1411,7 @@ its word as tooltip. Opened by hover it closes 350 ms after the mouse leaves and
 keeps it open. New corner things go into this menu; what shows a state or progress does not. The tasks Milestone is
 working on (owner's wish, 2026-12-18; `tasks.js`) have a round button of their own left of it, in the same cut-out, there
 only while there is one: a turning arrow with their number; hover or press shows a card of them below it (name, progress
-or state). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
+or state, and under it what it is about when this user started it here). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
 until the next sign-in. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
 
@@ -2099,7 +2099,9 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - [M] Durations: scan starts in about 0.3 s; `AddHardware` about 1 s; hardware removal about 6.6 s.
 - `GET /api/tasks` of the service (`devadmin::running`, `Milestone::running_tasks`) hands over the records that are not
   cleaned up and whose state says nothing of an end (not `Success`, `Completed`, `Error`, …), with their `displayName`,
-  `taskType`, `state` and `progress` only: a record repeats what it was started with, passwords included. [U] how a
+  `taskType`, `state` and `progress` only: a record repeats what it was started with, passwords included. A task this service started
+  for the same user, at the same management server, also gets `about` (the thing and its detail as Activity says them, from `open_tasks`):
+  Milestone's record names no camera or hardware [M] (two retrievals read only "Retrieving remote recordings", 2026-12-18). [U] how a
   running record looks: the product cleans up what it starts as soon as it ends, and none was seen running.
 - [M] `GET tasks` lists the records still there (`taskType`, `state`, `progress`, `alreadyCleaned`; the
   id only under `relations.self.id`). **Deleting a basic user leaves a record `DeleteIdpUser` in state
