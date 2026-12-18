@@ -3387,7 +3387,7 @@ A test system is somebody's working video system. These rules are not optional.
 ## 8. Feature status
 
 The public sheet is **`site\src\data\features.json`**: update it in the same change as the feature. It
-is kept in line with the code (last checked row by row 2026-12-16); keep it there.
+is kept in line with the code (last checked row by row 2026-12-18); keep it there.
 
 - **Rows** (`areas`): one per thing Milestone's Management Client, Smart Client or Web and Mobile Client offers, each
   with one status: `built`, `differ` (the need met in OpenXClient's own way) or `missing`. Built is built: the public texts
@@ -3450,15 +3450,16 @@ is kept in line with the code (last checked row by row 2026-12-16); keep it ther
   of a new alarm (seen 4 s after a test alarm on a real system), dialog with history and the alarm's
   cameras (live or from the moment of the alarm), acknowledge, hold, close (reason, comment), assign to me, to
   somebody else or to nobody, change of the priority and comment for one alarm or several.
-- Rules and events (6.17): rules (event, interval, recurring; the one-sentence page; copy, delete, made
-  off without ever being live; an unreadable rule removed by an administrator), alarm definitions
+- Rules and events (6.17): rules (event, interval, recurring; the page as a card When → If → Then → Until; the list grouped by
+  Group by; copy, delete, several deleted together, made off without ever being live; an unreadable rule removed by an administrator), alarm definitions
   (three parts, wizard, copy, delete), user-defined events (with Trigger), time profiles (with the calendar
   of a Calendar profile: appointments and series added, changed and removed; exercised against a real
   system on a throwaway profile, 2026-12-16), notification
   profiles, analytics and generic events. Exercised against a real system (2026-12) with log entries as
   actions that ran; rules with most other actions and with a plug-in stop action were made switched off, read back and
   deleted (6.17). The four settings of a Sunclock time profile were changed on a throwaway profile.
-- Rules exported to a JSON file and imported from one, every imported rule switched off (6.17).
+- Rules exported to a JSON file and imported from one, also of another system, with what this system lacks chosen anew, every
+  imported rule switched off (6.17).
 - XVideo-Wall (6.18, 4.5): entries for administrators; the events socket; the wall's tab in the Viewing mode of the
   users named. Seen working against a real system with a throwaway user-defined event (2026-12-16); views, a cell,
   nothing and "what showed before" with Show now.
@@ -3545,6 +3546,13 @@ hardware to another recording server and of hot standby.
   of generic events are set in the Management Client; a change of an appointment or series removes it
   and adds it anew; generic events with the expression types Search and Match are refused by
   Milestone 2026 R2; no webhooks; rights other than an administrator's not measured (6.17).
+- Rules grouped (Group by): the actions of all plug-ins stand under one heading "Plug-ins", and an event group of a plug-in
+  is named only once an event tree of a rule has been opened (until then "An event group of a plug-in") (4.5).
+- Rules from a file: a rule whose event only the other system has (its user-defined, generic and analytics events, the
+  events of a plug-in), or that names a preset, a patrolling profile or a video wall monitor this system lacks, is not
+  imported; a rule Milestone stores without an event group is not taken back; every imported rule arrives switched off;
+  200 rules and 2 MB a file (6.17).
+- Cameras with a privacy mask are not shown, played or exported (6.12; planned).
 - `admin` follows Milestone within five minutes of use, not at once (5.1).
 - Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
 - A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it (4.5).
@@ -3729,11 +3737,15 @@ signing, review of the "not planned" rows of the feature table.
 ## 10. Release, documentation site, offline documentation
 
 - The process is in **`RELEASING.md`**, with the order of a build that carries the documentation, the
-  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.4.0` (`Cargo.toml`, with
+  install test by hand and the settings the repository on GitHub needs. Follow it; do not improvise a release. The version is `0.5.0` (`Cargo.toml`, with
   `license = "MIT"` and the repository address).
 - `release.yml`: tests, documentation, installer, release; started by hand it is a dry run that builds, installs
   and removes the MSI on the runner and publishes nothing. The MSI is unsigned; say so in release notes.
-- `CHANGELOG.md` gets an entry with every user-visible change.
+- `CHANGELOG.md` gets an entry with every user-visible change, **as short as possible** (owner's rule, 2026-12-18): one
+  simple, useful line per user-visible feature or fix, at a high level, in the form `- **<Short name>**: <one sentence of
+  what the user can do now>.`, for example `- **Rules grouped**: The list of rules can be grouped by several categories.`
+  Where there are limits the line says "see the docs for the limits" instead of listing them. No internals, no
+  sub-bullets, no measurements, no route names; small fixes are grouped into a few lines. Older entries are not rewritten.
 - `site\` builds the public website (`pages.yml`: on every push to `main` that changes `site/` or
   `CHANGELOG.md`, after every release, and by hand) and the offline copy in `web\docs\` that the product carries (section 3). Help texts live there, not
   in the page.

@@ -116,7 +116,7 @@ tick **Anonymise names and addresses** if you like, and press **Download**. You 
 whoever helps you.
 
 It holds the log files of those days, a summary of warnings and errors, Activity, the settings of the service,
-the work schedules, the lists of reports and views, and what Milestone says about itself: version, sites,
+the work schedules and user groups by name, the list of reports, a summary of its database, and what Milestone says about itself: version, sites,
 counts, recording servers with their state, and a licence summary without codes.
 
 **Never in it:** passwords (the password of the service account is searched for and removed by its value, also directly beside

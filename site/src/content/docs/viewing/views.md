@@ -25,6 +25,8 @@ On the left, with **Search cameras and views…** above it (**Ctrl+F**):
   recording server.
 - **Views**: the views of XProtect, the same that Smart Client users have, in their folders (the view groups of
   Milestone). Your own group is called **Private**.
+- **Dashboards**: the [dashboards](../dashboards/) shared with you, only when there is one. A press opens one in a
+  tab of its own.
 
 The strip below it names the newest new [alarm](../alarms/); a press on it, or **Alt+A**, slides the alarms over the tree.
 

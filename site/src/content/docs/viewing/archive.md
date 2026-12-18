@@ -63,7 +63,7 @@ press on the lock badge opens the lock; **Lift**, pressed twice, takes it away.
 
 While the cameras played have evidence locks, a button with a lock and their number stands among the controls,
 whenever the locks are. A press opens them as a list, newest first, each with header, time and cameras (how long it is kept and who set it
-under the pointer), and a search when there are more than eight; choosing one goes to its begin, with a cell of its camera chosen.
+under the pointer), and a search when there are more than eight; at most 200 are listed. Choosing one goes to its begin, with a cell of its camera chosen.
 
 What you see and do follows the evidence lock rights of your role on the camera in Milestone (read, create and
 extend, delete and reduce), and Milestone applies the evidence lock profile of your role. A lock is lifted only by who
@@ -73,8 +73,8 @@ may do that on every camera it holds. Every lock set or lifted is in Activity. A
 
 From left to right:
 
-- the **date and time** shown; type another one to go there. The fields have the order, and 24 or 12 hours, of
-  your browser's language.
+- the **date and time** shown; type another one to go there. The fields have the order of your
+  browser's language, on a 24-hour clock.
 - **Previous recording**, **One picture back**, **Play backwards**,
 - the switch **Live | Archive**,
 - **Play** / **Pause**, **One picture on**, **Next recording**,

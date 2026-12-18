@@ -33,13 +33,15 @@ Viewing:
 - **[PTZ](../../viewing/ptz/)**, **[snapshots and exports](../../viewing/export/)**.
 - **[Alarms](../../viewing/alarms/)**: the alarms of XProtect with their cameras; acknowledge, hold, close,
   assign and comment.
+- **[Dashboards](../../viewing/dashboards/)**: buttons, a clock, the open alarms, states and inputs and outputs in a
+  tab or a cell of a view.
 - **[Smart bar](../smart-bar/)**: one key (**Ctrl+K**) finds cameras, groups, views, alarms, pages and commands
   in both modes, and goes there.
 
 Configuration:
 
 - **[Overview](../../guide/overview/)**: recording servers, storage, licences and cameras, with what is wrong
-  shown where it belongs.
+  shown where it belongs; a page of figures and cards for each area.
 - **[Servers](../../guide/servers/)**: recording servers with their storages, failover servers, mobile servers.
 - **[Devices and device groups](../../guide/devices/)**, **[hardware](../../guide/hardware/)** and
   **[camera settings](../../guide/camera-settings/)**.
@@ -47,7 +49,8 @@ Configuration:
 - **[User groups](../../guide/user-groups/)** and **[work schedules](../../guide/work-schedules/)**: users who
   can sign in to XProtect during their shift only.
 - **[Reports](../../guide/reports/)**, **[Activity, the log and the server report](../../guide/activity-log/)**
-  and the **[Milestone logs](../../guide/milestone-logs/)**.
+  and the **[Milestone logs](../../guide/milestone-logs/)**; **[statistics](../../guide/statistics/)** of the system over
+  time.
 - **[Rules and events](../../guide/rules-events/)**: rules, alarm definitions, user-defined, analytics and
   generic events, time profiles and notification profiles.
 - **[XVideo-Wall](../../guide/video-wall/)**: cameras or a view in the Viewing mode of chosen users when an event comes.
@@ -62,8 +65,8 @@ Configuration:
 - **A service account for what runs by itself.** Work schedules, reports and the status need a login when nobody
   is signed in. That is the service account, stored once at the [first setup](../installation/#first-setup).
 - **Nothing in between.** OpenXClient keeps no copy of your configuration. It reads from Milestone and writes to
-  Milestone. Only its own things live in its database: user groups, work schedules, views, XVideo-Wall
-  entries, settings and Activity.
+  Milestone. Only its own things live in its database: user groups, work schedules, dashboards, XVideo-Wall
+  entries, settings, statistics and Activity.
 
 ## What you need
 

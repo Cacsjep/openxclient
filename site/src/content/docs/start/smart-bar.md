@@ -32,7 +32,7 @@ The keys are at the foot of the bar.
 | --- | --- |
 | Cameras | The camera in the Viewing mode. A camera the Viewing mode does not show (switched off) opens its page in the Configuration. |
 | Camera groups, **All cameras** | The group in the Viewing mode, up to 16 cameras |
-| Views | The view in the Viewing mode |
+| Views, dashboards | The view, or the [dashboard](../../viewing/dashboards/) in a tab of its own, in the Viewing mode (dashboards under the chip **Views**) |
 | Alarms | The open alarms you may see; an alarm opens with its cameras ([Alarms](../../viewing/alarms/#an-alarm)) |
 | Pages | Overview, servers, device groups, rules, alarm definitions, roles, users, logs, licences and the other pages of the tree of the Configuration |
 | Recording servers, hardware, failover and mobile servers | Their page in the Configuration |
@@ -54,7 +54,8 @@ folders of a group or view).
 | **Viewing**, **Configuration** | The other mode |
 | **Archive**, **Live** | What the Viewing mode shows, as recordings or live |
 | **Go to a time…** | What the Viewing mode shows, in Archive at the date and time you type |
-| **Alarms** | The list of the alarms in the Viewing mode |
+| **Alarms** | The list of the alarms in the Viewing mode (**Alarms (Alt+A)** there) |
+| **Alarm statistics** | The tab [Alarm statistics](../../viewing/alarms/#alarm-statistics) in the Viewing mode |
 | **Client Settings** | The [Client Settings](../../viewing/views/#client-settings), in the Viewing mode |
 | **Show stream statistics**, **Hide stream statistics**, **Show recording and motion dots**, **Hide recording and motion dots**, **Camera name always**, **Camera name on hover**, **Keep aspect ratio**, **Fill the pane**, **Adaptive streaming on**, **Adaptive streaming off**, **Sound for a new alarm on**, **Sound for a new alarm off** | Each Viewing setting of the Client Settings changed at once, without the dialog; the command offers the other value than the one set. In the Viewing mode |
 | **Light theme**, **Dark theme** | The other theme |
@@ -91,7 +92,7 @@ user), the commands and the pages.
 The key is a setting of this browser: **Client Settings** › **Smart bar**. Press the button and then the keys you
 want, for example **Ctrl+Shift+P**; **Esc** keeps the key there was. A key needs **Ctrl**, **Alt** or the
 Windows key with it, or is one of **F1** to **F12**. Keys the page or the browser uses are refused with a
-sentence: **Ctrl+F**, **F2**, **F5**, **Delete**, **Esc**, the arrow keys, **Space**, **Enter**, **Tab**, **Alt** with a digit (it chooses a tab or a chip), the keys of
+sentence: **Ctrl+F**, **F2**, **F5**, **Delete**, **Esc**, the arrow keys, **Space**, **Enter**, **Tab**, **Alt** with a digit (it chooses a tab or a chip), **Alt+A** (it opens the alarms), the keys of
 editing text (**Ctrl+C**, **Ctrl+V**, …) and keys the browser keeps for itself (**Ctrl+W**, **Ctrl+T**, **Ctrl+N**,
 **F11**, **F12**).
 

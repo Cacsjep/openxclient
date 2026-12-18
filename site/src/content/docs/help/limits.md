@@ -35,7 +35,7 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | Rows of the [smart bar](../../start/smart-bar/) | 50 | no |
 | Recent picks of the smart bar, per user and browser | 10 | no |
 | Cells of a view | 64 | no |
-| A [dashboard](../../viewing/dashboards/) | 200 dashboards; 40 widgets each on a grid of 48 × 48; button texts of 60 characters, other texts of 200; addresses of 2000 characters, `https://` only; an uploaded picture about 600 KB; 1.5 MB in all | no |
+| A [dashboard](../../viewing/dashboards/) | 200 dashboards; 40 widgets each on a grid of 48 × 48; button texts of 60 characters, other texts of 200; addresses of 2000 characters, `https://` only; an uploaded picture about 600 KB; 1.5 MB in all; shared with up to 500 roles; an Inputs and outputs widget names 1 to 20 | no |
 | PTZ calls a second per person | 5 | no |
 | A PTZ preset | a name of 256 characters, once per camera; a description of 1024 | no |
 | A patrolling profile | a name of 256 characters, once per camera; 1 to 50 presets, up to 86,400 seconds at each, 1 to 3,600 seconds for a movement | no |
@@ -67,7 +67,8 @@ settings in the database of the service, and the defaults suit a system of a few
 | Permission changes (devices, groups, overall security, clearing) | One a second for everybody together; at most 600 of one person waiting |
 | After 5 requests without an answer | Nothing is sent for 5, 10, 20, 40, then at most 60 seconds |
 | Milestone logs | 31 days in one request, 500 rows a page, 2 requests at a time |
-| A log as CSV | 50,000 rows of Activity or of the log (its newest 16 MB), 20,000 of a log of Milestone |
+| Milestone's event log | 31 days in one request; its filters are counted in the newest 2000 events of the range |
+| A log as CSV | 50,000 rows of Activity or of the log (its newest 16 MB), 20,000 of a log of Milestone or of the event log; 200,000 rows of statistics |
 | Status is collected | Only while somebody looked at it in the last 90 seconds |
 | Work schedules check Milestone | Every 60 seconds at first (10 to 3600, on the Connection page) |
 | A user that OpenXClient deactivated and Milestone no longer lists | Forgotten only after two readings at least 60 seconds apart did not name the user |
@@ -84,7 +85,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Refresh of the status | 60 |
 | The list of alarms | 20 |
 | Alarm statistics | 20; as a file 6 |
-| Activity, the log and Milestone's logs as CSV, together | 6 |
+| Activity, the log, Milestone's logs and the event log as CSV, together | 6 |
 | What changed in the alarms (the page asks every 5 seconds) | 30 |
 | One alarm with its history, and the people alarms can be assigned to, together | 60 |
 | Changes of alarms (each change counts once, however many alarms) | 30 |
@@ -108,6 +109,18 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Bookmarks and evidence locks of a part of the timeline, read | 120 each |
 | Every evidence lock of the cameras played (the button with their number) | 20 |
 | Dashboards shown: the list and each one opened, together | 120 |
+| Dashboards made, changed, copied and deleted, together | 30 |
+| States of inputs and outputs (a widget asks every 15 seconds) | 240 |
+| Bookmarks added, changed and deleted, together | 30 |
+| Evidence locks set and lifted, together | 30 |
+| Outputs activated, deactivated or triggered | 30 |
+| Tabs of the [statistics](../../guide/statistics/) | 120 |
+| Statistics as CSV | 6 |
+| The tasks Milestone is working on (the round button asks every 10 seconds) | 120 |
+| Licence tasks (activate, request file, activated file, another licence file, stop automatic activation), together | 6 |
+| Values of the filters of the event log | 60 |
+| Checks of the redirect address of an external identity provider | 60 |
+| Rules in a file: exports, looks at a file and imports, together (an import also counts once among the rule changes) | 6 |
 
 Reading everything again from Milestone (F5 on the tree) is taken 30 times a minute per person. Beyond that the
 service answers with what it read last, without an error.
@@ -122,6 +135,7 @@ More than this is refused, not cut:
 | Cameras in one request | 64 |
 | Addresses in one scan of a range | 254 |
 | Logins tried by a scan | 3 |
+| Drivers a scan tries | 100 |
 | Name of a thing | 256 characters; a device group 200; a view 80 |
 | Devices in a device group | A warning from 400 (Milestone's advice) |
 | Alarms in the statistics | The newest 20,000 of a range of at most 366 days |
@@ -129,6 +143,10 @@ More than this is refused, not cut:
 | Comment on an alarm | 1000 characters |
 | XVideo-Wall | 200 entries; in one entry 64 sources, 500 users and user groups, 16 cameras; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
+| A bookmark | A header of 100 characters, a description of 2000; at most a day long |
+| An evidence lock | 16 cameras, at most 31 days; a header of 100 characters, a description of 2000 |
+| Evidence locks in the list of the cameras played | 200 |
+| Bookmarks of a part of the timeline | The newest 1000; a sentence says when there are more |
 
 ## Rules and events
 
@@ -145,6 +163,10 @@ More than this is refused, not cut:
 | An action with devices added to a rule that does not have it | Milestone does not take it: the rule is made anew, with a new id |
 | A new user-defined event | Can be triggered only once Milestone's event service knows it (measured: one was still unknown after more than an hour) |
 | Name of a rule, an alarm definition or an event | 256 characters |
+| [Rules in a file](../../guide/rules-events/#rules-in-a-file) | An export names at most 500 rules; an import takes a file of up to 200 rules and 2 MB, and replaces at most 2000 things another system has by those of this one |
+| A rule of a file whose event only the other system has (its user-defined, generic and analytics events, the events of a plug-in) | Not imported; make it here with the wizard |
+| A rule of a file that names a preset, a patrolling profile or a video wall monitor this system lacks | Not imported |
+| An imported rule | Arrives switched off |
 
 ## Storages and archives
 
@@ -160,6 +182,7 @@ More than this is refused, not cut:
 
 | | |
 | --- | --- |
+| Statistics | 1 GB at first (100 MB to 100 GB, System › OpenXClient › Statistics); the oldest days go first. Points of 30 seconds for 7 days, of 5 minutes for 30 days, then hourly; a range of at most 366 days |
 | Log files | 30 days and 500 MB together at first; a new file after 20 MB and with every day (Connection page) |
 | Detailed logging | Switches itself off after an hour |
 | Activity | Until it reaches 100 MB; then the oldest tenth goes |

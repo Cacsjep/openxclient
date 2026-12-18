@@ -34,7 +34,9 @@ to try it. **Delete** asks first.
    event comes.
 4. **Shows**: **Cameras** (up to 16; with **Into cell** they go into that cell of the grid the user sees, and the
    cells after it; a grid with too few cells grows), a **View**, **Nothing** (an empty grid), or **What showed before**
-   (the wall's tab goes).
+   (the wall's tab goes). A view of XProtect that is made anew by a change or moved to another folder stays the one the
+   entry shows. An entry that showed one of OpenXClient's own views of an earlier version says "A view that is gone"
+   until you choose what it shows.
 5. **For**: how many seconds it stays (5 seconds to a day). Without a number it stays until something else is shown.
 
 ## What the users see
