@@ -3414,7 +3414,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   permissions, Clear with preview).
 - Reports: roles and users (daily, on demand), camera permissions.
 - A page for each area of the Configuration, opened by its rail button and by its top row in the tree; the Overview
-  without a tree beside it (4.5). Not seen in a browser yet.
+  without a tree beside it (4.5).
 - Tree with hardware directly under the recorder, device groups, multi-select, context menus, drag and
   drop.
 - Hardware: add wizard with manual scan and Express scan (the
@@ -3471,7 +3471,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Evidence locks on the Archive timeline (4.5, 6.13): seen, set and lifted against a real system (2026-12-17), as an administrator.
 - Dashboards (4.5): OpenXClient's own under Visuals, seen by the roles chosen, in a tab or named by a cell of an XProtect
   view. A cell of a view that names one was made, read back and deleted against a real system (2026-12-17, as a whole
-  dashboard then); no button was pressed there. Not seen in a browser yet.
+  dashboard then); no button was pressed there.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
 
@@ -3525,7 +3525,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
 
-Not wanted for now: feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
+Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
