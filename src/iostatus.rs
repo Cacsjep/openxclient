@@ -66,6 +66,8 @@ type SaidOf = HashMap<String, (Instant, Said)>;
 #[derive(Default)]
 pub struct IoStatus {
     listed: Mutex<Listed>,
+    /// One reading of the lists at a time: who asks meanwhile waits for it instead of being told it failed.
+    reading: tokio::sync::Mutex<()>,
     /// By recording server, then by device: what was said and when.
     said: Mutex<HashMap<String, SaidOf>>,
 }
@@ -131,6 +133,7 @@ fn join(recorders: &[Recorder], hardware: &[Value], inputs: &[Value], outputs: &
 impl IoStatus {
     /// The lists, read again when they are due. What was read before stays while a new reading fails.
     async fn listed(&self, conn: &Conn) -> Result<(HashMap<String, Device>, Vec<Recorder>), String> {
+        let _turn = self.reading.lock().await;
         let (now, changes) = (Instant::now(), conn.changes());
         {
             let mut l = self.listed.lock().unwrap();

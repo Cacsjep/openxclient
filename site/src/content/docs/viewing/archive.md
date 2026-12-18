@@ -30,9 +30,8 @@ enlarged, the timeline shows the row of that camera alone.
 | Double press on a recording of the selected camera | Go to its start |
 | Mouse wheel | Zoom, from 10 minutes to 7 days across the rows |
 | Shift + wheel | Move through time |
-| Press a bookmark | Go to its start |
-| Double press on a bookmark | Open it: change it or delete it |
-| Double press on an evidence lock | Open it: lift it |
+| Press a bookmark | Open it: change it or delete it |
+| Press an evidence lock | Open it: lift it |
 
 The mouse wheel on a picture is the [digital zoom](../live/#digital-zoom), as in Live; a zoom stays when you
 switch between Live and Archive.

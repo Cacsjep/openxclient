@@ -2,7 +2,8 @@
 // The feature completeness sheet, drawn from src/data/features.json: the percentage and its rule, the counts, then one
 // table of what Milestone's clients offer (searched, filtered, grouped and sorted in the page), then what only OpenXClient has. Change the data file, not this.
 import StatusMark from './StatusMark.astro';
-import { data, rows, counted, percent, rule, kinds, efforts, type Row } from '../lib/features';
+import { data, rows, overall, planned, rule, anchor, coming, type Row } from '../lib/features';
+import { offline, repoUrl } from '../site.mjs';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const status = (s: string) => data.statuses[s as keyof typeof data.statuses]?.label ?? s;
@@ -16,22 +17,20 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 ---
 
 <div class="fs not-content">
-	<div class="fs-figure">
-		<p class="fs-percent"><strong>{percent} %</strong> feature complete</p>
-		<div class="fs-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent} aria-label={`${percent} % feature complete`}>
-			<span style={`width:${percent}%`}></span>
+	{[{ title: 'Overall', of: overall }, { title: 'What we plan to build', of: planned }].map(({ title, of }) => (
+		<div class="fs-bar">
+			<p class="fs-head"><strong>{of.percent} %</strong>{title}</p>
+			<div class="fs-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={of.percent} aria-label={`${title}: ${of.percent} %`}>
+				<span class="fs-built" style={`width:${(of.built / of.total) * 100}%`}></span>
+				<span class="fs-differ" style={`width:${(of.differ / of.total) * 100}%`}></span>
+			</div>
+			<p class="fs-count">
+				<span class="fs-key fs-built"></span>{of.built} built · <span class="fs-key fs-differ"></span>{of.differ} built differently · <span class="fs-key"></span>{of.missing} missing, of {of.total} rows
+			</p>
 		</div>
-		<p class="fs-rule">{rule()}</p>
-	</div>
+	))}
+	<p class="fs-rule">{rule()}</p>
 
-	<ul class="fs-counts" aria-label="Rows by status">
-		{kinds.map((k) => <li><StatusMark kind={k.key} label={k.label} /><strong>{k.n}</strong></li>)}
-	</ul>
-	<ul class="fs-counts fs-efforts" aria-label="Missing rows by effort">
-		<li class="fs-counts-head">Missing rows by effort</li>
-		{efforts.map((e) => <li><StatusMark kind={e.key} label={e.label} /><strong>{e.n}</strong></li>)}
-	</ul>
-	<p class="fs-as-of">Version {data.basedOn}, checked on {data.updated} against XProtect 2026. {rows.length} rows compared with Management Client, Smart Client and the Web and Mobile Client.</p>
 
 	<details class="fs-legend">
 		<summary>What the words mean</summary>
@@ -42,6 +41,10 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		</dl>
 	</details>
 </div>
+
+<h2 id="coming-next">Coming next</h2>
+<ul class="fs-planned not-content">{coming.map((r) => <li><a href={`#${anchor(r)}`}>{r.name}</a></li>)}</ul>
+{!offline && <p class="fs-open">The plan is open: <a href={`${repoUrl}/issues`}>suggest something on GitHub</a>.</p>}
 
 <h2 id="rows">Row by row</h2>
 <div class="fs-rows not-content">
@@ -69,7 +72,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 					<>
 						<tr class="fs-group"><th colspan="4" scope="rowgroup">{area.title}<span>{area.items.length}</span></th></tr>
 						{(area.items as Row[]).map((r) => (
-							<tr class="fs-row" data-area={a} data-name={r.name} data-status={r.status} data-plan={r.plan ?? ''} data-effort={r.effort ?? ''} data-client={r.client}>
+							<tr class="fs-row" id={anchor(r)} data-area={a} data-name={r.name} data-status={r.status} data-plan={r.plan ?? ''} data-effort={r.effort ?? ''} data-client={r.client}>
 								<th scope="row">
 									{r.docs ? <a href={link(r.docs)}>{r.name}</a> : r.name}
 									<span class="fs-client">{client(r.client)}<span class="fs-area"> · {area.title}</span></span>
@@ -263,63 +266,81 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 	{data.limitations.map((text) => <li>{text}</li>)}
 </ul>
 
+<style is:global>
+	/* This page has no table of contents: its rows take the width that frees. */
+	:root:has(.fs) { --sl-content-width: 72rem; }
+</style>
 <style>
-	.fs-figure {
-		margin: 1.5rem 0 1rem;
+	.fs-bar {
+		margin: 1.25rem 0 0;
 	}
-	.fs-percent {
+	.fs-bar + .fs-bar {
+		margin-top: 1rem;
+	}
+	.fs-head {
 		margin: 0;
-		font-size: var(--sl-text-lg);
+		display: flex;
+		align-items: baseline;
+		gap: 0.6rem;
+		color: var(--sl-color-gray-2);
+		font-weight: 600;
+	}
+	.fs-planned {
+		margin: 0.5rem 0 0;
+		padding-left: 1.2rem;
+		font-size: var(--sl-text-sm);
+		line-height: 1.6;
+	}
+	.fs-planned a {
+		color: var(--sl-color-white);
+		text-decoration: none;
+	}
+	.fs-planned a:hover, .fs-planned a:focus-visible {
+		color: var(--sl-color-text-accent);
+	}
+	.fs-open {
+		font-size: var(--sl-text-sm);
 		color: var(--sl-color-gray-2);
 	}
-	.fs-percent strong {
-		font-size: var(--sl-text-4xl);
+	.fs-head strong {
+		font-size: var(--sl-text-3xl);
 		font-variant-numeric: tabular-nums;
 		color: var(--sl-color-white);
-		margin-right: 0.4rem;
 	}
 	.fs-meter {
-		height: 0.4rem;
-		margin: 0.6rem 0 0.8rem;
-		border-radius: 0.2rem;
+		display: flex;
+		height: 0.6rem;
+		margin: 0.4rem 0;
+		border-radius: 0.3rem;
 		background: var(--sl-color-gray-5);
 		overflow: hidden;
 	}
 	.fs-meter span {
-		display: block;
 		height: 100%;
-		background: var(--sl-color-text-accent);
 	}
-	.fs-rule, .fs-as-of {
+	.fs-built, .fs-key.fs-built {
+		background: var(--oxc-ok, #1f8a3b);
+	}
+	.fs-differ, .fs-key.fs-differ {
+		background: var(--oxc-info, #1f5fbf);
+	}
+	.fs-count, .fs-rule {
 		margin: 0;
 		color: var(--sl-color-gray-3);
 		font-size: var(--sl-text-sm);
 		line-height: 1.5;
-	}
-	.fs-counts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem 1.4rem;
-		padding: 0;
-		margin: 1rem 0 0;
-		list-style: none;
-	}
-	.fs-counts li {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.45rem;
-	}
-	.fs-counts strong {
-		font-size: var(--sl-text-lg);
 		font-variant-numeric: tabular-nums;
-		color: var(--sl-color-white);
 	}
-	.fs-counts .fs-counts-head {
-		color: var(--sl-color-gray-3);
-		font-size: var(--sl-text-xs);
+	.fs-key {
+		display: inline-block;
+		width: 0.6rem;
+		height: 0.6rem;
+		margin-right: 0.35rem;
+		border-radius: 0.15rem;
+		background: var(--sl-color-gray-5); /* missing: the colour of the empty track */
 	}
-	.fs-efforts {
-		margin-bottom: 1rem;
+	.fs-rule {
+		margin-top: 1rem;
 	}
 	.fs-legend {
 		margin-top: 1rem;

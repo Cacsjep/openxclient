@@ -209,6 +209,7 @@ export function dashboardPage(main, { chrome, param: id }) {
       drawWho(ids);
     }
     drawWho(now.roles);
+    editor?.stop(); // the one drawn before (a save or a discard draws the page anew)
     editor = dashboardEditor(now.widgets, { changed: (widgets) => edits.set('widgets', widgets) });
     fill(body, h('div', { class: 'dash-head' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), ...editor.tools), editor.el, edits.bar);
     edits.mark();

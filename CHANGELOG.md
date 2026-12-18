@@ -15,7 +15,7 @@ short line in plain words (what the user gets, not how).
 - Rules: the actions that put cameras or a text on a video wall, start archiving or send video to a Matrix recipient can be completed; their layouts, archives and Matrix recipients are listed to choose from.
 - Licence and system under System › Milestone, which was the page License information: the licence and the management server (the site's name, which can be changed, its version, computer and time zone) as cards on one page.
 - The tasks Milestone is working on: a round button of their own beside the one of the corner, there only while there are any, with their number, and a card of them with their progress under the mouse.
-- Bookmarks on the timeline of the Archive: their header and time under the pointer, added at the time shown (B), changed and deleted with a double press, as far as the role allows.
+- Bookmarks on the timeline of the Archive: their header and time under the pointer, added at the time shown (B), changed and deleted after a press on it, as far as the role allows.
 - Dashboards: buttons, a clock, the open alarms, states, the state of inputs and outputs (read every 15 seconds) or a picture (uploaded, or of another site), made by administrators under Visuals and shared with the roles they choose; opened in a tab of their own in the Viewing mode, or dragged into a cell of a view.
 - Statistics: the time range first shown is the shortest that holds everything kept (four days kept: the last 7 days), until one is chosen. How fast Milestone answered, which recording servers and cameras were connected, bit rates, frames a second and how busy the service was, kept over time (1 GB by default) and shown as charts from the button Statistics at the bottom of the Overview, with their settings under System › OpenXClient. A camera's curves open in a dialog.
 - A failover server that stands in for a recording server is shown at work (in blue), and the recording server it stands in for with a warning, on the Overview, in the tree and on the Recording servers page.
@@ -30,6 +30,9 @@ short line in plain words (what the user gets, not how).
 
 ### Fixed
 
+- An XVideo-Wall entry that shows a view keeps showing it after the view was changed or moved to another folder; it showed the view as gone.
+- A failover or mobile server without an address no longer makes the tree ask for the servers every 5 seconds.
+- A folder named like somebody's private group (`[BASIC]\name`) inside another folder is a folder like any other, not taken for a private group.
 - The bit rates of cameras and recording servers (Overview, statistics, stream figures) were eight times too high: Milestone gives bits per second, not bytes.
 - A zoomed live picture asks for the camera's largest stream; it stayed on the default live stream, which may be the smallest.
 - A failover server was shown as not answering while it waited in standby: it is now asked at its failover service (port 8990), as the management server asks it, and shown as standing in while it serves for a recording server.
@@ -41,6 +44,7 @@ short line in plain words (what the user gets, not how).
 
 - Alarms in the Viewing mode: the cameras always fill the side, and a strip at its foot names the newest new alarm with the number of new ones in the colour of the highest priority. A press on it, or Alt+A, slides the alarms up over the cameras; Escape lets them down. The tab of a folded side shows the bell and the number.
 - One kind of view: the views of XProtect, now called Views, in their folders. OpenXClient's own views and shared views are gone (they are not moved to Milestone); Save as view saves a view at Milestone into a folder you choose. An XVideo-Wall entry that showed an own view says so until it is changed.
+- Export: From and To stand first in the dialog, the cameras one a line, and the × beside Export… clears the marks.
 
 ## [0.4.0] - 2026-12-17
 

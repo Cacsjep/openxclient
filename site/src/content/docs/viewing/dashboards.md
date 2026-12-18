@@ -23,7 +23,8 @@ members see each one; administrators see them all.
 6. Set the chosen widget on the right, then press **Save**.
 
 In the list and in the tree, **Rename…** (F2), **Copy…** and **Delete…** (Delete) are in the menu of a dashboard.
-Two administrators who change one dashboard at the same time are told; the second saves again over what the first saved.
+When two administrators change one dashboard at the same time, the second save is refused: open the dashboard again
+to see it as it is now, and make the change there.
 
 ## Seeing one
 

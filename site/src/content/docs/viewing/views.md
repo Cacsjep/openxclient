@@ -97,7 +97,8 @@ The menu of a view (the **…** on its row, or the right mouse button): **Open i
 **Change layout…**, **Move to…** and **Delete…** (**Delete**).
 
 A change other than the name makes the view anew at Milestone: Smart Client shows it as a new view of the same
-name. When somebody changed the view meanwhile, the change is refused and the view is shown as it is now.
+name. [XVideo-Wall](../../guide/video-wall/) entries that show the view follow it, also when it is moved to another
+folder. When somebody changed the view meanwhile, the change is refused and the view is shown as it is now.
 
 A camera of a view that you may not see, or that no longer exists, is left out, and its cell says so.
 

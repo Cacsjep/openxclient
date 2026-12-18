@@ -498,10 +498,11 @@ impl ViewGroup {
 
 /// The private view group of a user, which Milestone shows as "Private". Measured on 2026 R2: it
 /// is named `[BASIC]\anna` for a basic user and `DOMAIN\anna` for a Windows user; every other
-/// group is shown by its name, also one whose name has a backslash in it.
-pub(crate) fn is_private_group(g: &Value) -> bool {
+/// group is shown by its name, also one whose name has a backslash in it. It is at the top
+/// (`top`): a folder inside another named like `[BASIC]\bob` is a folder like any other.
+pub(crate) fn is_private_group(g: &Value, top: bool) -> bool {
     let (name, shown) = (s(g, "name"), s(g, "displayName"));
-    (name.starts_with('[') && name.contains("]\\")) || (name.contains('\\') && !shown.is_empty() && shown != name)
+    top && ((name.starts_with('[') && name.contains("]\\")) || (name.contains('\\') && !shown.is_empty() && shown != name))
 }
 
 fn view_group(g: &Value) -> ViewGroup {
@@ -511,7 +512,7 @@ fn view_group(g: &Value) -> ViewGroup {
     let name = s(g, "name");
     let parent = g["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
     let inner = g["viewGroups"].as_array().map(|a| a.iter().map(|i| (s(i, "id").to_lowercase(), s(i, "name"))).collect()).unwrap_or_default();
-    ViewGroup { id: s(g, "id").to_lowercase(), top: parent.is_empty(), private: is_private_group(g), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name, parent, inner }
+    ViewGroup { id: s(g, "id").to_lowercase(), top: parent.is_empty(), private: is_private_group(g, parent.is_empty()), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name, parent, inner }
 }
 
 /// A device group in the list of all groups of its kind.
@@ -1272,7 +1273,12 @@ impl Milestone {
         STATS.wait_ms_most.fetch_max(waited, Relaxed);
         // What a request with a login may bring back in an error: taken out before anything is said
         // (Activity names the reason of every refusal).
-        let secrets = body.as_ref().map(secret_values).unwrap_or_default();
+        let mut secrets = body.as_ref().map(secret_values).unwrap_or_default();
+        // The user name of My Milestone is never in the log either (5.5), should Milestone repeat it.
+        if path.contains("task=ActivateLicense") {
+            secrets.extend(body.as_ref().and_then(|b| b["userName"].as_str()).filter(|u| !u.is_empty()).map(str::to_string));
+            secrets.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        }
         let started = Instant::now();
         let (mut tries, mut status) = (0u32, None);
         let result = {
@@ -3037,5 +3043,9 @@ mod pace_tests {
         assert!(view_group(&json!({ "id": "x", "name": "[BASIC]\\anna" })).private);
         assert!(view_group(&json!({ "id": "x", "name": "CORP\\anna", "displayName": "Private" })).private);
         assert!(!view_group(&json!({ "id": "x", "name": "North\\Gates", "displayName": "North\\Gates" })).private);
+        // A folder inside another named like a private group is a folder: only a group at the top is somebody's own.
+        let parent = json!({ "type": "viewGroups", "id": "aaaaaaaa-0000-4000-8000-000000000001" });
+        assert!(!view_group(&json!({ "id": "x", "name": "[BASIC]\\bob", "relations": { "parent": parent } })).private);
+        assert!(!view_group(&json!({ "id": "x", "name": "CORP\\bob", "displayName": "Private", "relations": { "parent": parent } })).private);
     }
 }

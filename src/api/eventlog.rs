@@ -5,7 +5,7 @@
 //!
 //! Milestone keeps only the events of types whose retention an administrator set above 0 days (in
 //! the Management Client, Tools > Options > Alarms and Events); it does not say which, and gives no
-//! total (6.18).
+//! total (6.14).
 
 use super::*;
 use serde_json::Map;

@@ -8,8 +8,7 @@ system at a glance.
 
 ![The Overview: four figures, the recording servers and the cameras by state](../../../assets/screens/overview-dark.png)
 
-The figures are collected only while somebody has the page open, and the page keeps itself current; the line
-at the top names the management server and its version and says with "Updated …" how fresh the figures are.
+The figures are collected only while somebody has the page open, and the page keeps itself current.
 There is no refresh button anywhere: **F5** on the tree reads everything again from Milestone.
 
 The page keeps one width on a wide screen and rearranges itself in a narrow window. There is no separate list
@@ -86,7 +85,8 @@ The search at the foot of the tree looks through every area, with the hits under
 
 ### The page of an area
 
-Each area has a page built like this one: a band of figures, then cards, and whatever you press opens the page it names.
+Each area has a page built like this one: a band of figures, then cards, and whatever you press opens the page it names;
+a camera state opens **Devices › Cameras**.
 You see only what you may see: Visuals and the page of System are for administrators, and Security shows others the users and
 roles alone.
 
@@ -95,7 +95,7 @@ roles alone.
 | **Servers** | Recording servers connected, the fullest storage, failover servers standing in, mobile servers answering (the last two when there are any) | A strip per recording server (state, cameras, every storage, version, the reason when it is not connected), the failover and mobile servers |
 | **Rules and events** | Rules on, with those Milestone cannot read or name; alarm definitions enabled; events by kind; time profiles in use | The rules Milestone cannot read or name, the rules by how they start, the time profiles with the rules and alarm definitions that use them, XVideo-Wall entries (administrators) |
 | **Visuals** | Dashboards, shared with roles, in views | The dashboards with who sees them, the cells of views that name a dashboard, and those that name one that is gone |
-| **Devices** | Cameras online, hardware enabled, other devices enabled, device groups (with one over Milestone's advised size) | The first cameras that are not online, the cameras by state, hardware by recording server, other devices by kind |
+| **Devices** | Cameras online, hardware enabled, other devices enabled, device groups (with one over Milestone's advised size) | The cameras by state (a state opens the Cameras page), hardware by recording server, other devices by kind |
 | **Security** | Users who can sign in, users deactivated by a work schedule now, roles, warnings | Work schedules with who is on shift, the warnings with their roles, the roles with the most members, signing in (the external identity provider, user groups that ask for a reason) |
 | **System** | Days left of the licence and of the certificate, the size of the statistics, the days the log is kept | The licence and the management server, the daily report and its folder |
 
@@ -131,5 +131,6 @@ unless changed). A server the service cannot reach shows as **Not connected**; s
 
 ## Not built
 
-- CPU, memory and network load of the servers, and history: use *System Monitor* in Management Client.
+- CPU, memory and network load of the servers: use *System Monitor* in Management Client. For figures over time see
+  [Statistics](../statistics/).
 - Thresholds you set yourself.

@@ -250,11 +250,12 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
 /// `POST /api/locks`: a new evidence lock, `{cameras, header, description, begin, end, until}`.
 pub async fn create(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Asked>) -> R {
     let (cameras, header, description) = checked(&asked, Utc::now().timestamp_millis())?;
+    // Counted before the rights are read afresh: a refused loop must cost Milestone nothing.
+    not_too_often(&me.user, "evidence lock changes", CHANGES_A_MINUTE)?;
     let seen = me.sees(&app, true).await;
     if cameras.iter().any(|c| !right(&seen, c, |s| &s.lock_add)) {
         return Err(fail(StatusCode::FORBIDDEN, NO_ADD));
     }
-    not_too_often(&me.user, "evidence lock changes", CHANGES_A_MINUTE)?;
     let names = camera_names(&me, &cameras).await;
     let made = async {
         let token = token(&me).await?;

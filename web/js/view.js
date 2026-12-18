@@ -923,7 +923,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const s = xnowShown(v);
         if (!s) return;
         // What each cell shows goes along with it, by the order of the cells.
-        const tokens = s.view.cells.map((c, i) => (c.camera || c.other || s.cells[i] ? { from: i } : null));
+        const tokens = s.view.cells.map((c, i) => (c.camera || c.other || c.dashboard || c.dashboardGone || s.cells[i] ? { from: i } : null));
         await viewDialog({ title: `Layout of ${s.title}`, label: 'Change', grid: gridOfRects(s.rects), cells: tokens, onlyLayout: true, send: async (data) => {
           const cells = data.cells.map((t) => (t ? { keep: t.from } : null));
           const id = xnow(v.id); try { const r = await put(`viewing/xprotect/views/${id}`, { grid: data.grid, cells, seen: s.view.modified }); await afterX(r, id); return r.view; } catch (e) { await failedX(e, id); throw e; }

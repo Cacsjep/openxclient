@@ -11,8 +11,10 @@ const BEFORE = 10 * SECOND;
 const AFTER = 30 * SECOND;
 
 /** The bookmarks of some cameras that touch a span: { list, may: camera → {add, edit, delete} } (ids in small letters). */
+let cutSaid = false; // said once a page: more bookmarks than are read at once
 export async function readBookmarks(ids, from, to) {
   const got = await get(`bookmarks?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}`);
+  if (got.cut && !cutSaid) { cutSaid = true; toast('These cameras have more bookmarks than are read at once. Older ones may be missing on the timeline.', { kind: 'warn' }); }
   const may = new Map(Object.entries(got.may || {}).map(([id, m]) => [id.toLowerCase(), m]));
   return { list: (got.bookmarks || []).map((b) => ({ ...b, camera: String(b.camera).toLowerCase() })), may };
 }
