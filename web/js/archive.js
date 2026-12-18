@@ -8,7 +8,7 @@ import { h, fill, when } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
-import { paintMask, coverAgain, LIFT_FOR } from './privacy.js';
+import { paintMask, coverAgain, liftable, LIFT_FOR } from './privacy.js';
 import { readBookmarks, bookmarkCard } from './bookmarks.js';
 import { readLocks, lockCard } from './locks.js';
 
@@ -148,7 +148,7 @@ function cellPlayer(index, name, send, onPrivacy) {
     drainTimer = setTimeout(drain, drainAfter);
   }
   function lift(on) {
-    if (on && !(mask && may)) return;
+    if (on && !liftable(mask)) return; // the service decides: an own right, or a lift another user approved
     wantLift = !!on;
     if (!on) { const was = lifted; ended(); send({ type: 'lift', on: false, cell: index }); if (was) tell(); return; }
     send({ type: 'lift', on: true, cell: index });
@@ -169,7 +169,7 @@ function cellPlayer(index, name, send, onPrivacy) {
     mask_(m) {
       mask = m.mask || null;
       may = !!m.may;
-      if (!may) ended();
+      if (!liftable(mask)) ended();
       if (wantLift && !lifted) send({ type: 'lift', on: true, cell: index, again: true }); // a lift of before, carried on
       tell();
     },

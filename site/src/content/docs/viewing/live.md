@@ -117,7 +117,12 @@ Milestone, its cell has a button with an eye. Press it, and the liftable areas a
 Milestone has said you may; press it again to have them painted at once. A lift lasts 30 minutes, then the mask
 comes back by itself (Milestone sets that time per Smart Client profile; OpenXClient uses 30 minutes for now).
 It also ends when another camera comes into the cell, when you leave Live or Archive or close the view, and when
-you sign out. Permanent masks are always painted, for administrators too. Every lift is written to Activity
+you sign out. Permanent masks are always painted, for administrators too.
+
+**When you may not lift it yourself**, the button is there as well, and asks first for the name and password
+of another user who may lift masks on this camera. They type them on your screen; OpenXClient asks Milestone
+whether that user may, and then lifts the mask for you for 30 minutes. Their password is not kept, and wrong
+passwords count as wrong sign-ins. Activity then names both of you ("approved by …"). Every lift is written to Activity
 ("Privacy mask lifted", with the camera). Recordings played in a live cell are masked but cannot be lifted
 there: open the Archive for that.
 

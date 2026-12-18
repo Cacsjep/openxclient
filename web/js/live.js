@@ -39,7 +39,7 @@ import { get, report, socketUrl } from './api.js';
 import { view as openViewing } from './nav.js';
 import { tally } from './stats.js';
 import { said } from './ui.js';
-import { paintMask, coverAgain, LIFT_FOR } from './privacy.js';
+import { paintMask, coverAgain, liftable, LIFT_FOR } from './privacy.js';
 
 const BACKOFF = [1, 2, 5, 10, 15]; // seconds until the next try after the connection was lost
 const HEALTHY = 30000; // this long with pictures: the next loss starts at 1 s again
@@ -593,7 +593,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     if (m.type === 'mask') {
       mask = m.mask || null;
       mayLift = !!m.may;
-      if (!mayLift) ended();
+      if (!liftable(mask)) ended();
       if (wantLift && !lifted) send({ type: 'lift', on: true, again: true }); // a lift of before, carried on
       return tell();
     }
@@ -835,7 +835,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
 
   /** Lifts the liftable areas of the mask once the service says so, or paints them again at once. */
   function lift(on) {
-    if (on && !(mask && mayLift)) return;
+    if (on && !liftable(mask)) return; // the service decides: an own right, or a lift another user approved
     wantLift = !!on;
     if (!on) { const was = lifted; ended(); send({ type: 'lift', on: false }); if (was) tell(); return; }
     send({ type: 'lift', on: true });

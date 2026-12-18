@@ -953,6 +953,8 @@ pub struct Live {
     sockets: Sockets,
     /// The privacy masks Config REST stores.
     pub(crate) masks: privacy::Masks,
+    /// Lifts approved by another user (`privacy::Approvals`).
+    pub(crate) approvals: privacy::Approvals,
 }
 
 /// One person watching one stream. Dropping it is leaving.
@@ -1002,7 +1004,7 @@ impl Live {
     }
 
     pub(crate) fn with(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>, limits: Limits, pace: Pace) -> Arc<Live> {
-        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default(), masks: privacy::Masks::default() })
+        Arc::new(Live { conn, recorders, store, limits, pace, streams: Mutex::new(HashMap::new()), places: Mutex::new(HashMap::new()), pictures: Mutex::new(HashMap::new()), noted: Mutex::new(HashMap::new()), sockets: Sockets::default(), masks: privacy::Masks::default(), approvals: privacy::Approvals::default() })
     }
 
     /// How many streams are open and how many viewers they have together, with the limits.
@@ -1485,7 +1487,9 @@ pub(crate) fn note_lift(live: &Arc<Live>, noted: &Noted, who: &str, camera: &str
             true
         }
     };
-    crate::info!("privacy mask lift {} camera={camera} in={how} minutes={} {}", if granted { "granted" } else { "refused" }, privacy::LIFT_FOR.as_secs() / 60, crate::log::kv("user", who));
+    // A lift of who may not lift masks themselves was approved by another user (`privacy::Approvals`).
+    let approver = if granted { live.approvals.approver(who, camera) } else { None };
+    crate::info!("privacy mask lift {} camera={camera} in={how} minutes={} {} {}", if granted { "granted" } else { "refused" }, privacy::LIFT_FOR.as_secs() / 60, crate::log::kv("user", who), crate::log::kv("approved_by", approver.as_deref().unwrap_or("-")));
     if !new {
         return;
     }
@@ -1493,7 +1497,8 @@ pub(crate) fn note_lift(live: &Arc<Live>, noted: &Noted, who: &str, camera: &str
     crate::log::spawn(async move {
         let name = live.name(&camera).await;
         if granted {
-            live.store.audit(&who, "Privacy mask lifted", &format!("{name}, {how}, for {} minutes", privacy::LIFT_FOR.as_secs() / 60), true);
+            let by = approver.map(|a| format!("; approved by {a}")).unwrap_or_default();
+            live.store.audit(&who, "Privacy mask lifted", &format!("{name}, {how}, for {} minutes{by}", privacy::LIFT_FOR.as_secs() / 60), true);
         } else {
             live.store.audit(&who, "Privacy mask lifted", &format!("{name}, {how} ({})", privacy::NO_LIFT), false);
         }
@@ -3060,6 +3065,8 @@ pub(crate) mod tests {
         assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": true }));
         // Its time is over: the mask is back by itself.
         assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": false, "text": privacy::LIFT_OVER }));
+        // Lifted again, this time as another user approved it: the entry names who.
+        b.live.approvals.approve("session", "tester", CAMERA, "lea");
         ws.send(Sent::Text(json!({ "type": "lift", "on": true }).to_string().into())).await.unwrap();
         assert_eq!(until_word(&mut ws, "lift").await, json!({ "type": "lift", "on": true }));
         for _ in 0..50 {
@@ -3070,7 +3077,9 @@ pub(crate) mod tests {
         }
         let seen = entries(&b);
         assert_eq!(seen.len(), 2, "every lift pressed for is an entry");
-        assert!(seen[0].success && seen[0].detail.ends_with(", live, for 30 minutes") && seen[0].user == "tester", "{:?}", seen[0]);
+        // Newest first.
+        assert!(seen[0].success && seen[0].detail.ends_with(", live, for 30 minutes; approved by lea") && seen[0].user == "tester", "{:?}", seen[0]);
+        assert!(seen[1].success && seen[1].detail.ends_with(", live, for 30 minutes"), "{:?}", seen[1]);
         // Put back by who looks: said, and nothing more in Activity.
         ws.send(Sent::Text(json!({ "type": "lift", "on": false }).to_string().into())).await.unwrap();
         assert_eq!(until_word(&mut ws, "lift").await["on"], false);

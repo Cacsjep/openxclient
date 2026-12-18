@@ -3201,13 +3201,118 @@ async fn live_view(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
 
 /// Whether the signed-in user may lift the liftable privacy masks of a camera: Milestone's right
 /// `LIFT_PRIVACY_MASKING` of their own login (`Me::sees`, kept as the other rights of the viewer),
-/// and still signed in. Asked before a lift is granted and again while it lasts.
+/// or a lift another user approved for this session (`approve_lift`), and still signed in. Asked
+/// before a lift is granted and again while it lasts.
 pub(crate) fn may_lift(app: &App, me: &Me, token: Option<String>) -> crate::privacy::MayLift {
     let (app, me) = (app.clone(), me.clone());
     Arc::new(move |camera: String| {
         let (app, me, token) = (app.clone(), me.clone(), token.clone());
-        Box::pin(async move { me.still_signed_in(&app, token.as_deref()) && me.sees(&app, false).await.is_none_or(|seen| seen.lift.contains(&camera.to_lowercase())) })
+        Box::pin(async move {
+            me.still_signed_in(&app, token.as_deref())
+                && (token.as_deref().is_some_and(|t| app.live.approvals.holds(t, &camera)) || me.sees(&app, false).await.is_none_or(|seen| seen.lift.contains(&camera.to_lowercase())))
+        })
     })
+}
+
+/// What `POST /api/privacy/approve` takes: the camera and the login of who approves.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    camera: String,
+    username: String,
+    password: String,
+}
+
+const NOT_YOURSELF: &str = "Another user must approve the lift: you may not lift privacy masks on this camera yourself.";
+const APPROVER_MAY_NOT: &str = "This user may not lift privacy masks on this camera either, so they cannot approve it.";
+
+/// `POST /api/privacy/approve`: another user approves that the signed-in user, who may not lift
+/// privacy masks on a camera, lifts its liftable areas for 30 minutes (owner's decision,
+/// 2026-12-18). The approver's login is tried as a sign-in is (`whose_login`, one way only,
+/// counted by `SignIns`, 700 ms for a wrong password); then Milestone is asked with the approver's
+/// own token whether they may lift masks on this camera (`effectivePermissions` without a role, or
+/// an administrator). The token and the password are dropped at once (overwritten); nothing of the
+/// approver is kept but the name, in `privacy::Approvals` for this session. The lift itself is
+/// asked for on the socket, which writes the Activity entry with both names. A refusal is a line.
+async fn approve_lift(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>, headers: HeaderMap, Json(mut req): Json<Approval>) -> R {
+    let password = zeroize::Zeroizing::new(std::mem::take(&mut req.password));
+    let camera = req.camera.trim().to_lowercase();
+    if Uuid::parse_str(&camera).is_err() {
+        return Err(bad("This is not a camera"));
+    }
+    let Some(session) = cookie(&headers) else { return Err(fail(StatusCode::UNAUTHORIZED, "Sign in first")) };
+    // Who asks must see the camera; who may lift needs no approval.
+    if let Some(seen) = me.sees(&app, false).await {
+        if !seen.cameras.contains(&camera) {
+            return Err(fail(StatusCode::FORBIDDEN, "Milestone does not allow you to see this camera"));
+        }
+        if seen.lift.contains(&camera) {
+            return Err(conflict("You may lift privacy masks on this camera yourself."));
+        }
+    } else {
+        return Err(conflict("You may lift privacy masks on this camera yourself."));
+    }
+    let username = req.username.trim().to_string();
+    if username.is_empty() || password.is_empty() {
+        return Err(bad("Type the user name and the password of who approves"));
+    }
+    login_fits(&username, &password)?;
+    if bare_name(&username).eq_ignore_ascii_case(bare_name(&who)) {
+        return refused_login(StatusCode::FORBIDDEN, NOT_YOURSELF).await;
+    }
+    let approved = tokio::time::timeout(SIGN_IN_WITHIN, approver_may_lift(&app, username, password, &camera, peer_of(&peer), passed_on(&headers)))
+        .await
+        .unwrap_or_else(|_| Err(fail(StatusCode::BAD_GATEWAY, format!("Milestone's management server did not answer within {} seconds. It may be busy: try again in a moment.", SIGN_IN_WITHIN.as_secs()))));
+    let approver = match approved {
+        Ok(approver) if approver.eq_ignore_ascii_case(&who) => return refused_login(StatusCode::FORBIDDEN, NOT_YOURSELF).await,
+        Ok(approver) => approver,
+        Err(e) => {
+            crate::warn!("privacy mask lift not approved camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", e.1["error"].as_str().unwrap_or_default()));
+            return Err(e);
+        }
+    };
+    app.live.approvals.approve(&session, &who, &camera, &approver);
+    crate::info!("privacy mask lift approved camera={camera} minutes={} {} {}", crate::privacy::LIFT_FOR.as_secs() / 60, crate::log::kv("user", &who), crate::log::kv("approved_by", &approver));
+    Ok(Json(json!({ "approver": approver })))
+}
+
+/// The approver's login, tried as a sign-in is, and whether it may lift masks on the camera: its
+/// name as Milestone gives it, or the refusal. The password goes when the client is dropped.
+async fn approver_may_lift(app: &App, username: String, password: zeroize::Zeroizing<String>, camera: &str, peer: String, passed_on: bool) -> Result<String, ApiError> {
+    let Some(server) = known_server(app).filter(|_| stored(app)) else {
+        return Err(conflict("The service account is not set up yet."));
+    };
+    let mut tried = app.signins.attempt(&username, &peer, passed_on)?;
+    let _one = app.signins.at_once.acquire().await.map_err(|_| fail(StatusCode::SERVICE_UNAVAILABLE, "The service is stopping"))?;
+    let mut settings = ConnectionSettings { password: Some(password.to_string()), ..server };
+    drop(password);
+    (settings.username, settings.windows) = whose_login(app, &username).await;
+    let client = Milestone::for_user(&settings);
+    zeroize::Zeroize::zeroize(&mut settings.password);
+    let client = client.map_err(|e| bad(e.message))?;
+    let (name, sid) = match client.who_am_i().await {
+        Ok(who) => who,
+        // Not a guess, but no lift either: whoever has to set a new password first approves nothing.
+        Err(e) if e.message == NEW_PASSWORD_FIRST => return refused_login(StatusCode::FORBIDDEN, "This user has to set a new password first, so they cannot approve now.").await,
+        // A 403, not a 401: the page of who asks is signed in, and stays so.
+        Err(e) if e.bad_login => {
+            tried.wrong = true;
+            return refused_login(StatusCode::FORBIDDEN, e.message).await;
+        }
+        Err(e) if e.status == Some(403) && settings.is_windows() => return refused_login(StatusCode::FORBIDDEN, e.message).await,
+        Err(e) => return Err(no_milestone(&settings.server_url)(e)),
+    };
+    drop(tried);
+    let may = match client.is_administrator(&sid).await {
+        Ok(true) => true,
+        Ok(false) => client.visible().await.map(|seen| seen.lift.contains(camera)).map_err(ApiError::from)?,
+        Err(e) => return Err(no_milestone(&settings.server_url)(e)),
+    };
+    drop(client);
+    if !may {
+        return refused_login(StatusCode::FORBIDDEN, APPROVER_MAY_NOT).await;
+    }
+    Ok(name)
 }
 
 pub(crate) const NO_LIVE: &str = "Milestone does not allow you to watch this camera live";
@@ -3222,6 +3327,7 @@ pub fn routes() -> Router<App> {
         .route("/api/signin/start", post(external::start))
         .route("/api/signin/finish", post(external::finish))
         .route("/api/setup", post(setup))
+        .route("/api/privacy/approve", post(approve_lift))
         .route("/api/status", get(status))
         .route("/api/loginproviders", get(loginproviders::list).post(loginproviders::create))
         .route("/api/loginproviders/address", post(loginproviders::address))
@@ -5604,7 +5710,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822"];
+        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823"];
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -5639,6 +5745,7 @@ mod tests {
             ("POST", "/api/settings/certificate".into(), json!({ "certificate": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----", "key": "-----BEGIN PRIVATE KEY-----\nKEYMATERIAL8810\n-----END PRIVATE KEY-----" }).to_string()),
             ("POST", "/api/settings/certificate".into(), json!({ "pfx": "S0VZTUFURVJJQUw4ODEw", "password": "Pfx-Secret-8809" }).to_string()),
             ("GET", "/api/licenses".into(), String::new()),
+            ("POST", "/api/privacy/approve".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "username": "approver", "password": "Approve-Secret-8823" }).to_string()),
             ("POST", "/api/licenses/activate".into(), json!({ "userName": "owner@mail.example", "password": "Licence-Secret-8822", "automatic": true }).to_string()),
             ("GET", "/api/audit?password=Query-Secret-8812&access_token=Query-Secret-8812".into(), String::new()),
             ("POST", "/api/clientlog".into(), json!({ "message": "the page saw Authorization: Bearer Report-Secret-8811 and pwd=Report-Secret-8811" }).to_string()),
@@ -9287,6 +9394,69 @@ mod tests {
     const LOCK: &str = "bbbbbbbb-0000-4000-8000-0000000000c1";
 
     /// Milestone's `ServerCommandService` for evidence locks, with one lock on CAM1, and the rights of the camera:
+    /// A lift of a privacy mask approved by another user: "lea" may lift masks on CAM1, "ben" may not,
+    /// "anna" asks; "boss" is an administrator. Every login of an approver is answered as a sign-in is.
+    #[tokio::test]
+    async fn a_lift_is_approved_only_by_another_user_who_may_lift_and_the_approvers_login_is_counted_and_never_kept() {
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/IDP/connect/token") {
+                let field = |name: &str| body.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).unwrap_or("").to_string();
+                if field("password") == "wrong" {
+                    return (400, "{\"error\":\"invalid_grant\"}".into());
+                }
+                let user = field("username");
+                let claims = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, json!({ "sub": format!("S-{user}"), "name": user }).to_string());
+                return (200, json!({ "access_token": format!("h.{claims}.{user}"), "expires_in": 3600 }).to_string());
+            }
+            let user = head.lines().find_map(|l| l.to_lowercase().starts_with("authorization:").then(|| l.rsplit('.').next().unwrap_or("").trim().to_string())).unwrap_or_default();
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let admin = user == "service" || user == "boss";
+            let mask = if user == "lea" { 1 + 1_073_741_824 } else { 1 };
+            let answer = match path.as_str() {
+                "sites" => json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }),
+                "securitynamespaces" => json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "LIFT_PRIVACY_MASKING", "securityMask": 1_073_741_824 }] }] }),
+                p if p == format!("effectivePermissions/{CAMERA_NS}") => json!({ "data": { "isAdministrator": admin, "objectPermissions": if admin { vec![] } else { vec![json!({ "id": CAM1.to_uppercase(), "mask": mask })] } } }),
+                p if p.starts_with("effectivePermissions/") => json!({ "data": { "isAdministrator": admin, "objectPermissions": [] } }),
+                _ => json!({ "array": [] }),
+            };
+            (200, answer.to_string())
+        });
+        let (app, at) = served("approve", Some(&base), true).await;
+        let anna = sign_in(&app, "anna", "anna", false, &base);
+        sign_in(&app, "lea", "lea", false, &base);
+        let go = |user: &'static str, approver: &str, password: &str| {
+            let body = json!({ "camera": CAM1, "username": approver, "password": password }).to_string();
+            async move {
+                let cookie = format!("oxc_session={user}");
+                ask(at, "POST", "/api/privacy/approve", &[("Cookie", cookie.as_str()), ("Content-Type", "application/json")], &body).await
+            }
+        };
+        // Nobody approves their own lift, however the name is written, and who may lift needs nobody.
+        assert_eq!(go("anna", "ANNA", "Approve-Secret-8830").await, (403, NOT_YOURSELF.into()));
+        assert_eq!(go("anna", "[BASIC]\\anna", "Approve-Secret-8830").await, (403, NOT_YOURSELF.into()));
+        assert_eq!(go("lea", "boss", "Approve-Secret-8830").await.0, 409);
+        // Who may not lift masks there approves nothing.
+        assert_eq!(go("anna", "ben", "Approve-Secret-8830").await, (403, APPROVER_MAY_NOT.into()));
+        assert!(!app.live.approvals.holds("anna", CAM1));
+        // A wrong password is a wrong sign-in: counted, and the sixth in a minute is not even asked; a 403, so the page stays signed in.
+        for _ in 0..5 {
+            assert_eq!(go("anna", "ben", "wrong").await.0, 403);
+        }
+        assert_eq!(go("anna", "ben", "Approve-Secret-8830").await.0, 429);
+        // Who may: the lift holds for this session and this camera only.
+        let (status, said) = go("anna", "lea", "Approve-Secret-8830").await;
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()), (200, json!({ "approver": "lea" })));
+        assert!(app.live.approvals.holds("anna", CAM1) && !app.live.approvals.holds("other-session", CAM1) && !app.live.approvals.holds("anna", "cccccccc-0000-4000-8000-000000000002"));
+        assert_eq!(app.live.approvals.approver("anna", CAM1).as_deref(), Some("lea"));
+        assert!((may_lift(&app, &anna, Some("anna".into())))(CAM1.into()).await);
+        assert!(!(may_lift(&app, &anna, Some("other-session".into())))(CAM1.into()).await);
+        // An administrator approves as well.
+        assert_eq!(go("anna", "boss", "Approve-Secret-8830").await.0, 200);
+        assert!(!crate::log::seen().join("").contains("Approve-Secret-8830"));
+        assert!(app.store.audit_page("", 0, 100).0.iter().all(|e| !e.detail.contains("Approve-Secret-8830")));
+    }
+
     /// "viewer" sees evidence locks, "keeper" may set and lift them, "nobody" nothing.
     fn milestone_with_locks() -> (String, Sent) {
         let sent = Arc::new(Mutex::new(vec![]));

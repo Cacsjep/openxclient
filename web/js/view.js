@@ -24,6 +24,7 @@ import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
 import { go as goConfig } from './nav.js';
+import { liftable } from './privacy.js';
 
 const I = {
   // A privacy mask lifted, and one that is painted (Material Design Icons "eye", "eye-off").
@@ -1073,12 +1074,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return { el, destroy() { cancelAnimationFrame(frame); canvas.width = canvas.height = 2; } };
   }
 
-  /** The button that lifts the liftable areas of a camera's privacy mask: there only for who may (the service says so). */
+  /** The button that lifts the liftable areas of a camera's privacy mask, there where it has some. Who may not lift them
+   * has another user approve it first (`approveLift`). */
   function liftTool(c, tool) {
-    const b = tool(I.unmask, 'Lift the privacy mask', () => {
+    const b = tool(I.unmask, 'Lift the privacy mask', async () => {
       const first = c.same || c;
       const v = mode === 'live' ? first.live : first.player;
-      if (v) v.lift(!v.privacy.lifted);
+      if (!v) return;
+      if (v.privacy.lifted || v.privacy.may) return v.lift(!v.privacy.lifted);
+      if (await approveLift(c.cam)) v.lift(true);
     }, ' lift');
     b.hidden = true;
     const first = c.same || c;
@@ -1092,12 +1096,26 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (c.cam?.id !== id) continue;
       const b = c.box.querySelector('.vw-tool.lift');
       if (!b) continue;
-      b.hidden = !p.may;
+      b.hidden = !liftable(p.mask);
       const tip = p.lifted ? 'Put the privacy mask back' : 'Lift the privacy mask';
       if (b.dataset.tip !== tip) { b.innerHTML = p.lifted ? I.remask : I.unmask; b.dataset.tip = tip; b.setAttribute('aria-label', tip); }
       b.classList.toggle('on', !!p.lifted);
     }
     if (p.text) toast(p.text, { kind: 'warn' });
+  }
+
+  /** Asks for the login of another user who may lift privacy masks on this camera; true once the service took it. */
+  function approveLift(cam) {
+    const name = h('ak-field', { label: 'User name', placeholder: 'User name or DOMAIN\\name', autocomplete: 'off' });
+    const pass = h('ak-field', { label: 'Password', type: 'password', autocomplete: 'off' });
+    return formDialog({
+      title: `Lift the privacy mask of ${cam.name}`,
+      body: [h('p', { class: 'ak-ask' }, 'You may not lift privacy masks on this camera. Another user who may approves it with their name and password, for 30 minutes.'), name, pass],
+      primary: { label: 'Approve', run: async () => {
+        if (!name.value.trim() || !pass.value) throw new Error('Type the user name and the password of who approves');
+        await post('privacy/approve', { camera: cam.id, username: name.value.trim(), password: pass.value });
+      } },
+    }).then((r) => r === 'saved');
   }
 
   function liveInto(c, size) {

@@ -282,6 +282,49 @@ const KEPT_FOR: Duration = Duration::from_secs(300);
 const FAILED_FOR: Duration = Duration::from_secs(15);
 const CAMERAS_AT_MOST: usize = 4096;
 
+/// How long a lift approved by another user may be begun and go on (`Approvals`): its 30 minutes
+/// and a minute to begin it, so that the check while it lasts does not end it before its time.
+pub const APPROVED_FOR: Duration = Duration::from_secs(LIFT_FOR.as_secs() + 60);
+
+/// Lifts another user approved, for a user who may not lift masks themselves (owner's decision,
+/// 2026-12-18): by session and camera, with who it is and who approved, until `APPROVED_FOR` is
+/// over. Keyed by the session, so a sign-out ends it; at most `APPROVALS_AT_MOST`, the oldest go first.
+#[derive(Default)]
+pub struct Approvals {
+    kept: Mutex<HashMap<(String, String), Approved>>,
+}
+
+const APPROVALS_AT_MOST: usize = 1000;
+
+/// Of an approval, by session and camera: who it is for, who approved, until when.
+type Approved = (String, String, Instant);
+
+impl Approvals {
+    pub fn approve(&self, session: &str, user: &str, camera: &str, approver: &str) {
+        let now = Instant::now();
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|_, (_, _, until)| *until > now);
+        while kept.len() >= APPROVALS_AT_MOST {
+            let Some(oldest) = kept.iter().min_by_key(|(_, (_, _, until))| *until).map(|(k, _)| k.clone()) else { break };
+            kept.remove(&oldest);
+        }
+        kept.insert((session.to_string(), camera.to_lowercase()), (user.to_lowercase(), approver.to_string(), now + APPROVED_FOR));
+    }
+
+    /// Whether a lift of this camera was approved for this session and still holds.
+    pub fn holds(&self, session: &str, camera: &str) -> bool {
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.get(&(session.to_string(), camera.to_lowercase())).is_some_and(|(_, _, until)| *until > Instant::now())
+    }
+
+    /// Who approved a lift of this camera for this user, while it holds: for the Activity entry.
+    pub fn approver(&self, user: &str, camera: &str) -> Option<String> {
+        let (user, camera, now) = (user.to_lowercase(), camera.to_lowercase(), Instant::now());
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.iter().filter(|((_, c), (u, _, until))| *c == camera && *u == user && *until > now).max_by_key(|(_, (_, _, until))| *until).map(|(_, (_, approver, _))| approver.clone())
+    }
+}
+
 /// What a reading of a mask gave: none, a mask, or why it is not known.
 pub type Read = Result<Option<Mask>, String>;
 

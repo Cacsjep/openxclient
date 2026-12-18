@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Privacy masks**: Cameras with a privacy mask are shown with the mask painted over the picture; who may lift masks can lift the liftable ones.
+- **Lift approved by another user**: Who may not lift a privacy mask can have another user who may approve the lift with their login.
 
 ### Fixed
 
