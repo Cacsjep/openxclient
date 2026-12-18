@@ -40,7 +40,7 @@ is gone.". **Take the dashboard out** is in the menu of its cell; administrators
 | Widget | What it shows or does |
 | --- | --- |
 | **Button** | Triggers a user-defined event, or activates, deactivates or triggers an output. It may ask a question first. It works with the login of whoever presses it: who may not trigger the event or switch the output gets Milestone's refusal. Every press is in Activity. |
-| **Clock and text** | The time, the date if wanted, and a line of text. |
+| **Clock and text** | The time (small, medium or large), the date if wanted, and a line of text. A button's text has the same three sizes. |
 | **Alarms** | The open alarms the viewer may see, highest priority first. A press opens the alarm. |
 | **State** | The recording servers (connected or not), or the cameras (online, offline, recording). |
 | **Image** | A picture you upload (a floor plan, a logo, a notice), kept with the dashboard and shown without any other site; or a picture from an address, loaded again every few seconds to every hour, for example a weather radar. An uploaded picture is made smaller in the browser first. |
