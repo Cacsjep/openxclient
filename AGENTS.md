@@ -1293,7 +1293,7 @@ colour. Everything pressed is a button with `data-act` (`go:<page>`, `cams:<stat
   after that). Double click enlarges and keeps the zoom. The zoom survives reconnect, size change, Live /
   Archive and a drop into another cell; it goes when another camera enters the cell or something else is
   picked. **While the PTZ layer is open wheel and pointer belong to the camera**, and opening it resets
-  the zoom. A zoomed tile is asked for in full size once the zoom rests (700 ms); an enlarged one asks for the stream its size needs (6.12).
+  the zoom. A zoomed tile is asked for at the last step (3840, not the default stream) once the zoom rests (700 ms); an enlarged one asks for the stream its size needs (6.12).
 - **Stream statistics** (setting, off by default) lie over all cells (`.vw-figures`; no info button or
   card): FPS ("Stream 30 · Rendered 30"), Video ("1920×1080 @ 5.8 Mbit/s · H.264"), Frames ("Dropped 0 ·
   Queued 2"), GOP; in Archive the picture's time; then server, hardware and address, read once per
@@ -2385,10 +2385,12 @@ devices of an own simulated hardware, each read back):
   enlarged cell the second); without a hint (`full`) its **default** live stream, which may be the smaller one. A Live cell asks for its
   picture as shown, in device pixels and in the shape of the camera's first picture of a sized connection (16:9 before it; upright cameras
   taller than wide; learned of video only, never of `full` or JPEG, which come of the default stream and may have another shape), its longer side rounded up to
-  `STEPS` of `live.rs` (480, 640, 960, 1280, 1920; beyond: full) and its shape to 16:9, 4:3 or 1:1 either way up (`shorter_sides`; the
+  `STEPS` of `live.rs` (480, 640, 960, 1280, 1920, 3840; beyond: full) and its shape to 16:9, 4:3 or 1:1 either way up (`shorter_sides`; the
   service takes no other), so that viewers share streams and nobody opens a stream per shape; one person holds at most 4 streams of
   one camera (`STREAMS_OF_A_CAMERA`); the largest of the cells that show a camera
-  counts; zoomed, or with the Client Setting off, full. A cell asks anew only when the step changes (`sameStep`): at once when it is enlarged or back, else once its size rested 700 ms. [M] 2026 R2, a camera turned to 90° with a
+  counts; with the Client Setting off, full. **Zoomed, the last step** (`sharpest` of `live.js`, 3840 in the camera's shape), never
+  `full`: a camera whose default live stream is its smallest would stay on it however far it is zoomed (issue 12). [U] which stream comes
+  for a hint that no stream covers (a camera whose largest stream is under 4K): measure before relying on it. A cell asks anew only when the step changes (`sameStep`): at once when it is enlarged or back, else once its size rested 700 ms. [M] 2026 R2, a camera turned to 90° with a
   9:16 and a 3:4 stream, asked in 9:16 got the 3:4 one and asked in 3:4 the 9:16 one, so a shape that followed each picture flapped
   between them every 0.7 s. A JPEG stream is keyed by its two picture sizes, not the step (`Size::for_mode`). The tiles of the
   Configuration and of the alarm dialog (`size: 'tile'`) ask the same way by their own element, whatever the Client Setting

@@ -289,8 +289,9 @@ pub enum Size {
 }
 
 /// The longer side of a picture a page may ask for; beyond the last it asks for the full stream. Few, so
-/// that the viewers of a camera share their streams.
-pub const STEPS: [u16; 5] = [480, 640, 960, 1280, 1920];
+/// that the viewers of a camera share their streams. The last is what a zoomed cell asks for: `full` is the camera's
+/// default live stream (6.12), which may be its smallest.
+pub const STEPS: [u16; 6] = [480, 640, 960, 1280, 1920, 3840];
 /// The shapes a page may ask in, as the shorter side of each step: 16:9, 4:3 and 1:1, either way up. Few too, so
 /// that nobody opens a stream of a camera per shape.
 fn shorter_sides(long: u16) -> [u16; 3] {
@@ -1320,7 +1321,7 @@ pub fn upgrade(live: Arc<Live>, who: String, camera: &str, size: Option<&str>, h
         return fail(StatusCode::FORBIDDEN, "This request did not come from the page of this service");
     }
     let Ok(camera) = uuid::Uuid::parse_str(camera.trim()) else { return fail(StatusCode::BAD_REQUEST, "This is not the id of a camera") };
-    let Some(size) = Size::parse(size) else { return fail(StatusCode::BAD_REQUEST, "The size is 'full', or a width and height whose longer side is 480, 640, 960, 1280 or 1920") };
+    let Some(size) = Size::parse(size) else { return fail(StatusCode::BAD_REQUEST, "The size is 'full', or a width and height whose longer side is 480, 640, 960, 1280, 1920 or 3840") };
     // The browser only ever sends a few words.
     // The socket lives on after the request: what it logs carries the id of the request that opened it.
     let rid = crate::log::rid();
@@ -1661,10 +1662,15 @@ pub(crate) mod tests {
         assert_eq!(Size::parse(Some("960x720")), Some(Size::Up(960, 720)));
         assert_eq!(Size::parse(Some("640x640")), Some(Size::Up(640, 640)));
         assert_eq!(Size::parse(Some("1920x1080")), Some(Size::Up(1920, 1080)));
+        // What a zoomed cell asks for: a hint that the largest stream covers, where `full` would be the default one.
+        assert_eq!(Size::parse(Some("3840x2160")), Some(Size::Up(3840, 2160)));
+        assert_eq!(Size::parse(Some("2160x3840")), Some(Size::Up(2160, 3840)));
+        assert_eq!(key_of(CAMERA, Mode::Video, Size::Up(3840, 2160)).hint(), Some((3840, 2160)));
+        assert_eq!(Size::Up(3840, 2880).for_mode(Mode::Jpeg), Size::Full);
         // A camera turned upright: the longer side is the height.
         assert_eq!(Size::parse(Some("360x640")), Some(Size::Up(360, 640)));
         // Only the steps and their three shapes: odd shapes would each be a stream of their own.
-        for bad in ["huge", "1000x500", "0x480", "640x0", "x", "640x", "70000x480", "640x480x1", "2560x1440", "1920x1", "1920x1079", "640x400"] {
+        for bad in ["huge", "1000x500", "0x480", "640x0", "x", "640x", "70000x480", "640x480x1", "2560x1440", "7680x4320", "3840x1", "1920x1", "1920x1079", "640x400"] {
             assert_eq!(Size::parse(Some(bad)), None, "{bad}");
         }
         assert_eq!(key_of(CAMERA, Mode::Video, Size::Up(360, 640)).hint(), Some((360, 640)));
