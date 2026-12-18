@@ -27,6 +27,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Tasks**: A round button beside the corner shows the tasks Milestone is working on.
 - **Failover at a glance**: A failover server that stands in for a recording server is shown at work, and the Overview shows the failover and mobile servers.
 - **Sorting**: Tables of lists sort by a press on a column head.
+- **Screenshots on the website**: The start page shows the screenshots in a carousel that can be swiped and opened full screen.
 - **Back and Forward**: The browser's Back and Forward go through the pages of the Configuration and in and out of the Viewing mode.
 
 ### Changed
