@@ -1,0 +1,219 @@
+// View items in the Configuration, for administrators: what a cell of the Viewing mode shows besides a camera. For now the
+// dashboards, OpenXClient's own (api\dashboards.rs): the node of the tree, the list as cards, the page of one with its editor
+// (dashboard.js), and new, rename, copy and delete. Who sees a dashboard is chosen by Milestone's roles; administrators see all.
+import { h, fill, icon, toast, byNameOf, matches, findToggle, plural } from './util.js';
+import { get, post, put, del } from './api.js';
+import { S, onReset, isAdminRole } from './state.js';
+import { go } from './nav.js';
+import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { pickDialog } from './picker.js';
+import { dashboardEditor, SHAPES } from './dashboard.js';
+import { pageEdits } from './rules.js';
+
+// ---------- the list as last read: read when the tree first shows it and after every change
+
+let list = null;
+let names = {}; // role id (small letters) -> name, as the service read them with the list
+let error = '';
+let asked = 0;
+let busy = false;
+const listeners = new Set();
+onReset(() => { asked++; list = null; names = {}; error = ''; busy = false; });
+export const whenDashboardsChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+const tell = () => { for (const fn of [...listeners]) fn(); };
+
+/** Reads the dashboards again. The last reading that was started counts; what was read before stays after a failure. */
+export async function loadDashboards() {
+  const mine = ++asked;
+  busy = true;
+  try {
+    const r = await get('viewitems/dashboards');
+    if (mine !== asked) return;
+    list = (r.items || []).sort(byNameOf);
+    names = r.names || {};
+    error = '';
+  } catch (e) {
+    if (mine === asked) error = e.message;
+  } finally {
+    if (mine === asked) { busy = false; tell(); }
+  }
+}
+/** Reads the list when the tree first shows the node open (as the kinds of "Rules and events"). */
+export const needDashboards = () => { if (S.admin && !list && !busy && !error) loadDashboards(); };
+
+const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
+/** Who sees a dashboard, in words: its roles, or administrators only. */
+const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Administrators only');
+
+// ---------- the tree
+
+const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info', tone: 'off', tip });
+
+/** "View items", an area of its own for administrators; Dashboards in it, and a map would be one more node beside them. */
+export function viewItemsNode() {
+  const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [note('dashboards/none', 'No dashboards')])
+    : [error ? note('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : note('dashboards/wait', 'Reading…')];
+  return { key: 'viewitems', kind: 'category', title: 'View items', icon: 'shapes', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }] };
+}
+
+/** What the menu of a row offers. */
+export function viewItemActions(n) {
+  if (n.kind === 'dashboards') return [{ label: 'New dashboard…', icon: 'plus', run: newDashboard }];
+  if (n.kind !== 'dash') return [];
+  return dashActions(n.dash);
+}
+const dashActions = (d) => [
+  { label: 'Open', icon: 'widgets', run: () => go(`dash:${d.id}`) },
+  { label: 'Rename…', icon: 'edit', run: () => renameDashboard(d) },
+  { label: 'Copy…', icon: 'copy', run: () => copyDashboard(d) },
+  { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteDashboard(d) },
+];
+
+// ---------- actions
+
+/** Asks a name; `run(name)` does the work while the dialog turns. */
+const askName = (title, start, label, run) => {
+  const field = h('ak-field', { label: 'Name', value: start, maxlength: '256' });
+  return formDialog({ title, body: [field], ready: () => setTimeout(() => field.focus?.(), 60), primary: { label, run: () => run(String(field.value || '').trim()) } });
+};
+
+export function newDashboard() {
+  return askName('New dashboard', '', 'Create', async (name) => {
+    const made = await post('viewitems/dashboards', { name });
+    await loadDashboards();
+    go(`dash:${made.id}`);
+  });
+}
+
+/** F2 and Rename…: the name alone, by the state the list read. */
+export function renameDashboard(d) {
+  return askName(`Rename “${d.name}”`, d.name, 'Rename', async (name) => {
+    if (name === d.name) return;
+    await put(`viewitems/dashboards/${d.id}`, { name, modified: d.modified });
+    await loadDashboards();
+    renamed(d.id);
+  });
+}
+
+function copyDashboard(d) {
+  return askName(`Copy “${d.name}”`, `${d.name} copy`, 'Copy', async (name) => {
+    const made = await post(`viewitems/dashboards/${d.id}/copy`, { name });
+    await loadDashboards();
+    go(`dash:${made.id}`);
+  });
+}
+
+/** Delete, after a question that names it; from its own page the list comes next. */
+export async function deleteDashboard(d) {
+  const done = await confirmDialog('The cells of views that show it then say it is gone. It cannot be brought back.', { title: `Delete dashboard “${d.name}”?`, ok: 'Delete', danger: true,
+    run: async () => { await del(`viewitems/dashboards/${d.id}`); await loadDashboards(); } });
+  if (!done) return;
+  toast(`Deleted dashboard “${d.name}”`, { kind: 'ok' });
+  if (shownId === d.id) go('dashboards');
+}
+
+let shownId = null; // the dashboard whose page is open
+let renamed = () => {}; // that page reads its dashboard again after a rename from the tree
+
+// ---------- the list
+
+/** The page of the node Dashboards: a card per dashboard with who sees it. */
+export function dashboardsPage(main, { chrome }) {
+  let term = '';
+  const search = h('ak-field', { type: 'search', placeholder: 'Search dashboards…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
+  const find = findToggle(search, 'Search dashboards');
+  chrome({ title: 'Dashboards', icon: 'widgets', actions: [find, h('button', { class: 'pill primary', type: 'button', onclick: newDashboard }, 'New dashboard')] });
+  const box = h('div', { class: 'lc-cards' });
+  let chosenId = null;
+  const card = (d) => h('button', { class: `lc-card${d.id === chosenId ? ' sel' : ''}`, type: 'button', dataset: { id: d.id } },
+    h('span', { class: 'lc-head' }, icon('widgets', 'go lc-go'), h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name), h('span', { class: 'sub' }, `${plural(d.widgets.length, 'widget')} · ${d.shape}`))),
+    d.roles.length ? tags(...d.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
+  const paint = () => {
+    if (!list) { fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' })); find.hidden = true; return; }
+    const rows = list.filter((d) => matches([d.name, seenBy(d)].join(' '), term));
+    fill(box, rows.length ? rows.map(card) : h('ak-empty', { heading: list.length ? 'No dashboard matches' : 'No dashboards yet' }));
+    find.hidden = !list.length;
+  };
+  const dashOf = (el) => list?.find((d) => d.id === el?.dataset.id);
+  const choose = (c) => { chosenId = c.dataset.id; box.querySelectorAll('.lc-card').forEach((x) => x.classList.toggle('sel', x === c)); };
+  const menu = (c, x, y) => { const d = dashOf(c); if (!d) return; choose(c); menuAt(x, y, dashActions(d).map((it) => (it.label === 'Open' ? { ...it, key: 'Enter' } : it.label === 'Delete…' ? { ...it, key: 'Del' } : it)), d.name); };
+  box.addEventListener('click', (e) => { const c = e.target.closest('.lc-card'); if (c) go(`dash:${c.dataset.id}`); });
+  rowKeys(box, '.lc-card', { across: true, menu, moved: choose, del: (c) => { const d = dashOf(c); if (d) deleteDashboard(d); } });
+  const off = whenDashboardsChange(paint);
+  fill(main, box);
+  paint();
+  loadDashboards(); // whoever opens the list sees it as it is now
+  return { update: () => true, stop: off };
+}
+
+// ---------- one dashboard
+
+/** The page of one dashboard: name, shape and who sees it above, the editor below, Save and Discard. */
+export function dashboardPage(main, { chrome, param: id }) {
+  const listed = list?.find((d) => d.id === id);
+  chrome({ title: listed?.name || 'Dashboard', icon: 'widgets' });
+  let item = null;
+  let editor = null;
+  let gone = false;
+  shownId = id;
+  const body = h('div', {});
+  const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', shape: 'The shape', widgets: 'A widget' }[key] || key),
+    async write(changes, saved) {
+      const why = 'widgets' in changes ? editor.check() : '';
+      if (why) throw new Error(why);
+      const r = await put(`viewitems/dashboards/${id}`, { ...changes, modified: item.modified });
+      saved();
+      item = r;
+      paint();
+      loadDashboards();
+    } });
+  const read = async () => {
+    try {
+      const r = await get(`viewitems/dashboards/${id}`);
+      if (!main.isConnected) return;
+      Object.assign(names, r.names || {});
+      item = r.dashboard;
+      paint();
+    } catch (e) {
+      if (!main.isConnected) return;
+      gone = true;
+      chrome({ title: listed?.name || 'Dashboard', icon: 'widgets' });
+      fill(body, h('ak-empty', { heading: e.message }));
+    }
+  };
+  renamed = (changed) => { if (changed === id && main.isConnected && !edits.dirty()) read(); };
+
+  function paint() {
+    if (gone || !item) return;
+    const now = { ...item, ...edits.changes };
+    chrome({ title: item.name, icon: 'widgets', actions: [
+      h('button', { class: 'pill', type: 'button', onclick: () => copyDashboard(item) }, 'Copy'),
+      h('button', { class: 'pill', type: 'button', onclick: () => deleteDashboard(item) }, 'Delete'),
+    ] });
+    const name = h('ak-field', { label: 'Name', value: now.name, maxlength: '256' });
+    name.addEventListener('input', () => edits.set('name', String(name.value || '').trim(), !!String(name.value || '').trim()));
+    const shape = h('ak-select', { label: 'Shape', value: now.shape }, SHAPES.map(([v, t]) => h('option', { value: v }, t)));
+    shape.addEventListener('change', () => { edits.set('shape', shape.value); editor.shape(shape.value); });
+    const who = h('div', { class: 'dash-who' });
+    const drawWho = (roles) => fill(who, roles.length ? tags(...roles.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
+      h('button', { class: 'pill', type: 'button', onclick: chooseRoles }, 'Choose roles…'));
+    async function chooseRoles() {
+      const roles = (S.data?.roles || []).filter((r) => !isAdminRole(r));
+      const picked = new Set(({ ...item, ...edits.changes }).roles);
+      const got = await pickDialog({ title: `Who sees “${now.name}”`, primary: 'Use', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', picked,
+        items: roles.map((r) => ({ id: r.id.toLowerCase(), name: r.name, icon: 'shield', sub: r.description || '' })) });
+      if (!got) return;
+      const ids = got.map((r) => r.id);
+      edits.set('roles', ids);
+      drawWho(ids);
+    }
+    drawWho(now.roles);
+    editor = dashboardEditor(now.widgets, { shape: now.shape, changed: (widgets) => edits.set('widgets', widgets) });
+    fill(body, h('div', { class: 'dash-head' }, name, shape, h('div', {}, h('div', { class: 'dash-label' }, 'Who sees it'), who)), editor.el, edits.bar);
+    edits.mark();
+  }
+  fill(main, body);
+  fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+  read();
+  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { if (shownId === id) shownId = null; renamed = () => {}; } };
+}

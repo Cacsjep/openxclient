@@ -67,6 +67,27 @@ impl Default for UserGroup {
     }
 }
 
+/// A dashboard (`api\dashboards.rs`): OpenXClient's own, seen by the members of the Milestone roles it
+/// names and by every administrator. Its widgets are kept as `dashboards::checked` leaves them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dashboard {
+    pub id: Uuid,
+    pub name: String,
+    /// Ids of Milestone roles, in small letters.
+    pub roles: Vec<String>,
+    /// The shape it is drawn in, wherever it is shown: "16:9", "4:3", "1:1" or "9:16".
+    pub shape: String,
+    pub widgets: Vec<Value>,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for Dashboard {
+    fn default() -> Self {
+        Dashboard { id: Uuid::new_v4(), name: String::new(), roles: vec![], shape: "16:9".into(), widgets: vec![], modified: Utc::now() }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MilestoneRole {

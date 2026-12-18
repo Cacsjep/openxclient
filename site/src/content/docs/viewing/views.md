@@ -101,7 +101,7 @@ name. When somebody changed the view meanwhile, the change is refused and the vi
 
 A camera of a view that you may not see, or that no longer exists, is left out, and its cell says so.
 
-Administrators can put a [dashboard](../dashboards/) into a cell of a view: widgets instead of a camera.
+A [dashboard](../dashboards/) shared with you goes into a cell of a view you may change: drag it there from **Dashboards** in the tree.
 
 Without the permission to read them, the tree says "Milestone does not let you read the views."
 

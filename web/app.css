@@ -1521,8 +1521,11 @@
   .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
   @container (max-width: 900px) { .st-grid { grid-template-columns: minmax(0, 1fr); } .st-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-  /* Dashboards: a cell of a view of XProtect with widgets on a grid of 24 × 24 (dashboard.js). */
-  .dash { position: absolute; inset: 0; background: var(--panel); container-type: size; }
+  /* Dashboards: widgets on a grid of 24 × 24 in one of four shapes, as large as their place allows (dashboard.js). */
+  .dash-host { position: absolute; inset: 0; } .dash-host > .vw-empty { position: absolute; inset: 1px; } .dash-host > .vw-empty svg { width: 22px; height: 22px; }
+  .dash-fit { position: absolute; inset: 0; display: grid; place-items: center; container-type: size; }
+  .dash { position: relative; background: var(--panel); container-type: size; }
+  .dash-fit > .dash { width: min(100cqw, calc(100cqh * var(--ar))); height: min(100cqh, calc(100cqw / var(--ar))); }
   .dw { position: absolute; box-sizing: border-box; padding: 4px; display: flex; flex-direction: column; gap: 4px; min-width: 0; min-height: 0; }
   .dw > * { min-height: 0; }
   .dw-text, .dw-alarms .dw-list, .dw-state .dw-list { overflow: hidden; }
@@ -1551,13 +1554,12 @@
   .dw-img { object-fit: contain; }
   .dw-image, .dw-web { padding: 4px; }
   .dw-host { position: absolute; right: 10px; bottom: 10px; max-width: 60%; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-  /* The editor: the canvas in the shape of its cell, the chosen widget's settings beside it. */
+  /* The editor on the page of a dashboard: the canvas in its shape, the chosen widget's settings beside it. */
   .dash-editor { display: flex; flex-direction: column; gap: 10px; }
   .dash-bar { display: flex; gap: 8px; }
   .dash-work { display: flex; gap: 12px; align-items: flex-start; }
-  dialog.ak-dialog:has(.dash-editor) { width: min(1000px, calc(100vw - 32px)); max-width: none; }
   .dash-canvas-wrap { flex: 1; min-width: 0; display: flex; justify-content: center; }
-  .dash-edit { position: relative; inset: auto; flex: none; border-radius: var(--r); outline: 1px dashed var(--sep);
+  .dash-edit { flex: none; width: min(100%, calc(62vh * var(--ar))); aspect-ratio: var(--ar); border-radius: var(--r); outline: 1px dashed var(--sep);
     background-image: linear-gradient(var(--sep) 1px, transparent 1px), linear-gradient(90deg, var(--sep) 1px, transparent 1px); background-size: calc(100% / 24) calc(100% / 24); }
   .dash-edit .dw { cursor: grab; touch-action: none; } .dash-edit .dw * { pointer-events: none; }
   .dash-edit .dw.chosen { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
@@ -1569,5 +1571,8 @@
   .dash-colours { display: flex; gap: 8px; }
   .dash-colour { width: 22px; height: 22px; border-radius: 50%; border: 0; cursor: pointer; padding: 0; }
   .dash-colour[aria-checked="true"] { outline: 2px solid var(--text); outline-offset: 2px; }
+  .dash-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
+  .dash-head > ak-field { width: 280px; } .dash-head > ak-select { width: 180px; }
+  .dash-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .dash-target { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

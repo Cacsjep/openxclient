@@ -22,7 +22,8 @@ import { pickDialog } from './picker.js';
 import { alarmCenter } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
-import { dashboardCell, editDashboard } from './dashboard.js';
+import { dashboardShown } from './dashboard.js';
+import { go as goConfig } from './nav.js';
 
 const I = {
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
@@ -30,6 +31,7 @@ const I = {
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
   folder: svg('M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z'),
   grid: svg('M3,11H11V3H3M3,21H11V13H3M13,21H21V13H13M13,3V11H21V3'),
+  dash: ic('widgets'),
   chevron: svg('M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z'),
   plus: svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z'),
   more: svg('M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z'),
@@ -180,6 +182,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let groups = [];
   let xgroups = null; // the views and their folders (Milestone's view groups); null: not read yet
   let xerror = '';
+  let dashes = null; // the dashboards this user sees ([{ id, name, shape }]); null: not read yet
+  let board = null; // the dashboard of a tab of its own
   let xTimer = null; // the cameras, then the views, are asked for again after a failure
   let term = '';
   const open = new Set(JSON.parse(kept('oxc.view.open') || '["all","views"]'));
@@ -262,10 +266,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     h('div', { class: 'pane' }, tabs.el, h('div', { class: 'surface' }, h('div', { class: 'vw-main' }, stage, bar)), h('div', { class: 'notch tr' }, tools), tab));
   const pane = el.lastElementChild;
   // The pictures have the menu of what is shown: a grid that has no row in the tree (cameras dropped into cells) is kept as a view from here.
-  // A cell of a view takes a dashboard instead of a camera; administrators put one in, change it and take it out.
+  // A cell of a view that shows a dashboard (dragged in from the tree) has it taken out here; an administrator goes to its page.
   grid.addEventListener('contextmenu', (e) => {
     const i = Number(e.target.closest('.vw-cell')?.dataset.cell);
-    const dash = shown?.kind === 'xview' && shown.canEdit && S.admin && Number.isInteger(i) && !shown.cells[i] ? dashEntries(i) : [];
+    const dash = shown?.kind === 'xview' && Number.isInteger(i) && !shown.cells[i] && shown.dash?.[i] ? dashEntries(i) : [];
     const items = [...dash, ...(keepable() ? [...(dash.length ? [{ sep: true }] : []), { label: 'Save as view…', run: keepShown }] : [])];
     if (!items.length) return;
     e.preventDefault();
@@ -345,6 +349,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return [...((own || S.admin) && takesViews(g) ? [{ g, way: here.join(' › ') }] : []), ...xtargets(g.groups, own, here)];
   });
   const VIEW_DRAG = 'application/x-oxc-view';
+  const DASH_DRAG = 'application/x-oxc-dashboard';
   /** A view with its folder, and whether it is in the user's private group (or a folder inside it). */
   const xfind = (id, list = xgroups || [], mine = null) => {
     for (const g of list) {
@@ -455,6 +460,18 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (xgroups === null) out.push(h('p', { class: 'hint' }, xerror || 'Reading…'));
     else if (!xgroups.length) out.push(h('p', { class: 'hint' }, 'There is no view for you.'));
     else for (const g of xgroups) xRows(g, 0, !!g.private);
+
+    // The dashboards shared with this user (all of them for an administrator): a press opens one in a tab, a drag puts it into a cell of a view.
+    const boards = (dashes || []).filter((d) => !term || hit(d.name));
+    if (boards.length) {
+      out.push(h('div', { class: 'cap vw-cap' }, 'Dashboards'));
+      for (const d of boards) {
+        const r = row({ key: `d:${d.id}`, depth: 0, icon: I.dash, text: d.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`d:${d.id}`, true) }, S.admin && { label: 'Change the dashboard…', icon: 'edit', run: () => goConfig(`dash:${d.id}`) }].filter(Boolean), d.name) });
+        r.draggable = true;
+        r.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', d.name); e.dataTransfer.setData(DASH_DRAG, d.id); e.dataTransfer.effectAllowed = 'copy'; });
+        out.push(r);
+      }
+    }
     const top = treeBox.scrollTop;
     const had = treeBox.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
     fill(treeBox, ...out);
@@ -550,9 +567,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (e.button !== 1 || !r) return;
     e.preventDefault();
     const key = r.dataset.key;
-    if (key === 'all' || /^(c|g|xv):/.test(key)) endSearch(r);
+    if (key === 'all' || /^(c|g|xv|d):/.test(key)) endSearch(r);
     if (key.startsWith('c:')) show(camsShown([key.slice(2).split('@')[0]], key), true);
-    else if (key === 'all' || /^(g|xv):/.test(key)) openKey(key, true);
+    else if (key === 'all' || /^(g|xv|d):/.test(key)) openKey(key, true);
   });
 
   /** One camera or several picked ones; a selection is called so in its tab. */
@@ -562,6 +579,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   const statsShown = () => ({ key: 'alarmstats', kind: 'alarmstats', title: 'Alarm statistics', layout: '1', cells: [], more: 0, unseen: null, view: null });
+  /** A dashboard in a tab of its own. Its cell reads it, and says when it is gone or not shared: no list needs to be read first. */
+  const dashShown = (id) => ({ key: `d:${id}`, kind: 'dashboard', title: dashes?.find((d) => d.id === id)?.name || 'Dashboard', dash: id, layout: '1', cells: [], more: 0, unseen: null, view: null });
 
   /** What a row of the tree shows, or null when it is gone. */
   function shownOfKey(key) {
@@ -577,8 +596,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || null), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
+    if (key.startsWith('d:')) return dashShown(key.slice(2));
     return null;
   }
   /** Shows a row of the tree: in the open tab, or in a new one (`fresh`, or the open tab is pinned). */
@@ -596,6 +616,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'group') return `group/${s.key === 'all' ? 'all' : s.key.slice(2)}`;
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
     if (s.kind === 'alarmstats') return 'alarmstats';
+    if (s.kind === 'dashboard') return `dashboard/${s.dash}`;
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
   }
@@ -609,12 +630,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
     const [kind, id] = String(what || '').split('/');
     if (kind === 'alarmstats') return statsShown();
+    if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return dashShown(id.toLowerCase());
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart') };
+  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
@@ -724,25 +746,29 @@ export function mountViewing({ tools, target = '', configure = null }) {
   async function failedX(e, oldId) {
     if (e.body?.made?.id) { try { await afterX({ view: { id: e.body.made.id }, replaced: oldId }, oldId); } catch { /* shown as it is */ } }
   }
-  /** The entries of the menu of an empty cell or a dashboard cell of a view. */
+  /** The entries of the menu of a cell of a view that shows a dashboard: its page for an administrator, and taking it out for who may change the view. */
   function dashEntries(i) {
     const s = shown;
-    const box = cells[i]?.box;
-    const edit = async () => {
-      const d = await editDashboard(s.dash[i], { title: `Dashboard in ${s.title}`, aspect: box && box.clientHeight > 20 ? box.clientWidth / box.clientHeight : 16 / 9 });
-      if (!d || shown !== s) return;
-      s.dash[i] = d; s.dashChanged[i] = true; s.other[i] = null;
-      xautosave();
-      render();
-    };
-    if (s.dash?.[i]) return [{ label: 'Change the dashboard…', icon: 'dashboard', run: edit }, { label: 'Take the dashboard out', danger: true, run: async () => {
-      if (!(await confirmDialog('The dashboard and its widgets are gone from this view. The view is saved at once.', { title: 'Take the dashboard out?', ok: 'Take it out', danger: true }))) return;
-      if (shown !== s) return;
-      s.dash[i] = null; s.dashChanged[i] = false; s.from[i] = null;
-      xautosave();
-      render();
-    } }];
-    return s.other?.[i] || s.unseen?.[i] ? [] : [{ label: 'Put a dashboard here…', icon: 'dashboard', run: edit }];
+    const id = s.dash[i];
+    return [S.admin && { label: 'Change the dashboard…', icon: 'edit', run: () => goConfig(`dash:${id}`) },
+      s.canEdit && { label: 'Take the dashboard out', icon: 'minus', danger: true, run: async () => {
+        if (!(await confirmDialog('The cell is empty then; the dashboard itself stays. The view is saved at once.', { title: 'Take the dashboard out?', ok: 'Take it out', danger: true }))) return;
+        if (shown !== s) return;
+        s.dash[i] = null; s.dashChanged[i] = false; s.from[i] = null;
+        xautosave();
+        render();
+      } }].filter(Boolean);
+  }
+  /** A dashboard dragged from the tree into a cell of a view: the cell names it, and the view is saved at once. */
+  function dropDash(i, id) {
+    if (shown?.kind !== 'xview' || !shown.canEdit || !cells[i]) return;
+    const at = (list, v) => list?.map((x, n) => (n === i ? v : x));
+    shown = { ...shown, cells: at(shown.cells, null), unseen: at(shown.unseen, null), other: at(shown.other, null), dash: at(shown.dash, id), dashChanged: at(shown.dashChanged, true), from: at(shown.from, null) };
+    tabs.update(shown);
+    sel = i;
+    xautosave();
+    render();
+    paintTree();
   }
   // Cameras dropped into a view, or taken out of it, are saved at once, one save after the other.
   let xsaving = Promise.resolve();
@@ -889,6 +915,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     cancelAnimationFrame(frame);
     clearInterval(figuresTimer);
     resized.disconnect();
+    board?.destroy();
+    board = null;
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     line?.destroy();
@@ -1056,14 +1084,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
       paintBar();
       return;
     }
-    if (shown.kind === 'alarmstats') {
+    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard') {
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       grid.classList.remove('lines');
       mode = 'live';
       modeSeg.value = mode;
-      fill(grid, stats.el);
-      stats.shown(true);
+      if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); } else { fill(grid, stats.el); stats.shown(true); }
       paintBar();
       return;
     }
@@ -1095,14 +1122,24 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const box = h('div', { class: 'vw-cell', tabindex: '0', dataset: { cell: i }, style: lines ? `grid-area:${lines.cells[i].y + 1} / ${lines.cells[i].x + 1} / span ${lines.cells[i].h} / span ${lines.cells[i].w}` : `left:${p.x * 100}%;top:${p.y * 100}%;width:${p.w * 100}%;height:${p.h * 100}%` });
       if (tabs.el.hidden && p.y < 0.001 && p.x + p.w > 0.999) box.classList.add('at-corner'); // the round button of the corner lies over it: its tools stand beside that
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
-      if (!cam && shown.dash?.[i]) { c.dash = dashboardCell(shown.dash[i]); box.append(c.dash.el); } else
+      if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
       if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
       box.addEventListener('pointerdown', () => select(i));
       box.addEventListener('focus', () => select(i));
       box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring')) enlarge(big === i ? null : i); });
-      box.addEventListener('dragover', (e) => { if (takesDrops() && [...e.dataTransfer.types].includes('application/x-oxc-cameras')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
+      // Cameras go into any grid that takes drops; a dashboard only into a view the user may change.
+      const takes = (e) => takesDrops() && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
+      box.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
       box.addEventListener('dragleave', () => box.classList.remove('drop'));
-      box.addEventListener('drop', (e) => { e.preventDefault(); box.classList.remove('drop'); if (!takesDrops()) return; let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-oxc-cameras')); } catch { /* not ours */ } if (ids.length) dropInto(i, ids); });
+      box.addEventListener('drop', (e) => {
+        e.preventDefault(); box.classList.remove('drop');
+        if (!takes(e)) return;
+        const dashId = e.dataTransfer.getData(DASH_DRAG);
+        if (dashId) return dropDash(i, dashId);
+        let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-oxc-cameras')); } catch { /* not ours */ }
+        if (ids.length) dropInto(i, ids);
+        return undefined;
+      });
       return c;
     });
     grid.append(...cells.map((c) => c.box));
@@ -1217,7 +1254,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // A view the user may not change is shown as it is: nothing is dropped into it (it can be saved as another view).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && !(shown.kind === 'xview' && !shown.canEdit);
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && !(shown.kind === 'xview' && !shown.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1262,7 +1299,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function apply(next) {
     applied = true;
     shown = next;
-    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats') beforeWall = next;
+    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard') beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
     sel = 0;
     render();
@@ -1676,6 +1713,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     startAt = Number(at) >= 946684800000 && Number(at) <= Date.now() + 86400000 ? Number(at) : 0;
     picked = [];
     if (kind === 'alarmstats') return show(statsShown());
+    if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
     if (kind === 'cam') {
       const asked = (id || '').split(',').map((x) => x.toLowerCase()).filter((x, i, all) => x && all.indexOf(x) === i);
       const mine = asked.filter((x) => cams.has(x));
@@ -1757,6 +1795,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
       xwait = Math.min(xwait * 2, 300000);
     });
     readX();
+    // The dashboards this user sees: their rows, and the names of their tabs.
+    get('viewing/dashboards').then((r) => {
+      if (dead) return;
+      dashes = (r.items || []).map((d) => ({ ...d, id: String(d.id).toLowerCase() }));
+      let renamed = false;
+      for (const t of tabs.all()) if (t.shown?.kind === 'dashboard') { const d = dashes.find((x) => x.id === t.shown.dash); if (d && d.name !== t.shown.title) { t.shown.title = d.name; renamed = true; } }
+      if (renamed) { tabs.paint(); tabs.save(); }
+      paintTree();
+    }, () => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
   })();
 
   // ---------- how the cameras are

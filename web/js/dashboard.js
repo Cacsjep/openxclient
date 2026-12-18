@@ -1,10 +1,11 @@
-// Dashboards: a cell of a view of XProtect that shows widgets instead of a camera (buttons, a clock, alarms, states, an
-// audio stream, a picture). The whole dashboard is kept in the view item at Milestone; administrators make and
-// change it (the service refuses others). Everything is drawn as text through h(); what comes from Milestone is checked
-// by the service, and an address is checked here again with the address this page was opened with.
+// Dashboards: OpenXClient's own objects (api\dashboards.rs) that show widgets instead of a camera (buttons, a clock, alarms,
+// states, an audio stream, a picture). Administrators make and change them on their page under View items (viewitems.js,
+// `dashboardEditor`); a viewer sees one in a tab of its own or in a cell of a view of XProtect, which names it by its id
+// (`dashboardShown`). Everything is drawn as text through h(); what the service hands over it has checked, and an address is
+// checked here again with the address this page was opened with.
 import { h, icon, toast, when } from './util.js';
 import { get, post } from './api.js';
-import { confirmDialog, formDialog, menuAt } from './ui.js';
+import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { view as openInViewing } from './nav.js';
 
@@ -20,6 +21,9 @@ export const KINDS = {
   audio: { word: 'Audio stream', icon: 'mic', w: 8, h: 3 },
   image: { word: 'Image', icon: 'image', w: 8, h: 6 },
 };
+/** The shapes a dashboard is drawn in, wherever it shows: its widgets keep their proportions. */
+export const SHAPES = [['16:9', 'Wide (16:9)'], ['4:3', 'Classic (4:3)'], ['1:1', 'Square (1:1)'], ['9:16', 'Upright (9:16)']];
+const ratio = (shape) => { const [w, hh] = String(shape || '16:9').split(':').map(Number); return w > 0 && hh > 0 ? w / hh : 16 / 9; };
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
 
 /** Why an address is not shown, or '' when it may be: https, a host, no login in it, never this service or this computer
@@ -134,12 +138,27 @@ function drawWidget(w, { editing = false } = {}) {
   return { el: box, stop: () => stops.forEach((s) => s()) };
 }
 
-/** A dashboard in a cell of the Viewing mode. */
-export function dashboardCell(d) {
+/** A dashboard as the Viewing mode draws it, in its shape and as large as its place allows. */
+function dashboardCell(d) {
   const widgets = (d?.widgets || []).map((w) => drawWidget(w));
-  const el = h('div', { class: 'dash' }, widgets.map((w) => w.el));
-  if (!widgets.length) el.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
+  const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
+  if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
+  const el = h('div', { class: 'dash-fit', style: `--ar:${ratio(d?.shape)}` }, board);
   return { el, destroy: () => widgets.forEach((w) => w.stop()) };
+}
+
+/** A dashboard named by its id (a tab, a cell of a view): read and drawn; gone or not shared, it says so. */
+export function dashboardShown(id) {
+  const el = h('div', { class: 'dash-host' });
+  let shown = null;
+  let over = false;
+  const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('widgets'), text));
+  get(`viewing/dashboards/${encodeURIComponent(id)}`).then((d) => {
+    if (over) return;
+    shown = dashboardCell(d);
+    el.replaceChildren(shown.el);
+  }).catch((e) => { if (!over) say(e.status === 404 ? 'This dashboard is gone.' : e.status === 403 ? 'This dashboard is not shared with you.' : e.message); });
+  return { el, destroy: () => { over = true; shown?.destroy(); } };
 }
 
 /** Whether a place on the grid is free of the other widgets (`but` is the one that moves). */
@@ -156,19 +175,20 @@ function freePlace(widgets, kind) {
   return null;
 }
 
-/** The editor of a dashboard, in a dialog; `aspect` is the shape of its cell. Resolves to the dashboard, or null. */
-export async function editDashboard(start, { title = 'Dashboard', aspect = 16 / 9 } = {}) {
-  const widgets = structuredClone(start?.widgets || []);
+/**
+ * The editor of a dashboard, on its page: the canvas in its shape, Add widget into the first free place, drag, the corner,
+ * keys, the settings of the chosen widget. `changed(widgets)` is told every change. Answers { el, widgets(), shape(s),
+ * load(widgets), check() }: `check()` says why a widget cannot be kept as it is, or ''.
+ */
+export function dashboardEditor(start, { shape = '16:9', changed: told = () => {} } = {}) {
+  let widgets = structuredClone(start || []);
   let chosen = null;
-  let result = null;
-  // The canvas in the shape of its cell, as large as the dialog allows.
-  const most = { w: 680, h: Math.min(innerHeight * 0.62, 620) };
-  const size = aspect > most.w / most.h ? { w: most.w, h: most.w / aspect } : { w: most.h * aspect, h: most.h };
-  const canvas = h('div', { class: 'dash dash-edit', style: `width:${Math.round(size.w)}px;height:${Math.round(size.h)}px` });
+  const canvas = h('div', { class: 'dash dash-edit', style: `--ar:${ratio(shape)}` });
   const side = h('div', { class: 'dash-side' });
   const wrap = h('div', { class: 'dash-canvas-wrap' }, canvas);
-  const add = h('button', { type: 'button', class: 'pill primary' }, icon('dashboard'), 'Add widget');
+  const add = h('button', { type: 'button', class: 'pill' }, icon('plus'), 'Add widget');
   const remove = h('button', { type: 'button', class: 'pill', disabled: true }, 'Remove widget');
+  const changed = () => told(structuredClone(widgets));
   const paint = () => {
     canvas.replaceChildren(...widgets.map((w) => {
       const { el } = drawWidget(w, { editing: true });
@@ -185,7 +205,7 @@ export async function editDashboard(start, { title = 'Dashboard', aspect = 16 / 
   };
   const choose = (w, keep = false) => {
     chosen = w;
-    side.replaceChildren(...(w ? settingsOf(w, () => paint()) : [h('div', { class: 'dw-sub' }, 'Choose a widget to change it.')]));
+    side.replaceChildren(...(w ? settingsOf(w, () => { paint(); changed(); }) : [h('div', { class: 'dw-sub' }, 'Choose a widget to change it.')]));
     if (!keep) { paint(); canvas.querySelector('.dw.chosen')?.focus(); } else for (const el of canvas.children) el.classList.toggle('chosen', widgets[[...canvas.children].indexOf(el)] === w);
     remove.disabled = !w;
   };
@@ -197,13 +217,14 @@ export async function editDashboard(start, { title = 'Dashboard', aspect = 16 / 
     const r = canvas.getBoundingClientRect();
     const [sx, sy] = [r.width / COLS, r.height / ROWS];
     const from = { ...w, px: e.clientX, py: e.clientY };
+    let moved = false;
     const move = (m) => {
       const dx = Math.round((m.clientX - from.px) / sx);
       const dy = Math.round((m.clientY - from.py) / sy);
       const at = size ? { x: from.x, y: from.y, w: from.w + dx, h: from.h + dy } : { x: from.x + dx, y: from.y + dy, w: from.w, h: from.h };
-      if (fits(widgets, at, w) && (at.x !== w.x || at.y !== w.y || at.w !== w.w || at.h !== w.h)) { Object.assign(w, at); paint(); }
+      if (fits(widgets, at, w) && (at.x !== w.x || at.y !== w.y || at.w !== w.w || at.h !== w.h)) { Object.assign(w, at); moved = true; paint(); }
     };
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); canvas.querySelector('.dw.chosen')?.focus(); };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); canvas.querySelector('.dw.chosen')?.focus(); if (moved) changed(); };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
   };
@@ -213,10 +234,10 @@ export async function editDashboard(start, { title = 'Dashboard', aspect = 16 / 
     if (d) {
       e.preventDefault();
       const at = e.shiftKey ? { x: w.x, y: w.y, w: w.w + d[0], h: w.h + d[1] } : { x: w.x + d[0], y: w.y + d[1], w: w.w, h: w.h };
-      if (fits(widgets, at, w)) { Object.assign(w, at); paint(); canvas.querySelector('.dw.chosen')?.focus(); }
-    } else if (e.key === 'Delete') { e.preventDefault(); drop(); }
+      if (fits(widgets, at, w)) { Object.assign(w, at); paint(); canvas.querySelector('.dw.chosen')?.focus(); changed(); }
+    } else if (e.key === 'Delete') { e.preventDefault(); e.stopPropagation(); drop(); }
   };
-  const drop = () => { if (!chosen) return; widgets.splice(widgets.indexOf(chosen), 1); choose(null); paint(); };
+  const drop = () => { if (!chosen) return; widgets.splice(widgets.indexOf(chosen), 1); choose(null); paint(); changed(); };
   add.addEventListener('click', () => {
     const r = add.getBoundingClientRect();
     menuAt(r.left, r.bottom + 4, Object.entries(KINDS).map(([kind, k]) => ({ label: k.word, icon: k.icon, run: () => {
@@ -225,17 +246,21 @@ export async function editDashboard(start, { title = 'Dashboard', aspect = 16 / 
       const w = { id: Math.random().toString(16).slice(2, 10), kind, ...at, ...fresh(kind) };
       widgets.push(w);
       choose(w);
+      changed();
     } })));
   });
   remove.addEventListener('click', drop);
   paint();
   choose(null, true);
-  const body = h('div', { class: 'dash-editor' }, h('div', { class: 'dash-bar' }, add, remove), h('div', { class: 'dash-work' }, wrap, side));
-  await formDialog({ title, wide: true, body: [body], enter: false, primary: { label: 'Done', run: () => {
-    for (const w of widgets) { const why = whyNot(w); if (why) { choose(w); throw new Error(why); } }
-    result = { v: 1, widgets };
-  } } });
-  return result;
+  const el = h('div', { class: 'dash-editor' }, h('div', { class: 'dash-bar' }, add, remove), h('div', { class: 'dash-work' }, wrap, side));
+  return {
+    el,
+    widgets: () => structuredClone(widgets),
+    shape: (s) => canvas.style.setProperty('--ar', ratio(s)),
+    /** What was saved or discarded: drawn anew, the chosen one let go. */
+    load: (list) => { widgets = structuredClone(list || []); choose(null, true); paint(); },
+    check: () => { for (const w of widgets) { const why = whyNot(w); if (why) { choose(w); return why; } } return ''; },
+  };
 }
 
 /** What a new widget of a kind holds before it is set. */

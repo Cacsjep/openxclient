@@ -698,7 +698,7 @@ fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
 /// that is OpenXClient's own and not Milestone's, reading included, because Milestone cannot
 /// guard it. Connection and the other settings, the log of the service, the folders and the
 /// accounts of its computer, Activity, the reports (they are written with the login of the
-/// service and name every role and camera), user groups and work schedules. Open to everyone
+/// service and name every role and camera), user groups, work schedules and dashboards. Open to everyone
 /// who is signed in stays what the Viewing mode and their own work need: their session, what
 /// the page reports about itself, their exports, live, archive and PTZ, and the
 /// pages of Milestone's own things, where Milestone decides.
@@ -707,7 +707,7 @@ pub(crate) fn admin_only(_method: &Method, path: &str) -> bool {
     let under = |top: &str| path == top || path.strip_prefix(top).is_some_and(|rest| rest.starts_with('/'));
     // Removing a rule Milestone cannot read goes past Milestone's own checks (its configuration interface): administrators only.
     let unreadable_rule = path.starts_with("rules/") && path.ends_with("/remove-unreadable");
-    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events"].into_iter().any(under)
+    unreadable_rule || ["settings", "statistics", "log", "folders", "milestone/recorders", "windows", "audit", "reports", "groups", "workschedules", "walls", "warnings", "viewing/viewgroups", "loginproviders", "milestone/events", "viewitems"].into_iter().any(under)
 }
 
 const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone may do this";
@@ -3296,6 +3296,11 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/xprotect/views/{id}/move", post(viewing::move_xview))
         .route("/api/viewing/viewgroups", get(viewing::view_groups))
         .route("/api/viewing/viewgroups/{id}", delete(viewing::delete_view_group))
+        .route("/api/viewing/dashboards", get(dashboards::seen))
+        .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
+        .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
+        .route("/api/viewitems/dashboards/{id}", get(dashboards::one).put(dashboards::change).delete(dashboards::remove))
+        .route("/api/viewitems/dashboards/{id}/copy", post(dashboards::copy))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/archive", get(viewing::archive))
         .route("/api/archive/sequence", get(viewing::sequence))
@@ -3802,7 +3807,7 @@ mod tests {
             // Without a session: nothing, whatever the route.
             assert_eq!(ask(at, method, path, &[json], "{}").await, (401, "Sign in first".into()), "{method} {path} without a session");
             // What is OpenXClient's own: not for who is no administrator, reading included.
-            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
+            let own = ["/api/settings", "/api/statistics", "/api/log", "/api/folders", "/api/milestone/recorders", "/api/windows", "/api/audit", "/api/reports", "/api/groups", "/api/workschedules", "/api/walls", "/api/warnings", "/api/viewing/viewgroups", "/api/loginproviders", "/api/milestone/events", "/api/viewitems"].iter().any(|top| path == top || path.starts_with(&format!("{top}/"))) || path.ends_with("/remove-unreadable");
             let (status, said) = ask(at, method, path, &[("Cookie", "oxc_session=plain"), json], "{}").await;
             assert_eq!(status == 403 && said == ADMIN_ONLY, own, "{method} {path} for who is no administrator: {status} {said}");
         }
@@ -6475,6 +6480,8 @@ mod tests {
     /// A role's group at the top, and another user's private group.
     const XV_TOP: &str = "dddddddd-0000-4000-8000-0000000000a2";
     const XV_ANNA: &str = "dddddddd-0000-4000-8000-0000000000a3";
+    const XV_GUARDS: &str = "eeeeeeee-0000-4000-8000-0000000000f1";
+    const XV_NIGHT: &str = "eeeeeeee-0000-4000-8000-0000000000f2";
 
     /// What the stand-in of views below holds and was sent.
     #[derive(Default)]
@@ -6515,6 +6522,10 @@ mod tests {
             match (method.as_str(), path.as_str()) {
                 ("GET", "sites") => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
                 ("GET", "roles") | ("GET", "basicUsers") => (200, "{\"array\":[]}".into()),
+                // Anna is a guard; nobody is in the night role.
+                ("GET", "roles?includeChildren=users") => (200, json!({ "array": [
+                    { "id": XV_GUARDS.to_uppercase(), "name": "Guards", "users": [{ "sid": "S-anna", "displayName": "anna", "name": "anna", "identityType": "BasicUser" }] },
+                    { "id": XV_NIGHT, "name": "Night", "users": [] }] }).to_string()),
                 ("GET", "cameras?disabled") => (200, json!({ "array": [{ "id": XV_CAM, "name": "Gate North", "enabled": true }] }).to_string()),
                 ("GET", p) if p == format!("viewGroups/{XV_GROUP}/views") => (200, json!({ "array": all.views }).to_string()),
                 ("GET", p) if p.starts_with(&format!("viewGroups/{XV_GROUP}?")) => (200, json!({ "data": { "id": XV_GROUP, "name": "[BASIC]\\tester", "displayName": "Private", "relations": { "self": { "type": "viewGroups", "id": XV_GROUP } } } }).to_string()),
@@ -6566,34 +6577,94 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dashboard_goes_into_a_view_of_xprotect_by_an_administrator_and_stays_when_others_save_it() {
+    async fn dashboards_are_made_by_administrators_seen_by_their_roles_and_audited() {
         let (base, milestone) = views_milestone();
         let (app, at) = served("dashboards", Some(&base), true).await;
-        sign_in(&app, "plain", "plain user", false, &base);
+        sign_in(&app, "anna", "anna", false, &base);
         let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
-        let plain = [("Cookie", "oxc_session=plain"), ("Content-Type", "application/json")];
-        let grid = json!({ "cols": 2, "rows": 1, "cells": [{ "x": 0, "y": 0, "w": 1, "h": 1 }, { "x": 1, "y": 0, "w": 1, "h": 1 }] });
-        let new_view = format!("/api/viewing/xprotect/groups/{XV_GROUP}/views");
-        let dashboard = json!({ "widgets": [{ "kind": "clock", "note": "Night <b>shift</b>" }, { "kind": "image", "x": 4, "w": 8, "url": "https://example.com/radar.png" }] });
-        // A page of this computer is never shown, and who is no administrator puts in no dashboard.
-        let local = json!({ "widgets": [{ "kind": "image", "url": "https://127.0.0.1:5290/" }] });
-        assert_eq!(ask(at, "POST", &new_view, &admin, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": local }, null] }).to_string()).await.0, 400);
-        assert_eq!(ask(at, "POST", &new_view, &plain, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": dashboard }, null] }).to_string()).await, (403, "Only members of the Administrators role in Milestone may put dashboards into views.".into()));
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let all = "/api/viewitems/dashboards";
+        let one = |id: &Value| format!("/api/viewitems/dashboards/{}", id.as_str().unwrap());
+        let lobby = json!({ "name": "Lobby", "roles": [XV_GUARDS.to_uppercase()], "widgets": [{ "kind": "clock", "note": "Night <b>shift</b>" }, { "kind": "image", "x": 4, "w": 8, "url": "https://example.com/radar.png" }] });
+        // Not for who is no administrator, reading included.
+        assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", all, &anna, &lobby.to_string()).await, (403, ADMIN_ONLY.into()));
+        // Checked: a page of this computer is never shown, a role must be Milestone's, a shape one of four.
+        let local = json!({ "name": "Local", "widgets": [{ "kind": "image", "url": "https://127.0.0.1:5290/" }] });
+        assert_eq!(ask(at, "POST", all, &admin, &local.to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "Ghost", "roles": ["eeeeeeee-0000-4000-8000-000000000009"] }).to_string()).await, (400, "A role of this dashboard is not known to Milestone. Choose it again.".into()));
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "Tall", "shape": "2:1" }).to_string()).await.0, 400);
+        assert!(app.store.dashboards().is_empty());
+        let (status, made) = ask_json(at, "POST", all, &admin, &lobby.to_string()).await;
+        assert_eq!((status, &made["roles"], &made["shape"], &made["widgets"][0]["note"]), (200, &json!([XV_GUARDS]), &json!("16:9"), &json!("Night <b>shift</b>")), "{made}");
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "lobby" }).to_string()).await, (409, "A dashboard named “lobby” exists already.".into()));
+        let (_, night) = ask_json(at, "POST", all, &admin, &json!({ "name": "Night desk", "shape": "9:16" }).to_string()).await;
+        // A user sees the dashboards of their roles, an administrator every one.
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/dashboards", &anna, "").await;
+        assert_eq!(seen["items"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Lobby"]);
+        assert!(seen["items"][0].get("widgets").is_none());
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/dashboards", &admin, "").await;
+        assert_eq!(seen["items"].as_array().unwrap().len(), 2);
+        let shown = |id: &Value| format!("/api/viewing/dashboards/{}", id.as_str().unwrap());
+        assert_eq!(ask_json(at, "GET", &shown(&made["id"]), &anna, "").await.1["widgets"][1]["url"], "https://example.com/radar.png");
+        assert_eq!(ask(at, "GET", &shown(&night["id"]), &anna, "").await, (403, "This dashboard is not shared with you.".into()));
+        assert_eq!(ask(at, "GET", &shown(&json!(Uuid::new_v4().to_string())), &anna, "").await.0, 404);
+        // Changed: by what the page read, never over somebody else's change.
+        let (status, changed) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Front desk", "roles": [XV_GUARDS, XV_NIGHT], "modified": made["modified"] }).to_string()).await;
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Back desk", "modified": made["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "night DESK", "modified": changed["modified"] }).to_string()).await.0, 409);
+        assert_eq!(app.store.dashboard(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).unwrap().name, "Front desk");
+        let (status, copied) = ask_json(at, "POST", &format!("{}/copy", one(&made["id"])), &admin, r#"{ "name": "Front desk 2" }"#).await;
+        assert_eq!((status, &copied["roles"], copied["widgets"].as_array().map(Vec::len)), (200, &changed["roles"], Some(2)), "{copied}");
+        assert_eq!(ask(at, "DELETE", &one(&copied["id"]), &admin, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &one(&copied["id"]), &admin, "").await.0, 404);
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of a dashboard is written to Milestone");
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Dashboard", 0, 20).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
+        assert_eq!(audit.iter().map(|(a, _, _)| a.as_str()).collect::<Vec<_>>(), ["Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard changed", "Dashboard changed", "Dashboard changed", "Dashboard copied", "Dashboard deleted"], "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| !ok && d.starts_with("Ghost (A role of this dashboard is not known")), "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| !ok && d.ends_with("(A dashboard named “lobby” exists already)")), "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Lobby: seen by Guards; 2 widgets; 16:9"), "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Lobby: name: \"Lobby\" -> \"Front desk\"; seen by: \"Guards\" -> \"Guards, Night\""), "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| !ok && d.starts_with("Front desk (This dashboard was changed by somebody else meanwhile")), "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Front desk → Front desk 2"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cell_of_a_view_names_a_dashboard_its_saver_sees_and_keeps_one_of_an_earlier_build_as_it_was() {
+        const OLD: &str = "dddddddd-0000-4000-8000-0000000000b9";
+        let (base, milestone) = views_milestone();
+        let (app, at) = served("dashboard-cells", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let (_, lobby) = ask_json(at, "POST", "/api/viewitems/dashboards", &admin, &json!({ "name": "Lobby", "roles": [XV_GUARDS] }).to_string()).await;
+        let (_, night) = ask_json(at, "POST", "/api/viewitems/dashboards", &admin, &json!({ "name": "Night desk", "roles": [XV_NIGHT] }).to_string()).await;
+        // A view whose first cell holds a whole dashboard, as an earlier build wrote it.
+        let earlier = format!("<viewitem id=\"o1\" displayname=\"OpenXClient dashboard\" type=\"VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application\"><iteminfo><viewitem type=\"{}\"><properties><property name=\"dashboard\" value=\"{{&quot;v&quot;:1,&quot;widgets&quot;:[]}}\" /></properties></viewitem></iteminfo><properties /></viewitem>", dashboards::DASHBOARD_ITEM);
+        {
+            let mut all = milestone.lock().unwrap();
+            let mut old = all.views[0].clone();
+            old["id"] = json!(OLD);
+            old["name"] = json!("Desk");
+            old["viewItem"][0]["viewItemDefinitionXml"] = json!(earlier);
+            all.views.push(old);
+        }
+        let one = |id: &str| format!("/api/viewing/xprotect/views/{id}");
+        // Who may change the view puts in a dashboard only when it is shared with them.
+        assert_eq!(ask(at, "PUT", &one(XV_GATES), &anna, &json!({ "cells": [{ "dashboard": night["id"] }, { "keep": 1 }] }).to_string()).await, (403, "This dashboard is not shared with you.".into()));
+        assert_eq!(ask(at, "PUT", &one(XV_GATES), &anna, &json!({ "cells": [{ "dashboard": Uuid::new_v4().to_string() }, { "keep": 1 }] }).to_string()).await.0, 404);
         assert!(milestone.lock().unwrap().sent.is_empty());
-        let (status, made, _) = ask_cookie(at, "POST", &new_view, &admin, &json!({ "name": "Desk", "grid": grid, "cells": [{ "dashboard": dashboard }, null] }).to_string()).await;
-        assert_eq!(status, 200, "{made}");
-        assert_eq!(made["view"]["cells"][0]["dashboard"]["widgets"][0]["note"], "Night <b>shift</b>");
-        assert!(made["view"]["cells"][0].get("other").is_none());
+        let (status, saved) = ask_json(at, "PUT", &one(XV_GATES), &anna, &json!({ "cells": [{ "dashboard": lobby["id"] }, { "keep": 1 }] }).to_string()).await;
+        assert_eq!((status, &saved["view"]["cells"][0]["dashboard"]), (200, &lobby["id"]), "{saved}");
         let xml = milestone.lock().unwrap().bodies[0]["viewItem"][0]["viewItemDefinitionXml"].as_str().unwrap().to_string();
-        assert!(xml.contains(dashboards::DASHBOARD_ITEM) && !xml.contains("<b>"), "{xml}");
-        assert!(app.store.audit_page("XProtect view created", 0, 10).0.iter().any(|e| e.action == "XProtect view created" && e.detail.contains("1 dashboard saved")));
-        // Somebody else saves the view: the dashboard stays where it was, and may not be taken out.
-        let id = made["view"]["id"].as_str().unwrap().to_string();
-        let one = format!("/api/viewing/xprotect/views/{id}");
-        assert_eq!(ask(at, "PUT", &one, &plain, &json!({ "cells": [null, null] }).to_string()).await.0, 403);
-        let (status, kept, _) = ask_cookie(at, "PUT", &one, &plain, &json!({ "cells": [{ "keep": 0 }, null] }).to_string()).await;
-        assert_eq!(status, 200, "{kept}");
-        assert_eq!(kept["view"]["cells"][0]["dashboard"], made["view"]["cells"][0]["dashboard"]);
+        assert!(xml.contains(dashboards::DASHBOARD_ITEM) && xml.contains(lobby["id"].as_str().unwrap()) && !xml.contains("widgets"), "{xml}");
+        assert!(app.store.audit_page("XProtect view saved", 0, 10).0.iter().any(|e| e.success && e.detail.contains("2 cells, 0 cameras and 1 dashboard put in, 1 kept")));
+        // The whole dashboard of an earlier build is shown as gone and kept as it was.
+        let (status, kept) = ask_json(at, "PUT", &one(OLD), &anna, &json!({ "cells": [{ "keep": 0 }, null] }).to_string()).await;
+        assert_eq!((status, &kept["view"]["cells"][0]["dashboardGone"]), (200, &json!(true)), "{kept}");
+        let xml = milestone.lock().unwrap().bodies.iter().rev().find(|b| b["viewItem"].is_array()).unwrap()["viewItem"][0]["viewItemDefinitionXml"].as_str().unwrap().to_string();
+        assert!(xml.contains(dashboards::DASHBOARD_ITEM) && xml.contains("name=\"dashboard\" value=\"{&quot;v&quot;:1,&quot;widgets&quot;:[]}\"") && !xml.contains("dashboardId"), "{xml}");
     }
 
     #[tokio::test]

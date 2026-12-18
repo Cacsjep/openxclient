@@ -1,25 +1,39 @@
 ---
 title: Dashboards
-description: A cell of a view that shows widgets instead of a camera, in OpenXClient. Buttons, a clock, alarms, states, an audio stream and a picture; how they are kept at Milestone, who may change them, and why there is no web page.
+description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarms, states, an audio stream and a picture; who makes them, who sees them, how they go into a view, and why there is no web page.
 ---
 
-A **dashboard** is a cell of a view that shows widgets instead of a camera: buttons, a clock with a
-note, the open alarms, the state of the recording servers or cameras, an audio stream and a picture.
-The view decides how much room the dashboard has; the widgets keep their places inside it.
+A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
+recording servers or cameras, an audio stream and a picture. It is drawn in its shape (wide, classic, square or
+upright) as large as its place allows, so the widgets keep their places inside it.
+
+Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
+members see each one; administrators see them all.
 
 ## Making one
 
-Only members of the Administrators role in Milestone make and change dashboards.
-
-1. Open a view you may change in the Viewing mode, with an empty cell (make one with **Change layout…**).
-2. Press the empty cell with the right mouse button and choose **Put a dashboard here…**.
-3. **Add widget** puts the chosen widget into the first free place. When there is none, a message asks you to make
+1. In the Configuration, choose **View items** on the rail and open **Dashboards**.
+2. Press **New dashboard** and give it a name. Its page opens.
+3. Choose its **Shape**, and under **Who sees it** press **Choose roles…** to tick the roles whose members see it. With
+   no role ticked, only administrators see it.
+4. **Add widget** puts the chosen widget into the first free place. When there is none, a message asks you to make
    room first.
-4. Drag a widget to move it, drag its corner to size it; with the keyboard, the arrow keys move it, Shift with the
+5. Drag a widget to move it, drag its corner to size it; with the keyboard, the arrow keys move it, Shift with the
    arrow keys sizes it, Delete removes it. Widgets snap to a grid and never lie over each other.
-5. Set the chosen widget on the right, then press **Done**. The view is saved at once.
+6. Set the chosen widget on the right, then press **Save**.
 
-**Change the dashboard…** and **Take the dashboard out** are in the menu of its cell.
+In the list and in the tree, **Rename…** (F2), **Copy…** and **Delete…** (Delete) are in the menu of a dashboard.
+Two administrators who change one dashboard at the same time are told; the second saves again over what the first saved.
+
+## Seeing one
+
+In the Viewing mode, **Dashboards** under the views lists the ones shared with you. A press opens one in a tab of
+its own; the smart bar finds them too, and a link `#viewing/dashboard/<id>` opens one.
+
+To put one into a view, drag it from the tree onto a cell of a view you may change. The view is saved at once, and the
+cell shows the dashboard from then on: a change to the dashboard shows in every view that has it. Who sees the view but
+not the dashboard sees "This dashboard is not shared with you." in the cell; a deleted dashboard leaves "This dashboard
+is gone.". **Take the dashboard out** is in the menu of its cell; administrators also find **Change the dashboard…** there.
 
 ## Widgets
 
@@ -34,10 +48,7 @@ Only members of the Administrators role in Milestone make and change dashboards.
 
 ## Where a dashboard is kept
 
-The whole dashboard is kept **in the view, at Milestone**, in the cell it fills. It is backed up with the
-view, and whoever may see the view sees the dashboard. OpenXClient keeps no copy. Each view has its own
-dashboard; copy the view to use one twice.
-
+OpenXClient keeps the dashboards in its own database. A cell of a view at Milestone holds only which dashboard it shows.
 The Smart Client does not know this kind of cell. What it shows there has not been tried yet.
 
 ## Pictures and audio

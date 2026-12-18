@@ -81,7 +81,8 @@ impl Store {
              CREATE TABLE IF NOT EXISTS work_schedules(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS open_tasks(id TEXT PRIMARY KEY, what TEXT NOT NULL, time TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);",
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
         // What later versions added to a table that is there already.
@@ -335,6 +336,27 @@ impl Store {
 
     pub fn try_delete_wall(&self, id: Uuid) -> Result<(), String> {
         self.delete("walls", "the removal of the XVideo-Wall entry", id)
+    }
+
+    // ---------- dashboards
+
+    pub fn dashboards(&self) -> Vec<crate::models::Dashboard> {
+        let mut all: Vec<crate::models::Dashboard> = self.read("dashboards");
+        all.sort_by_key(|d| d.name.to_lowercase());
+        all
+    }
+
+    pub fn dashboard(&self, id: Uuid) -> Option<crate::models::Dashboard> {
+        self.dashboards().into_iter().find(|d| d.id == id)
+    }
+
+    pub fn try_save_dashboard(&self, d: &mut crate::models::Dashboard) -> Result<(), String> {
+        d.modified = Utc::now();
+        self.upsert("dashboards", "the dashboard", d.id, d)
+    }
+
+    pub fn try_delete_dashboard(&self, id: Uuid) -> Result<(), String> {
+        self.delete("dashboards", "the removal of the dashboard", id)
     }
 
     // ---------- plain settings
