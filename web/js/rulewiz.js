@@ -6,7 +6,7 @@ import { h, fill, toast, icon, plural, byName, byNameOf, matches, choiceChips, k
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, menuAt, said, tag, tags, working } from './ui.js';
+import { confirmDialog, formDialog, progressDialog, menuAt, said, tag, tags, working } from './ui.js';
 import { pickEvent, pickDialog, topicOf } from './picker.js';
 import { control, learn, learnWhy, tipOf, nameOf, shown, label, wizard, filler, linkTypes, choiceWords, EVENT_DEVICE, ALL_GROUPS } from './fields.js';
 import { hooks, loadKind, unreadableOf, isOpen, itemsOf, eventsOf, whyOf, namingTrouble, pageEdits, offMark, rowMenu, exportRules } from './rules.js';
@@ -246,24 +246,7 @@ function actionParts(st, side, a) {
   return { display: strip(actionName(st, side, a)), delay, targets, texts };
 }
 
-function actionWords(st, side) {
-  const acts = listOf(st.v[`${side}Actions`]);
-  if (!acts.length) return 'nothing chosen yet';
-  return acts.map((a) => {
-    const { display, delay, targets, texts } = actionParts(st, side, a);
-    const said = [...(targets.length ? [links(targets)] : []), ...texts.map((t) => `“${t}”`)];
-    return `${display.replace(/^./, (c) => c.toLowerCase())}${delay > 0 ? ` after ${plural(delay, 'second')}` : delay < 0 ? ` from ${plural(-delay, 'second')} before` : ''}${said.length ? ` (${said.join(', ')})` : ''}`;
-  }).join(', and ');
-}
 
-/** The rule as one sentence: what the delete dialog says ends. */
-function sentence(st) {
-  const v = st.v;
-  const when = v.startRuleType === 'Event' ? `On “${opt(st, 'startEventType')}” from ${links(v.startEventSources)}` : v.startRuleType === 'RecurringTime' ? `On a recurring time, ${scheduleWords(st)}` : 'In a time interval';
-  const stop = v.stopRuleType;
-  const how = stop === 'Timer' ? `after ${plural(Number(v.timerTime) || 0, 'second')}` : stop === 'Event' ? `on “${opt(st, 'stopEventType')}” from ${links(v.stopEventSources)}` : 'at the end of the interval';
-  return `${when}, ${conditionWords(st)}: ${actionWords(st, 'start')}. ${!stop || stop === 'None' ? 'It does not stop' : `It stops ${how}, then: ${actionWords(st, 'stop')}`}.`;
-}
 
 // ---------- the steps
 
@@ -654,10 +637,11 @@ async function copyRule(x) {
   if (how === 'saved' && made) { if (!made.partly) toast(`Copied rule “${x.name}” as “${made.name}”`); go(`rx:${KIND}/${made.id}`); }
 }
 
-async function removeRule(x, words = '') {
-  const lost = words ? `What it does ends: ${words.replace(/\.$/, '')}.` : 'What it does ends.';
-  const builtIn = /^Default /.test(x.name || '') ? ' It is one of the rules Milestone made at its installation, and Milestone does not make it again.' : '';
-  const ok = await confirmDialog(`${lost}${builtIn}`, { title: `Delete rule “${x.name}”?`, ok: 'Delete', danger: true,
+// Milestone does not make a rule of its installation again: said in the question, where one is among those deleted.
+const builtInNote = (list) => (!list.some((x) => /^Default /.test(x.name || '')) ? '' : list.length > 1 ? 'Milestone made the rules named “Default …” at its installation and does not make them again.' : 'Milestone made this rule at its installation and does not make it again.');
+
+async function removeRule(x) {
+  const ok = await confirmDialog(builtInNote([x]), { title: `Delete rule “${x.name}”?`, ok: 'Delete', danger: true,
     run: async () => { await del(`rules/${x.id}`); await loadKind(KIND); } });
   if (!ok) return;
   toast(`Deleted rule “${x.name}”`);
@@ -665,6 +649,18 @@ async function removeRule(x, words = '') {
 }
 
 /** Administrators remove a rule that Milestone can no longer read (it then answers no reading of its rules at all). */
+/** Several rules deleted after one question that names them. */
+async function removeRules(list) {
+  if (list.length === 1) return removeRule(list[0]);
+  const body = h('div', { class: 'group ask-list' }, list.map((x) => h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name)))));
+  if (!(await confirmDialog(builtInNote(list), { title: `Delete ${list.length} rules?`, ok: `Delete ${list.length} rules`, danger: true, body }))) return;
+  const { failed, left } = await progressDialog({ title: `Deleting ${list.length} rules`, items: list, name: (x) => x.name, doing: 'deleting',
+    job: (x) => del(`rules/${x.id}`),
+    after: async ({ done }) => { await loadKind(KIND); if (done.some((x) => isOpen(`${KIND}/${x.id}`))) go(`rx:${KIND}`); } });
+  if (!failed.length && !left) toast(`Deleted ${list.length} rules`, { kind: 'ok' });
+}
+hooks.removeMany[KIND] = removeRules;
+
 async function removeUnreadable(x) {
   const ok = await confirmDialog('Milestone answers no reading of its rules while this rule is stored. It is removed through Milestone\'s configuration interface and cannot be brought back.', {
     title: `Remove the unreadable rule “${x.name || x.id}”?`, ok: 'Remove', danger: true,
@@ -769,7 +765,7 @@ function rulePage(main, { chrome }, id) {
     const ed = editable();
     chrome({ title: item.name, icon: 'bolt', actions: ed ? [
       h('button', { class: 'pill', type: 'button', onclick: () => copyRule(item) }, 'Copy'),
-      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item, sentence(st)) }, 'Delete'),
+      h('button', { class: 'pill', type: 'button', onclick: () => removeRule(item) }, 'Delete'),
     ] : [] });
     const v = { ...item, ...edits.changes };
     const row = (k, words, def) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, words), h('span', { class: 'grow cam-ctl' }, control(k, { ...def, canSet: ed }, v[k], (x, ok) => edits.set(k, x, ok), { label: words })));
@@ -1028,7 +1024,7 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
     grouping.setAttribute('aria-label', `Group by: ${words}`);
   };
   sayGrouping();
-  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), search, grouping, more);
+  const bar = h('div', { class: 'bar rx-bar' }, box, h('span', { class: 'bar-gap' }), grouping, more, search);
   const stripOf = (key, s) => {
     const at = `${key}\n${s.x.id}`;
     if (!under.has(at)) { const el = ruleStrip(s.x, made.whole); el.oncontextmenu = rowMenu(KIND, s.x); under.set(at, el); }

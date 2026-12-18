@@ -546,7 +546,8 @@ async function removeUsers(list) {
 
 /** What the menu offers for several chosen rows: only what is valid for all of them. */
 function actionsOfMany(list) {
-  if (list.every((n) => n.kind === 'rxitem' && n.rxKind === 'rules')) return [{ label: `Export ${plural(list.length, 'rule')}`, icon: 'download', run: () => exportRules(list.map((n) => n.item.id)) }];
+  if (list.every((n) => n.kind === 'rxitem' && n.rxKind === 'rules')) return [{ label: `Export ${plural(list.length, 'rule')}`, icon: 'download', run: () => exportRules(list.map((n) => n.item.id)) },
+    can('rules') && { sep: true }, can('rules') && { label: `Delete ${plural(list.length, 'rule')}…`, icon: 'trash', danger: true, key: 'Del', run: () => rxHooks.removeMany.rules?.(list.map((n) => n.item)) }];
   if (list.every((n) => n.kind === 'user')) {
     const all = S.admin && list.every((n) => n.inGroup || n.inRole);
     return [all && { label: `Remove ${plural(list.length, 'user')} from where they are shown`, icon: 'minus', run: () => removeUsers(list) },
@@ -575,6 +576,7 @@ function keyed(list, items) {
 function removeChosen(at) {
   if (at.kind === 'dash') return S.admin ? deleteDashboard(at.dash) : undefined;
   const list = chosenWith(at);
+  if (list.length > 1 && list.every((n) => n.kind === 'rxitem' && n.rxKind === 'rules')) return can('rules') ? rxHooks.removeMany.rules?.(list.map((n) => n.item)) : undefined;
   if (list.every((n) => n.kind === 'user')) {
     // Deleted only from the list of basic users: in "Not in any group" and "Warnings" the key takes nobody out of anything.
     if (S.admin && list.every((n) => n.key.startsWith('users:basic/') && n.user.kind !== 'Windows')) return deleteUsers(list.map((n) => n.user));

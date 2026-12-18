@@ -108,9 +108,9 @@ group, and to change it here you choose another event first.
 
 ### Copy and delete
 
-**Copy…** asks for the name of the copy. The copy is made switched off. **Delete…** says what ends with the rule;
-for one of the rules Milestone made at its installation ("Default …") it also says that Milestone does not make it
-again.
+**Copy…** asks for the name of the copy. The copy is made switched off. **Delete…** asks first; for one of the rules Milestone
+made at its installation ("Default …") it also says that Milestone does not make it again. Several rules chosen in the
+tree with Ctrl or Shift are deleted together, from their menu or with the Delete key, after one question that names them.
 
 ### Rules in a file
 

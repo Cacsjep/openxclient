@@ -130,7 +130,7 @@ export const rowMenu = (kind, item) => (e) => { e.preventDefault(); menuAt(e.cli
  * Rules and alarm definitions hang their own new, copy and delete in here (rulewiz.js, alarmdefs.js). `chosen()` gives the rules
  * chosen in the tree with Ctrl or Shift (tree.js).
  */
-export const hooks = { create: {}, copy: {}, remove: {}, page: {}, list: {}, more: {}, chosen: () => [] };
+export const hooks = { create: {}, copy: {}, remove: {}, removeMany: {}, page: {}, list: {}, more: {}, chosen: () => [] };
 
 /** The rules as one JSON file, as the service hands it over: `ids` some of them, else all (AGENTS.md 6.17). */
 export async function exportRules(ids = []) {
