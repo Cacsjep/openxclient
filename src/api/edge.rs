@@ -6,6 +6,7 @@
 //! The task is followed in the background: the route answers once it is started, the round button of
 //! the tasks shows it meanwhile (`devadmin::running`), and Activity gets its outcome when it ends.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -15,14 +16,16 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::devadmin::{follow, lost, still_at_it, unknown};
+use super::devadmin::{follow, follow_paced, lost, still_at_it, unknown};
 use super::viewing::{camera_id, may};
-use super::{bad, conflict, fail, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, R};
+use super::{bad, conflict, fail, not_found, not_too_often, not_too_often_by, note, note_refused, ApiError, App, Me, Who, R};
+use crate::milestone::Visible;
 
 /// Readings of whether a camera may be retrieved from, by one user in a minute: the page asks when the camera of the timeline changes.
 const READS_A_MINUTE: u32 = 120;
-/// Retrievals started by one user in a minute: each one has a recording server fetch recordings from a camera.
-const STARTS_A_MINUTE: u32 = 10;
+/// Cameras whose recordings one user has retrieved in a minute, each counted: each has a recording server fetch
+/// recordings from a camera. Two requests of the most cameras fit.
+const STARTS_A_MINUTE: u32 = 32;
 /// The longest span retrieved at once.
 const SPAN_AT_MOST_MS: i64 = 86_400_000;
 /// A moment before this (2000-01-01) is no moment of a recording.
@@ -67,14 +70,20 @@ fn task_body(asked: &Asked, identifier: uuid::Uuid) -> Value {
     json!({ "startTime": stamp(asked.from), "endTime": stamp(asked.to), "identifier": identifier.to_string(), "relatedTasks": [] })
 }
 
-/// The camera as this user reads it; gone, or not to be seen by this user, is 404 alike.
-async fn camera(app: &App, me: &Me, id: &str) -> Result<(Value, bool), ApiError> {
-    let seen = me.sees(app, true).await;
-    if !may(&seen, id, |s| &s.cameras) {
+/// The camera as this user reads it, with what the user sees as read once for the request; gone, or not to be
+/// seen by this user, is 404 alike.
+async fn camera(me: &Me, seen: &Option<Arc<Visible>>, id: &str) -> Result<(Value, bool), ApiError> {
+    if !may(seen, id, |s| &s.cameras) {
         return Err(not_found("This camera"));
     }
     let item = me.client.item("cameras", id).await.map_err(lost("This camera"))?;
-    Ok((item, may(&seen, id, |s| &s.retrieve)))
+    Ok((item, may(seen, id, |s| &s.retrieve)))
+}
+
+/// How often a retrieval is asked about while it runs: as any task for its first minute, then every 10 seconds, as
+/// one may take half an hour.
+fn retrieval_pause(since: Duration) -> Duration {
+    if since < Duration::from_secs(60) { super::devadmin::poll_pause(since) } else { Duration::from_secs(10) }
 }
 
 /// Why this camera cannot be retrieved from by this user now, if it cannot.
@@ -92,7 +101,8 @@ fn why_not(item: &Value, right: bool) -> Option<ApiError> {
 pub async fn may_retrieve(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
     let id = camera_id(&id).map_err(|_| not_found("This camera"))?;
     not_too_often(&me.user, "retrievals from cameras looked at", READS_A_MINUTE)?;
-    let (item, right) = camera(&app, &me, &id).await?;
+    let seen = me.sees(&app, false).await;
+    let (item, right) = camera(&me, &seen, &id).await?;
     Ok(Json(json!({ "may": why_not(&item, right).is_none() })))
 }
 
@@ -114,10 +124,12 @@ pub async fn retrieve(State(app): State<App>, Extension(me): Extension<Me>, Exte
         }
         ids.push(other);
     }
-    // Counted once, before the cameras and the rights are read: a refused loop must cost Milestone little.
-    not_too_often(&me.user, "retrievals from cameras", STARTS_A_MINUTE)?;
+    // Every camera counts, before the cameras and the rights are read: a request that would pass the limit starts
+    // none, and a refused loop must cost Milestone little.
+    not_too_often_by(&me.user, "retrievals from cameras", STARTS_A_MINUTE, ids.len() as u32)?;
+    let seen = me.sees(&app, true).await;
     if ids.len() == 1 {
-        let done = start_one(&app, &me, &who, &ids[0], &asked).await?;
+        let done = start_one(&app, &me, &seen, &who, &ids[0], &asked).await?;
         return Ok(Json(json!({ "ok": true, "done": done })));
     }
     let mut each = Vec::with_capacity(ids.len());
@@ -126,7 +138,7 @@ pub async fn retrieve(State(app): State<App>, Extension(me): Extension<Me>, Exte
             each.push(json!({ "id": id, "ok": false, "said": "The service is stopping." }));
             continue;
         }
-        each.push(match start_one(&app, &me, &who, &id, &asked).await {
+        each.push(match start_one(&app, &me, &seen, &who, &id, &asked).await {
             Ok(_) => json!({ "id": id, "ok": true }),
             Err(e) => json!({ "id": id, "ok": false, "said": e.1["error"] }),
         });
@@ -135,8 +147,8 @@ pub async fn retrieve(State(app): State<App>, Extension(me): Extension<Me>, Exte
 }
 
 /// Starts the retrieval of one camera: checked, sent once, then followed in the background. True when it ended at once.
-async fn start_one(app: &App, me: &Me, who: &str, id: &str, asked: &Asked) -> Result<bool, ApiError> {
-    let (item, right) = camera(app, me, id).await?;
+async fn start_one(app: &App, me: &Me, seen: &Option<Arc<Visible>>, who: &str, id: &str, asked: &Asked) -> Result<bool, ApiError> {
+    let (item, right) = camera(me, seen, id).await?;
     let detail = format!("{}: {} to {}", item["name"].as_str().unwrap_or(id), crate::models::moment(asked.from), crate::models::moment(asked.to));
     if let Some(refused) = why_not(&item, right) {
         note_refused(app, who, ACTION, &detail, &refused);
@@ -167,9 +179,12 @@ async fn start_one(app: &App, me: &Me, who: &str, id: &str, asked: &Asked) -> Re
         return Ok(true);
     }
     crate::info!("retrieving recordings from the camera began {} {}", crate::log::kv("camera", id), crate::log::kv("span", &detail));
-    let (client, store, app, id) = (me.client.clone(), app.store.clone(), app.clone(), id.to_string());
+    // Asked about with the service account where the service is connected: a half hour of questions must not hold
+    // places of the user's own login. The outcome is still the user's, in Activity.
+    let client = service.clone().unwrap_or_else(|| me.client.clone());
+    let (store, app, id) = (app.store.clone(), app.clone(), id.to_string());
     crate::log::spawn(async move {
-        let ended = follow(&store, &client, service.as_deref(), &started, FOLLOWED_FOR, "Retrieving the recordings", (&who, &detail)).await;
+        let ended = follow_paced(&store, &client, service.as_deref(), &started, FOLLOWED_FOR, "Retrieving the recordings", (&who, &detail), retrieval_pause).await;
         // Still running when the wait is over: the timer of the left tasks tells its end ("Task ended").
         if !still_at_it(&ended) {
             note(&app, &who, ACTION, &detail, &ended);
@@ -182,6 +197,13 @@ async fn start_one(app: &App, me: &Me, who: &str, id: &str, asked: &Asked) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retrieval_is_asked_about_every_ten_seconds_after_its_first_minute() {
+        assert_eq!(retrieval_pause(Duration::from_secs(2)), Duration::from_millis(400));
+        assert_eq!(retrieval_pause(Duration::from_secs(30)), Duration::from_secs(1));
+        assert_eq!(retrieval_pause(Duration::from_secs(61)), Duration::from_secs(10));
+    }
 
     #[test]
     fn a_retrieval_spans_up_to_a_day_in_the_past_and_its_task_is_sent_as_milestone_names_it() {

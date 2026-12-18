@@ -496,10 +496,10 @@ impl Cell {
         };
         // The mask Config REST stores; the recording server says it with the camera's own video,
         // as JPEG this is all there is (privacy.rs).
-        let rest = live.stored_mask(&self.camera).await;
+        let mut stored = live.stored(&self.camera).await;
         let masked = |why: String| if why == privacy::NOT_KNOWN { Ended::Problem("error", why, recheck) } else { Ended::Problem("masked", why, live.pace.masked) };
         if jpeg {
-            match privacy::settle(None, &rest) {
+            match privacy::settle(None, &stored.read) {
                 Ok(mask) => {
                     if !self.tell_mask(mask).await {
                         return Ended::Closed;
@@ -508,6 +508,8 @@ impl Cell {
                 Err(why) => return masked(why),
             }
         }
+        // The last header of the recording server in this connection: a mask read again is settled with it.
+        let mut header_seen: Option<privacy::Read> = None;
         let r = &place.recorder;
         let mut own = match OwnToken::get(&self.token).await {
             Ok(own) => own,
@@ -569,14 +571,30 @@ impl Cell {
                 };
                 // Before any picture of the group: its mask. A group without the header keeps the
                 // mask told before; the first one without, what Config REST stores.
+                // A mask stored anew while the connection lasts (the configuration changed, or a minute passed) is
+                // settled with the last header, as at the start; a number is compared for every group.
+                let anew = live.stale(&stored) && live.reread(&self.camera, &mut stored).await;
+                if jpeg && anew {
+                    match privacy::settle(None, &stored.read) {
+                        Ok(mask) => {
+                            if !self.tell_mask(mask).await {
+                                return Ended::Closed;
+                            }
+                        }
+                        Err(why) => return masked(why),
+                    }
+                }
                 if !jpeg {
                     let header = answer.mask.as_deref().map(privacy::from_header);
                     if let Some(Err(why)) = &header {
                         crate::warn!("archive privacy mask not read camera={} {}", self.camera, crate::log::kv("said", why));
                     }
+                    if header.is_some() {
+                        header_seen.clone_from(&header);
+                    }
                     let settled = match (&header, &self.mask) {
-                        (None, Some(told)) => Ok(told.clone()),
-                        _ => privacy::settle(header.as_ref(), &rest),
+                        (None, Some(told)) if !anew => Ok(told.clone()),
+                        _ => privacy::settle(header_seen.as_ref(), &stored.read),
                     };
                     match settled {
                         Ok(mask) => {
@@ -914,6 +932,8 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
     let mut lift_ends: Vec<Option<Instant>> = vec![None; cameras.len()];
     let mut lift_again = vec![false; cameras.len()];
     let mut lifts = futures::stream::FuturesUnordered::new();
+    // When a lift was last acted on, for all cells of the socket together (`live::lift_taken`).
+    let mut last_lift: Option<std::time::Instant> = None;
     let ask_lift = |cell: usize| {
         let asking = lift(cameras[cell].camera.clone());
         async move { (cell, asking.await) }
@@ -930,7 +950,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
                     heard = Instant::now();
                     if let Some(live::LiftAsked { on, cell: Some(cell), again }) = live::lift_asked(text.as_str()) {
                         let cell = cell as usize;
-                        if cell < cameras.len() && cameras[cell].allowed {
+                        if cell < cameras.len() && cameras[cell].allowed && (!on || live::lift_taken(&mut last_lift, archive.live.pace.lift_every, &who, &cameras[cell].camera)) {
                             (lift_wanted[cell], lift_again[cell]) = (on, again);
                             if on && !asking[cell] {
                                 asking[cell] = true;
@@ -1479,6 +1499,23 @@ mod tests {
         assert_eq!(seen.last().unwrap()["state"], "masked");
         assert_eq!(seen.last().unwrap()["text"], privacy::UNREADABLE);
         assert!(pictures(&seen).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stored_mask_that_changes_while_recordings_play_without_a_header_is_told_before_the_next_group() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| (s.recorded, s.no_header) = (RECORDED.to_vec(), true));
+        let archive = Archive::with(b.live.clone(), Limits::default(), Pace { answer: Duration::from_millis(300), ..Pace::default() });
+        let at = served(archive.clone(), true).await;
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        let seen = until(&mut ws, |v| v["picture"].is_u64()).await;
+        assert!(seen.iter().any(|v| v["type"] == "mask" && v["mask"].is_null()), "{seen:?}");
+        // A mask is stored and the configuration announced as changed: told before the pictures of the next group.
+        b.fake.set(|s| s.stored = Some("<mask><methods><solid id=\"0\" removable=\"false\" /></methods><grid size=\"16x16\"><cells><cell x=\"0\" y=\"0\" methodId=\"0\" /></cells></grid></mask>".into()));
+        b.live.conn.invalidate();
+        say(&mut ws, &json!({ "type": "seek", "time": 12_000 }).to_string()).await;
+        let seen = until(&mut ws, |v| v["type"] == "mask" || v["picture"].as_u64().is_some_and(|t| t >= 12_000)).await;
+        assert_eq!(seen.last().unwrap()["mask"]["size"], 16, "{seen:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

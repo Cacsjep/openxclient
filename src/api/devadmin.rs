@@ -343,7 +343,7 @@ pub(super) fn without_word(text: &str, word: &str) -> String {
 }
 
 /// A task is asked about often while it is young and once a second after ten seconds.
-fn poll_pause(since: Duration) -> Duration {
+pub(super) fn poll_pause(since: Duration) -> Duration {
     Duration::from_millis(if since < Duration::from_secs(10) { 400 } else { 1000 })
 }
 
@@ -377,7 +377,13 @@ pub(super) fn still_at_it<T>(result: &Result<T, ApiError>) -> bool {
 /// it; its record is cleaned up with the login of the service (`service`), as the timer does for
 /// the tasks that were left. Without a connection of the service the record waits for the timer.
 pub(super) async fn follow(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str)) -> Result<Value, ApiError> {
-    let mut ended = follow_whole(store, client, service, started, limit, what, by).await?;
+    follow_paced(store, client, service, started, limit, what, by, poll_pause).await
+}
+
+/// As `follow`, asked about at the pace of `pause` (the time since it began gives the wait before the next question).
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn follow_paced(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str), pause: fn(Duration) -> Duration) -> Result<Value, ApiError> {
+    let mut ended = follow_whole(store, client, service, started, limit, what, by, pause).await?;
     without_secrets(&mut ended);
     Ok(ended)
 }
@@ -385,7 +391,8 @@ pub(super) async fn follow(store: &Store, client: &Milestone, service: Option<&M
 /// As `follow`, but with the login the task names still in it: only for what stays inside the service.
 /// The task is written down before it is followed and crossed out when its record was cleaned
 /// up; what is left (time up, service stopped) the timer cleans up, see `clean_left_tasks`.
-async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str)) -> Result<Value, ApiError> {
+#[allow(clippy::too_many_arguments)]
+async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str), pause: fn(Duration) -> Duration) -> Result<Value, ApiError> {
     let first = if started["result"].is_object() { &started["result"] } else { started };
     let Some(task) = first["path"]["id"].as_str().filter(|id| first["path"]["type"] == "tasks" && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) else {
         // Milestone answered at once, without a task: also then it may have refused.
@@ -401,7 +408,7 @@ async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milest
     let began = Instant::now();
     let mut warned = false;
     let ended = loop {
-        tokio::time::sleep(poll_pause(began.elapsed())).await;
+        tokio::time::sleep(pause(began.elapsed())).await;
         match client.poll(&format!("tasks/{task}")).await {
             Ok(now) if !still_running(now["data"]["state"].as_str()) => break now["data"].clone(),
             Ok(_) => {}
@@ -780,7 +787,7 @@ pub async fn scan(State(app): State<App>, Extension(me): Extension<Me>, Extensio
     // Trying every driver takes minutes; a few take seconds.
     let limit = Duration::from_secs(if req.drivers.is_empty() { 600 } else { 120 });
     let found = match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=HardwareScan"), body).await {
-        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, limit, "The scan", (&who, &address)).await.map_err(|e| hushed(e, &req.password)),
+        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, limit, "The scan", (&who, &address), poll_pause).await.map_err(|e| hushed(e, &req.password)),
         Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
         Err(e) => Err(hush(e, &req.password)),
     };
@@ -899,7 +906,7 @@ pub async fn scan_express(State(app): State<App>, Extension(me): Extension<Me>, 
     let client = me.client.clone();
     let about = if req.https { "the network of the recording server, HTTPS" } else { "the network of the recording server" };
     let found = match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=HardwareScanExpress"), body).await {
-        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Detecting hardware", (&who, about)).await.map_err(quiet),
+        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Detecting hardware", (&who, about), poll_pause).await.map_err(quiet),
         Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
         Err(mut e) => { for l in &typed { if !l.password.is_empty() { e.message = e.message.replace(&l.password, "***"); } } Err(refused(e)) }
     };
@@ -1410,7 +1417,7 @@ mod tests {
         assert!(store.open_tasks().is_empty(), "cleaned up and crossed out");
         // Inside the service the login stays in it, and a task that failed says why.
         polls.store(2, Ordering::SeqCst);
-        assert_eq!(follow_whole(&store, &client, Some(&client), &started, Duration::from_secs(20), "x", ("", "")).await.ok().unwrap()["password"], "factory");
+        assert_eq!(follow_whole(&store, &client, Some(&client), &started, Duration::from_secs(20), "x", ("", ""), poll_pause).await.ok().unwrap()["password"], "factory");
     }
 
     #[tokio::test]
