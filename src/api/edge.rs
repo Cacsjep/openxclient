@@ -1,0 +1,160 @@
+//! Recordings retrieved from a camera's own storage (edge storage, 6.8): the recording server fetches the
+//! recordings of a span from the camera, started from the Archive. With the user's own login: Milestone
+//! decides; the service asks first whether the camera keeps recordings on its own storage and whether the
+//! user has "Retrieve remote recordings" on it, so that the page offers only what will be taken.
+//! The task is followed in the background: the route answers once it is started, the round button of
+//! the tasks shows it meanwhile (`devadmin::running`), and Activity gets its outcome when it ends.
+
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode};
+use axum::{Extension, Json};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::devadmin::{follow, lost, still_at_it, unknown};
+use super::viewing::{camera_id, may};
+use super::{bad, conflict, fail, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, R};
+
+/// Readings of whether a camera may be retrieved from, by one user in a minute: the page asks when the camera of the timeline changes.
+const READS_A_MINUTE: u32 = 120;
+/// Retrievals started by one user in a minute: each one has a recording server fetch recordings from a camera.
+const STARTS_A_MINUTE: u32 = 10;
+/// The longest span retrieved at once.
+const SPAN_AT_MOST_MS: i64 = 86_400_000;
+/// A moment before this (2000-01-01) is no moment of a recording.
+const EARLIEST_MS: i64 = 946_684_800_000;
+/// How long the task is followed; one that runs longer is told by the timer of the left tasks ("Task ended").
+const FOLLOWED_FOR: Duration = Duration::from_secs(30 * 60);
+const ACTION: &str = "Recordings retrieved from the camera";
+const NO_RIGHT: &str = "Milestone does not allow you to retrieve the recordings of this camera.";
+const NO_EDGE: &str = "This camera does not keep recordings on its own storage. Switch that on for the camera in Milestone first.";
+
+/// What may be sent; any other key is refused. Times in milliseconds.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    from: i64,
+    to: i64,
+}
+
+/// A moment as Milestone takes a time: ISO in UTC.
+fn stamp(ms: i64) -> String {
+    DateTime::<Utc>::from_timestamp_millis(ms).map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_default()
+}
+
+/// The span asked for, checked: it begins before it ends, lies no more than a minute ahead and is at most a day long.
+fn checked(asked: &Asked, now: i64) -> Result<(), ApiError> {
+    if asked.from < EARLIEST_MS || asked.to <= asked.from || asked.to > now + 60_000 {
+        return Err(bad("The recordings retrieved must begin in the past and end after they begin"));
+    }
+    if asked.to - asked.from > SPAN_AT_MOST_MS {
+        return Err(bad("Recordings of at most 24 hours are retrieved at once"));
+    }
+    Ok(())
+}
+
+/// The body of the task, as the OpenAPI description of Milestone names it: no identifier, no related retrievals.
+fn task_body(asked: &Asked) -> Value {
+    json!({ "startTime": stamp(asked.from), "endTime": stamp(asked.to), "identifier": "", "relatedTasks": [] })
+}
+
+/// The camera as this user reads it; gone, or not to be seen by this user, is 404 alike.
+async fn camera(app: &App, me: &Me, id: &str) -> Result<(Value, bool), ApiError> {
+    let seen = me.sees(app, true).await;
+    if !may(&seen, id, |s| &s.cameras) {
+        return Err(not_found("This camera"));
+    }
+    let item = me.client.item("cameras", id).await.map_err(lost("This camera"))?;
+    Ok((item, may(&seen, id, |s| &s.retrieve)))
+}
+
+/// Why this camera cannot be retrieved from by this user now, if it cannot.
+fn why_not(item: &Value, right: bool) -> Option<ApiError> {
+    if !right {
+        Some(fail(StatusCode::FORBIDDEN, NO_RIGHT))
+    } else if item["enabled"] != true {
+        Some(conflict("This camera is disabled."))
+    } else if item["edgeStorageEnabled"] != true {
+        Some(conflict(NO_EDGE))
+    } else {
+        None
+    }
+}
+
+/// `GET /api/cameras/{id}/retrieve`: whether the user may retrieve recordings of this camera from its own storage now.
+pub async fn may_retrieve(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+    let id = camera_id(&id).map_err(|_| not_found("This camera"))?;
+    not_too_often(&me.user, "retrievals from cameras looked at", READS_A_MINUTE)?;
+    let (item, right) = camera(&app, &me, &id).await?;
+    Ok(Json(json!({ "may": why_not(&item, right).is_none() })))
+}
+
+/// `POST /api/cameras/{id}/retrieve` `{from, to}`: the recording server fetches the recordings of this span from the
+/// camera's own storage. Sent once, never again; answered once Milestone took it, and followed in the background.
+pub async fn retrieve(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(asked): Json<Asked>) -> R {
+    let id = camera_id(&id).map_err(|_| not_found("This camera"))?;
+    checked(&asked, Utc::now().timestamp_millis())?;
+    // Counted before the camera and the rights are read: a refused loop must cost Milestone little.
+    not_too_often(&me.user, "retrievals from cameras", STARTS_A_MINUTE)?;
+    let (item, right) = camera(&app, &me, &id).await?;
+    let detail = format!("{}: {} to {}", item["name"].as_str().unwrap_or(&id), crate::models::moment(asked.from), crate::models::moment(asked.to));
+    if let Some(refused) = why_not(&item, right) {
+        note_refused(&app, &who, ACTION, &detail, &refused);
+        return Err(refused);
+    }
+    let started = match me.client.change_once(Method::POST, &format!("cameras/{id}?task=RetrieveEdgeStorage"), task_body(&asked)).await {
+        Ok(started) => started,
+        Err(e) => {
+            // No answer, or one of something in between: it may have got through. Never sent again.
+            let failed = if e.retry_in().is_none() && e.status.is_none_or(|status| status >= 500) {
+                unknown("Milestone did not say whether it retrieves the recordings. Look at the timeline before you try again.".into(), "unknown")
+            } else {
+                lost("This camera")(e)
+            };
+            note_refused(&app, &who, ACTION, &detail, &failed);
+            return Err(failed);
+        }
+    };
+    let first = if started["result"].is_object() { &started["result"] } else { &started };
+    let task = first["path"]["type"] == "tasks" && first["path"]["id"].as_str().is_some_and(|t| !t.is_empty());
+    let service = app.conn.client();
+    if !task {
+        // Answered at once, without a task record: how it ended is known now.
+        let ended = follow(&app.store, &me.client, service.as_deref(), &started, FOLLOWED_FOR, "Retrieving the recordings", (&who, &detail)).await;
+        note(&app, &who, ACTION, &detail, &ended);
+        ended?;
+        return Ok(Json(json!({ "ok": true, "done": true })));
+    }
+    crate::info!("retrieving recordings from the camera began {} {}", crate::log::kv("camera", &id), crate::log::kv("span", &detail));
+    let (client, store) = (me.client.clone(), app.store.clone());
+    crate::log::spawn(async move {
+        let ended = follow(&store, &client, service.as_deref(), &started, FOLLOWED_FOR, "Retrieving the recordings", (&who, &detail)).await;
+        // Still running when the wait is over: the timer of the left tasks tells its end ("Task ended").
+        if !still_at_it(&ended) {
+            note(&app, &who, ACTION, &detail, &ended);
+        }
+        crate::info!("retrieving recordings from the camera ended {} {}", crate::log::kv("camera", &id), crate::log::kv("outcome", if ended.is_ok() { "done" } else if still_at_it(&ended) { "still running" } else { "failed" }));
+    });
+    Ok(Json(json!({ "ok": true, "done": false })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retrieval_spans_up_to_a_day_in_the_past_and_its_task_is_sent_as_milestone_names_it() {
+        let now = 1_797_500_000_000;
+        let span = |from: i64, to: i64| Asked { from, to };
+        assert!(checked(&span(now - 600_000, now - 60_000), now).is_ok());
+        assert!(checked(&span(now - 600_000, now + 60_000), now).is_ok(), "a minute ahead, as the span round the time shown may end");
+        assert!(checked(&span(now - SPAN_AT_MOST_MS, now), now).is_ok());
+        for (from, to) in [(now - 60_000, now - 600_000), (now, now), (now - 60_000, now + 60_001), (now - SPAN_AT_MOST_MS - 1, now), (EARLIEST_MS - 1, EARLIEST_MS + 1000)] {
+            assert!(checked(&span(from, to), now).is_err(), "{from} {to}");
+        }
+        assert_eq!(task_body(&span(1_797_500_000_000, 1_797_500_060_500)), json!({ "startTime": "2026-12-17T09:33:20.000Z", "endTime": "2026-12-17T09:34:20.500Z", "identifier": "", "relatedTasks": [] }));
+    }
+}

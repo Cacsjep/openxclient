@@ -41,6 +41,7 @@ mod alarmdefs;
 pub(crate) mod external;
 mod events;
 mod eventlog;
+mod edge;
 mod bookmarks;
 mod locks;
 mod dashboards;
@@ -3257,6 +3258,7 @@ pub fn routes() -> Router<App> {
         .route("/api/cameras/{id}/{part}", put(update_camera_part))
         .route("/api/cameras/{id}/streams", put(streams::change))
         .route("/api/cameras/{id}/storage", put(camera_storage))
+        .route("/api/cameras/{id}/retrieve", get(edge::may_retrieve).post(edge::retrieve))
         .route("/api/hardware/{id}/password", put(hardware_password))
         .route("/api/hardware/{id}", get(hardware).put(update_hardware).delete(devadmin::remove_hardware))
         .route("/api/hardware/{id}/devices", get(devadmin::hardware_devices))
@@ -4833,7 +4835,7 @@ mod tests {
         // What the user may read and watch, asked with their own token; nothing to filter by for an administrator.
         let seen = sub.sees(&app, false).await.unwrap();
         let set = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<std::collections::HashSet<_>>();
-        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
+        assert_eq!(*seen, Visible { cameras: set(&[CAM1, CAM2]), live: set(&[CAM1]), playback: set(&[CAM2]), sequences: set(&[CAM2]), export: set(&[]), ptz: set(&[CAM2]), preset: set(&[]), preset_edit: set(&[]), preset_lock: set(&[]), bookmarks: set(&[]), bookmark_add: set(&[]), bookmark_edit: set(&[]), bookmark_delete: set(&[]), locks: set(&[]), lock_add: set(&[]), lock_delete: set(&[]), retrieve: set(&[]), hardware: set(&["h1"]), recorders: set(&["r1"]), inputs: set(&["i1"]), outputs: set(&["o1"]) });
         assert!(boss.sees(&app, false).await.is_none());
         assert_eq!((fake.asked_by("sub", "GET /api/rest/v1/effectivePermissions/"), fake.asked_by("boss", "GET "), fake.asked_by("service", "GET /api/rest/v1/effectivePermissions/")), (5, 0, 0));
         // Kept for the session: asked again only when told to, or after a change through the service.
@@ -5970,6 +5972,151 @@ mod tests {
         assert!(status == 504 && said.contains("did not say whether the output was activated"), "{status} {said}");
         let last = app.store.audit_page("Output ", 0, 20).0;
         assert_eq!((sent.lock().unwrap().len(), last.len(), last[0].success), (1, 1, false));
+    }
+
+    /// Milestone with three cameras that the user may read ("Gate": edge storage on and the right to retrieve;
+    /// "Yard": edge storage on, no right; `OUT3` "Door": the right, edge storage off). The retrieval task is
+    /// answered with `answer`, its record (`tasks/77`) with `ended`. Gives its address, the POSTs that change
+    /// something and the clean-ups of task records.
+    #[allow(clippy::type_complexity)]
+    fn edge_milestone(answer: (u16, Value), ended: Value) -> (String, Arc<Mutex<Vec<(String, Value)>>>, Arc<Mutex<Vec<String>>>) {
+        let (sent, cleaned) = (Arc::new(Mutex::new(Vec::<(String, Value)>::new())), Arc::new(Mutex::new(Vec::<String>::new())));
+        let (kept, wiped) = (sent.clone(), cleaned.clone());
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if line.starts_with("POST ") && path.contains("task=TaskCleanup") {
+                wiped.lock().unwrap().push(path);
+                return (200, json!({ "result": { "state": "Success" } }).to_string());
+            }
+            if line.starts_with("POST ") {
+                kept.lock().unwrap().push((path, serde_json::from_str(body).unwrap_or(Value::Null)));
+                return (answer.0, answer.1.to_string());
+            }
+            let camera = |id: &str, name: &str, edge: bool| (200, json!({ "data": { "id": id, "name": name, "enabled": true, "edgeStorageEnabled": edge } }).to_string());
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [{ "id": "ns-cam", "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "READ_REMOTE_RECORDINGS", "securityMask": 64 }] }] }).to_string()),
+                p if p.starts_with("effectivePermissions/") && !p.contains("ns-cam") => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [] } }).to_string()),
+                "effectivePermissions/ns-cam" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1.to_uppercase(), "mask": 65 }, { "id": CAM2, "mask": 1 }, { "id": OUT3, "mask": 65 }] } }).to_string()),
+                p if p == format!("cameras/{CAM1}") => camera(CAM1, "Gate", true),
+                p if p == format!("cameras/{CAM2}") => camera(CAM2, "Yard", true),
+                p if p == format!("cameras/{OUT3}") => camera(OUT3, "Door", false),
+                "tasks/77" => (200, json!({ "data": ended.clone() }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        (base, sent, cleaned)
+    }
+
+    /// Waits up to five seconds for the entries of `action` in Activity to reach `count`.
+    async fn entries_come(app: &App, action: &str, count: usize) -> Vec<(String, bool)> {
+        for _ in 0..50 {
+            let found = app.store.audit_page(action, 0, 50).0;
+            if found.len() >= count {
+                return found.into_iter().map(|a| (a.detail, a.success)).collect();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        app.store.audit_page(action, 0, 50).0.into_iter().map(|a| (a.detail, a.success)).collect()
+    }
+
+    #[tokio::test]
+    async fn recordings_are_retrieved_from_a_camera_once_by_who_may_and_its_end_is_an_entry() {
+        let started = (200, json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "77" } } }));
+        let (milestone, sent, cleaned) = edge_milestone(started, json!({ "state": "Success", "progress": 100 }));
+        let (app, at) = served("edge-retrieve", Some(&milestone), false).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        let me = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let way = |id: &str| format!("/api/cameras/{id}/retrieve");
+        let now = Utc::now().timestamp_millis();
+        let (from, to) = (now - 120_000, now - 60_000);
+        let span = json!({ "from": from, "to": to }).to_string();
+        let words = |name: &str| format!("{name}: {} to {}", crate::models::moment(from), crate::models::moment(to));
+        let action = "Recordings retrieved from the camera";
+
+        // Who may is told so; a camera without the right, without edge storage, or not to be seen may not.
+        for (id, may) in [(CAM1, true), (CAM2, false), (OUT3, false)] {
+            let (status, said) = ask(at, "GET", &way(id), &me, "").await;
+            assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()["may"].clone()), (200, json!(may)), "{id}");
+        }
+        assert_eq!(ask(at, "GET", &way("cccccccc-0000-4000-8000-000000000009"), &me, "").await.0, 404);
+
+        // Refused before anything is sent: no right, no edge storage (each an entry), no such camera, a span that is none (none).
+        assert_eq!(ask(at, "POST", &way(CAM2), &me, &span).await.0, 403);
+        assert_eq!(ask(at, "POST", &way(OUT3), &me, &span).await.0, 409);
+        assert_eq!(ask(at, "POST", &way("cccccccc-0000-4000-8000-000000000009"), &me, &span).await.0, 404);
+        for body in [json!({ "from": to, "to": from }), json!({ "from": now - 90_000_000, "to": now - 60_000 }), json!({ "from": now, "to": now + 120_000 }), json!({ "from": from, "to": to, "identifier": "x" })] {
+            let status = ask(at, "POST", &way(CAM1), &me, &body.to_string()).await.0;
+            assert!(status == 400 || status == 422, "{body}: {status}");
+        }
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(entries_come(&app, action, 2).await, [(format!("{} (This camera does not keep recordings on its own storage. Switch that on for the camera in Milestone first)", words("Door")), false), (format!("{} (Milestone does not allow you to retrieve the recordings of this camera)", words("Yard")), false)]);
+
+        // Started once with the body Milestone names; the route answers at once, the end is told when the task ended.
+        let (status, said) = ask(at, "POST", &way(CAM1), &me, &span).await;
+        assert_eq!((status, serde_json::from_str::<Value>(&said).unwrap()["done"].clone()), (200, json!(false)), "{said}");
+        assert_eq!(*sent.lock().unwrap(), [(format!("cameras/{CAM1}?task=RetrieveEdgeStorage"), json!({ "startTime": edge_stamp(from), "endTime": edge_stamp(to), "identifier": "", "relatedTasks": [] }))]);
+        assert_eq!(entries_come(&app, action, 3).await[0], (words("Gate"), true));
+        assert_eq!(*cleaned.lock().unwrap(), ["tasks/77?task=TaskCleanup"]);
+        assert!(app.store.open_tasks().is_empty());
+        assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    fn edge_stamp(ms: i64) -> String {
+        chrono::DateTime::<Utc>::from_timestamp_millis(ms).unwrap().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    }
+
+    #[tokio::test]
+    async fn a_retrieval_that_fails_is_an_entry_with_why_and_is_never_sent_again() {
+        let now = Utc::now().timestamp_millis();
+        let span = json!({ "from": now - 120_000, "to": now - 60_000 }).to_string();
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let way = format!("/api/cameras/{CAM1}/retrieve");
+        let action = "Recordings retrieved from the camera";
+
+        // No answer: sent once, and not known whether it got through.
+        let (milestone, sent, _) = edge_milestone((504, json!({})), json!({}));
+        let (app, at) = served("edge-late", Some(&milestone), true).await;
+        let (status, said) = ask(at, "POST", &way, &me, &span).await;
+        assert!(status == 504 && said.contains("did not say whether it retrieves"), "{status} {said}");
+        let entry = entries_come(&app, action, 1).await;
+        assert_eq!((sent.lock().unwrap().len(), entry[0].1), (1, false));
+
+        // Answered at once without a task record, with a failure: said at once.
+        let (milestone, sent, _) = edge_milestone((200, json!({ "result": { "state": "Error", "errorText": "The camera has no recordings there" } })), json!({}));
+        let (app, at) = served("edge-at-once", Some(&milestone), true).await;
+        let (status, said) = ask(at, "POST", &way, &me, &span).await;
+        assert!(status == 400 && said.contains("The camera has no recordings there"), "{status} {said}");
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert!(entries_come(&app, action, 1).await[0].0.ends_with("(Retrieving the recordings failed: The camera has no recordings there)"));
+
+        // A task that ends in an error: its entry says why, written when it ended.
+        let (milestone, sent, cleaned) = edge_milestone((200, json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": "77" } } })), json!({ "state": "Error", "errorText": "The camera did not answer" }));
+        let (app, at) = served("edge-error", Some(&milestone), true).await;
+        assert_eq!(ask(at, "POST", &way, &me, &span).await.0, 200);
+        let entry = entries_come(&app, action, 1).await;
+        assert!(entry.len() == 1 && !entry[0].1 && entry[0].0.ends_with("(Retrieving the recordings failed: The camera did not answer)"), "{entry:?}");
+        assert_eq!((sent.lock().unwrap().len(), cleaned.lock().unwrap().len()), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn one_user_starts_at_most_ten_retrievals_a_minute() {
+        let (milestone, sent, _) = edge_milestone((200, json!({ "result": { "state": "Success" } })), json!({}));
+        let (app, at) = served("edge-limit", Some(&milestone), true).await;
+        let now = Utc::now().timestamp_millis();
+        let span = json!({ "from": now - 120_000, "to": now - 60_000 }).to_string();
+        // A user of its own: the counts are kept for the whole run.
+        sign_in(&app, "edge-limit", "edge-limit-user", true, &milestone);
+        let me = [("Cookie", "oxc_session=edge-limit"), ("Content-Type", "application/json")];
+        for _ in 0..10 {
+            assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &span).await.0, 200);
+        }
+        assert_eq!(ask(at, "POST", &format!("/api/cameras/{CAM1}/retrieve"), &me, &span).await.0, 429);
+        assert_eq!(sent.lock().unwrap().len(), 10);
     }
 
     /// A storage ("Main", 1 day) whose archives are kept as 2026 R2 keeps them: a POST ignores the

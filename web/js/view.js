@@ -11,6 +11,7 @@ import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
 import { bookmarkDialog } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
+import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
 import { presetMenu } from './presets.js';
@@ -50,6 +51,7 @@ const I = {
   out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
   bookmark: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,7V9H9V11H11V13H13V11H15V9H13V7H11Z'),
   lock: svg('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z'),
+  retrieve: svg('M2,12H4V17H20V12H22V17A2,2 0 0,1 20,19H4A2,2 0 0,1 2,17V12M12,15L17.55,9.54L16.13,8.13L13,11.25V2H11V11.25L7.88,8.13L6.46,9.55L12,15Z'),
   markIn: svg('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z'),
   wall: svg('M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z'),
   markOut: svg('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z'),
@@ -243,11 +245,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // An evidence lock for the span of the export marks (or a minute round the time shown), where the role lets the user set one.
   const lockBtn = ctl(I.lock, 'Lock evidence…', () => addLock());
   lockBtn.hidden = true;
+  // Recordings of the span fetched from the selected camera's own storage, where it keeps them and the user may (6.8).
+  const retrieveBtn = ctl(I.retrieve, 'Retrieve from camera…', () => addRetrieve());
+  retrieveBtn.hidden = true;
   // The evidence locks of the cameras played, whenever they are (owner's wish, 2026-12-18): their number on a button; a press
   // lists them, and one chosen is gone to.
   const locksCount = h('span', {});
   const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
-  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, locksBtn, bookBtn, lockBtn, exportBox, exportsOf.button);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), speedBtn, latest, locksBtn, bookBtn, lockBtn, retrieveBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
 
@@ -1568,6 +1573,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     exportBox.hidden = !cam;
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
+    retrieveBtn.hidden = !(mode === 'archive' && session && lineCam && retrievable.get(lineCam) === true);
+    if (mode === 'archive' && session && lineCam && !retrievable.has(lineCam)) askRetrievable(lineCam);
     paintLocks();
     line?.marks(cam ? marks.from : null, cam ? marks.to : null);
     const whole = marks.from !== null && marks.to !== null;
@@ -1614,6 +1621,24 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
     if ((await lockDialog({ cameras: [...new Set(ids)].map(camOf), ...span })) === 'saved' && !dead) { toast('Evidence locked', { kind: 'ok' }); line?.reload(); countLocks(); }
   }
+  // ---------- recordings from the camera's own storage (AGENTS.md 4.5)
+
+  const retrievable = new Map(); // camera → whether its recordings may be retrieved from it, asked once while the Viewing mode lives
+  let retrieveTimers = [];
+  function askRetrievable(id) {
+    retrievable.set(id, null);
+    // Not read (a 429, Milestone away): asked again when the camera is chosen next.
+    mayRetrieve(id).then((may) => { if (dead) return; if (may === null) retrievable.delete(id); else { retrievable.set(id, may); paintMarks(); } });
+  }
+  async function addRetrieve() {
+    if (!session || !lineCam || retrievable.get(lineCam) !== true) return;
+    const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
+    if ((await retrieveDialog({ camera: camOf(lineCam), ...span })) !== 'saved' || dead) return;
+    // The recording server fetches them meanwhile: the timeline is read again a few times while it may.
+    retrieveTimers.forEach(clearTimeout);
+    retrieveTimers = [15000, 60000, 180000].map((wait) => setTimeout(() => { if (!dead) line?.reload(); }, wait));
+  }
+
   let allLocks = [];
   let locksAsked = 0;
   /** Reads every evidence lock of the cameras played (`locks?all`), newest first; an answer overtaken by a later question writes nothing. */
@@ -1924,6 +1949,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     destroy() {
       dead = true;
       lockListOpen?.close();
+      retrieveTimers.forEach(clearTimeout);
       clearTimeout(wallTimer);
       forgetReason(); // the next Viewing mode asks again
       closeReasonQuestions();

@@ -349,7 +349,7 @@ fn poll_pause(since: Duration) -> Duration {
 
 /// Nobody knows how the task ended: not a failure. `outcome` is "running" when the time was up
 /// and "unknown" when its record is gone.
-fn unknown(sentence: String, outcome: &str) -> ApiError {
+pub(super) fn unknown(sentence: String, outcome: &str) -> ApiError {
     ApiError(StatusCode::GATEWAY_TIMEOUT, json!({ "error": sentence, "outcome": outcome }))
 }
 

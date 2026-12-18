@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Recordings from the camera**: Recordings of a span can be fetched from a camera's own storage in the Archive.
+
 ### Fixed
 
 - **Recorded bit rate**: Recorded counts only the cameras that are recording now, so it no longer equals Incoming.

@@ -214,7 +214,7 @@
         { "name": "Bookmarks: search and a list", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The Smart Client searches bookmarks across cameras and lists them. Milestone's interface offers the search; OpenXClient shows them on the timeline only.", "source": "6.13" },
         { "name": "Search: motion, smart search, people and vehicles", "client": "sc", "status": "missing", "plan": "not planned", "effort": "extreme", "text": "No documented protocol for it was found; Smart Client does it through Milestone's .NET libraries (not verified in detail)." },
         { "name": "Sequence explorer", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "The recordings of a camera are read already (previous and next recording)." },
-        { "name": "Retrieve recordings from the camera's own storage", "client": "sc", "status": "missing", "plan": "planned", "effort": "low", "text": "Cameras have the task RetrieveEdgeStorage in Config REST; a rule can retrieve them.", "source": "openapi" }
+        { "name": "Retrieve recordings from the camera's own storage", "client": "sc", "status": "built", "text": "In the Archive: the recording server fetches the recordings of a span (the export marks, or a minute round the time shown, at most 24 hours) from the selected camera, where it keeps recordings on its own storage and the user's role has Retrieve remote recordings on it; the round button of the tasks shows it meanwhile, Activity how it ended.", "where": "api/edge.rs, retrieve.js; /api/cameras/{id}/retrieve", "docs": "viewing/archive/#recordings-from-the-camera" }
       ]
     },
     {
