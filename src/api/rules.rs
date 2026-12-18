@@ -17,7 +17,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{header, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde_json::{json, Map, Value};
 
@@ -1298,6 +1299,237 @@ fn values_of(stored: &Value) -> Map<String, Value> {
         values.insert(k.clone(), v.clone());
     }
     values
+}
+
+// ---------- a file of rules: export and import
+
+/// What an exported file says it is, and the version of its shape.
+const FILE_KIND: &str = "rules";
+const FILE_VERSION: u64 = 1;
+/// The most rules of one file: they are checked, then written one after the other.
+const IMPORT_AT_MOST: usize = 200;
+/// The most rules named in one export.
+const EXPORT_IDS_AT_MOST: usize = 500;
+/// Exports, looks at a file and imports together, per user and minute: each reads every rule, a
+/// look sends look-aheads for every rule of the file, and an import writes up to 200 rules.
+const FILES_A_MINUTE: u32 = 6;
+
+fn rules_word(n: usize) -> String {
+    format!("{n} rule{}", if n == 1 { "" } else { "s" })
+}
+
+/// `GET /api/rules/export?ids=`: the rules as the list hands them over (stored, without `relations`
+/// and keys named like a secret), as one JSON file; `ids` (comma between) chooses some, else all.
+/// One Activity entry.
+pub async fn export(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
+    super::not_too_often(&me.user, "rule files", FILES_A_MINUTE)?;
+    let asked: Vec<&str> = q.get("ids").map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
+    if asked.len() > EXPORT_IDS_AT_MOST {
+        return Err(bad(format!("At most {EXPORT_IDS_AT_MOST} rules are exported at once.")));
+    }
+    let ids = asked.into_iter().map(|id| guid(id, "a rule")).collect::<Result<Vec<_>, _>>()?;
+    let mut rules: Vec<Value> = rules_readable(&app, &me).await?.into_iter().filter(|r| ids.is_empty() || r["id"].as_str().is_some_and(|id| ids.iter().any(|x| x.eq_ignore_ascii_case(id)))).collect();
+    if !ids.is_empty() && rules.is_empty() {
+        return Err(not_found("These rules"));
+    }
+    for r in &mut rules {
+        if let Some(o) = r.as_object_mut() {
+            o.remove("relations");
+        }
+        super::events::without_hidden(r);
+    }
+    app.store.audit(&me.user, "Rules exported", &format!("{} as JSON", rules_word(rules.len())), true);
+    let file = json!({ "openxclient": FILE_KIND, "version": FILE_VERSION, "rules": rules });
+    let name = format!("rules {}.json", chrono::Local::now().format("%Y-%m-%d"));
+    let text = serde_json::to_string_pretty(&file).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The file could not be written: {e}")))?;
+    Ok(([(header::CONTENT_TYPE, "application/json; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], text).into_response())
+}
+
+/// What is to become of one rule of a file.
+enum Plan {
+    /// Made as a new rule, switched off.
+    New(Map<String, Value>),
+    /// Written over the rule of this id, which is switched off first.
+    Replaces { id: String, was: String, body: Map<String, Value> },
+    /// The rule of this id is so already, and off.
+    Same { id: String },
+    /// Not written: why.
+    Refused { id: Option<String>, why: String },
+}
+
+/// The rules of a file of the export's shape; a file of another shape, or of too many rules, is refused whole.
+fn rules_of(file: &Value) -> Result<&Vec<Value>, ApiError> {
+    if file["openxclient"] != FILE_KIND {
+        return Err(bad("This is not a file of rules that OpenXClient exported."));
+    }
+    if file["version"].as_u64() != Some(FILE_VERSION) {
+        return Err(bad(format!("This file is of another version: OpenXClient reads files of version {FILE_VERSION}.")));
+    }
+    let rules = file["rules"].as_array().ok_or_else(|| bad("This file holds no list of rules."))?;
+    if rules.is_empty() {
+        return Err(bad("This file holds no rules."));
+    }
+    if rules.len() > IMPORT_AT_MOST {
+        return Err(bad(format!("This file holds {} rules: at most {IMPORT_AT_MOST} are imported at once.", rules.len())));
+    }
+    Ok(rules)
+}
+
+/// The values a rule of a file gives: its start and its stop, as of a stored rule (`values_of`);
+/// its id, its switch, Milestone's bookkeeping and keys named like a secret are not taken.
+fn file_values(raw: &Value) -> Map<String, Value> {
+    let mut raw = raw.clone();
+    super::events::without_hidden(&mut raw);
+    values_of(&raw)
+}
+
+/// What becomes of every rule of a file, checked as a new or a changed rule is (`checked_rule`), each
+/// against the rules Milestone has now (`stored`). A rule that names something Milestone does not
+/// have (deleted, of another system, or not to be seen by this user) is refused before it is checked.
+/// Nothing is written.
+async fn plan(app: &App, me: &Me, rules: &[Value], stored: &[Value]) -> Vec<(String, Plan)> {
+    let values: Vec<Map<String, Value>> = rules.iter().map(file_values).collect();
+    let links: Vec<Value> = values.iter().flat_map(|v| links_of(&Value::Object(v.clone()))).collect();
+    let (_, why) = names_and_why(me, &links).await;
+    let mut seen: Vec<String> = vec![];
+    let mut out = vec![];
+    for (raw, values) in rules.iter().zip(values) {
+        let name = raw["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("(no name)").to_string();
+        let known = raw["id"].as_str().and_then(|id| guid(id, "a rule").ok()).and_then(|id| stored.iter().find(|r| r["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&id))).map(|r| (id, r)));
+        let id = known.as_ref().map(|(id, _)| id.clone());
+        let refuse = |why: String| (name.clone(), Plan::Refused { id: id.clone(), why });
+        if !raw.is_object() {
+            out.push(refuse("This is not a rule.".into()));
+            continue;
+        }
+        if let Some(id) = &id {
+            if seen.contains(id) {
+                out.push(refuse("The file names this rule twice.".into()));
+                continue;
+            }
+            seen.push(id.clone());
+        }
+        let gone = links_of(&Value::Object(values.clone())).into_iter().find_map(|l| { let id = l["id"].as_str()?.to_lowercase(); why.get(&id).map(|w| format!("{} The id: {id}.", w.as_str().unwrap_or(""))) });
+        if let Some(why) = gone {
+            out.push(refuse(why));
+            continue;
+        }
+        let body = match checked_rule(app, me, &values).await {
+            Ok(body) => body,
+            Err(e) => {
+                out.push(refuse(super::Why::why(&e)));
+                continue;
+            }
+        };
+        out.push(match known {
+            None => (name, Plan::New(body)),
+            Some((id, before)) if changes_of(before, &body).is_empty() && before["enabled"] == false => (name, Plan::Same { id }),
+            Some((id, before)) => (name, Plan::Replaces { id, was: before["name"].as_str().unwrap_or("").to_string(), body }),
+        });
+    }
+    out
+}
+
+/// What became of one rule, for the page: `{name, outcome, id?, was?, said?, made?}`.
+fn told(name: &str, outcome: &str, more: Value) -> Value {
+    let mut v = json!({ "name": name, "outcome": outcome });
+    if let (Some(o), Some(more)) = (v.as_object_mut(), more.as_object()) {
+        o.extend(more.iter().filter(|(_, x)| !x.is_null()).map(|(k, x)| (k.clone(), x.clone())));
+    }
+    v
+}
+
+/// `POST /api/rules/import` with a file as `export` writes it (`{openxclient: "rules", version: 1,
+/// rules}`). With `?look` it only says what would become of each rule: `new`, `replaces` (`was`: the
+/// name of the rule now), `unchanged` or `refused` (`said`). Without, it checks the file again and
+/// writes one rule after the other, through the paths of the other routes, every rule switched off:
+/// a new one is made switched off (`make`), one that replaces a rule switches that rule off and then
+/// writes it whole (`patch_whole`), or makes it anew where Milestone does not take the change in
+/// place (`make_anew`). Answers `created`, `changed`, `made anew`, `unchanged`, `refused`, `failed`
+/// or `not done` for each. A rule Milestone then cannot read stops the import, and so does the stop
+/// of the service; what was written stays, and Activity names every rule with its outcome.
+pub async fn import(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>, Json(file): Json<Value>) -> R {
+    let look = q.contains_key("look");
+    let rules = rules_of(&file)?;
+    super::not_too_often(&me.user, "rule files", FILES_A_MINUTE)?;
+    if !look {
+        // However many rules it writes, an import counts once among the rule changes.
+        super::not_too_often(&me.user, "rule changes", WRITES_A_MINUTE)?;
+    }
+    let stored = rules_readable(&app, &me).await?;
+    let planned = plan(&app, &me, rules, &stored).await;
+    if look {
+        let said: Vec<Value> = planned.iter().map(|(name, p)| match p {
+            Plan::New(_) => told(name, "new", Value::Null),
+            Plan::Replaces { id, was, .. } => told(name, "replaces", json!({ "id": id, "was": was })),
+            Plan::Same { id } => told(name, "unchanged", json!({ "id": id })),
+            Plan::Refused { id, why } => told(name, "refused", json!({ "id": id, "said": why })),
+        }).collect();
+        return Ok(Json(json!({ "rules": said })));
+    }
+    let mut said = vec![];
+    let mut stopped: Option<String> = None;
+    let total = planned.len();
+    for (name, p) in planned {
+        if let Some(why) = &stopped {
+            said.push(told(&name, "not done", json!({ "said": why })));
+            continue;
+        }
+        if super::stopping() {
+            stopped = Some("The service is stopping.".into());
+            said.push(told(&name, "not done", json!({ "said": "The service is stopping." })));
+            continue;
+        }
+        let (outcome, more, error) = match p {
+            Plan::Same { id } => ("unchanged", json!({ "id": id }), None),
+            Plan::Refused { id, why } => {
+                let action = if id.is_some() { "Rule changed" } else { "Rule created" };
+                note_refused(&app, &me.user, action, &format!("{name}; imported"), &why);
+                ("refused", json!({ "id": id, "said": why }), None)
+            }
+            Plan::New(body) => match make(&app, &me, &body, false, "Rule created", &name, "; imported").await {
+                Ok(id) => ("created", json!({ "id": id }), None),
+                Err(e) => ("failed", json!({ "made": e.1["made"] }), Some(e)),
+            },
+            Plan::Replaces { id, was, body } => match replace_one(&app, &me, &id, &was, body).await {
+                Ok(Some(new)) => ("made anew", json!({ "id": new, "was": was }), None),
+                Ok(None) => ("changed", json!({ "id": id, "was": was }), None),
+                Err(e) => ("failed", json!({ "id": id, "was": was, "made": e.1["made"] }), Some(e)),
+            },
+        };
+        let mut one = told(&name, outcome, more);
+        if let Some(e) = error {
+            one["said"] = json!(super::Why::why(&e));
+            if e.1.get("unreadable").is_some() {
+                stopped = Some("Milestone cannot read its rules since a rule of this file was written.".into());
+            }
+        }
+        said.push(one);
+    }
+    if let Some(why) = &stopped {
+        let left: Vec<String> = said.iter().filter(|x| x["outcome"] == "not done").map(|x| format!("“{}”", x["name"].as_str().unwrap_or(""))).collect();
+        app.store.audit(&me.user, "Rules import stopped", &format!("{} of {total} done; {why} Not done: {}", rules_word(total - left.len()), left.join(", ")), false);
+    }
+    Ok(Json(json!({ "rules": said, "stopped": stopped })))
+}
+
+/// A rule of a file written over the rule `id` (called `was`): switched off first, so that its new
+/// shape is never live, then written whole; made anew where Milestone does not take that in place.
+/// Answers the new id when it was made anew.
+async fn replace_one(app: &App, me: &Me, id: &str, was: &str, body: Map<String, Value>) -> Result<Option<String>, ApiError> {
+    let before = read_rule(app, me, id).await?;
+    let was = before["name"].as_str().unwrap_or(was).to_string();
+    if before["enabled"] != false {
+        let off = me.client.call(Method::PATCH, &format!("rules/{id}"), Some(json!({ "enabled": false }))).await;
+        note(app, &me.user, "Rule changed", &format!("{was}: enabled: true -> false; imported"), &off);
+        off.map_err(refused)?;
+        read_back(app, me, id, &was).await?;
+    }
+    match patch_whole(app, me, id, &was, &before, body.clone(), "; imported").await {
+        Ok(_) => Ok(None),
+        Err(e) if e.0 == StatusCode::CONFLICT && e.1["replace"] == true => Ok(Some(make_anew(app, me, id, &was, &body, false, "; imported").await?.0)),
+        Err(e) => Err(e),
+    }
 }
 
 /// `DELETE /api/rules/{id}`

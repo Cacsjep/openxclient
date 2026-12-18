@@ -100,6 +100,36 @@ group, and to change it here you choose another event first.
 for one of the rules Milestone made at its installation ("Default …") it also says that Milestone does not make it
 again.
 
+### Rules in a file
+
+The **⋯** button at the end of the row of the list of rules has **Export…** and **Import…**. **Export…** saves the rules as
+one JSON file, "rules <date>.json": all of them, or those you chose in the tree with **Ctrl** or **Shift** (their menu
+then says **Export N rules…**). The menu of a rule has **Export…** for that rule alone. Every export is written to
+[Activity](../activity-log/).
+
+The file holds each rule as Milestone stores it, with the ids of what it names (cameras, events, time profiles, …), so
+you can copy a rule in the file, change its name and its ids by hand and bring it back:
+
+```json
+{ "openxclient": "rules", "version": 1, "rules": [ { "id": "…", "name": "…", "startRuleType": "Event", … } ] }
+```
+
+**Import…** takes such a file of up to 200 rules and at most 2 MB. Before anything is written, a dialog lists every rule
+with what would become of it:
+
+- **New**: the rule has no id, or an id that is no rule of this system. It is made as a new rule.
+- **Replaces**: its id is a rule of this system, which is switched off and then given the rule of the file. Where
+  Milestone does not take the change in place (an action with devices the rule did not have), the rule is made anew
+  with a new id and the old one deleted.
+- **Unchanged**: the rule is so already, and switched off.
+- **Not imported**: why, as when a rule is made by hand. A rule that names something this system does not have (or you
+  may not see) says so with the id; nothing is written for it.
+
+Only the start and the stop of a rule are taken from the file; its id, its switch and what Milestone keeps for itself
+are not. **Every imported rule arrives switched off**, also one that replaces a rule that was on: look at it, then
+switch it on. **Import N rules** writes them one after the other, each read back as a rule made by hand, and each with
+its entry in Activity ending "; imported". When not every rule went in, a list says what came of each.
+
 ### When Milestone cannot read its rules
 
 If Milestone stores a rule in a shape it cannot read back, it answers no reading of its rules at all any more

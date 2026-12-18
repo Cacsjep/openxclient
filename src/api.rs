@@ -1068,7 +1068,15 @@ pub fn jobs_running() -> Vec<String> {
 /// Before the service ends: waits, `limit` at most, for the requests that are still changing
 /// something, and says in the log which ones those are.
 pub async fn finish_jobs(limit: Duration) {
+    STOPPING.store(true, std::sync::atomic::Ordering::Relaxed);
     finish(limit, jobs_running).await
+}
+
+/// Set when the service begins to end: a request that writes many things one after the other (an
+/// import of rules) starts no further one, and answers with what it did.
+static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn stopping() -> bool {
+    STOPPING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 async fn finish(limit: Duration, running: impl Fn() -> Vec<String>) {
@@ -3323,6 +3331,8 @@ pub fn routes() -> Router<App> {
         .route("/api/rules/draft", post(rules::draft))
         .route("/api/rules/draft/stop", post(rules::draft_stop))
         .route("/api/rules/stops", get(rules::stop_table))
+        .route("/api/rules/export", get(rules::export))
+        .route("/api/rules/import", post(rules::import))
         .route("/api/rules/{id}", get(rules::one).put(rules::change).delete(rules::remove))
         .route("/api/rules/{id}/replace", post(rules::replace))
         .route("/api/rules/{id}/copy", post(rules::copy))
@@ -8218,6 +8228,114 @@ mod tests {
         // No look-ahead ever carried a stop.
         let looked = drafts.lock().unwrap().clone();
         assert!(!looked.is_empty() && looked.iter().all(|b| !b.contains("stopRuleType") && !b.contains("timerTime") && !b.contains("stopActions")), "{looked:?}");
+    }
+
+    #[tokio::test]
+    async fn rules_are_exported_as_one_file_and_imported_switched_off_through_the_paths_of_the_other_routes() {
+        let (milestone, writes, drafts) = rule_milestone();
+        let (app, at) = served("rules-files", Some(&milestone), true).await;
+        // A user of its own: other tests write rules as "tester" in the same minute.
+        sign_in(&app, "tok-files", "filer", true, &milestone);
+        let me = [("Cookie", "oxc_session=tok-files"), ("Content-Type", "application/json")];
+        let entries = |action: &str| app.store.audit_page(action, 0, 50).0.into_iter().filter(|a| a.action == action).map(|a| (a.detail, a.success)).collect::<Vec<_>>();
+        let json_of = |s: &str| serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+
+        // The export is the stored rules as the list has them, in one file, and an entry in Activity.
+        let (status, head, body) = ask_whole(at, "GET", &format!("/api/rules/export?ids={RULE1}"), &me, "").await;
+        assert_eq!(status, 200, "{head}");
+        assert!(header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"rules ") && d.ends_with(".json\"")), "{head}");
+        let file: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((&file["openxclient"], &file["version"], file["rules"].as_array().map(Vec::len)), (&json!("rules"), &json!(1), Some(1)), "{file}");
+        assert_eq!((&file["rules"][0]["id"], file["rules"][0].get("relations")), (&json!(RULE1), None));
+        assert_eq!(entries("Rules exported"), [("1 rule as JSON".to_string(), true)]);
+        assert_eq!(ask(at, "GET", "/api/rules/export?ids=gate", &me, "").await, (400, "This is not the id of a rule".into()));
+        assert!(writes.lock().unwrap().is_empty());
+
+        // A file of another shape, or of too many rules, is refused whole.
+        let stored = file["rules"][0].clone();
+        let file_of = |rules: Vec<Value>| json!({ "openxclient": "rules", "version": 1, "rules": rules }).to_string();
+        assert_eq!(ask(at, "POST", "/api/rules/import?look", &me, &json!({ "rules": [stored] }).to_string()).await, (400, "This is not a file of rules that OpenXClient exported.".into()));
+        assert_eq!(ask(at, "POST", "/api/rules/import?look", &me, &json!({ "openxclient": "rules", "version": 2, "rules": [stored] }).to_string()).await.0, 400);
+        assert_eq!(ask(at, "POST", "/api/rules/import", &me, &file_of(vec![stored.clone(); 201])).await, (400, "This file holds 201 rules: at most 200 are imported at once.".into()));
+
+        // The look says what would become of each rule and writes nothing: the stored one changed replaces it, one without an id is
+        // new, one Milestone would not take and one that names a time profile it does not have are refused.
+        let mut changed = stored.clone();
+        changed["start.CreateLogEntry.Text"] = json!("gate again");
+        let mut new = stored.clone();
+        for k in ["id", "relations", "lastModified"] {
+            new.as_object_mut().unwrap().remove(k);
+        }
+        new["name"] = json!("Log it");
+        new["password"] = json!("imported-secret-417");
+        let mut empty = new.clone();
+        empty["name"] = json!("Empty text");
+        empty["start.CreateLogEntry.Text"] = json!(" ");
+        let mut gone = new.clone();
+        gone["name"] = json!("Office");
+        gone["withinTimeProfile"] = json!(true);
+        gone["withinTimeProfile.TimeProfile"] = json!({ "type": "timeProfiles", "id": PROFILE.replace("01", "02") });
+        let four = file_of(vec![changed, new, empty, gone]);
+        let (status, looked) = ask_json(at, "POST", "/api/rules/import?look", &me, &four).await;
+        assert_eq!(status, 200, "{looked}");
+        let outcomes = |said: &Value| said["rules"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["outcome"].as_str().unwrap().to_string())).collect::<Vec<_>>();
+        assert_eq!(outcomes(&looked), [("Log the gate".into(), "replaces".into()), ("Log it".into(), "new".into()), ("Empty text".into(), "refused".into()), ("Office".into(), "refused".into())]);
+        assert_eq!(looked["rules"][0]["was"], "Log the gate");
+        assert!(looked["rules"][3]["said"].as_str().unwrap().starts_with("Milestone has no time profile of this id"), "{looked}");
+        assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
+
+        // The import writes them one after the other: the replaced rule switched off first, then written whole; the new one made
+        // switched off; the refused ones not at all. Each is in Activity with "; imported".
+        let (status, done) = ask_json(at, "POST", "/api/rules/import", &me, &four).await;
+        assert_eq!(status, 200, "{done}");
+        assert_eq!(outcomes(&done), [("Log the gate".into(), "changed".into()), ("Log it".into(), "created".into()), ("Empty text".into(), "refused".into()), ("Office".into(), "refused".into())]);
+        let w = writes.lock().unwrap().drain(..).collect::<Vec<_>>();
+        assert_eq!(w.iter().map(|(what, _)| what.as_str()).collect::<Vec<_>>(), [&format!("PATCH rules/{RULE1}"), &format!("PATCH rules/{RULE1}"), "POST rules", &format!("PATCH rules/{RULE_NEW}"), &format!("PATCH rules/{RULE_NEW}")]);
+        assert_eq!(json_of(&w[0].1), json!({ "enabled": false }));
+        assert_eq!((&json_of(&w[1].1)["start.CreateLogEntry.Text"], json_of(&w[1].1).get("enabled"), json_of(&w[1].1).get("id")), (&json!("gate again"), None, None));
+        assert_eq!((&json_of(&w[2].1)["failoverActive"], &json_of(&w[2].1)["failoverInactive"]), (&json!(true), &json!(true)));
+        assert_eq!(json_of(&w[3].1), json!({ "enabled": false }));
+        assert!(w.iter().all(|(_, b)| !b.contains("imported-secret-417")));
+        assert_eq!(entries("Rule changed"), [
+            ("Log the gate: start.CreateLogEntry.Text: \"gate\" -> \"gate again\"; imported".to_string(), true),
+            ("Log the gate: enabled: true -> false; imported".to_string(), true),
+        ]);
+        let created = entries("Rule created");
+        assert!(created.contains(&("Log it; created switched off; imported".to_string(), true)), "{created:?}");
+        assert!(created.iter().any(|(d, ok)| d.starts_with("Empty text; imported (") && !ok), "{created:?}");
+        assert!(created.iter().any(|(d, ok)| d.starts_with("Office; imported (Milestone has no time profile of this id") && !ok), "{created:?}");
+        assert!(!app.store.audit_page("", 0, 200).0.iter().any(|a| a.detail.contains("imported-secret-417")));
+        assert!(!crate::log::seen().iter().any(|l| l.contains("imported-secret-417")));
+
+        // A rule Milestone does not change in place is made anew, switched off, and the old one deleted.
+        let mut recording = stored.clone();
+        recording["startActions"] = json!("StartRecording");
+        recording.as_object_mut().unwrap().remove("start.CreateLogEntry.Text");
+        let (status, done) = ask_json(at, "POST", "/api/rules/import", &me, &file_of(vec![recording])).await;
+        assert_eq!((status, &done["rules"][0]["outcome"], &done["rules"][0]["id"]), (200, &json!("made anew"), &json!(RULE_NEW)), "{done}");
+        let w = writes.lock().unwrap().drain(..).map(|(what, _)| what).collect::<Vec<_>>();
+        assert_eq!(w, [format!("PATCH rules/{RULE1}"), format!("PATCH rules/{RULE1}"), "POST rules".into(), format!("PATCH rules/{RULE_NEW}"), format!("PATCH rules/{RULE_NEW}"), format!("DELETE rules/{RULE1}")]);
+        assert_eq!(entries("Rule made anew"), [(format!("Log the gate (was {RULE1}); created switched off; imported"), true)]);
+        assert_eq!(entries("Rule deleted"), [("Log the gate: replaced by the rule made anew; imported".to_string(), true)]);
+
+        // No look-ahead ever carried a stop.
+        assert!(drafts.lock().unwrap().iter().all(|b| !b.contains("stopRuleType") && !b.contains("stopActions")));
+    }
+
+    #[tokio::test]
+    async fn exports_looks_and_imports_of_rules_are_limited_per_user_and_minute() {
+        let (milestone, writes, _drafts) = rule_milestone();
+        let (app, at) = served("rules-files-limits", Some(&milestone), true).await;
+        sign_in(&app, "tok-file-limits", "filelimits", true, &milestone);
+        let me = [("Cookie", "oxc_session=tok-file-limits"), ("Content-Type", "application/json")];
+        let file = json!({ "openxclient": "rules", "version": 1, "rules": [{ "name": "Nothing to start" }] }).to_string();
+        for _ in 0..3 {
+            assert_eq!(ask(at, "GET", "/api/rules/export", &me, "").await.0, 200);
+            assert_eq!(ask(at, "POST", "/api/rules/import?look", &me, &file).await.0, 200);
+        }
+        assert_eq!(ask(at, "POST", "/api/rules/import", &me, &file).await, (429, "Too many requests of this kind. Wait a moment".into()));
+        assert_eq!(ask(at, "GET", "/api/rules/export", &me, "").await.0, 429);
+        assert!(writes.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

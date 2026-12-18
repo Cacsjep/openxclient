@@ -3,7 +3,7 @@
 // alarm definitions have pages of their own (rulewiz.js, alarmdefs.js). Everything is read and written with the user's own
 // login: Milestone decides who may see and change what.
 import { h, fill, toast, findToggle, byNameOf, when, plural } from './util.js';
-import { get, post, put, del } from './api.js';
+import { get, post, put, del, download } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
 import { confirmDialog, formDialog, keepFocus, menuAt, said, working } from './ui.js';
@@ -119,8 +119,16 @@ export function rxActions(n) {
 }
 /** The right mouse button and the menu key on a row of a list open the menu the same thing has in the tree. */
 export const rowMenu = (kind, item) => (e) => { e.preventDefault(); menuAt(e.clientX, e.clientY, rxActions({ kind: 'rxitem', rxKind: kind, item }), item.name); };
-/** Rules and alarm definitions hang their own new, copy and delete in here (rulewiz.js, alarmdefs.js). */
-export const hooks = { create: {}, copy: {}, remove: {}, page: {}, list: {}, more: {} };
+/**
+ * Rules and alarm definitions hang their own new, copy and delete in here (rulewiz.js, alarmdefs.js). `chosen()` gives the rules
+ * chosen in the tree with Ctrl or Shift (tree.js).
+ */
+export const hooks = { create: {}, copy: {}, remove: {}, page: {}, list: {}, more: {}, chosen: () => [] };
+
+/** The rules as one JSON file, as the service hands it over: `ids` some of them, else all (AGENTS.md 6.17). */
+export async function exportRules(ids = []) {
+  try { await download(`rules/export${ids.length ? `?ids=${ids.join(',')}` : ''}`); } catch (e) { toast(e.message, { kind: 'bad' }); }
+}
 
 /** The mark of something that is switched off. */
 export const offMark = () => said('minuscircle', 'Off', 'off');
