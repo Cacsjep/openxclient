@@ -2384,7 +2384,8 @@ devices of an own simulated hardware, each read back):
 - [M] `RecorderStatusService2.asmx`, namespace `http://videoos.net/2/XProtectCSRecorderStatus2`, token
   in the body only: `GetRecorderStatus`, `GetRecordingStorageStatus`, `GetArchiveStorageStatus`,
   `GetCurrentDeviceStatus` (at most 500 ids per call), `GetVideoDeviceStatistics` (bit rate, frames per
-  second, resolution, format per stream).
+  second, resolution, format per stream). [M] 2026 R2, 2026-12-18: its `BPS` is **bits** per second (eight times
+  `ImageSizeInBytes` × `FPS` on all eleven recorded streams of the test system); the service keeps bytes and divides by 8.
 - [M] 2026 R2, 2026-12-18 (one read with the service's recorder token): `GetCurrentDeviceStatus` with the ids of inputs and
   outputs answers `InputDeviceStatusArray` / `OutputDeviceStatusArray`, each `<InputDeviceStatus>` / `<OutputDeviceStatus>` with
   `Time`, `DeviceId`, `IsChange`, `Enabled`, `Started`, `Error`, `ErrorNotLicensed`, `ErrorNoConnection` and **`State`**. Seen:

@@ -29,6 +29,7 @@ short line in plain words (what the user gets, not how).
 
 ### Fixed
 
+- The bit rates of cameras and recording servers (Overview, statistics, stream figures) were eight times too high: Milestone gives bits per second, not bytes.
 - A zoomed live picture asks for the camera's largest stream; it stayed on the default live stream, which may be the smallest.
 - A failover server was shown as not answering while it waited in standby: it is now asked at its failover service (port 8990), as the management server asks it, and shown as standing in while it serves for a recording server.
 - A recording server whose name this computer cannot resolve was reached through the management server only after a wait of about 2.6 seconds on every call: the lookup is now remembered for five minutes.
