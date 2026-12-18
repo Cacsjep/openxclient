@@ -7,7 +7,9 @@
   Sends exactly four commands to <Server>/XProtectMobile/Communication, one after the other:
     Connect          a session with a Diffie-Hellman key exchange (2048-bit prime, as the web SDK of Milestone)
     LogIn            the typed login, user name and password encrypted with the shared key (AES-256-CBC)
-    GetServerStatus  once, without parameters
+    GetServerStatus  once, without parameters; with -AskAllUsers once more, with the parameter UserId set to the
+                     zero GUID (read in the server's code: a status asked with a UserId is not blanked, and the zero
+                     GUID keeps every user), to see whether names and ids come then
     Disconnect       always, also after a failure, once a session exists
   Nothing else is sent, and nothing that changes a setting.
 
@@ -32,13 +34,18 @@
 .PARAMETER AcceptUntrusted
   Accept a certificate this computer does not trust (the self-signed one the mobile server makes).
 
+.PARAMETER AskAllUsers
+  Ask GetServerStatus a second time with UserId = 00000000-0000-0000-0000-000000000000 and say how many users came
+  with a name and an id other than zero (names still cut to two letters).
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\probe-mobile.ps1 -Server https://vms.example:8082 -AcceptUntrusted
 #>
 param(
     [string]$Server,
     [ValidateSet('Basic', 'Windows')][string]$LoginType = 'Basic',
-    [switch]$AcceptUntrusted
+    [switch]$AcceptUntrusted,
+    [switch]$AskAllUsers
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,6 +120,8 @@ $script:Secrets = New-Object System.Collections.Generic.List[string]
 function Hide-Text([string]$t) {
     if (-not $t) { return $t }
     foreach ($s in $script:Secrets) { if ($s -and $s.Length -ge 6) { $t = $t.Replace($s, '<secret>') } }
+    # An id other than the zero GUID is shown as <id>: whether one came is what counts, not which.
+    $t = [regex]::Replace($t, '(?i)\b(?!0{8}-0{4}-0{4}-0{4}-0{12})[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', '<id>')
     $t = [regex]::Replace($t, '\b(?:\d{1,3}\.){3}\d{1,3}\b', 'x.x.x.x')
     $t = [regex]::Replace($t, '(?i)(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])', [Text.RegularExpressions.MatchEvaluator] {
             param($m) if ($m.Value -match '::|[a-f]' -or $m.Value.Split(':').Count -ge 5) { 'x:x::x' } else { $m.Value } })
@@ -323,6 +332,21 @@ try {
     $r = Send-Command 'GetServerStatus' ([ordered]@{})
     if ($r.Result -ne 'OK') { Write-Host "GetServerStatus was refused: $(Get-Why $r)" }
     Show-Status $r.Xml
+
+    if ($AskAllUsers) {
+        $r = Send-Command 'GetServerStatus' ([ordered]@{ UserId = '00000000-0000-0000-0000-000000000000' })
+        if ($r.Result -ne 'OK') { Write-Host "GetServerStatus with UserId was refused: $(Get-Why $r)" }
+        else {
+            $zero = '00000000-0000-0000-0000-000000000000'
+            $users = @($r.Xml.SelectNodes('//*[local-name()="User"]'))
+            $named = @($users | Where-Object { $_.GetAttribute('Name') -or $_.SelectSingleNode('*[local-name()="Name"]') }).Count
+            $ids = @($users | Where-Object { $_.GetAttribute('Id') -and $_.GetAttribute('Id') -ne $zero }).Count
+            $cams = @($r.Xml.SelectNodes('//*[local-name()="Connection"]') | Where-Object { $_.GetAttribute('CameraId') -and $_.GetAttribute('CameraId') -ne $zero }).Count
+            Write-Host ''
+            Write-Host "With UserId = zero GUID: $($users.Count) users, $named with a name, $ids with an id other than zero; $cams connections with a camera id"
+            Show-Status $r.Xml
+        }
+    }
 } finally {
     if ($connected) {
         try { $d = Send-Command 'Disconnect' ([ordered]@{}); Write-Host "Disconnect: $($d.Result)" } catch { Write-Host "Disconnect failed: $(Hide-Text $_.Exception.Message)" }
