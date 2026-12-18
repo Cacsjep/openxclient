@@ -4,8 +4,8 @@ description: Widgets instead of a camera in OpenXClient. Buttons, a clock, alarm
 ---
 
 A **dashboard** shows widgets instead of a camera: buttons, a clock with a note, the open alarms, the state of the
-recording servers or cameras, an audio stream and a picture. It is drawn in its shape (wide, classic, square or
-upright) as large as its place allows, so the widgets keep their places inside it.
+recording servers or cameras, an audio stream and a picture. It is always drawn
+16:9, as large as its place allows, so the widgets keep their places inside it.
 
 Dashboards are OpenXClient's own. Members of the Administrators role in Milestone make them and choose the roles whose
 members see each one; administrators see them all.
@@ -14,7 +14,7 @@ members see each one; administrators see them all.
 
 1. In the Configuration, choose **Visuals** on the rail and open **Dashboards**.
 2. Press **New dashboard** and give it a name. Its page opens.
-3. Choose its **Shape**, and under **Who sees it** press **Choose roles…** to tick the roles whose members see it. With
+3. Under **Who sees it** press **Choose roles…** to tick the roles whose members see it. With
    no role ticked, only administrators see it.
 4. **Add widget** puts the chosen widget into the first free place. When there is none, a message asks you to make
    room first.

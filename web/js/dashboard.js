@@ -21,9 +21,8 @@ export const KINDS = {
   audio: { word: 'Audio stream', icon: 'mic', w: 8, h: 3 },
   image: { word: 'Image', icon: 'image', w: 8, h: 6 },
 };
-/** The shapes a dashboard is drawn in, wherever it shows: its widgets keep their proportions. */
-export const SHAPES = [['16:9', 'Wide (16:9)'], ['4:3', 'Classic (4:3)'], ['1:1', 'Square (1:1)'], ['9:16', 'Upright (9:16)']];
-const ratio = (shape) => { const [w, hh] = String(shape || '16:9').split(':').map(Number); return w > 0 && hh > 0 ? w / hh : 16 / 9; };
+/** A dashboard is always drawn 16:9, wherever it shows, so its widgets keep their proportions (owner's decision). */
+const RATIO = 16 / 9;
 const ACTIONS = [['event', 'Trigger a user-defined event'], ['activate', 'Activate an output'], ['deactivate', 'Deactivate an output'], ['trigger', 'Trigger an output']];
 
 /** Why an address is not shown, or '' when it may be: https, a host, no login in it, never this service or this computer
@@ -138,12 +137,12 @@ function drawWidget(w, { editing = false } = {}) {
   return { el: box, stop: () => stops.forEach((s) => s()) };
 }
 
-/** A dashboard as the Viewing mode draws it, in its shape and as large as its place allows. */
+/** A dashboard as the Viewing mode draws it, 16:9 and as large as its place allows. */
 function dashboardCell(d) {
   const widgets = (d?.widgets || []).map((w) => drawWidget(w));
   const board = h('div', { class: 'dash' }, widgets.map((w) => w.el));
   if (!widgets.length) board.append(h('div', { class: 'vw-empty' }, 'An empty dashboard'));
-  const el = h('div', { class: 'dash-fit', style: `--ar:${ratio(d?.shape)}` }, board);
+  const el = h('div', { class: 'dash-fit', style: `--ar:${RATIO}` }, board);
   return { el, destroy: () => widgets.forEach((w) => w.stop()) };
 }
 
@@ -176,14 +175,14 @@ function freePlace(widgets, kind) {
 }
 
 /**
- * The editor of a dashboard, on its page: the canvas in its shape, Add widget into the first free place, drag, the corner,
- * keys, the settings of the chosen widget. `changed(widgets)` is told every change. Answers { el, widgets(), shape(s),
+ * The editor of a dashboard, on its page: the canvas, Add widget into the first free place, drag, the corner,
+ * keys, the settings of the chosen widget. `changed(widgets)` is told every change. Answers { el, tools, widgets(),
  * load(widgets), check() }: `check()` says why a widget cannot be kept as it is, or ''.
  */
-export function dashboardEditor(start, { shape = '16:9', changed: told = () => {} } = {}) {
+export function dashboardEditor(start, { changed: told = () => {} } = {}) {
   let widgets = structuredClone(start || []);
   let chosen = null;
-  const canvas = h('div', { class: 'dash dash-edit', style: `--ar:${ratio(shape)}` });
+  const canvas = h('div', { class: 'dash dash-edit', style: `--ar:${RATIO}` });
   const side = h('div', { class: 'dash-side' });
   const wrap = h('div', { class: 'dash-canvas-wrap' }, canvas);
   const add = h('button', { type: 'button', class: 'pill' }, icon('plus'), 'Add widget');
@@ -251,11 +250,12 @@ export function dashboardEditor(start, { shape = '16:9', changed: told = () => {
   remove.addEventListener('click', drop);
   paint();
   choose(null, true);
-  const el = h('div', { class: 'dash-editor' }, h('div', { class: 'dash-bar' }, add, remove), h('div', { class: 'dash-work' }, wrap, side));
+  const el = h('div', { class: 'dash-editor' }, h('div', { class: 'dash-work' }, wrap, side));
   return {
     el,
+    /** Add widget and Remove widget, for the head row of the page. */
+    tools: [add, remove],
     widgets: () => structuredClone(widgets),
-    shape: (s) => canvas.style.setProperty('--ar', ratio(s)),
     /** What was saved or discarded: drawn anew, the chosen one let go. */
     load: (list) => { widgets = structuredClone(list || []); choose(null, true); paint(); },
     check: () => { for (const w of widgets) { const why = whyNot(w); if (why) { choose(w); return why; } } return ''; },

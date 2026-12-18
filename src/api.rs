@@ -6589,16 +6589,15 @@ mod tests {
         // Not for who is no administrator, reading included.
         assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask(at, "POST", all, &anna, &lobby.to_string()).await, (403, ADMIN_ONLY.into()));
-        // Checked: a page of this computer is never shown, a role must be Milestone's, a shape one of four.
+        // Checked: a page of this computer is never shown, a role must be Milestone's.
         let local = json!({ "name": "Local", "widgets": [{ "kind": "image", "url": "https://127.0.0.1:5290/" }] });
         assert_eq!(ask(at, "POST", all, &admin, &local.to_string()).await.0, 400);
         assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "Ghost", "roles": ["eeeeeeee-0000-4000-8000-000000000009"] }).to_string()).await, (400, "A role of this dashboard is not known to Milestone. Choose it again.".into()));
-        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "Tall", "shape": "2:1" }).to_string()).await.0, 400);
         assert!(app.store.dashboards().is_empty());
         let (status, made) = ask_json(at, "POST", all, &admin, &lobby.to_string()).await;
-        assert_eq!((status, &made["roles"], &made["shape"], &made["widgets"][0]["note"]), (200, &json!([XV_GUARDS]), &json!("16:9"), &json!("Night <b>shift</b>")), "{made}");
+        assert_eq!((status, &made["roles"], &made["widgets"][0]["note"]), (200, &json!([XV_GUARDS]), &json!("Night <b>shift</b>")), "{made}");
         assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "lobby" }).to_string()).await, (409, "A dashboard named “lobby” exists already.".into()));
-        let (_, night) = ask_json(at, "POST", all, &admin, &json!({ "name": "Night desk", "shape": "9:16" }).to_string()).await;
+        let (_, night) = ask_json(at, "POST", all, &admin, &json!({ "name": "Night desk" }).to_string()).await;
         // A user sees the dashboards of their roles, an administrator every one.
         let (_, seen) = ask_json(at, "GET", "/api/viewing/dashboards", &anna, "").await;
         assert_eq!(seen["items"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Lobby"]);
@@ -6621,10 +6620,10 @@ mod tests {
         assert_eq!(ask(at, "DELETE", &one(&copied["id"]), &admin, "").await.0, 404);
         assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of a dashboard is written to Milestone");
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Dashboard", 0, 20).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
-        assert_eq!(audit.iter().map(|(a, _, _)| a.as_str()).collect::<Vec<_>>(), ["Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard changed", "Dashboard changed", "Dashboard changed", "Dashboard copied", "Dashboard deleted"], "{audit:?}");
+        assert_eq!(audit.iter().map(|(a, _, _)| a.as_str()).collect::<Vec<_>>(), ["Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard created", "Dashboard changed", "Dashboard changed", "Dashboard changed", "Dashboard copied", "Dashboard deleted"], "{audit:?}");
         assert!(audit.iter().any(|(_, d, ok)| !ok && d.starts_with("Ghost (A role of this dashboard is not known")), "{audit:?}");
         assert!(audit.iter().any(|(_, d, ok)| !ok && d.ends_with("(A dashboard named “lobby” exists already)")), "{audit:?}");
-        assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Lobby: seen by Guards; 2 widgets; 16:9"), "{audit:?}");
+        assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Lobby: seen by Guards; 2 widgets"), "{audit:?}");
         assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Lobby: name: \"Lobby\" -> \"Front desk\"; seen by: \"Guards\" -> \"Guards, Night\""), "{audit:?}");
         assert!(audit.iter().any(|(_, d, ok)| !ok && d.starts_with("Front desk (This dashboard was changed by somebody else meanwhile")), "{audit:?}");
         assert!(audit.iter().any(|(_, d, ok)| *ok && d == "Front desk → Front desk 2"), "{audit:?}");

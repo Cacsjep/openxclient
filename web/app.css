@@ -1556,7 +1556,6 @@
   .dw-host { position: absolute; right: 10px; bottom: 10px; max-width: 60%; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   /* The editor on the page of a dashboard: the canvas in its shape, the chosen widget's settings beside it. */
   .dash-editor { display: flex; flex-direction: column; gap: 10px; }
-  .dash-bar { display: flex; gap: 8px; }
   .dash-work { display: flex; gap: 12px; align-items: flex-start; }
   .dash-canvas-wrap { flex: 1; min-width: 0; display: flex; justify-content: center; }
   .dash-edit { flex: none; width: min(100%, calc(62vh * var(--ar))); aspect-ratio: var(--ar); border-radius: var(--r); outline: 1px dashed var(--sep);
@@ -1572,7 +1571,7 @@
   .dash-colour { width: 22px; height: 22px; border-radius: 50%; border: 0; cursor: pointer; padding: 0; }
   .dash-colour[aria-checked="true"] { outline: 2px solid var(--text); outline-offset: 2px; }
   .dash-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
-  .dash-head > ak-field { width: 280px; } .dash-head > ak-select { width: 180px; }
+  .dash-head > ak-field { width: 280px; } .dash-head > .grow { flex: 1; }
   .dash-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .dash-target { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

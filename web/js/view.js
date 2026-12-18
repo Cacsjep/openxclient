@@ -182,7 +182,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let groups = [];
   let xgroups = null; // the views and their folders (Milestone's view groups); null: not read yet
   let xerror = '';
-  let dashes = null; // the dashboards this user sees ([{ id, name, shape }]); null: not read yet
+  let dashes = null; // the dashboards this user sees ([{ id, name }]); null: not read yet
   let board = null; // the dashboard of a tab of its own
   let xTimer = null; // the cameras, then the views, are asked for again after a failure
   let term = '';
