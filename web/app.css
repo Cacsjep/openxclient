@@ -1762,3 +1762,8 @@ polyline.mp-dshape { fill: none; }
 .mp-swb:hover { border-color: var(--sec); } .mp-swb[aria-checked='true'] { border-color: var(--text); } .mp-swb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mp-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .mp-area-view .mp-rows .mp-st { display: grid; place-items: center; width: 14px; }
+.mp-ics { gap: 6px; }
+.mp-icb { width: 30px; height: 30px; border-radius: 8px; border: 2px solid transparent; background: var(--group); color: var(--text); cursor: pointer; padding: 0; display: grid; place-items: center; }
+.mp-icb svg.mi { width: 17px; height: 17px; }
+.mp-icb:hover { border-color: var(--sec); } .mp-icb[aria-checked='true'] { border-color: var(--accent); color: var(--accent); } .mp-icb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mp-hic { display: inline-flex; }

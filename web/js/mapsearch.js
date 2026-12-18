@@ -48,7 +48,7 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
     if (places && text) {
       if (found?.text === text && found.items) group('Places', found.items, 'places');
       else if (busy) out.push(h('div', { class: 'mp-sg' }, 'Looking for places…'));
-      else out.push(h('div', { class: 'mp-sn mp-first' }, mi('place'), found?.text === text && found.said ? found.said : 'Press Enter to look for places with this name.'));
+      else out.push(h('div', { class: 'mp-sn mp-first' }, mi('pin'), found?.text === text && found.said ? found.said : 'Press Enter to look for places with this name.'));
       if (found?.text === text && found.items && !found.items.length) out.push(h('div', { class: 'mp-sn' }, 'No place has this name.'));
     }
     let any = flat.length > 0;
