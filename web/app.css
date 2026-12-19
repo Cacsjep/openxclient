@@ -667,7 +667,7 @@
   .pk-name { flex: 1.5 1 0; min-width: 0; overflow-wrap: anywhere; }
   .pk-sub { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--sec); overflow-wrap: anywhere; }
   .pk-row.note { cursor: default; color: var(--sec); font-style: italic; } .pk-row.note:hover { background: none; }
-  .pk-cap { flex: none; padding: 8px 10px 2px; font-size: 12px; font-weight: 500; color: var(--sec); }
+  .pk-cap { flex: none; padding: 8px 10px 2px; font-size: 12px; font-weight: 500; color: var(--sec); } .pk-cap.in { padding-left: 34px; } /* inside a folder: in line with its rows */
   .pk-note { flex: none; display: flex; align-items: center; gap: 8px; margin: 6px 10px; font-size: 12px; color: var(--sec); }
   .pk .picker-bar > .sec { font-size: 13px; text-align: right; }
   .link-said .pk-in { color: var(--sec); opacity: 0.8; }

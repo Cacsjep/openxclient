@@ -191,7 +191,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     for (const r of rows) {
       if (r.item.note) r.el.classList.add('note');
       if (r.depth === 0 && r.item.kids) group = null; // a heading of one folder never carries over into the next
-      if (r.item.group && r.item.group !== group) { group = r.item.group; kids.push(h('div', { class: 'pk-cap', role: 'presentation' }, group)); }
+      if (r.item.group && r.item.group !== group) { group = r.item.group; kids.push(h('div', { class: `pk-cap${r.depth ? ' in' : ''}`, role: 'presentation' }, group)); }
       kids.push(r.el);
     }
     const nothing = !rows.length && !(term && reading.size);
