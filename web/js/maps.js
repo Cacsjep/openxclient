@@ -263,25 +263,19 @@ export function mapPage(main, { chrome, param: id }) {
     } catch (e) { toast(e.message, { kind: 'bad' }); }
   }
 
-  // The cameras Milestone's Smart Map has in the part of the map in sight, copied with their place and view cone: after that they are
-  // cameras of this map like any other, and nothing follows Smart Map or goes back to it.
+  // Every camera Milestone's Smart Map has a place for, wherever the map stands, copied with its place and view cone: after that they
+  // are cameras of this map like any other, and nothing follows Smart Map or goes back to it. Those on the map already stay as they are.
   async function addFromSmartMap() {
-    if (plan.inSight(0, 0) === null) return toast('The map is not drawn yet.', { kind: 'warn' });
     let all = [];
     if (!(await working('Reading Smart Map…', async () => { all = (await get('viewitems/smartmap/cameras')).items || []; }))) return undefined;
     if (over || !main.isConnected) return undefined;
     const have = new Set(plan.items().cameras.map((c) => c.camera));
-    const here = all.filter((c) => plan.inSight(c.x, c.y));
-    const fresh = here.filter((c) => !have.has(c.id));
-    if (!fresh.length) return toast(!all.length ? 'No camera has a place in Smart Map.' : here.length ? 'The Smart Map cameras in sight are on this map already.' : 'Smart Map has no camera in this part of the map. Move it or zoom out.', { kind: 'warn' });
+    const fresh = all.filter((c) => !have.has(c.id));
+    if (!fresh.length) return toast(all.length ? 'All cameras of Smart Map are on this map already.' : 'No camera has a place in Smart Map.', { kind: 'warn' });
     const room = CAMERAS_AT_MOST - have.size;
-    const got = await pickDialog({ title: 'Add cameras from Smart Map', primary: 'Add', need: 'Tick at least one camera.', placeholder: 'Search cameras…', empty: 'No camera matches.', label: 'Cameras in sight', many: true,
-      picked: new Set(fresh.map((c) => c.id)), items: fresh.map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })),
-      run: (chosen) => { if (chosen.length > room) throw new Error(`A map holds at most ${CAMERAS_AT_MOST} cameras: ${room} more can be added.`); } });
-    if (!got?.length || over) return undefined;
-    const ids = new Set(got.map((c) => c.id));
-    plan.addPlaced(fresh.filter((c) => ids.has(c.id)));
-    return undefined;
+    if (fresh.length > room) return toast(`Smart Map has ${fresh.length} more cameras. A map holds at most ${CAMERAS_AT_MOST}: ${room} more can be added.`, { kind: 'bad' });
+    plan.addPlaced(fresh);
+    return toast(fresh.length === 1 ? 'One camera added from Smart Map' : `${fresh.length} cameras added from Smart Map`, { kind: 'ok' });
   }
 
   function paint() {
@@ -332,7 +326,7 @@ export function mapPage(main, { chrome, param: id }) {
     // What the plus in the left bar of the map offers.
     const adds = [
       { label: 'Add cameras…', icon: 'cctv', run: addCameras },
-      item.kind === 'geo' ? { label: 'Add cameras from Smart Map…', icon: 'map', run: addFromSmartMap } : null,
+      item.kind === 'geo' ? { label: 'Add all cameras from Smart Map', icon: 'map', run: addFromSmartMap } : null,
       { label: 'Add a link', icon: 'link', run: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) },
       { label: 'Add other item', icon: 'shapes', items: THINGS.map(([type, , many, , glyph]) => ({ label: `${many}…`, icon: glyph, run: () => addOther(type) })) },
       { label: 'Save this position…', icon: 'star', run: savePosition },

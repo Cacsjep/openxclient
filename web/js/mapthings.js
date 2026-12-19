@@ -44,16 +44,28 @@ export function iconField(choices, value, pick, { all = false } = {}) {
   return h('div', { class: 'mp-f' }, h('span', {}, 'Icon'), icons, box);
 }
 
+/** Plug-in items as a tree: a folder per plug-in, in it a heading per kind. A plug-in with one kind shows it all the same: the same kind may be in two plug-ins. */
+function pluginTree(flat) {
+  const folders = new Map();
+  for (const x of flat) {
+    const [plugin, ...kind] = x.sub.split(' › ');
+    const name = plugin || 'Other plug-ins';
+    if (!folders.has(name)) folders.set(name, { id: `plugin\n${name}`, name, icon: 'folder', kids: [] });
+    folders.get(name).kids.push({ ...x, sub: '', search: x.sub, group: kind.join(' › ') || 'Items' });
+  }
+  return [...folders.values()];
+}
+
 /** Picks items of a kind out of Milestone's list; answers [{ type, item, name, sub }], or null when nothing was chosen. `have`: ids on the map already. */
 export async function pickThings(type, have, room) {
   const [, , many, , glyph] = of(type);
   let list;
   try { list = (await get(`rules/things/${type}`)).items || []; } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
-  const items = list.filter((x) => x.id && !have.has(String(x.id).toLowerCase())).map((x) => ({ id: String(x.id).toLowerCase(), name: x.name || x.id, sub: x.sub || '', icon: glyph, off: !!x.off }));
-  if (!items.length) { toast(list.length ? `All ${many.toLowerCase()} are on this map already.` : `Milestone has no ${many.toLowerCase()}.`, { kind: 'warn' }); return null; }
-  const got = await pickDialog({ title: `Add ${many.toLowerCase()}`, primary: 'Add', need: 'Tick at least one.', placeholder: 'Search…', empty: 'Nothing matches.', label: many, many: true, items,
+  const flat = list.filter((x) => x.id && !have.has(String(x.id).toLowerCase())).map((x) => ({ id: String(x.id).toLowerCase(), name: x.name || x.id, sub: x.sub || '', icon: glyph, off: !!x.off }));
+  if (!flat.length) { toast(list.length ? `All ${many.toLowerCase()} are on this map already.` : `Milestone has no ${many.toLowerCase()}.`, { kind: 'warn' }); return null; }
+  const got = await pickDialog({ title: `Add ${many.toLowerCase()}`, primary: 'Add', need: 'Tick at least one.', placeholder: 'Search…', empty: 'Nothing matches.', label: many, many: true, items: type === 'mipItems' ? pluginTree(flat) : flat,
     run: (chosen) => { if (chosen.length > room) throw new Error(`A map holds at most ${THINGS_AT_MOST} other items: ${room} more can be added.`); } });
-  const by = new Map(items.map((x) => [x.id, x]));
+  const by = new Map(flat.map((x) => [x.id, x]));
   return got?.length ? got.map((x) => ({ type, item: x.id, name: by.get(x.id)?.name || x.name, sub: type === 'mipItems' ? by.get(x.id)?.sub || '' : '' })) : null;
 }
 

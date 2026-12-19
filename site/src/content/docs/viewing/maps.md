@@ -15,11 +15,11 @@ shared map you see only the cameras Milestone lets you see.
 In the Viewing mode, **Maps** lists the ones shared with you. A press opens one in a tab of its own, and a link
 `#viewing/map/<id>` opens it too.
 
-- **Move and zoom.** A geographic map is dragged and zoomed with the wheel. A floor plan is zoomed with **Ctrl** and the wheel
-  or the buttons on the left, and scrolled once it is larger than its place. The button below them shows
+- **Move and zoom.** Zoom with the mouse wheel and drag to move; **+** and **-** zoom too. The first button on the left shows
   everything again.
-- **Cameras** carry their state as a ring and a sign: online, not fully online, no connection. Rest the pointer on one for
-  a small picture; press it for its **live picture** on the right, which can be enlarged.
+- **Cameras** carry their state as a ring: one ring for online, a second one for not fully online, a dashed one for no connection.
+  Rest the pointer on one for a live picture; press it to open the picture large. **Open with timeline** on it leads to the
+  camera's recordings, snapshots and PTZ.
 - **Numbers** on a geographic map stand for cameras that lie close together. A press zooms in on them.
 - **Areas** are coloured shapes. A press lists the cameras inside with their state; **Open as live grid** shows them in a
   tab of their own, up to 16 cameras.
@@ -39,11 +39,11 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 4. Under **Who sees it** press **Choose roles…**. With no role ticked, only administrators see the map.
 5. Drag cameras, hardware or several chosen rows from the tree onto the map, or press the plus on the left and choose
    **Add cameras…**. Several cameras are laid out in rows; drag each to its place. On a geographic map,
-   **Add cameras from Smart Map…** copies the place and view cone of cameras Milestone's Smart Map has in the part in sight, once.
+   **Add all cameras from Smart Map** copies the place and view cone of every camera in Milestone's Smart Map, once.
 6. The plus also adds links, inputs, outputs, events and other items, and saves the position in sight under a
-   name. The shapes below it draw an area: a polygon, a rectangle or a circle.
-7. A press on an item opens its settings on the right: the view cone and icon of a camera, the map a link opens, the name and
-   colour of an area. The arrow keys move the chosen item, **Delete** removes it.
+   name. **Draw an area** draws a polygon, a rectangle or a circle.
+7. A press on an item opens its settings on the right: the icon, the side its name stands on, the map or saved position a link opens, the name and
+   colour of an area. The view cone of a camera is dragged by its dots: length, width and direction. The arrow keys move the chosen item, **Delete** removes it.
 8. Press **Save**.
 
 When two administrators change one map at the same time, the second save is refused, and so is another picture: open the map

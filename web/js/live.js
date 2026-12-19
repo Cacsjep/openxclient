@@ -16,7 +16,7 @@
 //                        whole element: drawn with as many pixels as that needs
 //   view.destroy()       stop() for good. Both are safe to call twice. A view whose element was
 //                        taken out of the document destroys itself.
-//   openLive(row)        the camera large in a dialog, with its figures; Escape closes
+//   openLive(row)        the camera large in a dialog, with the way to its recordings over the picture; Escape closes
 //   liveStats()          { views, sockets, decoders, ticking }: what is alive, for checks
 //   streamFor(boxes, aspect, fill)  what a picture shown in boxes of [width, height] asks for: the smallest step of the
 //                        service's (STEPS of live.rs) that covers it, in the picture's shape ('<w>x<h>'), or 'full'
@@ -908,12 +908,8 @@ export function openLive(row, { onClose = null, log = null, poster = null } = {}
   let live = true;
   let timer = null;
   const view = liveView({ cameraId: row.id, name: row.name, size: 'full', state: row, log, poster });
-  const facts = h('div', { class: 'live-facts' });
-  const show = (r) => fill(facts, stateWord(r),
-    h('span', { class: 'live-fig' }, figures(r) || (r.state === 'online' ? 'No figures yet' : r.reason || '')),
-    h('span', { class: 'live-where' }, [r.recorderName, r.hardwareName, r.address].filter(Boolean).join(' · ')),
-    h('button', { class: 'pill tiny', type: 'button', 'data-tip': 'Recordings, the timeline, snapshots and PTZ are in the Viewing mode', onclick: () => { const id = row.id; shut?.(); openViewing(`cam/${id}`); } }, 'Open in Viewing mode'));
-  const d = h('ak-dialog', { label: row.name || 'Camera', class: 'live-dialog' }, view.el, facts);
+  const toViewing = h('button', { class: 'live-go', type: 'button', 'data-tip': 'Recordings, the timeline, snapshots and PTZ of this camera', onclick: () => { const id = row.id; shut?.(); openViewing(`cam/${id}`); } }, icon('history'), 'Open with timeline');
+  const d = h('ak-dialog', { label: row.name || 'Camera', class: 'live-dialog' }, h('div', { class: 'live-large' }, view.el, toViewing));
   const done = () => {
     if (!live) return;
     live = false;
@@ -930,7 +926,6 @@ export function openLive(row, { onClose = null, log = null, poster = null } = {}
         if (!live) return;
         row = r;
         view.setState(r);
-        show(r);
         d.setAttribute('label', r.name || row.name);
       } catch (e) { if (e.status === 401) return d.close(); }
       if (live && d.isConnected) again();
@@ -939,7 +934,6 @@ export function openLive(row, { onClose = null, log = null, poster = null } = {}
   };
   d.addEventListener('close', (e) => { if (e.target === d) done(); });
   shut = () => { d.close(); done(); };
-  show(row);
   document.body.append(d);
   d.open();
   view.start();

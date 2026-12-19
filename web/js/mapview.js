@@ -1,6 +1,6 @@
 // A map in a tab of the Viewing mode (view.js, kind `map`, link `map/<id>`): read by its id as the user may see it (the service
 // leaves out the cameras they may not read and says of each link whether it opens), drawn by floorplan.js, with the colours of the
-// cameras following their states, a still over a camera that is rested on, the live picture of one that is pressed, and the trail
+// cameras following their states, a picture over a camera that is rested on, the large live picture (live.js) of one that is pressed, and the trail
 // of the maps a link led through, with a way back, and the areas (a press on one lists the cameras in it and opens them as a live grid). Gone or not shared, it says so. A floor plan and a geographic map are the same stage
 // (floorplan.js) over another ground.
 import { h, icon, toast } from './util.js';
@@ -34,23 +34,15 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
   let plan = null;
   let stopStates = null;
   let stopIo = null;
-  let live = null; // { camera, view, panel }
+  let live = null; // the large live picture, as `openLive` gives it
   // A map that is gone keeps the way back: the page of the map before it.
   const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('map'), text,
     trail.length ? h('button', { type: 'button', class: 'pill', onclick: () => open(trail[trail.length - 1].id, null, trail.slice(0, -1)) }, `Back to ${trail[trail.length - 1].name}`) : null));
 
-  const closeLive = () => { if (live) { live.view.destroy(); live.panel.remove(); live = null; } };
+  const closeLive = () => { live?.close(); live = null; };
   function showLive(c) {
     closeLive();
-    const name = cameraName(c.camera);
-    const view = liveView({ cameraId: c.camera, name, size: 'tile', state: cameraRow(c.camera), open: false });
-    const big = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Enlarge', title: 'Enlarge', onclick: () => { view.hold(true); openLive({ ...cameraRow(c.camera), id: c.camera, name }, { onClose: () => view.hold(false) }); } }, mi('expand'));
-    const x = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Close the live picture', title: 'Close', onclick: closeLive }, mi('close'));
-    const panel = h('div', { class: 'mp-panel mp-live', role: 'dialog', 'aria-label': `Live picture of ${name}` }, h('div', { class: 'mp-lh' }, mi('live'), h('b', {}, name), big, x), h('div', { class: 'mp-lp' }, view.el));
-    plan.rcol.append(panel);
-    live = { camera: c.camera, view, panel };
-    view.start();
-    x.focus({ preventScroll: true });
+    live = openLive({ ...cameraRow(c.camera), id: c.camera, name: cameraName(c.camera) }, { onClose: () => { live = null; } });
   }
 
   /** The maps passed on the way here with a way back; a press on one goes there. */
@@ -84,25 +76,19 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
       map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, trailOf([...trail, { id: map.id, name: map.name }])) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
       pressCamera: (c) => showLive(c), follow: follow(map),
       openGrid: (ids) => (ids.length > GRID_AT_MOST ? toast(`A grid shows at most ${GRID_AT_MOST} cameras.`, { kind: 'bad' }) : openCameras(ids)),
-      // A card over a camera shows one picture of it, the way a small live view does: one at a time, nothing for a camera that is down.
+      // A card over a camera shows one picture of it, the way a small live view does: one at a time, none for a camera that is down.
       still: (c) => {
-        if (cameraState(c.camera) === 'down' || live?.camera === c.camera) return null;
+        if (cameraState(c.camera) === 'down') return null;
         const view = liveView({ cameraId: c.camera, name: cameraName(c.camera), size: 'tile', state: cameraRow(c.camera), open: false });
-        view.start();
-        return { el: view.el, destroy: () => view.destroy() };
+        return { el: view.el, start: () => view.start(), destroy: () => view.destroy() };
       },
     });
-    plan.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && live) { e.stopPropagation(); closeLive(); } });
     const trailEl = trailPanel(map);
     if (trailEl) plan.el.append(trailEl);
     el.replaceChildren(plan.el);
     if (pos && onMap(pos, map.kind)) plan.look(pos);
     stopIo = watchIo([...new Set((map.items.things || []).filter((t) => t.type === 'inputEvents' || t.type === 'outputs').map((t) => t.item))], (states) => plan.showIo(states));
-    stopStates = watchStates(() => {
-      if (over) return;
-      plan.refreshStates();
-      live?.view.setState({ ...cameraRow(live.camera), name: cameraName(live.camera) });
-    });
+    stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
   }, (e) => {
     if (!over) say(e.status === 404 ? 'This map is gone.' : e.status === 403 ? 'This map is not shared with you.' : e.message);
   });

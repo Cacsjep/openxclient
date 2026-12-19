@@ -10,7 +10,7 @@ const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g
 /**
  * `groups()` answers the groups of what is known: [{ title, icon, items: [{ label, sub, icon, data }] }] (all of them; the box chooses).
  * `places(text)` (or null) answers a promise of items [{ label, sub, data }], or throws a sentence. `onPick(item, kind)` gets a choice,
- * `kind` the title of its group. `maps`: other maps are among the groups. `note` is the line under the list.
+ * `kind` the title of its group. `maps`: other maps are among the groups. `note` is the line under the list, if any.
  */
 export function searchBox({ groups, places: given = null, maps = false, onPick, note }) {
   let places = given;
@@ -40,7 +40,7 @@ export function searchBox({ groups, places: given = null, maps = false, onPick, 
       if (!items.length) return;
       out.push(h('div', { class: 'mp-sh', role: 'presentation' }, title));
       for (const item of items) {
-        const row = h('button', { type: 'button', class: 'mp-so', role: 'option', 'aria-selected': 'false', tabindex: '-1', onmousedown: (e) => e.preventDefault(), onclick: () => choose(item, kind) },
+        const row = h('button', { type: 'button', class: 'mp-so', role: 'option', 'aria-selected': 'false', tabindex: '-1', onclick: () => choose(item, kind) },
           mi(item.icon || 'cam'), h('span', { class: 'mp-st2' }, h('span', { class: 'mp-rt' }, item.label), item.sub ? h('small', {}, item.sub) : null));
         flat.push({ item, kind, row });
         out.push(row);
@@ -59,7 +59,7 @@ export function searchBox({ groups, places: given = null, maps = false, onPick, 
       group(g.title, items, g.title);
     }
     if (!any && !(places && text)) out.push(h('div', { class: 'mp-sh' }, text ? 'Nothing found' : 'Nothing on this map yet'));
-    out.push(h('div', { class: 'mp-sn' }, note));
+    if (note) out.push(h('div', { class: 'mp-sn' }, note));
     list.replaceChildren(...out);
   }
 
@@ -92,6 +92,7 @@ export function searchBox({ groups, places: given = null, maps = false, onPick, 
       else if (flat[0]) choose(flat[0].item, flat[0].kind);
     } else if (e.key === 'Escape') { if (!list.hidden) e.stopPropagation(); close(); input.blur(); }
   });
+  list.addEventListener('mousedown', (e) => e.preventDefault()); // a press in the list, or on its scroll bar, leaves the box open
   clear.addEventListener('mousedown', (e) => e.preventDefault());
   clear.addEventListener('click', () => { input.value = ''; found = null; input.focus(); open(); });
   return {

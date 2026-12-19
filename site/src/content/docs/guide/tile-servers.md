@@ -46,9 +46,8 @@ there is none, and for the style, the sprite and the search if you gave them. If
 
 ## Cameras from Smart Map
 
-If cameras are placed in Milestone's Smart Map already, open a geographic map under **Visuals > Maps**, move it to the
-part you want, press the plus in the bar on its left and choose **Add cameras from Smart Map…**. It lists the cameras in sight that are not on your map yet;
-those you leave ticked are added with their place and view cone. It is a copy: move them as you like, Smart Map stays as
+If cameras are placed in Milestone's Smart Map already, open a geographic map under **Visuals > Maps**, press the plus in
+the bar on its left and choose **Add all cameras from Smart Map**. Every camera that is not on your map yet is added with its place and view cone. It is a copy: move them as you like, Smart Map stays as
 it is, and a later change there changes nothing here.
 
 ## OpenStreetMap

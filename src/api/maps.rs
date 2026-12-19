@@ -18,6 +18,9 @@ use super::dashboards::{role_names, roles_of};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{counted, cut, Map};
 
+/// The sides a name may stand on beside the right one, which is not written down.
+const LABELS: [&str; 3] = ["top", "left", "bottom"];
+
 const KINDS: [&str; 2] = ["floorplan", "geo"];
 /// How a camera is drawn: its own icon (the cone may have any angle up to 360 for both).
 const CAMERA_KINDS: [&str; 2] = ["default", "ptz"];
@@ -118,6 +121,18 @@ fn icon(o: &Object<String, Value>) -> Result<Option<&'static str>, String> {
     }
 }
 
+/// Where the name of an item stands, when it is not on the right.
+fn label(o: &Object<String, Value>) -> Result<Option<&'static str>, String> {
+    match o.get("label") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_str() {
+            Some("right") => Ok(None),
+            Some(l) => LABELS.iter().find(|x| **x == l).map(|l| Some(*l)).ok_or_else(|| "A name stands at the top, left, bottom or right.".to_string()),
+            None => Err("A name stands at the top, left, bottom or right.".into()),
+        },
+    }
+}
+
 /// A text of one line for a person to read, up to `most` characters, not empty.
 fn line(o: &Object<String, Value>, key: &str, most: usize, what: &str) -> Result<String, String> {
     let text = o.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -140,6 +155,9 @@ fn thing(v: &Value, kind: &str) -> Result<Value, String> {
     }
     if let Some(i) = icon(o)? {
         out["icon"] = json!(i);
+    }
+    if let Some(l) = label(o)? {
+        out["label"] = json!(l);
     }
     Ok(out)
 }
@@ -164,6 +182,9 @@ fn camera(v: &Value, kind: &str) -> Result<Value, String> {
     if let Some(i) = icon(o)? {
         out["icon"] = json!(i);
     }
+    if let Some(l) = label(o)? {
+        out["label"] = json!(l);
+    }
     Ok(out)
 }
 
@@ -172,18 +193,26 @@ fn link(v: &Value, kind: &str) -> Result<Value, String> {
     let name = line(o, "name", 100, "A link")?;
     let icon = earlier(named(o, "icon", "link")?);
     let icon = ICONS.iter().find(|i| **i == icon).ok_or("A link has one of the icons offered.")?;
+    let side = label(o)?;
     // Back to the map before, or home to the first one: where that is, the way here says.
     match o.get("to").and_then(Value::as_str) {
         None | Some("map") => {}
         Some(to @ ("back" | "home")) => {
             let (x, y) = place(o, kind)?;
-            return Ok(json!({ "id": short_id(o), "name": name, "icon": icon, "to": to, "x": x, "y": y }));
+            let mut out = json!({ "id": short_id(o), "name": name, "icon": icon, "to": to, "x": x, "y": y });
+            if let Some(l) = side {
+                out["label"] = json!(l);
+            }
+            return Ok(out);
         }
         Some(_) => return Err("A link opens a map, or leads back or home.".into()),
     }
     let target = o.get("target").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or("A link names the map it leads to by its id.")?;
     let (x, y) = place(o, kind)?;
     let mut out = json!({ "id": short_id(o), "name": name, "icon": icon, "target": target, "x": x, "y": y });
+    if let Some(l) = side {
+        out["label"] = json!(l);
+    }
     if let Some(s) = o.get("start").filter(|s| !s.is_null()) {
         let s = s.as_object().ok_or("The start of a link is an object.")?;
         // The target may be of the other kind: its own kind decides what the place means.
@@ -989,6 +1018,18 @@ mod tests {
         assert!(link(json!({ "to": "home" })).is_ok() && link(json!({ "to": "away" })).is_err() && link(json!({})).is_err());
         assert_eq!(link(json!({ "target": CAM, "start": { "place": "p1" } })).unwrap()["start"], json!({ "place": "p1" }));
         assert!(link(json!({ "target": CAM, "start": { "place": "a b" } })).is_err());
+        // Where the name stands: one of four sides for every kind of item, the right one not written down.
+        let camera = |l: Value| checked(&json!({ "cameras": [{ "camera": CAM, "x": 0.5, "y": 0.5, "label": l }] }), "floorplan").map(|v| v["cameras"][0].clone());
+        for side in ["top", "left", "bottom"] {
+            let of = json!({ "label": side });
+            for kept in [camera(json!(side)), thing(of.clone()), link(json!({ "target": CAM, "label": side })), link(json!({ "to": "home", "label": side }))] {
+                assert_eq!(kept.unwrap()["label"], side);
+            }
+        }
+        assert!(camera(json!("right")).unwrap().get("label").is_none());
+        for bad in [json!("middle"), json!(1)] {
+            assert!(camera(bad.clone()).is_err() && thing(json!({ "label": bad })).is_err() && link(json!({ "to": "home", "label": bad })).is_err());
+        }
     }
 
     #[test]

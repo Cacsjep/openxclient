@@ -14,8 +14,6 @@ const PTZ = '<path d="M8 1.6V3.6"/><circle cx="8" cy="8.8" r="5.2"/><path d="M2.
 const PLAIN = '<rect x="1.5" y="4.5" width="9" height="7" rx="1.6"/><path d="m10.5 7 4-2v6l-4-2"/>';
 
 const DRAW = {
-  'zoom-in': '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8M5 7h4M7 5v4"/>',
-  'zoom-out': '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8M5 7h4"/>',
   fit: '<path d="M2 6V3.4A1.4 1.4 0 0 1 3.4 2H6M10 2h2.6A1.4 1.4 0 0 1 14 3.4V6M14 10v2.6a1.4 1.4 0 0 1-1.4 1.4H10M6 14H3.4A1.4 1.4 0 0 1 2 12.6V10"/><rect x="5.5" y="5.5" width="5" height="5" rx="1"/>',
   plus: '<path d="M8 3v10M3 8h10"/>',
   link: '<path d="M6.6 9.4 9.4 6.6M7.2 4.6l.9-.9a3 3 0 0 1 4.2 4.2l-.9.9M8.8 11.4l-.9.9a3 3 0 0 1-4.2-4.2l.9-.9"/>',
@@ -27,8 +25,6 @@ const DRAW = {
   'floor-down': '<path d="m2.4 1.2 5.6 2.8 5.6-2.8M2.4 4.4 8 7.2l5.6-2.8"/><path d="M8 9.6v4.8M5.6 12.2 8 14.6l2.4-2.4"/>',
   stairs: '<path d="M2 13.5h3.5V10H9V6.5h3.5V3H14"/>',
   map: '<path d="m1.8 3.8 4-1.6 4.4 1.8 4-1.6v10l-4 1.6-4.4-1.8-4 1.6z"/><path d="M5.8 2.2v10M10.2 4v10"/>',
-  live: '<circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none"/><path d="M5 5a4.2 4.2 0 0 0 0 6M11 5a4.2 4.2 0 0 1 0 6M3 3a7 7 0 0 0 0 10M13 3a7 7 0 0 1 0 10"/>',
-  expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
   lock: '<rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/>',
   select: '<path d="M3.5 2.5 12.5 7l-4.2 1.3L6.9 12.7z"/><path d="m8.6 8.6 3.4 3.6"/>',
@@ -53,8 +49,6 @@ const DRAW = {
   light: '<path d="M6 11.4a4.4 4.4 0 1 1 4 0v1.2H6zM6.6 14.6h2.8"/>',
   alarm: '<path d="M4.2 12V8a3.8 3.8 0 0 1 7.6 0v4M2.6 12h10.8v2H2.6zM8 1.4v1.4M2.4 3.4l1 1M13.6 3.4l-1 1"/>',
   note: '<path d="M3 2.5h10v7.5l-3.5 3.5H3z"/><path d="M9.5 13.5V10H13M5.5 5.6h5M5.5 8h3"/>',
-  'st-warn': '<path d="M8 4.6v4M8 11.2v.1"/>',
-  'st-down': '<path d="m5.4 5.4 5.2 5.2M10.6 5.4l-5.2 5.2"/>',
   cam: PLAIN,
   'cam-warn': `${PLAIN}${STATE.warn}`,
   'cam-down': `${PLAIN}${STATE.down}`,
