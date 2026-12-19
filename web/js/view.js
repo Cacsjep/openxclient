@@ -1044,7 +1044,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const of = dead ? [] : cells.filter((c) => c.cam?.id === hear.camera);
       const c = of.find((x) => x.index === hear.index) || of[0];
       if (!c || soundOf(c) === undefined) hearNo();
-      else if (soundOf(c) !== hear.source) hearCell(c);
+      else if (soundOf(c) !== hear.source) {
+        const { auto } = hear;
+        if (auto && !soundOf(c)) hearNo(); // nobody asked for it live
+        else { hearCell(c); hear.auto = auto; }
+      }
       else hear.index = c.index;
     }
     if (!dead) paintSound();
@@ -1058,7 +1062,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (shown.length > 1 || !soundOf(shown[0])) { offered = null; return; }
     if (offered === cam.id || !mics.get(cam.id)?.name) return;
     offered = cam.id;
-    if (!hear) hearCell(shown[0]);
+    if (!hear) { hearCell(shown[0]); hear.auto = true; }
   }
   function paintSound() {
     offerSound();
@@ -1421,13 +1425,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
         cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
         shown.kind === 'xview' && shown.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
-    for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); putPlay(c, p); } }
+    // All are known before the first is put in its cell: the sound of one goes on with its own recordings.
+    for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
+    for (const c of withCam) if (c.own) putPlay(c, c.own);
     for (const p of plays.values()) p.destroy();
     if (!cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
     select(sel, true);
     paintBar();
     dress();
-    paintSound();
+    settleSound();
     readMics();
   }
 

@@ -2344,6 +2344,8 @@ pub(crate) mod tests {
         /// The recordings: the start of every group of pictures, in order. Each group holds
         /// `group_pictures` pictures, 40 ms apart.
         pub recorded: Vec<u64>,
+        /// What the microphone recorded, when it is not the same.
+        pub heard: Vec<u64>,
         pub group_pictures: u64,
         /// What was asked on connections for recordings ("goto 1000", "next"), and how many are open.
         pub asked: Vec<String>,
@@ -2387,7 +2389,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2656,8 +2658,9 @@ pub(crate) mod tests {
                 let out = {
                     let mut script = script.lock().unwrap();
                     script.asked.push(format!("goto {}", text("time")));
-                    let at = script.recorded.iter().rposition(|start| *start <= text("time")).unwrap_or(0);
-                    let (start, next) = (script.recorded[at], script.recorded[(at + 1).min(script.recorded.len() - 1)]);
+                    let times = if script.heard.is_empty() { &script.recorded } else { &script.heard };
+                    let at = times.iter().rposition(|start| *start <= text("time")).unwrap_or(0);
+                    let (start, next) = (times[at], times[(at + 1).min(times.len() - 1)]);
                     group(text("requestid") as u32, start, start, next, "", &[sound(0x0003, 1, 8000, start, &[0xFF, 0x80])])
                 };
                 if socket.write_all(&out).await.is_err() {

@@ -1259,7 +1259,6 @@ pub async fn replace_hardware(State(app): State<App>, Extension(me): Extension<M
 mod tests {
     use super::*;
 
-    /// Milestone repeats a login in plain words too, where no line of the log could know it for one.
     #[test]
     fn an_address_of_the_recording_server_itself_is_told_from_a_camera() {
         let own = ["192.0.2.17".parse().unwrap(), "169.254.15.1".parse().unwrap(), "2001:db8::5".parse().unwrap()];
@@ -1271,6 +1270,7 @@ mod tests {
         }
     }
 
+    /// Milestone repeats a login in plain words too, where no line of the log could know it for one.
     #[test]
     fn why_a_task_failed_never_says_the_login_its_record_holds() {
         let ended = json!({ "state": "Error", "userName": "root", "password": "plain-word-7781", "errorText": "The device did not take plain-word-7781 for root." });

@@ -317,12 +317,12 @@ fn count_of(m: &Map, key: &str) -> usize {
 }
 
 /// Puts the cameras of a geographic map where Milestone has them now, as the user's own login reads it: a camera has one
-/// place, on every map and in Smart Map. One without a place there, or a Milestone that does not answer, leaves what the map keeps.
+/// place, on every map and in Smart Map. One without a place there, or a Milestone that does not answer within a few seconds, leaves what the map keeps.
 async fn where_they_stand(me: &Me, m: &mut Map) {
     if m.kind != "geo" || count_of(m, "cameras") == 0 {
         return;
     }
-    let Ok(all) = me.client.cameras_all().await else { return };
+    let Ok(Ok(all)) = tokio::time::timeout(std::time::Duration::from_secs(5), me.client.cameras_all()).await else { return };
     let now: HashMap<String, (f64, f64)> = all.iter().filter_map(|c| Some((c["id"].as_str()?.to_lowercase(), super::smartmap::place(c["gisPoint"].as_str()?)?))).collect();
     let six = |v: f64| (v * 1e6).round() / 1e6; // as the editor keeps a place
     for c in m.items["cameras"].as_array_mut().into_iter().flatten() {

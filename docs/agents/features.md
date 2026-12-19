@@ -105,7 +105,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
 - Other items of a map, icons, saved positions, links back and home: the service by unit tests, the page with invented data in headless Edge (dark and light); not against a real system, so no output was switched and no event triggered from a map. Open: the actions of plug-in items (`docs\plans\maps.md`).
-- Camera places shared with Milestone's Smart Map both ways, tile servers taken over from it (`viewitems/smartmap`, 6.19): the service against a stand-in, the page with invented data in a browser; places were written to a real system from a map (2026-12-19).
+- Camera places shared with Milestone's Smart Map both ways, tile servers taken over from it (`viewitems/smartmap`, 6.19): the service against a stand-in, the page with invented data in a browser (that places are written from a map was seen on a real system, 2026-12-19).
 - The wizard of a new tile server and its test (`viewitems/tileservers/test`): the service against a stand-in, the page with invented data in a browser; not against a real tile server.
 - Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
 - Recordings retrieved from a camera's own storage (6.8; tested with stand-ins only: the test system has no camera that records there).
@@ -190,7 +190,7 @@ hardware to another recording server and of hot standby.
 - `admin` follows Milestone within five minutes of use, not at once (5.1).
 - Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
 - A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it (4.5).
-- Exports: one per user at a time; video without audio, or still images, of at most 16 cameras and 24
+- Exports: one per user at a time; video with the sound of the cameras' microphones, or still images, of at most 16 cameras and 24
   hours, files of at most 2 GiB; kept until downloaded, 24 hours at most; downloadable once, and a
   download given up at its very end (or of a small file) counts as taken; an export whose camera
   permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,

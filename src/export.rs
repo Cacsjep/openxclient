@@ -7,8 +7,8 @@
 //! file: H.264, H.265 or AV1, nothing is coded again. The sound of the camera's microphone is read
 //! beside it over a connection of its own and goes in as a second track (soundtrack.rs). For still images the connection asks
 //! the recording server for JPEG (it converts the pictures itself) and `goto` every interval of
-//! the span. The pictures are fetched with the login of the service, as all recordings are; who
-//! may export a camera is decided before (api/viewing.rs: the user's own Export permission).
+//! the span. The pictures are fetched with the login of who exports; whether they
+//! may is decided before (api/viewing.rs: the user's own Export permission).
 //!
 //! The files are written by the small muxers here. `Mkv`: EBML header, one Segment with SeekHead,
 //! Info, Tracks (the `avcC` / `hvcC` record of h26x.rs as CodecPrivate), a Cluster per group of
@@ -340,14 +340,6 @@ impl Mkv {
             self.start = Some(start);
         }
         let start = self.start.unwrap_or(0);
-        let mut cluster: Option<(i64, Vec<u8>)> = None;
-        let close = |me: &mut Mkv, out: &mut Vec<u8>, cluster: Option<(i64, Vec<u8>)>| {
-            if let Some((_, body)) = cluster {
-                let bytes = el(CLUSTER, &body);
-                me.pos += bytes.len() as u64;
-                out.extend(bytes);
-            }
-        };
         // The pictures (track 1) and the sound (track 2) in the order of their times, a picture first.
         let frames = self.sound.as_mut().map(|t| t.frames(start, next)).unwrap_or_default();
         let mut blocks: Vec<(i64, u8, bool, &[u8])> = vec![];
@@ -361,6 +353,29 @@ impl Mkv {
             blocks.extend(frames.iter().map(|f| (t.ms(f.at), 2, true, &f.data[..])));
         }
         blocks[1..].sort_by_key(|b| (b.0, b.1));
+        out.extend(self.clusters(blocks));
+        Ok(out)
+    }
+
+    /// Sound alone, between two groups of pictures that are far apart: what was heard since the last call.
+    pub fn pause(&mut self, next: Option<i64>) -> Vec<u8> {
+        let (Some(start), Some(track)) = (self.start, self.sound.as_mut()) else { return vec![] };
+        let frames = track.frames(start, next);
+        let blocks = frames.iter().map(|f| (track.ms(f.at), 2, true, &f.data[..])).collect();
+        self.clusters(blocks)
+    }
+
+    /// Clusters of these blocks: time, track, whether it is a key frame, and the data.
+    fn clusters(&mut self, blocks: Vec<(i64, u8, bool, &[u8])>) -> Vec<u8> {
+        let mut out = vec![];
+        let mut cluster: Option<(i64, Vec<u8>)> = None;
+        let close = |me: &mut Mkv, out: &mut Vec<u8>, cluster: Option<(i64, Vec<u8>)>| {
+            if let Some((_, body)) = cluster {
+                let bytes = el(CLUSTER, &body);
+                me.pos += bytes.len() as u64;
+                out.extend(bytes);
+            }
+        };
         for (at, track, key, data) in blocks {
             if cluster.as_ref().is_none_or(|(began, _)| at - began > CLUSTER_AT_MOST_MS) {
                 close(self, &mut out, cluster.take());
@@ -378,7 +393,7 @@ impl Mkv {
             body.extend_from_slice(data);
         }
         close(self, &mut out, cluster.take());
-        Ok(out)
+        out
     }
 
     /// The end of the file: the Cues, and what is filled in further up now that all is known.
@@ -418,6 +433,18 @@ fn track_run(track: u32, at: u64, flags: u32, run: &[u8]) -> (Vec<u8>, usize) {
     let tfdt = full(b"tfdt", 1, 0, &at.to_be_bytes());
     let place = 8 + tfhd.len() + tfdt.len() + 12 + 4;
     (boxed(b"traf", &[tfhd, tfdt, full(b"trun", 0, flags, run)].concat()), place)
+}
+
+/// The `traf` of these frames of sound, as `track_run`; nothing when there are none.
+fn sound_run(frames: &[crate::soundtrack::Frame]) -> (Vec<u8>, usize) {
+    let Some(first) = frames.first() else { return (vec![], 0) };
+    let mut run = [(frames.len() as u32).to_be_bytes(), [0; 4]].concat();
+    for (i, f) in frames.iter().enumerate() {
+        let duration = frames.get(i + 1).map_or(u64::from(f.samples), |n| n.at - f.at);
+        run.extend((duration as u32).to_be_bytes());
+        run.extend((f.data.len() as u32).to_be_bytes());
+    }
+    track_run(2, first.at, 0x00_0301, &run)
 }
 
 const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
@@ -557,15 +584,7 @@ impl Mp4 {
         let mfhd = full(b"mfhd", 0, 0, &self.sequence.to_be_bytes());
         let (traf, place) = track_run(1, at[0] as u64, 0x00_0701, &run);
         let frames = self.sound.as_mut().map(|t| t.frames(start, next)).unwrap_or_default();
-        let (sound, sound_place) = frames.first().map_or((vec![], 0), |first| {
-            let mut run = [(frames.len() as u32).to_be_bytes(), [0; 4]].concat();
-            for (i, f) in frames.iter().enumerate() {
-                let duration = frames.get(i + 1).map_or(u64::from(f.samples), |n| n.at - f.at);
-                run.extend((duration as u32).to_be_bytes());
-                run.extend((f.data.len() as u32).to_be_bytes());
-            }
-            track_run(2, first.at, 0x00_0301, &run)
-        });
+        let (sound, sound_place) = sound_run(&frames);
         let (place, sound_place) = (8 + mfhd.len() + place, 8 + mfhd.len() + traf.len() + sound_place);
         let mut moof = boxed(b"moof", &[mfhd, traf, sound].concat());
         // The pictures, then the sound.
@@ -584,6 +603,25 @@ impl Mp4 {
         out.extend(b"mdat");
         out.extend(data);
         Ok(out)
+    }
+
+    /// Sound alone, as `Mkv::pause`: a fragment without pictures.
+    pub fn pause(&mut self, next: Option<i64>) -> Vec<u8> {
+        let (Some(start), Some(track)) = (self.start, self.sound.as_mut()) else { return vec![] };
+        let frames = track.frames(start, next);
+        if frames.is_empty() {
+            return vec![];
+        }
+        self.sequence += 1;
+        let mfhd = full(b"mfhd", 0, 0, &self.sequence.to_be_bytes());
+        let (traf, place) = sound_run(&frames);
+        let place = 8 + mfhd.len() + place;
+        let mut moof = boxed(b"moof", &[mfhd, traf].concat());
+        let data_at = moof.len() as u32 + 8;
+        moof[place..place + 4].copy_from_slice(&data_at.to_be_bytes());
+        moof.extend(boxed(b"mdat", &frames.iter().flat_map(|f| f.data.iter().copied()).collect::<Vec<u8>>()));
+        self.pos += moof.len() as u64;
+        moof
     }
 
     /// The end of the file: `mfra` with the place of every fragment, and the durations further up.
@@ -677,13 +715,24 @@ impl Mux {
         }
     }
 
-    /// The sound for the next group: up to where the group after it begins.
-    fn hear(&mut self, sounds: &[imageserver::Sound]) {
+    /// The sound for the next group, up to where the group after it begins, or up to `until`
+    /// when that is far away: `pause` writes the rest.
+    fn hear(&mut self, sounds: &[imageserver::Sound], until: Option<i64>) {
         if let Some(track) = self.sound() {
-            track.hear(sounds);
+            track.hear(sounds, until);
+        }
+    }
+    fn pause(&mut self, next: Option<i64>) -> Vec<u8> {
+        match self {
+            Mux::Mkv(m) => m.pause(next),
+            Mux::Mp4(m) => m.pause(next),
         }
     }
 
+    /// Whether the file has sound that is not silence.
+    fn sounding(&mut self) -> bool {
+        self.sound().as_ref().is_some_and(|t| t.sounding)
+    }
 
     pub fn group(&mut self, codec: Codec, shots: &[Shot], next: Option<i64>) -> Result<Vec<u8>, String> {
         match self {
@@ -1244,12 +1293,26 @@ struct Ear {
     other: bool,
 }
 
+/// Sound is read and written in pieces of at most this long where no pictures were recorded: a
+/// camera that records on motion beside a microphone that always does can have hours of it.
+const SOUND_PIECE_MS: i64 = 60_000;
+
 fn no_sound(job: &Job) -> String {
     format!("Its microphone has no recordings between {} and {}.", moment(job.from), moment(job.to))
 }
 
 /// The time limits of the role, kept by the recording server: nothing is exported with a hole nobody sees.
 const LOCKED: &str = "Your role in Milestone does not allow you to play all of this time.";
+
+impl Ear {
+    /// Goes on at this time; what was recorded before it is not read.
+    fn skip_to(&mut self, time: i64) {
+        self.at = self.at.max(time);
+        while self.held.front().is_some_and(|s| (s.timestamp_ms as i64) < time - 1000) {
+            self.held.pop_front();
+        }
+    }
+}
 
 impl Opened {
     /// Hands a renewed token to the recording server, when there is one.
@@ -1897,9 +1960,7 @@ impl Exports {
                 }
             },
         };
-        if ear.is_some() {
-            job.status.lock().unwrap().heard.push(index);
-        }
+        let (mut sounding, mut other) = (false, false);
         // The file being written: its place among the files of the export, and the file.
         let mut writing: Option<(usize, tokio::fs::File)> = None;
         let mut request = open.client.goto(job.from.max(0) as u64).await.map_err(Fault::Camera)?;
@@ -1950,22 +2011,30 @@ impl Exports {
             let next = (follows && (answer.next as i64) <= job.to).then_some(answer.next as i64);
             if let (Some(codec), false) = (codec, whole_before || shots.is_empty()) {
                 self.disk_low(&mut looked)?;
+                // What was heard before the first picture is not in the file, and is not read.
+                if let Some(listening) = ear.as_mut().filter(|_| !mux.started()) {
+                    listening.skip_to(shots[0].0);
+                }
+                // Where the sound of this group ends, and how far it is read with the group itself.
+                let end = next.unwrap_or(job.to + 1);
+                let mut until = end.min(shots.last().map_or(end, |s| s.0.saturating_add(SOUND_PIECE_MS)));
+                let rest = |until: i64| (until < end).then_some(until);
                 // A group that would not fit is not begun: the file ends before it, whole. The
                 // muxer is marked first and taken back when the group is not written after all.
                 let sounds = match ear.as_mut() {
-                    Some(listening) => match self.heard_until(job, listening, next.unwrap_or(job.to + 1)).await {
+                    Some(listening) => match self.heard_until(job, listening, until).await {
                         Ok(sounds) => sounds,
                         Err(why) => {
                             let from = moment(shots.first().map_or(job.from, |s| s.0));
                             job.status.lock().unwrap().notes.push(format!("{name} has no sound from {from} on: {why}"));
-                            ear = None;
+                            other |= ear.take().is_some_and(|e| e.other);
                             vec![]
                         }
                     },
                     None => vec![],
                 };
                 let mut mark = mux.mark();
-                mux.hear(&sounds);
+                mux.hear(&sounds, rest(until));
                 let mut bytes = mux.group(codec, &shots, next).map_err(Fault::Camera)?;
                 if mux.takes() > self.limits.bytes && mark.started() {
                     // The file is as large as a file may be: it ends here, and the next part begins with this group.
@@ -1975,9 +2044,10 @@ impl Exports {
                         self.close(job, &mut mux, file, &dir.join(n.to_string()), format!("{label} part {part}.{extension}")).await?;
                     }
                     earlier += mux.pictures();
+                    sounding |= mux.sounding();
                     mux = mux.follow(&title);
                     mark = mux.mark();
-                    mux.hear(&sounds);
+                    mux.hear(&sounds, rest(until));
                     bytes = mux.group(codec, &shots, next).map_err(Fault::Camera)?;
                 }
                 if mux.takes() > self.limits.bytes {
@@ -1999,6 +2069,36 @@ impl Exports {
                 if let Some((_, file)) = writing.as_mut() {
                     file.write_all(&bytes).await.map_err(|e| Fault::Export(format!("The file could not be written: {e}")))?;
                 }
+                // A long time without pictures: its sound follows in pieces.
+                while until < end && mux.started() && ear.as_ref().is_some_and(|e| !e.ended || !e.held.is_empty()) {
+                    self.disk_low(&mut looked)?;
+                    open.renew().await.map_err(Fault::Camera)?;
+                    let Some(listening) = ear.as_mut() else { break };
+                    let from = until;
+                    until = end.min(until.saturating_add(SOUND_PIECE_MS));
+                    let sounds = match self.heard_until(job, listening, until).await {
+                        Ok(sounds) => sounds,
+                        Err(why) => {
+                            job.status.lock().unwrap().notes.push(format!("{name} has no sound from {} on: {why}", moment(from)));
+                            other |= ear.take().is_some_and(|e| e.other);
+                            break;
+                        }
+                    };
+                    let mark = mux.mark();
+                    mux.hear(&sounds, rest(until));
+                    let bytes = mux.pause(next);
+                    let made = job.status.lock().unwrap().made();
+                    if mux.takes() > self.limits.bytes || !self.book(job, made + mux.takes()) {
+                        // No room for it: the pictures go on, in the next file when this one is full.
+                        mux.rewind(mark);
+                        listening.skip_to(end);
+                        job.status.lock().unwrap().notes.push(format!("{name} has no sound between {} and {}, where no pictures were recorded: there was no room for it.", moment(from), moment(end)));
+                        break;
+                    }
+                    if let Some((_, file)) = writing.as_mut() {
+                        file.write_all(&bytes).await.map_err(|e| Fault::Export(format!("The file could not be written: {e}")))?;
+                    }
+                }
                 let mut status = job.status.lock().unwrap();
                 status.pictures = base + earlier + mux.pictures();
                 status.at = shots.last().map_or(status.at, |s| s.0);
@@ -2015,7 +2115,13 @@ impl Exports {
             open.renew().await.map_err(Fault::Camera)?;
             request = open.client.following().await.map_err(Fault::Camera)?;
         }
-        if ear.is_some_and(|e| e.other) {
+        // Said to have sound is what has some.
+        if sounding || mux.sounding() {
+            job.status.lock().unwrap().heard.push(index);
+        } else if ear.is_some() {
+            missing("Its microphone recorded nothing while the camera recorded pictures.");
+        }
+        if other || ear.is_some_and(|e| e.other) {
             job.status.lock().unwrap().notes.push(format!("{name}: the microphone changed its sound format inside this span. The sound in the second format is missing."));
         }
         // The files of this camera are named as they are closed: one is the camera's, more are its parts.
@@ -3100,8 +3206,7 @@ pub(crate) mod tests {
         let mut frames = vec![];
         for pair in top[2..top.len() - 1].chunks(2) {
             let trafs: Vec<&Mp4Box> = pair[0].children.iter().filter(|c| &c.kind == b"traf").collect();
-            let Some(traf) = trafs.get(1) else { continue };
-            assert_eq!(be(b, traf.child(b"tfhd").body.start + 4, 4), 2);
+            let Some(traf) = trafs.iter().find(|t| be(b, t.child(b"tfhd").body.start + 4, 4) == 2) else { continue };
             let (mut at, run) = (be(b, traf.child(b"tfdt").body.start + 4, 8), traf.child(b"trun").body.start);
             let mut data = pair[0].at + be(b, run + 8, 4) as usize;
             for i in 0..be(b, run + 4, 4) as usize {
@@ -3133,10 +3238,10 @@ pub(crate) mod tests {
                 let of_group: Vec<_> = sounds.iter().filter(|s| s.timestamp_ms as i64 >= group[0].0 && next.is_none_or(|n| (s.timestamp_ms as i64) < n)).cloned().collect();
                 // A group that is taken back leaves nothing of its sound behind.
                 let mark = mux.mark();
-                mux.hear(&of_group);
+                mux.hear(&of_group, None);
                 mux.group(Codec::H264, group, next).unwrap();
                 mux.rewind(mark);
-                mux.hear(&of_group);
+                mux.hear(&of_group, None);
                 file.extend(mux.group(Codec::H264, group, next).unwrap());
             }
             let (tail, patches) = mux.finish().unwrap();
@@ -3199,6 +3304,46 @@ pub(crate) mod tests {
             assert!(status.state == "done" && status.text.starts_with(why) && status.heard.is_empty(), "{status:?}");
             assert_eq!(read_mp4(&file_of(&exports, &job, 0)).blocks.len(), 20);
         }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hours_of_sound_between_two_pictures_are_written_in_pieces_and_never_stop_the_video() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| (s.recorded, s.heard) = (vec![10_000, 200_000], (10..=200).map(|i| i * 1000).collect()));
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let order = |format: Format, from: i64, to: i64| Order { format, sound: [(CAMERA.to_string(), Ok(crate::live::tests::MICROPHONE.to_string()))].into(), ..one(CAMERA, "Front door", from, to) };
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        for format in [Format::Mp4, Format::Mkv] {
+            let job = exports.start("ann", own(&b.live.recorders), order(format, 10_000, 200_500)).map_err(|r| r.sentence).unwrap();
+            let status = finished(&job).await;
+            assert_eq!((status.state, status.text.as_str(), status.heard.clone(), status.pictures), ("done", "", vec![0], 10));
+            let file = file_of(&exports, &job, 0);
+            if format == Format::Mp4 {
+                let (_, frames) = sound_of_mp4(&file);
+                assert!(frames.windows(2).all(|w| w[0].0 + w[0].1 == w[1].0), "no holes");
+                let loud: Vec<u64> = frames.iter().filter(|f| f.2.len() > 30).map(|f| f.0).collect();
+                assert_eq!(loud, (0..=190).map(|s| s * 8000).collect::<Vec<u64>>());
+                // Two groups of pictures, and the three minutes between them in pieces of at most one.
+                assert_eq!(boxes(&file, 0..file.len()).iter().filter(|x| &x.kind == b"moof").count(), 5);
+            } else {
+                let segment = &walk(&file, 0..file.len())[1];
+                let loud = segment.all(CLUSTER).iter().flat_map(|c| c.all(0xA3)).filter(|x| file[x.data.start] == 0x82 && x.data.len() > 34).count();
+                assert_eq!(loud, 191);
+            }
+        }
+        // No room for all of the sound: the video is whole all the same, and what is missing is said.
+        let small = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 12_000, ..Limits::default() });
+        let job = small.start("bea", own(&b.live.recorders), order(Format::Mp4, 10_000, 200_500)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.pictures, status.files.len(), status.heard.clone()), ("done", 10, 2, vec![0]));
+        assert!(status.text.starts_with("Front door has no sound between ") && status.text.ends_with("there was no room for it."), "{}", status.text);
+        // A microphone that only recorded before the pictures: the file has no sound, and nothing says it had.
+        b.fake.set(|s| (s.recorded, s.heard) = (vec![100_000], vec![10_000, 11_000]));
+        let job = exports.start("ann", own(&b.live.recorders), order(Format::Mp4, 10_000, 100_500)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.heard.clone()), ("done", vec![]));
+        assert!(status.text.contains("recorded nothing while the camera recorded pictures") && job.microphones().is_empty() && !job.note().contains("Sound: of"), "{}", status.text);
         let _ = std::fs::remove_dir_all(folder);
     }
 

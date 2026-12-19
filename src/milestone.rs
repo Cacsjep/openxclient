@@ -2167,6 +2167,12 @@ impl Milestone {
         self.allowed("microphones", &["GENERIC_READ", "EXPORT"]).await
     }
 
+    /// Whether this login may hear a microphone now, live or what it recorded. An error is "not known".
+    pub(crate) async fn may_hear(&self, microphone: &str, recorded: bool) -> Res<bool> {
+        let allowed = self.allowed("microphones", &["GENERIC_READ", if recorded { "PLAYBACK" } else { "LISTEN" }]).await?;
+        Ok(allowed.is_none_or(|ids| ids.contains(&microphone.to_lowercase())))
+    }
+
     /// The devices of one kind (ids in small letters) on which this login has all of these rights now;
     /// none for an administrator, who has them on all. An error is "not known".
     async fn allowed(&self, resource: &str, actions: &[&str]) -> Res<Option<std::collections::HashSet<String>>> {

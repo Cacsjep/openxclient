@@ -917,9 +917,13 @@ pub async fn microphones(State(app): State<App>, Extension(me): Extension<Me>, Q
     Ok(Json(json!({ "microphones": out })))
 }
 
+const NO_MICROPHONE: &str = "Milestone does not allow you to listen to the microphone of this camera";
+/// How long a timeline waits for where the microphone of a camera recorded.
+const SOUND_LINE: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// `GET /api/sound/{camera}`: the WebSocket with the sound of a camera's microphone, live, or with
-/// `recorded=1` what was recorded of it. It is fetched with the user's own token, so the recording
-/// server refuses a microphone they may not listen to; the right to the camera is asked here.
+/// `recorded=1` what was recorded of it. The rights to the camera and to the microphone itself are asked
+/// here and again while it runs; it is fetched with the user's own token, so the recording server has its say too.
 pub async fn sound(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(camera): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     let id = match camera_id(&camera) {
         Ok(id) => id,
@@ -938,6 +942,9 @@ pub async fn sound(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
         Ok(None) => return not_found("A microphone of this camera that you may listen to").into_response(),
         Err(e) => return fail(StatusCode::BAD_GATEWAY, super::said(&e)).into_response(),
     };
+    if me.client.may_hear(&microphone, recorded).await.is_ok_and(|may| !may) {
+        return fail(StatusCode::FORBIDDEN, NO_MICROPHONE).into_response();
+    }
     let token = cookie(&headers);
     let own = super::presets::token_of(&me);
     let (app_of, camera, same) = (app.clone(), id.clone(), microphone.clone());
@@ -948,6 +955,7 @@ pub async fn sound(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
                 && may(&me.sees(&app, false).await, &id, right)
                 // A Milestone that does not answer is no refusal.
                 && app.sounds.microphone(&me.client, &me.user, &id).await.map_or(true, |now| now.is_some_and(|(now, _)| now == same))
+                && me.client.may_hear(&same, recorded).await.unwrap_or(true)
         })
     });
     crate::sound::upgrade(app.sounds.clone(), who, own, id, microphone, recorded, &headers, app.secure, allowed, ws)
@@ -988,7 +996,10 @@ pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Que
                     return Err(NO_SEQUENCES.to_string());
                 }
                 let place = app.live.place(&id).await.map_err(|(_, text)| if text == crate::live::NO_SUCH_CAMERA { "This camera no longer exists".to_string() } else { text })?;
-                let (line, sound) = tokio::join!(app.recorders.timeline(&place.recorder, &own, &id, from as i64, interval, count), app.sounds.line(&me.client, &me.user, &id, &own, (from as i64, interval, count)));
+                let (line, sound) = tokio::join!(app.recorders.timeline(&place.recorder, &own, &id, from as i64, interval, count), async {
+                    // The line of the sound is an extra: it never keeps the recordings waiting for long.
+                    tokio::time::timeout(SOUND_LINE, app.sounds.line(&me.client, &me.user, &id, &own, (from as i64, interval, count))).await.ok().flatten()
+                });
                 line.map(|line| (line, sound))
             };
             match marks.await {

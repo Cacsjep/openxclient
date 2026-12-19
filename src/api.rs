@@ -7745,6 +7745,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sound_of_a_camera_needs_the_rights_to_the_camera_and_to_its_microphone() {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        use tokio_tungstenite::tungstenite::Error as WsError;
+        const MIC: &str = "dddddddd-0000-4000-8000-000000000001";
+        let mask = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let says = mask.clone();
+        let milestone = stand_in(move |head, _| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            let on = |id: &str, mask: u64| (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": id, "mask": mask }] } }).to_string());
+            let rest = path.trim_start_matches("/api/rest/v1/");
+            match rest {
+                "/API/IDP/connect/token" => (200, TOKEN.into()),
+                "sites" => (200, json!({ "array": [{ "name": "Site" }] }).to_string()),
+                "securitynamespaces" => {
+                    let of = |kind: &str, live: &str| json!({ "id": format!("ns-{kind}"), "resourceType": kind, "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": live, "securityMask": 2 }, { "name": "PLAYBACK", "securityMask": 16 }] });
+                    (200, json!({ "array": [of("cameras", "VIEW_LIVE"), of("microphones", "LISTEN")] }).to_string())
+                }
+                "effectivePermissions/ns-cameras" => on(CAM1, 19),
+                "effectivePermissions/ns-microphones" => on(MIC, says.load(std::sync::atomic::Ordering::SeqCst)),
+                _ if rest.starts_with(&format!("cameras/{CAM1}/clientSettings")) => (200, json!({ "array": [{ "related": [{ "type": "microphones", "id": MIC }] }] }).to_string()),
+                _ if rest.starts_with(&format!("microphones/{MIC}")) => (200, json!({ "data": { "id": MIC, "name": "Gate mic", "enabled": true } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("sound-rights", Some(&milestone), true).await;
+        sign_in(&app, "ann-tok", "ann", false, &milestone);
+        let open = |camera: &'static str, query: &'static str, origin: String| async move {
+            let mut request = format!("ws://{at}/api/sound/{camera}{query}").into_client_request().unwrap();
+            request.headers_mut().insert("Origin", origin.parse().unwrap());
+            request.headers_mut().insert("Cookie", "oxc_session=ann-tok".parse().unwrap());
+            match tokio_tungstenite::connect_async(request).await {
+                Ok(_) => 101,
+                Err(WsError::Http(response)) => response.status().as_u16(),
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let own = format!("http://{at}");
+        // Read alone is not enough, live or recorded; then each right opens its own.
+        assert_eq!((open(CAM1, "", own.clone()).await, open(CAM1, "?recorded=1", own.clone()).await), (403, 403));
+        mask.store(1 | 2, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!((open(CAM1, "", own.clone()).await, open(CAM1, "?recorded=1", own.clone()).await), (101, 403));
+        mask.store(1 | 16, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!((open(CAM1, "", own.clone()).await, open(CAM1, "?recorded=1", own.clone()).await), (403, 101));
+        // Another site, and a camera the user may not see.
+        assert_eq!(open(CAM1, "?recorded=1", "http://other.example".into()).await, 403);
+        assert_eq!(open(CAM2, "?recorded=1", own).await, 403);
+    }
+
+    #[tokio::test]
     async fn an_export_with_sound_is_handed_out_only_while_the_microphone_may_be_exported_too() {
         const MIC: &str = "dddddddd-0000-4000-8000-000000000001";
         let mask = Arc::new(std::sync::atomic::AtomicU64::new(1));

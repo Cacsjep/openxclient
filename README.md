@@ -67,7 +67,7 @@ networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the des
 | Roles: overall security, device and group permissions with their origin, templates | Built |
 | Basic users, user groups, work schedules | Built |
 | Reports, Activity, own log, server report, Milestone audit and system log | Built |
-| Viewing mode: live, views, archive with timeline, PTZ, snapshot, export to MP4, Matroska or still images | Built; export without audio, at most 16 cameras and 24 hours |
+| Viewing mode: live, views, archive with timeline, PTZ, snapshot, export to MP4, Matroska or still images | Built; export with the sound of a camera's microphone, at most 16 cameras and 24 hours |
 | Own certificate, installable as an app | Built |
 | Rules and events: rules, alarm definitions, user-defined, analytics and generic events, time and notification profiles | Built |
 | XVideo-Wall: cameras or a view in the Viewing mode of chosen users when an event comes | Built |

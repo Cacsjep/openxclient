@@ -195,7 +195,8 @@ export function mapPage(main, { chrome, param: id }) {
       const tell = 'items' in changes && item.kind === 'geo' ? await placesChanged(changes.items.cameras) : [];
       const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
       saved();
-      item = r;
+      // A save of something else keeps the cameras where the page shows them: the answer has the places of the last save of the plan.
+      item = 'items' in changes ? r : { ...r, items: item.items };
       // As the service kept it, unless the plan was changed meanwhile (or something is being dragged): that stays and is the next save's.
       if ('items' in changes && plan && same(plan.items(), changes.items)) plan.load(r.items);
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
@@ -211,7 +212,7 @@ export function mapPage(main, { chrome, param: id }) {
   async function tellMilestone(cameras) {
     const failed = [];
     await pool(cameras, 4, async (c) => { try { await put(`cameras/${c.camera}`, { gisPoint: `POINT (${c.x} ${c.y})` }); } catch (e) { failed.push(`${cameraName(c.camera)}: ${e.message}`); } });
-    if (failed.length) toast(`The map is saved, but Milestone did not take the position of ${failed.length === 1 ? 'one camera' : `${failed.length} cameras`}. ${failed[0]}`, { kind: 'bad' });
+    if (failed.length) toast(`The map is saved, but Milestone did not take the position of ${failed.length === 1 ? 'one camera' : `${failed.length} cameras`}. Move it again to try once more. ${failed[0]}`, { kind: 'bad' });
   }
   const read = async () => {
     try {

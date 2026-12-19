@@ -926,7 +926,7 @@ every write answers at once, no task record):
   pictures at hand reaches, and goes into the file as track 2. AAC loses its ADTS headers and stays as it is (`mp4a` / `A_AAC`); G.711 and PCM
   become FLAC of 16 bits that is not compressed (`fLaC` / `A_FLAC`). **The track has no holes**: a packet up to 100 ms off its
   place goes right behind the one before, a larger gap is silence (a FLAC frame of one value, or a silent frame of AAC-LC; other AAC goes
-  on at its time). Sound from before the first picture is cut off. In MP4 the track counts in samples, a second `traf` per fragment.
+  on at its time). Sound from before the first picture is cut off. Where the next pictures are far away (a camera on motion, a microphone that always records), the sound is read and written in pieces of a minute (`Mux::pause`: a fragment or cluster without pictures); one that finds no room is left out and said. In MP4 the track counts in samples, a second `traf` per fragment.
   Needs GENERIC_READ and EXPORT on the microphone (`effectivePermissions` of `microphones`, names of the rights [D]), asked at the start and at
   every download. What keeps the sound out (no right, no recordings, a format like G.726, the connection) is said in the text of
   the export (`Status.notes`) and the video is exported without it. Seen 2026-12-19 with made files (a tone, a pause, a tone): Chrome and VLC decode

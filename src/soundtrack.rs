@@ -41,8 +41,11 @@ pub struct Track {
     next: u64,
     /// Samples that do not fill a frame yet (interleaved).
     pending: Vec<i16>,
-    /// What was heard and is not written yet.
+    /// What was heard and is not written yet, and up to which time it was read, when the next group is further away.
     heard: Vec<Sound>,
+    until: Option<i64>,
+    /// Whether anything but silence was written.
+    pub sounding: bool,
 }
 
 impl Track {
@@ -55,12 +58,12 @@ impl Track {
         } else {
             (Kind::Flac, first.rate, first.channels)
         };
-        Ok(Track { kind, rate, channels, next: 0, pending: vec![], heard: vec![] })
+        Ok(Track { kind, rate, channels, next: 0, pending: vec![], heard: vec![], until: None, sounding: false })
     }
 
     /// The same track at the begin of another file.
     pub fn again(&self) -> Track {
-        Track { next: 0, pending: vec![], heard: vec![], ..self.clone() }
+        Track { next: 0, pending: vec![], heard: vec![], until: None, sounding: false, ..self.clone() }
     }
 
     /// Whether a packet belongs into this track: a microphone can be set to another format.
@@ -68,9 +71,11 @@ impl Track {
         Track::of(sound).is_ok_and(|t| (&t.kind, t.rate, t.channels) == (&self.kind, self.rate, self.channels))
     }
 
-    /// Packets for the next group of pictures, in the order of their times.
-    pub fn hear(&mut self, sounds: &[Sound]) {
+    /// Packets for the next group of pictures, in the order of their times. With `until` they are
+    /// only those before that time, and more follow before the group after it.
+    pub fn hear(&mut self, sounds: &[Sound], until: Option<i64>) {
         self.heard.extend_from_slice(sounds);
+        self.until = until;
     }
 
     /// A time of the track in milliseconds.
@@ -86,6 +91,7 @@ impl Track {
     /// The frames of what was heard: `start` is the time of the first picture of the file, `end`
     /// where the next group of pictures begins, when one follows.
     pub fn frames(&mut self, start: i64, end: Option<i64>) -> Vec<Frame> {
+        let end = self.until.take().or(end);
         let rate = i64::from(self.rate);
         let place = |time: i64| time.saturating_sub(start).saturating_mul(rate) / 1000;
         let mut out = vec![];
@@ -101,6 +107,7 @@ impl Track {
                 if let Some(at) = self.due(at) {
                     self.silence(at, &mut out);
                     self.push(AAC_BLOCK, Bytes::copy_from_slice(&rest[head..whole]), &mut out);
+                    self.sounding = true;
                 }
                 at = at.saturating_add(i64::from(AAC_BLOCK));
                 rest = &rest[whole..];
@@ -112,6 +119,7 @@ impl Track {
         }
         // A pause until the next group is written with this one: there the track goes on at its time.
         if let Some(end) = end.map(place).filter(|end| *end > self.reached() + rate / 2) {
+            self.flush(&mut out);
             self.silence(end as u64, &mut out);
         }
         out
@@ -154,6 +162,7 @@ impl Track {
             self.silence(at, out);
         }
         self.pending.extend(data[..data.len() / wide * wide].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)));
+        self.sounding = true;
         let full = FLAC_BLOCK * usize::from(self.channels);
         while self.pending.len() >= full {
             let rest = self.pending.split_off(full);
@@ -340,14 +349,14 @@ pub(crate) mod tests {
     fn packets_follow_each_other_and_a_pause_is_silence_up_to_the_next_group() {
         let mut t = Track::of(&packet(0)).unwrap();
         // From before the first picture nothing but the half of a packet that reaches over it; then packets whose times are not exact.
-        t.hear(&[packet(960), packet(990), packet(1011), packet(1029), packet(1500)]);
+        t.hear(&[packet(960), packet(990), packet(1011), packet(1029), packet(1500)], None);
         let frames = t.frames(1000, Some(3000));
         joined(&frames);
         let loud: Vec<(u64, u32)> = frames.iter().filter(|f| f.data.len() > 30).map(|f| (f.at, f.samples)).collect();
         assert_eq!(loud, [(0, 400), (4000, 160)]);
         assert_eq!((t.length(), frames.iter().map(|f| f.samples).max()), (16_000, Some(4096)));
         // A packet that is there already is not written twice; the next group goes on where this one ended.
-        t.hear(&[packet(1500), packet(3000)]);
+        t.hear(&[packet(1500), packet(3000)], None);
         let frames = t.frames(1000, None);
         assert_eq!(frames.iter().map(|f| (f.at, f.samples)).collect::<Vec<_>>(), [(16_000, 160)]);
         assert_eq!(t.again().length(), 0);
@@ -360,7 +369,7 @@ pub(crate) mod tests {
         assert_eq!((t.rate, t.channels, t.matroska()), (48_000, 2, ("A_AAC", vec![0x11, 0x90])));
         // Two frames in one packet, then a pause of a second.
         let two = Sound { data: [&first.data[..], &aac(0, &[4, 5]).data].concat().into(), ..first.clone() };
-        t.hear(&[two, aac(11_000, &[6])]);
+        t.hear(&[two, aac(11_000, &[6])], None);
         let frames = t.frames(10_000, None);
         joined(&frames);
         assert_eq!((&frames[0].data[..], &frames[1].data[..], &frames.last().unwrap().data[..]), (&[1u8, 2, 3][..], &[4u8, 5][..], &[6u8][..]));

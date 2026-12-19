@@ -22,7 +22,7 @@ A kind is read from Milestone when you open it for the first time.
 | Permissions of a [role](../roles/#devices) | yes | yes |
 | Rename, enable and disable afterwards | yes | yes |
 | A page with settings | [yes](../camera-settings/) | [yes](#microphones-speakers-metadata-inputs-and-outputs) |
-| Live | [yes](../live-view/) | not built (no audio) |
+| Live | [yes](../live-view/) | [heard with its camera](../../viewing/live/#sound) |
 
 For what is not built use Management Client.
 
