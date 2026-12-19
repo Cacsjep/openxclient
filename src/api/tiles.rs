@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
-use super::tileservers::{encoded, fill, may_be_called, own_address};
+use super::tileservers::{encoded, fill, loopback, may_be_called, own_address, Own};
 use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
 use crate::models::TileServer;
 
@@ -58,18 +58,22 @@ pub struct KeepCache;
 
 // ---------- the one client
 
-/// Resolves a name to addresses that may be called. One that may not among them refuses the name whole.
+/// Resolves a name to the addresses of it that may be called.
 struct Reachable;
 
-/// The addresses of `host`, when all may be called (the call itself goes to what this answered, so a name cannot lead
-/// to this computer by changing between the check and the call).
+/// The addresses of `host` that may be called (the call itself goes to what this answered, so a name cannot lead elsewhere
+/// by changing between the check and the call). Loopback only for `localhost`, whose port `may_be_called` has checked. The
+/// name of this computer has link-local addresses beside its own: they are left out.
 pub async fn resolve(host: &str) -> Result<Vec<SocketAddr>, String> {
-    let found: Vec<SocketAddr> = tokio::time::timeout(RESOLVE_WITHIN, tokio::net::lookup_host((host, 0))).await.map_err(|_| "the name did not resolve in time".to_string())?.map_err(|_| "the name does not resolve".to_string())?.collect();
+    let mut found: Vec<SocketAddr> = tokio::time::timeout(RESOLVE_WITHIN, tokio::net::lookup_host((host, 0))).await.map_err(|_| "the name did not resolve in time".to_string())?.map_err(|_| "the name does not resolve".to_string())?.collect();
     if found.is_empty() {
         return Err("the name does not resolve".into());
     }
-    if found.iter().any(|a| !super::tileservers::may_be_reached(a.ip())) {
-        return Err("the name leads to this computer".into());
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    let here = loopback(&name) && name.parse::<std::net::IpAddr>().is_err();
+    found.retain(|a| if here { a.ip().to_canonical().is_loopback() } else { super::tileservers::may_be_reached(a.ip()) });
+    if found.is_empty() {
+        return Err("the name leads to no address of a tile server".into());
     }
     Ok(found)
 }
@@ -346,8 +350,13 @@ fn key_missing(template: &str, key: Option<&str>) -> bool {
 
 /// Makes the call, as the request's own task: dropped with the request (the browser went away), it ends and gives its
 /// place back.
-async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (own, tag): (Option<String>, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
+async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (own, tag): (Own, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
     let key = app.store.tile_key(entry.id);
+    call_with(me, entry, key, template, values, (own, tag), expect).await
+}
+
+/// `call` with the key given: an entry that is not kept yet has its key with it.
+async fn call_with(me: &Me, entry: TileServer, key: Option<String>, template: String, values: Vec<(&'static str, String)>, (own, tag): (Own, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
     if key_missing(&template, key.as_deref()) {
         return Err(fail(StatusCode::BAD_GATEWAY, "The key of this tile server cannot be read."));
     }
@@ -359,7 +368,7 @@ async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: V
     let pairs: Vec<(&str, &str)> = values.iter().map(|(n, v)| (*n, v.as_str())).collect();
     // Checked again: what the settings hold is not trusted just because it was checked when it was saved.
     let url = reqwest::Url::parse(&fill(&template, &pairs)).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The address of this tile server is not valid. An administrator can correct it."))?;
-    may_be_called(&url, own.as_deref()).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
+    may_be_called(&url, Some(&own)).map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("The address of this tile server cannot be used: {e}")))?;
     let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
     let mut done = EndsWithRequest(crate::log::spawn(async move {
         let _slot = slot;
@@ -374,8 +383,46 @@ async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: V
 async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, from: (&Uri, &HeaderMap), expect: Expect) -> Result<Response, ApiError> {
     let (uri, headers) = from;
     let tag = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
-    let got = call(app, me, entry, template, values, (own_address(uri, headers), tag), expect).await?;
+    let got = call(app, me, entry, template, values, (own_address(app, uri, headers), tag), expect).await?;
     Ok(respond(got))
+}
+
+/// Whether an entry gives a map, asked before it is kept: the tile of the whole world, and of what else it names the style,
+/// the sprite and the search. The glyphs are not asked for: their fonts are known from the style only.
+pub async fn tried(me: &Me, t: &TileServer, key: Option<String>, own: &Own) -> Result<(), ApiError> {
+    let mut asks = vec![("tile", t.url.clone(), vec![("z", "0".to_string()), ("x", "0".into()), ("y", "0".into())], if t.kind == "vector" { Expect::Vector } else { Expect::Raster })];
+    if t.kind == "vector" {
+        asks.push(("style", t.style_url.clone(), vec![], Expect::Json));
+        if !t.sprite_url.is_empty() {
+            asks.push(("sprite", with_suffix(&t.sprite_url, ".json"), vec![], Expect::Json));
+        }
+    }
+    if !t.geocoder.is_empty() {
+        asks.push(("search", t.geocoder.clone(), vec![("q", "Vienna".into())], Expect::Json));
+    }
+    for (what, template, values, expect) in asks {
+        let got = call_with(me, t.clone(), key.clone(), template, values, (own.clone(), None), expect).await.map_err(|e| {
+            let why = if e.0 == StatusCode::NOT_FOUND { "The server answers, but has nothing at this address (404).".to_string() } else { e.1["error"].as_str().unwrap_or("").to_string() };
+            fail(StatusCode::BAD_REQUEST, format!("Not saved, the test of the {what} address failed: {why}"))
+        })?;
+        let right = match what {
+            "style" => serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v["layers"].is_array()),
+            "search" => serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v.is_array()),
+            _ => true,
+        };
+        if !right {
+            return Err(fail(StatusCode::BAD_REQUEST, format!("Not saved, the test of the {what} address failed: the answer is not {}.", if what == "style" { "a map style" } else { "a list of places" })));
+        }
+    }
+    Ok(())
+}
+
+/// The address of a part of a sprite. The key may stand in the query: the part of the name goes before it.
+fn with_suffix(base: &str, suffix: &str) -> String {
+    match base.split_once('?') {
+        Some((path, query)) if !suffix.is_empty() => format!("{path}{suffix}?{query}"),
+        _ => format!("{base}{suffix}"),
+    }
 }
 
 /// The answer to the page: the provider's status, type (when it has a body) and what it allows to be kept.
@@ -435,12 +482,7 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
         if base.is_empty() {
             return Err(unknown());
         }
-        // The key may stand in the query of the sprite's address: the part of the name goes before it.
-        let suffix = asset.strip_prefix("sprite").unwrap_or("");
-        let template = match base.split_once('?') {
-            Some((path, query)) if !suffix.is_empty() => format!("{path}{suffix}?{query}"),
-            _ => format!("{base}{suffix}"),
-        };
+        let template = with_suffix(base, asset.strip_prefix("sprite").unwrap_or(""));
         (template, vec![], expect)
     } else if let Some(rest) = asset.strip_prefix("glyphs/") {
         let mut parts = rest.split('/');
@@ -522,7 +564,7 @@ pub async fn search(State(app): State<App>, Extension(me): Extension<Me>, uri: U
         return Ok(Json(json!({ "available": false, "results": [] })));
     };
     let template = entry.geocoder.clone();
-    let got = call(&app, &me, entry, template, vec![("q", encoded(text))], (own_address(&uri, &headers), None), Expect::Json).await.map_err(|e| if e.0 == StatusCode::NOT_FOUND { fail(StatusCode::BAD_GATEWAY, "The search address gave no answer.") } else { e })?;
+    let got = call(&app, &me, entry, template, vec![("q", encoded(text))], (own_address(&app, &uri, &headers), None), Expect::Json).await.map_err(|e| if e.0 == StatusCode::NOT_FOUND { fail(StatusCode::BAD_GATEWAY, "The search address gave no answer.") } else { e })?;
     let answer: Value = serde_json::from_slice(&got.body).unwrap_or(Value::Null);
     Ok(Json(json!({ "available": true, "results": places(&answer) })))
 }
@@ -653,19 +695,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_name_that_leads_into_this_computer_is_not_called_even_when_it_passes_the_check_of_the_address() {
-        // The name resolves, to the computer itself: refused whole.
-        assert!(resolve("localhost").await.is_err());
-        // A stand-in on this computer is not reached through a name either, by the client the service calls providers with.
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let seen = hits.clone();
-        tokio::spawn(async move { while listener.accept().await.is_ok() { seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst); } });
-        for client in CLIENTS.iter() {
-            let reached = client.as_ref().unwrap().get(format!("http://localhost:{port}/")).send().await;
-            assert!(reached.is_err(), "the name was resolved to this computer and called");
+    async fn localhost_leads_to_this_computer_and_no_other_name_does() {
+        assert!(resolve("localhost").await.unwrap().iter().all(|a| a.ip().is_loopback()));
+        // "127.0.0.1" is resolved here as a name that leads to this computer would be.
+        let host = "127.0.0.1.";
+        if let Ok(all) = resolve(host).await {
+            assert!(all.iter().all(|a| !a.ip().is_loopback()), "{all:?}");
         }
-        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(resolve("169.254.169.254").await.is_err());
     }
 }

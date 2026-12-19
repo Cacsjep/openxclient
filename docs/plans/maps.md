@@ -42,7 +42,7 @@ Status: decided by the owner on 2026-12-18; nothing built yet. For whoever build
 
 **Phase 1: data and settings (service).**
 - Table `maps`; `models::Map`; `api\maps.rs` routes as for dashboards (`list`, `one`, `create`, `change`, `copy`, `remove` for administrators; `seen`, `seen_one` for users, filtered with `Me::sees`, 5.2).
-- Table or settings value for tile-server entries; routes behind `admin_only`; allow-list check of each address (http or https, no login in it, never loopback or the host the page was opened with, as `dashboards.rs` `address`); caps.
+- Table or settings value for tile-server entries; routes behind `admin_only`; allow-list check of each address (http or https, no login in it, never the service itself, as `dashboards.rs` `address`); caps.
 - Tile and style proxy route for signed-in users: takes `server id`, `z`, `x`, `y` (integers, range checked) or a named style asset; **never a URL**. **No cache and no prefetch** (decision 14): pass-through with provider cache headers, `not_too_often` limits, caps on parallel fetches and on size; `log::spawn` not `tokio::spawn`.
 - Tests: guard finds the new routes, no secret in answer/log/Activity, address allow-list tries to break out, SSRF attempts (redirect, loopback, name that resolves to private), cap refusals.
 - Update the guide (architecture 2.2 module table, security, features + `site\src\data\features.json`, decisions).

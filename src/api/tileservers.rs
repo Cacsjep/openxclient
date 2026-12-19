@@ -2,7 +2,7 @@
 //! (a raster template, or a vector style with its tiles, glyphs and sprites). Administrators only (`viewitems`). The
 //! page never learns an address to call, and never a key: a key is kept sealed (`Store::tile_key`) and sent by
 //! the service alone (`tiles.rs`); an entry says only that one is set. Every address is checked here, when it is saved
-//! and again before each call: http or https, no login in it, and never this computer by its loopback address, a link-local one
+//! and again before each call: http or https, no login in it, and never the service itself, a link-local address
 //! or the service itself. A server in the customer's own network may be named (owner's decision, 2026-12-19): an
 //! administrator sets it, and the service passes on nothing but tiles.
 
@@ -35,7 +35,7 @@ const SECRET_NAMES: [&str; 8] = ["key", "token", "secret", "password", "passwd",
 
 // ---------- addresses
 
-/// Whether an address may be called: one of the internet or of a private network, never this computer (loopback), a
+/// Whether an address a name resolved to may be called: one of the internet or of a private network, never loopback (only `localhost` leads there), a
 /// link-local address (where clouds answer with their secrets) or one that names no single computer.
 pub fn may_be_reached(ip: IpAddr) -> bool {
     match ip.to_canonical() {
@@ -68,49 +68,56 @@ pub fn may_be_reached(ip: IpAddr) -> bool {
     }
 }
 
-/// Ports of a stand-in server of a test, which only a test may call (on loopback, over http).
-#[cfg(test)]
-static TEST_PORTS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
-
-#[cfg(test)]
-pub fn allow_stand_in(port: u16) {
-    TEST_PORTS.lock().unwrap().push(port);
+/// The service itself, which is never called as a tile server.
+#[derive(Clone)]
+pub struct Own {
+    /// Host and port the page was opened with.
+    opened: Option<String>,
+    /// The port the service listens on, which a proxy before it may hide.
+    port: Option<u16>,
 }
 
-/// The address the page was opened with, host and port: the service itself, which is never called as a tile server.
-pub fn own_address(uri: &Uri, headers: &HeaderMap) -> Option<String> {
-    uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok())).map(str::to_string)
+pub fn own_address(app: &App, uri: &Uri, headers: &HeaderMap) -> Own {
+    Own {
+        opened: uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok())).map(str::to_string),
+        port: app.place.listen.parse::<std::net::SocketAddr>().ok().map(|a| a.port()),
+    }
+}
+
+/// Whether `host` (no brackets, small letters) is this computer by its loopback name or address.
+pub fn loopback(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
 const NOT_WEB: &str = "Only addresses that begin with https:// or http:// are used.";
 
-/// Whether `url` may be called: http or https, a host, no login in it, and never this service (`own`, its host and port) or this
-/// computer by a loopback name. A name is checked again when it is resolved (`tiles::Reachable`).
-pub fn may_be_called(url: &reqwest::Url, own: Option<&str>) -> Result<(), String> {
-    #[cfg(test)]
-    if url.host_str() == Some("127.0.0.1") && url.port().is_some_and(|p| TEST_PORTS.lock().unwrap().contains(&p)) {
-        return Ok(());
-    }
+/// Whether `url` may be called: http or https, a host, no login in it, and never this service (`own`). Another server of the
+/// same computer may be, by `localhost` too: its port is another one. A name is checked again when it is resolved (`tiles::Reachable`).
+pub fn may_be_called(url: &reqwest::Url, own: Option<&Own>) -> Result<(), String> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(NOT_WEB.into());
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("An address must not carry a user name or password.".into());
     }
-    let host = url.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
-    let here = || "This address leads to this computer or to this service itself. Name the tile server by its own name or network address.".to_string();
+    let host = url.host_str().unwrap_or("").trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() {
         return Err("This is not an address of a page.".into());
     }
-    // Another port of the same computer is another server. Without a port the service is on 443, or on 80 (`--http`): neither is called.
     let port = url.port_or_known_default().unwrap_or(443);
-    if own.and_then(host_port).is_some_and(|(h, own)| h.trim_end_matches('.') == host && own.map_or(port == 443 || port == 80, |own| own == port)) {
-        return Err(here());
+    let opened = own.and_then(|o| o.opened.as_deref()).and_then(host_port);
+    // Without a port the page is on 443, or on 80 (`--http`): neither is called.
+    let opened_here = opened.as_ref().is_some_and(|(_, p)| p.map_or(port == 443 || port == 80, |p| p == port));
+    let listens_here = own.and_then(|o| o.port) == Some(port);
+    let same_name = opened.is_some_and(|(h, _)| h.trim_matches(['[', ']']).trim_end_matches('.') == host);
+    let here = loopback(&host);
+    if (same_name || here) && (opened_here || listens_here) {
+        return Err("This address leads to OpenXClient itself. A tile server on this computer has another port.".into());
     }
-    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        return if may_be_reached(ip) { Ok(()) } else { Err(here()) };
+    if !here && host.parse::<IpAddr>().is_ok_and(|ip| !may_be_reached(ip)) {
+        return Err("This address cannot be one of a tile server.".into());
     }
-    if host == "localhost" || host.ends_with(".localhost") { Err(here()) } else { Ok(()) }
+    Ok(())
 }
 
 /// Everything but letters, digits and `-._~` as `%XX`.
@@ -125,7 +132,7 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
 
 /// An address template as an administrator wrote it, checked. `places` are the names it may hold in braces,
 /// `needs` those it must. Answers it trimmed, as it is kept.
-pub fn template(raw: &str, places: &[&str], needs: &[&str], own: Option<&str>) -> Result<String, String> {
+pub fn template(raw: &str, places: &[&str], needs: &[&str], own: Option<&Own>) -> Result<String, String> {
     let raw = raw.trim();
     if raw.chars().count() > ADDRESS_AT_MOST || raw.chars().any(char::is_control) {
         return Err(format!("An address has at most {ADDRESS_AT_MOST} characters, on one line."));
@@ -193,7 +200,7 @@ fn pick(asked: &Option<String>, before: &str) -> String {
 }
 
 /// What was asked, checked, over what was there before: the entry, and what happens to its key.
-fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own: Option<&str>) -> Result<(TileServer, KeyChange), ApiError> {
+fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own: Option<&Own>) -> Result<(TileServer, KeyChange), ApiError> {
     let name = name_of(Some(asked.name.as_deref().unwrap_or(&before.name)), "A tile server", NAME_AT_MOST)?;
     let kind = pick(&asked.kind, &before.kind);
     if !KINDS.contains(&kind.as_str()) {
@@ -341,7 +348,9 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let named = name_of(asked.name.as_deref(), "A tile server", NAME_AT_MOST)?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server created", &named, &e); e };
     let others = app.store.tile_servers();
-    let (mut t, key) = shaped(asked, &TileServer::default(), &others, own_address(&uri, &headers).as_deref()).map_err(&refused)?;
+    let own = own_address(&app, &uri, &headers);
+    let (mut t, key) = shaped(asked, &TileServer::default(), &others, Some(&own)).map_err(&refused)?;
+    tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
     let seen = t.modified;
     let written = write(&app, &mut t, key, true, seen);
     note(&app, &who, "Tile server created", &format!("{}: {}", t.name, words(&t)), &written);
@@ -349,17 +358,33 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!(t)))
 }
 
-/// `PUT /api/viewitems/tileservers/{id}`: an entry changed.
+/// Nothing is kept that gives no map: the entry is asked with the key it will have (`tiles::tried`).
+async fn tested(app: &App, me: &super::Me, t: &TileServer, key: &KeyChange, own: &Own) -> Result<(), ApiError> {
+    let key = match key {
+        KeyChange::Set(k) => Some(k.clone()),
+        KeyChange::Keep => app.store.tile_key(t.id),
+        KeyChange::Clear => None,
+    };
+    super::tiles::tried(me, t, key, own).await
+}
+
+/// `PUT /api/viewitems/tileservers/{id}`: an entry changed; one whose addresses, key or certificate rule change is tested first.
 pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<super::Me>, Path(id): Path<Uuid>, uri: Uri, headers: HeaderMap, Json(asked): Json<Asked>) -> R {
     not_too_often(&me.user, "tile server changes", CHANGES_A_MINUTE)?;
     let before = app.store.tile_server(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server changed", &before.name, &e); e };
     super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
     let others = app.store.tile_servers();
-    let (mut t, key) = shaped(asked, &before, &others, own_address(&uri, &headers).as_deref()).map_err(&refused)?;
+    let own = own_address(&app, &uri, &headers);
+    let (mut t, key) = shaped(asked, &before, &others, Some(&own)).map_err(&refused)?;
     let parts = changes(&before, &t, &key);
     if parts.is_empty() {
         return Ok(Json(json!(before)));
+    }
+    // A name, a pair or who is active changes while the server is away too.
+    let called = |t: &TileServer| (t.kind.clone(), t.url.clone(), t.style_url.clone(), t.glyphs_url.clone(), t.sprite_url.clone(), t.geocoder.clone(), t.allow_untrusted);
+    if called(&before) != called(&t) || !matches!(key, KeyChange::Keep) {
+        tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
     }
     let written = write(&app, &mut t, key, false, before.modified);
     note(&app, &who, "Tile server changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
@@ -387,20 +412,28 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page opened with `at`, the service behind it on port 5290.
+    fn opened(at: &str) -> Own {
+        Own { opened: Some(at.into()), port: Some(5290) }
+    }
     use serde_json::Value;
 
     fn ok(raw: &str) -> Result<String, String> {
-        template(raw, &["z", "x", "y", "key"], &["z", "x", "y"], Some("vms.example"))
+        template(raw, &["z", "x", "y", "key"], &["z", "x", "y"], Some(&opened("vms.example")))
     }
 
     #[test]
-    fn an_address_is_http_or_https_and_never_this_computer_or_the_service_itself() {
+    fn an_address_is_http_or_https_and_never_the_service_itself() {
         assert!(ok("https://tiles.example.org/{z}/{x}/{y}.png").is_ok());
         assert!(ok("HTTPS://tiles.example.org/{z}/{x}/{y}.png?subscription-key={key}").is_ok());
         assert!(ok("https://203.0.113.9:8443/{z}/{x}/{y}.png").is_ok());
         for bad in [
             "http://127.0.0.1/{z}/{x}/{y}.png",
-            "http://localhost:8080/{z}/{x}/{y}.png",
+            "http://localhost:5290/{z}/{x}/{y}.png",
+            "https://127.0.0.2:5290/{z}/{x}/{y}.png",
+            "https://[::1]:5290/{z}/{x}/{y}.png",
+            "https://vms.example:5290/{z}/{x}/{y}.png",
             "http://169.254.169.254/latest/meta-data/{z}{x}{y}",
             "http://user:pw@tiles.example.org/{z}/{x}/{y}.png",
             "http://vms.example/{z}/{x}/{y}.png",
@@ -438,18 +471,18 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad}");
         }
         // A server of the customer's own network, by name or address, and another port of the computer of the service.
-        for good in ["http://tiles.example.org/{z}/{x}/{y}.png", "HTTP://intranet:8080/{z}/{x}/{y}.png", "http://vms.example:8080/{z}/{x}/{y}.png", "https://intranet/{z}/{x}/{y}.png", "https://tiles.internal/{z}/{x}/{y}.png", "https://tiles.local:8443/{z}/{x}/{y}.png", "https://[fd00::1]/{z}/{x}/{y}.png", "https://vms.example:8443/{z}/{x}/{y}.png"] {
+        for good in ["http://localhost:8080/{z}/{x}/{y}.png", "https://127.0.0.1:8443/{z}/{x}/{y}.png", "http://[::1]:8080/{z}/{x}/{y}.png", "http://a.localhost:8080/{z}/{x}/{y}.png", "http://tiles.example.org/{z}/{x}/{y}.png", "HTTP://intranet:8080/{z}/{x}/{y}.png", "http://vms.example:8080/{z}/{x}/{y}.png", "https://intranet/{z}/{x}/{y}.png", "https://tiles.internal/{z}/{x}/{y}.png", "https://tiles.local:8443/{z}/{x}/{y}.png", "https://[fd00::1]/{z}/{x}/{y}.png", "https://vms.example:8443/{z}/{x}/{y}.png"] {
             assert!(ok(good).is_ok(), "{good}");
         }
         for (a, b, c, d) in [(10, 1, 2, 3), (172, 16, 0, 1), (192, 168, 1, 1)] {
             assert!(ok(&format!("https://{a}.{b}.{c}.{d}/{{z}}/{{x}}/{{y}}.png")).is_ok(), "{a}.{b}.{c}.{d}");
         }
-        let with_port = |raw: &str| template(raw, &["z", "x", "y"], &["z", "x", "y"], Some("vms.example:5290"));
+        let with_port = |raw: &str| template(raw, &["z", "x", "y"], &["z", "x", "y"], Some(&opened("vms.example:5290")));
         assert!(with_port("https://VMS.example:5290/{z}/{x}/{y}.png").is_err(), "the service itself");
         assert!(with_port("http://vms.example:5290/{z}/{x}/{y}.png").is_err(), "the service itself, without encryption");
         assert!(with_port("https://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
         assert!(with_port("http://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
-        assert!(template("https://[2001:db8::1]:5290/{z}/{x}/{y}.png", &["z", "x", "y"], &["z"], Some("[2001:db8::1]:5290")).is_err());
+        assert!(template("https://[2001:db8::1]:5290/{z}/{x}/{y}.png", &["z", "x", "y"], &["z"], Some(&opened("[2001:db8::1]:5290"))).is_err());
     }
 
     #[test]
@@ -469,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn the_own_network_may_be_reached_and_this_computer_or_a_link_local_address_in_any_form_may_not() {
+    fn a_name_may_lead_into_the_own_network_and_to_loopback_or_a_link_local_address_in_any_form_may_not() {
         let v4 = |a: u8, b: u8, c: u8, d: u8| std::net::Ipv4Addr::new(a, b, c, d);
         for ip in [v4(10, 0, 0, 1), v4(172, 20, 1, 1), v4(192, 168, 0, 9), v4(100, 100, 1, 1)] {
             assert!(may_be_reached(ip.into()) && may_be_reached(ip.to_ipv6_mapped().into()), "{ip}");
@@ -514,7 +547,7 @@ mod tests {
         assert!(shaped(ask(json!({ "kind": "vector", "styleUrl": "https://t.example.org/style.json", "glyphsUrl": "https://t.example.org/f/{fontstack}/{range}.pbf" })), &light, &[], None).is_ok());
         assert!(shaped(ask(json!({ "kind": "wms" })), &light, &[], None).is_err());
         // The search address has the place of the text, and no other.
-        for (address, good) in [("https://find.example.org/search?format=jsonv2&q={q}", true), ("https://find.example.org/search?format=jsonv2", false), ("https://find.example.org/{z}?q={q}", false), ("https://{q}.example.org/search", false), ("http://find.example.org/search?q={q}", true), ("ftp://find.example.org/search?q={q}", false), ("https://localhost/search?q={q}", false)] {
+        for (address, good) in [("https://find.example.org/search?format=jsonv2&q={q}", true), ("https://find.example.org/search?format=jsonv2", false), ("https://find.example.org/{z}?q={q}", false), ("https://{q}.example.org/search", false), ("http://find.example.org/search?q={q}", true), ("ftp://find.example.org/search?q={q}", false), ("https://localhost/search?q={q}", true)] {
             assert_eq!(shaped(ask(json!({ "geocoder": address })), &light, &[], None).is_ok(), good, "{address}");
         }
     }

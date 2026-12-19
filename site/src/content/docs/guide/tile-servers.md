@@ -25,8 +25,12 @@ calls the provider with the address and the key you entered. The key is stored s
 | **Active** | The entry the maps draw from. One entry is active. |
 
 Addresses begin with `https://` or `http://`. With `http://` nothing is encrypted between the service and the tile
-server, a key included: use it in your own network only. The server may be on the internet or in your own network; name it by its name or
-network address, not as `localhost`. Redirects are not followed. PMTiles files are not supported.
+server, a key included: use it in your own network only. The server may be on the internet or in your own network; on
+the computer of OpenXClient itself write `localhost` with the port of the
+tile server. Redirects are not followed. PMTiles files are not supported.
+
+An entry is saved only when the server answers: OpenXClient asks for the tile of the whole world (zoom 0), and for the
+style, the sprite and the search if you gave them. If that fails, the dialog says why and nothing is saved.
 
 ## Cameras from Smart Map
 

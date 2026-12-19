@@ -99,7 +99,7 @@ export function tileServerDialog(t = null) {
   return formDialog({
     title: t ? `Tile server “${t.name}”` : 'New tile server', wide: true,
     body: [h('div', { class: 'dash-col dash-gap' }, preset, name, kind, url, vector, attribution, untrusted, key, clear, dark, geocoder, active,
-      h('div', { class: 'mp-note' }, 'The service calls these addresses; the browser never does. Where an address has {key}, the service writes the key there. In the search address {q} is the text to look for. PMTiles files are not supported.'))],
+      h('div', { class: 'mp-note' }, 'The entry is saved when the server answers with a map. Where an address has {key}, the service writes the key there. In the search address {q} is the text to look for. PMTiles files are not supported.'))],
     ready: () => setTimeout(() => name.focus?.(), 60),
     primary: { label: t ? 'Save' : 'Add', run: async () => {
       const body = { name: String(name.value || '').trim(), kind: kind.value, url: String(url.value || '').trim(), attribution: String(attribution.value || '').trim(), dark: dark.value || '', geocoder: String(geocoder.value || '').trim(), active: !!active.checked, allowUntrusted: !!untrusted.checked,

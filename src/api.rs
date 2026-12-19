@@ -10283,13 +10283,12 @@ mod tests {
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map picture removed" && d == "Hall <b>\"1\"</b>"), "{audit:?}");
     }
 
-    /// A tile server on this computer for a test, which the service may call over http only because the test says so:
+    /// A tile server on this computer for a test:
     /// `answer` gets the path of a request and gives the status, the headers, the body and how long to wait first.
     /// Gives its port and the heads of the requests it got.
     async fn tile_stand_in(answer: impl Fn(&str) -> (u16, Vec<(&'static str, String)>, Vec<u8>, u64) + Send + Sync + 'static) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tileservers::allow_stand_in(port);
         let heads = Arc::new(Mutex::new(vec![]));
         let (kept, answer) = (heads.clone(), Arc::new(answer));
         tokio::spawn(async move {
@@ -10329,19 +10328,34 @@ mod tests {
         let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
         let all = "/api/viewitems/tileservers";
         let mut answers: Vec<String> = vec![];
-        let good = json!({ "name": "Streets", "url": "https://tiles.example.org/{z}/{x}/{y}.png?subscription-key={key}", "attribution": "© Example <b>contributors</b>", "key": TILE_KEY, "active": true });
+        let (port, heads) = tile_stand_in(|path| if path.starts_with("/none/") { (404, vec![], vec![], 0) } else if path.starts_with("/page/") { (200, vec![("Content-Type", "text/html".into())], b"hello".to_vec(), 0) } else if path.starts_with("/v/") { (200, vec![("Content-Type", "application/x-protobuf".into())], b"tile".to_vec(), 0) } else if path.ends_with(".json") { (200, vec![("Content-Type", "application/json".into())], if path == "/style.json" { b"{\"layers\":[]}".to_vec() } else { b"{}".to_vec() }, 0) } else { (200, vec![("Content-Type", "image/png".into())], b"tile".to_vec(), 0) }).await;
+        let site = format!("http://localhost:{port}");
+        let good = json!({ "name": "Streets", "url": format!("{site}/{{z}}/{{x}}/{{y}}.png?subscription-key={{key}}"), "attribution": "© Example <b>contributors</b>", "key": TILE_KEY, "active": true });
         assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask(at, "POST", all, &anna, &good.to_string()).await, (403, ADMIN_ONLY.into()));
         // Every address that leads to the computer or the service itself is refused, before anything is kept.
-        for url in ["ftp://tiles.example.org/{z}/{x}/{y}", "http://127.0.0.1/{z}/{x}/{y}", "https://127.0.0.1/{z}/{x}/{y}", "https://localhost/{z}/{x}/{y}", "https://u:p@tiles.example.org/{z}/{x}/{y}", "https://[::1]/{z}/{x}/{y}", "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
+        for url in ["ftp://tiles.example.org/{z}/{x}/{y}", &format!("http://localhost:{}/{{z}}/{{x}}/{{y}}", at.port()), "https://u:p@tiles.example.org/{z}/{x}/{y}", &format!("https://[::1]:{}/{{z}}/{{x}}/{{y}}", at.port()), "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
             let (status, said) = ask(at, "POST", all, &admin, &json!({ "name": "Bad", "url": url }).to_string()).await;
             assert_eq!(status, 400, "{url}: {said}");
             assert!(!said.contains("Pasted-Key-1"), "{said}");
         }
+        assert_eq!(heads.lock().unwrap().len(), 0);
+        // What gives no tile is not kept: no such tile, a page instead of a picture, nobody there.
+        for (url, why) in [(format!("{site}/none/{{z}}/{{x}}/{{y}}"), "(404)"), (format!("{site}/page/{{z}}/{{x}}/{{y}}"), "did not answer with a tile"), ("http://localhost:9/{z}/{x}/{y}".to_string(), "test of the tile address failed")] {
+            let (status, said) = ask(at, "POST", all, &admin, &json!({ "name": "Bad", "url": url }).to_string()).await;
+            assert!(status == 400 && said.starts_with("Not saved") && said.contains(why), "{url}: {status} {said}");
+        }
+        let vector = |style: &str, search: &str| json!({ "name": "Vector", "kind": "vector", "url": format!("{site}/v/{{z}}/{{x}}/{{y}}"), "styleUrl": format!("{site}/{style}"), "geocoder": search }).to_string();
+        let (status, said) = ask(at, "POST", all, &admin, &vector("other.json", "")).await;
+        assert!(status == 400 && said.contains("not a map style"), "{status} {said}");
+        let (status, said) = ask(at, "POST", all, &admin, &vector("style.json", &format!("{site}/find.json?q={{q}}"))).await;
+        assert!(status == 400 && said.contains("search address failed"), "{status} {said}");
         assert!(app.store.tile_servers().is_empty());
         let (status, made) = ask_json(at, "POST", all, &admin, &good.to_string()).await;
         assert_eq!((status, &made["keySet"], &made["active"], made.get("key")), (200, &json!(true), &json!(true), None), "{made}");
         answers.push(made.to_string());
+        assert!(heads.lock().unwrap().last().unwrap().starts_with(&format!("GET /0/0/0.png?subscription-key={TILE_KEY} ")), "tested with its key");
+        let calls = heads.lock().unwrap().len();
         // The key is in the database sealed, and nowhere in the entry.
         let stored = app.store.setting(&format!("tilekey:{}", made["id"].as_str().unwrap())).unwrap();
         assert!(stored.starts_with("u1:") && !stored.contains(TILE_KEY), "{stored}");
@@ -10354,11 +10368,13 @@ mod tests {
         let (status, renamed) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 2", "modified": made["modified"] }).to_string()).await;
         assert_eq!((status, &renamed["keySet"]), (200, &json!(true)), "{renamed}");
         answers.push(renamed.to_string());
+        assert_eq!(heads.lock().unwrap().len(), calls, "a new name asks nobody");
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "url": format!("{site}/none/{{z}}/{{x}}/{{y}}?k={{key}}"), "modified": renamed["modified"] }).to_string()).await.0, 400, "a change that gives no tile is not kept");
         assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 3", "modified": made["modified"] }).to_string()).await.0, 409);
         let modified_of = |id: &Value| app.store.tile_server(Uuid::parse_str(id.as_str().unwrap()).unwrap()).unwrap().modified;
         assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Streets 4" }).to_string()).await.0, 400, "a change without `modified` skips the check of a stale page");
         assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "key": "Another Key", "modified": modified_of(&made["id"]) }).to_string()).await.0, 400, "a key has no space");
-        let (status, dark) = ask_json(at, "POST", all, &admin, &json!({ "name": "Dark", "url": "https://dark.example.org/{z}/{x}/{y}.png", "active": true }).to_string()).await;
+        let (status, dark) = ask_json(at, "POST", all, &admin, &json!({ "name": "Dark", "url": format!("{site}/dark/{{z}}/{{x}}/{{y}}.png"), "active": true }).to_string()).await;
         assert_eq!(status, 200, "{dark}");
         let active: Vec<String> = app.store.tile_servers().into_iter().filter(|t| t.active).map(|t| t.name).collect();
         assert_eq!(active, ["Dark"]);
@@ -10368,7 +10384,7 @@ mod tests {
         assert_eq!((status, &paired["dark"]), (200, &dark["id"]), "{paired}");
         assert_eq!(ask(at, "DELETE", &one(&dark["id"]), &admin, "").await.0, 200);
         assert_eq!(app.store.tile_server(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).unwrap().dark, None);
-        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "clearKey": true, "url": "https://tiles.example.org/{z}/{x}/{y}.png", "modified": modified_of(&made["id"]) }).to_string()).await.0, 200);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "clearKey": true, "url": format!("{site}/{{z}}/{{x}}/{{y}}.png"), "modified": modified_of(&made["id"]) }).to_string()).await.0, 200);
         assert_eq!(app.store.tile_key(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()), None);
         assert_eq!(app.store.setting(&format!("tilekey:{}", made["id"].as_str().unwrap())), None);
         assert_eq!(ask(at, "DELETE", &one(&made["id"]), &admin, "").await.0, 200);
@@ -10377,7 +10393,7 @@ mod tests {
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Tile server", 0, 30).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
         assert!(answers.iter().all(|a| !a.contains(TILE_KEY)), "{answers:?}");
         assert!(audit.iter().all(|(_, d, _)| !d.contains(TILE_KEY) && !d.contains("subscription-key")), "{audit:?}");
-        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Tile server created" && d == "Streets: raster, tiles.example.org, key set, active"), "{audit:?}");
+        assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Tile server created" && d.starts_with("Streets: raster, localhost") && d.ends_with(", key set, active")), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Tile server changed" && d == "Streets 2: address changed; key: (removed)"), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Tile server created" && d.starts_with("Bad (")), "{audit:?}");
         assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY)), "the log has the key");
@@ -10473,13 +10489,20 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        tileservers::allow_stand_in(port);
         let site = Router::new().fallback(|| async { ([(header::CONTENT_TYPE, "image/png")], "tile") });
         tokio::spawn(axum_server::from_tcp_rustls(listener, config).unwrap().serve(site.into_make_service()));
         let (app, at) = served("untrustedtiles", None, true).await;
         let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
-        let (status, made) = ask_json(at, "POST", "/api/viewitems/tileservers", &admin, &json!({ "name": "Own", "url": format!("https://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png"), "active": true }).to_string()).await;
-        assert_eq!((status, &made["allowUntrusted"]), (200, &json!(false)), "{made}");
+        let url = format!("https://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png");
+        // Not kept while its certificate is refused; with the box it is.
+        let (status, said) = ask(at, "POST", "/api/viewitems/tileservers", &admin, &json!({ "name": "Own", "url": url }).to_string()).await;
+        assert!(status == 400 && said.contains("The certificate of the tile server is not trusted"), "{status} {said}");
+        let (status, boxed) = ask_json(at, "POST", "/api/viewitems/tileservers", &admin, &json!({ "name": "Boxed", "url": url, "allowUntrusted": true }).to_string()).await;
+        assert_eq!((status, &boxed["allowUntrusted"]), (200, &json!(true)), "{boxed}");
+        // One whose certificate was good when it was saved.
+        let mut kept = TileServer { name: "Own".into(), url, active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut kept, crate::store::KeyChange::Keep).unwrap();
+        let made = json!(app.store.tile_server(kept.id).unwrap());
         let tile = format!("/api/viewing/maptiles/{}/0/0/0", made["id"].as_str().unwrap());
         assert_eq!(ask(at, "GET", &tile, &admin, "").await, (502, "The certificate of the tile server is not trusted. An administrator can allow it under Tile Servers.".into()));
         let one = format!("/api/viewitems/tileservers/{}", made["id"].as_str().unwrap());
@@ -10608,8 +10631,8 @@ mod tests {
         assert!(!heads.lock().unwrap().iter().any(|h| h.contains("/leak")));
         assert_eq!(ask(at, "GET", "/api/viewing/mapsearch?q=Html", &anna, "").await, (502, "The tile server did not answer with a tile.".into()));
         assert_eq!(ask_json(at, "GET", "/api/viewing/mapsearch?q=Empty", &anna, "").await, (200, json!({ "available": true, "results": [] })));
-        // A place on the computer of the service is not called, even when the settings were changed under the service.
-        let mut tampered = TileServer { geocoder: "https://localhost/search?q={q}".into(), ..entry.clone() };
+        // An address that may not be called is not called, even when the settings were changed under the service.
+        let mut tampered = TileServer { geocoder: "https://169.254.169.254/search?q={q}".into(), ..entry.clone() };
         app.store.try_save_tile_server(&mut tampered, crate::store::KeyChange::Keep).unwrap();
         let before = heads.lock().unwrap().len();
         let (status, said) = ask(at, "GET", "/api/viewing/mapsearch?q=Vienna", &anna, "").await;
