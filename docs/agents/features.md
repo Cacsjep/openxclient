@@ -95,6 +95,9 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Port of the page under Connection (2.4, 2.6): changed while the service runs, the taken port, the fallback at the start and
   `--reset-port` were tried with an own instance, a stand-in for Milestone and headless Edge. **Not** tried: the installed
   service, the firewall rule, the shortcuts and an upgrade from 0.6.0.
+- Terms of use before the first setup, or once for an administrator (5.1); notice of a newer release with its changelog and the
+  link to the installer, daily check under Connection (5.4). Seen against a stand-in and the real first-setup page;
+  **not** tried: a newer release on GitHub as it will be, as there is none yet.
 - First-start tour of five pages, once per installation (4.5).
 - UI consistency pass (2026-12): section headers, wording, sentence case.
 

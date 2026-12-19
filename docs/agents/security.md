@@ -9,7 +9,9 @@
   **and** the `Host` localhost or loopback, **and** the request carries no forwarding header
   (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Via`, `X-Forwarded-Host`): behind something that
   passes requests on, everybody would come from this computer. Until the setup is done, **any user of
-  that computer can claim the installation**. The account is stored sealed (2.4). A management server
+  that computer can claim the installation**. The account is stored sealed (2.4).
+  The **terms of use** come first: the page shows them before the setup, and `POST setup` without their version is
+  refused (400; another version: 409). `/api/session` carries their text only until the setup is done. A management server
   given as `http://` is taken with a WARN line and a `warning` in the answer of setup and connection.
 - **Everyone else signs in with their own Milestone login**, a basic user or a Windows account (local or of a
   domain). The service asks Milestone for a token with it, reads who it is and its roles, and decides `admin` (member of Administrators, per
@@ -120,6 +122,12 @@ The address of `--listen` cannot be changed in the page, so nobody opens a servi
 `--open` trusts no file and no registry key a user could write: it asks Windows which port the process of the service
 listens on. The firewall rule names the program, so whoever administers OpenXClient chooses the port without rights in
 Windows.
+
+**The check for a new release** (`settings/updates`) is the one call to the internet the service makes by itself: a GET of
+one fixed address of GitHub, once a day unless switched off, user agent "OpenXClient", nothing of the installation in it,
+not even its version. No redirects, certificate always checked. Of the answer only the version (three numbers) and the
+notes are taken; the link to the installer is made from the version, never read from the answer, and the notes are shown
+as text. The service downloads and runs nothing.
 
 ### 5.5 Secrets
 

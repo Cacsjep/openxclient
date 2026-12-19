@@ -1678,6 +1678,10 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-lbl.left { left: auto; right: calc(100% + 6px); }
 .mp-lbl small { display: block; font-weight: 400; color: var(--sec); font-size: 11px; }
 .mp-lk:hover .mp-ico, .mp-lk:focus-visible .mp-ico, .mp-lk.sel .mp-ico { background: var(--accent); color: var(--on-accent, #000); outline: 0; }
+.terms { max-height: min(46vh, 420px); overflow: auto; padding: 2px 10px 2px 2px; font-size: 13px; line-height: 1.5; color: var(--text); text-align: left; } .terms p { margin: 0 0 10px; overflow-wrap: anywhere; } .terms h4 { margin: 12px 0 6px; font-size: 14px; } .terms .news { padding-left: 14px; text-indent: -10px; } .terms .news::before { content: '•'; display: inline-block; width: 10px; text-indent: 0; color: var(--sec); }
+.login-head { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); } .login.login-wide { width: min(560px, calc(100vw - 32px)); max-width: none; }
+.upd-note { position: fixed; z-index: 40; right: 20px; bottom: 20px; max-width: calc(100vw - 40px); display: grid; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--group); color: var(--text); box-shadow: 0 0 0 1px var(--sep), 0 10px 30px rgba(0, 0, 0, .35); }
+.upd-head { display: flex; align-items: center; gap: 8px; } .upd-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-th .mp-ico { border-radius: 50%; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); }
 .mp-th.active .mp-ico { box-shadow: inset 0 0 0 2.5px var(--green), 0 2px 8px rgba(0, 0, 0, .4); color: var(--green); } .mp-th.unavailable .mp-ico { opacity: .65; }
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }

@@ -9,6 +9,7 @@ import { openSettings, closeSettings, client } from './client.js';
 import { smartBar, openSmartBar, closeSmartBar } from './smartbar.js';
 import { dial, closeDial } from './dial.js';
 import { offerTour } from './tour.js';
+import { closeNotice, tellUpdate, termsAccepted, termsText } from './updates.js';
 import { startWall, stopWall, wallViewing } from './wall.js';
 import { startTasks, stopTasks, taskButton } from './tasks.js';
 import * as tree from './tree.js';
@@ -220,10 +221,20 @@ function login(session, said = '') {
   setTimeout(() => (known ? pass : name).querySelector('input')?.focus(), 50);
 }
 
+/** Before the first setup: the terms of use. What was accepted goes to the service with the setup. */
+function askTerms(session) {
+  const yes = h('button', { class: 'pill primary', type: 'button' }, 'I accept');
+  yes.addEventListener('click', () => setup({ ...session, terms: null, accepted: session.terms.version }));
+  const card = brandCard(h('p', { class: 'login-head' }, 'Terms of use'), termsText(session.terms), yes);
+  card.classList.add('login-wide');
+  fill(app, h('div', { class: 'login-screen' }, card));
+}
+
 /** Once: the Milestone server and the account the service works with in the background. Nobody is signed in by it. */
 function setup(session) {
+  if (session.terms) return askTerms(session);
   const url = h('ak-field', { placeholder: 'https://management-server', value: session.serverUrl || 'https://localhost' });
-  const name = h('ak-field', { placeholder: 'User name of the service account', autocomplete: 'off' });
+  const name = h('ak-field', { placeholder: 'Milestone user name or DOMAIN\\name', autocomplete: 'off' });
   const pass = h('ak-field', { type: 'password', placeholder: 'Password', autocomplete: 'new-password' });
   const untrusted = h('ak-check', {}, 'Accept untrusted certificates');
   const error = h('p', { class: 'form-error', hidden: true, role: 'alert' });
@@ -234,10 +245,10 @@ function setup(session) {
     button.disabled = true;
     card.mark('busy');
     try {
-      const answer = await post('setup', { serverUrl: url.value.trim(), acceptInvalidCertificates: !!untrusted.checked, username: name.value.trim(), password: pass.value });
+      const answer = await post('setup', { serverUrl: url.value.trim(), acceptInvalidCertificates: !!untrusted.checked, username: name.value.trim(), password: pass.value, terms: session.accepted || 0 });
       card.mark('ok');
       await pause(520);
-      login(await get('session'), ['The service account is stored. Now sign in with your own Milestone account.', answer?.warning].filter(Boolean).join(' '));
+      login(await get('session'), ['OpenXClient is connected to Milestone. Now sign in with your own Milestone account.', answer?.warning].filter(Boolean).join(' '));
     } catch (e) {
       if (e.status === 409) return login(await get('session').catch(() => ({})));
       card.mark('fail', 1200);
@@ -249,7 +260,8 @@ function setup(session) {
   };
   button.addEventListener('click', enter);
   const card = brandCard(
-    h('p', { class: 'sec' }, 'First setup: the service account, a member of the Administrators role in Milestone.'),
+    h('p', { class: 'login-head' }, 'Connect to Milestone'),
+    h('p', { class: 'sec' }, 'Enter a Milestone account from the Administrators role. OpenXClient uses it for background tasks. You sign in with your own account afterwards.'),
     url, name, pass, untrusted, error, button);
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest('input')) enter(); });
   fill(app, h('div', { class: 'login-screen' }, card));
@@ -279,6 +291,7 @@ async function signOut() {
   }
   try { await post('logout'); } catch { /* signed out anyway */ }
   signedIn({});
+  closeNotice();
   keepPage('');
   login({ ...(await get('session').catch(() => ({}))), why: null });
 }
@@ -642,7 +655,8 @@ async function shell({ fresh = false } = {}) {
   if (!page) open(keptPage() || 'overview');
   if (location.hash.startsWith('#viewing')) setMode('viewing', location.hash.slice(9)); else if (was === 'viewing') setMode('viewing');
   // Once per installation, at a sign-in or a start of the page, never when the shell is built again for changed rights.
-  if (fresh && !linked) offerTour();
+  // Before it, an administrator accepts the terms of use where nobody did yet; after it comes what there is to tell of a new release.
+  if (fresh) termsAccepted().then(async (yes) => { if (!yes) return signOut(); if (!linked) await offerTour(); return tellUpdate(); });
   clearInterval(timer);
   let ticks = 0;
   let quiet = 0; // rounds since the data was read

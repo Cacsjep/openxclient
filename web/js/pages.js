@@ -9,6 +9,7 @@ import { poll } from './status.js';
 import { dismissWarnings } from './tree.js';
 import * as dialogs from './dialogs.js';
 import { card, cards } from './sheet.js';
+import { loadUpdates } from './updates.js';
 
 const empty = (heading, text = '') => h('ak-empty', { heading, text });
 
@@ -583,7 +584,7 @@ export function settingsPage(main, { chrome, signOut }) {
   const body = h('div', {});
   // Each part is a card that is filled by itself.
   const part = () => h('div', { class: 'set-part' });
-  const [logging, support, web] = [part(), part(), part()];
+  const [logging, support, web, version] = [part(), part(), part(), part()];
   fill(main, body);
 
   // The recording servers are asked only when "Check" is pressed: opening this page costs Milestone nothing.
@@ -710,7 +711,7 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
       card('Recording servers', recorders, { icon: 'server', side: check }),
-      web, cert, logging, support,
+      version, web, cert, logging, support,
       card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' })));
   };
   // ---- the port of the page: the service listens on another one at once, and this page goes there
@@ -809,6 +810,7 @@ export function settingsPage(main, { chrome, signOut }) {
   run(load);
   loadCert();
   run(loadPort);
+  run(() => loadUpdates(version));
   run(loadLogging);
   return { update: () => true };
 }

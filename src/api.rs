@@ -47,8 +47,10 @@ mod locks;
 mod dashboards;
 mod maps;
 mod smartmap;
+pub(crate) mod terms;
 mod tileservers;
 mod tiles;
+pub(crate) mod updates;
 mod timeprofiles;
 mod roles;
 mod rules;
@@ -1222,6 +1224,8 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         // Who is not signed in learns whether the service is set up, not where its Milestone is.
         "serverUrl": me.as_ref().and_then(|_| known_server(&app)).map(|c| c.server_url),
         "setup": !stored(&app),
+        // The terms of use, which the first setup accepts; an administrator signed in gets them from `settings/terms`.
+        "terms": (!stored(&app) && terms::owed(&app)).then(terms::text),
         // Whether this build carries the documentation: the page shows its link only then.
         "docs": crate::has_docs(),
         "why": why,
@@ -1241,6 +1245,8 @@ struct Login {
     username: String,
     password: String,
     accept_invalid_certificates: bool,
+    /// The version of the terms of use that was accepted; the first setup only.
+    terms: u32,
     /// "Remember me", of a sign-in only.
     remember: bool,
     /// Of a sign-in only: the password to set when Milestone asks for a new one first.
@@ -1449,6 +1455,9 @@ async fn setup(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::e
     if !peer.ip().to_canonical().is_loopback() || !here || forwarded {
         return Err(fail(StatusCode::FORBIDDEN, "The first setup chooses the Milestone server and the service account. Do it on the computer of the service, at https://localhost".to_string()));
     }
+    if terms::owed(&app) {
+        terms::fits(req.terms)?;
+    }
     let username = req.username.trim().to_string();
     if req.server_url.trim().is_empty() {
         return Err(bad("Type the address of the management server"));
@@ -1477,6 +1486,9 @@ async fn setup(State(app): State<App>, axum::extract::ConnectInfo(peer): axum::e
     }
     app.conn.connect(settings.clone()).await.map_err(why_not(&settings.server_url))?;
     app.store.save_connection(&settings).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if terms::owed(&app) {
+        terms::accept(&app, &name)?;
+    }
     app.store.audit(&name, "Settings", &format!("First setup: service account {} at {}", settings.username, settings.server_url), true);
     app.worker.trigger();
     Ok(Json(json!({ "ok": true, "warning": unencrypted(&settings.server_url) })))
@@ -3583,6 +3595,9 @@ pub fn routes() -> Router<App> {
         .route("/api/clientlog", post(client_log))
         .route("/api/tour/shown", post(tour_shown))
         .route("/api/settings/port", get(port::get).put(port::put))
+        .route("/api/settings/terms", get(terms::get).post(terms::put))
+        .route("/api/settings/updates", get(updates::get).put(updates::put))
+        .route("/api/settings/updates/check", post(updates::check_now))
         .route("/api/settings/report", post(support::build))
         .route("/api/settings/report/{id}", get(support::download))
         .route("/api/reports", get(reports))
@@ -4669,9 +4684,12 @@ mod tests {
         let (app, at) = served("setup", None, true).await;
         app.sessions.lock().unwrap().clear();
         let json = [("Content-Type", "application/json")];
-        let setup = |server: &str, user: &str, password: &str| json!({ "serverUrl": server, "username": user, "password": password, "acceptInvalidCertificates": false, "remember": true }).to_string();
+        let setup = |server: &str, user: &str, password: &str| json!({ "serverUrl": server, "username": user, "password": password, "acceptInvalidCertificates": false, "remember": true, "terms": terms::VERSION }).to_string();
         let (_, before, _) = ask_cookie(at, "GET", "/api/session", &[], "").await;
         assert_eq!((&before["setup"], &before["user"], &before["admin"], &before["serverUrl"]), (&json!(true), &Value::Null, &json!(false), &Value::Null));
+        // The terms of use come with it, and nothing is set up without them.
+        assert_eq!(before["terms"]["version"], terms::VERSION);
+        assert_eq!(ask(at, "POST", "/api/setup", &json, &json!({ "serverUrl": fake.base, "username": "service", "password": "pw" }).to_string()).await, (400, "Accept the terms of use first.".into()));
         // Nobody signs in before the service has its account.
         let early = ask(at, "POST", "/api/login", &json, &json!({ "username": "boss", "password": "pw" }).to_string()).await;
         assert!(early.0 == 409 && early.1.starts_with("The service account is not set up yet."), "{early:?}");
@@ -4693,7 +4711,7 @@ mod tests {
         assert_eq!(ask(at, "POST", "/api/setup", &json, &setup(&fake.base, "service", "wrong")).await, (401, "Wrong user name or password".into()));
         // The service account must be a built-in administrator: said so, and nothing is stored.
         assert_eq!(ask(at, "POST", "/api/setup", &json, &setup(&fake.base, "sub", "pw")).await, (403, NOT_AN_ADMINISTRATOR.into()));
-        assert!(app.store.connection().is_none() && app.conn.client().is_none());
+        assert!(app.store.connection().is_none() && app.conn.client().is_none() && terms::owed(&app));
         // It is stored and the service connects with it. Nobody is signed in by that: no cookie, no session, whatever was ticked.
         let (status, answer, cookie) = ask_cookie(at, "POST", "/api/setup", &json, &setup(&format!("{}/", fake.base), " service ", "pw")).await;
         assert_eq!((status, &answer["ok"], cookie), (200, &json!(true), None));
@@ -4703,7 +4721,8 @@ mod tests {
         assert!(app.conn.connected());
         let (_, after, _) = ask_cookie(at, "GET", "/api/session", &[], "").await;
         // Who is not signed in learns that the service is set up, not where its Milestone is.
-        assert_eq!((&after["setup"], &after["user"], &after["serverUrl"]), (&json!(false), &Value::Null, &Value::Null));
+        assert_eq!((&after["setup"], &after["user"], &after["serverUrl"], &after["terms"]), (&json!(false), &Value::Null, &Value::Null, &Value::Null));
+        assert!(!terms::owed(&app));
         assert_eq!(ask(at, "GET", "/api/audit", &[], "").await, (401, "Sign in first".into()));
         // Once: after that an administrator changes it under Connection.
         assert_eq!(ask(at, "POST", "/api/setup", &json, &setup(&fake.base, "boss", "pw")).await.0, 409);
@@ -5794,7 +5813,7 @@ mod tests {
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
         app.sessions.lock().unwrap().clear();
-        let setup = |password: &str| json!({ "serverUrl": milestone, "username": "service", "password": password }).to_string();
+        let setup = |password: &str| json!({ "serverUrl": milestone, "username": "service", "password": password, "terms": terms::VERSION }).to_string();
         assert_eq!(ask(at, "POST", "/api/setup", &[json], &setup("wrong")).await.0, 401);
         assert_eq!(ask(at, "POST", "/api/setup", &[json], &setup("Setup-Secret-8802")).await.0, 200);
         // Signing in, wrong and right; the cookie of the session is a secret as well.

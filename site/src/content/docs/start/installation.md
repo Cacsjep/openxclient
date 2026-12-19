@@ -111,13 +111,15 @@ Until the first setup is done, any user of that computer can do it. Do it right 
 1. On the computer of the service open **https://localhost:5290** (or use **OpenXClient** in the Start menu or on the desktop).
 2. The browser warns about the certificate, because the service made it itself. Continue to the page
    (*Advanced*, then *Continue*). How to get rid of the warning: [Certificate](#certificate-and-https).
-3. Enter the address of the management server (for example `https://vms.example`), the **user name of the
-   service account** and its **password**.
-4. Switch **Accept untrusted certificates** on if the management server has a certificate this computer does
+3. Read the terms of use and press **I accept**.
+4. Enter the address of the management server (for example `https://vms.example`), and the **user name** and
+   **password** of a Milestone account in the Administrators role. This is the service account: OpenXClient uses it
+   for background tasks.
+5. Switch **Accept untrusted certificates** on if the management server has a certificate this computer does
    not trust.
-5. Press **Save and connect**.
+6. Press **Save and connect**.
 
-The page says "The service account is stored. Now sign in with your own Milestone account." From now on everybody
+The page says "OpenXClient is connected to Milestone. Now sign in with your own Milestone account." From now on everybody
 signs in with their own Milestone user, from any computer: `https://<computer of the service>:5290`. See
 [Signing in](../signing-in/).
 
@@ -230,6 +232,18 @@ port, the folder of the program, the firewall choice, the choice about the deskt
 value on the command line) and the stored service
 account. Everybody is signed out once, because the service
 restarts ([why](../signing-in/#when-you-are-signed-out)).
+
+OpenXClient looks once a day whether there is a new version. Administrators see a notice after they sign in:
+
+- **See what's new** shows the changes and the button **Download installer**. Run the installer on the computer of the
+  service.
+- **Maybe later** hides the notice for a week.
+- **Don't notify me** switches the daily check off for all administrators.
+
+The switch and **Check now** are under **System > OpenXClient > Connection**, card **Version**. The service asks
+GitHub for this and sends nothing about your system. Without a way to the internet nobody is notified.
+
+After an update from a version without terms of use, the first administrator who signs in is asked to accept them.
 
 - An older version cannot be installed over a newer one.
 - The [changelog](../../project/changelog/) says what changed.

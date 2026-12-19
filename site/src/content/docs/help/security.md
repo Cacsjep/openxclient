@@ -105,6 +105,9 @@ name is written, and a login that failed as a Windows account is never tried as 
 - A request that changes something is taken only when it comes from the page of this service. Other websites
   cannot read from it or act through it, and the page cannot be shown inside another page.
 - The page loads nothing from the internet: no fonts, no scripts, no statistics.
+- The service asks GitHub once a day for the newest version, unless you
+  [switch it off](../../start/installation/#update). The request carries nothing about your system, and nothing is
+  installed by itself.
 - Answers of the service are never cached. The [installed app](../../start/install-as-app/) keeps nothing
   either.
 

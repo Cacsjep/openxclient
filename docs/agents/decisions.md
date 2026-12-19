@@ -18,6 +18,8 @@
 | A refusal by Milestone to say whether somebody is an administrator means no; silence keeps the last answer for 15 minutes | Rights must not outlive Milestone's word for long, and a restart of Milestone must not demote everybody at once. |
 | The stored password is sealed for the account of the service, which is a virtual service account | Any program on the computer could unseal a machine-scope value; LocalSystem was more than the service needs. |
 | First setup only from the service's computer | Nobody on the network can claim a fresh installation. |
+| The terms of use are accepted once for an installation: before the first setup, or by the next administrator who signs in | Owner's decision (2026-12-19): who downloads from GitHub never sees a dialog of the website. Operators are not asked. |
+| A new release is told to administrators with its changelog and a link to the installer; the service does not update itself | Owner's decision (2026-12-19): replacing the program would need a Windows task or a service account with more rights. The daily check is on unless switched off, also by "Don't notify me". |
 | Loopback is "the computer of the service" at sign-in only without a forwarding header | Behind a proxy on the same computer everybody is loopback. |
 | Sign-in attempts are counted before Milestone is asked, by name and address, by address and for all | A burst of guesses must neither get through nor lock a user out from their own computer. |
 | The service's own computer is not held back by the per-address and overall sign-in counts | The administrator at the console must get in while somebody floods the page from outside. |

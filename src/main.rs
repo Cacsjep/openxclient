@@ -378,6 +378,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     tokio::spawn(sysstatus::run(state.clone()));
     tokio::spawn(statistics::run(state.clone()));
     tokio::spawn(api::keep_tidy(state.clone()));
+    tokio::spawn(api::updates::run(state.clone()));
     tokio::spawn(state.wall.clone().run());
     tokio::spawn(changes::run(state.conn.clone()));
     tokio::spawn(mobilestatus::run(state.clone()));

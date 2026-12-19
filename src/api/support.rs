@@ -1148,7 +1148,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         "certificate": certificate,
         "settings": {
             "connection": settings.as_ref().map(|s| json!({ "serverUrl": s.server_url, "username": s.username, "acceptInvalidCertificates": s.accept_invalid_certificates, "reconcileIntervalSeconds": s.reconcile_interval_seconds, "passwordStored": s.password.is_some() })),
-            "report": setting("report"), "reportLastDaily": setting("report.lastDaily"), "port": setting(crate::port::KEY),
+            "report": setting("report"), "reportLastDaily": setting("report.lastDaily"), "port": setting(crate::port::KEY), "updateCheckOff": setting("updates.off"),
             "liveMaxStreams": setting("liveMaxStreams"), "liveMaxViewers": setting("liveMaxViewers"), "archiveMaxSessions": setting("archiveMaxSessions"), "archiveMaxPerUser": setting("archiveMaxPerUser"), "archiveMaxCells": setting("archiveMaxCells"),
             "log": { "level": level.word(), "detailOf": parts, "backToInfoInSeconds": revert, "fileBytes": limits.file_bytes, "keepDays": limits.keep_days, "totalBytes": limits.total_bytes },
         },
