@@ -251,7 +251,7 @@ export function mapPage(main, { chrome, param: id }) {
     if (!item || item.kind !== 'floorplan') return;
     fill(tools, file,
       h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…'),
-      item.picture ? h('button', { class: 'pill', type: 'button', onclick: removePicture }, 'Remove the picture') : null);
+      item.picture ? h('button', { class: 'pill danger', type: 'button', onclick: removePicture }, icon('trash'), 'Remove the picture') : null);
   }
   async function removePicture() {
     try {

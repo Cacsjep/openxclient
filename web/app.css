@@ -1720,7 +1720,7 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-crumb { border: 0; background: none; padding: 4px 8px; border-radius: 8px; color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; font: inherit; } .mp-crumb:hover { background: var(--group-hover); color: var(--text); } .mp-crumb[aria-current='page'] { color: var(--text); font-weight: 600; cursor: default; }
 .mp-sep { color: var(--sec); opacity: .6; }
 .mp-host { position: absolute; inset: 0; } .mp-host > .mp-stage { border-radius: 0; box-shadow: none; }
-.mp-gap { display: flex; flex-direction: column; gap: 8px; }
+.mp-gap { display: flex; flex-wrap: wrap; gap: 8px; }
 .mp-editor { position: relative; height: calc(100vh - 230px); min-height: 420px; }
 .mp-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 12px; }
 .mp-bar > ak-field { width: 280px; } .mp-bar > .grow { flex: 1; }
