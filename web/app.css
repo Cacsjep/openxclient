@@ -869,7 +869,7 @@
   .task-card { width: 280px; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--sep), 0 4px 18px rgba(0, 0, 0, 0.45); animation: dial-out var(--t2) var(--ease) backwards; }
   .task-card .cap { margin: 0 0 6px; padding: 0; }
   .task-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
-  .task-head { display: flex; gap: 8px; justify-content: space-between; } .task-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .task-head { display: flex; gap: 8px; align-items: center; } .task-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .task-about { font-size: 11px; } /* what a task is about, two steps under its name */
   .task-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; } .task-bar i { display: block; height: 100%; background: var(--accent); }
   .dial-row::before { content: ''; position: absolute; inset: -4px; border-radius: 50%; } /* no gap between two of them for the mouse to fall through */

@@ -83,7 +83,8 @@ recording server fetch the recordings of a span from the selected camera: the sp
 after. You can change the times in the dialog, and tick the other cameras of the view as for an export: each gets its own
 retrieval. At most 24 hours and 16 cameras are retrieved at once.
 
-The recording server fetches them while you go on: the round button of the tasks in the corner shows the retrieval while
+The recording server fetches them while you go on: the round button of the tasks in the corner, whose list can also
+**Stop…** it, shows the retrieval while
 Milestone works on it, and the timeline shows the recordings when they are there. A camera that was refused is named with why; how each ended is in
 Activity, for administrators.
 

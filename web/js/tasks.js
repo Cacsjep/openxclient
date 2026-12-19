@@ -6,9 +6,9 @@
 //   startTasks() / stopTasks()   after the sign-in, at sign-out
 //   taskButton()                 the button for the corner, hidden while there are no tasks
 import { openPopup } from '../kit/kit.js';
-import { get } from './api.js';
-import { h, fill, ic, dated } from './util.js';
-import { shareBar } from './ui.js';
+import { get, post } from './api.js';
+import { h, fill, ic, dated, toast } from './util.js';
+import { confirmDialog, shareBar } from './ui.js';
 
 // Milestone writes a task's kind and state as identifiers ("HardwareScan", "InProgress"): said as words.
 const words = (t) => { const w = String(t || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase(); return w.charAt(0).toUpperCase() + w.slice(1); };
@@ -108,12 +108,20 @@ export function taskButton() {
   });
 }
 
+async function stop(t) {
+  const name = t.name || words(t.kind) || 'Task';
+  let done = false;
+  const ok = await confirmDialog('What it has done so far may stay.', { title: `Stop “${name}”?`, ok: 'Stop', danger: true, body: t.about ? h('p', { class: 'hint' }, dated(t.about)) : null, run: async () => { done = (await post(`tasks/${encodeURIComponent(t.id)}/stop`)).stopped; await read(); } });
+  if (ok) toast(done ? `Stopped “${name}”` : `Milestone was told to stop “${name}”, but it has not ended yet`, { kind: done ? 'ok' : 'warn' });
+}
+
 function taskCard() {
   const list = h('div', { class: 'task-list' });
   const el = h('div', { class: 'task-card', role: 'dialog', 'aria-label': 'Current tasks' }, h('div', { class: 'cap' }, 'Current tasks'), list);
   return follow(el, ({ count, tasks }) => {
     fill(list, ...tasks.map((t) => h('div', { class: 'task-row' },
-      h('div', { class: 'task-head' }, h('span', { class: 'task-name' }, t.name || words(t.kind) || 'Task'), h('span', { class: 'sec' }, percent(t.progress) || words(t.state) || 'Working')),
+      h('div', { class: 'task-head' }, h('span', { class: 'task-name' }, t.name || words(t.kind) || 'Task'), h('span', { class: 'sec' }, percent(t.progress) || words(t.state) || 'Working'),
+        t.stop ? h('button', { class: 'pill tiny icon', type: 'button', 'data-tip': 'Stop…', 'aria-label': `Stop ${t.name || words(t.kind) || 'the task'}…`, onclick: () => stop(t), prop: { innerHTML: ic('square') } }) : null),
       // What it is about (a camera and its span), where the service started it for this user; moments as `when` writes them.
       t.about ? h('div', { class: 'sec task-about', 'data-tip': dated(t.about) }, dated(t.about)) : null,
       shareBar([[typeof t.progress === 'number' ? t.progress : 0, 'fill', 'Done'], [typeof t.progress === 'number' ? 100 - t.progress : 100, '', 'Left']]))),

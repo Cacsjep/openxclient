@@ -122,6 +122,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | States of inputs and outputs (a widget asks every 15 seconds) | 240 |
 | Bookmarks added, changed and deleted, together | 30 |
 | Evidence locks set and lifted, together | 30 |
+| Tasks of Milestone stopped | 30 |
 | Outputs activated, deactivated or triggered | 30 |
 | Cameras whose recordings are retrieved from their own storage, each camera of a request counted (looked at whether it may be: 120) | 32 |
 | Tabs of the [statistics](../../guide/statistics/) | 120 |

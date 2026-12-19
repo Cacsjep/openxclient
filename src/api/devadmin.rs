@@ -273,6 +273,15 @@ pub async fn devices(Extension(me): Extension<Me>, Path(k): Path<String>) -> R {
 
 /// The tasks that are being followed right now: the timer leaves those alone.
 static FOLLOWED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// The tasks of this service that were told to stop here. [M] 2026 R2: the record of a stopped task reads "Completed",
+/// as one that went well, so whoever tells its end has to know. Taken out when its end is told.
+static STOPPED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn stopping_task(task: &str, on: bool) -> bool {
+    let mut all = STOPPED.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_with(HashSet::new);
+    if on { all.insert(task.to_string()) } else { all.remove(task) }
+}
 /// What the timer warned about already: said once per task, not every five minutes.
 static WARNED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
@@ -437,7 +446,9 @@ async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milest
         Some(service) => drop(clean_up(store, service, task).await),
         None => crate::warn!("the record of task {task} ({what}) is cleaned up when the service is connected again"),
     }
+    let stopped = stopping_task(task, false);
     match went_well(ended["state"].as_str()) {
+        true if stopped => Err(conflict(format!("{what} was stopped."))),
         true => Ok(ended),
         false => Err(bad(format!("{what} failed: {}", reason_without_secrets(&ended)))),
     }
@@ -469,7 +480,9 @@ const TASK_GIVEN_UP: chrono::Duration = chrono::Duration::days(7);
 /// repeat a login the record holds: never written down.
 fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>) {
     let about = if task.about.is_empty() { task.what.clone() } else { format!("{} ({})", task.what, task.about) };
+    let stopped = stopping_task(&task.id, false);
     let (said, fine) = match ended {
+        Some(_) if stopped => ("was stopped".to_string(), true),
         None => ("Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false),
         Some(e) if went_well(e["state"].as_str()) => ("went well in the end".to_string(), true),
         Some(e) => (format!("failed in the end ({}): {}", e["state"].as_str().unwrap_or("no state"), reason_without_secrets(e)), false),
@@ -680,18 +693,90 @@ pub async fn running(State(app): State<App>, Extension(me): Extension<Me>, Exten
     not_too_often(&me.user, "current tasks", RUNNING_A_MINUTE)?;
     let mut all = me.client.running_tasks().await.map_err(refused)?;
     // Milestone's record names no camera or hardware; what this service started it knows: `about` (the thing and its
-    // detail, as Activity says them), for whoever started it only. The id of the record is not handed out.
+    // detail, as Activity says them), for whoever started it only. `stop`: whether it is offered to be stopped.
     let mine: std::collections::HashMap<String, String> = app.store.open_tasks().into_iter().filter(|t| t.user == who && t.server.eq_ignore_ascii_case(me.client.base()) && !t.about.is_empty()).map(|t| (t.id, t.about)).collect();
     for t in &mut all {
         let id = t["id"].as_str().unwrap_or("").to_string();
         if let (Some(about), Some(fields)) = (mine.get(&id), t.as_object_mut()) {
             fields.insert("about".into(), json!(crate::models::cut(about, 200)));
         }
-        if let Some(fields) = t.as_object_mut() {
-            fields.remove("id");
-        }
+        t["stop"] = json!(task_id(&id).is_ok() && may_be_stopped(t["kind"].as_str().unwrap_or("")));
     }
     Ok(Json(json!({ "count": all.len(), "tasks": all.into_iter().take(RUNNING_SHOWN).collect::<Vec<_>>() })))
+}
+
+const STOPS_A_MINUTE: u32 = 30;
+/// How long it is watched whether a task ends after it was told to stop.
+const STOPPED_WITHIN: Duration = Duration::from_secs(8);
+
+fn task_id(id: &str) -> Result<&str, ApiError> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(not_found("This task"));
+    }
+    Ok(id)
+}
+
+/// A device whose firmware is written must not be left in the middle of it.
+fn may_be_stopped(kind: &str) -> bool {
+    !kind.to_lowercase().contains("firmware")
+}
+
+/// `POST /api/tasks/{id}/stop`: tells Milestone to stop a task it is working on, with the user's own login: Milestone
+/// decides who may. `stopped` says whether it had ended a moment later.
+pub async fn stop_task(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+    let id = task_id(&id)?;
+    not_too_often(&me.user, "stopping tasks", STOPS_A_MINUTE)?;
+    let path = format!("tasks/{id}");
+    let now = me.client.poll(&path).await.map_err(lost("This task"))?;
+    let task = &now["data"];
+    let name = task["displayName"].as_str().filter(|n| !n.is_empty()).or_else(|| task["taskType"].as_str()).unwrap_or("Task");
+    let written = app.store.open_tasks().into_iter().find(|t| t.id == id && t.server.eq_ignore_ascii_case(me.client.base()));
+    let detail = match written.as_ref().filter(|t| !t.about.is_empty()) {
+        Some(t) => format!("{name} ({})", t.about),
+        None => format!("{name} (task {id})"),
+    };
+    let result = async {
+        if task["alreadyCleaned"] == true || !still_running(task["state"].as_str()) {
+            return Err(conflict("This task has ended already."));
+        }
+        if !may_be_stopped(task["taskType"].as_str().unwrap_or("")) {
+            return Err(conflict("A firmware update is not stopped: the device could be left without a working firmware."));
+        }
+        if written.is_some() {
+            stopping_task(id, true);
+        }
+        let said = me.client.change_once(Method::POST, &format!("{path}?task=TaskStop"), json!({})).await.map_err(|e| {
+            // A refusal: it goes on. Without an answer it may have got through.
+            if e.status.is_some_and(|status| status < 500) {
+                stopping_task(id, false);
+            }
+            lost("This task")(e)
+        })?;
+        let said = if said["result"].is_object() { &said["result"] } else { &said };
+        if said["state"].as_str().is_some_and(|s| s.eq_ignore_ascii_case("Error")) {
+            stopping_task(id, false);
+            return Err(bad(format!("Milestone did not stop the task: {}", reason_without_secrets(said))));
+        }
+        let began = Instant::now();
+        while began.elapsed() < STOPPED_WITHIN {
+            match me.client.poll(&path).await {
+                Err(e) if e.status == Some(404) => return Ok(true),
+                Ok(now) if !still_running(now["data"]["state"].as_str()) => return Ok(true),
+                _ => tokio::time::sleep(poll_pause(began.elapsed())).await,
+            }
+        }
+        Ok(false)
+    }
+    .await;
+    let detail = if matches!(result, Ok(false)) { format!("{detail}; it had not ended yet") } else { detail };
+    note(&app, &who, "Task stopped", &detail, &result);
+    let stopped = result?;
+    // Nobody waits for it any more: the timer cleans its record up and need not tell its end a second time.
+    if stopped && written.is_some() && !FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|all| all.contains(id)) {
+        app.store.task_told(id);
+        stopping_task(id, false);
+    }
+    Ok(Json(json!({ "ok": true, "stopped": stopped })))
 }
 
 pub async fn drivers(Extension(me): Extension<Me>, Path(recorder): Path<String>) -> R {
@@ -1617,6 +1702,31 @@ mod tests {
         clean_left_tasks(&store, &client, chrono::Utc::now()).await;
         assert_eq!((store.open_tasks().len(), cleanups.load(Ordering::SeqCst)), (0, 2));
         assert!(store.audit_page("Task ended", 0, 50).0.is_empty(), "no second entry in Activity for the same end");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_was_stopped_is_never_told_as_one_that_went_well() {
+        let base = stand_in(|head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into())
+            } else if line.contains("?task=TaskCleanup") {
+                (200, "{\"result\":{\"state\":\"Success\"}}".into())
+            } else {
+                (200, "{\"data\":{\"state\":\"Completed\",\"progress\":0}}".into())
+            }
+        });
+        let (store, client) = (temp_store("stopped"), client(&base));
+        stopping_task("t-stopped", true);
+        let started = json!({ "result": { "path": { "type": "tasks", "id": "t-stopped" } } });
+        let go = || follow(&store, &client, Some(&client), &started, Duration::from_secs(20), "Retrieving the recordings", ("admin", "Gate"));
+        assert_eq!(said(&go().await), "Retrieving the recordings was stopped.");
+        assert!(go().await.is_ok(), "said once: the mark is gone");
+        // One nobody follows any more, told by the timer.
+        store.task_opened("t-left", "Retrieving the recordings", &base, "admin", "Gate");
+        stopping_task("t-left", true);
+        clean_left_tasks(&store, &client, chrono::Utc::now()).await;
+        assert_eq!(store.audit_page("Task ended", 0, 50).0[0].detail, "Retrieving the recordings (Gate): was stopped");
     }
 
     #[test]

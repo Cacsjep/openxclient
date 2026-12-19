@@ -11,6 +11,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Delete a recording server**: Its menu deletes a recording server with all its hardware, after you type its name.
 - **Presets from the camera**: The presets stored in a PTZ camera can be taken over; not yet tried with a real camera.
+- **Stop a task**: A task Milestone is working on can be stopped from the list of current tasks.
+- **Add hardware from the smart bar**: The smart bar opens the Add hardware wizard of each recording server.
 - **Permissions of a device group**: The menu of a device group opens a role right where its permissions on that group are set.
 
 ### Changed

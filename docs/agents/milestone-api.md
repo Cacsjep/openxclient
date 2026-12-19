@@ -166,13 +166,18 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - States: [M] `Idle`, `Success`, `Completed` (after clean-up); [C] `InProgress`, `Error`. `Success` and
   `Completed` are both good. A 404 on the record means the outcome is unknown.
 - [M] Clean up: `POST tasks/<n>?task=TaskCleanup {}`. Until then the record shows the submitted
-  password. Follow-ups offered: `TaskCleanup` ("Finish"), `TaskStop` ("Stop").
+  password. Follow-ups offered: `TaskCleanup` ("Finish"), `TaskStop` ("Stop"), also on a task that ended.
+- [M] **Stop**: `POST tasks/<n>?task=TaskStop {}` (2026 R2, 2026-12-19, through the product, on a `StorageRetrieval` of an offline
+  camera that had been `Idle` for a day): ended at once, `progress` 0, `taskEndTime` set, and **`state` is `Completed`**, as for one
+  that went well; the record stays until `TaskCleanup`. So the service remembers what it stopped (`devadmin::STOPPED`) and says "was stopped";
+  one stopped in the Management Client cannot be told from one that went well. [U] a task in the middle of its work, and what of
+  it stays. A task whose type names firmware is not stopped (`may_be_stopped`).
 - In the code: poll every 400 ms for 10 s, then every second; remember open ids; clean by timer with
   the service account (2.6).
 - [M] Durations: scan starts in about 0.3 s; `AddHardware` about 1 s; hardware removal about 6.6 s.
 - `GET /api/tasks` of the service (`devadmin::running`, `Milestone::running_tasks`) hands over the records that are not
   cleaned up and whose state says nothing of an end (not `Success`, `Completed`, `Error`, …), with their `displayName`,
-  `taskType`, `state` and `progress` only: a record repeats what it was started with, passwords included. A task this service started
+  `taskType`, `state`, `progress`, id and `stop` (whether the page offers it) only: a record repeats what it was started with, passwords included. A task this service started
   for the same user, at the same management server, also gets `about` (the thing and its detail as Activity says them, from `open_tasks`):
   Milestone's record names no camera or hardware [M] (two retrievals read only "Retrieving remote recordings", 2026-12-18). [U] how a
   running record looks: the product cleans up what it starts as soon as it ends, and none was seen running.
@@ -396,7 +401,7 @@ Administrators; the camera list is filtered to what the caller may read.
     login: only for a camera the user may read, that is enabled (read with that login right before), on which the user has
     `READ_REMOTE_RECORDINGS` (`Visible.retrieve`) and that runs: its recording server is asked right before (`SysStatus::not_running`);
     offline is a 409 "This camera is offline." and no task, a recording server that does not answer is no refusal.
-    [C] 2026 R2, 2026-12-19: for a camera that is offline Milestone takes the task, and its record stays `Idle`. Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
+    [C] 2026 R2, 2026-12-19: for a camera that is offline Milestone takes the task, and its record stays `Idle` until it is stopped (6.4). Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
     retrieval for a camera whose `edgeStorageEnabled` read false (its recorded stream had `useEdge`, "Fill gaps from the camera"); a span that begins before it ends, ends at
     most a minute ahead and is at most 24 hours. Then once, never again (`change_once`), the body
     `{"startTime": "<ISO UTC>", "endTime": "<ISO UTC>", "identifier": "<a new GUID>", "relatedTasks": []}` ([M] 2026 R2, 2026-12-18:
