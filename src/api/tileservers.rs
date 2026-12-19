@@ -25,7 +25,9 @@ const ENTRIES_AT_MOST: usize = 20;
 const ADDRESS_AT_MOST: usize = 2000;
 const ATTRIBUTION_AT_MOST: usize = 300;
 const KEY_AT_MOST: usize = 500;
-/// Entries made, changed and deleted by one user in a minute.
+/// Where a map of the web ends to the north and the south.
+const LATITUDE_AT_MOST: f64 = 85.0511;
+/// Entries made, changed and deleted by one user in a minute; tests of one in the wizard are counted apart.
 const CHANGES_A_MINUTE: u32 = 30;
 const WHAT: &str = "This tile server";
 /// Where the service puts the key: in the address, never in a header or a body of the page.
@@ -193,6 +195,28 @@ pub struct Asked {
     geocoder: Option<String>,
     active: Option<bool>,
     modified: Option<DateTime<Utc>>,
+    /// Where the test asks for a tile, for a server that has no tile of the whole world. Not kept.
+    place: Option<Place>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+pub struct Place {
+    latitude: f64,
+    longitude: f64,
+    zoom: u32,
+}
+
+/// The tile `z/x/y` the test asks for: the one that holds `place`, or the whole world where none is named.
+fn tile_at(place: Option<Place>) -> Result<(u32, u32, u32), ApiError> {
+    let Some(Place { latitude, longitude, zoom }) = place else { return Ok((0, 0, 0)) };
+    // Also false for what is not a number.
+    if !(-LATITUDE_AT_MOST..=LATITUDE_AT_MOST).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) || zoom > super::tiles::ZOOM_AT_MOST {
+        return Err(bad(format!("The place for the test has a latitude of -{LATITUDE_AT_MOST} to {LATITUDE_AT_MOST}, a longitude of -180 to 180 and a zoom of 0 to {}.", super::tiles::ZOOM_AT_MOST)));
+    }
+    // Web Mercator; the outermost edge belongs to the last tile.
+    let tiles = f64::from(1u32 << zoom);
+    let index = |share: f64| (share * tiles).floor().clamp(0.0, tiles - 1.0) as u32;
+    Ok((zoom, index((longitude + 180.0) / 360.0), index((1.0 - latitude.to_radians().tan().asinh() / std::f64::consts::PI) / 2.0)))
 }
 
 fn pick(asked: &Option<String>, before: &str) -> String {
@@ -349,8 +373,9 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server created", &named, &e); e };
     let others = app.store.tile_servers();
     let own = own_address(&app, &uri, &headers);
+    let at = tile_at(asked.place).map_err(&refused)?;
     let (mut t, key) = shaped(asked, &TileServer::default(), &others, Some(&own)).map_err(&refused)?;
-    tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
+    tested(&app, &me, &t, &key, &own, at).await.map_err(&refused)?;
     let seen = t.modified;
     let written = write(&app, &mut t, key, true, seen);
     note(&app, &who, "Tile server created", &format!("{}: {}", t.name, words(&t)), &written);
@@ -358,14 +383,26 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!(t)))
 }
 
+/// `POST /api/viewitems/tileservers/test`: what the server gives for a new entry, part by part (`tiles::report`), for the
+/// wizard. The same checks and calls as `create`, and nothing is kept; `create` tests again, whatever was answered here.
+pub async fn test(State(app): State<App>, Extension(me): Extension<super::Me>, uri: Uri, headers: HeaderMap, Json(asked): Json<Asked>) -> R {
+    not_too_often(&me.user, "tile server tests", CHANGES_A_MINUTE)?;
+    let own = own_address(&app, &uri, &headers);
+    let at = tile_at(asked.place)?;
+    // The wizard asks for the name after the test; a name or a pair says nothing about the server.
+    let (t, key) = shaped(Asked { name: Some("New tile server".into()), dark: None, ..asked }, &TileServer::default(), &[], Some(&own))?;
+    let key = if let KeyChange::Set(k) = key { Some(k) } else { None };
+    Ok(Json(super::tiles::report(&me, &t, key, &own, at).await))
+}
+
 /// Nothing is kept that gives no map: the entry is asked with the key it will have (`tiles::tried`).
-async fn tested(app: &App, me: &super::Me, t: &TileServer, key: &KeyChange, own: &Own) -> Result<(), ApiError> {
+async fn tested(app: &App, me: &super::Me, t: &TileServer, key: &KeyChange, own: &Own, at: (u32, u32, u32)) -> Result<(), ApiError> {
     let key = match key {
         KeyChange::Set(k) => Some(k.clone()),
         KeyChange::Keep => app.store.tile_key(t.id),
         KeyChange::Clear => None,
     };
-    super::tiles::tried(me, t, key, own).await
+    super::tiles::tried(me, t, key, own, at).await
 }
 
 /// `PUT /api/viewitems/tileservers/{id}`: an entry changed; one whose addresses, key or certificate rule change is tested first.
@@ -376,6 +413,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
     let others = app.store.tile_servers();
     let own = own_address(&app, &uri, &headers);
+    let at = tile_at(asked.place).map_err(&refused)?;
     let (mut t, key) = shaped(asked, &before, &others, Some(&own)).map_err(&refused)?;
     let parts = changes(&before, &t, &key);
     if parts.is_empty() {
@@ -384,7 +422,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     // A name, a pair or who is active changes while the server is away too.
     let called = |t: &TileServer| (t.kind.clone(), t.url.clone(), t.style_url.clone(), t.glyphs_url.clone(), t.sprite_url.clone(), t.geocoder.clone(), t.allow_untrusted);
     if called(&before) != called(&t) || !matches!(key, KeyChange::Keep) {
-        tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
+        tested(&app, &me, &t, &key, &own, at).await.map_err(&refused)?;
     }
     let written = write(&app, &mut t, key, false, before.modified);
     note(&app, &who, "Tile server changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
@@ -483,6 +521,22 @@ mod tests {
         assert!(with_port("https://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
         assert!(with_port("http://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
         assert!(template("https://[2001:db8::1]:5290/{z}/{x}/{y}.png", &["z", "x", "y"], &["z"], Some(&opened("[2001:db8::1]:5290"))).is_err());
+    }
+
+    #[test]
+    fn a_place_for_the_test_is_the_tile_that_holds_it_and_one_off_the_map_is_refused() {
+        let at = |latitude, longitude, zoom| tile_at(Some(Place { latitude, longitude, zoom }));
+        assert_eq!(tile_at(None).unwrap(), (0, 0, 0));
+        assert_eq!(at(48.2082, 16.3738, 12).unwrap(), (12, 2234, 1420));
+        assert_eq!(at(-33.87, 151.21, 3).unwrap(), (3, 7, 4));
+        assert_eq!(at(0.0, 0.0, 1).unwrap(), (1, 1, 1));
+        // The edges belong to the outermost tiles; at the deepest zoom the last column ends at 180.
+        assert_eq!(at(85.0511, -180.0, 12).unwrap(), (12, 0, 0));
+        assert_eq!(at(-85.0511, 180.0, 12).unwrap(), (12, 4095, 4095));
+        assert_eq!(at(0.0, 180.0, 22).unwrap(), (22, (1 << 22) - 1, 1 << 21));
+        for (latitude, longitude, zoom) in [(85.06, 0.0, 1), (-90.0, 0.0, 1), (0.0, 180.1, 1), (0.0, -181.0, 1), (0.0, 0.0, 23), (0.0, 0.0, 4_000_000_000), (f64::NAN, 0.0, 1), (0.0, f64::INFINITY, 1)] {
+            assert!(at(latitude, longitude, zoom).is_err(), "{latitude} {longitude} {zoom}");
+        }
     }
 
     #[test]

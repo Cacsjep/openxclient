@@ -100,6 +100,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
 - Other items of a map, icons, saved positions, links back and home: the service by unit tests, the page with invented data in headless Edge (dark and light); not against a real system, so no output was switched and no event triggered from a map. Open: the actions of plug-in items (`docs\plans\maps.md`).
 - Cameras and tile servers taken over from Smart Map (`viewitems/smartmap`, 6.19): the service against a stand-in, the page with invented data in a browser; not against a real system.
+- The wizard of a new tile server and its test (`viewitems/tileservers/test`): the service against a stand-in, the page with invented data in a browser; not against a real tile server.
 - Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
 - Recordings retrieved from a camera's own storage (6.8; tested with stand-ins only: the test system has no camera that records there).
 - The status of a mobile server read by the service and its users with connections (6.10; the protocol tested with a stand-in, the answer
