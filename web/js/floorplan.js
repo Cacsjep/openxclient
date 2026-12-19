@@ -1350,14 +1350,13 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'pin', data: p }));
   };
   const finder = searchBox({
-    note: geo ? 'Places come from the search address set under Visuals > Maps > Tile Servers.' : '',
     groups: () => [
-      { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), sub: STATE_WORDS[state(c.camera)], icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
-      { title: 'Links', icon: 'link', items: items.links.map((l) => ({ label: l.name, ...((editing ? brokenLink(l, maps()) : l.gone) ? { sub: 'This map is gone', icon: 'link-off' } : { icon: linkIcon(l.icon) }), data: { type: 'link', id: l.id } })) },
-      { title: 'Other items', icon: 'plugin', items: items.things.map((t) => ({ label: t.name, sub: thingWord(t), icon: thingIcon(t), data: { type: 'thing', id: t.id } })) },
+      { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
+      { title: 'Links', icon: 'link', items: items.links.map((l) => ({ label: l.name, icon: (editing ? brokenLink(l, maps()) : l.gone) ? 'link-off' : linkIcon(l.icon), data: { type: 'link', id: l.id } })) },
+      { title: 'Other items', icon: 'plugin', items: items.things.map((t) => ({ label: t.name, icon: thingIcon(t), data: { type: 'thing', id: t.id } })) },
       { title: 'Saved positions', icon: 'pin', items: items.places.map((p) => ({ label: p.name, icon: 'pin', data: { type: 'place', id: p.id } })) },
-      { title: 'Areas', icon: 'area', items: items.areas.map((a) => ({ label: a.name, sub: `Area, ${countWords(camsIn(a).length)}`, icon: 'area', data: { type: 'area', id: a.id } })) },
-      ...(geo && search?.maps?.() ? [{ title: 'Maps', icon: 'map', items: search.maps().filter((m) => m.id !== map.id).map((m) => ({ label: m.name, sub: m.kind === 'geo' ? 'Geographic map' : 'Floor plan', icon: m.kind === 'geo' ? 'map' : 'building', data: { type: 'map', id: m.id } })) }] : []),
+      { title: 'Areas', icon: 'area', items: items.areas.map((a) => ({ label: a.name, icon: 'area', data: { type: 'area', id: a.id } })) },
+      ...(geo && search?.maps?.() ? [{ title: 'Maps', icon: 'map', items: search.maps().filter((m) => m.id !== map.id).map((m) => ({ label: m.name, icon: m.kind === 'geo' ? 'map' : 'building', data: { type: 'map', id: m.id } })) }] : []),
     ],
     onPick: (item, kind) => {
       if (kind === 'places') {

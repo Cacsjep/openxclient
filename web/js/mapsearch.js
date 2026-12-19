@@ -8,11 +8,11 @@ import { mi } from './mapicons.js';
 const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
- * `groups()` answers the groups of what is known: [{ title, icon, items: [{ label, sub, icon, data }] }] (all of them; the box chooses).
+ * `groups()` answers the groups of what is known: [{ title, icon, items: [{ label, icon, data }] }] (all of them; the box chooses).
  * `places(text)` (or null) answers a promise of items [{ label, sub, data }], or throws a sentence. `onPick(item, kind)` gets a choice,
- * `kind` the title of its group. `note` is the line under the list, if any.
+ * `kind` the title of its group.
  */
-export function searchBox({ groups, places: given = null, onPick, note }) {
+export function searchBox({ groups, places: given = null, onPick }) {
   let places = given;
   const offers = () => `Search ${places ? 'places, ' : ''}cameras, or other elements`;
   const input = h('input', { type: 'search', class: 'mp-sin', placeholder: offers(), autocomplete: 'off', maxlength: '200', 'aria-label': 'Search the map', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': 'mp-search-list' });
@@ -59,7 +59,6 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
       group(g.title, items, g.title);
     }
     if (!any && !(places && text)) out.push(h('div', { class: 'mp-sh' }, text ? 'Nothing found' : 'Nothing on this map yet'));
-    if (note) out.push(h('div', { class: 'mp-sn' }, note));
     list.replaceChildren(...out);
   }
 
