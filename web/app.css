@@ -1633,7 +1633,7 @@
 .mic { display: inline-grid; place-items: center; flex: none; }
 svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .mp-stage { --glass: color-mix(in srgb, var(--panel) 92%, transparent); position: relative; height: 100%; min-height: 360px; border-radius: var(--pr); overflow: hidden; background: color-mix(in srgb, var(--text) 5%, var(--panel)); box-shadow: 0 0 0 1px var(--sep); user-select: none; outline: 0; }
-.mp-stage:not(.geo) { --line: color-mix(in srgb, var(--text) 8%, transparent); background-image: linear-gradient(45deg, var(--line) 4%, transparent 4% 46%, var(--line) 46% 54%, transparent 54% 96%, var(--line) 96%); background-size: 12px 12px; } /* thin lines round a plan: what is not its picture */
+.mp-stage.editing:not(.geo) { --line: color-mix(in srgb, var(--text) 8%, transparent); background-image: linear-gradient(45deg, var(--line) 4%, transparent 4% 46%, var(--line) 46% 54%, transparent 54% 96%, var(--line) 96%); background-size: 12px 12px; } /* thin lines round a plan in the editor: what is not its picture */
 .mp-stage.drop { box-shadow: inset 0 0 0 2px var(--green); }
 .mp-canvas { position: absolute; inset: 0; overflow: hidden; display: flex; padding: 52px 12px 12px 60px; box-sizing: border-box; }
 .mp-canvas.pan { overflow: auto; } /* only a zoomed plan scrolls: at the fitted size nothing does */

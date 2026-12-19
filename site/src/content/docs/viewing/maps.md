@@ -15,8 +15,8 @@ shared map you see only the cameras Milestone lets you see.
 In the Viewing mode, **Maps** lists the ones shared with you. A press opens one in a tab of its own, and a link
 `#viewing/map/<id>` opens it too.
 
-- **Move and zoom.** Zoom with the mouse wheel and drag to move; **+** and **-** zoom too. The first button on the left shows
-  everything again.
+- **Move and zoom.** Zoom with the mouse wheel and drag to move; **+** and **-** zoom too. The first button on the left leads
+  back to the default zoom of a floor plan, and shows everything on a geographic map.
 - **Cameras** carry their state as a ring: one ring for online, a second one for not fully online, a dashed one for no connection.
   Rest the pointer on one for a live picture; press it to open the picture large. **Open as live view tab** on it leads to the
   camera's recordings, snapshots and PTZ.

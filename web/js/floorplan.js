@@ -106,14 +106,16 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
 
   // ---------- size and zoom
 
+  let fitBtn = { disabled: false }; // the button of the left bar, once it is made
   const size = () => {
     if (!stage.clientWidth) return;
     if (geo) { surface.resize(); layout(); return; }
-    // The plan has the room the canvas has: beside the tools, under the search row, and beside the column of the panel when there is one.
-    const base = Math.max(1, Math.min(canvas.clientWidth - 80, (canvas.clientHeight - 68) * aspect));
+    // The plan has the room the canvas has (with its scroll bars, which come and go with the zoom): beside the tools, under the search row, and beside the column of the panel when there is one.
+    const base = Math.max(1, Math.min(canvas.offsetWidth - 72, (canvas.offsetHeight - 64) * aspect));
     wrap.style.width = `${Math.round(base * zoom)}px`;
     wrap.style.aspectRatio = String(aspect);
     overlay.setAttribute('viewBox', `0 0 ${SIDE} ${SIDE / aspect}`);
+    fitBtn.disabled = zoom === 1;
     canvas.classList.toggle('pan', zoom > 1); // at the fitted size (and smaller) nothing scrolls
     drawCones();
     queueLabels();
@@ -1217,7 +1219,9 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     const box = boundsOf([...items.cameras, ...items.links, ...items.things]);
     if (box) surface.fit(box, { max: 17, animate }); else surface.look({ x: 10, y: 30, zoom: 1.5 });
   };
-  const fit = tool('fit', geo ? 'Show everything' : 'Fit the plan', () => { leave(); if (geo) return fitAll(); zoom = 1; size(); canvas.scrollLeft = canvas.scrollTop = 0; return undefined; });
+  const fit = tool(geo ? 'fit' : 'zoom-reset', geo ? 'Show everything' : 'Default zoom', () => { leave(); if (geo) return fitAll(); zoom = 1; size(); canvas.scrollLeft = canvas.scrollTop = 0; return undefined; });
+  fitBtn = fit;
+  if (!geo) fit.disabled = zoom === 1;
   // Where the map looked before each jump (a saved position, a find, a bubble, a link to a place of this map, everything): one step back each.
   const left = [];
   const backBtn = tool('back', 'Back to the last position', () => {
