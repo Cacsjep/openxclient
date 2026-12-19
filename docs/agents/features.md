@@ -118,7 +118,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).
 - A recording server deleted (6.10; tested with a stand-in only, the test system has one).
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
-  it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
+  it), password "also on the device", HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
   system), hot standby (6.10), saving the position a
   PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol, taking over the presets stored in the camera (the camera was offline, 6.13),
@@ -139,7 +139,7 @@ The next plan, in this order:
 
 1. Sound of a camera's microphone in Live and Archive: built after Milestone's documentation (6.12), heard live and recorded from
    a real microphone (2026-12-19). Its recordings on the timeline: to be seen against the real system.
-2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
+2. Storages moved and encrypted, after a question: built, tried on a storage of our own (2026-12-19, 6.10). Never truncated.
 
 Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion in a part of the picture (documented, 6.13), search for people, vehicles and location in metadata (no documented search command found; "Metadata Use" in the
 Management Client only sets which of these filters the Smart Client shows), a test e-mail of a notification profile, generic events with
@@ -149,7 +149,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 
 1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
 2. A Milestone that stops answering, with a relay between a dev instance and the management server.
-3. Storage of a camera changed with its recordings.
+3. A move or an encryption of a storage with very many recordings (hours), and one that breaks off.
 4. The presets stored in a PTZ camera taken over (6.13), with a preset, a patrolling profile and a rule of our own there
    before: what becomes of each. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
    stopped, once it is online.

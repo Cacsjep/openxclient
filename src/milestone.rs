@@ -1750,11 +1750,10 @@ impl Milestone {
     /// Starts the task that lets a camera record to another storage of its recording server.
     /// Measured on 2026 R2: the task is "ChangeDeviceRecordingStorage" (the list of tasks calls it
     /// "ChangeRecordingStorage", which answers "Task not found"), it wants the storage as the path
-    /// "storages/{id}" in "itemSelection" and "moveData" (whether what was recorded so far is moved),
-    /// and answers with a task to follow. Only a change to the storage in use could be measured:
-    /// the test system has one storage.
-    pub async fn change_recording_storage(&self, id: &str, storage: &str, move_data: bool) -> Res<Value> {
-        self.call_once(Method::POST, &format!("cameras/{id}?task=ChangeDeviceRecordingStorage"), json!({ "itemSelection": format!("storages/{storage}"), "moveData": move_data })).await
+    /// "storages/{id}" in "itemSelection" and "moveData", and answers with a task to follow. `moveData` does nothing: with true the
+    /// recordings stayed in the old storage and went with it when that was removed (2026-12-19).
+    pub async fn change_recording_storage(&self, id: &str, storage: &str) -> Res<Value> {
+        self.call_once(Method::POST, &format!("cameras/{id}?task=ChangeDeviceRecordingStorage"), json!({ "itemSelection": format!("storages/{storage}"), "moveData": false })).await
     }
 
     pub async fn remove_stream(&self, id: &str, reference: &str) -> Res<()> {

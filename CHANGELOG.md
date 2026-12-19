@@ -16,9 +16,11 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Permissions of a device group**: The menu of a device group opens a role right where its permissions on that group are set.
 - **Permissions on items**: A role's permissions on single Smart Walls, view groups, events and plug-in items can be set; see the docs for the limits.
 - **Search bookmarks**: The Archive lists and searches the bookmarks of the cameras shown and goes to the one you press.
+- **Move and encrypt storages**: A storage or an archive can be moved to another folder, and a storage can be encrypted; see the docs for the limits.
 
 ### Changed
 
+- **Storage of a camera**: The switch to move earlier recordings is gone, as Milestone ignores it; they stay in the old storage.
 - **Device permissions of a role**: The list shows once it is complete, with the progress until then.
 
 ## [0.8.0] - 2026-12-19

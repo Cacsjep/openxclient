@@ -219,6 +219,52 @@ async function deleteArchive(a, reload) {
   } catch (e) { toast(e.message, { kind: 'bad' }); }
 }
 
+/** Sends a task that works on the recordings (a move, the encryption) after the service asked, and says how it went. */
+async function onRecordings(path, asked, how, told, reload) {
+  let answer = null;
+  if (!await askedFirst(async (yes) => { answer = await post(path, { ...asked, ...yes }); }, how)) return false;
+  await reload();
+  toast(answer?.running ? `${how.title.replace(/[?]$/, '')}: Milestone is at it. Activity says how it ended.` : told, { kind: 'ok' });
+  return undefined;
+}
+
+/** Another folder for the storage or the archive `s`. */
+function moveDialog(s, what, reload) {
+  const path = h('ak-field', { label: 'New path on the recording server', value: s.diskPath, 'data-tip': 'A folder with its drive, or a network folder like \\\\server\\share\\folder.' });
+  return formDialog({ title: `Move ${what} “${s.name}”`, body: [h('p', { class: 'sec' }, `It is in ${s.diskPath} now. Its recordings move along.`), path],
+    primary: { label: 'Move…', async run() {
+      if (!path.value.trim()) throw new Error('Type the path of the folder.');
+      return onRecordings(`${what}s/${s.id}/move`, { diskPath: path.value.trim() }, { title: `Move “${s.name}”?`, ok: `Move ${what}` }, `Moved “${s.name}”`, reload);
+    } } });
+}
+
+const isEncrypted = (s) => !!s.encryptionMethod && s.encryptionMethod !== 'None';
+const secretField = (label, fresh) => h('ak-field', { type: 'password', label, autocomplete: fresh ? 'new-password' : 'off', maxlength: 128 });
+/** The encryption of the storage `s`: `what` is encrypt, method, password or remove. */
+function encryptionDialog(s, what, reload) {
+  const fresh = what === 'encrypt' || what === 'password';
+  const now = what === 'encrypt' ? null : secretField('Password of the encryption');
+  const pass = fresh ? secretField(what === 'encrypt' ? 'Password' : 'New password', true) : null;
+  const again = fresh ? secretField('Repeat the password', true) : null;
+  const kept = fresh ? h('ak-check', {}, 'I have written down the password') : null;
+  const method = what === 'encrypt' || what === 'method' ? h('ak-select', { label: 'Encryption', value: what === 'method' && s.encryptionMethod === 'Light' ? 'Strong' : 'Light' },
+    h('option', { value: 'Light' }, 'Light (the beginning of each record, less load)'), h('option', { value: 'Strong' }, 'Strong (everything, more load)')) : null;
+  const [title, ok, told] = { encrypt: ['Encrypt', 'Encrypt storage', 'Encrypted'], method: ['Change the encryption of', 'Change encryption', 'Changed the encryption of'],
+    password: ['Change the password of', 'Change password', 'Changed the password of'], remove: ['Remove the encryption of', 'Remove encryption', 'Removed the encryption of'] }[what];
+  return formDialog({ title: `${title} “${s.name}”`, body: [now, method, pass, again, kept], primary: { label: `${ok}…`, async run() {
+    if (now && !now.value) throw new Error('Type the password of the encryption.');
+    if (fresh) {
+      if (!pass.value) throw new Error('Type the password.');
+      if (pass.value !== again.value) throw new Error('The two passwords are not the same.');
+      if (!kept.checked) throw new Error('Write down the password first: nobody can show it again.');
+    }
+    const asked = { do: what, password: now ? now.value : pass.value };
+    if (method) asked.method = method.value;
+    if (what === 'password') asked.newPassword = pass.value;
+    return onRecordings(`storages/${s.id}/encryption`, asked, { title: `${title} “${s.name}”?`, ok }, `${told} “${s.name}”`, reload);
+  } } });
+}
+
 function storageTab(cfg, x, id) {
   const list = cfg.storages;
   const edit = async (s) => { if (await storageDialog(id, s, x.reload)) toast(`Saved storage “${s.name}”`, { kind: 'ok' }); };
@@ -226,6 +272,8 @@ function storageTab(cfg, x, id) {
     const r = button.getBoundingClientRect();
     menuAt(r.left, r.bottom + 4, [
       { label: 'Edit…', icon: 'edit', run: () => edit(s) },
+      { label: 'Move…', icon: 'folderopen', run: () => moveDialog(s, 'storage', x.reload) },
+      ...(isEncrypted(s) ? [['method', 'Change encryption…'], ['password', 'Change encryption password…'], ['remove', 'Remove encryption…']] : [['encrypt', 'Encrypt…']]).map(([what, label]) => ({ label, icon: 'lock', run: () => encryptionDialog(s, what, x.reload) })),
       s.archives && { label: 'Add archive…', icon: 'plus', run: () => archiveDialog(s, null, x.reload) },
       !s.isDefault && { label: 'Make default…', icon: 'check', run: async () => {
         if (await confirmDialog('Devices that are added from now on record to it. The devices that record to another storage stay where they are.', { title: `Make “${s.name}” the default storage?`, ok: 'Make default',
@@ -246,25 +294,29 @@ function storageTab(cfg, x, id) {
     const r = button.getBoundingClientRect();
     menuAt(r.left, r.bottom + 4, [
       { label: 'Edit…', icon: 'edit', run: () => archiveDialog(s, a, x.reload) },
+      { label: 'Move…', icon: 'folderopen', run: () => moveDialog(a, 'archive', x.reload) },
       // Milestone deletes only the last archive of a storage.
       a === s.archives.at(-1) && { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteArchive(a, x.reload) },
     ], a.name);
   };
   // What happens to a recording, in its order: recorded, moved from archive to archive, deleted.
-  const block = (s, head, edit, open) => h('div', { class: 'sto-block' },
-    h('div', { class: 'sto-top' }, h('span', { class: 'rc-head' }, head), can('recorders') ? h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${s.name}`, onclick: (e) => open(e.currentTarget) }, '⋯') : null),
-    can('recorders') ? h('button', { class: 'srv-link sto-name', type: 'button', onclick: edit }, s.name) : h('span', { class: 'sto-name' }, s.name),
-    h('span', { class: 'sec' }, s.diskPath), usedOf(s), s.frames === null || s.frames === undefined ? null : h('span', { class: 'sec' }, `${s.frames} pictures a second`));
+  // While Milestone moves or encrypts a storage or one of its archives, none of them is changed.
+  const resting = (s) => !s.busy && !(s.archives || []).some((a) => a.busy);
+  const block = (s, head, edit, open, may) => h('div', { class: 'sto-block' },
+    h('div', { class: 'sto-top' }, h('span', { class: 'rc-head' }, head), may ? h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${s.name}`, onclick: (e) => open(e.currentTarget) }, '⋯') : null),
+    may ? h('button', { class: 'srv-link sto-name', type: 'button', onclick: edit }, s.name) : h('span', { class: 'sto-name' }, s.name),
+    h('span', { class: 'sec' }, s.diskPath), s.busy ? said('sync', `${s.busy}…`, 'work') : null, usedOf(s), s.frames === null || s.frames === undefined ? null : h('span', { class: 'sec' }, `${s.frames} pictures a second`));
   const way = (keep, ...more) => h('div', { class: 'sto-way' }, icon('arrow'), h('span', {}, h('span', {}, `After ${keeps(keep)}`), more));
   const flow = (s) => {
     const archives = s.archives || [];
     const last = archives.at(-1) || s;
+    const may = can('recorders') && resting(s);
     return h('div', { class: 'sto-card' },
       h('div', { class: 'sto-flow' },
-        block(s, [h('span', {}, 'Record'), s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null,
-          s.devices === null ? null : h('span', { 'data-tip': 'Devices of this recording server that record to it' }, plural(s.devices, 'device'))], () => edit(s), (button) => menu(s, button)),
+        block(s, [h('span', {}, 'Record'), s.isDefault ? h('span', { class: 'badge on' }, 'Default') : null, isEncrypted(s) ? h('span', { class: 'badge' }, `Encrypted: ${s.encryptionMethod}`) : null,
+          s.devices === null ? null : h('span', { 'data-tip': 'Devices of this recording server that record to it' }, plural(s.devices, 'device'))], () => edit(s), (button) => menu(s, button), may),
         archives.flatMap((a, i) => [way((archives[i - 1] || s).retainMinutes, h('span', { class: 'sec' }, runs(a.schedule))),
-          block(a, 'Archive', () => archiveDialog(s, a, x.reload), (button) => archiveMenu(s, a, button))]),
+          block(a, 'Archive', () => archiveDialog(s, a, x.reload), (button) => archiveMenu(s, a, button), may)]),
         way(last.retainMinutes), h('div', { class: 'sto-block sto-end' }, icon('trash'), h('span', {}, 'Deleted'))));
   };
   return [section('Storage', rowsOf(recorderEntries(cfg), 'Storage', 'Storage', x)),
@@ -358,7 +410,7 @@ export function recorderFrame(left, id, o = {}) {
     const entries = recorderEntries(cfg);
     if (tab === 'info') return cards(section('General', rowsOf(entries, 'Info', 'General', x), fact('Host name', r.hostName), fact('Address', r.webServerUri), fact('Version', r.version), fact('Time zone', r.timeZoneName), fact('Changed', day(r.lastModified))),
       section('Milestone', fact('Enabled', r.enabled === undefined ? '' : r.enabled ? 'Yes' : 'No'), fact('Id', r.id || id, 'mono')));
-    if (tab === 'storage') return storageTab(cfg, x, id);
+    if (tab === 'storage') { watch(cfg); return storageTab(cfg, x, id); }
     if (tab === 'failover') return failoverTab(cfg, x);
     if (tab === 'multicast') return cfg[M]?.[0] ? cards(['Multicast', 'Address range', 'Port range', 'Datagrams'].map((g) => section(g, rowsOf(entries, 'Multicast', g, x)))) : h('ak-empty', { heading: 'Not available', text: 'Milestone did not give the multicast settings to your login.' });
     return cards(section('Public address', rowsOf(entries, 'Network', 'Public address', x)));
@@ -368,6 +420,13 @@ export function recorderFrame(left, id, o = {}) {
     // A failover server chosen or taken away: the warning above follows. Not while the port is typed.
     linked: (part, path) => part === F && path[1] !== 'failoverPort',
     asks: (changes) => (changes.some((c) => c.part === F && c.path.includes('failoverPort')) ? 'The recording server uses the new failover port only after it was restarted.' : '') });
+  // While a storage is moved or encrypted its state is read again now and then, as long as the page is there and nothing is typed.
+  let watching = null;
+  function watch(cfg) {
+    clearTimeout(watching);
+    if (!(cfg.storages || []).some((s) => s.busy || (s.archives || []).some((a) => a.busy))) return;
+    watching = setTimeout(() => { if (!side.el.isConnected) return; if (side.dirty() || document.querySelector('ak-dialog')) watch(cfg); else side.reload(); }, 15000);
+  }
   side.reload();
   return { el: split(left, side.el), dirty: side.dirty, save: side.save };
 }

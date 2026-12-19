@@ -40,7 +40,7 @@ behind the search icon, **Search cameras…**. Your choice of tiles and view is 
 - A press on the name of a storage or an archive opens its settings.
 - **Add storage…** asks for a name, the **path on the recording server**, the **largest size** and the
   **retention time**.
-- The menu of a storage (**⋯**): **Edit…**, **Add archive…**, **Make default…**, **Remove…**.
+- The menu of a storage (**⋯**): **Edit…**, **Move…**, **Encrypt…**, **Add archive…**, **Make default…**, **Remove…**.
 
 :::caution[A smaller size or a shorter retention deletes recordings]
 When you reduce the largest size or the retention time of a storage, the recording server at once archives or
@@ -51,6 +51,32 @@ no longer fits**. It also asks when it cannot tell whether the new value is smal
 - **Make default**: devices added from now on record to it; the others stay where they are.
 - **Remove** is offered only for a storage that is not the default and has no devices. Milestone deletes
   its folder with the recordings still in it, and its archives with it; the question names them.
+
+#### Move a storage or an archive
+
+**Move…** puts a storage or an archive, with its recordings, into another folder of the **same recording server**: another drive,
+or a network folder the recording server may write to. It cannot go to another recording server. OpenXClient names the old and
+the new folder and how much there is to move, and begins only after your yes.
+
+- It can take hours with many recordings. Do not stop the recording server meanwhile.
+- OpenXClient cannot see whether the new folder has enough room. Check that first.
+- A moved storage does not take its archives along: move each by itself.
+
+#### Encrypt a storage
+
+**Encrypt…** protects the recordings of a storage with a password, so that its files cannot be played by whoever gets hold of
+them. It needs XProtect Expert or Corporate. **Light** encrypts the beginning of each record and costs less processor time,
+**Strong** encrypts everything. Watching and exporting stay as they are.
+
+:::caution[Keep the password safe]
+OpenXClient does not store it and cannot show it again. Without it the encryption cannot be changed or removed.
+:::
+
+An encrypted storage shows **Encrypted: Light** or **Encrypted: Strong**, and its menu has **Change encryption…**,
+**Change encryption password…** and **Remove encryption…** instead. Each asks for the password.
+
+While Milestone moves or encrypts a storage, its card says so and neither it nor its archives can be changed; such a task cannot be
+stopped from OpenXClient. How it ended is in Activity.
 
 #### Archives
 
@@ -66,7 +92,7 @@ storage to the archive with the shortest retention time, then to the next, and a
   Client" and stays until you choose another.
 - **Reduce the frame rate**: recordings moved into the archive keep only so many pictures a second (0.1 is one
   picture every ten seconds). According to Milestone, H.264 and H.265 keep at least their key frames.
-- The menu of an archive (**⋯**): **Edit…** and, for the last one, **Delete…**. Milestone deletes only the last
+- The menu of an archive (**⋯**): **Edit…**, **Move…** and, for the last one, **Delete…**. Milestone deletes only the last
   archive of a storage.
 
 OpenXClient asks first before a smaller size, a shorter retention time, a lower frame rate and a deletion. The path
@@ -147,7 +173,7 @@ OpenXClient is signed in as is not listed as a user.
 
 Use Management Client for these; a mistake costs recordings or a server:
 
-- moving, truncating and encrypting a storage or an archive,
+- truncating a storage or an archive (deleting all its recordings),
 - disabling or installing a recording server; disabling, removing or installing a failover server.
 
 :::note

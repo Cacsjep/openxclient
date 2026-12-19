@@ -423,23 +423,21 @@ function relatedDevices(cs, cfg, x, def) {
 }
 
 /**
- * The storage the camera records to, among the ones of its recording server. Milestone changes it with
- * a task that is told whether to move what was recorded so far; both are one change, saved as "storage".
+ * The storage the camera records to, among the ones of its recording server. What was recorded so far stays in the old
+ * one: Milestone's switch to move it does nothing (measured), so none is shown.
  */
-function storagePicker(cfg, x, mem) {
+function storagePicker(cfg, x) {
   const edit = x.edit('storage');
   const PATH = [0, 'to'];
   const now = cfg.storage?.id || '';
   const list = [...(cfg.storages || [])].sort(byNameOf);
   if (!edit.can || !now || !list.some((s) => sameId(s.id, now))) return fact('Storage', cfg.storage?.name || '');
   const to = edit.get(PATH);
-  const set = (storage, moveData) => { mem.move = moveData; edit.set(PATH, sameId(storage, now) ? undefined : { storage, moveData }, undefined); x.redraw(); };
+  const set = (storage) => { edit.set(PATH, sameId(storage, now) ? undefined : { storage }, undefined); x.redraw(); };
   const pick = h('ak-select', { value: to?.storage || list.find((s) => sameId(s.id, now)).id, 'aria-label': 'Storage', class: 'cam-in' }, list.map((s) => h('option', { value: s.id }, s.name || s.id)));
-  pick.addEventListener('change', (e) => { if (e.target === pick) set(String(e.detail ?? pick.value), mem.move); });
-  const move = h('ak-switch', { checked: mem.move, 'aria-label': 'Move the recordings made so far' });
-  move.addEventListener('change', () => set(to.storage, !!move.checked));
+  pick.addEventListener('change', (e) => { if (e.target === pick) set(String(e.detail ?? pick.value)); });
   const line = (text, el) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, text), h('span', { class: 'grow cam-ctl' }, el));
-  return [line('Storage', pick), to ? line('Move the recordings made so far', move) : null];
+  return [line('Storage', pick), to ? h('p', { class: 'hint' }, `What was recorded so far stays in “${cfg.storage?.name || 'the old storage'}”, as long as that keeps it.`) : null];
 }
 
 export function cameraPage(main, { chrome, param }) {
@@ -461,7 +459,7 @@ export function cameraPage(main, { chrome, param }) {
   const paintOn = (a) => { fill(easel, a.canvas); fill(toolsLine, a.bar); easel.hidden = toolsLine.hidden = false; figuresLine.hidden = true; stage.classList.add('painting'); return a; };
   const paintOff = () => { if (easel.hidden) return; fill(easel); fill(toolsLine); easel.hidden = toolsLine.hidden = true; figuresLine.hidden = false; stage.classList.remove('painting'); };
   // What the tabs keep while the page is open: the pen, the brush, the grid and blurring of a mask nothing is painted with yet, and whether recordings move with a new storage.
-  const mem = { pen: 1, brush: 1, size: 8, blur: { 1: SOLID, 2: 3 }, move: true };
+  const mem = { pen: 1, brush: 1, size: 8, blur: { 1: SOLID, 2: 3 } };
   const picture = () => view?.el.querySelector('canvas.live-pic') || null;
 
   function draw(tab, cfg, x) {
@@ -482,7 +480,7 @@ export function cameraPage(main, { chrome, param }) {
     }
     if (tab === 'record') {
       return cards(section('Pre-buffer', rowsOf(entries, 'Record', 'Pre-buffer', x)), section('Recording', rowsOf(entries, 'Record', 'Recording', x)), section('Recording frame rate', rowsOf(entries, 'Record', 'Recording frame rate', x)),
-        section('Storage', storagePicker(cfg, x, mem), fact('Path', st ? st.diskPath : ''), fact('Used by this camera', row?.usedBytes ? bytes(row.usedBytes) : ''),
+        section('Storage', storagePicker(cfg, x), fact('Path', st ? st.diskPath : ''), fact('Used by this camera', row?.usedBytes ? bytes(row.usedBytes) : ''),
           fact('Keeps', st && st.retainMinutes ? keeps(st.retainMinutes) : ''), fact('Largest size', st && st.maxSize ? bytes(st.maxSize * 1048576) : ''),
           fact('Edge storage', yes(c.edgeStorageEnabled)), fact('Failover', DURING.find(([v]) => v === c.failoverSetting)?.[1] || plain(c.failoverSetting))));
     }

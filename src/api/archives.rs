@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 
 use super::devadmin::{follow, guid, lost};
 use super::servers::{amount, get, megabytes, minutes, one, rows, shrinks, storage_path, text};
-use super::{bad, conflict, done, fail, gone, item_changes, name_of, not_found, note, said, shown, ApiError, App, Me, Who, ARCHIVE, NAME_AT_MOST, R, STORAGE};
+use super::{storagetasks, bad, conflict, done, fail, gone, item_changes, name_of, not_found, note, said, shown, ApiError, App, Me, Who, ARCHIVE, NAME_AT_MOST, R, STORAGE};
 use crate::milestone::{Milestone, MsError};
 
 const DAY: u64 = 86_400;
@@ -183,7 +183,7 @@ fn fewer_pictures(now: &Value, sent: &Map<String, Value>) -> Option<String> {
 }
 
 /// 409 with the consequence: the page asks, and sends the same again with `"confirm": true`.
-fn ask_first(what: String) -> ApiError {
+pub(super) fn ask_first(what: String) -> ApiError {
     ApiError(StatusCode::CONFLICT, json!({ "error": what, "needsConfirm": true }))
 }
 
@@ -212,6 +212,7 @@ pub async fn add(State(app): State<App>, Extension(me): Extension<Me>, Extension
     let client = &*me.client;
     let (storage, siblings) = tokio::join!(client.item(STORAGE.resource, &id), get(client, format!("storages/{id}/archiveStorages")));
     let (storage, siblings) = (storage.map_err(gone(STORAGE.this))?, siblings.map_err(gone(STORAGE.this))?);
+    storagetasks::left_alone(&app, client, &text(&storage, "id"))?;
     let keep = amount(&body["retainMinutes"]).unwrap_or(0.0);
     fits(keep, &storage, None).map_err(bad)?;
     if let Some(same) = rows(&siblings).iter().find(|a| amount(&a["retainMinutes"]) == Some(keep)) {
@@ -269,6 +270,7 @@ pub async fn update(State(app): State<App>, Extension(me): Extension<Me>, Extens
     let mut sent = changes(&asked).map_err(bad)?;
     let client = &*me.client;
     let (now, storage, list) = chain(client, &id).await?;
+    storagetasks::left_alone(&app, client, &text(&storage, "id"))?;
     sent.retain(|k, v| !kept_as(v, &now[k.as_str()]));
     if sent.is_empty() {
         return done();
@@ -310,6 +312,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extens
     let id = guid(&id, ARCHIVE.this)?;
     let client = &*me.client;
     let (now, storage, list) = chain(client, &id).await?;
+    storagetasks::left_alone(&app, client, &text(&storage, "id"))?;
     let (before, after) = neighbours(&id, &storage, &list)?;
     if after.is_some() {
         return Err(conflict(format!("Only the last archive of a storage can be deleted. Delete “{}” first.", list.last().map(|a| text(a, "name")).unwrap_or_default())));

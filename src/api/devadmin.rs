@@ -289,10 +289,10 @@ fn first_time(about: String) -> bool {
     WARNED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(about)
 }
 
-struct Followed(String);
+pub(super) struct Followed(String);
 
 impl Followed {
-    fn new(task: &str) -> Followed {
+    pub(super) fn new(task: &str) -> Followed {
         FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(task.to_string());
         Followed(task.to_string())
     }
@@ -398,13 +398,19 @@ pub(super) async fn follow_paced(store: &Store, client: &Milestone, service: Opt
     Ok(ended)
 }
 
+/// The id of the task Milestone answered with, when it began one.
+pub(super) fn task_of(started: &Value) -> Option<&str> {
+    let first = if started["result"].is_object() { &started["result"] } else { started };
+    first["path"]["id"].as_str().filter(|id| first["path"]["type"] == "tasks" && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
 /// As `follow`, but with the login the task names still in it: only for what stays inside the service.
 /// The task is written down before it is followed and crossed out when its record was cleaned
 /// up; what is left (time up, service stopped) the timer cleans up, see `clean_left_tasks`.
 #[allow(clippy::too_many_arguments)]
 async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milestone>, started: &Value, limit: Duration, what: &str, by: (&str, &str), pause: fn(Duration) -> Duration) -> Result<Value, ApiError> {
     let first = if started["result"].is_object() { &started["result"] } else { started };
-    let Some(task) = first["path"]["id"].as_str().filter(|id| first["path"]["type"] == "tasks" && !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) else {
+    let Some(task) = task_of(started) else {
         // Milestone answered at once, without a task: also then it may have refused.
         return match first["state"].as_str() {
             None => Ok(first.clone()),
@@ -478,11 +484,13 @@ const TASK_GIVEN_UP: chrono::Duration = chrono::Duration::days(7);
 /// How a task ended that nobody waited for any more, for Activity: said once, under the name of
 /// who asked for it, before its record is cleaned up. What Milestone says about a failure may
 /// repeat a login the record holds: never written down.
-fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>) {
+/// `undone`: it ended like one that went well, and what it was for is not so.
+fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>, undone: Option<String>) {
     let about = if task.about.is_empty() { task.what.clone() } else { format!("{} ({})", task.what, task.about) };
     let stopped = stopping_task(&task.id, false);
     let (said, fine) = match ended {
         Some(_) if stopped => ("was stopped".to_string(), true),
+        Some(_) if undone.is_some() => (undone.unwrap_or_default(), false),
         None => ("Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false),
         Some(e) if went_well(e["state"].as_str()) => ("went well in the end".to_string(), true),
         Some(e) => (format!("failed in the end ({}): {}", e["state"].as_str().unwrap_or("no state"), reason_without_secrets(e)), false),
@@ -522,7 +530,7 @@ pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chro
         let cleaned = match client.poll(&format!("tasks/{id}")).await {
             Err(e) if e.status == Some(404) => {
                 if !task.told {
-                    tell_ended(store, &task, None);
+                    tell_ended(store, &task, None, None);
                 }
                 store.task_closed(id);
                 continue;
@@ -535,10 +543,13 @@ pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chro
                 }
                 false
             }
+            // A move of many recordings may take longer than a week: not given up while Milestone is at it.
+            Ok(now) if still_running(now["data"]["state"].as_str()) && !task.subject.is_empty() => continue,
             Ok(now) if still_running(now["data"]["state"].as_str()) => false,
             Ok(now) => {
                 if !task.told {
-                    tell_ended(store, &task, Some(&now["data"]));
+                    let undone = if went_well(now["data"]["state"].as_str()) { super::storagetasks::undone(client, &task.subject).await } else { None };
+                    tell_ended(store, &task, Some(&now["data"]), undone);
                 }
                 clean_up(store, client, id).await
             }
@@ -695,12 +706,13 @@ pub async fn running(State(app): State<App>, Extension(me): Extension<Me>, Exten
     // Milestone's record names no camera or hardware; what this service started it knows: `about` (the thing and its
     // detail, as Activity says them), for whoever started it only. `stop`: whether it is offered to be stopped.
     let mine: std::collections::HashMap<String, String> = app.store.open_tasks().into_iter().filter(|t| t.user == who && t.server.eq_ignore_ascii_case(me.client.base()) && !t.about.is_empty()).map(|t| (t.id, t.about)).collect();
+    let storage_tasks: HashSet<String> = app.store.open_tasks().into_iter().filter(|t| t.server.eq_ignore_ascii_case(me.client.base()) && !t.subject.is_empty()).map(|t| t.id).collect();
     for t in &mut all {
         let id = t["id"].as_str().unwrap_or("").to_string();
         if let (Some(about), Some(fields)) = (mine.get(&id), t.as_object_mut()) {
             fields.insert("about".into(), json!(crate::models::cut(about, 200)));
         }
-        t["stop"] = json!(task_id(&id).is_ok() && may_be_stopped(t["kind"].as_str().unwrap_or("")));
+        t["stop"] = json!(task_id(&id).is_ok() && may_not_be_stopped(t["kind"].as_str().unwrap_or("")).is_none() && !storage_tasks.contains(&id));
     }
     Ok(Json(json!({ "count": all.len(), "tasks": all.into_iter().take(RUNNING_SHOWN).collect::<Vec<_>>() })))
 }
@@ -716,10 +728,19 @@ fn task_id(id: &str) -> Result<&str, ApiError> {
     Ok(id)
 }
 
-/// A device whose firmware is written must not be left in the middle of it.
-fn may_be_stopped(kind: &str) -> bool {
-    !kind.to_lowercase().contains("firmware")
+/// A device whose firmware is written must not be left in the middle of it, nor recordings that are moved or
+/// encrypted: what a stop leaves of them is not known.
+fn may_not_be_stopped(kind: &str) -> Option<&'static str> {
+    let kind = kind.to_lowercase();
+    if kind.contains("firmware") {
+        Some("A firmware update is not stopped: the device could be left without a working firmware.")
+    } else if kind.contains("encrypt") || (kind.contains("move") && (kind.contains("storage") || kind.contains("archive"))) {
+        Some(STORAGE_NOT_STOPPED)
+    } else {
+        None
+    }
 }
+const STORAGE_NOT_STOPPED: &str = "Moving or encrypting a storage is not stopped: recordings could be lost.";
 
 /// `POST /api/tasks/{id}/stop`: tells Milestone to stop a task it is working on, with the user's own login: Milestone
 /// decides who may. `stopped` says whether it had ended a moment later.
@@ -739,8 +760,9 @@ pub async fn stop_task(State(app): State<App>, Extension(me): Extension<Me>, Ext
         if task["alreadyCleaned"] == true || !still_running(task["state"].as_str()) {
             return Err(conflict("This task has ended already."));
         }
-        if !may_be_stopped(task["taskType"].as_str().unwrap_or("")) {
-            return Err(conflict("A firmware update is not stopped: the device could be left without a working firmware."));
+        let ours = written.as_ref().filter(|t| !t.subject.is_empty()).map(|_| STORAGE_NOT_STOPPED);
+        if let Some(why) = may_not_be_stopped(task["taskType"].as_str().unwrap_or("")).or(ours) {
+            return Err(conflict(why));
         }
         if written.is_some() {
             stopping_task(id, true);

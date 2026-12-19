@@ -195,7 +195,7 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 | Hardware | `ReadPasswordHardware`, `ChangePasswordHardware`, `MoveHardware`, `ReplaceHardware`, `UpdateFirmwareHardware`, `UpdateHardware` | [M] names |
 | Camera | `ChangeDeviceRecordingStorage`, `ChangeSecurityPermissions`, `GetSequences`, `RetrieveEdgeStorage` ([D], 6.8); on streams `AddStream`, `RemoveStream`; **`TruncateStorage`** | see 7 |
 | Device group | `ChangeSecurityPermissions`, `ClearDeviceMemberPermissions`, `ClearHierarchyMembersPermissions` | [M] |
-| Storage | **`SetStorageAsDefault`** (no body), move, mount and encryption tasks | [D] |
+| Storage | **`SetStorageAsDefault`** (no body), move and encryption tasks (6.10); mount tasks | [M]; mount [D] |
 | Role | `AddRoleMember`, `RemoveRoleMember`, `CopyRole`, `SetClientProfile`, `SetClientTimeProfile`, `ChangeOverallSecurityPermissions` | [C] |
 | Basic user | `ChangePasswordBasicUser` | [C] |
 | Failover groups | `MoveFailoverGroup` | [D] and code |
@@ -403,7 +403,8 @@ Administrators; the camera list is filtered to what the caller may read.
   "Secondary recording", "No recording". [U] `recordTo` holds a track id for primary or secondary recording;
   whether those ids are the same on every system is not proven.
 - [C] Storage: `ChangeDeviceRecordingStorage {"itemSelection":"storages/<id>","moveData":bool}` starts a
-  task. [D] `moveData` is documented as ignored. [U] A real move was not measured.
+  task. `moveData` does nothing: [D] documented as ignored, [M] with true the recordings stayed in the old storage (playable
+  there) and were gone when that storage was removed (2026-12-19). So the product offers no such switch.
 - [C] Motion detection: `excludeRegions` is a grid painted cell by cell, one character per cell, on
   grids of 8, 16, 32 or 64 (`regions.js`). Detection resolutions Fast / Optimized / Normal correspond to
   12 %, 25 %, 100 % in the Management Client.
@@ -621,7 +622,20 @@ devices of an own simulated hardware, each read back):
   `UploadFileChunk`, never called. The product changes the name only (owner's decision, 2026-12-18: the Management Client
   shows no description), through `change_item` (`SITE`); [M] tried by the owner in the page, the name was taken. It
   shows version, computer and time zone and hands nothing else over.
-- Left out on purpose: truncating storages and archives. Planned, not built: moving and encrypting them.
+- **Storages moved and encrypted** (`api\storagetasks.rs`; 2026 R2, 2026-12-19, through the product, on a storage of our own with one camera):
+  - [D] `POST storages/<id>?task=MoveRecordingStorage` and `POST archiveStorages/<id>?task=MoveArchiveStorage` with `{"diskPath"}`: another
+    folder of the same recording server; no other server can be named. On storages `EnableEncryption` and `ChangeEncryptionMethod`
+    `{"encryptionMethod": "Light" | "Strong", "password"}`, `ChangePasswordStorageEncryption` `{"oldPassword","newPassword"}`,
+    `DisableEncryption` `{"password"}`. An archive has no encryption of its own. Encryption needs XProtect Expert or Corporate.
+  - [M] A move takes the recordings along and recording goes on: about 100 MB in 3 s, no gap on the timeline. `taskType`
+    `MoveRecordingStorage` ("Moving storage"). An empty storage and an empty archive end at once.
+  - [M] Encrypted, method changed, decrypted with recordings in it: each answered within 2 s, and the same 30 s exported before, between
+    and after had the same pictures byte for byte. A task record `SetEncryptionPassword` ("Applying encryption password changes") shows
+    for a moment when the password changes. The archive run (a storage encrypted with Strong) and the move of a filled archive
+    (`taskType` `MoveArchive`, 191 MB in 4 s) left the same pictures too. A wrong password is refused at once (400 "Incorrect password specified").
+  - [U] Whether recordings made before are encrypted too (the 2 s speak against it, the files were not looked at); a full target; a stop
+    in the middle: so the product offers none, reads `diskPath` / `encryptionMethod` back, and leaves the storage alone meanwhile.
+- Left out on purpose: truncating storages and archives.
 - **A recording server deleted**: [D] `DELETE recordingServers/<id>`; its settings and all its hardware go with it, the login needs
   the delete right on the recording server (and on its hardware), and one whose devices have evidence locks can be deleted only while
   it is offline (Milestone's manual, "Remove a recording server"). [U] never executed (one recording server on the test system): whether

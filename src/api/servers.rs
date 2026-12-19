@@ -11,10 +11,9 @@
 //! - A mobile server is no resource of its own but a MIP item of about 80 texts ("True", "30").
 //!   Only the values named in `MOBILE` leave the service, and never a password.
 //!
-//! The archives of a storage are in archives.rs.
+//! The archives of a storage are in archives.rs, moving and encrypting in storagetasks.rs.
 //!
-//! Left out on purpose: truncating, moving and encrypting storages and archives,
-//! and disabling a recording server.
+//! Left out on purpose: truncating storages and archives, and disabling a recording server.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -28,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::devadmin::{follow, guid, is_guid, lost};
-use super::{archives, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
+use super::{archives, storagetasks, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
 use crate::milestone::{without_secrets, Milestone, MsError};
 
 const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
@@ -214,7 +213,7 @@ pub(crate) fn recording_to(devices: &[Value], id: &str) -> usize {
 /// storages (each with how full it is, its archives and how many devices record to it) and its
 /// devices that record, with Milestone's definitions for what can be set. Only the recording
 /// server itself must be readable; what else cannot be read is null.
-pub async fn recorder(Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
+pub async fn recorder(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>) -> R {
     let id = guid(&id, RECORDER.this)?;
     let client = &*me.client;
     let read = get(client, format!("recordingServers/{id}?definitions")).await.map_err(gone(RECORDER.this))?;
@@ -233,6 +232,7 @@ pub async fn recorder(Extension(me): Extension<Me>, Path(id): Path<String>) -> R
             Err(_) => out[*part] = Value::Null,
         }
     }
+    let busy = storagetasks::at_work(&app.store, client.base());
     // Per storage how full it is and its archives: small requests, and one more per archive.
     if let Some(storages) = out["storages"].as_array().cloned() {
         let more = join_all(storages.iter().map(|s| async move {
@@ -242,7 +242,10 @@ pub async fn recorder(Extension(me): Extension<Me>, Path(id): Path<String>) -> R
         out["storages"] = storages.into_iter().zip(more).map(|(mut s, (info, archives))| {
             let info = info.map(one).unwrap_or(Value::Null);
             s["info"] = if info.is_null() { Value::Null } else { json!({ "usedSpace": info["usedSpace"], "lockedUsedSpace": info["lockedUsedSpace"], "isAvailable": info["isAvailable"], "isMounted": info["isMounted"] }) };
-            s["archives"] = archives.map(Value::Array).unwrap_or(Value::Null);
+            // What works on it, or on an archive, now, in words, or null.
+            let sid = text(&s, "id");
+            s["busy"] = json!(storagetasks::said_of(&busy, &sid, None));
+            s["archives"] = archives.map(|all| Value::Array(all.into_iter().map(|mut a| { a["busy"] = json!(storagetasks::said_of(&busy, &sid, Some(&text(&a, "id")))); a }).collect())).unwrap_or(Value::Null);
             s["devices"] = devices.as_ref().map(|d| json!(recording_to(d, s["id"].as_str().unwrap_or("")))).unwrap_or(Value::Null);
             s
         }).collect();
@@ -396,6 +399,7 @@ pub async fn remove_recorder(State(app): State<App>, Extension(me): Extension<Me
     if asked.name.trim().is_empty() || asked.name.trim() != name.trim() {
         return Err(bad("This is not the name of the recording server. Nothing was deleted."));
     }
+    storagetasks::all_left_alone(&app, client, &id)?;
     // Sent once: a second one would find nothing and call the first a failure.
     let result = match client.call(Method::DELETE, &format!("recordingServers/{id}"), None).await {
         Ok(started) => follow(&app.store, client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Deleting the recording server", (&who, &name)).await.map(|_| ()),
@@ -507,6 +511,7 @@ pub async fn update_storage(State(app): State<App>, Extension(me): Extension<Me>
     let id = guid(&id, STORAGE.this)?;
     let confirmed = asked.as_object_mut().and_then(|o| o.remove("confirm")) == Some(json!(true));
     let now = me.client.item("storages", &id).await.map_err(gone(STORAGE.this))?;
+    storagetasks::left_alone(&app, &me.client, &id)?;
     if let Some(what) = shrinks(&now, &asked).filter(|_| !confirmed) {
         return Err(ApiError(StatusCode::CONFLICT, json!({ "error": what, "needsConfirm": true })));
     }
@@ -514,7 +519,7 @@ pub async fn update_storage(State(app): State<App>, Extension(me): Extension<Me>
 }
 
 /// The storage with the recording server it belongs to: (storage, recorder id).
-async fn storage_of(client: &Milestone, id: &str) -> Result<(Value, String), ApiError> {
+pub(super) async fn storage_of(client: &Milestone, id: &str) -> Result<(Value, String), ApiError> {
     let storage = client.item("storages", id).await.map_err(gone(STORAGE.this))?;
     let recorder = storage["relations"]["parent"]["id"].as_str().filter(|r| is_guid(r)).map(str::to_lowercase).ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "Milestone did not say which recording server this storage belongs to."))?;
     Ok((storage, recorder))
@@ -526,6 +531,7 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
     let id = guid(&id, STORAGE.this)?;
     let client = &*me.client;
     let (storage, recorder) = storage_of(client, &id).await?;
+    storagetasks::left_alone(&app, client, &id)?;
     let name = text(&storage, "name");
     if storage["isDefault"] == true {
         return Err(conflict(format!("“{name}” is the default storage of its recording server. Make another storage the default first.")));
@@ -550,6 +556,7 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
 pub async fn default_storage(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
     let id = guid(&id, STORAGE.this)?;
     let client = &*me.client;
+    storagetasks::left_alone(&app, client, &id)?;
     let (storage, recorder) = storage_of(client, &id).await?;
     if storage["isDefault"] == true {
         return done();

@@ -34,6 +34,8 @@ pub struct OpenTask {
     pub server: String,
     pub user: String,
     pub about: String,
+    /// For a task that moves or encrypts a storage: which, and what it must be like afterwards (`storagetasks::Subject` as JSON).
+    pub subject: String,
     /// Whether Activity already has how it ended.
     pub told: bool,
 }
@@ -96,7 +98,7 @@ impl Store {
         )
         .map_err(|e| format!("Cannot set up the database: {e}"))?;
         // What later versions added to a table that is there already.
-        for (table, column, kind) in [("open_tasks", "server", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "user", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "about", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "told", "INTEGER NOT NULL DEFAULT 0"), ("audit", "rid", "TEXT NOT NULL DEFAULT ''")] {
+        for (table, column, kind) in [("open_tasks", "server", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "user", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "about", "TEXT NOT NULL DEFAULT ''"), ("open_tasks", "told", "INTEGER NOT NULL DEFAULT 0"), ("open_tasks", "subject", "TEXT NOT NULL DEFAULT ''"), ("audit", "rid", "TEXT NOT NULL DEFAULT ''")] {
             let there: bool = db.query_row(&format!("SELECT count(*) FROM pragma_table_info('{table}') WHERE name = ?1"), params![column], |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(false);
             if !there {
                 db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []).map_err(|e| format!("Cannot set up the database: {e}"))?;
@@ -288,6 +290,10 @@ impl Store {
         let _ = wrote("a task to clean up", self.db().execute("INSERT OR IGNORE INTO open_tasks(id, what, time, server, user, about) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![id, what, Utc::now().to_rfc3339(), server, user, about]));
     }
 
+    pub fn task_subject(&self, id: &str, subject: &str) {
+        let _ = wrote("what a task is about", self.db().execute("UPDATE open_tasks SET subject = ?2 WHERE id = ?1", params![id, subject]));
+    }
+
     pub fn task_closed(&self, id: &str) {
         let _ = wrote("a cleaned-up task", self.db().execute("DELETE FROM open_tasks WHERE id = ?1", params![id]));
     }
@@ -305,9 +311,9 @@ impl Store {
     /// The tasks still to clean up, oldest first.
     pub fn open_tasks(&self) -> Vec<OpenTask> {
         let db = self.db();
-        let Ok(mut q) = db.prepare("SELECT id, what, time, server, user, about, told FROM open_tasks ORDER BY time") else { return vec![] };
+        let Ok(mut q) = db.prepare("SELECT id, what, time, server, user, about, told, subject FROM open_tasks ORDER BY time") else { return vec![] };
         let since = |time: String| chrono::DateTime::parse_from_rfc3339(&time).map(|t| t.with_timezone(&Utc)).unwrap_or_else(|_| Utc::now());
-        q.query_map([], |r| Ok(OpenTask { id: r.get(0)?, what: r.get(1)?, since: since(r.get(2)?), server: r.get(3)?, user: r.get(4)?, about: r.get(5)?, told: r.get::<_, i64>(6)? != 0 })).map(|rows| rows.flatten().collect()).unwrap_or_default()
+        q.query_map([], |r| Ok(OpenTask { id: r.get(0)?, what: r.get(1)?, since: since(r.get(2)?), server: r.get(3)?, user: r.get(4)?, about: r.get(5)?, told: r.get::<_, i64>(6)? != 0, subject: r.get(7)? })).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
     // ---------- work schedules

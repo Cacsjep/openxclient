@@ -60,8 +60,8 @@ To read: the path, how much this camera uses, how long the storage keeps, its la
 failover.
 
 :::note
-Changing the storage with the recordings made so far moved along is built, but a real move could not be tried
-yet. Where the old recordings matter, do it in Management Client.
+What was recorded so far stays in the old storage and can be played as long as that storage keeps it. Milestone offers other
+programs no way to move it along.
 :::
 
 ## Motion

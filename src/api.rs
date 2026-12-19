@@ -65,6 +65,7 @@ mod presets;
 pub(crate) mod reasons;
 pub(crate) mod servers;
 mod statistics;
+mod storagetasks;
 mod streams;
 pub(crate) mod support;
 mod viewing;
@@ -2381,24 +2382,18 @@ async fn update_camera_part(State(app): State<App>, Extension(me): Extension<Me>
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct StorageTo {
     storage: String,
-    #[serde(default = "yes")]
-    move_data: bool,
 }
 #[derive(Deserialize)]
 struct StorageAsk {
     to: StorageTo,
 }
-fn yes() -> bool {
-    true
-}
 
-/// `PUT /api/cameras/{id}/storage` with `{ "to": { "storage", "moveData" } }`: lets the camera
-/// record to another storage of its own recording server. Milestone does it as a task, which is
-/// waited for half a minute; moving many recordings takes longer, and then the answer says so in
-/// `note` and the task goes on in Milestone. The storage in use is no change at all.
+/// `PUT /api/cameras/{id}/storage` with `{ "to": { "storage" } }`: lets the camera record to another storage
+/// of its own recording server. What was recorded so far stays where it is: Milestone takes a wish to move it and
+/// does nothing with it (measured, 6.8). It is a task, waited for half a minute; when it takes longer the answer
+/// says so in `note` and the task goes on in Milestone. The storage in use is no change at all.
 async fn camera_storage(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(ask): Json<StorageAsk>) -> R {
     let id = item_id(&CAMERA, &id)?;
     let to = devadmin::guid(&ask.to.storage, "").map_err(|_| bad("This is not a storage."))?;
@@ -2413,17 +2408,19 @@ async fn camera_storage(State(app): State<App>, Extension(Who(who)): Extension<W
     let named = |id: &str| storages.iter().find(|s| s["id"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(id))).map(|s| s["name"].as_str().unwrap_or(id).to_string());
     let to_name = named(&to).ok_or_else(|| bad("This storage does not belong to the recording server of the camera."))?;
     let name = camera["name"].as_str().unwrap_or(&id).to_string();
-    let said = format!("{name}: storage: {} -> {to_name}, recordings {}", named(&from).unwrap_or(from), if ask.to.move_data { "moved too" } else { "not moved" });
+    let said = format!("{name}: storage: {} -> {to_name}", named(&from).unwrap_or_else(|| from.clone()));
+    storagetasks::left_alone(&app, &client, &from)?;
+    storagetasks::left_alone(&app, &client, &to)?;
     // Followed for half a minute. A task that still runs then is left alone: when it has ended,
     // Activity gets a second entry with how, and its record is cleaned up (`clean_left_tasks`).
-    let result = match client.change_recording_storage(&id, &to, ask.to.move_data).await {
+    let result = match client.change_recording_storage(&id, &to).await {
         Ok(started) => devadmin::follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(30), "Changing the storage", (&who, &said)).await.map(|_| ()),
         Err(e) => Err(devadmin::lost(CAMERA.this)(e)),
     };
     if devadmin::still_at_it(&result) {
         // Not known yet is not done: Activity has only yes or no, so it is no, with the sentence.
         app.store.audit(&who, CAMERA.audit, &format!("{said} - not yet known: Milestone is still at it. Activity says how it ended."), false);
-        return Ok(Json(json!({ "ok": true, "note": "Milestone is still changing the storage. This can take a while when recordings are moved; Activity says how it ended, and the camera can be read again later." })));
+        return Ok(Json(json!({ "ok": true, "note": "Milestone is still changing the storage. Activity says how it ended, and the camera can be read again later." })));
     }
     note(&app, &who, CAMERA.audit, &said, &result);
     result?;
@@ -3478,6 +3475,9 @@ pub fn routes() -> Router<App> {
         .route("/api/recorders/{id}/storages", post(servers::add_storage))
         .route("/api/recorders/{id}/{part}", put(servers::update_recorder_part))
         .route("/api/storages/{id}", put(servers::update_storage).delete(servers::remove_storage))
+        .route("/api/storages/{id}/move", post(storagetasks::move_storage))
+        .route("/api/storages/{id}/encryption", post(storagetasks::encryption))
+        .route("/api/archives/{id}/move", post(storagetasks::move_archive))
         .route("/api/storages/{id}/default", post(servers::default_storage))
         .route("/api/storages/{id}/archives", post(archives::add))
         .route("/api/archives/{id}", put(archives::update).delete(archives::remove))
@@ -5913,6 +5913,7 @@ mod tests {
                 p if p.starts_with("licenseInformations") => (200, json!({ "array": [{ "slc": "M01-C01-262-01-AB12CD", "displayName": "XProtect", "relations": { "self": { "type": "licenseInformations", "id": "11111111-2222-4333-8444-555555555555" } } }] }).to_string()),
                 p if p.starts_with("hardware/") => (200, "{\"data\":{\"name\":\"Gate hardware\",\"password\":\"Kept-Secret-8801\"}}".into()),
                 // A notification profile with a value named like a secret (none has one on 2026 R2; a later version may).
+                p if p.starts_with("storages/") && !p.contains("archiveStorages") => (200, json!({ "data": { "id": NOTIFY, "name": "Main", "encryptionMethod": "None", "diskPath": "D:\\Main", "relations": { "parent": { "type": "recordingServers", "id": NOTIFY } } } }).to_string()),
                 "loginProviders?disabled" => (200, json!({ "array": [{ "id": UNREADABLE_RULE, "name": "Entra ID", "clientId": "oxc", "clientSecret": "Provider-Kept-8821", "clientSecretHasValue": true }] }).to_string()),
                 "mailNotificationProfiles" => (200, json!({ "array": [{ "id": NOTIFY, "name": "Night mail", "smtpPassword": "Notify-Kept-8816", "accessKey": "Notify-Kept-8816" }] }).to_string()),
                 p if p.starts_with("mailNotificationProfiles/") => (200, json!({ "data": { "id": NOTIFY, "name": "Night mail", "subject": "Alarm", "smtpPassword": "Notify-Kept-8816", "accessKey": "Notify-Kept-8816" }, "definitions": { "name": { "canSet": true, "valueType": "string" }, "subject": { "canSet": true, "valueType": "string" }, "smtpPassword": { "canSet": true, "valueType": "string" }, "accessKey": { "canSet": true, "valueType": "string" } } }).to_string()),
@@ -5931,7 +5932,7 @@ mod tests {
         const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const DRIVER: &str = "9b7c3a52-4b1e-4c57-9a35-2f6f3c1f7a11";
-        let secrets = ["Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823"];
+        let secrets = ["Disk-Secret-8824", "Setup-Secret-8802", "Login-Secret-8803", "Conn-Secret-8804", "User-Secret-8805", "Other-Secret-8806", "Hw-Secret-8807", "Add-Secret-8808", "Pfx-Secret-8809", "KEYMATERIAL8810", "Kept-Secret-8801", "Token-Secret-8800", "M01-C01-262-01-AB12CD", "Report-Secret-8811", "Query-Secret-8812", "Mobile-Secret-8813", "Express-Secret-8814", "Replace-Secret-8815", "Notify-Kept-8816", "Notify-Secret-8817", "Notify-Secret-8818", "Windows-Secret-8819", "Provider-Secret-8820", "Provider-Kept-8821", "Licence-Secret-8822", "Approve-Secret-8823"];
 
         // The first setup, wrong and right.
         let (app, at) = served("secrets", None, true).await;
@@ -5967,6 +5968,7 @@ mod tests {
             ("POST", "/api/settings/certificate".into(), json!({ "pfx": "S0VZTUFURVJJQUw4ODEw", "password": "Pfx-Secret-8809" }).to_string()),
             ("GET", "/api/licenses".into(), String::new()),
             ("POST", "/api/privacy/approve".into(), json!({ "camera": "cccccccc-0000-4000-8000-000000000001", "username": "approver", "password": "Approve-Secret-8823" }).to_string()),
+            ("POST", format!("/api/storages/{HW}/encryption"), json!({ "do": "encrypt", "method": "Light", "password": "Disk-Secret-8824", "confirm": true }).to_string()),
             ("POST", "/api/licenses/activate".into(), json!({ "userName": "owner@mail.example", "password": "Licence-Secret-8822", "automatic": true }).to_string()),
             ("GET", "/api/audit?password=Query-Secret-8812&access_token=Query-Secret-8812".into(), String::new()),
             ("POST", "/api/clientlog".into(), json!({ "message": "the page saw Authorization: Bearer Report-Secret-8811 and pwd=Report-Secret-8811" }).to_string()),
@@ -6157,6 +6159,148 @@ mod tests {
             assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
             assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
         }
+    }
+
+    #[tokio::test]
+    async fn a_storage_is_moved_and_encrypted_after_a_yes_read_back_and_left_alone_meanwhile() {
+        const MAIN: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        const LONG: &str = "6f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c34";
+        const NORTH: &str = "7f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c35";
+        // What the storage is like; whether a task does what it was asked for; whether it has ended.
+        let disk = Arc::new(Mutex::new((json!({ "id": MAIN, "name": "Main", "diskPath": "D:\\Main", "encryptionMethod": "None", "maxSize": 1024, "retainMinutes": 1440, "isDefault": false, "relations": { "parent": { "type": "recordingServers", "id": NORTH } } }), true, true)));
+        let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+        let (d, w) = (disk.clone(), sent.clone());
+        let milestone = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let asked: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let mut disk = d.lock().unwrap();
+            if let Some((_, task)) = path.split_once("?task=").filter(|_| !path.starts_with("tasks/")) {
+                w.lock().unwrap().push((path.clone(), asked.clone()));
+                if asked["diskPath"] == "L:\\Lost" {
+                    return (502, "{}".into());
+                }
+                if asked["newPassword"] == "Disk-Secret-1 and more" {
+                    return (200, json!({ "result": { "state": "Error", "errorText": "Disk-Secret-1 and more is too simple" } }).to_string());
+                }
+                if asked["password"] == "wrong-one" {
+                    return (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "The password wrong-one is not right." }] } }).to_string());
+                }
+                if disk.1 {
+                    match task {
+                        "MoveRecordingStorage" => disk.0["diskPath"] = asked["diskPath"].clone(),
+                        "EnableEncryption" | "ChangeEncryptionMethod" => disk.0["encryptionMethod"] = asked["encryptionMethod"].clone(),
+                        "DisableEncryption" => disk.0["encryptionMethod"] = json!("None"),
+                        _ => {}
+                    }
+                }
+                return (200, json!({ "result": { "state": "InProgress", "path": { "type": "tasks", "id": "41" }, "password": asked["password"] } }).to_string());
+            }
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "tasks/41" => (200, json!({ "data": { "id": "41", "taskType": "Unheard", "displayName": "A task", "state": if disk.2 { "Completed" } else { "InProgress" } } }).to_string()),
+                p if p.starts_with("tasks/41?task=") => (200, json!({ "state": "Success" }).to_string()),
+                p if p == format!("storages/{MAIN}") => (200, json!({ "data": disk.0 }).to_string()),
+                p if p == format!("archiveStorages/{LONG}") => (200, json!({ "data": { "id": LONG, "name": "Long", "diskPath": "D:\\Long", "relations": { "parent": { "type": "storages", "id": MAIN } } } }).to_string()),
+                p if p == format!("recordingServers/{NORTH}") => (200, json!({ "data": { "id": NORTH, "name": "North" } }).to_string()),
+                p if p == format!("cameras/{CAM1}") => (200, json!({ "data": { "id": CAM1, "name": "Gate", "recordingStorage": { "type": "storages", "id": LONG }, "relations": { "parent": { "type": "hardware", "id": NORTH } } } }).to_string()),
+                p if p == format!("hardware/{NORTH}") => (200, json!({ "data": { "id": NORTH, "name": "Box", "relations": { "parent": { "type": "recordingServers", "id": NORTH } } } }).to_string()),
+                p if p == format!("recordingServers/{NORTH}/storages") => (200, json!({ "array": [disk.0.clone()] }).to_string()),
+                p if p.starts_with("storageInformation/") => (200, json!({ "data": { "usedSpace": 2048 } }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (app, at) = served("storagetasks", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let last = || { let a = app.store.audit_page("", 0, 1).0.remove(0); (a.action, a.detail, a.success) };
+        let (moved, coded) = (format!("/api/storages/{MAIN}/move"), format!("/api/storages/{MAIN}/encryption"));
+        let post = |path: String, body: Value| async move { ask_json(at, "POST", &path, &me, &body.to_string()).await };
+
+        // The question names what is moved, from where and to where; nothing is sent before the yes.
+        let (status, said) = post(moved.clone(), json!({ "diskPath": "E:\\Video" })).await;
+        assert!(status == 409 && said["needsConfirm"] == true && said["error"].as_str().unwrap().starts_with("Milestone moves “Main” with its recordings (2.0 GB) from D:\\Main to E:\\Video. "), "{said}");
+        for wrong in ["Video", "d:\\main\\", "E:\\..\\x"] {
+            assert_eq!(post(moved.clone(), json!({ "diskPath": wrong, "confirm": true })).await.0, 400, "{wrong}");
+        }
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(post(moved.clone(), json!({ "diskPath": "E:\\Video", "confirm": true })).await, (200, json!({ "ok": true })));
+        assert_eq!(sent.lock().unwrap().pop().unwrap(), (format!("storages/{MAIN}?task=MoveRecordingStorage"), json!({ "diskPath": "E:\\Video" })));
+        assert_eq!(last(), ("Storage moved".into(), "North: Main: D:\\Main -> E:\\Video".into(), true));
+
+        // Encrypted with a question, the passwords nowhere but in what Milestone was sent.
+        let encrypt = json!({ "do": "encrypt", "method": "Light", "password": "Disk-Secret-1" });
+        assert_eq!(post(coded.clone(), encrypt.clone()).await.0, 409);
+        assert_eq!(post(coded.clone(), json!({ "do": "remove", "password": "x", "confirm": true })).await, (409, json!({ "error": "“Main” is not encrypted." })));
+        let yes = |mut v: Value| { v["confirm"] = json!(true); v };
+        assert_eq!(post(coded.clone(), yes(encrypt)).await.0, 200);
+        assert_eq!(sent.lock().unwrap().pop().unwrap().1, json!({ "encryptionMethod": "Light", "password": "Disk-Secret-1" }));
+        assert_eq!(last(), ("Storage encrypted".into(), "North: Main: Light".into(), true));
+        let (status, said) = post(coded.clone(), json!({ "do": "method", "method": "Strong", "password": "wrong-one", "confirm": true })).await;
+        assert!(status == 400 && !said.to_string().contains("wrong-one"), "{said}");
+        assert!(!last().2 && last().0 == "Storage encryption changed" && !last().1.contains("wrong-one"), "{:?}", last());
+        assert_eq!(post(coded.clone(), json!({ "do": "password", "password": "Disk-Secret-1", "newPassword": "Disk-Secret-2", "confirm": true })).await.0, 200);
+        assert_eq!(sent.lock().unwrap().pop().unwrap().1, json!({ "oldPassword": "Disk-Secret-1", "newPassword": "Disk-Secret-2" }));
+
+        // One password is the beginning of the other: nothing of the longer one is left.
+        let (_, said) = post(coded.clone(), json!({ "do": "password", "password": "Disk-Secret-1", "newPassword": "Disk-Secret-1 and more", "confirm": true })).await;
+        assert!(said["error"].as_str().unwrap().contains("*** is too simple") && !last().1.contains("and more"), "{said} {:?}", last());
+
+        // A task that was stopped ends as "Completed" too: what is read back says that nothing was done.
+        disk.lock().unwrap().1 = false;
+        let (status, said) = post(coded.clone(), json!({ "do": "remove", "password": "Disk-Secret-2", "confirm": true })).await;
+        assert!(status == 409 && said["error"].as_str().unwrap().contains("but still has “Light”"), "{said}");
+        assert!(!last().2 && last().0 == "Storage encryption removed");
+
+        // One that takes long is answered as running: the storage and its archives are left alone, and it is not stopped.
+        (disk.lock().unwrap().1, disk.lock().unwrap().2) = (true, false);
+        assert_eq!(post(moved.clone(), json!({ "diskPath": "F:\\Video", "confirm": true })).await, (200, json!({ "ok": true, "running": true })));
+        let before = sent.lock().unwrap().len();
+        disk.lock().unwrap().0["name"] = json!("Renamed"); // known by its id, whatever it is called meanwhile
+        for (method, path, body) in [("POST", format!("/api/storages/{MAIN}/default"), json!({})), ("PUT", format!("/api/cameras/{CAM1}/storage"), json!({ "to": { "storage": MAIN } })), ("POST", moved.clone(), json!({ "diskPath": "G:\\Video", "confirm": true })), ("POST", coded.clone(), json!({ "do": "remove", "password": "x", "confirm": true })), ("POST", format!("/api/archives/{LONG}/move"), json!({ "diskPath": "G:\\Long", "confirm": true })),
+            ("PUT", format!("/api/storages/{MAIN}"), json!({ "name": "Other" })), ("DELETE", format!("/api/storages/{MAIN}"), json!({ "confirm": true }))] {
+            let (status, said) = ask_json(at, method, &path, &me, &body.to_string()).await;
+            assert_eq!((status, said["error"].as_str().unwrap_or("")), (409, "Milestone is at work on this storage (being moved). Wait until that has ended."), "{method} {path}");
+        }
+        let (status, said) = ask_json(at, "DELETE", &format!("/api/recorders/{NORTH}"), &me, "{\"name\":\"North\"}").await;
+        assert!(status == 409 && said["error"].as_str().unwrap().starts_with("Milestone is at work on a storage of this recording server"), "{said}");
+        assert_eq!(ask(at, "POST", "/api/tasks/41/stop", &me, "").await.0, 409);
+        assert_eq!(sent.lock().unwrap().len(), before);
+        disk.lock().unwrap().2 = true;
+        for _ in 0..100 {
+            if last().0 == "Storage moved" && app.store.open_tasks().is_empty() { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(last(), ("Storage moved".into(), "North: Main: E:\\Video -> F:\\Video".into(), true));
+        assert!(app.store.audit_page("Disk-Secret", 0, 10).1 == 0 && app.store.open_tasks().is_empty());
+
+        // After a restart the timer follows it: not given up after a week while Milestone is at it, read back when it ended.
+        let client = app.conn.client().unwrap();
+        let left = || {
+            app.store.task_opened("41", "Moving the storage", client.base(), "boss", "North: Main");
+            app.store.task_subject("41", &json!({ "recorder": NORTH, "storage": MAIN, "archive": null, "said": "Being moved", "then": ["diskPath", "H:\\Video"] }).to_string());
+        };
+        left();
+        disk.lock().unwrap().2 = false;
+        devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now() + chrono::Duration::days(9)).await;
+        assert_eq!((app.store.open_tasks().len(), post(moved.clone(), json!({ "diskPath": "G:\\Video", "confirm": true })).await.0), (1, 409));
+        disk.lock().unwrap().2 = true;
+        devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now()).await;
+        assert!(!last().2 && last().0 == "Task ended" && last().1.contains("still has “F:\\Video”"), "{:?}", last());
+        left();
+        disk.lock().unwrap().0["diskPath"] = json!("H:\\Video");
+        devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now()).await;
+        assert!(last().2 && last().1.contains("went well in the end"), "{:?}", last());
+
+        // Two at once: one is taken. One without an answer may run all the same: the storage stays left alone.
+        let (one, two) = tokio::join!(post(moved.clone(), json!({ "diskPath": "I:\\Video", "confirm": true })), post(moved.clone(), json!({ "diskPath": "J:\\Video", "confirm": true })));
+        let mut both = [one.0, two.0];
+        both.sort_unstable();
+        assert_eq!(both, [200, 409]);
+        assert!(post(moved.clone(), json!({ "diskPath": "L:\\Lost", "confirm": true })).await.0 >= 500);
+        assert_eq!(post(moved.clone(), json!({ "diskPath": "K:\\Video", "confirm": true })).await.0, 409);
     }
 
     #[tokio::test]
