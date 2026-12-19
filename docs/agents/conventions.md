@@ -433,7 +433,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   "Edit presets…" for who may change them. The layer's button opens the same menu. Between the two stand the patrolling
   profiles of the camera: "Start patrolling “x”" (a submenu from two on), and "Stop patrolling “x”" while one runs, for every
   profile when the recording server does not say whether one does. A profile is shown from top to bottom like a storage.
-- **Sound** (owner's design, 2026-12-19): a camera with a microphone has a sound button among its tools, off at first. One
+- **Sound** (owner's design, 2026-12-19): a camera with a microphone has a sound button among its tools, off at first; only the
+  recordings of a camera that is alone in the grid are heard by themselves (`offerSound`, owner's wish: once, so switching it off lasts until they are left). One
   camera is heard at a time: switching one on ends the other, the same button switches it off. `hear` in `view.js` holds it;
   after every change of the cells (`settleSound`) it goes on with its camera, live or recorded as the cell is, and ends when
   the camera leaves the grid. Where the microphone recorded, a thin line in the colour of the text runs through the middle of the camera's row (`drawSound`, both timelines; `sound` of `archive/timelines`). Recorded sound is heard at 1× forwards only; the button stays on at other speeds. The tools of

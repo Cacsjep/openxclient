@@ -68,11 +68,13 @@ camera, and press it again to switch it off. One camera is heard at a time: swit
 The same button is there in the [Archive](../archive/) and for one camera back in time, where you hear what was
 recorded. Recorded sound is heard at normal speed forwards, not at other speeds or backwards.
 
+When a camera is the only one shown, its recorded sound is switched on by itself; switch it off with the button.
+
 - The button shows when Milestone relates an enabled microphone to the camera: **Related microphones** on the
   [Client tab of the camera](../../guide/camera-settings/). With several, the first one you may read is heard.
 - Milestone decides whether you may listen to the microphone, as it does for the camera.
 - G.711, PCM and AAC can be played, G.726 cannot.
-- Exports have no sound.
+- An [export](../export/#sound) can have the sound too.
 - Listening is written to [Activity](../../guide/activity-log/) ("Live sound started", "Recorded sound opened").
 
 ## Stream statistics

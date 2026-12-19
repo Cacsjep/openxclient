@@ -1049,7 +1049,19 @@ export function mountViewing({ tools, target = '', configure = null }) {
     }
     if (!dead) paintSound();
   }
+  let offered = null; // the camera whose recorded sound was switched on by itself: once, so that switching it off lasts
+  /** The recordings of the only camera shown are heard without a press (owner's wish); with more cameras, and live, the button decides. */
+  function offerSound() {
+    const shown = cells.filter((c) => c.cam);
+    if (!shown.length || soundOf(shown[0]) === undefined) return; // the cells are being built
+    const [{ cam }] = shown;
+    if (shown.length > 1 || !soundOf(shown[0])) { offered = null; return; }
+    if (offered === cam.id || !mics.get(cam.id)?.name) return;
+    offered = cam.id;
+    if (!hear) hearCell(shown[0]);
+  }
   function paintSound() {
+    offerSound();
     for (const c of cells) {
       const b = c.box.querySelector('.vw-tool.sound');
       if (!b) continue;
