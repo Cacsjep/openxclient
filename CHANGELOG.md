@@ -14,6 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Alarm list**: Without open alarms the list says so instead of loading for ever.
 - **Express detection**: A search the recording server breaks off is started once more by itself.
 
 ## [0.7.0] - 2026-12-19
