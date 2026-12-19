@@ -10,7 +10,7 @@
 //   closeSmartBar()
 import { h, ic, icon, svg, keep, kept, byName, toast, when } from './util.js';
 import { get } from './api.js';
-import { S, CAM_TONE, onReset } from './state.js';
+import { S, CAM_TONE, can, onReset } from './state.js';
 import { go, view } from './nav.js';
 import { client, comboOf, setClient, setTheme, theme } from './client.js';
 import { allNodes as treeNodes } from './tree.js';
@@ -191,6 +191,8 @@ function commands() {
     ...(mode === 'viewing' ? viewingSettings(cmd) : []),
     theme() === 'light' ? cmd('Dark theme', ic('moon'), () => setTheme('dark'), 'colours') : cmd('Light theme', ic('sun'), () => setTheme('light'), 'colours'),
     full ? cmd('Leave full screen', FULL, () => document.exitFullscreen?.().catch(() => {}), 'fullscreen') : cmd('Full screen', FULL, () => document.documentElement.requestFullscreen?.().catch(() => toast('The browser did not allow full screen.', { kind: 'bad' })), 'fullscreen'),
+    // The wizard of each recording server; only once something is typed or with the chip: there may be many.
+    ...(can('addHardware') ? (lastStatus()?.recorders || []).map((r) => ({ ...cmd(`${r.name} Add hardware`, ic('plus'), () => import('./devadmin.js').then((m) => m.addHardware(r.id)), 'recording server camera new'), id: `cmd:addhw:${r.id}`, typed: true })) : []),
     S.docs ? cmd('Documentation', ic('help'), () => window.open('docs/index.html', '_blank', 'noopener'), 'help manual') : null,
     cmd(`Sign out ${S.user || ''}`.trim(), ic('logout'), () => shell.signOut(), 'log out leave'),
   ].filter(Boolean);
@@ -266,7 +268,7 @@ function results(all, text, only = null) {
     const byId = new Map(all.map((x) => [x.id, x]));
     const first = lately.map((id) => byId.get(id)).filter(Boolean);
     const taken = new Set(first.map((x) => x.id));
-    const rest = all.filter((x) => !taken.has(x.id) && (x.kind === 'cmd' || x.kind === 'page')).slice(0, MOST - first.length);
+    const rest = all.filter((x) => !taken.has(x.id) && !x.typed && (x.kind === 'cmd' || x.kind === 'page')).slice(0, MOST - first.length);
     return grouped([...first.map((x) => ({ ...x, shownAs: 'recent' })), ...rest]);
   }
   const hits = [];
