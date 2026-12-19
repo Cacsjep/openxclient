@@ -12,6 +12,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Delete a recording server**: Its menu deletes a recording server with all its hardware, after you type its name.
 - **Presets from the camera**: The presets stored in a PTZ camera can be taken over; not yet tried with a real camera.
 
+### Changed
+
+- **Device permissions of a role**: The list shows once it is complete, with the progress until then.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

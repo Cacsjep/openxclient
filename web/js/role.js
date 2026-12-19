@@ -237,8 +237,8 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     let groups = [];
     let overall = new Set();
     // The rows show what the role can do on each device (its effective permissions), read in one
-    // request, and the groups come in one more. What is set on a device itself (`own`) is read
-    // when its row is changed; what is set on each group is read one after the other, below.
+    // request, and the groups come in one more; then what is set on each group is read, one after the other.
+    // What is set on a device itself (`own`) is read when its row is changed.
     try {
       rows = await get(`roleeditor/devices/${kind}`);
       const [all, tree] = await Promise.all([get(`roleeditor/roles/${listed.id}/devices/${kind}`), get(`roleeditor/roles/${listed.id}/groups/${kind}`).catch(() => ({ groups: [] }))]); // without the groups the devices still show
@@ -249,6 +249,18 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       if (away()) return;
       return fill(body, h('div', { class: 'bar' }, picker), e.status === 501 ? h('ak-empty', { heading: 'Not with this Milestone', text: e.message }) : h('ak-empty', { kind: 'error', heading: 'Could not read the devices', text: e.message }));
     }
+    if (away()) return;
+    // One paced request for each group (the service keeps them for a while). Until all are there a tick that comes from
+    // a group is not told from one set on the device, so nothing is shown before.
+    const unread = groups.filter((g) => !g.values);
+    const step = (done, total) => {
+      wait.step(done, total, 'groups');
+      wait.note(total - done > 3 ? about((total - done) * per) : '');
+    };
+    if (unread.length) step(0, unread.length);
+    await pool(unread, 2, async (g) => {
+      try { g.values = up(await get(`roleeditor/roles/${listed.id}/groups/${kind}/${g.id}`)); g.before = { ...g.values }; } catch (e) { g.failed = e.message; }
+    }, (done, total) => { if (!away()) step(done, total); }, away);
     if (away()) return;
     // The devices the role may do something on first, then a line, then the others; each part by name. Decided once
     // when read, so that a row does not jump while it is ticked.
@@ -278,10 +290,9 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const origin = (d, k) => {
       if (!shows(d, k)) return '';
       const other = elsewhere(d, k);
-      const direct = d.own ? d.own[k] : (other ? null : groupsRead() || null);
+      const direct = d.own ? d.own[k] : (other ? null : true);
       return other ? (direct ? 'both' : direct === null && !d.own ? 'in?' : 'in') : direct ? 'own' : '';
     };
-    const groupsRead = () => groups.every((g) => g.values || g.failed);
 
     // Reads what is set on the device itself, once, before its row is changed: one paced request.
     const own = (d) => (d.reading ??= get(`roleeditor/roles/${listed.id}/devices/${kind}/${d.deviceId}`).then((values) => {
@@ -300,7 +311,6 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const paths = groups.map((g) => g.path);
     const isChanged = (x) => { const [now, was] = x.deviceId ? [x.own, x.before] : [x.values, x.before]; return !!now && Object.keys(now).some((k) => now[k] !== was[k]); };
     const table = h('div', { class: 'matrix-wrap' });
-    const status = h('span', { class: 'hint', role: 'status' });
     // Ticks that still wait for what is set on their device (one paced request each): a save
     // pressed meanwhile waits for them, so that no tick the page shows is left out of it.
     const ticking = new Set();
@@ -413,7 +423,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       fill(table, shown.length ? h('table', { class: 'matrix' }, head('Group'),
         h('tbody', {}, shown.map((g) => h('tr', { class: `${isChanged(g) ? 'changed' : ''}${g.id === focus ? ' focus' : ''}`, dataset: { group: g.id } },
           h('th', { scope: 'row', 'data-tip': `${g.path} · ${plural(g.devices.length, 'device')} directly in it` }, h('span', { style: `padding-left: ${g.depth * 18}px` }, g.name), h('span', { class: 'sub' }, ` ${g.devices.length}`)),
-          keys.map((k) => h('td', { class: 'mid', 'data-tip': g.failed || null }, g.values ? k in g.values && [h('ak-check', { checked: g.values[k], label: `Group ${g.path}: ${label(k)}`, dataset: { key: k } }), k === 'PLAYBACK' && timed(g) ? limitButton(g, `Group ${g.path}`) : null] : g.failed ? '–' : '…')))))) : h('ak-empty', { heading: groups.length ? 'No group matches' : 'No device groups of this type' }));
+          keys.map((k) => h('td', { class: 'mid', 'data-tip': g.failed || null }, g.values ? k in g.values && [h('ak-check', { checked: g.values[k], label: `Group ${g.path}: ${label(k)}`, dataset: { key: k } }), k === 'PLAYBACK' && timed(g) ? limitButton(g, `Group ${g.path}`) : null] : '–')))))) : h('ak-empty', { heading: groups.length ? 'No group matches' : 'No device groups of this type' }));
       const at = focus && table.querySelector('tr.focus');
       if (at) { at.scrollIntoView({ block: 'center' }); focus = ''; }
     };
@@ -491,25 +501,9 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     seg.addEventListener('change', (e) => { if (e.target === seg) { view = e.detail; paint(); } });
     fill(body,
       h('div', { class: 'bar' }, picker, groups.length ? seg : null, groupPick, chip('All permissions', false, (on) => { every = on; paint(); }), findToggle(h('ak-field', { type: 'search', placeholder: 'Search devices or groups…', oninput: (e) => { term = e.currentTarget.value; paint(); } }), 'Search devices or groups')),
-      h('p', { class: 'hint' }, h('span', { class: 'o-key o-in' }, '✓'), ' From a group or the overall security  ', h('span', { class: 'o-key o-both' }, '✓'), ' Also set on the device  ', status),
+      h('p', { class: 'hint' }, h('span', { class: 'o-key o-in' }, '✓'), ' From a group or the overall security  ', h('span', { class: 'o-key o-both' }, '✓'), ' Also set on the device'),
       table);
     paint();
-    // What is set on the groups, one paced request each (the service keeps them for a while):
-    // until then a tick that comes from a group is not told from one set on the device.
-    const todo = groups.filter((g) => !g.values);
-    let read = 0;
-    const said = () => { status.textContent = read < todo.length ? `Reading what is set on the groups: ${read} of ${todo.length}${todo.length - read > 3 ? ` · ${about((todo.length - read) * per)}` : ''}…` : ''; };
-    said();
-    await pool(todo, 2, async (g) => {
-      let got = null;
-      try { got = up(await get(`roleeditor/roles/${listed.id}/groups/${kind}/${g.id}`)); } catch (e) { g.failed = e.message; }
-      if (away()) return;
-      if (got) { g.values = got; g.before = { ...got }; more(got); }
-      read += 1;
-      if (away()) return;
-      said();
-      paint();
-    }, () => {}, away);
   }
 
   // ----- start

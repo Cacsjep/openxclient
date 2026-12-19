@@ -97,7 +97,8 @@ Milestone takes the areas one at a time, one a second, so saving many areas take
 ![The permissions of a role on every camera](../../../assets/screens/role-devices.png)
 
 Choose the **Device type**: Cameras, Microphones, Speakers, Metadata, Inputs or Outputs. The grid has one row per
-device and one column per permission. It shows the **effective** permissions of the role and where each comes
+device and one column per permission. The list comes once everything is read; until then you see how many device groups
+are read. It shows the **effective** permissions of the role and where each comes
 from:
 
 | A tick | |
