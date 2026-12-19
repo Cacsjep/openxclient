@@ -139,9 +139,8 @@ Rules and alarm definitions in detail:
 
 ### 4.5 Frontend patterns
 
-**General**
+#### 4.5.1 General
 
-- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; a geographic map keeps `x` = longitude, `y` = latitude and the range in metres (the same code draws both; only the ground differs: a picture or MapLibre in `geomap.js`). On a geographic map cameras within 56 pixels of each other (a camera joins a group when it is that near to one member) are gathered into a bubble with their number (`mapmath.clusterPoints`, never from zoom 17 on, never the chosen camera); a press on a bubble fits its members; the bubbles are made anew only when their members or their mark change, and after the markers are drawn again the one that had the keyboard has it back. The editor has "Add cameras…" (a picker, the cameras are put at the middle of the plan or of what the map shows) as the keyboard's way to place a camera; several failed requests to the tile server are said once on the map ("The tile server did not answer. Check it under Tile Servers.") and the sentence goes when a tile comes. MapLibre is the ground only: markers, bubbles, cones and panels are our own elements over it, and every address it asks for is the service's (`api/viewing/maptiles`, `mapassets`), built from `viewing/mapbase` (ids, never addresses). The dark theme takes the dark entry of the pair and a theme change restyles the map. **Camera kinds and icons** (maps plan, 18): a camera is `default` or `ptz` (PTZ dome), each with its drawing; the view cone may have any angle up to 360 for both, and 360 draws a full circle. A link picks its icon from a row of buttons in its panel (a radio group like the area colours): link, building, floor up, floor down, floors, stairs, pin, home, back; none is link. **Other items** are round badges with a neutral ring, green and thicker for an active input or output; a press in the Viewing mode opens the menu of their actions, where there is one. **Saved positions** have a button in the left bar (only when there is one) and are found by the search box. A new item goes to the first free place from the middle of what is in sight (`freeSpot`). A map saved by an earlier version still loads (the service and `copyOf` read dome as PTZ, fixed and panoramic as default, map and gate as link, floor as floors). A link to a map the viewer may not see shows the lock. **The camera marker** (maps plan, 15): a round badge in the theme's surface colour with the kind's drawing in the text colour, no number (a cluster bubble keeps its count); its ring is the state (ok solid, warning a thicker ring with a second ring and a small triangle, down thicker still with a dashed second ring and a small diamond, so colour is not the only sign); the name is plain 12 px text in the text colour with a 2 px halo in the surface colour (85 %), a link's name the same; a name that would be cut at the edge of the visible ground flips to the other side (a link's to the left, a camera's above) or slides back in (`fitLabels`). The view cone is neutral (the text colour: white on dark, black on light), 10 % opaque, with an outline in the opposite colour under a thin line of its own so that it shows on any picture or basemap; a cone of a camera that is down is dimmer and dashed. All of it is CSS on the theme's variables (`.mp-cam`, `.mp-cone`), nothing hard-coded. The column on the right (panel of the chosen item, live picture, the hint) shrinks the plan instead of lying over it (class `side`; a geographic map is under it); a plan is fitted whole into the room that is left, centred, and scrolls only when zoomed in (class `pan`); the card over a camera is put beside the marker where it hides the least of the cone, its still area in the surface colour with the camera drawing until a picture is there. The search box finds cameras, links and (on a geographic map) other maps live, and places only on Enter (`viewing/mapsearch`). `mapmath.js` has no import so that it runs under `node` alone. The page names of the maps never trust a name for a camera: names reach it through `h()` as text. **Areas** (decision in 9): stored as `areas` of the item JSON, drawn translucent (fill 20 %, chosen 22 % with a thicker, full outline; outline 1.75 px at 85 %) in a colour of the palette (`mapmath.AREA_COLOURS`, set as the CSS variable `--ac`, never a text of the map) with the name inside, under the cameras and links; the shapes take no pointer (a click is tested in the page with `mapmath.inArea`, the one on top is the last drawn), so a map still pans over an area, except the chosen area's shape in the editor, which moves by dragging. Editor: tools Select, Polygon (click corners, a click on the first corner, a double-click or Enter ends, Backspace takes the last corner back), Rectangle and Circle (drag; a map does not pan while one of these is on), Esc cancels the drawing and then the tool; the chosen area has handles (corners, a dot between two corners adds one, a double-click on a corner removes it, a circle's edge), the panel of name and colour (the same side panel as a camera's), arrow keys move it, Delete removes it. Viewing mode: the panel lists the cameras inside with their state and "Open as live grid" (a tab of its own through `openCameras` of `mapview.js`; more than 16 are refused with "A grid shows at most 16 cameras.", not cut; the cameras the user may not read are not on the map they get, so not in the list); with none inside it says "No cameras in this area.". Areas are also found by the search box. A map in a tab keeps its Back trail in the shown object (at most 8, the first one always kept: Home leads there) and loses it with the Viewing mode.
 
 - **Tabs first**: a page with several aspects uses `ak-seg` tabs on the page, not extra tree nodes.
 - **Edit in place**: fields are editable where shown; a change marks the page dirty and shows the save
@@ -271,7 +270,7 @@ Rules and alarm definitions in detail:
   reload, and Back and Forward of the browser go through the pages opened (2.3). A page with unsaved changes asks first;
   Stay keeps it, and its entry comes back.
 
-**Saying things once**
+#### 4.5.2 Saying things once
 
 - **No extra lines of text.** No sentence that introduces a step or control, no line describing what
   the chosen option does beside it, no summary line of counts above a list that shows the same, no
@@ -310,7 +309,7 @@ Rules and alarm definitions in detail:
   second time. A save that did not get through everything says how many changes were not saved and
   keeps them marked; nothing is said to be saved when nothing was sent.
 
-**Search, logs, dates**
+#### 4.5.3 Search, logs, dates
 
 - **A search of a page is an icon at the end of its row** (`findToggle(field, label)`): a press shows
   the field with the focus, another press or Escape empties and hides it; a field with text stays open.
@@ -349,6 +348,8 @@ Rules and alarm definitions in detail:
   `input`; arrows clamp day and year and count through the doubled hour when clocks go back; `date: true`
   leaves the time out (a day of a time profile's calendar). (The kit's
   `ak-date` stays for the time of the daily report and the hours of a work schedule.)
+
+#### 4.5.4 The Overview and the pages of the areas
 
 **The Overview** (`statusPage`, `.ov-*`): 1280 px, centred, following the page width by container
 queries (under 900 px figures 2×2 and columns stacked, thinner under 560 and 380 px). No head line (owner's decision,
@@ -396,7 +397,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   the management server (`licenses`, `site`, device licences), the daily report and its folder (`reports`). Read once when
   it opens (`settings/certificate`, `statistics/settings`, `log/settings` too).
 
-**Viewing mode: layout and pictures**
+#### 4.5.5 Viewing mode: layout and pictures
 
 - **Black only behind an actual picture** (empty or waiting cells have the surface colour). **One
   subscription per camera per page**: further cells mirror the first. Colours over a picture (scrims,
@@ -504,6 +505,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   (owner's wish), a task each. The toast says it began; the round button of the tasks shows it,
   and the timeline is read again 15 s, 1 min and 3 min later.
 
+#### 4.5.6 Client Settings and the round button
+
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
 offered in the Viewing mode only (owner's decision), every switch at once: Theme; "Install as app" while
 the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
@@ -526,6 +529,8 @@ only while there is one: a turning arrow with their number; hover or press shows
 or state, and under it what it is about when this user started it here). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
 until the next sign-in. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
+
+#### 4.5.7 Tabs of the Viewing mode
 
 **Tabs of the Viewing mode** (`tabs.js`, owner's wish):
 
@@ -560,6 +565,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   hash names the open tab. Tabs of views are renamed when views are read again; a deleted view closes
   its tab.
 
+#### 4.5.8 The smart bar
+
 **The smart bar** (`smartbar.js`, owner's wish after the Smart Client plugin "SmartBar"):
 
 - Its key or corner entry opens, **in both modes**, a native modal `dialog.sb` in the upper middle (12vh,
@@ -587,6 +594,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   kinds of the shown mode +3, switched-off camera −5. At most **50 rows**, no count. Empty: Recent (10
   per user and browser, `oxc.smartbar.recent.<user>`, no alarms), commands, pages.
 
+#### 4.5.9 XVideo-Wall
+
 **XVideo-Wall** (`walls.js`, `wall.js`, owner's decisions 2026-12-16):
 
 - The last kind under "Rules and events", for administrators only (others do not see it). The list is strips
@@ -601,6 +610,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   once. A sequence waits while the wall's tab shows. Cameras with "Into cell" go into the grid shown last, from that
   cell on; where it has too few cells it becomes one of equal cells with room for all (none is dropped); cameras the user may not see are empty cells that say so; "Nothing" is one empty cell without text. The
   wall's tab takes no drops.
+
+#### 4.5.10 Dashboards
 
 **Dashboards** (`dashboard.js`, `viewitems.js`, `api\dashboards.rs`; owner's decisions 2026-12-17 and 2026-12-18):
 
@@ -648,6 +659,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   the server would run foreign pages on the management server and reach into its network. The documentation says why
   (`viewing/dashboards`).
 
+#### 4.5.11 Alarms in the Viewing mode
+
 **Alarms in the Viewing mode** (`alarms.js`):
 
 - **The cameras always fill the side; the alarms slide up over them as a sheet** (owner's choice, 2026-12-18, option D of
@@ -690,6 +703,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   (nothing was pressed in the page since it was loaded) nothing is played, then or later, and nothing is said. Read every 5 s while the mode shows and the tab is in sight, once a minute while
   Milestone refuses. An answer overtaken by that of a later reading is dropped (it would undo a change on the screen). A full reading of changes (`more`) reads the open list again and takes it in like
   changes (one toast for new ones, alarms that left go, the closed list re-read while shown).
+
+#### 4.5.12 Rules and events
 
 **Rules and events** (`rules.js`, `rulewiz.js`, `alarmdefs.js`, `fields.js`):
 
@@ -796,6 +811,10 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   a late answer after another page opened writes nothing. A delete leads to the list only from the
   deleted one's page. When Milestone cannot read its rules the list says so (`error`), never "No rules".
   Link names learned while signed in go at sign-out (`forgetThings`).
+
+#### 4.5.13 Maps
+
+- A plan (`floorplan.js`) keeps positions as fractions of its picture (0 to 1) and the cone range as a fraction of its width; a geographic map keeps `x` = longitude, `y` = latitude and the range in metres (the same code draws both; only the ground differs: a picture or MapLibre in `geomap.js`). On a geographic map cameras within 56 pixels of each other (a camera joins a group when it is that near to one member) are gathered into a bubble with their number (`mapmath.clusterPoints`, never from zoom 17 on, never the chosen camera); a press on a bubble fits its members; the bubbles are made anew only when their members or their mark change, and after the markers are drawn again the one that had the keyboard has it back. The editor has "Add cameras…" (a picker, the cameras are put at the middle of the plan or of what the map shows) as the keyboard's way to place a camera; several failed requests to the tile server are said once on the map ("The tile server did not answer. Check it under Tile Servers.") and the sentence goes when a tile comes. MapLibre is the ground only: markers, bubbles, cones and panels are our own elements over it, and every address it asks for is the service's (`api/viewing/maptiles`, `mapassets`), built from `viewing/mapbase` (ids, never addresses). The dark theme takes the dark entry of the pair and a theme change restyles the map. **Camera kinds and icons** (maps plan, 18): a camera is `default` or `ptz` (PTZ dome), each with its drawing; the view cone may have any angle up to 360 for both, and 360 draws a full circle. A link picks its icon from a row of buttons in its panel (a radio group like the area colours): link, building, floor up, floor down, floors, stairs, pin, home, back; none is link. **Other items** are round badges with a neutral ring, green and thicker for an active input or output; a press in the Viewing mode opens the menu of their actions, where there is one. **Saved positions** have a button in the left bar (only when there is one) and are found by the search box. A new item goes to the first free place from the middle of what is in sight (`freeSpot`). A map saved by an earlier version still loads (the service and `copyOf` read dome as PTZ, fixed and panoramic as default, map and gate as link, floor as floors). A link to a map the viewer may not see shows the lock. **The camera marker** (maps plan, 15): a round badge in the theme's surface colour with the kind's drawing in the text colour, no number (a cluster bubble keeps its count); its ring is the state (ok solid, warning a thicker ring with a second ring and a small triangle, down thicker still with a dashed second ring and a small diamond, so colour is not the only sign); the name is plain 12 px text in the text colour with a 2 px halo in the surface colour (85 %), a link's name the same; a name that would be cut at the edge of the visible ground flips to the other side (a link's to the left, a camera's above) or slides back in (`fitLabels`). The view cone is neutral (the text colour: white on dark, black on light), 10 % opaque, with an outline in the opposite colour under a thin line of its own so that it shows on any picture or basemap; a cone of a camera that is down is dimmer and dashed. All of it is CSS on the theme's variables (`.mp-cam`, `.mp-cone`), nothing hard-coded. The column on the right (panel of the chosen item, live picture, the hint) shrinks the plan instead of lying over it (class `side`; a geographic map is under it); a plan is fitted whole into the room that is left, centred, and scrolls only when zoomed in (class `pan`); the card over a camera is put beside the marker where it hides the least of the cone, its still area in the surface colour with the camera drawing until a picture is there. The search box finds cameras, links and (on a geographic map) other maps live, and places only on Enter (`viewing/mapsearch`). `mapmath.js` has no import so that it runs under `node` alone. The page names of the maps never trust a name for a camera: names reach it through `h()` as text. **Areas** (decision in 9): stored as `areas` of the item JSON, drawn translucent (fill 20 %, chosen 22 % with a thicker, full outline; outline 1.75 px at 85 %) in a colour of the palette (`mapmath.AREA_COLOURS`, set as the CSS variable `--ac`, never a text of the map) with the name inside, under the cameras and links; the shapes take no pointer (a click is tested in the page with `mapmath.inArea`, the one on top is the last drawn), so a map still pans over an area, except the chosen area's shape in the editor, which moves by dragging. Editor: tools Select, Polygon (click corners, a click on the first corner, a double-click or Enter ends, Backspace takes the last corner back), Rectangle and Circle (drag; a map does not pan while one of these is on), Esc cancels the drawing and then the tool; the chosen area has handles (corners, a dot between two corners adds one, a double-click on a corner removes it, a circle's edge), the panel of name and colour (the same side panel as a camera's), arrow keys move it, Delete removes it. Viewing mode: the panel lists the cameras inside with their state and "Open as live grid" (a tab of its own through `openCameras` of `mapview.js`; more than 16 are refused with "A grid shows at most 16 cameras.", not cut; the cameras the user may not read are not on the map they get, so not in the list); with none inside it says "No cameras in this area.". Areas are also found by the search box. A map in a tab keeps its Back trail in the shown object (at most 8, the first one always kept: Home leads there) and loses it with the Viewing mode.
 
 ### 4.6 Tests
 

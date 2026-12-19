@@ -33,13 +33,13 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
 
 ### 0.1 Before you start
 
-- **Read what your change needs**, in the files of the table above:
+- **Read what your change needs, by section and never a whole topic file** (they are up to 150 KB): `tools\guide.ps1 4.5.5 6.13 view.js` prints those sections and the row of a module, a number with parts their list, nothing at all the list of everything. `grep` finds the rest.
 
   | You change | Read |
   | --- | --- |
   | anything | this file whole; 2.1; 4.1, 4.2 |
-  | `src\` | 2.2, 2.5 to 2.7, 2.9, 4.3, 4.4, 4.6, 5 |
-  | `web\` | 2.3, 2.9, 4.5 |
+  | `src\` | the rows of the modules you touch (2.2); 4.3, 4.6. A route: 2.5, 5.2, 5.4. A socket or a task: 2.6, 5.1. A cache or stored data: 2.9. A log line: 2.7. A write: 4.4. Sign-in, secrets, outbound calls: their part of 5 |
+  | `web\` | the rows of the modules you touch (2.3); 4.5.1, 4.5.2 and the part of 4.5 of that page; 2.9 when something is kept |
   | what is sent to Milestone, `tools\` | 6 (the part of that kind of item), 7 |
   | data folder, installer, release | 2.4, 10, `RELEASING.md` |
   | `site\` | 2.1 (its row), 8 |
