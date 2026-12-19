@@ -352,8 +352,12 @@ impl Mkv {
         if let Some(t) = &self.sound {
             blocks.extend(frames.iter().map(|f| (t.ms(f.at), 2, true, &f.data[..])));
         }
-        blocks[1..].sort_by_key(|b| (b.0, b.1));
+        blocks.sort_by_key(|b| (b.0, b.1));
+        // Sound from before the first picture (silence up to it) has clusters of its own: the times in a cluster
+        // count from its begin, in 16 bits.
+        let pictures = blocks.split_off(blocks.iter().position(|b| b.1 == 1).unwrap_or(0));
         out.extend(self.clusters(blocks));
+        out.extend(self.clusters(pictures));
         Ok(out)
     }
 
@@ -3332,6 +3336,18 @@ pub(crate) mod tests {
                 assert_eq!(loud, 191);
             }
         }
+        // A microphone that stops long before the next pictures: the silence up to them stands before them, at its own times.
+        b.fake.set(|s| (s.recorded, s.heard) = (vec![10_000, 200_000, 201_000], vec![10_000, 11_000, 12_000]));
+        let job = exports.start("ann", own(&b.live.recorders), order(Format::Mkv, 10_000, 201_500)).map_err(|r| r.sentence).unwrap();
+        assert_eq!(finished(&job).await.heard, [0]);
+        let file = file_of(&exports, &job, 0);
+        let mut times: Vec<i64> = vec![];
+        for cluster in walk(&file, 0..file.len())[1].all(CLUSTER) {
+            let began = cluster.child(0xE7).number(&file) as i64;
+            times.extend(cluster.all(0xA3).iter().map(|x| &file[x.data.clone()]).filter(|d| d[0] == 0x82).map(|d| began + i64::from(i16::from_be_bytes([d[1], d[2]]))));
+        }
+        assert!(times.windows(2).all(|w| w[0] < w[1] && w[1] - w[0] < 600) && times.last().is_some_and(|t| *t > 189_000), "{times:?}");
+        b.fake.set(|s| (s.recorded, s.heard) = (vec![10_000, 200_000], (10..=200).map(|i| i * 1000).collect()));
         // No room for all of the sound: the video is whole all the same, and what is missing is said.
         let small = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 12_000, ..Limits::default() });
         let job = small.start("bea", own(&b.live.recorders), order(Format::Mp4, 10_000, 200_500)).map_err(|r| r.sentence).unwrap();
