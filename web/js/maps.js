@@ -9,6 +9,7 @@ import { go } from './nav.js';
 import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
+import { pickThings, THINGS, THINGS_AT_MOST } from './mapthings.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
@@ -184,7 +185,7 @@ export function mapPage(main, { chrome, param: id }) {
   const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', items: 'The plan' }[key] || key),
     async write(changes, saved) {
       if ('items' in changes) {
-        const open = (plan?.items().links || []).find((l) => !l.target);
+        const open = (plan?.items().links || []).find((l) => !l.target && !l.to);
         if (open) throw new Error(`Choose the map the link “${open.name}” opens, or remove the link.`);
       }
       const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
@@ -310,14 +311,32 @@ export function mapPage(main, { chrome, param: id }) {
         items: cameraList().map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })) });
       if (got?.length && !over) plan.addHere(got.map((c) => ({ id: c.id, name: c.name })));
     };
+    const addOther = async (type) => {
+      const have = plan.items().things;
+      const got = await pickThings(type, new Set(have.filter((t) => t.type === type).map((t) => t.item)), THINGS_AT_MOST - have.length);
+      if (got && !over) plan.addThings(got);
+    };
+    const savePosition = () => {
+      const field = h('ak-field', { label: 'Name', maxlength: '100', placeholder: 'Vienna' });
+      return formDialog({ title: 'Save this position', body: [field], ready: () => setTimeout(() => field.focus?.(), 60),
+        primary: { label: 'Save', run: async () => { const text = String(field.value || '').trim(); if (!text) throw new Error('A saved position needs a name.'); if (!over) plan.savePlace(text); } } });
+    };
+    // The saved positions of another map, for a link that leads to one; read once while the editor is open.
+    const positions = new Map();
+    const placesOf = (mapId) => {
+      if (!positions.has(mapId)) positions.set(mapId, get(`viewitems/maps/${mapId}`).then((r) => r.map.items.places || [], () => { positions.delete(mapId); return []; }));
+      return positions.get(mapId);
+    };
     // What the plus in the left bar of the map offers.
     const adds = [
       { label: 'Add cameras…', icon: 'cctv', run: addCameras },
       item.kind === 'geo' ? { label: 'Add cameras from Smart Map…', icon: 'map', run: addFromSmartMap } : null,
       { label: 'Add a link', icon: 'link', run: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) },
+      { label: 'Add other item', icon: 'shapes', items: THINGS.map(([type, , many, , glyph]) => ({ label: `${many}…`, icon: glyph, run: () => addOther(type) })) },
+      { label: 'Save this position…', icon: 'star', run: savePosition },
     ].filter(Boolean);
     plan = floorPlan({
-      map: { ...item, items: now.items || item.items }, editing: true, adds, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
+      map: { ...item, items: now.items || item.items }, editing: true, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });

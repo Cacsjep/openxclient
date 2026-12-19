@@ -7,6 +7,9 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+- **Items on maps**: Inputs, outputs, events, microphones, speakers, servers and plug-in items can be placed on a map; outputs and events can be used from it.
+- **Icons on maps**: The icon of an item can be changed, for one or for all of its kind.
+- **Saved positions**: Positions of a map can be saved, opened with a press and used by links; links can also lead back or home.
 - **Map areas**: Areas can be drawn on a map and a press on one opens the cameras inside as a live grid.
 - **Geographic maps**: Maps can be drawn on a world map from the active tile server, with clustered cameras, view cones in metres, links and a search box.
 - **Cameras from Smart Map**: Cameras placed in Milestone's Smart Map can be added to a geographic map with their view cones.

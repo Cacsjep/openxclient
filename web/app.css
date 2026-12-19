@@ -1678,13 +1678,15 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-lbl.left { left: auto; right: calc(100% + 6px); }
 .mp-lbl small { display: block; font-weight: 400; color: var(--sec); font-size: 11px; }
 .mp-lk:hover .mp-ico, .mp-lk:focus-visible .mp-ico, .mp-lk.sel .mp-ico { background: var(--accent); color: var(--on-accent, #000); outline: 0; }
+.mp-th .mp-ico { border-radius: 50%; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--sec), 0 2px 8px rgba(0, 0, 0, .4); }
+.mp-th.active .mp-ico { box-shadow: inset 0 0 0 2.5px var(--green), 0 2px 8px rgba(0, 0, 0, .4); color: var(--green); } .mp-th.unavailable .mp-ico { opacity: .65; }
 .mp-lk.denied .mp-ico { box-shadow: inset 0 0 0 1.5px var(--sep); color: var(--sec); opacity: .85; } .mp-lk.denied:hover .mp-ico { background: var(--group); color: var(--sec); }
 .mp-lk.broken .mp-ico { box-shadow: inset 0 0 0 1.5px var(--red); color: var(--red); } .mp-lk.broken:hover .mp-ico { background: var(--group); color: var(--red); }
 .mp-lk.broken .mp-lbl small { color: var(--red); }
 .mp-rcol { position: absolute; z-index: 6; top: 56px; right: 12px; bottom: 12px; width: 300px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
 .mp-rcol > * { pointer-events: auto; position: relative; }
 .mp-stage.side:not(.geo) .mp-canvas { right: 324px; }
-.mp-ap { padding: 12px; display: grid; gap: 10px; max-height: 100%; min-height: 0; overflow: auto; }
+.mp-ap { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-height: 100%; min-height: 0; overflow: auto; }
 .mp-ap h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .mp-ap h4 .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-cf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

@@ -21,8 +21,10 @@ use crate::models::{counted, cut, Map};
 const KINDS: [&str; 2] = ["floorplan", "geo"];
 /// How a camera is drawn: its own icon (the cone may have any angle up to 360 for both).
 const CAMERA_KINDS: [&str; 2] = ["default", "ptz"];
-/// What a link shows as its icon; "link" when none is given.
-const ICONS: [&str; 7] = ["link", "building", "floor-up", "floor-down", "floors", "stairs", "pin"];
+/// The icons an item may have; a link has "link" when none is given, a camera and another item that of their kind.
+const ICONS: [&str; 23] = ["link", "home", "back", "building", "floor-up", "floor-down", "floors", "stairs", "pin", "camera", "input", "output", "microphone", "speaker", "server", "event", "plugin", "door", "light", "alarm", "barrier", "note", "area"];
+/// The other items a map may hold: lists of Milestone (`rules::things`), named as Milestone names them.
+const THINGS: [&str; 7] = ["inputEvents", "outputs", "userDefinedEvents", "microphones", "speakers", "recordingServers", "mipItems"];
 
 /// A name that is a text when it is there (absent or null: the default).
 fn named<'a>(o: &'a Object<String, Value>, key: &str, default: &'a str) -> Result<&'a str, String> {
@@ -48,6 +50,9 @@ const MAPS_AT_MOST: usize = 200;
 const CAMERAS_AT_MOST: usize = 500;
 const LINKS_AT_MOST: usize = 50;
 const AREAS_AT_MOST: usize = 100;
+const THINGS_AT_MOST: usize = 200;
+/// The saved positions of one map.
+const PLACES_AT_MOST: usize = 50;
 /// The corners of a polygon area: 3 to this many.
 const VERTICES_AT_MOST: usize = 64;
 /// The colours of an area: a fixed palette (the page draws them), never a text of the page's choosing.
@@ -100,6 +105,47 @@ fn cone(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(json!({ "dir": dir, "angle": angle, "range": range }))
 }
 
+/// The icon of an item, when it has one of its own.
+fn icon(o: &Object<String, Value>) -> Result<Option<&'static str>, String> {
+    match o.get("icon") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_str().and_then(|i| ICONS.iter().find(|x| **x == i)).map(|i| Some(*i)).ok_or_else(|| "An item has one of the icons offered.".to_string()),
+    }
+}
+
+/// A text of one line for a person to read, up to `most` characters, not empty.
+fn line(o: &Object<String, Value>, key: &str, most: usize, what: &str) -> Result<String, String> {
+    let text = o.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if text.is_empty() || text.chars().count() > most || text.chars().any(char::is_control) {
+        return Err(format!("{what} needs a name of up to {most} characters, on one line."));
+    }
+    Ok(text)
+}
+
+/// Another item of Milestone on the map: what it is (`type`), its id, the name the administrator gives it here, and for a
+/// plug-in item the words of its plug-in and kind (`sub`), by which items of one kind are known.
+fn thing(v: &Value, kind: &str) -> Result<Value, String> {
+    let o = v.as_object().ok_or("An item of a map is an object.")?;
+    let of = o.get("type").and_then(Value::as_str).and_then(|t| THINGS.iter().find(|x| **x == t)).ok_or("This kind of item cannot be put on a map.")?;
+    let item = o.get("item").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).ok_or("An item of a map is named by its id.")?;
+    let (x, y) = place(o, kind)?;
+    let mut out = json!({ "id": short_id(o), "type": of, "item": item.to_string(), "name": line(o, "name", 256, "An item")?, "x": x, "y": y });
+    if o.get("sub").is_some_and(|s| s.as_str() != Some("") && !s.is_null()) {
+        out["sub"] = json!(line(o, "sub", 300, "The kind of an item")?);
+    }
+    if let Some(i) = icon(o)? {
+        out["icon"] = json!(i);
+    }
+    Ok(out)
+}
+
+/// A saved position: a name for a place and a zoom of this map.
+fn position(v: &Value, kind: &str) -> Result<Value, String> {
+    let o = v.as_object().ok_or("A saved position is an object.")?;
+    let (x, y) = place(o, kind)?;
+    Ok(json!({ "id": short_id(o), "name": line(o, "name", 100, "A saved position")?, "x": x, "y": y, "zoom": number(o, "zoom", 0.0, ZOOM_AT_MOST, "zoom")? }))
+}
+
 fn camera(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A camera of a map is an object.")?;
     let id = o.get("camera").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or("A camera of a map is named by its id.")?;
@@ -109,6 +155,9 @@ fn camera(v: &Value, kind: &str) -> Result<Value, String> {
     let mut out = json!({ "id": short_id(o), "camera": id, "kind": how, "x": x, "y": y });
     if let Some(c) = o.get("cone").filter(|c| !c.is_null()) {
         out["cone"] = cone(c, kind)?;
+    }
+    if let Some(i) = icon(o)? {
+        out["icon"] = json!(i);
     }
     Ok(out)
 }
@@ -121,12 +170,27 @@ fn link(v: &Value, kind: &str) -> Result<Value, String> {
     }
     let icon = earlier(named(o, "icon", "link")?);
     let icon = ICONS.iter().find(|i| **i == icon).ok_or("A link has one of the icons offered.")?;
+    // Back to the map before, or home to the first one: where that is, the way here says.
+    match o.get("to").and_then(Value::as_str) {
+        None | Some("map") => {}
+        Some(to @ ("back" | "home")) => {
+            let (x, y) = place(o, kind)?;
+            return Ok(json!({ "id": short_id(o), "name": name, "icon": icon, "to": to, "x": x, "y": y }));
+        }
+        Some(_) => return Err("A link opens a map, or leads back or home.".into()),
+    }
     let target = o.get("target").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s.trim()).ok()).map(|u| u.to_string()).ok_or("A link names the map it leads to by its id.")?;
     let (x, y) = place(o, kind)?;
     let mut out = json!({ "id": short_id(o), "name": name, "icon": icon, "target": target, "x": x, "y": y });
     if let Some(s) = o.get("start").filter(|s| !s.is_null()) {
         let s = s.as_object().ok_or("The start of a link is an object.")?;
         // The target may be of the other kind: its own kind decides what the place means.
+        // A saved position of the target is named, not copied: it is looked up when the map is shown (`for_viewer`).
+        if let Some(p) = s.get("place").filter(|p| !p.is_null()) {
+            let p = p.as_str().filter(|p| (1..=36).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).ok_or("A saved position is named by its id.")?;
+            out["start"] = json!({ "place": p });
+            return Ok(out);
+        }
         out["start"] = json!({ "x": number(s, "x", -1e6, 1e6, "start")?, "y": number(s, "y", -1e6, 1e6, "start")?, "zoom": number(s, "zoom", 0.0, ZOOM_AT_MOST, "zoom")? });
     }
     Ok(out)
@@ -178,8 +242,8 @@ fn area(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The items of a map as they are kept: `{v: 1, cameras, links, areas}`, every item checked, only its keys. A map made
-/// before the areas has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
+/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, places}`, every item checked, only its keys. A map
+/// made before a kind of item was there has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     if !v.is_object() {
         return Err("The items of a map are an object with cameras, links and areas.".into());
@@ -195,11 +259,13 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     let cameras: Vec<Value> = list("cameras", CAMERAS_AT_MOST, "cameras")?.iter().map(|c| camera(c, kind)).collect::<Result<_, _>>()?;
     let links: Vec<Value> = list("links", LINKS_AT_MOST, "links")?.iter().map(|l| link(l, kind)).collect::<Result<_, _>>()?;
     let areas: Vec<Value> = list("areas", AREAS_AT_MOST, "areas")?.iter().map(|a| area(a, kind)).collect::<Result<_, _>>()?;
+    let things: Vec<Value> = list("things", THINGS_AT_MOST, "other items")?.iter().map(|t| thing(t, kind)).collect::<Result<_, _>>()?;
+    let places: Vec<Value> = list("places", PLACES_AT_MOST, "saved positions")?.iter().map(|p| position(p, kind)).collect::<Result<_, _>>()?;
     let mut seen = HashSet::new();
-    if !cameras.iter().chain(&links).chain(&areas).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
+    if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&places).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
         return Err("Two items of a map have the same id.".into());
     }
-    let out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas });
+    let out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "places": places });
     if out.to_string().len() > BYTES_AT_MOST {
         return Err("This map is too large.".into());
     }
@@ -239,23 +305,49 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
     let others: HashMap<String, Vec<String>> = heads.into_iter().map(|(id, _, _, of)| (id.to_string(), of)).collect();
-    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "items": for_viewer(m.items, seen.as_deref(), &roles, &others) })))
+    // The saved positions the links name, out of the maps they lead to.
+    let named: HashSet<Uuid> = m.items["links"].as_array().into_iter().flatten().filter(|l| l["start"]["place"].is_string()).filter_map(|l| l["target"].as_str()?.parse().ok()).collect();
+    let store = app.store.clone();
+    let places = tokio::task::spawn_blocking(move || named.into_iter().filter_map(|id| Some((id.to_string(), store.map(id)?.items["places"].clone()))).collect::<HashMap<String, Value>>()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
+    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
 }
 
 /// What a viewer who is no administrator gets of the items: only the cameras their own login may read, and a link
 /// to a map they may not see without the map it leads to (`open: false`, no `target`), one to a map that is gone as
-/// `gone`. The link keeps its own name: it is the administrator's word, not the target's.
-fn for_viewer(mut items: Value, seen: Option<&crate::milestone::Visible>, roles: &Option<HashSet<String>>, maps: &HashMap<String, Vec<String>>) -> Value {
+/// `gone`. The link keeps its own name: it is the administrator's word, not the target's. Of the other items, the inputs, outputs
+/// and recording servers the user's login may read; events, microphones, speakers and plug-in items are there with the name the
+/// administrator gave them on this map, as Milestone lists no right to read for one of them here; an action is Milestone's to allow.
+/// A link that names a saved position of its target (`places`, by map) gets the place itself.
+fn for_viewer(mut items: Value, seen: Option<&crate::milestone::Visible>, roles: &Option<HashSet<String>>, maps: &HashMap<String, Vec<String>>, places: &HashMap<String, Value>) -> Value {
     if let (Some(seen), Some(cameras)) = (seen, items.get_mut("cameras").and_then(Value::as_array_mut)) {
         cameras.retain(|c| c["camera"].as_str().is_some_and(|id| seen.cameras.contains(&id.to_lowercase())));
     }
+    if let (Some(seen), Some(things)) = (seen, items.get_mut("things").and_then(Value::as_array_mut)) {
+        things.retain(|t| {
+            let id = t["item"].as_str().unwrap_or("").to_lowercase();
+            match t["type"].as_str() {
+                Some("inputEvents") => seen.inputs.contains(&id),
+                Some("outputs") => seen.outputs.contains(&id),
+                Some("recordingServers") => seen.recorders.contains(&id),
+                Some("userDefinedEvents" | "microphones" | "speakers" | "mipItems") => true,
+                _ => false,
+            }
+        });
+    }
     if let Some(links) = items.get_mut("links").and_then(Value::as_array_mut) {
         for l in links {
+            if l["to"].is_string() {
+                continue;
+            }
             let target = l["target"].as_str().unwrap_or("").to_lowercase();
             let (gone, open) = match maps.get(&target) {
                 None => (true, false),
                 Some(of) => (false, sees(of, roles)),
             };
+            if let Some(named) = l["start"]["place"].as_str().map(str::to_string) {
+                let at = places.get(&target).and_then(Value::as_array).and_then(|all| all.iter().find(|p| p["id"] == json!(named)));
+                l["start"] = at.map_or(Value::Null, |p| json!({ "x": p["x"], "y": p["y"], "zoom": p["zoom"] }));
+            }
             l["open"] = json!(open);
             l["gone"] = json!(gone);
             if !open {
@@ -327,7 +419,7 @@ fn kind_words(kind: &str) -> &'static str {
 
 /// A map in words, for Activity: "floor plan, seen by Guards; 3 cameras, 1 link".
 fn words(m: &Map, names: &HashMap<String, String>) -> String {
-    format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area"))
+    format!("{}, seen by {}; {}, {}, {}", kind_words(&m.kind), seen_by(m, names), counted(count_of(m, "cameras"), "camera"), counted(count_of(m, "links"), "link"), counted(count_of(m, "areas"), "area")) + &match count_of(m, "things") { 0 => String::new(), n => format!(", {}", counted(n, "other item")) }
 }
 
 /// What a change changed, in words.
@@ -344,6 +436,12 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
         let n = |k: &str| (count_of(before, k), count_of(after, k));
         let (c, l, a) = (n("cameras"), n("links"), n("areas"));
         parts.push(format!("items: {} -> {}, {} -> {}, {} -> {}", counted(c.0, "camera"), counted(c.1, "camera"), counted(l.0, "link"), counted(l.1, "link"), counted(a.0, "area"), counted(a.1, "area")));
+        for (key, word) in [("things", "other item"), ("places", "saved position")] {
+            let (old, new) = n(key);
+            if old != new {
+                parts.push(format!("{} -> {}", counted(old, word), counted(new, word)));
+            }
+        }
     }
     parts
 }
@@ -441,6 +539,11 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     let from = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let name = name_of(asked.name.as_deref(), "A map", NAME_AT_MOST).inspect_err(|e| note_refused(&app, &who, "Map copied", &from.name, e))?;
     let mut m = Map { id: Uuid::new_v4(), name, ..from.clone() };
+    // A link to a position of the map itself leads to the copy's own.
+    let own = json!(from.id.to_string());
+    for l in m.items.get_mut("links").and_then(Value::as_array_mut).into_iter().flatten().filter(|l| l["target"] == own) {
+        l["target"] = json!(m.id.to_string());
+    }
     // The picture is copied with the plan, as long as the pictures take no more room than they may.
     let store = app.store.clone();
     let from_id = from.id;
@@ -836,7 +939,7 @@ mod tests {
         let maps: HashMap<String, Vec<String>> = HashMap::from([(a.clone(), vec!["r1".to_string()]), (b.clone(), vec!["r2".to_string()])]);
         let mine: Option<HashSet<String>> = Some(HashSet::from(["r1".to_string()]));
         let may = crate::milestone::Visible { cameras: HashSet::from([CAM.to_string()]), ..Default::default() };
-        let shown = for_viewer(items.clone(), Some(&may), &mine, &maps);
+        let shown = for_viewer(items.clone(), Some(&may), &mine, &maps, &HashMap::new());
         assert_eq!(shown["cameras"].as_array().unwrap().len(), 1);
         assert_eq!(shown["cameras"][0]["camera"], CAM);
         let links = shown["links"].as_array().unwrap();
@@ -844,7 +947,57 @@ mod tests {
         assert_eq!((links[1]["open"].clone(), links[1].get("target"), links[1].get("start"), links[1]["name"].clone()), (json!(false), None, None, json!("Secret building")), "greyed, and no map to find by it");
         assert_eq!((links[2]["open"].clone(), links[2]["gone"].clone()), (json!(false), json!(true)));
         // An administrator gets every camera, and every link opens.
-        let all = for_viewer(items, None, &None, &maps);
+        let all = for_viewer(items, None, &None, &maps, &HashMap::new());
         assert_eq!((all["cameras"].as_array().unwrap().len(), all["links"][1]["open"].clone(), all["links"][2]["gone"].clone()), (2, json!(true), json!(true)));
+    }
+
+    #[test]
+    fn other_items_icons_positions_and_links_back_are_kept_only_as_offered() {
+        let thing = |o: Value| {
+            let mut t = json!({ "type": "outputs", "item": CAM, "name": "Gate <b>\"1\"</b>", "x": 0.5, "y": 0.5 });
+            t.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
+            checked(&json!({ "things": [t] }), "floorplan").map(|v| v["things"][0].clone())
+        };
+        let kept = thing(json!({ "icon": "door", "sub": "Doors", "script": 1 })).unwrap();
+        assert_eq!((&kept["name"], &kept["icon"], &kept["sub"], kept.get("script")), (&json!("Gate <b>\"1\"</b>"), &json!("door"), &json!("Doors"), None));
+        for of in THINGS {
+            assert!(thing(json!({ "type": of })).is_ok(), "{of}");
+        }
+        for bad in [json!({ "type": "roles" }), json!({ "type": 1 }), json!({ "item": "../x" }), json!({ "name": "" }), json!({ "name": "a\nb" }), json!({ "icon": "skull" }), json!({ "icon": 1 }), json!({ "sub": "a\nb" }), json!({ "x": 2 })] {
+            assert!(thing(bad.clone()).is_err(), "{bad}");
+        }
+        assert_eq!(checked(&json!({ "cameras": [{ "camera": CAM, "x": 0.5, "y": 0.5, "icon": "pin" }] }), "floorplan").unwrap()["cameras"][0]["icon"], "pin");
+        assert!(checked(&json!({ "cameras": [{ "camera": CAM, "x": 0.5, "y": 0.5, "icon": "x" }] }), "floorplan").is_err());
+        let position = |p: Value| checked(&json!({ "places": [p] }), "geo").map(|v| v["places"][0].clone());
+        assert_eq!(position(json!({ "id": "p1", "name": "Vienna", "x": 16.37, "y": 48.2, "zoom": 12.5, "more": 1 })).unwrap(), json!({ "id": "p1", "name": "Vienna", "x": 16.37, "y": 48.2, "zoom": 12.5 }));
+        assert!(position(json!({ "name": "Vienna", "x": 16.37, "y": 48.2 })).is_err() && position(json!({ "name": "", "x": 1, "y": 1, "zoom": 1 })).is_err() && position(json!({ "name": "A", "x": 1, "y": 91, "zoom": 1 })).is_err());
+        let link = |o: Value| {
+            let mut l = json!({ "name": "A", "x": 0.5, "y": 0.5 });
+            l.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
+            checked(&json!({ "links": [l] }), "floorplan").map(|v| v["links"][0].clone())
+        };
+        let back = link(json!({ "to": "back", "target": CAM, "start": { "x": 1, "y": 1, "zoom": 1 } })).unwrap();
+        assert_eq!((&back["to"], back.get("target"), back.get("start")), (&json!("back"), None, None));
+        assert!(link(json!({ "to": "home" })).is_ok() && link(json!({ "to": "away" })).is_err() && link(json!({})).is_err());
+        assert_eq!(link(json!({ "target": CAM, "start": { "place": "p1" } })).unwrap()["start"], json!({ "place": "p1" }));
+        assert!(link(json!({ "target": CAM, "start": { "place": "a b" } })).is_err());
+    }
+
+    #[test]
+    fn a_viewer_gets_the_items_they_may_read_and_the_place_a_link_names() {
+        let target = Uuid::new_v4().to_string();
+        let of = |kind: &str, n: u8| json!({ "id": format!("{kind}{n}"), "type": kind, "item": format!("cccccccc-0000-4000-8000-00000000000{n}"), "name": "Thing", "x": 0.1, "y": 0.1 });
+        let items = checked(&json!({ "things": [of("outputs", 1), of("outputs", 2), of("inputEvents", 1), of("recordingServers", 1), of("mipItems", 1)],
+            "links": [{ "id": "a", "name": "A", "target": target, "x": 0.1, "y": 0.1, "start": { "place": "p1" } }, { "id": "b", "name": "B", "target": target, "x": 0.1, "y": 0.1, "start": { "place": "gone" } }, { "id": "c", "name": "C", "to": "home", "x": 0.1, "y": 0.1 }] }), "floorplan").unwrap();
+        let maps = HashMap::from([(target.clone(), vec!["r1".to_string()])]);
+        let places = HashMap::from([(target.clone(), json!([{ "id": "p1", "name": "Vienna", "x": 16.37, "y": 48.2, "zoom": 12 }]))]);
+        let may = crate::milestone::Visible { outputs: HashSet::from(["cccccccc-0000-4000-8000-000000000002".to_string()]), ..Default::default() };
+        let shown = for_viewer(items.clone(), Some(&may), &Some(HashSet::from(["r1".to_string()])), &maps, &places);
+        assert_eq!(shown["things"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect::<Vec<_>>(), ["outputs2", "mipItems1"]);
+        assert_eq!((&shown["links"][0]["start"], &shown["links"][1]["start"], &shown["links"][1]["open"]), (&json!({ "x": 16.37, "y": 48.2, "zoom": 12 }), &Value::Null, &json!(true)));
+        assert_eq!((&shown["links"][2]["to"], shown["links"][2].get("gone")), (&json!("home"), None));
+        // Who may not see the map gets no place of it.
+        let hidden = for_viewer(items, Some(&may), &Some(HashSet::new()), &maps, &places);
+        assert_eq!((hidden["links"][0].get("start"), hidden["links"][0].get("target")), (None, None));
     }
 }

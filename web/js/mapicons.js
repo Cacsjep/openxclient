@@ -41,12 +41,19 @@ const DRAW = {
   search: '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8"/>',
   pin: '<path d="M8 14.4S3.2 10.4 3.2 6.8a4.8 4.8 0 0 1 9.6 0c0 3.6-4.8 7.6-4.8 7.6z"/><circle cx="8" cy="6.8" r="1.7"/>',
   area: '<path d="M3 4.4 11.2 2.8 14 8l-3 5.2-7.4-1.4z" stroke-dasharray="2.4 2.2"/><circle cx="3" cy="4.4" r="1.2" fill="currentColor" stroke="none"/><circle cx="11.2" cy="2.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="11" cy="13.2" r="1.2" fill="currentColor" stroke="none"/><circle cx="3.6" cy="11.8" r="1.2" fill="currentColor" stroke="none"/>',
-  // The devices and the note: drawn for items that maps do not have yet (a later task); nothing uses them now.
   input: '<path d="M1.8 8h6.6M5.8 5.4 8.4 8l-2.6 2.6"/><rect x="10" y="3" width="4.2" height="10" rx="1.4"/>',
   output: '<circle cx="3.2" cy="11.4" r="1.2"/><circle cx="12.8" cy="11.4" r="1.2"/><path d="M4 10.2 11.2 4.6"/>',
   microphone: '<rect x="6" y="1.8" width="4" height="7.4" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.4M5.6 14.4h4.8"/>',
   speaker: '<path d="M2 6.2h2.6L8 3v10l-3.4-3.2H2z"/><path d="M10.4 5.8a3.2 3.2 0 0 1 0 4.4M12.2 4a5.6 5.6 0 0 1 0 8"/>',
   server: '<rect x="2" y="2.4" width="12" height="4.6" rx="1.2"/><rect x="2" y="9" width="12" height="4.6" rx="1.2"/><path d="M4.8 4.7h.01M4.8 11.3h.01M8 4.7h4M8 11.3h4"/>',
+  camera: PLAIN,
+  event: '<path d="M9.2 1.8 3.6 9h3.8l-.8 5.2L12.4 7H8.5z"/>',
+  plugin: '<path d="M3 5.6h2.6a1.7 1.7 0 1 1 3.2 0h2.6v2.7a1.7 1.7 0 1 1 0 3.1v2.4H3z"/>',
+  home: '<path d="M2.2 7.6 8 2.6l5.8 5"/><path d="M3.8 6.6v7h8.4v-7M6.6 13.6v-3.8h2.8v3.8"/>',
+  door: '<path d="M4 14V2.6h8V14M2.2 14h11.6"/><circle cx="9.8" cy="8.4" r=".8" fill="currentColor" stroke="none"/>',
+  barrier: '<path d="M3.4 14V7.2M1.8 14h3.4M3.4 8.4 14 5.2M3.4 10.6 14 7.4M14 5.2v2.2"/>',
+  light: '<path d="M6 11.4a4.4 4.4 0 1 1 4 0v1.2H6zM6.6 14.6h2.8"/>',
+  alarm: '<path d="M4.2 12V8a3.8 3.8 0 0 1 7.6 0v4M2.6 12h10.8v2H2.6zM8 1.4v1.4M2.4 3.4l1 1M13.6 3.4l-1 1"/>',
   note: '<path d="M3 2.5h10v7.5l-3.5 3.5H3z"/><path d="M9.5 13.5V10H13M5.5 5.6h5M5.5 8h3"/>',
   'st-warn': '<path d="M8 4.6v4M8 11.2v.1"/>',
   'st-down': '<path d="m5.4 5.4 5.2 5.2M10.6 5.4l-5.2 5.2"/>',
@@ -69,7 +76,7 @@ export const CAMERA_KINDS = [
   ['ptz', 'PTZ dome', 90],
 ];
 /** The icons a link may have, and how the editor names them. */
-export const LINK_ICONS = [['link', 'Link'], ['building', 'Building'], ['floor-up', 'Floor up'], ['floor-down', 'Floor down'], ['floors', 'Floors'], ['stairs', 'Stairs'], ['pin', 'Pin']];
+export const LINK_ICONS = [['link', 'Link'], ['building', 'Building'], ['floor-up', 'Floor up'], ['floor-down', 'Floor down'], ['floors', 'Floors'], ['stairs', 'Stairs'], ['pin', 'Pin'], ['home', 'Home'], ['back', 'Back']];
 export const STATE_WORDS = { ok: 'Online', warn: 'Not fully online', down: 'No connection', unknown: 'State not known yet' };
 /** The icon of a link as it is stored: names of earlier versions and anything unknown give the plain link. */
 export const linkIcon = (name) => (LINK_ICONS.some(([v]) => v === name) ? name : name === 'floor' ? 'floors' : 'link');

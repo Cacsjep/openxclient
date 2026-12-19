@@ -75,8 +75,6 @@ Status: decided by the owner on 2026-12-18; nothing built yet. For whoever build
 ## Next wishes of the owner (2026-12-19), not built
 
 - **Port of the page** as an option under Settings, nothing in the page or the service fixed to one port. The service account may change neither the firewall nor the registry: the installer's firewall rule would name the program instead of the port, and the shortcuts must follow.
-- **Other items**: "Add other item..." in the plus: inputs, outputs, microphones, speakers, user-defined events, servers, plug-in (MIP) items.
-- **Icon of an item** can be changed, with "Apply for all items of this kind" ticked by default.
-- **Links** back and home, beside those to a map.
-- **Saved positions** of a map (place and zoom), to jump to and as the target of a link (a link has a `start` already).
+- Built (2026-12-19): other items, icon of an item, links back and home, saved positions, the actions of outputs and user-defined events.
+- Open: the actions of plug-in items.
 - **Actions.** Built-in items have fixed actions, which the service has routes for: an output (activate, deactivate, trigger, 6.8), a user-defined event (trigger, 6.17). [D] SDK 26.2 (`VideoOS.Platform.xml`): the map menu of a plug-in item is a list of `MapAlarmContextMenu` (`DisplayName`, `Command`) given in the code of the plug-in (`ItemNode`), and the chosen one goes to the Event Server plug-in as `MessageId.Control.TriggerCommand`. [D] The messages socket (`/api/ws/messages/v1`) carries topics a plug-in subscribes to; its documentation does not name `TriggerCommand`. [U] whether REST shows the menu anywhere, and whether the two message systems meet.

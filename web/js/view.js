@@ -24,7 +24,7 @@ import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
-import { mapShown, TRAIL_AT_MOST, GRID_AT_MOST } from './mapview.js';
+import { mapShown, trailOf, GRID_AT_MOST } from './mapview.js';
 import { go as goConfig } from './nav.js';
 import { liftable } from './privacy.js';
 
@@ -661,7 +661,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** A map in a tab of its own, from a row of the tree or a link; `pos` is where a link begins it, `trail` the maps passed to reach it. */
   const mapTabShown = (id, pos = null, trail = []) => ({ key: `m:${id}`, kind: 'map', title: plans?.find((m) => m.id === id)?.name || 'Map', map: id, pos, trail, layout: '1', cells: [], more: 0, unseen: null, view: null });
   /** A link on a map: the target replaces the map in this tab, with the way back. */
-  const openMap = (id, pos, trail) => { const next = mapTabShown(String(id).toLowerCase(), pos, (trail || []).slice(-TRAIL_AT_MOST)); tabs.update(next); apply(next); };
+  const openMap = (id, pos, trail) => { const next = mapTabShown(String(id).toLowerCase(), pos, trailOf(trail || [])); tabs.update(next); apply(next); };
 
   /** What a row of the tree shows, or null when it is gone. */
   function shownOfKey(key) {

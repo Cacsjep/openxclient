@@ -9,9 +9,11 @@ import { floorPlan } from './floorplan.js';
 import { mi } from './mapicons.js';
 import { cameraName, cameraState, cameraRow, loadCameraNames, watchStates } from './mapdata.js';
 import { liveView, openLive } from './live.js';
+import { watchIo } from './mapthings.js';
 
-/** The most maps one trail keeps; the oldest goes first. */
-export const TRAIL_AT_MOST = 8;
+/** The most maps one trail keeps: the first (where a Home link leads) and the last ones. */
+const TRAIL_AT_MOST = 8;
+export const trailOf = (maps) => (maps.length > TRAIL_AT_MOST ? [maps[0], ...maps.slice(1 - TRAIL_AT_MOST)] : maps);
 /** The most cameras a live grid takes (the Viewing mode's own limit): an area with more is refused, not cut. */
 export const GRID_AT_MOST = 16;
 
@@ -31,6 +33,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
   let over = false;
   let plan = null;
   let stopStates = null;
+  let stopIo = null;
   let live = null; // { camera, view, panel }
   // A map that is gone keeps the way back: the page of the map before it.
   const say = (text) => el.replaceChildren(h('div', { class: 'vw-empty' }, icon('map'), text,
@@ -62,9 +65,14 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
   }
 
   const follow = (map) => (l) => {
+    if (l.to) {
+      const to = l.to === 'home' ? 0 : trail.length - 1;
+      return trail.length ? open(trail[to].id, null, trail.slice(0, to)) : toast(l.to === 'home' ? 'This is the first map.' : 'There is no map to go back to.', { kind: 'warn' });
+    }
     if (l.gone) return toast('This map is gone.', { kind: 'warn' });
     if (l.open === false || !l.target) return toast('No access. Ask an administrator to share the linked map with you.', { kind: 'warn' });
-    return open(l.target, l.start || null, [...trail, { id: map.id, name: map.name }].slice(-TRAIL_AT_MOST));
+    if (l.target === map.id) return l.start ? plan.look(l.start) : undefined;
+    return open(l.target, l.start || null, trailOf([...trail, { id: map.id, name: map.name }]));
   };
 
   // The other maps this user sees, for the search box; the box goes without them when they cannot be read.
@@ -73,7 +81,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     if (over) return;
     named(map.name);
     plan = floorPlan({
-      map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, [...trail, { id: map.id, name: map.name }].slice(-TRAIL_AT_MOST)) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
+      map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, trailOf([...trail, { id: map.id, name: map.name }])) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
       pressCamera: (c) => showLive(c), follow: follow(map),
       openGrid: (ids) => (ids.length > GRID_AT_MOST ? toast(`A grid shows at most ${GRID_AT_MOST} cameras.`, { kind: 'bad' }) : openCameras(ids)),
       // A card over a camera shows one picture of it, the way a small live view does: one at a time, nothing for a camera that is down.
@@ -89,11 +97,12 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     if (trailEl) plan.el.append(trailEl);
     el.replaceChildren(plan.el);
     if (pos && onMap(pos, map.kind)) plan.look(pos);
+    stopIo = watchIo([...new Set((map.items.things || []).filter((t) => t.type === 'inputEvents' || t.type === 'outputs').map((t) => t.item))], (states) => plan.showIo(states));
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
   }, (e) => {
     if (!over) say(e.status === 404 ? 'This map is gone.' : e.status === 403 ? 'This map is not shared with you.' : e.message);
   });
   say('Reading');
 
-  return { el, destroy() { over = true; closeLive(); stopStates?.(); plan?.stop(); } };
+  return { el, destroy() { over = true; closeLive(); stopStates?.(); stopIo?.(); plan?.stop(); } };
 }
