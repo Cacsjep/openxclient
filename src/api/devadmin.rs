@@ -888,6 +888,14 @@ fn express_row(recorder: &str, found: &Value, typed: &[&Login]) -> Value {
     })
 }
 
+/// Milestone says "Another scanning session is already running" (VMO60631) also when its discovery program crashed in
+/// the middle of the search (6.7).
+fn broke_off(e: &ApiError) -> bool {
+    e.1["error"].as_str().is_some_and(|said| said.contains("VMO60631"))
+}
+const AGAIN_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
+const BROKE_OFF: &str = "The recording server broke off the search twice (VMO60631). Its discovery program stopped, or another search is running there. Wait a moment and press Detect again, or go back and choose Manual for a device whose address you know.";
+
 /// "Express" as Management Client has it: the recording server looks on its own network for
 /// hardware and says which driver fits each (the task "Detect hardware"). Changes nothing. One
 /// entry in Activity, with how many were found and never with a login.
@@ -905,11 +913,20 @@ pub async fn scan_express(State(app): State<App>, Extension(me): Extension<Me>, 
     let quiet = |mut e: ApiError| { for l in &typed { e = hushed(e, &l.password); } e };
     let client = me.client.clone();
     let about = if req.https { "the network of the recording server, HTTPS" } else { "the network of the recording server" };
-    let found = match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=HardwareScanExpress"), body).await {
-        Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Detecting hardware", (&who, about), poll_pause).await.map_err(quiet),
-        Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
-        Err(mut e) => { for l in &typed { if !l.password.is_empty() { e.message = e.message.replace(&l.password, "***"); } } Err(refused(e)) }
+    let search = || async {
+        match client.call_once(Method::POST, &format!("recordingServers/{recorder}?task=HardwareScanExpress"), body.clone()).await {
+            Ok(started) => follow_whole(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Detecting hardware", (&who, about), poll_pause).await.map_err(quiet),
+            Err(e) if e.status == Some(404) => Err(not_found("This recording server")),
+            Err(mut e) => { for l in &typed { if !l.password.is_empty() { e.message = e.message.replace(&l.password, "***"); } } Err(refused(e)) }
+        }
     };
+    let mut found = search().await;
+    // A search changes nothing: one that broke off is started once more, when the recording server has had a moment.
+    if found.as_ref().is_err_and(broke_off) {
+        crate::warn!("hardware detection recorder={recorder} broke off (VMO60631), trying once more");
+        tokio::time::sleep(AGAIN_AFTER).await;
+        found = search().await.map_err(|e| if broke_off(&e) { bad(BROKE_OFF) } else { e });
+    }
     let list: Vec<Value> = found.as_ref().map(|ended| express_rows(ended).into_iter().map(|r| express_row(&recorder, r, &typed)).collect()).unwrap_or_default();
     let said = match &found {
         Ok(_) => format!("{} found", list.iter().filter(|r| r["found"] == true).count()) + &match list.iter().filter(|r| r["answered"] == true).count() { 0 => String::new(), n => format!(", {n} more answered and refused the login") },

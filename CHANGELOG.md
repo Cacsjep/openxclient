@@ -12,6 +12,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Sound**: You can listen to the microphone of a camera, live and with its recordings; see the docs for the limits.
 - **Camera positions on geographic maps**: Cameras are placed where Milestone's Smart Map has them, and positions you set are saved there too.
 
+### Fixed
+
+- **Express detection**: A search the recording server breaks off is started once more by itself.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

@@ -7107,6 +7107,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_express_scan_the_recording_server_breaks_off_is_started_once_more_and_then_said() {
+        // The tasks end as their number says: the first breaks off, the second finds; the third and the fourth break off.
+        let started = Arc::new(Mutex::new(0usize));
+        let count = started.clone();
+        let base = stand_in(move |head, _body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if path.contains("connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            if path.ends_with("?task=HardwareScanExpress") {
+                let mut n = count.lock().unwrap();
+                *n += 1;
+                return (200, json!({ "result": { "state": "Idle", "path": { "type": "tasks", "id": n.to_string() } } }).to_string());
+            }
+            match path.as_str() {
+                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                "tasks/2" => (200, json!({ "data": { "state": "Success", "task": [{ "hardwareAddress": "http://198.51.100.86/", "userName": "root", "hardwareScanValidated": true }] } }).to_string()),
+                p if p.starts_with("tasks/") && !p.contains('?') => (200, json!({ "data": { "state": "Error", "errorText": "VMO60631: Unable to start scanning. Another scanning session is already running on the recording server." } }).to_string()),
+                p if p.starts_with("tasks/") => (200, "{}".into()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("expressagain", Some(&base), true).await;
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let path = "/api/recorders/aaaaaaaa-0000-4000-8000-000000000001/scan/express";
+        let logins = json!({ "logins": [{ "userName": "root", "password": "x" }] }).to_string();
+        let (status, got) = ask_json(at, "POST", path, &admin, &logins).await;
+        assert_eq!((status, &got["rows"][0]["address"]), (200, &json!("http://198.51.100.86/")), "{got}");
+        let (status, said) = ask(at, "POST", path, &admin, &logins).await;
+        assert!(status == 400 && said.contains("broke off the search twice (VMO60631)"), "{status} {said}");
+        assert_eq!(*started.lock().unwrap(), 4, "twice each time, not more");
+        assert_eq!(app.store.audit_page("Hardware detected", 0, 50).0.len(), 2, "one entry a search");
+    }
+
+    #[tokio::test]
     async fn dashboards_are_made_by_administrators_seen_by_their_roles_and_audited() {
         let (base, milestone) = views_milestone();
         let (app, at) = served("dashboards", Some(&base), true).await;

@@ -330,6 +330,12 @@ Administrators; the camera list is filtered to what the caller may read.
   `macAddressExistsGlobal`, `macAddressExistsLocal`, `hardwareDriverPath`.
 - [M] **Express scan**: `HardwareScanExpress` with up to three logins, `useDefaultCredentials`,
   `useSecurePort`; the found rows are in the task record.
+- [M] 2026-12-19: an express scan may end after some seconds with "VMO60631: Unable to start scanning. Another scanning
+  session is already running" although none is: the recording server's `DeviceDiscoveryProxySrv.exe` crashed in the middle
+  of it (access violation in the Windows event log, "DiscoveryProxyServerUnavailableException" in `HardwareDiscovery.log`).
+  The next scan starts the program again. `scan_express` tries once more, then says so.
+- [M] An express scan finds Milestone's own ONVIF Bridge under an address of the recording server, without the port (580) it
+  listens on; a scan of that address then asks port 80 and finds nothing.
 - [M] **Add**: `AddHardware {hardwareAddress, hardwareDriverPath:{type:"hardwareDrivers",id}, userName, password}`.
   After about a second the record names the new hardware. It and all its devices are **switched off**
   and named "<driver> (<address>)"; the wizard enables and names them.
@@ -1508,7 +1514,7 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 
 - [M] **Where a device stands is on the device**: a camera has `gisPoint`, `icon`, `coverageDirection`, `coverageDepth` and
   `coverageFieldOfView`. `gisPoint` is read as `POINT (<longitude> <latitude> 0)`, with a third number (`gis_point` takes it).
-  Written as `POINT (<longitude> <latitude>)` by a save of a geographic map [U]: not measured yet.
+  Written as `POINT (<longitude> <latitude>)` by a save of a geographic map: taken, and read back as written (2026-12-19).
   A few dozen of several hundred cameras had a position; no input, output or microphone had one.
 - [M] **`coverageDirection` and `coverageFieldOfView` are not degrees**: values between −1 and 1 were read, `coverageDepth`
   a few hundred. [C] They are fractions of a whole turn and the depth is metres: another map of the site draws the same

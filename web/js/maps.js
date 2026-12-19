@@ -203,17 +203,10 @@ export function mapPage(main, { chrome, param: id }) {
       await tellMilestone(tell);
     } });
   // On a geographic map a camera stands where it stands: its place is Milestone's too (the Smart Map of everybody). A
-  // place Milestone does not have is given to it with the save; one it has at another place is moved after a question.
+  // place Milestone does not have is given to it with the save; one it has at another place is moved with it.
   async function placesChanged(cameras) {
-    if (!placesToTell(item.items.cameras, cameras, new Map()).set.length) return []; // none is new or moved: nothing to ask Milestone
-    const { set, move } = placesToTell(item.items.cameras, cameras, await placesInMilestone());
-    if (move.length) {
-      const one = move.length === 1;
-      const sure = await confirmDialog(`${one ? `“${cameraName(move[0].camera)}” has` : `${move.length} cameras have`} another position in Milestone. Saving moves ${one ? 'it' : 'them'} there too, for everyone who uses Smart Map.`,
-        { title: one ? 'Move the camera in Milestone too?' : 'Move the cameras in Milestone too?', ok: 'Save and move' });
-      if (!sure) throw new Error('The map was not saved.');
-    }
-    return [...set, ...move];
+    if (!placesToTell(item.items.cameras, cameras, new Map()).length) return []; // none is new or moved: nothing to ask Milestone
+    return placesToTell(item.items.cameras, cameras, await placesInMilestone());
   }
   async function tellMilestone(cameras) {
     const failed = [];

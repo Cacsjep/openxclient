@@ -61,8 +61,7 @@ On geographic maps the position of a camera is shared with Milestone, so it is t
 - A **new geographic map** begins with every enabled camera that has a position in Milestone, with its view cone.
 - A camera you **add later** goes to its position by itself, and the map zooms out to show everything. A camera without one
   stays where you put it, and **Save** gives that position to Milestone.
-- When you **move** a camera that has another position in Milestone, **Save** asks before it is moved there too. That changes
-  Smart Map for everyone.
+- When you **move** a camera, **Save** moves it in Milestone too. That changes Smart Map for everyone.
 - Taking a camera off a map changes nothing in Milestone. The view cone is read from Milestone, never written back.
 - A position changed later in Smart Map, or on another of your maps, does not move the camera on maps it is already on.
 
