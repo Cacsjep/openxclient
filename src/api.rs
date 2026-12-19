@@ -3494,6 +3494,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/smartmap/cameras", get(smartmap::cameras))
         .route("/api/viewitems/smartmap/servers", get(smartmap::servers))
         .route("/api/viewitems/tileservers", get(tileservers::list).post(tileservers::create))
+        .route("/api/viewitems/tileservers/test", post(tileservers::test))
         .route("/api/viewitems/tileservers/{id}", put(tileservers::change).delete(tileservers::remove))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/archive", get(viewing::archive))
@@ -10351,6 +10352,10 @@ mod tests {
         let (status, said) = ask(at, "POST", all, &admin, &vector("style.json", &format!("{site}/find.json?q={{q}}"))).await;
         assert!(status == 400 && said.contains("search address failed"), "{status} {said}");
         assert!(app.store.tile_servers().is_empty());
+        let (status, report) = ask_json(at, "POST", "/api/viewitems/tileservers/test", &admin, &good.to_string()).await;
+        assert_eq!((status, &report["ok"]), (200, &json!(true)), "{report}");
+        assert!(heads.lock().unwrap().last().unwrap().starts_with(&format!("GET /0/0/0.png?subscription-key={TILE_KEY} ")), "the wizard's test has the key too");
+        answers.push(report.to_string());
         let (status, made) = ask_json(at, "POST", all, &admin, &good.to_string()).await;
         assert_eq!((status, &made["keySet"], &made["active"], made.get("key")), (200, &json!(true), &json!(true), None), "{made}");
         answers.push(made.to_string());
@@ -10398,6 +10403,93 @@ mod tests {
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Tile server created" && d.starts_with("Bad (")), "{audit:?}");
         assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY)), "the log has the key");
         assert!(!std::fs::read(app.place.data.join("openxclient.db")).map(|b| b.windows(TILE_KEY.len()).any(|w| w == TILE_KEY.as_bytes())).unwrap_or(false));
+    }
+
+    #[tokio::test]
+    async fn the_test_of_a_tile_server_says_what_each_part_gave_and_keeps_nothing() {
+        let (app, at) = served("tiletest", None, true).await;
+        sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
+        // A user of its own: the limits of a minute are counted by name, and the other tests share theirs (none may hold "tester", which the server report looks for).
+        sign_in(&app, "mapper", "mapper", true, "http://127.0.0.1:9");
+        let admin = [("Cookie", "oxc_session=mapper"), ("Content-Type", "application/json")];
+        let test = "/api/viewitems/tileservers/test";
+        let (port, heads) = tile_stand_in(|path| {
+            let of = |kind: &str, body: &[u8]| (200, vec![("Content-Type", kind.to_string())], body.to_vec(), 0);
+            match path {
+                "/style.json" => of("application/json", b"{\"layers\":[]}"),
+                "/not.json" => of("application/json", b"{\"error\":\"Provider-Text\"}"),
+                "/sprite.json" => of("application/json", b"{}"),
+                p if p.starts_with("/v/") => of("application/x-protobuf", b"tile"),
+                p if p.starts_with("/svg/") => of("image/svg+xml", b"<svg/>"),
+                p if p.starts_with("/big/") => of("image/png", &vec![b'a'; 3 * 1024 * 1024]),
+                p if p.starts_with("/moved/") => (302, vec![("Location", "/0/0/0.png".into())], vec![], 0),
+                "/empty/0/0/0" => (204, vec![], vec![], 0),
+                "/0/0/0.png" | "/region/12/2234/1420" => of("image/png", b"tile"),
+                _ => (404, vec![], vec![], 0),
+            }
+        }).await;
+        let site = format!("http://localhost:{port}");
+        let raster = |path: &str| json!({ "url": format!("{site}/{path}") });
+        let of = |body: Value| async move { ask_json(at, "POST", test, &admin, &body.to_string()).await };
+        assert_eq!(ask(at, "POST", test, &[("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")], &raster("{z}/{x}/{y}.png").to_string()).await, (403, ADMIN_ONLY.into()));
+        // The rules for an address are those of the save, and nobody is called for one that breaks them.
+        for (body, why) in [
+            (json!({ "url": format!("http://localhost:{}/{{z}}/{{x}}/{{y}}", at.port()) }), "OpenXClient itself"),
+            (json!({ "url": "http://169.254.169.254/{z}/{x}/{y}" }), "cannot be one of a tile server"),
+            (json!({ "url": format!("{site}/{{z}}/{{x}}") }), "needs {y}"),
+            (json!({ "url": format!("{site}/{{z}}/{{x}}/{{y}}?k={{key}}") }), "Give the key first"),
+            (json!({ "kind": "vector", "url": format!("{site}/v/{{z}}/{{x}}/{{y}}") }), "address of its style"),
+            (json!({ "url": format!("{site}/{{z}}/{{x}}/{{y}}.png"), "place": { "latitude": 91, "longitude": 0, "zoom": 3 } }), "The place for the test"),
+        ] {
+            let (status, said) = of(body).await;
+            assert!(status == 400 && said["error"].as_str().unwrap().contains(why), "{status} {said}");
+        }
+        assert!(heads.lock().unwrap().is_empty());
+        // A raster tile comes with its picture.
+        assert_eq!(of(raster("{z}/{x}/{y}.png")).await, (200, json!({ "ok": true, "parts": [{ "part": "tile", "ok": true, "text": "The server gave a tile.", "picture": "data:image/png;base64,dGlsZQ==" }] })));
+        assert_eq!(of(raster("empty/{z}/{x}/{y}")).await.1["parts"][0], json!({ "part": "tile", "ok": true, "text": "The server gave an empty tile.", "picture": null }));
+        // What is no picture, too large or elsewhere is not passed on; only a missing tile asks for another place.
+        for (path, why) in [("svg/{z}/{x}/{y}", "did not answer with a tile"), ("big/{z}/{x}/{y}", "larger than 2 MiB"), ("moved/{z}/{x}/{y}", "not followed")] {
+            let (status, said) = of(raster(path)).await;
+            let part = &said["parts"][0];
+            assert!(status == 200 && said["ok"] == false && part["ok"] == false && part["place"] == false && part["picture"].is_null() && part["text"].as_str().unwrap().contains(why), "{path}: {status} {said}");
+        }
+        // Each part of a vector style has its own answer, and none has the provider's text.
+        let vector = |style: &str, sprite: &str| json!({ "kind": "vector", "url": format!("{site}/v/{{z}}/{{x}}/{{y}}"), "styleUrl": format!("{site}/{style}"), "spriteUrl": format!("{site}/{sprite}") });
+        let parts = |said: &Value| -> Vec<(String, bool)> { said["parts"].as_array().unwrap().iter().map(|p| (p["part"].as_str().unwrap().to_string(), p["ok"].as_bool().unwrap())).collect() };
+        let (_, said) = of(vector("style.json", "sprite")).await;
+        assert_eq!((&said["ok"], parts(&said)), (&json!(true), vec![("tile".into(), true), ("style".into(), true), ("sprite".into(), true)]), "{said}");
+        assert!(said["parts"][0]["picture"].is_null(), "{said}");
+        let (_, said) = of(vector("not.json", "none")).await;
+        assert_eq!((&said["ok"], parts(&said)), (&json!(false), vec![("tile".into(), true), ("style".into(), false), ("sprite".into(), false)]), "{said}");
+        assert!(!said.to_string().contains("Provider-Text") && said["parts"][2]["place"] == false, "{said}");
+        // A server of one region has no tile of the whole world: with a place in it, it is tested, kept and changed.
+        let region = raster("region/{z}/{x}/{y}");
+        let (_, said) = of(region.clone()).await;
+        assert!(said["ok"] == false && said["parts"][0]["place"] == true && said["parts"][0]["text"].as_str().unwrap().contains("(404)"), "{said}");
+        let with = |mut body: Value, latitude: f64| { body["name"] = json!("Region"); body["place"] = json!({ "latitude": latitude, "longitude": 16.3738, "zoom": 12 }); body };
+        assert_eq!(of(with(region.clone(), 48.2082)).await.1["ok"], true);
+        assert_eq!(of(with(region.clone(), 10.0)).await.1["parts"][0]["place"], true, "a place it has nothing of");
+        assert!(app.store.tile_servers().is_empty() && app.store.audit_page("Tile server", 0, 30).0.is_empty(), "a test keeps nothing");
+        let all = "/api/viewitems/tileservers";
+        let mut unplaced = region.clone();
+        unplaced["name"] = json!("Region");
+        let (status, said) = ask_json(at, "POST", all, &admin, &unplaced.to_string()).await;
+        assert_eq!((status, &said["place"]), (400, &json!(true)), "{said}");
+        assert_eq!(ask(at, "POST", all, &admin, &with(region.clone(), 95.0).to_string()).await.0, 400);
+        let (status, made) = ask_json(at, "POST", all, &admin, &with(region.clone(), 48.2082).to_string()).await;
+        assert_eq!((status, made.get("place")), (200, None), "{made}");
+        let one = format!("{all}/{}", made["id"].as_str().unwrap());
+        let change = |place: Value| json!({ "allowUntrusted": true, "modified": made["modified"], "place": place }).to_string();
+        let (status, said) = ask_json(at, "PUT", &one, &admin, &change(Value::Null)).await;
+        assert_eq!((status, &said["place"]), (400, &json!(true)), "{said}");
+        assert_eq!(ask(at, "PUT", &one, &admin, &change(json!({ "latitude": 48.2082, "longitude": 16.3738, "zoom": 12 }))).await.0, 200);
+        // Tests have a limit of their own.
+        let mut last = 200;
+        for _ in 0..30 {
+            last = of(json!({ "url": "ftp://tiles.example.org/{z}/{x}/{y}" })).await.0;
+        }
+        assert_eq!(last, 429);
     }
 
     #[tokio::test]

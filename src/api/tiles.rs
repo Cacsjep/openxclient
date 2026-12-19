@@ -27,7 +27,7 @@ use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
 use crate::models::TileServer;
 
 /// The deepest zoom of a tile, as maps of the web have it.
-const ZOOM_AT_MOST: u32 = 22;
+pub const ZOOM_AT_MOST: u32 = 22;
 /// The largest answer of a provider that is passed on.
 const BYTES_AT_MOST: usize = 2 * 1024 * 1024;
 const CALL_WITHIN: Duration = Duration::from_secs(10);
@@ -387,34 +387,82 @@ async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, v
     Ok(respond(got))
 }
 
-/// Whether an entry gives a map, asked before it is kept: the tile of the whole world, and of what else it names the style,
-/// the sprite and the search. The glyphs are not asked for: their fonts are known from the style only.
-pub async fn tried(me: &Me, t: &TileServer, key: Option<String>, own: &Own) -> Result<(), ApiError> {
-    let mut asks = vec![("tile", t.url.clone(), vec![("z", "0".to_string()), ("x", "0".into()), ("y", "0".into())], if t.kind == "vector" { Expect::Vector } else { Expect::Raster })];
+/// One call of the test of an entry: the address, what is put into it, and what must come back.
+struct Try {
+    what: &'static str,
+    template: String,
+    values: Vec<(&'static str, String)>,
+    expect: Expect,
+}
+
+/// Why a part gave nothing, in words; `missing` where the server answers but has no tile at the place asked.
+struct Refused {
+    why: String,
+    missing: bool,
+}
+
+/// What an entry is tested with: the tile `z/x/y`, and of what else it names the style, the sprite and the search. The
+/// glyphs are not asked for: their fonts are known from the style only.
+fn tries(t: &TileServer, (z, x, y): (u32, u32, u32)) -> Vec<Try> {
+    let mut all = vec![Try { what: "tile", template: t.url.clone(), values: vec![("z", z.to_string()), ("x", x.to_string()), ("y", y.to_string())], expect: if t.kind == "vector" { Expect::Vector } else { Expect::Raster } }];
     if t.kind == "vector" {
-        asks.push(("style", t.style_url.clone(), vec![], Expect::Json));
+        all.push(Try { what: "style", template: t.style_url.clone(), values: vec![], expect: Expect::Json });
         if !t.sprite_url.is_empty() {
-            asks.push(("sprite", with_suffix(&t.sprite_url, ".json"), vec![], Expect::Json));
+            all.push(Try { what: "sprite", template: with_suffix(&t.sprite_url, ".json"), values: vec![], expect: Expect::Json });
         }
     }
     if !t.geocoder.is_empty() {
-        asks.push(("search", t.geocoder.clone(), vec![("q", "Vienna".into())], Expect::Json));
+        all.push(Try { what: "search", template: t.geocoder.clone(), values: vec![("q", "Vienna".into())], expect: Expect::Json });
     }
-    for (what, template, values, expect) in asks {
-        let got = call_with(me, t.clone(), key.clone(), template, values, (own.clone(), None), expect).await.map_err(|e| {
-            let why = if e.0 == StatusCode::NOT_FOUND { "The server answers, but has nothing at this address (404).".to_string() } else { e.1["error"].as_str().unwrap_or("").to_string() };
-            fail(StatusCode::BAD_REQUEST, format!("Not saved, the test of the {what} address failed: {why}"))
-        })?;
-        let right = match what {
-            "style" => serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v["layers"].is_array()),
-            "search" => serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v.is_array()),
-            _ => true,
-        };
-        if !right {
-            return Err(fail(StatusCode::BAD_REQUEST, format!("Not saved, the test of the {what} address failed: the answer is not {}.", if what == "style" { "a map style" } else { "a list of places" })));
-        }
+    all
+}
+
+async fn ask_one(me: &Me, t: &TileServer, key: Option<String>, own: &Own, one: Try) -> Result<Fetched, Refused> {
+    let Try { what, template, values, expect } = one;
+    let got = call_with(me, t.clone(), key, template, values, (own.clone(), None), expect).await.map_err(|e| {
+        let none = e.0 == StatusCode::NOT_FOUND;
+        Refused { why: if none { "The server answers, but has nothing at this address (404).".into() } else { e.1["error"].as_str().unwrap_or("").to_string() }, missing: none && what == "tile" }
+    })?;
+    let wrong = match what {
+        "style" if !serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v["layers"].is_array()) => "The answer is not a map style.",
+        "search" if !serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v.is_array()) => "The answer is not a list of places.",
+        _ => return Ok(got),
+    };
+    Err(Refused { why: wrong.into(), missing: false })
+}
+
+/// Whether an entry gives a map, asked before it is kept (`tries`). The answer of a refusal carries `place` where the
+/// page may name another place for the tile.
+pub async fn tried(me: &Me, t: &TileServer, key: Option<String>, own: &Own, at: (u32, u32, u32)) -> Result<(), ApiError> {
+    for one in tries(t, at) {
+        let what = one.what;
+        ask_one(me, t, key.clone(), own, one).await.map_err(|r| ApiError(StatusCode::BAD_REQUEST, json!({ "error": format!("Not saved, the test of the {what} address failed: {}", r.why), "place": r.missing })))?;
     }
     Ok(())
+}
+
+/// The same test for the page, which shows what came of each part, and the picture of a raster tile as a `data:` address
+/// (one of the picture types of `Expect::Raster`, at most `BYTES_AT_MOST`). Nothing of a style or of the key is in it.
+pub async fn report(me: &Me, t: &TileServer, key: Option<String>, own: &Own, at: (u32, u32, u32)) -> Value {
+    let parts = futures::future::join_all(tries(t, at).into_iter().map(|one| async {
+        let (what, expect) = (one.what, one.expect);
+        match ask_one(me, t, key.clone(), own, one).await {
+            Err(r) => json!({ "part": what, "ok": false, "text": r.why, "place": r.missing }),
+            Ok(got) => {
+                let text = match what {
+                    "tile" if got.body.is_empty() => "The server gave an empty tile.",
+                    "tile" => "The server gave a tile.",
+                    "style" => "The server gave a map style.",
+                    "sprite" => "The server gave the symbols.",
+                    _ => "The server gave a list of places.",
+                };
+                let picture = (expect == Expect::Raster && !got.body.is_empty()).then(|| format!("data:{};base64,{}", got.content_type, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &got.body)));
+                json!({ "part": what, "ok": true, "text": text, "picture": picture })
+            }
+        }
+    }))
+    .await;
+    json!({ "ok": parts.iter().all(|p| p["ok"] == true), "parts": parts })
 }
 
 /// The address of a part of a sprite. The key may stand in the query: the part of the name goes before it.

@@ -273,8 +273,8 @@ export function filler(box) {
 
 /**
  * A wizard in the frame of "Add hardware": numbered steps above, one panel, Cancel / Back / Next below. `steps` are
- * [{ title, build(): node (built anew whenever the step is shown), leave?: async () => void (throws an Error whose message is said),
- * skip?: () => bool (a step that does not apply now) }].
+ * [{ title, build(again): node (built anew whenever the step is shown), leave?: async () => void (throws an Error whose message is said),
+ * skip?: () => bool (a step that does not apply now), ready?: () => bool (Next is off until it says so; the step calls `again` when that changed) }].
  * The last step's button is `finish.label` and runs `finish.run()`; the dialog stays, turning, until it is done, and stays open with the
  * sentence should it fail. `start` opens it at that step. Resolves to what `finish.run` answered, or null when it was closed.
  */
@@ -296,11 +296,11 @@ export function wizard({ title, steps, finish, start = 0 }) {
       [...list.children].forEach((li, i) => { li.className = steps[i].skip?.() ? 'skip' : i < at ? 'done' : i === at ? 'now' : ''; if (i === at) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
       back.hidden = at === 0 || steps.slice(0, at).every((s) => s.skip?.());
       back.disabled = cancel.disabled = busy;
-      next.disabled = busy;
+      next.disabled = busy || steps[at].ready?.() === false;
       next.textContent = at === steps.length - 1 ? finish.label : 'Next';
       next.classList.toggle('busy', busy && at === steps.length - 1);
     };
-    const show = (i) => { at = i; say(''); fill(panel, steps[at].build()); foot(); setTimeout(() => { const f = panel.querySelector('ak-field'); if (f && f.getAttribute('type') !== 'number') f.querySelector('input, textarea')?.focus(); else keepFocus(next, panel); }, 50); }; // a number first (a delay) is not focused: its bounds would show at once
+    const show = (i) => { at = i; say(''); fill(panel, steps[at].build(() => { if (steps[i] === steps[at]) { foot(); keepFocus(next, next.disabled ? panel : null); } })); foot(); setTimeout(() => { const f = panel.querySelector('ak-field'); if (f && f.getAttribute('type') !== 'number') f.querySelector('input, textarea')?.focus(); else keepFocus(next, panel); }, 50); }; // a number first (a delay) is not focused: its bounds would show at once
     next.addEventListener('click', async () => {
       if (busy) return;
       busy = true; foot(); say('');

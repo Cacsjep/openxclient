@@ -10,11 +10,23 @@ map." and still lets you place cameras on it.
 Only the OpenXClient service talks to the tile server. Your browser asks the service for each tile, and the service
 calls the provider with the address and the key you entered. The key is stored sealed and is never shown again.
 
+## Add a tile server
+
+**New tile server** opens a wizard:
+
+1. **Source**: OpenStreetMap, your own server with raster tiles or with a vector style, a tile server named in one of
+   your **Smart Client profiles**, or another one. It is a start only: a later change of the profile changes nothing here.
+2. **Address**: the addresses this source needs. OpenStreetMap needs none, so the step is left out.
+3. **Test**: OpenXClient asks the server and shows what came back, with the picture of a raster tile. You go on only when
+   everything came back.
+4. **Entry**: the name, the attribution and how the entry is used.
+
+**Edit** opens an entry as one form.
+
 ## An entry
 
 | Field | What to enter |
 | --- | --- |
-| **Start from** | A preset only fills the form below: **OpenStreetMap**, **Own server** (raster tiles, or a vector style), a tile server named in one of your **Smart Client profiles**, or **Custom**. Nothing is called when you choose one, and a later change of the profile changes nothing here. |
 | **Raster address** | The address of one tile, with `{z}`, `{x}` and `{y}` where the zoom, column and row go: `https://tiles.example/{z}/{x}/{y}.png`. |
 | **Vector style** | The address of the style (JSON). Its tiles use the tile address above (the vector tiles), its fonts the **Glyphs address** (with `{fontstack}` and `{range}`) and its icons the **Sprite address**. OpenXClient brings no fonts: your style's own are used. Sources of a style that are not vector tiles are left out. |
 | **Allow untrusted certificate** | For a server of your own with a self-signed certificate. Off, the certificate must be one the computer of the service trusts. Leave it off for servers on the internet. |
@@ -31,6 +43,9 @@ tile server. Redirects are not followed. PMTiles files are not supported.
 
 An entry is saved only when the server answers: OpenXClient asks for the tile of the whole world (zoom 0), and for the
 style, the sprite and the search if you gave them. If that fails, the dialog says why and nothing is saved.
+
+A server that holds only a region may have no tile of the whole world. Then you are asked for **a place the server has a
+map of**: latitude, longitude and zoom. It is used for the test only and is not kept.
 
 ## Cameras from Smart Map
 
