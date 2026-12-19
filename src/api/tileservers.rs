@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{bad, conflict, host_port, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, conflict, host_port, kept, name_of, not_found, not_too_often, note, note_refused, opened_at, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{cut, TileServer};
 use crate::store::KeyChange;
 
@@ -79,8 +79,8 @@ pub struct Own {
 
 pub fn own_address(app: &App, uri: &Uri, headers: &HeaderMap) -> Own {
     Own {
-        opened: uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok())).map(str::to_string),
-        port: app.place.listen.parse::<std::net::SocketAddr>().ok().map(|a| a.port()),
+        opened: opened_at(headers, uri).map(str::to_string),
+        port: Some(app.place.port.listen().port()),
     }
 }
 

@@ -12,9 +12,10 @@
     DESKTOPSHORTCUT=0  no "OpenXClient" on the desktop (of all users); without it there is one
   All four are remembered in the registry, so an upgrade keeps them; a value on the command line of an
   installation or an upgrade wins over the remembered one. Running the
-  installer that is installed already once more is a repair, which changes none of them, whatever its command line says: to change
-  the port of an installed version, remove it and install it again with PORT=... (the data
-  folder stays).
+  installer that is installed already once more is a repair, which changes none of them, whatever its command line says.
+  The port is changed in the page (System, Connection), which keeps it in the database: PORT is what the
+  service is started with, and a port set in the page takes its place until another PORT is given (src\port.rs).
+  So nothing here but the start of the service names the port.
 
   The documentation is inside the program (web\docs, the offline copy of the website) and is
   served by the service under /docs/index.html; the Start menu entry for it is there when the
@@ -42,7 +43,7 @@
     <!-- The port is remembered, so an upgrade keeps it. What the command line gives wins over
          what is remembered: it is put aside before the registry is read (which would overwrite
          it) and put back after. Then the default. Not for an installed product: a repair keeps what
-         is remembered, else the firewall rule would name another port than the service. -->
+         is remembered. -->
     <Property Id="PORT" Secure="yes">
       <RegistrySearch Id="FindPort" Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Port" Type="raw" />
     </Property>
@@ -85,9 +86,9 @@
     <SetProperty Action="KeepInstallFolder" Id="CMDINSTALLFOLDER" Value="[INSTALLFOLDER]" Before="AppSearch" Sequence="both" Condition="INSTALLFOLDER AND NOT Installed" />
     <SetProperty Action="GivenInstallFolder" Id="INSTALLFOLDER" Value="[CMDINSTALLFOLDER]" After="AppSearch" Sequence="both" Condition="CMDINSTALLFOLDER AND NOT Installed" />
 
-    <!-- The icon of the product in the list of installed programs. The same file is installed
-         beside the program for the entries in the Start menu and on the desktop, and it is
-         inside openxclient.exe (build.rs). Drawn by installer\icon.ps1. -->
+    <!-- The icon of the product in the list of installed programs. The same picture is inside
+         openxclient.exe (build.rs), where the entries in the Start menu and on the desktop have it
+         from. Drawn by installer\icon.ps1. -->
     <Icon Id="ProductIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)openxclient.ico" />
     <Property Id="ARPPRODUCTICON" Value="ProductIcon.ico" />
 
@@ -98,7 +99,6 @@
       <Directory Id="INSTALLFOLDER" Name="OpenXClient">
         <Component Id="Program" Guid="bee87950-a4dd-46bc-851c-a4d63a34dff7">
           <File Id="Exe" Source="$(var.Exe)" Name="openxclient.exe" KeyPath="yes" />
-          <File Id="Ico" Source="$(sys.SOURCEFILEDIR)openxclient.ico" Name="openxclient.ico" />
           <!-- The service runs as its own virtual account (no password, made by Windows with the
                service), not as LocalSystem: it needs nothing of the computer but its data folder. -->
           <ServiceInstall Id="Service" Name="OpenXClient" DisplayName="OpenXClient" Description="Open web client for the administration of Milestone XProtect: users, roles, devices, live view, recordings, status, work schedules and reports. Serves its page over HTTPS." Type="ownProcess" Start="auto" ErrorControl="normal" Account="NT SERVICE\OpenXClient" Arguments="--service --listen 0.0.0.0:[PORT]">
@@ -116,9 +116,11 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="MenuFolder" Name="OpenXClient">
         <Component Id="Menu" Guid="5c2b4f06-910d-4ebe-acd4-a8ab26f0afd1">
-          <util:InternetShortcut Id="OpenPage" Name="OpenXClient" Target="https://localhost:[PORT]/" Type="url" IconFile="[#Ico]" IconIndex="0" />
+          <!-- The program asks Windows which port the service listens on and opens the page there. It is a
+               program of the console, whose window is not wanted: minimized. -->
+          <Shortcut Id="OpenPage" Name="OpenXClient" Target="[#Exe]" Arguments="--open" Show="minimized" WorkingDirectory="INSTALLFOLDER" />
           <?if $(var.Docs) = 1 ?>
-          <util:InternetShortcut Id="OpenDocs" Name="OpenXClient documentation" Target="https://localhost:[PORT]/docs/index.html" Type="url" IconFile="[#Ico]" IconIndex="0" />
+          <Shortcut Id="OpenDocs" Name="OpenXClient documentation" Target="[#Exe]" Arguments="--open docs" Show="minimized" WorkingDirectory="INSTALLFOLDER" />
           <?endif?>
           <RemoveFolder Id="RemoveMenu" On="uninstall" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Menu" Type="integer" Value="1" KeyPath="yes" />
@@ -129,18 +131,18 @@
     <!-- The same entry on the desktop of all users (the installation is for the computer). -->
     <StandardDirectory Id="DesktopFolder">
       <Component Id="Desktop" Guid="c2cd27d5-d472-40a1-afbd-5a576600dfb1" Condition="DESKTOPSHORTCUT &lt;&gt; &quot;0&quot;">
-        <util:InternetShortcut Id="DesktopPage" Name="OpenXClient" Target="https://localhost:[PORT]/" Type="url" IconFile="[#Ico]" IconIndex="0" />
+        <Shortcut Id="DesktopPage" Name="OpenXClient" Target="[#Exe]" Arguments="--open" Show="minimized" WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
-    <!-- The firewall rule for the port, for the Domain and Private profiles: on a network
+    <!-- The firewall rule for the program, whatever port it listens on, for the Domain and Private profiles: on a network
          Windows holds for public the page is not reachable from other computers, unless the
          installer was started with FIREWALLPUBLIC=1 (FWPROFILES above).
-         The old rule goes first, so an upgrade or a new port leaves one rule. Both run from
+         The old rule goes first, so an upgrade leaves one rule (that of 0.6.0 and before named the port). Both run from
          the folder of Windows: at a removal the folder of the program is gone before them. -->
     <CustomAction Id="FirewallRemove" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall delete rule name=&quot;OpenXClient&quot;" Execute="deferred" Impersonate="no" Return="ignore" />
-    <CustomAction Id="FirewallAdd" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;OpenXClient&quot; dir=in action=allow protocol=TCP localport=[PORT] profile=[FWPROFILES]" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FirewallAdd" Directory="System64Folder" ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;OpenXClient&quot; dir=in action=allow program=&quot;[INSTALLFOLDER]openxclient.exe&quot; protocol=TCP profile=[FWPROFILES]" Execute="deferred" Impersonate="no" Return="ignore" />
 
     <!-- The data folder (ProgramData\OpenXClient) holds the database, the key of the certificate
          and the log: only SYSTEM, the Administrators and the account of the service may use it. It

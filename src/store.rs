@@ -535,6 +535,10 @@ impl Store {
         wrote(&format!("the setting {key}"), self.db().execute("INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value]))
     }
 
+    pub fn try_forget_setting(&self, key: &str) -> Result<(), String> {
+        wrote(&format!("the removal of the setting {key}"), self.db().execute("DELETE FROM settings WHERE key = ?1", params![key]))
+    }
+
     /// Writes a setting only when it is not there yet, in one statement: true for the one caller
     /// that wrote it, false for every later one (the first-start tour, shown once per installation).
     pub fn try_claim_setting(&self, key: &str, value: &str) -> Result<bool, String> {

@@ -115,6 +115,12 @@ alarms, and the pages of Milestone's things, "Rules and events" included (Milest
 must be added to `admin_only`**, because Milestone cannot guard it. Licence codes: the software licence
 code is shown in full to administrators and as dots plus the last four characters to others.
 
+**The port of the page** (`settings/port`): 1 to 65535 and none a browser refuses to open (the list of the Fetch standard).
+The address of `--listen` cannot be changed in the page, so nobody opens a service bound to loopback to the network there.
+`--open` trusts no file and no registry key a user could write: it asks Windows which port the process of the service
+listens on. The firewall rule names the program, so whoever administers OpenXClient chooses the port without rights in
+Windows.
+
 ### 5.5 Secrets
 
 - Never in logs, Activity, responses or error texts (`log::scrub`, 2.7; the server report, 2.8).

@@ -113,11 +113,66 @@ struct Guid(u32, u16, u16, [u8; 8]);
 #[link(name = "shell32")]
 extern "system" {
     fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut c_void, path: *mut *mut u16) -> i32;
+    fn ShellExecuteW(window: *mut c_void, verb: *const u16, file: *const u16, arguments: *const u16, folder: *const u16, show: i32) -> *mut c_void;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBoxW(window: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+}
+
+#[link(name = "iphlpapi")]
+extern "system" {
+    fn GetExtendedTcpTable(table: *mut c_void, size: *mut u32, sorted: i32, family: u32, class: u32, reserved: u32) -> u32;
 }
 
 #[link(name = "ole32")]
 extern "system" {
     fn CoTaskMemFree(memory: *mut c_void);
+}
+
+/// The TCP ports `process` listens on, as Windows tells every user: those of IPv4 first.
+pub fn listening_ports(process: u32) -> Vec<u16> {
+    let mut ports = vec![];
+    const LISTENERS_WITH_PROCESS: u32 = 3;
+    const NO_ERROR: u32 = 0;
+    const INSUFFICIENT_BUFFER: u32 = 122;
+    // IPv4 (MIB_TCPROW_OWNER_PID), then IPv6 (MIB_TCP6ROW_OWNER_PID): numbers of a row, where the port is and where the process.
+    for (family, row, port, owner) in [(2u32, 6usize, 2usize, 5usize), (23, 14, 5, 13)] {
+        let mut size = 64 * 1024u32;
+        // The table may grow between two calls: asked again with the size Windows names, a few times.
+        for _ in 0..5 {
+            let mut table = vec![0u32; (size as usize).div_ceil(4)];
+            size = (table.len() * 4) as u32;
+            // SAFETY: `table` has the length that is passed, and the call writes at most that much.
+            match unsafe { GetExtendedTcpTable(table.as_mut_ptr() as *mut c_void, &mut size, 0, family, LISTENERS_WITH_PROCESS, 0) } {
+                NO_ERROR => {
+                    let rows = table.first().map_or(0, |n| *n as usize);
+                    // The port stands in the first two bytes, the larger one first.
+                    ports.extend(table.get(1..).unwrap_or_default().chunks_exact(row).take(rows).filter(|r| r[owner] == process).map(|r| u16::from_be(r[port] as u16)));
+                    break;
+                }
+                INSUFFICIENT_BUFFER => continue,
+                _ => break,
+            }
+        }
+    }
+    ports
+}
+
+/// Opens an address in the browser of whoever runs this.
+pub fn open_address(address: &str) {
+    const SHOW_NORMAL: i32 = 1;
+    // SAFETY: both texts end with a zero and live through the call.
+    unsafe { ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(address).as_ptr(), null(), null(), SHOW_NORMAL) };
+}
+
+/// A sentence in a window of its own, for what is started from a shortcut.
+pub fn message(title: &str, sentence: &str) {
+    const INFORMATION: u32 = 0x40;
+    const IN_FRONT: u32 = 0x1_0000;
+    // SAFETY: both texts end with a zero and live through the call.
+    unsafe { MessageBoxW(null_mut(), wide(sentence).as_ptr(), wide(title).as_ptr(), INFORMATION | IN_FRONT) };
 }
 
 /// The version of Windows as it is, not as it tells programs that do not know it: "10.0.17763".
@@ -752,6 +807,20 @@ pub fn drive_is_remote(letter: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ports_a_process_listens_on_are_found_by_the_process() {
+        for address in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(listener) = std::net::TcpListener::bind(address) else { continue }; // a computer without IPv6
+            let mut other = std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+            let ours = listening_ports(std::process::id());
+            let none = listening_ports(other.id());
+            other.kill().unwrap();
+            other.wait().unwrap();
+            assert!(none.is_empty(), "a program that listens nowhere: {none:?}");
+            assert!(ours.contains(&listener.local_addr().unwrap().port()), "{address}: {ours:?}");
+        }
+    }
 
     fn temp(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("oxc-win-{name}-{}", std::process::id()))

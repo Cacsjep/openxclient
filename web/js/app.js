@@ -427,6 +427,7 @@ async function shell({ fresh = false } = {}) {
   const actions = h('div', { class: 'notch bc actions', hidden: true });
   const main = h('div', { class: 'scroll pad' });
   const banner = h('ak-banner', { kind: 'bad', hidden: true });
+  const missed = h('ak-banner', { kind: 'warn', hidden: true }); // the port that was set could not be had
 
   // The side can be dragged wider; its first width is the least.
   const resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the side', tabindex: '0' });
@@ -549,7 +550,7 @@ async function shell({ fresh = false } = {}) {
     const [mount, param] = route(key);
     keepPage(key);
     const box = h('div', { class: `page stagger${key.startsWith('work:') || key.startsWith('mslog:') || key.startsWith('status') || key.startsWith('dg:') || key.startsWith('many:') || key.startsWith('dash:') || key.startsWith('map:') || key === 'overview' || key === 'log' || key === 'activity' || areaOf(key) ? ' wide' : ''}` });
-    fill(main, banner, box);
+    fill(main, banner, missed, box);
     main.scrollTop = 0;
     const again = page?.key === key && !page.asked;
     page = { key, options };
@@ -603,6 +604,7 @@ async function shell({ fresh = false } = {}) {
     where.textContent = st.connected ? `${st.server || ''} · XProtect ${st.version || ''}` : 'Milestone';
     next.textContent = held ? `Milestone is not answering, trying again in ${wait} s` : st.connected ? '' : st.lastError || '';
     next.hidden = !next.textContent;
+    tell(missed, st.portMissed);
     clearTimeout(shell.counting);
     if (held) shell.counting = setTimeout(() => shell.paintStatus?.(), 1000);
     else if (st.heldUntil) { st.heldUntil = 0; refreshStatus(); }

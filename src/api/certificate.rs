@@ -5,20 +5,20 @@
 //! they close, every new one gets the new one. The key is never answered, logged or audited.
 
 use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::{Extension, Json};
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{bad, fail, host_port, App, AppState, Who, R};
+use super::{bad, fail, host_port, opened_at, App, AppState, Who, R};
 use crate::tls;
 
 const NO_TLS: &str = "The service was started with --http: it serves without encryption and uses no certificate.";
 
 /// The host the administrator reached the page by, as the browser named it.
 fn host_of(headers: &HeaderMap, uri: &Uri) -> String {
-    uri.authority().map(|a| a.as_str()).or_else(|| headers.get(header::HOST).and_then(|v| v.to_str().ok())).and_then(host_port).map(|(host, _)| host).unwrap_or_default()
+    opened_at(headers, uri).and_then(host_port).map(|(host, _)| host).unwrap_or_default()
 }
 
 /// What is said when a certificate is not valid for the host in use; nothing when it is.

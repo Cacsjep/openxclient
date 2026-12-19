@@ -18,10 +18,14 @@ for one file to send to somebody who helps.
 
 ## The page does not open
 
-- **On the computer of the service**, open `https://localhost:5290`. If that does not open either, look at the
+- **On the computer of the service**, use **OpenXClient** in the Start menu: it opens the port the service listens on. If that does not open either, look at the
   service **OpenXClient** in *Services*: is it running? If it stops right after starting, the last lines of
   `openxclient.log` say why (often: the port is used by another program; uninstall, then install again with `PORT=<another>`: the data
   folder stays. Running the same installer again only repairs).
+- **After a [change of the port](../../start/installation/#change-the-port)** nobody gets to the page: a firewall on the
+  way may block the new port. Change it back on the computer of the service. If that is not possible either, stop the
+  service, run `openxclient.exe --reset-port` once in an administrator command line, wait for "The port set in the page
+  was removed.", end it with Ctrl+C and start the service again: it listens on the port it was installed with.
 - **It opens there but not from another computer**: a firewall. The installer opens the Windows firewall in the
   profiles Domain and Private only. If Windows holds the network of the server for **Public**, change that, or
   uninstall and install again with `FIREWALLPUBLIC=1` (the data folder stays); see [Firewall and port](../../start/installation/#firewall-and-port).

@@ -173,10 +173,12 @@ cargo install cargo-audit --locked; cargo audit
 
 | Argument | Environment | Default |
 | --- | --- | --- |
-| `--listen <addr>` | `OXC_LISTEN` | `127.0.0.1:5290` (the installed service uses `0.0.0.0:<port>`) |
+| `--listen <addr>` | `OXC_LISTEN` | `127.0.0.1:5290` (the installed service uses `0.0.0.0:<port>`); a port set in the page stands in for its port (2.4) |
 | `--data <folder>` | `OXC_DATA` | `%ProgramData%\OpenXClient` |
 | `--http` | | serve without encryption, for development |
 | `--reset-connection` | | forget the stored service account, then start: first setup is asked again |
+| `--reset-port` | | forget the port set in the page, then start on that of `--listen` |
+| `--open [docs]` | | open the page (the documentation) of the installed service in the browser and end; what the shortcuts start |
 | `--service` | | run under the Windows service manager (set by the installer) |
 
 `MC_LISTEN` and `MC_DATA` (the names before the rename) are still read when the new ones are not set, with one WARN line each.
