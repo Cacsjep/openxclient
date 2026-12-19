@@ -1,4 +1,4 @@
-//! Maps: OpenXClient's own objects under the area Visuals, a floor plan (a picture, uploaded in a later phase) or a
+//! Maps: OpenXClient's own objects under the area Visuals, a floor plan (a picture the administrator uploads) or a
 //! geographic map (tiles, `tiles.rs`) with the cameras and the links to other maps placed on it. Administrators make,
 //! change, copy and delete them (`admin_only` by the path `viewitems`) and choose the Milestone roles whose members
 //! see them; administrators see every one. A map grants nothing: a viewer gets the cameras their own login may read,
@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
@@ -65,9 +65,9 @@ const ROLES_AT_MOST: usize = 500;
 const BYTES_AT_MOST: usize = 512 * 1024;
 /// The longest view cone of a camera: a fraction of the width of the picture on a floor plan, metres on a geographic map.
 const RANGE_AT_MOST_PLAN: f64 = 1.0;
-const RANGE_AT_MOST_GEO: f64 = 10_000.0;
+pub(super) const RANGE_AT_MOST_GEO: f64 = 10_000.0;
 /// The latitude the map of the web ends at (Web Mercator).
-const LATITUDE_AT_MOST: f64 = 85.0511;
+pub(super) const LATITUDE_AT_MOST: f64 = 85.0511;
 const ZOOM_AT_MOST: f64 = 24.0;
 /// Maps made, changed, copied and deleted by one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
@@ -80,8 +80,13 @@ fn number(o: &Object<String, Value>, key: &str, from: f64, to: f64, what: &str) 
     o.get(key).and_then(Value::as_f64).filter(|n| n.is_finite() && (from..=to).contains(n)).ok_or_else(|| format!("The {what} of a map item is a number from {from} to {to}."))
 }
 
+/// The id of an item as it is kept: up to 36 letters, digits and `-`.
+fn item_id(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| (1..=36).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+}
+
 fn short_id(o: &Object<String, Value>) -> String {
-    o.get("id").and_then(Value::as_str).filter(|s| (1..=36).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).map(str::to_string).unwrap_or_else(|| Uuid::new_v4().simple().to_string()[..8].to_string())
+    o.get("id").and_then(item_id).map(str::to_string).unwrap_or_else(|| Uuid::new_v4().simple().to_string()[..8].to_string())
 }
 
 /// The place of an item: 0 to 1 across and down a floor plan, longitude and latitude on a geographic map.
@@ -164,10 +169,7 @@ fn camera(v: &Value, kind: &str) -> Result<Value, String> {
 
 fn link(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("A link of a map is an object.")?;
-    let name = o.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
-        return Err("A link needs a name of up to 100 characters, on one line.".into());
-    }
+    let name = line(o, "name", 100, "A link")?;
     let icon = earlier(named(o, "icon", "link")?);
     let icon = ICONS.iter().find(|i| **i == icon).ok_or("A link has one of the icons offered.")?;
     // Back to the map before, or home to the first one: where that is, the way here says.
@@ -187,7 +189,7 @@ fn link(v: &Value, kind: &str) -> Result<Value, String> {
         // The target may be of the other kind: its own kind decides what the place means.
         // A saved position of the target is named, not copied: it is looked up when the map is shown (`for_viewer`).
         if let Some(p) = s.get("place").filter(|p| !p.is_null()) {
-            let p = p.as_str().filter(|p| (1..=36).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).ok_or("A saved position is named by its id.")?;
+            let p = item_id(p).ok_or("A saved position is named by its id.")?;
             out["start"] = json!({ "place": p });
             return Ok(out);
         }
@@ -200,10 +202,7 @@ fn link(v: &Value, kind: &str) -> Result<Value, String> {
 /// (middle and radius), with a name and one colour of the palette. Places are those of the map's own kind (`place`).
 fn area(v: &Value, kind: &str) -> Result<Value, String> {
     let o = v.as_object().ok_or("An area of a map is an object.")?;
-    let name = o.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
-        return Err("An area needs a name of up to 100 characters, on one line.".into());
-    }
+    let name = line(o, "name", 100, "An area")?;
     let colour = o.get("colour").and_then(Value::as_str).and_then(|c| AREA_COLOURS.iter().find(|p| p.eq_ignore_ascii_case(c))).ok_or("An area has one of the colours offered.")?;
     let corner = |p: &Value| -> Result<(f64, f64), String> {
         let a = p.as_array().filter(|a| a.len() == 2).ok_or("A corner of an area is a pair of numbers.")?;
@@ -309,7 +308,7 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
     let named: HashSet<Uuid> = m.items["links"].as_array().into_iter().flatten().filter(|l| l["start"]["place"].is_string()).filter_map(|l| l["target"].as_str()?.parse().ok()).collect();
     let store = app.store.clone();
     let places = tokio::task::spawn_blocking(move || named.into_iter().filter_map(|id| Some((id.to_string(), store.map(id)?.items["places"].clone()))).collect::<HashMap<String, Value>>()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
-    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
+    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "picture": m.picture, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
 }
 
 /// What a viewer who is no administrator gets of the items: only the cameras their own login may read, and a link
@@ -446,14 +445,9 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
     parts
 }
 
-/// Writes a new map, unless there are as many as there may be or one has its name.
-fn write_new(app: &App, m: &mut Map) -> Result<(), ApiError> {
-    write_new_in(&app.store, m, None)
-}
-
-/// With a picture (a copy): the room the pictures take is asked here, under the same lock that writes it, and the map and
+/// Writes a new map, unless there are as many as there may be or one has its name. With a picture (a copy): the room the pictures take is asked here, under the same lock that writes it, and the map and
 /// its picture are written in one transaction.
-fn write_new_in(store: &crate::store::Store, m: &mut Map, picture: Option<&(String, Vec<u8>)>) -> Result<(), ApiError> {
+fn write_new(store: &crate::store::Store, m: &mut Map, picture: Option<&(String, Vec<u8>)>) -> Result<(), ApiError> {
     let _editing = store.editing();
     let all = store.map_heads();
     if all.len() >= MAPS_AT_MOST {
@@ -469,7 +463,7 @@ fn write_new_in(store: &crate::store::Store, m: &mut Map, picture: Option<&(Stri
             if count >= PICTURES_COUNT_AT_MOST || size + i64::try_from(data.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST {
                 return Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first."));
             }
-            kept(store.try_save_map_with_picture(m, (mime.as_str(), data.as_slice())))
+            kept(store.try_save_map_with_picture(m, Some((mime.as_str(), data.as_slice()))))
         }
     }
 }
@@ -495,10 +489,14 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Map created", &named, &e); e };
     let names = role_names(&app, &me).await.map_err(&refused)?;
     let mut m = shaped(asked, &Map::default(), &names, true).map_err(&refused)?;
-    let written = write_new(&app, &mut m);
+    let written = write_new(&app.store, &mut m, None);
     note(&app, &who, "Map created", &format!("{}: {}", m.name, words(&m, &names)), &written);
     written?;
     Ok(Json(json!(m)))
+}
+
+fn changed_meanwhile() -> ApiError {
+    conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))
 }
 
 /// `PUT /api/viewitems/maps/{id}`: a map changed.
@@ -518,7 +516,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
         let _editing = app.store.editing();
         match app.store.map(id) {
             None => Err(not_found(WHAT)),
-            Some(now) if now.modified != before.modified => Err(conflict(format!("{WHAT} was changed by somebody else meanwhile. {OPEN_AGAIN}"))),
+            Some(now) if now.modified != before.modified => Err(changed_meanwhile()),
             _ if app.store.map_heads().iter().any(|x| x.0 != id && x.1.eq_ignore_ascii_case(&m.name)) => Err(conflict(format!("A map named “{}” exists already.", m.name))),
             _ => kept(app.store.try_save_map(&mut m)),
         }
@@ -554,7 +552,7 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     }
     let store = app.store.clone();
     let (written, m) = tokio::task::spawn_blocking(move || {
-        let written = write_new_in(&store, &mut m, picture.as_ref());
+        let written = write_new(&store, &mut m, picture.as_ref());
         (written, m)
     })
     .await
@@ -643,11 +641,18 @@ fn picture_checked(bytes: &[u8]) -> Result<(&'static str, u32, u32), String> {
     Ok((mime, w, h))
 }
 
-/// `PUT /api/viewitems/maps/{id}/picture`: the picture of a floor plan, as the bytes of the file in the body. Sets or replaces.
-pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> R {
+/// The `modified` of the map a picture is set on or taken from, as the page read it: a query value, because the body is
+/// the file. One that cannot be read is none.
+fn seen_modified(asked: &HashMap<String, String>) -> Result<DateTime<Utc>, ApiError> {
+    super::must_name_modified(asked.get("modified").and_then(|m| m.parse().ok()))
+}
+
+/// `PUT /api/viewitems/maps/{id}/picture?modified=`: the picture of a floor plan, as the bytes of the file in the body. Sets or replaces.
+pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(asked): Query<HashMap<String, String>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> R {
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
     let before = app.store.map(id).ok_or_else(|| { let e = not_found(WHAT); note_refused(&app, &who, "Map picture set", &id.to_string(), &e); e })?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map picture set", &before.name, &e); e };
+    let seen = seen_modified(&asked).map_err(&refused)?;
     // Bytes, not a form: a page of another site cannot send this type without asking first.
     if headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/octet-stream") {
         return Err(refused(fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The picture is sent as the bytes of the file, with Content-Type: application/octet-stream.")));
@@ -665,11 +670,12 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
         let has = old > 0;
         match store.map(id) {
             None => Err(not_found(WHAT)),
+            Some(m) if m.modified != seen => Err(changed_meanwhile()),
             Some(_) if !has && count >= PICTURES_COUNT_AT_MOST => Err(conflict(format!("There are {PICTURES_COUNT_AT_MOST} pictures already, the most there may be."))),
             Some(_) if size - old + i64::try_from(bytes.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
             Some(mut m) => {
                 m.picture = Uuid::new_v4().simple().to_string();
-                kept(store.try_save_map_with_picture(&mut m, (mime, &bytes[..]))).map(|()| m)
+                kept(store.try_save_map_with_picture(&mut m, Some((mime, &bytes[..])))).map(|()| m)
             }
         }
     })
@@ -679,18 +685,20 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
     Ok(Json(json!(written?)))
 }
 
-/// `DELETE /api/viewitems/maps/{id}/picture`: the picture away; the cameras and links stay where they are.
-pub async fn picture_remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
+/// `DELETE /api/viewitems/maps/{id}/picture?modified=`: the picture away; the cameras and links stay where they are.
+pub async fn picture_remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(asked): Query<HashMap<String, String>>) -> R {
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
     let before = app.store.map(id).ok_or_else(|| { let e = not_found(WHAT); note_refused(&app, &who, "Map picture removed", &id.to_string(), &e); e })?;
+    let seen = seen_modified(&asked).inspect_err(|e| note_refused(&app, &who, "Map picture removed", &before.name, e))?;
     let written = {
         let _editing = app.store.editing();
         match app.store.map(id) {
             None => Err(not_found(WHAT)),
-            Some(mut m) => kept(app.store.try_delete_map_picture(id)).and_then(|()| {
+            Some(m) if m.modified != seen => Err(changed_meanwhile()),
+            Some(mut m) => {
                 m.picture = String::new();
-                kept(app.store.try_save_map(&mut m)).map(|()| m)
-            }),
+                kept(app.store.try_save_map_with_picture(&mut m, None)).map(|()| m)
+            }
         }
     };
     note(&app, &who, "Map picture removed", &before.name, &written);

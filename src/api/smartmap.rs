@@ -9,14 +9,12 @@ use axum::http::Method;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
 
+use super::maps::{LATITUDE_AT_MOST, RANGE_AT_MOST_GEO};
 use super::viewing::may;
 use super::{not_too_often, App, Me, R};
 use crate::report::natural;
 
 const READ_A_MINUTE: u32 = 60;
-/// As `maps.rs` takes a place and a view cone of a geographic map.
-const LATITUDE_AT_MOST: f64 = 85.0511;
-const RANGE_AT_MOST: f64 = 10_000.0;
 /// More tile servers than this, or a longer address, are left out.
 const SERVERS_AT_MOST: usize = 50;
 const ADDRESS_AT_MOST: usize = 1000;
@@ -39,7 +37,7 @@ fn degrees(v: &Value) -> Option<f64> {
 /// A whole turn stays 360 (it is a circle, not nothing).
 fn cone(camera: &Value) -> Option<Value> {
     let round = |v: f64| (v * 10.0).round() / 10.0;
-    let range = camera["coverageDepth"].as_f64().filter(|d| d.is_finite() && *d > 0.0)?.min(RANGE_AT_MOST);
+    let range = camera["coverageDepth"].as_f64().filter(|d| d.is_finite() && *d > 0.0)?.min(RANGE_AT_MOST_GEO);
     let angle = degrees(&camera["coverageFieldOfView"])?.abs();
     if angle == 0.0 {
         return None;

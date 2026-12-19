@@ -35,6 +35,7 @@ Viewing:
   assign and comment.
 - **[Dashboards](../../viewing/dashboards/)**: buttons, a clock, the open alarms, states and inputs and outputs in a
   tab or a cell of a view.
+- **[Maps](../../viewing/maps/)**: floor plans and geographic maps with cameras, areas and links, in a tab.
 - **[Smart bar](../smart-bar/)**: one key (**Ctrl+K**) finds cameras, groups, views, alarms, pages and commands
   in both modes, and goes there.
 

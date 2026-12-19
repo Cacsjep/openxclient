@@ -6,16 +6,15 @@ import { h, fill, icon, toast, byNameOf, matches, findToggle } from './util.js';
 import { get, post, put, del, putFile } from './api.js';
 import { S, onReset, isAdminRole } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said, working } from './ui.js';
+import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { pickThings, THINGS, THINGS_AT_MOST } from './mapthings.js';
-import { floorPlan } from './floorplan.js';
+import { floorPlan, CAMERAS_AT_MOST } from './floorplan.js';
 import { pictureOf } from './mapview.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
-/** As api\maps.rs takes them. */
-const CAMERAS_AT_MOST = 500;
+/** As api\maps.rs takes it. */
 export const PICTURE_AT_MOST = 6 * 1024 * 1024;
 
 // ---------- the list as last read: read when the tree first shows it and after every change
@@ -84,11 +83,6 @@ const mapActions = (m) => [
 ];
 
 // ---------- actions
-
-const askName = (title, start, label, run) => {
-  const field = h('ak-field', { label: 'Name', value: start, maxlength: '256' });
-  return formDialog({ title, body: [field], ready: () => setTimeout(() => field.focus?.(), 60), primary: { label, run: () => run(String(field.value || '').trim()) } });
-};
 
 export function newFloorPlan() {
   return askName('New floor plan', '', 'Create', async (name) => {
@@ -181,6 +175,7 @@ export function mapPage(main, { chrome, param: id }) {
   let gone = false;
   let over = false;
   shownId = id;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const body = h('div', {});
   const edits = pageEdits({ item: () => item, undo: () => paint(), word: (key) => ({ name: 'The name', roles: 'Who sees it', items: 'The plan' }[key] || key),
     async write(changes, saved) {
@@ -191,7 +186,8 @@ export function mapPage(main, { chrome, param: id }) {
       const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
       saved();
       item = r;
-      if ('items' in changes) plan?.load(r.items); // as the service kept it
+      // As the service kept it, unless the plan was changed meanwhile (or something is being dragged): that stays and is the next save's.
+      if ('items' in changes && plan && same(plan.items(), changes.items)) plan.load(r.items);
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
       loadMaps();
     } });
@@ -212,11 +208,15 @@ export function mapPage(main, { chrome, param: id }) {
   renamed = async (changed) => {
     if (changed !== id || !main.isConnected) return;
     if (!edits.dirty()) return read();
-    // The changes stay; the name and `modified` are the new ones, so that Save does not meet a conflict.
+    // The changes stay. `modified` is the new one, so that Save does not meet a conflict, but only when what a save
+    // writes over is as it was: what somebody else changed on the map or of its roles meanwhile meets the conflict.
     try {
       const r = await get(`viewitems/maps/${id}`);
       if (over || !item) return undefined;
-      item = { ...item, name: r.map.name, modified: r.map.modified };
+      const another = r.map.picture !== item.picture;
+      const ours = same([item.items, item.roles], [r.map.items, r.map.roles]);
+      item = { ...item, name: r.map.name, ...(ours ? { modified: r.map.modified, picture: r.map.picture } : {}) };
+      if (ours && another) { plan?.pictureChanged(item); drawTools(); }
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
     } catch { /* the map is read again at the next save or open */ }
     return undefined;
@@ -227,7 +227,9 @@ export function mapPage(main, { chrome, param: id }) {
     h('button', { class: 'pill', type: 'button', onclick: () => deleteMap(item) }, 'Delete'),
   ];
 
-  // The picture is its own request: it takes effect at once, and the map's `modified` it gives is the one the next save names.
+  // The picture is its own request: it takes effect at once, names the map it was made from as a save does, and the `modified` it
+  // gives is the one the next save names.
+  const pictureAt = () => `viewitems/maps/${id}/picture?modified=${encodeURIComponent(item.modified)}`;
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true });
   file.addEventListener('change', async () => {
     const f = file.files?.[0];
@@ -235,7 +237,7 @@ export function mapPage(main, { chrome, param: id }) {
     if (!f) return;
     if (f.size > PICTURE_AT_MOST) return toast(`A floor plan picture is at most ${PICTURE_AT_MOST / 1024 / 1024} MB.`, { kind: 'bad' });
     try {
-      const r = await putFile(`viewitems/maps/${id}/picture`, f);
+      const r = await putFile(pictureAt(), f);
       if (over) return undefined;
       item = { ...item, picture: r.picture, modified: r.modified };
       plan?.pictureChanged(item);
@@ -253,7 +255,7 @@ export function mapPage(main, { chrome, param: id }) {
   }
   async function removePicture() {
     try {
-      const r = await del(`viewitems/maps/${id}/picture`);
+      const r = await del(pictureAt());
       if (over) return;
       item = { ...item, picture: r.picture, modified: r.modified };
       plan?.pictureChanged(item);

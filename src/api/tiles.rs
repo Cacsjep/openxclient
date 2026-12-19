@@ -9,6 +9,7 @@
 //! the customer's own network may be named; a name that changes its address still has to show a certificate for it.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -167,6 +168,8 @@ enum Expect {
     Raster,
     Vector,
     Json,
+    /// The JSON of a style, passed on without the addresses in it.
+    Style,
     Png,
 }
 
@@ -181,7 +184,7 @@ impl Expect {
             (Expect::Raster, "image/webp") => Some("image/webp"),
             (Expect::Raster, "image/avif") => Some("image/avif"),
             (Expect::Vector, "application/x-protobuf" | "application/protobuf" | "application/vnd.mapbox-vector-tile" | "application/octet-stream" | "binary/octet-stream") => Some("application/x-protobuf"),
-            (Expect::Json, "application/json" | "text/json" | "text/plain" | "application/octet-stream") => Some("application/json"),
+            (Expect::Json | Expect::Style, "application/json" | "text/json" | "text/plain" | "application/octet-stream") => Some("application/json"),
             _ => None,
         }
     }
@@ -197,7 +200,10 @@ pub fn cache_control(value: &str) -> Option<String> {
     }
     let capped = |t: &str, name: &str| -> Option<String> {
         let (n, v) = t.split_once('=')?;
-        n.trim().eq_ignore_ascii_case(name).then(|| format!("{name}={}", v.trim().trim_matches('"').parse::<u64>().map_or(KEEP_AT_MOST, |s| s.min(KEEP_AT_MOST))))
+        let v = v.trim().trim_matches('"');
+        // A number too large to read is the most; what is no number of seconds ("-1") allows nothing to be kept.
+        let seconds = if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) { v.parse::<u64>().map_or(KEEP_AT_MOST, |s| s.min(KEEP_AT_MOST)) } else { 0 };
+        n.trim().eq_ignore_ascii_case(name).then(|| format!("{name}={seconds}"))
     };
     let mut tokens: Vec<String> = vec![];
     for t in value.split(',').map(str::trim) {
@@ -240,7 +246,7 @@ struct Fetched {
 
 /// A provider's 204 is a tile with nothing in it (an empty vector tile has no content type): passed on empty.
 fn empty_answer(status: StatusCode, expect: Expect) -> bool {
-    status == StatusCode::NO_CONTENT && expect != Expect::Json
+    status == StatusCode::NO_CONTENT && !matches!(expect, Expect::Json | Expect::Style)
 }
 
 /// A word for the log about why no tile came: never the address (it may hold the key), never the provider's text.
@@ -264,8 +270,39 @@ fn without_key(v: &mut Value, key: &str) {
     }
 }
 
-/// One call to a provider. The error is the sentence for the page.
-async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<String>, expect: Expect, key: Option<String>) -> Result<Fetched, ApiError> {
+/// Takes the provider's addresses out of a style. The page puts its own in their place (`mapmath.restyle`) and needs to
+/// know only that a source is a vector one and that there are glyphs and a sprite.
+fn without_addresses(style: &mut Value) {
+    for source in style.get_mut("sources").and_then(Value::as_object_mut).into_iter().flat_map(|s| s.values_mut()).filter_map(Value::as_object_mut) {
+        source.retain(|k, v| !matches!(k.as_str(), "url" | "urls" | "tiles") && !(k == "data" && v.is_string()));
+    }
+    for part in ["glyphs", "sprite"] {
+        if let Some(v) = style.get_mut(part) {
+            *v = match v {
+                Value::String(s) if !s.is_empty() => json!("given"),
+                Value::Array(_) => json!(["given"]),
+                _ => Value::Null,
+            };
+        }
+    }
+}
+
+/// The content of a gzip body, at most `BYTES_AT_MOST` of it: nothing past that is unpacked.
+fn unpacked(body: &[u8]) -> Result<Vec<u8>, Unpack> {
+    let mut out = vec![];
+    flate2::read::MultiGzDecoder::new(body).take(BYTES_AT_MOST as u64 + 1).read_to_end(&mut out).map_err(|_| Unpack::Broken)?;
+    if out.len() > BYTES_AT_MOST { Err(Unpack::TooLarge) } else { Ok(out) }
+}
+
+#[derive(Debug, PartialEq)]
+enum Unpack {
+    Broken,
+    TooLarge,
+}
+
+/// One call to a provider. The error is the sentence for the page; the log has a failure of an entry that is `kept` only.
+async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<String>, expect: Expect, key: Option<String>, kept: bool) -> Result<Fetched, ApiError> {
+    let trouble = |why: &str| if kept { said_once(&entry, why) };
     let Some(client) = CLIENTS[usize::from(entry.allow_untrusted)].as_ref() else {
         return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The service could not set up its connection to tile servers"));
     };
@@ -276,11 +313,11 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
     let mut answer = match request.send().await {
         Ok(a) => a,
         Err(e) if crate::milestone::is_untrusted(&e) => {
-            said_once(&entry, "its certificate is not trusted");
+            trouble("its certificate is not trusted");
             return Err(fail(StatusCode::BAD_GATEWAY, "The certificate of the tile server is not trusted. An administrator can allow it under Tile Servers."));
         }
         Err(e) => {
-            said_once(&entry, if e.is_timeout() { "no answer in time" } else { "not reached" });
+            trouble(if e.is_timeout() { "no answer in time" } else { "not reached" });
             return Err(fail(StatusCode::BAD_GATEWAY, if e.is_timeout() { "The tile server did not answer in time." } else { "The tile server could not be reached." }));
         }
     };
@@ -297,7 +334,7 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
     }
     if !status.is_success() {
         if !matches!(status.as_u16(), 404 | 410) {
-            said_once(&entry, &format!("status {}", status.as_u16()));
+            trouble(&format!("status {}", status.as_u16()));
         }
         return Err(match status.as_u16() {
             300..=399 => fail(StatusCode::BAD_GATEWAY, "The tile server sends the request on to another address, which is not followed."),
@@ -309,8 +346,18 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
     }
     let content_type = answer.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).and_then(|c| expect.accepts(c));
     let Some(content_type) = content_type else {
-        said_once(&entry, "not a tile");
+        trouble("not a tile");
         return Err(fail(StatusCode::BAD_GATEWAY, "The tile server did not answer with a tile."));
+    };
+    // The client asks for no encoding; a server of stored vector tiles packs them all the same.
+    let encoding = answer.headers().get_all(header::CONTENT_ENCODING).iter().map(|v| v.to_str().unwrap_or("?").trim().to_ascii_lowercase()).collect::<Vec<_>>().join(",");
+    let packed = match encoding.as_str() {
+        "" | "identity" => false,
+        "gzip" | "x-gzip" => true,
+        _ => {
+            trouble("packed in a way that is not read");
+            return Err(fail(StatusCode::BAD_GATEWAY, "The tile server packs its answers in a way that is not read here. Only gzip is."));
+        }
     };
     let too_large = || fail(StatusCode::BAD_GATEWAY, format!("An answer of the tile server is larger than {} MiB, which is not passed on.", BYTES_AT_MOST / 1024 / 1024));
     if answer.content_length().is_some_and(|n| n > BYTES_AT_MOST as u64) {
@@ -327,15 +374,27 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
             }
             Ok(None) => break,
             Err(_) => {
-                said_once(&entry, "broke off");
+                trouble("broke off");
                 return Err(fail(StatusCode::BAD_GATEWAY, "The tile server did not answer in time."));
             }
         }
     }
-    if expect == Expect::Json {
+    if packed && !body.is_empty() {
+        body = unpacked(&body).map_err(|e| match e {
+            Unpack::TooLarge => too_large(),
+            Unpack::Broken => {
+                trouble("not a tile");
+                fail(StatusCode::BAD_GATEWAY, "The tile server did not answer with a tile.")
+            }
+        })?;
+    }
+    if matches!(expect, Expect::Json | Expect::Style) {
         let mut json: Value = serde_json::from_slice(&body).map_err(|_| fail(StatusCode::BAD_GATEWAY, "The tile server did not answer with a tile."))?;
         if let Some(key) = key.as_deref() {
             without_key(&mut json, key);
+        }
+        if expect == Expect::Style {
+            without_addresses(&mut json);
         }
         body = serde_json::to_vec(&json).map_err(|_| too_large())?;
     }
@@ -352,15 +411,18 @@ fn key_missing(template: &str, key: Option<&str>) -> bool {
 /// place back.
 async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, (own, tag): (Own, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
     let key = app.store.tile_key(entry.id);
-    call_with(me, entry, key, template, values, (own, tag), expect).await
+    let id = entry.id;
+    let got = call_with(me, entry, key, template, values, (own, tag, true), expect).await?;
+    crate::log::recovered("maps", &format!("tiles {id}"), "a tile server");
+    Ok(got)
 }
 
-/// `call` with the key given: an entry that is not kept yet has its key with it.
-async fn call_with(me: &Me, entry: TileServer, key: Option<String>, template: String, values: Vec<(&'static str, String)>, (own, tag): (Own, Option<String>), expect: Expect) -> Result<Fetched, ApiError> {
+/// `call` with the key given: an entry that is tested before it is kept (`kept` false) has its key with it, and the log
+/// says nothing of it.
+async fn call_with(me: &Me, entry: TileServer, key: Option<String>, template: String, values: Vec<(&'static str, String)>, (own, tag, kept): (Own, Option<String>, bool), expect: Expect) -> Result<Fetched, ApiError> {
     if key_missing(&template, key.as_deref()) {
         return Err(fail(StatusCode::BAD_GATEWAY, "The key of this tile server cannot be read."));
     }
-    let id = entry.id;
     let mut values = values;
     if let Some(k) = &key {
         values.push(("key", encoded(k)));
@@ -372,11 +434,9 @@ async fn call_with(me: &Me, entry: TileServer, key: Option<String>, template: St
     let slot = Slot::wait_for(&me.user, SLOT_WAIT).await.ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many tiles are being fetched at once. Wait a moment"))?;
     let mut done = EndsWithRequest(crate::log::spawn(async move {
         let _slot = slot;
-        fetch(entry, url, tag, expect, key).await
+        fetch(entry, url, tag, expect, key, kept).await
     }));
-    let got = (&mut done.0).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))??;
-    crate::log::recovered("maps", &format!("tiles {id}"), "a tile server");
-    Ok(got)
+    (&mut done.0).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The tile could not be fetched"))?
 }
 
 /// `call`, the answer passed on as it is, with what the provider allows to be kept.
@@ -404,7 +464,7 @@ const TRIED_AT: [(u32, u32, u32); 3] = [(0, 0, 0), (6, 34, 22), (12, 2234, 1420)
 fn tries(t: &TileServer) -> Vec<Try> {
     let mut all = vec![Try { what: "tile", template: t.url.clone(), values: vec![], expect: if t.kind == "vector" { Expect::Vector } else { Expect::Raster } }];
     if t.kind == "vector" {
-        all.push(Try { what: "style", template: t.style_url.clone(), values: vec![], expect: Expect::Json });
+        all.push(Try { what: "style", template: t.style_url.clone(), values: vec![], expect: Expect::Style });
         if !t.sprite_url.is_empty() {
             all.push(Try { what: "sprite", template: with_suffix(&t.sprite_url, ".json"), values: vec![], expect: Expect::Json });
         }
@@ -418,7 +478,7 @@ fn tries(t: &TileServer) -> Vec<Try> {
 /// One part of the test; what is wrong with it as a sentence.
 async fn ask_one(me: &Me, t: &TileServer, key: Option<String>, own: &Own, one: Try) -> Result<Fetched, String> {
     let Try { what, template, values, expect } = one;
-    let ask = |values| call_with(me, t.clone(), key.clone(), template.clone(), values, (own.clone(), None), expect);
+    let ask = |values| call_with(me, t.clone(), key.clone(), template.clone(), values, (own.clone(), None, false), expect);
     let got = if what == "tile" {
         let mut got = Err(not_found("a tile"));
         for (z, x, y) in TRIED_AT {
@@ -535,7 +595,7 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
     let unknown = || fail(StatusCode::NOT_FOUND, "There is no such part of the style.");
     let (template, values, expect) = if ASSETS.contains(&asset.as_str()) {
         let (base, expect) = match asset.as_str() {
-            "style" => (&entry.style_url, Expect::Json),
+            "style" => (&entry.style_url, Expect::Style),
             a if a.ends_with(".png") => (&entry.sprite_url, Expect::Png),
             _ => (&entry.sprite_url, Expect::Json),
         };
@@ -661,6 +721,11 @@ mod tests {
         assert_eq!(cache_control("max-age=60").as_deref(), Some("max-age=60"));
         assert_eq!(cache_control("public, max-age=31536000, immutable").as_deref(), Some("private, max-age=3600"));
         assert_eq!(cache_control("max-age=60, s-maxage=99999").as_deref(), Some("max-age=60, s-maxage=3600"));
+        // No number of seconds allows nothing; one too large to read is the most.
+        for none in ["max-age=-1", "max-age=", "max-age=1.5", "max-age=+60", "max-age=soon"] {
+            assert_eq!(cache_control(none).as_deref(), Some("max-age=0"), "{none}");
+        }
+        assert_eq!(cache_control("max-age=99999999999999999999999").as_deref(), Some("max-age=3600"));
         assert_eq!(cache_control("immutable"), None);
         assert_eq!(cache_control("max-age=60, stale-while-revalidate=86400, stale-if-error=9, no-cache").as_deref(), Some("max-age=60, no-cache"));
         assert_eq!(cache_control("stale-while-revalidate=60"), None);
@@ -752,6 +817,22 @@ mod tests {
         without_key(&mut style, "Secret Key&3380");
         assert!(!style.to_string().contains("3380"), "{style}");
         assert_eq!(style["n"], 1);
+    }
+
+    #[test]
+    fn a_style_is_passed_on_without_the_addresses_of_the_provider() {
+        let mut style = json!({ "version": 8, "sources": { "a": { "type": "vector", "url": "https://p.example/t.json", "minzoom": 1 }, "b": { "type": "vector", "tiles": ["https://p.example/{z}/{x}/{y}"] },
+            "c": { "type": "geojson", "data": "https://p.example/d.json" }, "d": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }, "e": 5 },
+            "glyphs": "https://p.example/{fontstack}/{range}.pbf", "sprite": [{ "id": "x", "url": "https://p.example/s" }], "layers": [{ "id": "l", "source": "a" }] });
+        without_addresses(&mut style);
+        assert_eq!(style, json!({ "version": 8, "sources": { "a": { "type": "vector", "minzoom": 1 }, "b": { "type": "vector" }, "c": { "type": "geojson" }, "d": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }, "e": 5 },
+            "glyphs": "given", "sprite": ["given"], "layers": [{ "id": "l", "source": "a" }] }));
+        // One without glyphs or a sprite gets none, and what is no style is left as it is.
+        for mut other in [json!({ "layers": [] }), json!({ "sources": [], "glyphs": null }), json!([1])] {
+            let before = other.clone();
+            without_addresses(&mut other);
+            assert_eq!(other, before);
+        }
     }
 
     #[tokio::test]

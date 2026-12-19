@@ -76,6 +76,7 @@ export default defineConfig({
 						{ label: 'Snapshot and export', slug: 'viewing/export' },
 						{ label: 'Alarms', slug: 'viewing/alarms' },
 						{ label: 'Dashboards', slug: 'viewing/dashboards' },
+						{ label: 'Maps', slug: 'viewing/maps' },
 					],
 				},
 				{

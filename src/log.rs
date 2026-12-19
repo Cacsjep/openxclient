@@ -625,6 +625,16 @@ pub fn recovered(part: &str, key: &str, what: &str) {
     }
 }
 
+/// What failed is not tried any more (it was removed): nothing is said, and nothing of it is kept.
+pub fn forget(part: &str, key: &str) {
+    TROUBLE.lock().unwrap_or_else(|e| e.into_inner()).remove(&format!("{part}/{key}"));
+}
+
+#[cfg(test)]
+pub fn in_trouble(part: &str, key: &str) -> bool {
+    TROUBLE.lock().unwrap().contains_key(&format!("{part}/{key}"))
+}
+
 // ---------- reading
 
 /// The files of the log, the oldest first, that have lines of the last `days` days; all with None.

@@ -23,9 +23,10 @@ XProtect 2026 R1 and R2. It is built and tested for 2026 only; older versions ar
 
 ## Does it replace Management Client or Smart Client?
 
-No. It covers daily administration and everyday viewing in a browser. For Smart Wall, audio, maps,
+No. It covers daily administration and everyday viewing in a browser. For Smart Wall, audio,
 smart search and much else you still need Milestone's clients. The
-[feature completeness](../../project/feature-status/) page lists item by item what is there.
+[feature completeness](../../project/feature-status/) page lists item by item what is there. OpenXClient has
+[maps](../../viewing/maps/) of its own; it does not show Smart Map.
 
 ## Does it change my XProtect system?
 

@@ -61,6 +61,9 @@ export function geoSurface({ moved = () => {} }) {
   let failed = 0; // requests of the tile server that failed since a tile last came (a missing tile, 404, is no failure)
   let failing = false; // the sentence about it is shown
   let panning = true; // the drag moves the map; off while an area is drawn by a drag
+  let doubles = true; // a double-click zooms; off while an area is drawn
+  let doublesTimer = 0;
+  let baseRead = 0; // when `viewing/mapbase` was last asked
 
   const say = (...children) => { notice.hidden = !children.length; notice.replaceChildren(...children); };
   const noEntry = () => say(h('b', {}, 'No tile server set. Add one to draw a map.'),
@@ -71,8 +74,14 @@ export function geoSurface({ moved = () => {} }) {
   async function restyleFor() {
     const entry = entryNow();
     const wanted = entry ? entry.id : `none:${theme()}`;
-    if (!map || wanted === usedId) return;
-    const mine = ++asked;
+    if (!map) return;
+    const mine = ++asked; // before the way out: the style of a theme that was left again is not drawn when it comes late
+    if (wanted === usedId) {
+      failed = 0;
+      failing = false;
+      if (entry) say(); else noEntry();
+      return;
+    }
     try {
       const style = await styleOf(entry);
       if (dead || mine !== asked) return;
@@ -87,6 +96,22 @@ export function geoSurface({ moved = () => {} }) {
       if (!dead && mine === asked) say(h('b', {}, 'The map style could not be read.'), h('small', {}, e.message));
     }
   }
+  /**
+   * Another tile server may have been made active since: its tiles are then asked of an entry that is not in use, which the service
+   * answers with 404, and MapLibre says nothing of a 404. So while tiles are asked for, the entry is read again, once a minute at most,
+   * and the map drawn anew only when it is another one.
+   */
+  async function readBaseAgain() {
+    if (performance.now() - baseRead < 60000) return;
+    baseRead = performance.now();
+    const learned = await get('viewing/mapbase').catch(() => null); // what was known stays
+    if (dead || !learned) return;
+    const before = JSON.stringify(entryNow());
+    base = learned;
+    if (JSON.stringify(entryNow()) === before) return;
+    usedId = null;
+    restyleFor();
+  }
   const themed = new MutationObserver(() => restyleFor());
   themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -95,6 +120,7 @@ export function geoSurface({ moved = () => {} }) {
   const ready = Promise.all([loadMapLibre(), get('viewing/mapbase')]).then(async ([ml, learned]) => {
     if (dead) return false;
     base = learned;
+    baseRead = performance.now();
     const entry = entryNow();
     const style = await styleOf(entry);
     if (dead) return false;
@@ -111,6 +137,7 @@ export function geoSurface({ moved = () => {} }) {
       return false;
     }
     if (!panning) map.dragPan.disable();
+    if (!doubles) map.doubleClickZoom.disable();
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.on('move', tell);
@@ -122,9 +149,10 @@ export function geoSurface({ moved = () => {} }) {
       failing = true;
       say(h('b', {}, 'The tile server did not answer. Check it under Tile Servers.'));
       // Why, in the service's own words (a certificate that is not trusted, a key refused): asked once.
-      const entry = usedId;
-      fetch(`${root()}maptiles/${encodeURIComponent(entry)}/0/0/0`).then((r) => (r.ok || r.status === 404 ? null : r.json())).then((r) => { if (r?.error && failing && !dead && entry === usedId) say(h('b', {}, r.error)); }, () => { /* the sentence above stays */ });
+      const entry = entryNow().id;
+      fetch(`${root()}maptiles/${encodeURIComponent(entry)}/0/0/0`).then((r) => (r.ok || r.status === 404 ? null : r.json())).then((r) => { if (r?.error && failing && !dead && entry === entryNow()?.id) say(h('b', {}, r.error)); }, () => { /* the sentence above stays */ });
     });
+    map.on('dataloading', (e) => { if (e.tile) readBaseAgain(); });
     map.on('data', (e) => {
       if (e.dataType !== 'source' || !e.tile) return;
       failed = 0;
@@ -145,6 +173,13 @@ export function geoSurface({ moved = () => {} }) {
     isReady: () => !!map,
     /** Whether a drag moves the map (not while a rectangle or a circle is drawn by dragging). */
     panning(on) { panning = on; if (map) { if (on) map.dragPan.enable(); else map.dragPan.disable(); } },
+    /** Whether a double-click zooms (not while an area is drawn, which it ends). On again a moment later: the click that closes a polygon may be the first of two. */
+    doubleClicks(on) {
+      doubles = on;
+      clearTimeout(doublesTimer);
+      if (!on) map?.doubleClickZoom.disable();
+      else doublesTimer = setTimeout(() => map?.doubleClickZoom.enable(), 500);
+    },
     /**
      * The wheel over `ground`, the map with the markers that lie on it: two fingers that slide on a touchpad move the map, a mouse wheel
      * and a pinch are MapLibre's, which zooms. Over a marker MapLibre would not hear of it: it is told.
@@ -197,6 +232,7 @@ export function geoSurface({ moved = () => {} }) {
       dead = true;
       themed.disconnect();
       cancelAnimationFrame(frame);
+      clearTimeout(doublesTimer);
       try { map?.remove(); } catch { /* the map was gone with its page */ }
       map = null;
     },

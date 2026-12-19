@@ -10,11 +10,12 @@ const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g
 /**
  * `groups()` answers the groups of what is known: [{ title, icon, items: [{ label, sub, icon, data }] }] (all of them; the box chooses).
  * `places(text)` (or null) answers a promise of items [{ label, sub, data }], or throws a sentence. `onPick(item, kind)` gets a choice,
- * `kind` the title of its group. `note` is the line under the list.
+ * `kind` the title of its group. `maps`: other maps are among the groups. `note` is the line under the list.
  */
-export function searchBox({ groups, places: given = null, onPick, note }) {
+export function searchBox({ groups, places: given = null, maps = false, onPick, note }) {
   let places = given;
-  const input = h('input', { type: 'search', class: 'mp-sin', placeholder: places ? 'Search places, cameras, maps' : 'Search cameras, maps', autocomplete: 'off', maxlength: '200', 'aria-label': 'Search the map', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': 'mp-search-list' });
+  const offers = () => `Search ${places ? 'places, ' : ''}cameras, ${maps ? 'maps' : 'links'}`;
+  const input = h('input', { type: 'search', class: 'mp-sin', placeholder: offers(), autocomplete: 'off', maxlength: '200', 'aria-label': 'Search the map', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': 'mp-search-list' });
   const list = h('div', { class: 'mp-sl', id: 'mp-search-list', role: 'listbox', hidden: true });
   const clear = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Clear the search', title: 'Clear', hidden: true }, mi('close'));
   const el = h('div', { class: 'mp-panel mp-search' }, h('div', { class: 'mp-sbox' }, mi('search'), input, clear), list);
@@ -75,7 +76,7 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
     } finally {
       busy = false;
     }
-    if (!list.hidden && input.value.trim() === text) draw();
+    if (!list.hidden) draw(); // also when the text is another by now: "Looking for places…" goes
   }
 
   input.addEventListener('focus', open);
@@ -96,7 +97,7 @@ export function searchBox({ groups, places: given = null, onPick, note }) {
   return {
     el, input,
     /** Places can be looked up from now on (the map found out that it has a search address). */
-    usePlaces(fn) { places = fn; input.placeholder = 'Search places, cameras, maps'; },
+    usePlaces(fn) { places = fn; input.placeholder = offers(); },
     stop() { found = null; },
   };
 }

@@ -98,7 +98,11 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     el.replaceChildren(plan.el);
     if (pos && onMap(pos, map.kind)) plan.look(pos);
     stopIo = watchIo([...new Set((map.items.things || []).filter((t) => t.type === 'inputEvents' || t.type === 'outputs').map((t) => t.item))], (states) => plan.showIo(states));
-    stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
+    stopStates = watchStates(() => {
+      if (over) return;
+      plan.refreshStates();
+      live?.view.setState({ ...cameraRow(live.camera), name: cameraName(live.camera) });
+    });
   }, (e) => {
     if (!over) say(e.status === 404 ? 'This map is gone.' : e.status === 403 ? 'This map is not shared with you.' : e.message);
   });

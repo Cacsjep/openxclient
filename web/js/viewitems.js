@@ -5,7 +5,7 @@ import { h, fill, icon, toast, byNameOf, matches, findToggle, plural } from './u
 import { get, post, put, del } from './api.js';
 import { S, onReset, isAdminRole } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { askName, confirmDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
 import { pickDialog } from './picker.js';
 import { dashboardEditor } from './dashboard.js';
 import { pageEdits } from './rules.js';
@@ -76,12 +76,6 @@ const dashActions = (d) => [
 ];
 
 // ---------- actions
-
-/** Asks a name; `run(name)` does the work while the dialog turns. */
-const askName = (title, start, label, run) => {
-  const field = h('ak-field', { label: 'Name', value: start, maxlength: '256' });
-  return formDialog({ title, body: [field], ready: () => setTimeout(() => field.focus?.(), 60), primary: { label, run: () => run(String(field.value || '').trim()) } });
-};
 
 export function newDashboard() {
   return askName('New dashboard', '', 'Create', async (name) => {

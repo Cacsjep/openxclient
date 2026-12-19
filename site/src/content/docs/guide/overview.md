@@ -77,7 +77,7 @@ search button at the foot of the rail, or **Ctrl+F**, unfolds the tree with its 
 | **Overview** | This page; no tree beside it until you search |
 | **Servers** | **Recording servers** (each with its hardware, and below a hardware its cameras), **Failover servers**, **Mobile servers**. See [Servers](../servers/). |
 | **Rules** | **Rules and events**: Rules, Time profiles, Notification profiles, the folder **Events** (user-defined, analytics and generic events), Alarm definitions and, for administrators, XVideo-Wall. See [Rules and events](../rules-events/) and [XVideo-Wall](../video-wall/). |
-| **Visuals** | Administrators only: **Dashboards**, widgets that a tab or a cell of a view shows instead of a camera. See [Dashboards](../../viewing/dashboards/). |
+| **Visuals** | Administrators only: **Dashboards**, widgets that a tab or a cell of a view shows instead of a camera. See [Dashboards](../../viewing/dashboards/). **Maps**: floor plans, geographic maps and their tile servers. See [Maps](../../viewing/maps/). |
 | **Devices** | Milestone's device groups: Cameras, Microphones, Speakers, Metadata, Inputs, Outputs. See [Devices](../devices/). |
 | **Security** | **Warnings** (users with a warning, only while there are any), **Users** (Basic users, Windows users and, for administrators, Not in any group and User groups; see [Users](../users/)), **Roles** (every role with its members; see [Roles](../roles/)) and, for administrators, **Work schedules** (see [Work schedules](../work-schedules/)). |
 | **System** | **OpenXClient** (administrators only): Reports, Activity, Log, Connection. **Milestone**: Audit log, System log, Event log, Licence and system. The page of System is for administrators; for others its button shows its tree. |

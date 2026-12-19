@@ -2,8 +2,8 @@
 //! (a raster template, or a vector style with its tiles, glyphs and sprites). Administrators only (`viewitems`). The
 //! page never learns an address to call, and never a key: a key is kept sealed (`Store::tile_key`) and sent by
 //! the service alone (`tiles.rs`); an entry says only that one is set. Every address is checked here, when it is saved
-//! and again before each call: http or https, no login in it, and never the service itself, a link-local address
-//! or the service itself. A server in the customer's own network may be named (owner's decision, 2026-12-19): an
+//! and again before each call: http or https, no login in it, and never a link-local address or the service
+//! itself. A server in the customer's own network may be named (owner's decision, 2026-12-19): an
 //! administrator sets it, and the service passes on nothing but tiles.
 
 use std::net::IpAddr;
@@ -30,8 +30,24 @@ const CHANGES_A_MINUTE: u32 = 30;
 const WHAT: &str = "This tile server";
 /// Where the service puts the key: in the address, never in a header or a body of the page.
 pub const KEY_HERE: &str = "{key}";
-/// Words that make a query name look like a key: the key belongs into the key field.
-const SECRET_NAMES: [&str; 8] = ["key", "token", "secret", "password", "passwd", "pwd", "auth", "sig"];
+/// Whether a query name says that its value is a key, which belongs into the key field. What `secret_name` knows counts
+/// anywhere in the name; the short ones only as a word or at the end of a joined one (`apikey`, `oauth`, `urlsig`),
+/// because `design` and `author` are no secrets. Words are parted by any mark or a capital letter.
+fn names_a_key(name: &str) -> bool {
+    let mut words = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && words.ends_with(|b: char| b.is_ascii_lowercase()) {
+            words.push(' ');
+        }
+        words.push(c);
+    }
+    let words = words.to_ascii_lowercase();
+    crate::milestone::secret_name(name)
+        || words.split(|c: char| !c.is_ascii_alphanumeric()).map(|w| w.trim_end_matches(|c: char| c.is_ascii_digit())).any(|w| {
+            let no_author = w.replace("authoriz", "auth").replace("authoris", "auth").replace("author", "");
+            ["key", "keys", "sig"].iter().any(|end| w.ends_with(end)) || ["signature", "passwd", "pwd"].iter().any(|part| w.contains(part)) || w == "sign" || no_author.contains("auth")
+        })
+}
 
 // ---------- addresses
 
@@ -158,8 +174,7 @@ pub fn template(raw: &str, places: &[&str], needs: &[&str], own: Option<&Own>) -
     let query = raw.split_once('?').map_or("", |(_, q)| q.split('#').next().unwrap_or(""));
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let low = name.to_ascii_lowercase();
-        if SECRET_NAMES.iter().any(|w| low.contains(w)) && value != KEY_HERE {
+        if names_a_key(name) && value != KEY_HERE {
             return Err(format!("Put the key into the key field and write {KEY_HERE} here, as the value of {name}."));
         }
     }
@@ -417,6 +432,7 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     };
     note(&app, &who, "Tile server deleted", &t.name, &written);
     written?;
+    crate::log::forget("maps", &format!("tiles {id}"));
     super::done()
 }
 
@@ -504,6 +520,16 @@ mod tests {
         assert!(ok("https://tiles.example.org/{z}/{x}/{y}?subscription-key=Real-Key-5521").is_err());
         assert!(ok("https://tiles.example.org/{z}/{x}/{y}?api_token=abc&x=1").is_err());
         assert!(ok("https://tiles.example.org/{z}/{x}/{y}?key={key}&style=a").is_ok());
+        // A name that is a secret, alone, in a word of it or joined; and names that only hold its letters.
+        for name in ["key", "KEY", "apikey", "apiKey", "api_key", "api.key", "x-api-key", "appkey", "mapKey", "key1", "keys", "accessKeyId", "Key-Pair-Id", "subscriptionkey", "subscription-key", "accesstoken", "access_token", "mapboxtoken", "tokenValue",
+            "secret", "clientsecret", "password", "passwd", "pwd", "userpwd", "pwdhash", "auth", "oauth", "authUser", "authcode", "authToken", "authorization", "Authorisation", "x-authentication", "sig", "sig2", "urlsig", "sign", "signature", "X-Amz-Signature"] {
+            let said = ok(&format!("https://tiles.example.org/{{z}}/{{x}}/{{y}}?style=a&{name}=Value-5521"));
+            assert!(said.as_ref().is_err_and(|e| e.contains("key field")), "{name}: {said:?}");
+            assert!(ok(&format!("https://tiles.example.org/{{z}}/{{x}}/{{y}}?{name}={{key}}")).is_ok(), "{name}");
+        }
+        for name in ["design", "author", "authors", "authority", "map_design", "mapDesign", "signal", "assign", "insight", "keyword", "style", "v"] {
+            assert!(ok(&format!("https://tiles.example.org/{{z}}/{{x}}/{{y}}?{name}=a")).is_ok(), "{name}");
+        }
         assert!(ok(&format!("https://tiles.example.org/{{z}}/{{x}}/{{y}}?{}", "a".repeat(2000))).is_err(), "too long");
         // The glyphs of a style and the style itself have their own places.
         assert!(template("https://fonts.example.org/{fontstack}/{range}.pbf", &["fontstack", "range", "key"], &["fontstack", "range"], None).is_ok());

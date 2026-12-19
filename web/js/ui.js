@@ -127,6 +127,12 @@ export function formDialog({ title, wide = false, body, primary, remove = null, 
   });
 }
 
+/** Asks a name in a dialog of its own; `run(name)` does the work while the dialog turns. */
+export const askName = (title, start, label, run) => {
+  const field = h('ak-field', { label: 'Name', value: start, maxlength: '256' });
+  return formDialog({ title, body: [field], ready: () => setTimeout(() => field.focus?.(), 60), primary: { label, run: () => run(String(field.value || '').trim()) } });
+};
+
 /**
  * A question before something is done. Resolves to whether it was confirmed. With `run` the
  * confirming button does the work itself: it turns while Milestone is at it, the dialog stays

@@ -14,16 +14,14 @@ import { get } from './api.js';
 import { geoSurface } from './geomap.js';
 import { searchBox } from './mapsearch.js';
 import { ITEM_ICONS, iconField, ioWord, sameKind, thingActions, thingIcon, thingWord, THINGS_AT_MOST } from './mapthings.js';
-import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREAS_AT_MOST, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween } from './mapmath.js';
-import { areaNode, draftNode, colourOf, shapeWord, rectCorners, rectBetween, moved, placeRange, radiusMost, radiusUnits } from './mapareas.js';
+import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREAS_AT_MOST, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows } from './mapmath.js';
+import { sv, areaNode, draftNode, colourOf, shapeWord, rectCorners, rectBetween, moved, placeRange, radiusMost, radiusUnits } from './mapareas.js';
 
 const SIDE = 1000; // the plan's own width in the units of the overlay
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const round = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
 const newId = () => { const b = new Uint8Array(4); crypto.getRandomValues(b); return [...b].map((x) => x.toString(16).padStart(2, '0')).join(''); };
 const polar = (cx, cy, r, deg) => [cx + r * Math.sin((deg * Math.PI) / 180), cy - r * Math.cos((deg * Math.PI) / 180)];
-const SVG = 'http://www.w3.org/2000/svg';
-const sv = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 const kindWord = (k) => CAMERA_KINDS.find(([v]) => v === k)?.[1] || 'Camera';
 const defaultAngle = (k) => CAMERA_KINDS.find(([v]) => v === k)?.[2] || 90;
 /** A copy to edit; a camera kind or link icon an earlier version stored is read as the one that replaced it. */
@@ -34,6 +32,8 @@ const copyOf = (x) => {
   for (const l of o.links || []) l.icon = linkIcon(l.icon);
   return o;
 };
+/** The most cameras of a map, as api\maps.rs takes them. */
+export const CAMERAS_AT_MOST = 500;
 export const START_RANGE = 0.15;
 /** The view cone a camera gets on a geographic map, in metres. */
 export const START_RANGE_GEO = 40;
@@ -59,7 +59,6 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   const geo = map.kind === 'geo';
   let items = copyOf(map.items || {});
   let aspect = 1000 / 640; // width over height of the picture, once it is known
-  let hasPicture = false;
   let zoom = 1;
   let selected = null; // { type: 'camera' | 'link' | 'area' | 'thing' | 'place', id }
   let dead = false;
@@ -90,7 +89,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   const draftLayer = sv('g');
   const handleLayer = sv('g');
   overlay.append(areaLayer, coneLayer, draftLayer, handleLayer);
-  const markers = h('div', { class: 'mp-markers' });
+  const markers = h('div', { class: 'mp-markers', hidden: geo }); // of a geographic map: shown by the first layout, without which no marker has a place
   if (geo) {
     surface = geoSurface({ moved: () => layout() });
     wrap.append(surface.el, overlay, bubbles, markers);
@@ -110,7 +109,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (!stage.clientWidth) return;
     if (geo) { surface.resize(); layout(); return; }
     // The plan has the room the canvas has: beside the tools, under the search row, and beside the column of the panel when there is one.
-    const base = Math.max(240, Math.min(canvas.clientWidth - 80, (canvas.clientHeight - 68) * aspect));
+    const base = Math.max(1, Math.min(canvas.clientWidth - 80, (canvas.clientHeight - 68) * aspect));
     wrap.style.width = `${Math.round(base * zoom)}px`;
     wrap.style.aspectRatio = String(aspect);
     overlay.setAttribute('viewBox', `0 0 ${SIDE} ${SIDE / aspect}`);
@@ -149,10 +148,27 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   const sideSync = () => stage.classList.toggle('side', !geo && !!rcol.querySelector(':scope > :not([hidden])'));
   const sideWatch = new MutationObserver(sideSync);
   sideWatch.observe(rcol, { childList: true, attributes: true, attributeFilter: ['hidden'], subtree: true });
-  const setZoom = (z) => { if (geo) return surface.zoomBy(z > zoom ? 1 : -1); zoom = clamp(z, 0.5, 4); size(); return undefined; };
+  /** Zooms; a plan keeps what is at `at` (a pointer), or at the middle of what is in sight, where it is. */
+  const setZoom = (z, at = null) => {
+    if (geo) { surface.zoomBy(z > zoom ? 1 : -1); return; }
+    start = null;
+    const room = canvas.getBoundingClientRect();
+    const px = at ? at.clientX : room.left + canvas.clientWidth / 2;
+    const py = at ? at.clientY : room.top + canvas.clientHeight / 2;
+    const was = wrap.getBoundingClientRect();
+    zoom = clamp(z, 0.5, 4);
+    size();
+    const now = wrap.getBoundingClientRect();
+    canvas.scrollLeft += now.left + ((px - was.left) / (was.width || 1)) * now.width - px;
+    canvas.scrollTop += now.top + ((py - was.top) / (was.height || 1)) * now.height - py;
+  };
+  let shaped = true; // a plan: the shape of its picture is known
+  let start = null; // the place asked for before that, shown again once it is known unless the user has moved by then
+  if (!geo) for (const type of ['pointerdown', 'wheel', 'keydown']) stage.addEventListener(type, () => { start = null; }, { capture: true, passive: true });
   /** Shows a place at the middle, with a zoom: where a link to this map begins (a plan: 0 to 1 and a factor; a map: longitude, latitude, zoom). */
   const look = ({ x, y, zoom: z } = {}) => {
     if (geo) { surface.ready.then(() => { if (!dead) surface.look({ x, y, zoom: z }); }); return; }
+    start = shaped ? null : { x, y, zoom: z };
     if (Number.isFinite(z)) zoom = clamp(z, 0.5, 4);
     size();
     if (Number.isFinite(x) && Number.isFinite(y)) {
@@ -163,13 +179,13 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   const setPicture = () => {
     if (geo) return;
     const url = pictureUrl(map);
-    hasPicture = !!url;
     img.hidden = !url;
     blank.hidden = !!url;
     blank.replaceChildren(...(url ? [] : [h('span', {}, editing ? 'No picture yet. Choose one to draw the plan on.' : 'This plan has no picture.')]));
+    shaped = !url;
     if (!url) { aspect = 1000 / 640; size(); return; }
-    img.onload = () => { if (dead) return; if (img.naturalWidth && img.naturalHeight) aspect = img.naturalWidth / img.naturalHeight; size(); };
-    img.onerror = () => { if (dead) return; hasPicture = false; img.hidden = true; blank.hidden = false; blank.replaceChildren(h('span', {}, 'The picture could not be loaded.')); };
+    img.onload = () => { if (dead) return; if (img.naturalWidth && img.naturalHeight) aspect = img.naturalWidth / img.naturalHeight; shaped = true; if (start) look(start); else size(); };
+    img.onerror = () => { if (dead) return; start = null; img.hidden = true; blank.hidden = false; blank.replaceChildren(h('span', {}, 'The picture could not be loaded.')); };
     img.src = url;
   };
 
@@ -213,7 +229,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   /** The handles of the chosen camera: range at the middle of the arc, width at its end, a stick beyond it that turns (none of the last two at 360). */
   function handlesEl(c) {
     const g = sv('g', { class: 'mp-hands' });
-    const k = geo ? 1 : SIDE / Math.max(240, wrap.offsetWidth || 700);
+    const k = geo ? 1 : SIDE / (wrap.offsetWidth || 700);
     const [cx, cy] = at(c);
     const r = Math.max(reach(c), geo ? 12 : 0);
     const full = c.cone.angle >= 360;
@@ -351,21 +367,34 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
 
   function drawMarkers() {
     hideCard();
-    // The markers are made anew: the one that had the keyboard gets it back (a bubble by its place in the row).
+    // The markers are made anew: the one that had the keyboard gets it back (a bubble's is kept by `layout`).
     const active = document.activeElement;
-    const had = markers.contains(active) ? { id: active.dataset?.id } : bubbles.contains(active) ? { bubble: [...bubbles.children].findIndex((b) => b.contains(active)) } : null;
+    const had = markers.contains(active) ? active.dataset?.id : '';
     markers.replaceChildren(...items.cameras.map(cameraMarker), ...items.links.map(linkMarker), ...items.things.map(thingMarker));
     if (geo) layout(); else queueLabels();
     if (!had) return;
-    const again = had.id ? markers.querySelector(`[data-id="${CSS.escape(had.id)}"]`) : bubbles.children[had.bubble]?.firstElementChild;
+    const again = markers.querySelector(`[data-id="${CSS.escape(had)}"]`);
     const target = again && !again.closest('[hidden]') ? again : stage;
     target.focus({ preventScroll: true });
+  }
+
+  /** The bubbles made anew: the keyboard goes from one that had it to where its first camera is now, in a bubble or by itself. */
+  function drawBubbles(clusters) {
+    const active = bubbles.contains(document.activeElement) ? document.activeElement : null;
+    const first = active?.dataset.first;
+    const keys = active?.matches(':focus-visible'); // not after a press of the mouse: a camera with the focus shows its card
+    bubbles.replaceChildren(...clusters.map(bubble));
+    if (!active) return;
+    const i = clusters.findIndex((g) => g.ids.includes(first));
+    const target = !keys ? null : i >= 0 ? bubbles.children[i].firstElementChild : markers.querySelector(`[data-id="${CSS.escape(first)}"]`);
+    (target || stage).focus({ preventScroll: true });
   }
 
   /** A geographic map: every marker where its place is on the screen now, the cameras that lie close together as a bubble with their number. */
   function layout() {
     if (dead || !surface?.isReady()) return;
     overlay.setAttribute('viewBox', `0 0 ${stage.clientWidth} ${stage.clientHeight}`);
+    markers.hidden = false;
     const zoomNow = surface.zoom();
     stage.classList.toggle('far', zoomNow < 13);
     const points = zoomNow < CLUSTER_ENDS_AT ? items.cameras.map((c) => { const [px, py] = surface.project(c.x, c.y); return { id: c.id, px, py }; }) : [];
@@ -383,7 +412,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (sig !== clusterSig) {
       clusterSig = sig;
       hideCard();
-      bubbles.replaceChildren(...clusters.map(bubble));
+      drawBubbles(clusters);
     }
     [...bubbles.children].forEach((b, i) => { b.style.left = `${clusters[i].x}px`; b.style.top = `${clusters[i].y}px`; });
     const sc = surface.scale();
@@ -398,7 +427,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     const members = g.ids.map(cameraOf).filter(Boolean);
     const worst = worstOf(members.map((c) => state(c.camera)));
     const d = 34 + Math.min(members.length, 12) * 1.6;
-    const b = h('button', { type: 'button', class: 'mp-cl', title: 'Press to zoom in', style: `width:${d}px;height:${d}px`, 'aria-label': `${members.length} cameras${worst === 'down' ? ', one has no connection' : worst === 'warn' ? ', one is not fully online' : ''}, press to zoom in` },
+    const b = h('button', { type: 'button', class: 'mp-cl', dataset: { first: g.ids[0] }, title: 'Press to zoom in', style: `width:${d}px;height:${d}px`, 'aria-label': `${members.length} cameras${worst === 'down' ? ', one has no connection' : worst === 'warn' ? ', one is not fully online' : ''}, press to zoom in` },
       String(members.length), worst ? h('i', { class: `mp-pip ${worst}` }) : null);
     const box = h('div', { class: 'mp-pm' }, b);
     b.addEventListener('click', () => { hideCard(); surface.fit(boundsOf(members), { max: 19 }); });
@@ -413,6 +442,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       let moved = false;
       button.setPointerCapture(e.pointerId);
       const move = (m) => {
+        if (geo && !surface.isReady()) return;
         if (!moved && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 5) return;
         if (!moved) { moved = true; dragging = true; hideCard(); choose({ type, id: item.id }); }
         const r = wrap.getBoundingClientRect();
@@ -437,6 +467,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
       if (by) {
         e.preventDefault();
+        if (geo && !surface.isReady()) return;
         if (geo) { const [px, py] = surface.project(item.x, item.y); [item.x, item.y] = surface.unproject(px + by[0], py + by[1]).map((v) => rd(v)); } else {
           item.x = round(clamp(item.x + by[0], 0, 1));
           item.y = round(clamp(item.y + by[1], 0, 1));
@@ -445,7 +476,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
         if (geo) layout(); else drawCones();
         panel?.sync();
         tell();
-      } else if (e.key === 'Delete') { e.preventDefault(); remove(); }
+      } else if (e.key === 'Delete' && !drawTool) { e.preventDefault(); choose({ type, id: item.id }); remove(); } // the one with the keyboard, whatever was chosen; nothing is chosen after it, so the stage removes no other
     });
   }
 
@@ -519,9 +550,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (geo) layout(); else drawCones(); // a chosen camera is not in a bubble
     if (same && panel) panel.sync(); else drawPanel();
     if (next?.type === 'area') stage.focus({ preventScroll: true }); // the keys of an area are the stage's
-    onSelect(selected);
   }
-  let onSelect = () => {};
 
   function remove() {
     if (!selected) return;
@@ -533,32 +562,30 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     tell();
   }
 
-  /** The place of the i-th of some cameras dropped at (x, y): a little apart, so that none hides another. */
-  function spot(x, y, i) {
-    if (!geo) return [round(clamp(x + i * 0.03, 0, 1)), round(clamp(y + i * 0.03, 0, 1))];
-    const [px, py] = surface.project(x, y);
-    return surface.unproject(px + i * 30, py + i * 30).map((v) => rd(v));
-  }
-
-  /** The first place from (x, y) on where no other item lies. */
-  function freeSpot(x, y) {
-    const all = [...items.cameras, ...items.links, ...items.things];
-    const near = ([px, py]) => all.some((o) => { if (!geo) return Math.abs(o.x - px) < 0.02 && Math.abs(o.y - py) < 0.02; const [a, b] = surface.project(o.x, o.y); const [c, d] = surface.project(px, py); return Math.hypot(a - c, b - d) < 24; });
-    for (let i = 0; i < 12; i++) { const p = spot(x, y, i); if (!near(p)) return p; }
-    return spot(x, y, 0);
+  /** The places of `n` new items at (x, y): in rows a little apart, on the plan or in what is in sight of the map, and (`free`) on no other item. */
+  function spots(x, y, n, free = true) {
+    const all = free ? [...items.cameras, ...items.links, ...items.things] : [];
+    if (!geo) return placesInRows(n, x, y, 0.03, 0.03 * aspect, [0, 0, 1, 1], all.map((o) => [o.x, o.y])).map((p) => p.map((v) => round(v)));
+    const [w, ht] = surface.size();
+    const [left, top] = surface.project(-180, 90); // the edge of the world, which may lie in sight
+    const [right, bottom] = surface.project(180, -90);
+    const box = [Math.max(0, left), Math.max(0, top), Math.min(w, right), Math.min(ht, bottom)];
+    return placesInRows(n, ...surface.project(x, y), 30, 30, box, all.map((o) => surface.project(o.x, o.y))).map((p) => surface.unproject(...p).map((v) => rd(v)));
   }
 
   /** The icon all cameras of a kind have been given, for one that is added. */
   const iconOfKind = (kind) => { const same = items.cameras.filter((c) => c.kind === kind); return same.length && same[0].icon && same.every((c) => c.icon === same[0].icon) ? { icon: same[0].icon } : {}; };
 
-  function addCameras(devices, x, y) {
+  /** Cameras put at (x, y); one that was dropped lies exactly where it was let go (`exact`), several in rows round it. */
+  function addCameras(devices, x, y, exact = false) {
     const have = new Set(items.cameras.map((c) => c.camera));
     const fresh = devices.filter((d) => !have.has(d.id));
     if (!fresh.length) { toast(devices.length === 1 ? 'This camera is on the plan already.' : 'These cameras are on the plan already.', { kind: 'warn' }); return; }
     if (geo && !surface.isReady()) return;
-    if (items.cameras.length + fresh.length > 500) { toast('A map holds at most 500 cameras.', { kind: 'bad' }); return; }
+    if (items.cameras.length + fresh.length > CAMERAS_AT_MOST) { toast(`A map holds at most ${CAMERAS_AT_MOST} cameras.`, { kind: 'bad' }); return; }
+    const places = spots(x, y, fresh.length, !exact || fresh.length > 1);
     fresh.forEach((d, i) => {
-      const [px, py] = spot(x, y, i);
+      const [px, py] = places[i];
       items.cameras.push({ id: newId(), camera: d.id, kind: 'default', x: px, y: py, ...iconOfKind('default') });
       learn(d.id, d.name);
     });
@@ -587,8 +614,9 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     const here = viewNow();
     if (!here) { toast('The map is not drawn yet.', { kind: 'warn' }); return; }
     if (items.things.length + list.length > THINGS_AT_MOST) { toast(`A map holds at most ${THINGS_AT_MOST} other items.`, { kind: 'bad' }); return; }
-    list.forEach((d) => {
-      const [x, y] = freeSpot(here.x, here.y);
+    const places = spots(here.x, here.y, list.length);
+    list.forEach((d, i) => {
+      const [x, y] = places[i];
       const same = items.things.filter((o) => sameKind(o, d));
       const own = same.length && same.every((o) => o.icon === same[0].icon) ? same[0].icon : '';
       items.things.push({ id: newId(), type: d.type, item: d.item, name: d.name, ...(d.sub ? { sub: d.sub } : {}), ...(own ? { icon: own } : {}), x, y });
@@ -627,7 +655,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       const here = surface.view(); // where the map looks now, as the plan's link goes to its middle
       [link.x, link.y] = [rd(here.x), rd(here.y)];
     }
-    [link.x, link.y] = freeSpot(link.x, link.y);
+    [[link.x, link.y]] = spots(link.x, link.y, 1);
     items.links.push(link);
     drawMarkers();
     choose({ type: 'link', id: link.id });
@@ -647,8 +675,8 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (geo) {
       if (!surface.isReady()) return;
       const [lon, lat] = surface.unproject(e.clientX - r.left, e.clientY - r.top);
-      addCameras(dragged().devices.slice(0, 50), lon, lat);
-    } else addCameras(dragged().devices.slice(0, 50), clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1));
+      addCameras(dragged().devices, lon, lat, true);
+    } else addCameras(dragged().devices, clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1), true);
   });
   stage.addEventListener('click', (e) => {
     if (performance.now() - lastDrag < 300 || (geo && surface.justPanned()) || e.target.closest('.mp-panel, button, .mp-hand, .mp-foot, .mp-areadrag')) return;
@@ -846,7 +874,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   const camsIn = (a) => camerasIn(a, items.cameras, { geo, aspect });
   const swatch = (a) => { const e = h('span', { class: 'mp-sw', 'aria-hidden': 'true' }); e.style.setProperty('--ac', colourOf(a)); return e; };
   /** What the drawing needs of the stage: the pixel of a place, the length of a metre, the size of a screen pixel in the units of the overlay. */
-  const areaCtx = () => ({ geo, side: SIDE, k: geo ? 1 : SIDE / Math.max(240, wrap.offsetWidth || 700), pt: (x, y) => at({ x, y }), metresPerPixel: (lat) => surface.metresPerPixel(lat), centre: areaCentre });
+  const areaCtx = () => ({ geo, side: SIDE, k: geo ? 1 : SIDE / (wrap.offsetWidth || 700), pt: (x, y) => at({ x, y }), metresPerPixel: (lat) => surface.metresPerPixel(lat), centre: areaCentre });
   /** The place a pointer is at: a share of the picture, or longitude and latitude; null outside the picture (unless `keep`, which holds it to the edge). */
   const dataAt = (m, keep = false) => {
     const r = wrap.getBoundingClientRect();
@@ -955,6 +983,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     draft = next ? { shape: next, points: [], cur: null } : null;
     stage.classList.toggle('drawing', !!next);
     surface?.panning(!(next === 'rect' || next === 'circle'));
+    surface?.doubleClicks(!next); // it ends a polygon
     for (const [k, b] of Object.entries(toolBtns)) b.setAttribute('aria-pressed', String(k === (next || 'select')));
     if (next && selected) choose(null);
     setHint();
@@ -1010,6 +1039,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     draft.cur = first;
     let far = false;
     const move = (m) => {
+      if (!draft?.points.length) return; // Esc took the drawing back while the hand still drags
       const p = dataAt(m, true);
       if (!p) return;
       draft.cur = p;
@@ -1022,7 +1052,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       window.removeEventListener('pointercancel', up);
       ending.delete(up);
       lastDrag = performance.now();
-      if (dead || !draft) return;
+      if (dead || !draft?.points.length) return;
       const to = draft.cur;
       if (!far || !to) { draft.points = []; draft.cur = null; drawAreas(); return; }
       if (drawTool === 'rect') {
@@ -1069,7 +1099,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (e.key === 'Delete') { e.preventDefault(); remove(); return; }
     const step = e.shiftKey ? 5 : 1;
     const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
-    if (!by || e.target !== stage) return;
+    if (!by || e.target !== stage || (geo && !surface.isReady())) return;
     e.preventDefault();
     const [cx, cy] = areaCentre(a);
     let dx;
@@ -1111,18 +1141,18 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   function areaViewPanel(a) {
     const inside = camsIn(a);
     const close = h('button', { type: 'button', class: 'mp-x', 'aria-label': 'Close the area', title: 'Close', onclick: () => choose(null) }, mi('close'));
-    const rows = inside.map((c) => {
-      const st = state(c.camera);
-      return h('button', { type: 'button', class: 'mp-row', onclick: () => jump({ type: 'camera', id: c.id }) }, h('span', { class: `mp-st ${st}` }, h('i', { class: 'mp-dot' })),
-        h('span', { class: 'grow' }, h('span', { class: 'mp-rt' }, cameraName(c.camera)), h('small', {}, STATE_WORDS[st])));
-    });
+    const parts = inside.map((c) => ({ c, dot: h('span', {}, h('i', { class: 'mp-dot' })), word: h('small', {}) }));
+    const rows = parts.map(({ c, dot, word }) => h('button', { type: 'button', class: 'mp-row', onclick: () => jump({ type: 'camera', id: c.id }) }, dot,
+      h('span', { class: 'grow' }, h('span', { class: 'mp-rt' }, cameraName(c.camera)), word)));
+    const sync = () => { for (const { c, dot, word } of parts) { const st = state(c.camera); dot.className = `mp-st ${st}`; word.textContent = STATE_WORDS[st]; } };
+    sync();
     const ids = [...new Set(inside.map((c) => c.camera))];
     const show = h('button', { type: 'button', class: 'pill small', onclick: () => fitArea(a) }, mi('fit'), 'Show');
     const grid = openGrid ? h('button', { type: 'button', class: 'pill primary', disabled: ids.length ? null : true, onclick: () => openGrid(ids, a) }, mi('grid'), 'Open as live grid') : null;
     const el = h('div', { class: 'mp-panel mp-ap mp-area-view', role: 'region', 'aria-label': `Area ${a.name}` }, h('h4', {}, swatch(a), h('span', { class: 'grow' }, a.name), close),
       h('div', { class: 'mp-note' }, inside.length ? `${countWords(inside.length)} inside` : 'No cameras in this area.'),
       rows.length ? h('div', { class: 'mp-rows' }, rows) : null, h('div', { class: 'mp-acts' }, grid, show));
-    return { el, sync() {}, focus: () => {} };
+    return { el, sync, focus: () => {} };
   }
   /** Brings an area into view: the map fits its box, a plan scrolls to its middle. */
   function fitArea(a) {
@@ -1161,14 +1191,15 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       one('rect', 'rectangle', 'Draw a rectangle area', () => setTool(drawTool === 'rect' ? null : 'rect')), one('circle', 'circle-area', 'Draw a circle area', () => setTool(drawTool === 'circle' ? null : 'circle')), h('hr'), zoomIn, zoomOut, h('hr'), fit, spotsBtn);
   } else fill(toolsEl, zoomIn, zoomOut, h('hr'), fit, spotsBtn);
   // Ctrl and the wheel zoom the plan, as on a map; the wheel alone scrolls it. A map zooms with the wheel itself.
-  if (!geo) canvas.addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.15 : -0.15)); } }, { passive: false });
+  if (!geo) canvas.addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); setZoom(zoom + (e.deltaY < 0 ? 0.15 : -0.15), e); } }, { passive: false });
 
   // ---------- search: what is on this map by name, the other maps, and (a geographic map with a search address) places
 
   const timers = new Set();
-  const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+  const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); return t; };
   const pinLayer = h('div', { class: 'mp-clusters' });
   let pin = null; // { x, y, name }: the place that was found, for a while
+  let pinTimer = 0;
   const drawPin = () => {
     pinLayer.replaceChildren();
     if (!pin || !surface?.isReady()) return;
@@ -1204,6 +1235,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'pin', data: p }));
   };
   const finder = searchBox({
+    maps: geo && !!search,
     note: geo ? 'Places come from the search address set under Visuals > Maps > Tile Servers.' : 'This box finds what is on this plan.',
     groups: () => [
       { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), sub: STATE_WORDS[state(c.camera)], icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
@@ -1219,7 +1251,9 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
         pin = { x: p.lon, y: p.lat, name: item.label.split(',')[0] };
         drawPin();
         if (p.box) surface.fit([[p.box[0], p.box[1]], [p.box[2], p.box[3]]], { max: 17 }); else surface.flyTo(p.lon, p.lat, 14);
-        later(() => { pin = null; drawPin(); }, 12000);
+        clearTimeout(pinTimer);
+        timers.delete(pinTimer);
+        pinTimer = later(() => { pin = null; drawPin(); }, 12000);
       } else if (item.data.type === 'map') search?.open(item.data.id);
       else jump(item.data);
     },
@@ -1241,14 +1275,10 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   if (editing) drawPanel();
 
   return {
-    el: stage, rcol, tools: toolsEl, canvas,
+    el: stage, rcol,
     /** What the editor holds now (a copy). */
     items: () => copyOf(items),
-    /** The chosen item: { type, id } or null. */
-    selected: () => selected,
-    onSelect: (fn) => { onSelect = fn; },
-    addTool: (button) => toolsEl.insertBefore(button, zoomIn),
-    addCameras, addPlaced, addLink, addThings, savePlace, newId, look,
+    addPlaced, addLink, addThings, savePlace, newId, look,
     /** The states of the inputs and outputs, by id. */
     showIo(states) {
       ioStates = states;
@@ -1273,9 +1303,8 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     /** Cameras put at the middle of the plan, or of what a map shows now (the keyboard's way to place them). */
     addHere(devices) {
       const here = geo ? (surface.isReady() ? surface.view() : null) : { x: 0.5, y: 0.5 };
-      if (here) addCameras(devices.slice(0, 50), here.x, here.y);
+      if (here) addCameras(devices, here.x, here.y);
     },
-    remove: () => remove(),
     /** Draws what the editor holds as `next`: after Discard, or when the page took another version. */
     load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); },
     /** A new picture (the token of the map changed). */
@@ -1291,11 +1320,10 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
         b.setAttribute('aria-label', cameraLabel(c));
       }
       if (geo) layout(); else drawCones();
-      if (!editing && selected?.type === 'area') drawPanel(); // the states in the list of the area
+      if (!editing && selected?.type === 'area') panel?.sync(); // the states in the list of the area
     },
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },
-    hasPicture: () => hasPicture,
     stop() { dead = true; cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
   };
 }

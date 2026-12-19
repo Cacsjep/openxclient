@@ -5,28 +5,27 @@ import { get } from './api.js';
 import { onReset } from './state.js';
 
 let names = new Map(); // camera id (small letters) -> name
-let read = null; // the promise of the names
+let learned = new Map(); // the same of cameras dropped from the tree, which the list of the service may not have
+let read = null; // the reading of the names that is under way
 let states = new Map(); // camera id -> { state, reason } of the cameras that are not online
 let known = false; // the states were read at least once and are complete
 let generation = 0;
-onReset(() => { generation++; names = new Map(); read = null; states = new Map(); known = false; });
+onReset(() => { generation++; names = new Map(); learned = new Map(); read = null; states = new Map(); known = false; });
 
 const lower = (id) => String(id || '').toLowerCase();
 /** The name of a camera: what the user may read, else what a drop from the tree told, else a sentence. */
 export const cameraName = (id) => names.get(lower(id)) || 'A camera that is gone, off or not yours to see';
-export const learnCamera = (id, name) => { if (id && name && !names.has(lower(id))) names.set(lower(id), String(name)); };
+export const learnCamera = (id, name) => { if (!id || !name) return; learned.set(lower(id), String(name)); if (!names.has(lower(id))) names.set(lower(id), String(name)); };
 /** Every camera the user may read, as { id, name }, by name (for choosing one to put on a map). */
 export const cameraList = () => [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
-export const cameraKnown = (id) => names.has(lower(id));
 
-/** Reads the names once (again after a failure); answers when they are in. */
+/** Reads the names as they are now; answers when they are in. The ones read before stay until then, and after a failure. */
 export function loadCameraNames() {
   if (!read) {
     const mine = generation;
     read = get('viewing/cameras').then((r) => {
-      if (mine !== generation) return;
-      for (const c of r.cameras || []) names.set(lower(c.id), c.name || '');
-    }, () => { if (mine === generation) read = null; });
+      if (mine === generation) names = new Map([...learned, ...(r.cameras || []).map((c) => [lower(c.id), c.name || ''])]);
+    }, () => { /* what was known stays */ }).finally(() => { if (mine === generation) read = null; });
   }
   return read;
 }

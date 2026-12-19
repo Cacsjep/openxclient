@@ -4,7 +4,8 @@
 import { AREA_COLOURS, RADIUS_AT_MOST_PLAN, RADIUS_AT_MOST_GEO, LATITUDE_AT_MOST } from './mapmath.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const sv = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+/** An element of a drawing. */
+export const sv = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 
 /** The colour of an area as it is drawn: the palette's own, the first when the map holds another. */
 export const colourOf = (a) => (AREA_COLOURS.includes(a.colour) ? a.colour : AREA_COLOURS[0]);
@@ -58,8 +59,6 @@ export function draftNode(d, ctx) {
 
 /** The places an area may have: 0 to 1 on a plan, the earth on a map. */
 export const placeRange = (geo) => (geo ? { x: [-180, 180], y: [-LATITUDE_AT_MOST, LATITUDE_AT_MOST] } : { x: [0, 1], y: [0, 1] });
-const clamp = (v, [a, b]) => Math.max(a, Math.min(b, v));
-export const clampPlace = (x, y, geo) => { const r = placeRange(geo); return [clamp(x, r.x), clamp(y, r.y)]; };
 export const radiusMost = (geo) => (geo ? RADIUS_AT_MOST_GEO : RADIUS_AT_MOST_PLAN);
 
 /** A copy of an area moved by (dx, dy) places, no further than its corners (or its middle) may go. */

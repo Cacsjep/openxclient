@@ -18,7 +18,7 @@ import { usersOf } from './rxlists.js';
 import { dashboardList, dashboardsError, loadDashboards, whenDashboardsChange, roleName, newDashboard } from './viewitems.js';
 import { overviewFigures } from './pages.js';
 import { mapList, mapsError, loadMaps, whenMapsChange, newFloorPlan, newGeoMap, roleName as mapRoleName, kindWord } from './maps.js';
-import { tileServers, loadTileServers, whenTileServersChange } from './tileservers.js';
+import { tileServers, tileServersError, loadTileServers, whenTileServersChange } from './tileservers.js';
 
 /** Two lines of a row: the name, and what it is. */
 const two = (a, b) => h('span', { class: 'ov-two' }, h('strong', {}, a), b ? h('small', {}, b) : null);
@@ -263,11 +263,11 @@ export function mapsFolderPage(main, { chrome }) {
         band(figure('go:maplist', 'floorplan', 'Maps', n(maps.length), 'of 200', shareBar([[plans, 'fill', 'Floor plans'], [maps.length - plans, 'ok', 'Geographic maps'], [200 - maps.length, '', 'Free']]), 'idle', maps.length ? [plural(plans, 'floor plan'), maps.length - plans ? plural(maps.length - plans, 'geographic map') : ''].filter(Boolean).join(' · ') : 'None yet'),
           figure('go:maplist', 'shield', 'Shared', n(shared), `of ${n(maps.length)} with roles`, shareBar([[shared, 'ok', 'With roles'], [maps.length - shared, 'off', 'Administrators only']]), 'idle',
             maps.length - shared ? `${n(maps.length - shared)} for administrators only` : maps.length ? 'All shared with roles' : 'None yet'),
-          figure('go:tiles', 'tiles', 'Tile servers', servers ? n(servers.length) : '–', 'of 20', shareBar(servers ? [[servers.length, 'fill', 'Entries'], [20 - servers.length, '', 'Free']] : []), active ? 'ok' : 'idle', servers ? (active ? `Active: ${active.name}` : NONE) : 'Reading')),
+          figure('go:tiles', 'tiles', 'Tile servers', servers ? n(servers.length) : '–', 'of 20', shareBar(servers ? [[servers.length, 'fill', 'Entries'], [20 - servers.length, '', 'Free']] : []), active ? 'ok' : !servers && tileServersError() ? 'bad' : 'idle', servers ? (active ? `Active: ${active.name}` : NONE) : tileServersError() || 'Reading')),
         card('Maps', ['go:maplist', 'All maps'], maps.length ? h('div', { class: 'lc-cards ov-cards' }, maps.map((m) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:map:${m.id}` } },
           h('span', { class: 'lc-head' }, mark(m.kind === 'geo' ? 'map' : 'floorplan', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, m.name), h('span', { class: 'sub' }, kindWord(m)))),
           m.roles.length ? tags(...m.roles.map((r) => tag('shield', mapRoleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No maps yet.')),
-        card('Tile servers', ['go:tiles', 'Tile Servers'], servers?.length ? rows(servers.map((t) => line('go:tiles', mark('tiles', t.active ? 'ok' : 'idle'), two(t.name, [t.kind === 'vector' ? 'Vector style' : 'Raster address', t.keySet ? 'key set' : ''].filter(Boolean).join(' · ')), t.active ? 'Active' : '', 'ov-plain'))) : calm(NONE)));
+        card('Tile servers', ['go:tiles', 'Tile Servers'], servers?.length ? rows(servers.map((t) => line('go:tiles', mark('tiles', t.active ? 'ok' : 'idle'), two(t.name, [t.kind === 'vector' ? 'Vector style' : 'Raster address', t.keySet ? 'key set' : ''].filter(Boolean).join(' · ')), t.active ? 'Active' : '', 'ov-plain'))) : calm(servers ? NONE : tileServersError() || 'Reading')));
     },
     start: (paint) => {
       loadMaps(); // whoever opens the page sees them as they are now

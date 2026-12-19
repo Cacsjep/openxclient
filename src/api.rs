@@ -833,6 +833,11 @@ fn polled(method: &Method, path: &str) -> bool {
     *method == Method::GET && (matches!(path, "/api/status" | "/api/session" | "/api/log" | "/api/log/settings" | "/api/reports" | "/api/exports" | "/api/licenses/devices" | "/api/servers" | "/api/alarms/changes" | "/api/roleeditor/overall" | "/api/tasks") || path.starts_with("/api/status/"))
 }
 
+/// A tile or a part of a style: a map asks for tens of them at every move, and a place without a tile is a 404.
+fn of_a_map(method: &Method, path: &str) -> bool {
+    *method == Method::GET && (path.starts_with("/api/viewing/maptiles/") || path.starts_with("/api/viewing/mapassets/"))
+}
+
 /// Stands before every route. Gives the request its id (the one the page sent, or a new one),
 /// which every line it causes carries and which goes back in `X-Request-Id`; checks it (`admit`);
 /// and writes one line when it has ended: method, address, status, time, who, from where, and
@@ -875,7 +880,7 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     }
     let level = if status >= 500 {
         crate::log::Level::Error
-    } else if status == 429 && path == "/api/clientlog" {
+    } else if (status == 429 && path == "/api/clientlog") || ((status < 400 || status == 404) && of_a_map(&method, &path)) {
         crate::log::Level::Debug
     } else if status >= 400 || ms >= 5000 {
         crate::log::Level::Warn
@@ -10241,7 +10246,7 @@ mod tests {
         let (_, plan) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Hall <b>\"1\"</b>", "kind": "floorplan", "roles": [XV_GUARDS] }).to_string()).await;
         let (_, geo) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Campus", "kind": "geo" }).to_string()).await;
         let (_, night) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Night", "kind": "floorplan", "roles": [XV_NIGHT] }).to_string()).await;
-        let path = |m: &Value| format!("/api/viewitems/maps/{}/picture", m["id"].as_str().unwrap());
+        let path = |m: &Value| format!("/api/viewitems/maps/{}/picture?modified={}", m["id"].as_str().unwrap(), m["modified"].as_str().unwrap().replace(':', "%3A"));
         let seen = |m: &Value| format!("/api/viewing/maps/{}/picture", m["id"].as_str().unwrap());
         let png = png_of(800, 600, 3000);
         // Not for who is no administrator.
@@ -10272,6 +10277,18 @@ mod tests {
         let set: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!((status, set["picture"].as_str().map(str::len)), (200, Some(32)), "{set}");
         assert_ne!(set["modified"], plan["modified"]);
+        // The viewer of the map learns the token, so that the page asks for the new picture.
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewing/maps/{}", plan["id"].as_str().unwrap()), &[anna], "").await.1["picture"], set["picture"]);
+        // Set or removed only from the map as it is: neither what was read before, nor without saying what was read.
+        for method in ["PUT", "DELETE"] {
+            let (status, _, said) = ask_bytes(at, method, &path(&plan), &[admin, raw], &png_of(10, 10, 100)).await;
+            assert_eq!((status, String::from_utf8_lossy(&said).contains("This map was changed by somebody else meanwhile. Open it again")), (409, true), "{method}");
+            for none in ["", "?modified=", "?modified=yesterday", "?other=1"] {
+                let (status, _, said) = ask_bytes(at, method, &format!("/api/viewitems/maps/{}/picture{none}", plan["id"].as_str().unwrap()), &[admin, raw], &png_of(10, 10, 100)).await;
+                assert_eq!((status, String::from_utf8_lossy(&said).contains("A change names what it was made from (modified)")), (400, true), "{method} {none}");
+            }
+        }
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewitems/maps/{}", plan["id"].as_str().unwrap()), &[admin], "").await.1["map"], set, "nothing refused was kept");
         // A viewer of the plan gets it, with the type of its content and what keeps a browser from taking it for more.
         let (status, head, body) = ask_bytes(at, "GET", &seen(&plan), &[anna], b"").await;
         let head = head.to_lowercase();
@@ -10291,7 +10308,9 @@ mod tests {
         // A JPEG, found by its frame header after another segment.
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 17, 8, 0x02, 0x58, 0x03, 0x20];
         jpeg.resize(200, 0);
-        assert_eq!(ask_bytes(at, "PUT", &path(&plan), &[admin, raw], &jpeg).await.0, 200);
+        let (status, _, body) = ask_bytes(at, "PUT", &path(&set), &[admin, raw], &jpeg).await;
+        let plan: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{plan}");
         let (_, head, body) = ask_bytes(at, "GET", &seen(&plan), &[anna], b"").await;
         assert!(head.to_lowercase().contains("content-type: image/jpeg") && body == jpeg);
         // The copy carries the picture; the plan's removal takes it away.
@@ -10309,6 +10328,9 @@ mod tests {
         let audit: Vec<(String, String, bool)> = app.store.audit_page("Map picture", 0, 50).0.into_iter().map(|a| (a.action, a.detail, a.success)).collect();
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map picture set" && d == "Hall <b>\"1\"</b>: PNG, 800 × 600 pixels, 3 KB"), "{audit:?}");
         assert!(audit.iter().any(|(a, d, ok)| !ok && a == "Map picture set" && d.starts_with("Hall <b>\"1\"</b> (A floor plan picture is a PNG or a JPEG file")), "{audit:?}");
+        for action in ["Map picture set", "Map picture removed"] {
+            assert!(audit.iter().any(|(a, d, ok)| !ok && a == action && d.contains("changed by somebody else")) && audit.iter().any(|(a, d, ok)| !ok && a == action && d.contains("(A change names what it was made from")), "{audit:?}");
+        }
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map picture removed" && d == "Hall <b>\"1\"</b>"), "{audit:?}");
     }
 
@@ -10501,6 +10523,7 @@ mod tests {
         of(raster("svg/{z}/{x}/{y}")).await;
         assert_eq!(heads.lock().unwrap().len(), asked + 1);
         assert!(app.store.tile_servers().is_empty() && app.store.audit_page("Tile server", 0, 30).0.is_empty(), "a test keeps nothing");
+        assert!(!crate::log::seen().iter().any(|l| l.contains("a tile server gave no tile") && l.contains("New tile server")), "the log has the failure of an entry that is not kept");
         let all = "/api/viewitems/tileservers";
         region["name"] = json!("Region");
         let (status, made) = ask_json(at, "POST", all, &admin, &region.to_string()).await;
@@ -10596,6 +10619,75 @@ mod tests {
         assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY)), "the log has the key");
     }
 
+    fn gzipped(body: &[u8]) -> Vec<u8> {
+        let mut packer = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
+        std::io::Write::write_all(&mut packer, body).unwrap();
+        packer.finish().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_packed_answer_of_a_provider_is_passed_on_unpacked_and_not_past_the_limit() {
+        let bomb = gzipped(&vec![b'a'; 64 * 1024 * 1024]);
+        assert!(bomb.len() < 200_000);
+        let (port, _) = tile_stand_in(move |path| {
+            let of = |kind: &str, encoding: &str, body: Vec<u8>| (200, vec![("Content-Type", kind.to_string()), ("Content-Encoding", encoding.to_string())], body, 0);
+            match path.trim_start_matches('/').split('/').next().unwrap_or("") {
+                "0" | "1" => of("application/x-protobuf", "GZIP", gzipped(b"tile-bytes")),
+                "2" => of("application/x-protobuf", "gzip", bomb.clone()),
+                "3" => of("application/x-protobuf", "br", b"packed".to_vec()),
+                "4" => of("application/x-protobuf", "gzip, br", b"packed".to_vec()),
+                "5" => of("application/x-protobuf", "gzip", b"not packed".to_vec()),
+                "6" => of("application/x-protobuf", "identity", b"tile-bytes".to_vec()),
+                "style" => of("application/json", "gzip", gzipped(b"{\"version\":8,\"layers\":[]}")),
+                _ => (404, vec![], vec![], 0),
+            }
+        }).await;
+        let (app, at) = served("packed-tiles", None, true).await;
+        sign_in(&app, "packer", "packer", true, "http://127.0.0.1:9");
+        let user = [("Cookie", "oxc_session=packer"), ("Content-Type", "application/json")];
+        let site = format!("http://127.0.0.1:{port}");
+        let mut entry = TileServer { name: "Packed".into(), kind: "vector".into(), url: format!("{site}/{{z}}/{{x}}/{{y}}"), style_url: format!("{site}/style"), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut entry, crate::store::KeyChange::Keep).unwrap();
+        let tile = |z: u32| format!("/api/viewing/maptiles/{}/{z}/0/0", entry.id);
+        for z in [1, 6] {
+            let (status, head, body) = ask_whole(at, "GET", &tile(z), &user, "").await;
+            assert_eq!((status, body.as_slice(), header(&head, "content-encoding")), (200, b"tile-bytes".as_slice(), None), "{z}: {head}");
+        }
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewing/mapassets/{}/style", entry.id), &user, "").await, (200, json!({ "version": 8, "layers": [] })));
+        let not_read = "The tile server packs its answers in a way that is not read here. Only gzip is.";
+        for (z, said) in [(2, "An answer of the tile server is larger than 2 MiB, which is not passed on."), (3, not_read), (4, not_read), (5, "The tile server did not answer with a tile.")] {
+            assert_eq!(ask(at, "GET", &tile(z), &user, "").await, (502, said.to_string()), "{z}");
+        }
+        // The test of a save reads them the same way.
+        let ask_for = json!({ "name": "Saved", "kind": "vector", "url": entry.url, "styleUrl": entry.style_url }).to_string();
+        let (status, said) = ask(at, "POST", "/api/viewitems/tileservers", &user, &ask_for).await;
+        assert_eq!(status, 200, "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_tile_and_a_place_without_one_are_no_line_of_the_log_at_the_usual_level() {
+        let (port, _) = tile_stand_in(|path| match path {
+            "/1/0/0" => (200, vec![("Content-Type", "image/png".to_string())], b"tile".to_vec(), 0),
+            "/2/0/0" => (500, vec![], vec![], 0),
+            _ => (404, vec![], vec![], 0),
+        }).await;
+        let (app, at) = served("tile-lines", None, true).await;
+        sign_in(&app, "liner", "liner", true, "http://127.0.0.1:9");
+        let mut entry = TileServer { name: "Lines".into(), url: format!("http://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}"), active: true, ..Default::default() };
+        app.store.try_save_tile_server(&mut entry, crate::store::KeyChange::Keep).unwrap();
+        let root = format!("/api/viewing/maptiles/{}", entry.id);
+        for (path, rid, status, level) in [(format!("{root}/1/0/0"), "rid0tile0001", 200, None), (format!("{root}/3/0/0"), "rid0tile0002", 404, None), (format!("/api/viewing/mapassets/{}/style", entry.id), "rid0tile0003", 404, None),
+            (format!("{root}/99/0/0"), "rid0tile0004", 400, Some("WARN")), (format!("{root}/2/0/0"), "rid0tile0005", 502, Some("ERROR"))] {
+            assert_eq!(ask_whole(at, "GET", &path, &[("Cookie", "oxc_session=liner"), ("X-Request-Id", rid)], "").await.0, status, "{path}");
+            assert_eq!(lines_of(rid).iter().find(|l| l.1 == "api").map(|l| l.0.clone()), level.map(str::to_string), "{path}");
+        }
+        // An entry that is removed leaves nothing behind of its trouble.
+        let key = format!("tiles {}", entry.id);
+        assert!(crate::log::in_trouble("maps", &key));
+        assert_eq!(ask(at, "DELETE", &format!("/api/viewitems/tileservers/{}", entry.id), &[("Cookie", "oxc_session=liner")], "").await.0, 200);
+        assert!(!crate::log::in_trouble("maps", &key));
+    }
+
     /// A self-signed certificate: refused with a sentence that says what to do, and taken only for the entry that allows it.
     #[tokio::test]
     async fn a_self_signed_tile_server_is_called_only_when_its_entry_allows_an_untrusted_certificate() {
@@ -10636,7 +10728,7 @@ mod tests {
         let (port, heads) = tile_stand_in(move |path| {
             let json = |text: String| (200, vec![("Content-Type", "application/json".to_string())], text.into_bytes(), 0);
             if path.starts_with("/style") {
-                return json(format!("{{\"version\":8,\"sprite\":\"https://p.example/s?key={TILE_KEY}\",\"name\":\"x\"}}"));
+                return json(format!("{{\"version\":8,\"sprite\":\"https://p.example/s?key={TILE_KEY}\",\"name\":\"x\",\"sources\":{{\"s\":{{\"type\":\"vector\",\"url\":\"https://p.example/t.json\",\"maxzoom\":14}}}},\"glyphs\":\"https://p.example/f\"}}"));
             }
             if path.starts_with("/sprite") && path.contains(".json") {
                 return json("{}".into());
@@ -10657,6 +10749,7 @@ mod tests {
         let style = String::from_utf8(body).unwrap();
         assert_eq!((status, header(&head, "content-type")), (200, Some("application/json")), "{head}");
         assert!(!style.contains(TILE_KEY) && style.contains("\"version\":8"), "a style that repeats the key is passed on without it: {style}");
+        assert_eq!(serde_json::from_str::<Value>(&style).unwrap(), json!({ "version": 8, "name": "x", "sources": { "s": { "type": "vector", "maxzoom": 14 } }, "glyphs": "given", "sprite": "given" }), "no address of the provider");
         assert_eq!(ask(at, "GET", &asset("sprite@2x.json"), &anna, "").await, (200, "{}".into()));
         assert!(heads.lock().unwrap().last().unwrap().starts_with("GET /sprite@2x.json?k="), "{:?}", heads.lock().unwrap());
         let (status, _, body) = ask_whole(at, "GET", &asset("glyphs/Noto+Sans+Regular/0-255.pbf"), &anna, "").await;

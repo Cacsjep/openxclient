@@ -1,6 +1,6 @@
 # Plan: Maps (floor plans and geographic maps) under Visuals
 
-Status: decided by the owner on 2026-12-18; nothing built yet. For whoever builds it (agent or person): read `AGENTS.md` (sections 0, 7, 11) and `docs/agents/` topic files named in its table of 0.1 first. This file is a plan, not part of the guide; when a phase ships, its facts move into the guide (architecture, security, features, decisions) in the same change and the phase is struck here.
+Status: decided by the owner on 2026-12-18; phases 1 to 4 are built, and what they do is in the guide (`docs/agents/`). For whoever builds on it (agent or person): read `AGENTS.md` (sections 0, 7, 11) and `docs/agents/` topic files named in its table of 0.1 first. This file is a plan, not part of the guide; when a phase ships, its facts move into the guide (architecture, security, features, decisions) in the same change and the phase is struck here.
 
 ## Decisions (do not reopen; ask)
 

@@ -14,7 +14,6 @@ const PTZ = '<path d="M8 1.6V3.6"/><circle cx="8" cy="8.8" r="5.2"/><path d="M2.
 const PLAIN = '<rect x="1.5" y="4.5" width="9" height="7" rx="1.6"/><path d="m10.5 7 4-2v6l-4-2"/>';
 
 const DRAW = {
-  cone: '<path d="M8 13.2 2.2 4.6a6.5 6.5 0 0 1 11.6 0z"/><circle cx="8" cy="12.6" r=".9" fill="currentColor" stroke="none"/>',
   'zoom-in': '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8M5 7h4M7 5v4"/>',
   'zoom-out': '<circle cx="7" cy="7" r="4.6"/><path d="m10.4 10.4 3.8 3.8M5 7h4"/>',
   fit: '<path d="M2 6V3.4A1.4 1.4 0 0 1 3.4 2H6M10 2h2.6A1.4 1.4 0 0 1 14 3.4V6M14 10v2.6a1.4 1.4 0 0 1-1.4 1.4H10M6 14H3.4A1.4 1.4 0 0 1 2 12.6V10"/><rect x="5.5" y="5.5" width="5" height="5" rx="1"/>',
@@ -30,7 +29,6 @@ const DRAW = {
   map: '<path d="m1.8 3.8 4-1.6 4.4 1.8 4-1.6v10l-4 1.6-4.4-1.8-4 1.6z"/><path d="M5.8 2.2v10M10.2 4v10"/>',
   live: '<circle cx="8" cy="8" r="1.7" fill="currentColor" stroke="none"/><path d="M5 5a4.2 4.2 0 0 0 0 6M11 5a4.2 4.2 0 0 1 0 6M3 3a7 7 0 0 0 0 10M13 3a7 7 0 0 1 0 10"/>',
   expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>',
-  shrink: '<path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 14 2M6.5 9.5 2 14"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
   lock: '<rect x="3" y="7" width="10" height="7" rx="1.6"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/>',
   select: '<path d="M3.5 2.5 12.5 7l-4.2 1.3L6.9 12.7z"/><path d="m8.6 8.6 3.4 3.6"/>',
@@ -58,7 +56,6 @@ const DRAW = {
   'st-warn': '<path d="M8 4.6v4M8 11.2v.1"/>',
   'st-down': '<path d="m5.4 5.4 5.2 5.2M10.6 5.4l-5.2 5.2"/>',
   cam: PLAIN,
-  'cam-ok': `${PLAIN}${STATE.ok}`,
   'cam-warn': `${PLAIN}${STATE.warn}`,
   'cam-down': `${PLAIN}${STATE.down}`,
 };

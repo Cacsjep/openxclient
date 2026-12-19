@@ -213,7 +213,11 @@ export function areaBounds(area, { geo = false, aspect = 1 } = {}) {
 export function areaCentre(area) {
   if (area.shape === 'circle') return [area.x, area.y];
   if (area.shape === 'rect') return [(area.a[0] + area.b[0]) / 2, (area.a[1] + area.b[1]) / 2];
-  const p = area.points || [];
+  // Measured from the first corner: the products of whole longitudes and latitudes leave no digits for a polygon of a few metres.
+  const all = area.points || [];
+  const [ox, oy] = all[0] || [0, 0];
+  const p = all.map(([x, y]) => [x - ox, y - oy]);
+  const span = Math.max(0, ...p.map((q) => Math.max(Math.abs(q[0]), Math.abs(q[1]))));
   let twice = 0;
   let cx = 0;
   let cy = 0;
@@ -223,8 +227,31 @@ export function areaCentre(area) {
     cx += (p[j][0] + p[i][0]) * f;
     cy += (p[j][1] + p[i][1]) * f;
   }
-  if (Math.abs(twice) < 1e-12) return [p.reduce((a, q) => a + q[0], 0) / (p.length || 1), p.reduce((a, q) => a + q[1], 0) / (p.length || 1)];
-  return [cx / (3 * twice), cy / (3 * twice)];
+  if (Math.abs(twice) <= 1e-12 * span * span) return [ox + p.reduce((a, q) => a + q[0], 0) / (p.length || 1), oy + p.reduce((a, q) => a + q[1], 0) / (p.length || 1)];
+  return [ox + cx / (3 * twice), oy + cy / (3 * twice)];
+}
+
+/**
+ * Places for `n` new items round (x, y), in rows: the cells of a grid through that place which lie in `box` [x0, y0, x1, y1] and on none
+ * of `others` [[x, y]…], the nearest ones, in reading order. A cell is `dx` by `dy`; where so many do not fit, the cells are made smaller.
+ */
+export function placesInRows(n, x, y, dx, dy, box, others = []) {
+  const [x0, y0, x1, y1] = box;
+  const cx = Math.max(x0, Math.min(x1, x));
+  const cy = Math.max(y0, Math.min(y1, y));
+  for (let k = 1; ; k *= 0.8) {
+    const [w, h] = [dx * k, dy * k];
+    const cells = [];
+    for (let row = Math.ceil((y0 - cy) / h); cy + row * h <= y1; row++) {
+      for (let col = Math.ceil((x0 - cx) / w); cx + col * w <= x1; col++) {
+        const px = cx + col * w;
+        const py = cy + row * h;
+        if (!others.some(([ox, oy]) => Math.abs(ox - px) < w * 0.7 && Math.abs(oy - py) < h * 0.7)) cells.push({ row, col, px, py, ring: Math.max(Math.abs(row), Math.abs(col)) });
+      }
+    }
+    if (cells.length < n && k > 1e-3) continue; // (a box without any room ends here, with fewer)
+    return cells.sort((a, b) => a.ring - b.ring || a.row - b.row || a.col - b.col).slice(0, n).sort((a, b) => a.row - b.row || a.col - b.col).map((c) => [c.px, c.py]);
+  }
 }
 
 /** How far (x, y) is from the middle (cx, cy) of a circle area, in the unit of its radius: a fraction of the width of a plan, metres on a map. */
