@@ -1,6 +1,6 @@
 //! Recordings retrieved from a camera's own storage (edge storage, 6.8): the recording server fetches the
 //! recordings of a span from the camera, started from the Archive. With the user's own login: Milestone
-//! decides; the service asks first whether the camera is enabled and whether the user has "Retrieve remote
+//! decides; the service asks first whether the camera is enabled and online and whether the user has "Retrieve remote
 //! recordings" on it. Not whether `edgeStorageEnabled` is on: [M] 2026 R2, the Smart Client retrieves from a camera
 //! whose property reads false; what the camera has is Milestone's to say.
 //! The task is followed in the background: the route answers once it is started, the round button of
@@ -20,6 +20,7 @@ use super::devadmin::{follow, follow_paced, lost, still_at_it, unknown};
 use super::viewing::{camera_id, may};
 use super::{bad, conflict, fail, not_found, not_too_often, not_too_often_by, note, note_refused, ApiError, App, Me, Who, R};
 use crate::milestone::Visible;
+use crate::sysstatus::CamState;
 
 /// Readings of whether a camera may be retrieved from, by one user in a minute: the page asks when the camera of the timeline changes.
 const READS_A_MINUTE: u32 = 120;
@@ -151,6 +152,12 @@ async fn start_one(app: &App, me: &Me, seen: &Option<Arc<Visible>>, who: &str, i
     let (item, right) = camera(me, seen, id).await?;
     let detail = format!("{}: {} to {}", item["name"].as_str().unwrap_or(id), crate::models::moment(asked.from), crate::models::moment(asked.to));
     if let Some(refused) = why_not(&item, right) {
+        note_refused(app, who, ACTION, &detail, &refused);
+        return Err(refused);
+    }
+    // [C] 2026 R2: for a camera that is offline the task is taken all the same and then stays "Idle" without an end.
+    if let Some((state, why)) = app.sysstatus.not_running(&app.conn, &app.recorders, id).await {
+        let refused = conflict(if state == CamState::Offline { "This camera is offline.".into() } else { format!("This camera does not run: {why}.") });
         note_refused(app, who, ACTION, &detail, &refused);
         return Err(refused);
     }

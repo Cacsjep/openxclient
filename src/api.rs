@@ -6305,6 +6305,73 @@ mod tests {
         assert_eq!(sent.lock().unwrap().iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(), vec![format!("cameras/{CAM1}?task=RetrieveEdgeStorage"); 2]);
     }
 
+    #[tokio::test]
+    async fn nothing_is_retrieved_from_a_camera_that_is_offline() {
+        use crate::recorders::tests::{DEVICE_STATUS_REPLY, LOGIN_REPLY};
+        // The cameras of the reply: the first runs, the second has no connection. The third is left out of it, as a camera that is not run.
+        let [on, off, left_out] = ["33333333-0000-4000-8000-000000000001", "33333333-0000-4000-8000-000000000002", "33333333-0000-4000-8000-000000000003"];
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let own = Arc::new(Mutex::new(String::new()));
+        let (kept, up, me) = (sent.clone(), answers.clone(), own.clone());
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            let path = line.split(' ').nth(1).unwrap_or("").to_string();
+            if path.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            if path.to_lowercase().contains("servercommandserviceoauth.svc") {
+                return (200, LOGIN_REPLY.into());
+            }
+            if path.contains("RecorderStatusService2.asmx") {
+                return if up.load(std::sync::atomic::Ordering::SeqCst) { (200, DEVICE_STATUS_REPLY.into()) } else { (503, String::new()) };
+            }
+            let rest = path.trim_start_matches("/api/rest/v1/").to_string();
+            if line.starts_with("POST ") {
+                kept.lock().unwrap().push(rest);
+                return (200, json!({ "result": { "state": "Success" } }).to_string());
+            }
+            let camera = |id: &str| json!({ "id": id, "name": format!("Camera {}", &id[35..]), "enabled": true, "relations": { "parent": { "type": "hardware", "id": "hw" } } });
+            match rest.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "recordingServers" => (200, json!({ "array": [{ "id": "rec", "name": "Rec one", "enabled": true, "hostName": "ignored", "webServerUri": format!("{}/", me.lock().unwrap()), "activeWebServerUri": "" }] }).to_string()),
+                "hardware?disabled" => (200, json!({ "array": [{ "id": "hw", "name": "Door", "enabled": true, "relations": { "parent": { "type": "recordingServers", "id": "rec" } } }] }).to_string()),
+                "cameras?disabled" => (200, json!({ "array": Value::from([on, off, left_out].map(camera).to_vec()) }).to_string()),
+                p => match [on, off, left_out].into_iter().find(|id| p == format!("cameras/{id}")) {
+                    Some(id) => (200, json!({ "data": camera(id) }).to_string()),
+                    None => (404, String::new()),
+                },
+            }
+        });
+        *own.lock().unwrap() = milestone.clone();
+        let (app, at) = served("edge-offline", Some(&milestone), true).await;
+        sign_in(&app, "edge-offline", "edge-offline-user", true, &milestone);
+        let who = [("Cookie", "oxc_session=edge-offline"), ("Content-Type", "application/json")];
+        let way = |id: &str| format!("/api/cameras/{id}/retrieve");
+        let now = Utc::now().timestamp_millis();
+        let body = |also: Value| json!({ "from": now - 120_000, "to": now - 60_000, "also": also }).to_string();
+
+        for id in [off, left_out] {
+            let (status, said) = ask(at, "POST", &way(id), &who, &body(json!([]))).await;
+            assert!(status == 409 && said.contains("This camera is offline."), "{id}: {status} {said}");
+        }
+        assert!(sent.lock().unwrap().is_empty(), "no task for a camera that is offline");
+        let entries = entries_come(&app, "Recordings retrieved from the camera", 2).await;
+        assert!(entries.len() == 2 && entries.iter().all(|(detail, ok)| !ok && detail.ends_with("(This camera is offline)")), "{entries:?}");
+
+        // Together with one that runs: that one alone gets its task.
+        let (status, said) = ask(at, "POST", &way(off), &who, &body(json!([on]))).await;
+        let said: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!((status, &said["cameras"][0]["said"], &said["cameras"][1]["ok"]), (200, &json!("This camera is offline."), &json!(true)), "{said}");
+        assert_eq!(*sent.lock().unwrap(), [format!("cameras/{on}?task=RetrieveEdgeStorage")]);
+
+        // The recording server does not say how the camera is: not known is no refusal, Milestone decides.
+        answers.store(false, std::sync::atomic::Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        assert_eq!(ask(at, "POST", &way(off), &who, &body(json!([]))).await.0, 200);
+        assert_eq!(sent.lock().unwrap().len(), 2);
+    }
+
     fn edge_stamp(ms: i64) -> String {
         chrono::DateTime::<Utc>::from_timestamp_millis(ms).unwrap().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
     }

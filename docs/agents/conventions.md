@@ -500,7 +500,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   cameras, three lines each, how long it is kept and who set it in the tip, in a dialog up to 520 px wide; 200 rows at most, a search from nine on), and one chosen is gone to: its begin, a cell of
   its camera chosen.
 - **Recordings from the camera** (owner's decision, 2026-12-18): "Retrieve from camera…" (an arrow into a tray, after "Lock evidence…") for the selected
-  camera, shown only where the service says it may (`retrieve.js`; enabled, the right Retrieve remote recordings); the span as
+  camera, shown only where the service says it may (`retrieve.js`; enabled, the right Retrieve remote recordings), greyed with why while
+  the camera is offline (the owner's wish, 2026-12-19; other cameras that are offline are not offered); the span as
   for a lock (`firstSpan`), at most 24 hours, changed in the dialog; the other cameras of the grid can be ticked too, as in an export
   (owner's wish), a task each. The toast says it began; the round button of the tasks shows it,
   and the timeline is read again 15 s, 1 min and 3 min later.

@@ -1675,6 +1675,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
     retrieveBtn.hidden = !(mode === 'archive' && session && lineCam && retrievable.get(lineCam) === true);
+    retrieveBtn.disabled = isOffline(lineCam);
+    retrieveBtn.dataset.tip = retrieveBtn.disabled ? 'Retrieve from camera: the camera is offline' : 'Retrieve from camera…';
     if (mode === 'archive' && session && lineCam && !retrievable.has(lineCam)) askRetrievable(lineCam);
     paintLocks();
     line?.marks(cam ? marks.from : null, cam ? marks.to : null);
@@ -1725,6 +1727,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // ---------- recordings from the camera's own storage (AGENTS.md 4.5)
 
   const retrievable = new Map(); // camera → whether its recordings may be retrieved from it, asked once while the Viewing mode lives
+  const isOffline = (id) => states?.get(id)?.state === 'offline'; // nothing is retrieved from it: Milestone's task would stay without an end
   let retrieveTimers = [];
   function askRetrievable(id) {
     retrievable.set(id, null);
@@ -1732,10 +1735,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     mayRetrieve(id).then((may) => { if (dead) return; if (may === null) retrievable.delete(id); else { retrievable.set(id, may); paintMarks(); } });
   }
   async function addRetrieve() {
-    if (!session || !lineCam || retrievable.get(lineCam) !== true) return;
+    if (!session || !lineCam || retrievable.get(lineCam) !== true || isOffline(lineCam)) return;
     const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
-    // The cameras shown beside it may be ticked too, as in an export; one Milestone said no to is left out, the service asks each.
-    const others = cells.map((c) => c.cam).filter((c) => c && c.id !== lineCam && retrievable.get(c.id) !== false);
+    // The cameras shown beside it may be ticked too, as in an export; one Milestone said no to or that is offline is left out, the service asks each.
+    const others = cells.map((c) => c.cam).filter((c) => c && c.id !== lineCam && retrievable.get(c.id) !== false && !isOffline(c.id));
     if ((await retrieveDialog({ camera: camOf(lineCam), others, ...span })) !== 'saved' || dead) return;
     // The recording server fetches them meanwhile: the timeline is read again a few times while it may.
     retrieveTimers.forEach(clearTimeout);
@@ -2042,7 +2045,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
           for (const id of cams.keys()) { const r = said.get(id); if (r) next.set(id, { state: r.state, reason: r.reason || '' }); else if (whole) next.set(id, { state: 'online', reason: '' }); }
           const changed = new Set([...cams.keys()].filter((id) => next.get(id)?.state !== states?.get(id)?.state || next.get(id)?.reason !== states?.get(id)?.reason));
           states = next;
-          if (changed.size) paintStates(changed);
+          if (changed.size) { paintStates(changed); paintMarks(); }
         } else if (++notYet <= 5) wait = 3000; // the service begins to ask when somebody looks: soon it knows
       } catch { /* what was known stays; asked again in a while */ } finally { statesBusy = false; }
     }

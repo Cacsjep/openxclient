@@ -802,26 +802,44 @@ impl SysStatus {
     /// Asks about one camera now: for something that was just added or enabled, which the page
     /// follows every few seconds until it runs. The lists are read again only when something was
     /// changed since they were read; then its recording server is asked about this camera alone,
-    /// at most every two seconds.
-    pub async fn refresh_device(&self, conn: &Conn, recorders: &Recorders, id: &str) {
+    /// at most every two seconds. True when its recording server answered about it now, or less than those two seconds ago.
+    pub async fn refresh_device(&self, conn: &Conn, recorders: &Recorders, id: &str) -> bool {
         self.touch();
-        let Some(ms) = conn.client() else { return };
+        let Some(ms) = conn.client() else { return false };
         self.inventory(conn, &ms, false).await;
         let id = id.to_lowercase();
         let recorder = {
             let inner = self.inner.lock().unwrap();
-            let fresh = inner.dev.get(&id).and_then(|d| d.status.as_ref()).is_some_and(|(_, at)| Utc::now() - *at < chrono::Duration::seconds(2));
-            inner.by_id.get(&id).map(|at| &inner.cameras[*at]).filter(|c| !fresh && c.enabled && c.hardware_enabled && uuid::Uuid::parse_str(&c.id).is_ok())
+            if inner.dev.get(&id).and_then(|d| d.status.as_ref()).is_some_and(|(_, at)| Utc::now() - *at < chrono::Duration::seconds(2)) {
+                return true;
+            }
+            inner.by_id.get(&id).map(|at| &inner.cameras[*at]).filter(|c| c.enabled && c.hardware_enabled && uuid::Uuid::parse_str(&c.id).is_ok())
                 .and_then(|c| inner.recorder(&c.recorder_id)).filter(|r| r.enabled && !r.uri.is_empty()).cloned()
         };
-        let Some(r) = recorder else { return };
+        // One that did not answer a moment ago is left alone as the rounds do: several cameras of it must not wait for it in turn.
+        let Some(r) = recorder.filter(|r| recorders.reach(&r.id).wait().is_none()) else { return false };
         if recorders.token.get().await.is_err() {
-            return;
+            return false;
         }
-        if let Ok(said) = recorders.device_status(&r, std::slice::from_ref(&id)).await {
-            let at = Utc::now();
-            self.inner.lock().unwrap().dev.entry(id.clone()).or_default().status = said.into_iter().find(|s| s.id == id).map(|s| (s, at));
-        }
+        let Ok(said) = recorders.device_status(&r, std::slice::from_ref(&id)).await else { return false };
+        let at = Utc::now();
+        self.inner.lock().unwrap().dev.entry(id.clone()).or_default().status = said.into_iter().find(|s| s.id == id).map(|s| (s, at));
+        true
+    }
+
+    /// Why a camera does not run now, asked of its recording server: its state and the reason. None when it runs, and
+    /// when nobody could say (the recording server does not answer): not known is no reason to refuse something.
+    pub async fn not_running(&self, conn: &Conn, recorders: &Recorders, id: &str) -> Option<(CamState, &'static str)> {
+        let answered = self.refresh_device(conn, recorders, id).await;
+        let inner = self.inner.lock().unwrap();
+        let id = id.to_lowercase();
+        let camera = inner.by_id.get(&id).and_then(|at| inner.cameras.get(*at))?;
+        let link = match inner.dev.get(&id).and_then(|d| d.status.as_ref()) {
+            _ if !answered => Link::Waiting,
+            Some((status, _)) => Link::Says(status),
+            None => Link::Missing,
+        };
+        Some(derive(camera.enabled, camera.hardware_enabled, link)).filter(|(state, _)| !matches!(state, CamState::Online | CamState::Unknown))
     }
 
     /// Keeps the snapshot filled while someone looks, and asks nothing while nobody does.

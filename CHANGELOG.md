@@ -11,6 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Icons on maps**: The icon of an item can be changed, for one or for all of its kind.
 - **Saved positions**: Positions of a map can be saved, opened with a press and used by links; links can also lead back or home.
 - **New version notice**: Administrators see when a new version is out, what is new in it and the link to the installer; the daily check can be switched off.
+- **Retrieve from camera**: Recordings are no longer requested from a camera that is offline, which left a task that never ended.
 - **Terms of use**: The terms are shown once, before the first setup or to the first administrator after the update.
 - **Port in the settings**: Administrators can change the port of the page under Connection, without a restart.
 - **Map areas**: Areas can be drawn on a map and a press on one opens the cameras inside as a live grid.

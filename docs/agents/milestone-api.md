@@ -386,8 +386,10 @@ Administrators; the camera list is filtered to what the caller may read.
   and `EdgeStoragePlayback` of a camera. [U] all of the call: never sent, as no camera records on its own storage.
   - What the product sends (`POST /api/cameras/{id}/retrieve {from, to, also}`, ms; `also` up to 15 more cameras, each started after
     the one before as its own task, the first refusal keeping none back, answered with `cameras: [{id, ok, said}]`, every camera counted (2.5); `GET` of the same says `may`; what the user sees read once a request), with the user's own
-    login: only for a camera the user may read, that is enabled (read with that login right before) and on which the user has
-    `READ_REMOTE_RECORDINGS` (`Visible.retrieve`). Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
+    login: only for a camera the user may read, that is enabled (read with that login right before), on which the user has
+    `READ_REMOTE_RECORDINGS` (`Visible.retrieve`) and that runs: its recording server is asked right before (`SysStatus::not_running`);
+    offline is a 409 "This camera is offline." and no task, a recording server that does not answer is no refusal.
+    [C] 2026 R2, 2026-12-19: for a camera that is offline Milestone takes the task, and its record stays `Idle`. Not by `edgeStorageEnabled`: [M] 2026 R2, 2026-12-18, the Smart Client started the
     retrieval for a camera whose `edgeStorageEnabled` read false (its recorded stream had `useEdge`, "Fill gaps from the camera"); a span that begins before it ends, ends at
     most a minute ahead and is at most 24 hours. Then once, never again (`change_once`), the body
     `{"startTime": "<ISO UTC>", "endTime": "<ISO UTC>", "identifier": "<a new GUID>", "relatedTasks": []}` ([M] 2026 R2, 2026-12-18:
@@ -396,8 +398,8 @@ Administrators; the camera list is filtered to what the caller may read.
     with the user's login; as any task for its first minute, then every 10 s; written into `open_tasks`, cleaned up; one that runs
     longer is told by the timer as "Task ended"; the Activity entry stays the user's); an answer without a record is taken at once, as 6.4 allows. No answer or a 5xx: "Milestone did not say
     whether it retrieves the recordings" (504). Nothing kept of the configuration changes, so no `invalidate()`.
-  - [U] whether Milestone answers with a task or at once, what its record holds while it runs, how long it takes, and what it
-    says of a camera without recordings there or without a connection.
+  - [U] what the record holds while a retrieval runs, how long it takes, what Milestone says of a camera without recordings
+    there, and whether a task left `Idle` goes on once its camera is online again.
 
 **Microphones, speakers, metadata, inputs and outputs** [M] (2026 R2, 2026-12-16; the writes through the product on the
 devices of an own simulated hardware, each read back):
