@@ -2947,7 +2947,8 @@ pub(crate) mod tests {
         let next = exports.start("bob", own(&b.live.recorders), one(CAMERA, "Front door", 10_000, 39_000)).map_err(|r| r.sentence).unwrap();
         let status = finished(&next).await;
         assert!(status.state == "done" || status.text.starts_with("Nothing was exported: the exports of everyone together hold at most 6 KB"), "{status:?}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Each is written down after it has ended, and an export is known to the next service by that.
+        until("both are written down", || b.store.audit_page("Export created", 0, 10).1 + b.store.audit_page("Export failed", 0, 10).1 == 2).await;
         let on_disk = |folder: &Path| std::fs::read_dir(folder).unwrap().flatten().filter(|e| e.path().is_dir()).flat_map(|e| std::fs::read_dir(e.path()).unwrap().flatten()).map(|e| e.metadata().unwrap().len()).sum::<u64>();
         assert!(on_disk(&folder) <= 6000, "{} bytes on the disk", on_disk(&folder));
         // When they are full, nothing is started; so it is when the disk has too little room.
@@ -3297,6 +3298,7 @@ pub(crate) mod tests {
         assert_eq!((kind.as_str(), frames.iter().map(|f| f.0).filter(|at| at % 8000 == 0).collect::<Vec<_>>()), ("fLaC", vec![0, 8000, 16_000, 24_000]));
         assert!(job.note().contains("Sound: of the microphones of Front door\r\n"), "{}", job.note());
         assert_eq!(job.microphones(), [(crate::live::tests::MICROPHONE.to_string(), "Front door".to_string())]);
+        until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 0).await;
         assert!(b.store.audit_page("Export created", 0, 10).0[0].detail.starts_with("Front door: MP4 with sound, recordings from "));
         // After a restart the export still knows whose sound it has.
         assert_eq!(Job::kept(&job.sidecar()).unwrap().microphones(), job.microphones());
