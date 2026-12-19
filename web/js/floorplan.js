@@ -7,7 +7,7 @@
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
 import { h, fill, icon, toast, byNameOf } from './util.js';
-import { menuAt } from './ui.js';
+import { confirmDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
 import { dragged } from './tree.js';
@@ -510,7 +510,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
         if (geo) layout(); else drawCones();
         panel?.sync();
         tell();
-      } else if (e.key === 'Delete' && !drawTool) { e.preventDefault(); choose({ type, id: item.id }); remove(); } // the one with the keyboard, whatever was chosen; nothing is chosen after it, so the stage removes no other
+      } else if (e.key === 'Delete' && !drawTool) { e.preventDefault(); e.stopPropagation(); choose({ type, id: item.id }); remove(); } // the one with the keyboard, whatever was chosen; the stage does not ask again
     });
   }
 
@@ -588,14 +588,22 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (next?.type === 'area') stage.focus({ preventScroll: true }); // the keys of an area are the stage's
   }
 
-  function remove() {
-    if (!selected) return;
-    items[LISTS[selected.type]] = items[LISTS[selected.type]].filter((x) => x.id !== selected.id);
-    selected = null;
+  /** Takes the chosen item off the map, after a question: the button of its panel and the Delete key. */
+  async function remove() {
+    const { type, id } = selected || {};
+    const item = itemOf(selected);
+    if (!item) return;
+    const sure = await confirmDialog(`${type === 'place' ? 'Links to it then open the map where it begins. ' : ''}It is gone for everyone when you press Save.`,
+      { title: `Remove “${type === 'camera' ? cameraName(item.camera) : item.name}” from the ${geo ? 'map' : 'plan'}?`, ok: 'Remove', danger: true });
+    if (!sure || dead) return;
+    items[LISTS[type]] = items[LISTS[type]].filter((x) => x.id !== id);
+    if (selected?.id === id) selected = null;
     drawMarkers();
     drawCones();
     drawPanel();
+    placesChanged();
     tell();
+    stage.focus({ preventScroll: true });
   }
 
   /** The places of `n` new items at (x, y): in rows a little apart, on the plan or in what is in sight of the map, and (`free`) on no other item. */
@@ -882,7 +890,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     const again = h('button', { type: 'button', class: 'pill small', onclick: () => { const here = viewNow(); if (here) { Object.assign(p, here); tell(); toast(`“${p.name}” is what is in sight now`, { kind: 'ok' }); } } }, 'Use what is in sight');
     const el = h('div', { class: 'mp-panel mp-ap', role: 'region', 'aria-label': `Saved position ${p.name}` }, h('h4', {}, h('span', { class: 'mp-hic' }, mi('pin')), title, close), name,
       h('div', { class: 'mp-acts' }, h('button', { type: 'button', class: 'pill small', onclick: () => go(p) }, 'Go there'), again),
-      h('button', { type: 'button', class: 'pill small danger', onclick: () => { remove(); placesChanged(); } }, icon('trash'), 'Remove the position'));
+      h('button', { type: 'button', class: 'pill small danger', onclick: remove }, icon('trash'), 'Remove the position'));
     return { el, sync() {}, focus: () => name.focus?.() };
   }
 

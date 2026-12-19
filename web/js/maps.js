@@ -253,15 +253,14 @@ export function mapPage(main, { chrome, param: id }) {
       h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…'),
       item.picture ? h('button', { class: 'pill danger', type: 'button', onclick: removePicture }, icon('trash'), 'Remove the picture') : null);
   }
-  async function removePicture() {
-    try {
+  const removePicture = () => confirmDialog('It goes at once, without Save, and cannot be brought back. What is on the plan stays.', { title: 'Remove the picture?', ok: 'Remove', danger: true,
+    run: async () => {
       const r = await del(pictureAt());
       if (over) return;
       item = { ...item, picture: r.picture, modified: r.modified };
       plan?.pictureChanged(item);
       drawTools();
-    } catch (e) { toast(e.message, { kind: 'bad' }); }
-  }
+    } });
 
   // Every camera Milestone's Smart Map has a place for, wherever the map stands, copied with its place and view cone: after that they
   // are cameras of this map like any other, and nothing follows Smart Map or goes back to it. Those on the map already stay as they are.
