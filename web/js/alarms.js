@@ -106,7 +106,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     closeAll.hidden = !shown.some((a) => fits('close', a));
     allBar.hidden = ackAll.hidden && closeAll.hidden;
     // The same rows as before are left as they are: nothing is built anew under the pointer.
-    const sign = JSON.stringify([error, filter, term, given?.title, closed === null, shown.map((a) => [a.id, a.state.level, a.priority?.level, a.assignedTo, a.name, a.source])]);
+    const sign = JSON.stringify([error, filter, term, given?.title, closed === null, first && !cursor, shown.map((a) => [a.id, a.state.level, a.priority?.level, a.assignedTo, a.name, a.source])]);
     // Only the selection changed: the rows there are marked anew.
     if (sign === painted) {
       for (const r of list.querySelectorAll('.al-row')) { const on = picked.has(r.dataset.id); r.classList.toggle('sel', on); r.setAttribute('aria-selected', String(on)); }
