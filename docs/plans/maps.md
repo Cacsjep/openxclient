@@ -6,7 +6,7 @@ Status: decided by the owner on 2026-12-18; phases 1 to 4 are built, and what th
 
 1. **Both kinds in one feature**: a *floor plan* (an uploaded picture) and a *geographic map* (tiles). Both are "maps" in Visuals, next to Dashboards (`viewitems.js` says "a map would be one more node").
 2. **Everything through the service.** The browser never talks to a tile, style, glyph or sprite server: the CSP stays `'self'`. The outbound address comes only from the settings, never from a request (0.7 "an outbound call": no redirects, certificate checked, time limit, shared client, cap on size and on cache).
-3. **Tile servers are a setting under Visuals** (administrators): several entries, one active, switchable. An entry is either a **raster URL template** (`{z}/{x}/{y}`) or a **vector style JSON** (with its tiles, glyphs, sprites fetched through the service). A **dark map** is an entry of its own: when a light and a dark entry are both set, the page follows the theme; with one entry, that one is used for both.
+3. **Tile servers are a setting under Visuals** (administrators): several entries, one active, switchable. An entry is either a **raster URL template** (`{z}/{x}/{y}`) or a **vector style JSON** (with its tiles, glyphs, sprites fetched through the service). A **dark map** is an entry of its own: ~~when a light and a dark entry are both set, the page follows the theme~~ **changed 2026-12-19**: the user chooses the base map among the entries offered.
 4. **Clustering**: zoomed out, cameras that lie close together become one cluster with a count; a click zooms in to it (fits its members).
 5. **Areas**: drawn on a map (polygon, rectangle, circle), with a name and a colour. A click on an area lists the cameras inside it and opens them as a live grid. No alarm, rule or status link in this version.
 6. **Live layers later, designed for now**: the page layer model is a list of layers that each have a `kind`, a source and a refresh; this version has only static layers (cameras, areas, floor-plan pictures). No moving positions yet, but nothing may assume layers are static.
@@ -55,7 +55,7 @@ Status: decided by the owner on 2026-12-18; phases 1 to 4 are built, and what th
 
 **Phase 3: geographic maps with MapLibre.**
 - Geocoder setting and search route (decision 10), search panel.
-- Settings page for tile servers (list, add, edit, test entry, switch active, light/dark pairing) under Visuals.
+- Settings page for tile servers (list, add, edit, test entry, switch active, users can choose it) under Visuals.
 - MapLibre vendored under `web\` (after the owner's approval above), a style built from the active entry; all URLs rewritten to the service's proxy route; worker and CSS served from `'self'`.
 - Cameras placed by latitude and longitude (the camera's own geo coordinates from Milestone if it has them: **measure first, label [M]; else placed by hand**); clustering with click-to-zoom; dark map follows the theme.
 - Update the guide, including the Milestone API facts measured (section 7 applies: reads only, paced).

@@ -20,6 +20,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Map areas**: Areas can be drawn on a map and a press on one opens the cameras inside as a live grid.
 - **Geographic maps**: Maps can be drawn on a world map from the active tile server, with clustered items, view cones in metres, links and a search box.
 - **Cameras from Smart Map**: All cameras placed in Milestone's Smart Map can be added to a geographic map at once, with their view cones.
+- **Base maps**: Users can switch a geographic map between the tile servers an administrator offers, such as streets and satellite.
 - **Own tile servers**: A map can use a tile server in your own network, also over http or with a self-signed certificate, and one named in a Smart Client profile; it is tested before it is saved.
 - **Floor plans**: Administrators can draw floor plans with cameras, view cones and links, share them with roles and open them in Viewing.
 

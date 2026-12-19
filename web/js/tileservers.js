@@ -1,7 +1,7 @@
 // Tile Servers under Visuals > Maps, for administrators: where the maps get their pictures from (api\tileservers.rs). An entry is a raster
-// address (with {z}/{x}/{y}) or a vector style; one is active, and a light entry may have a dark one for the dark theme. The service
+// address (with {z}/{x}/{y}) or a vector style; one is active, the base map everybody starts with, and those users may choose are the others. The service
 // calls the addresses, never the browser. The key of an entry is written here and never read back: the page only learns that there
-// is one. A geographic map draws from the active entry (geomap.js). A new entry is made in a wizard, which has the service test it.
+// is one. The search address of an entry (`geocoder`) has no field: the service can do it, the product does not offer it yet. A geographic map draws from the entry its user chose (geomap.js). A new entry is made in a wizard, which has the service test it.
 import { h, fill, icon, toast, byNameOf } from './util.js';
 import { get, post, put, del } from './api.js';
 import { onReset } from './state.js';
@@ -43,7 +43,6 @@ const hostOf = (raw) => { try { return new URL(String(raw).replace(/\{[^}]*\}/g,
 const asksKey = (...fields) => fields.some((f) => String(f.value || '').includes('{key}'));
 
 function fieldsOf(t = null) {
-  const others = (list || []).filter((o) => o.id !== t?.id);
   const field = (label, value, props = {}) => h('ak-field', { label, value: value || '', ...props });
   const f = {
     name: field('Name', t?.name, { maxlength: '256' }),
@@ -55,11 +54,9 @@ function fieldsOf(t = null) {
     attribution: field('Attribution', t?.attribution, { maxlength: '300', placeholder: '© The map provider' }),
     // The key goes out and never comes back: this field is empty whenever the dialog opens.
     key: h('ak-field', { label: 'Key', type: 'password', value: '', placeholder: t?.keySet ? 'Key set. Type a new one to replace it.' : '', hint: 'Sent where an address has {key}.' }),
-    dark: h('ak-select', { label: 'Dark theme uses', value: t?.dark || '' }, h('option', { value: '' }, 'The same entry'),
-      others.filter((o) => !o.dark && !(list || []).some((x) => x.dark === o.id) || o.id === t?.dark).map((o) => h('option', { value: o.id }, o.name))),
     untrusted: h('ak-switch', { checked: t?.allowUntrusted || null }, 'Allow untrusted certificate'),
-    geocoder: field('Search address (optional)', t?.geocoder, { placeholder: 'https://geocoder.example/search?format=jsonv2&q={q}', hint: '{q} stands for the text to look for.' }),
-    active: h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the maps draw from this entry'),
+    offered: h('ak-switch', { checked: t ? (t.offered || null) : true }, 'Users can choose it as base map'),
+    active: h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the base map everybody starts with'),
   };
   return f;
 }
@@ -71,7 +68,7 @@ function serverOf(f) {
   const vector = f.kind.value === 'vector';
   return { kind: f.kind.value, url: textOf(f.url), styleUrl: vector ? textOf(f.style) : '', glyphsUrl: vector ? textOf(f.glyphs) : '', spriteUrl: vector ? textOf(f.sprite) : '', allowUntrusted: !!f.untrusted.checked };
 }
-const restOf = (f) => ({ name: textOf(f.name), attribution: textOf(f.attribution), dark: f.dark.value || '', geocoder: textOf(f.geocoder), active: !!f.active.checked });
+const restOf = (f) => ({ name: textOf(f.name), attribution: textOf(f.attribution), offered: !!f.offered.checked, active: !!f.active.checked });
 
 // ---------- the dialog of an entry there is
 
@@ -84,7 +81,7 @@ export function tileServerDialog(t) {
   showKind();
   return formDialog({
     title: `Tile server “${t.name}”`, wide: true,
-    body: [h('div', { class: 'dash-col dash-gap' }, f.name, f.kind, f.url, vector, f.attribution, f.untrusted, f.key, clear, f.dark, f.geocoder, f.active)],
+    body: [h('div', { class: 'dash-col dash-gap' }, f.name, f.kind, f.url, vector, f.attribution, f.untrusted, f.key, clear, f.offered, f.active)],
     ready: () => setTimeout(() => f.name.focus?.(), 60),
     primary: { label: 'Save', run: async () => {
       const body = { ...serverOf(f), ...restOf(f), modified: t.modified };
@@ -176,13 +173,7 @@ async function openWizard() {
     return [out, more];
   };
 
-  const entryKey = h('div', { class: 'wiz-part' }); // the key of a search address, where the addresses before it need none
-  const entry = h('div', { class: 'wiz-part' }, f.name, f.attribution, f.dark, f.geocoder, entryKey, f.active);
-  const showEntry = () => {
-    const here = asksKey(f.geocoder) && !asksKey(...called());
-    if (here !== entryKey.contains(f.key)) { if (here) { f.key.hidden = false; entryKey.append(f.key); } else address.append(f.key); }
-  };
-  f.geocoder.addEventListener('input', showEntry);
+  const entry = h('div', { class: 'wiz-part' }, f.name, f.attribution, f.offered, f.active);
 
   const made = await wizard({ title: 'New tile server', steps: [
     { title: 'Source', build: () => choice, leave: async () => {
@@ -197,12 +188,12 @@ async function openWizard() {
       if (!textOf(f.url)) throw new Error('The tile address is empty.');
       if (f.kind.value === 'vector' && !textOf(f.style)) throw new Error('The style address is empty.');
       if (asksKey(...called()) && !f.key.value) throw new Error('An address has {key}, and the key is empty.');
-      if (wants.checked && f.key.value && !asksKey(...called(), f.geocoder)) throw new Error('Write {key} into the address where the server wants the key.');
+      if (wants.checked && f.key.value && !asksKey(...called())) throw new Error('Write {key} into the address where the server wants the key.');
     } },
     { title: 'Test', build: testStep, ready: () => passed },
-    { title: 'Entry', build: () => { showEntry(); return entry; } },
+    { title: 'Entry', build: () => entry },
   ], finish: { label: 'Add', run: async () => {
-    const body = { ...serverOf(f), ...restOf(f), ...keyFor(...called(), f.geocoder) };
+    const body = { ...serverOf(f), ...restOf(f), ...keyFor(...called()) };
     await post('viewitems/tileservers', body);
     await loadTileServers();
     return body;
@@ -211,7 +202,7 @@ async function openWizard() {
 }
 
 async function removeEntry(t) {
-  const done = await confirmDialog('Its key is deleted with it. Maps that draw from it show no map until another entry is active.', { title: `Delete “${t.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`viewitems/tileservers/${t.id}`); await loadTileServers(); } });
+  const done = await confirmDialog(`Its key is deleted with it. ${t.active ? 'No map is drawn until another entry is active.' : 'Who chose it as base map sees the active one again.'}`, { title: `Delete “${t.name}”?`, ok: 'Delete', danger: true, run: async () => { await del(`viewitems/tileservers/${t.id}`); await loadTileServers(); } });
   if (done) toast(`Deleted “${t.name}”`, { kind: 'ok' });
 }
 
@@ -227,11 +218,10 @@ export function tileServersPage(main, { chrome }) {
       try { await put(`viewitems/tileservers/${t.id}`, { active: !!on.checked, modified: t.modified }); } catch (e) { toast(e.message, { kind: 'bad' }); }
       loadTileServers();
     });
-    const darkOf = t.dark ? list.find((o) => o.id === t.dark) : null;
     return h('div', { class: 'row' },
       icon('tiles', 'go'),
-      h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), h('span', { class: 'sub' }, [KIND[t.kind] || t.kind, hostOf(t.url), darkOf ? `dark: ${darkOf.name}` : ''].filter(Boolean).join(' · '))),
-      tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.geocoder ? tag('search', 'Search') : null].filter(Boolean)),
+      h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), h('span', { class: 'sub' }, [KIND[t.kind] || t.kind, hostOf(t.url)].filter(Boolean).join(' · '))),
+      tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.offered ? tag('user', 'Users can choose it') : null].filter(Boolean)),
       on,
       h('button', { class: 'pill small', type: 'button', onclick: () => tileServerDialog(t) }, 'Edit'),
       h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')));
@@ -240,7 +230,7 @@ export function tileServersPage(main, { chrome }) {
     if (!list) return fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     return fill(box,
       list.length ? h('div', { class: 'group' }, list.map(entry)) : h('ak-empty', { heading: 'No tile server set. Add one to draw a map.' }),
-      list.length && !list.some((t) => t.active) ? h('div', { class: 'mp-note' }, said('warn', 'No entry is active.', 'warn')) : null);
+      list.length && !list.some((t) => t.active) ? h('div', { class: 'mp-note' }, said('warn', 'No entry is active: geographic maps have no ground.', 'warn')) : null);
   };
   const off = whenTileServersChange(paint);
   fill(main, box);

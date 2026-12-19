@@ -155,8 +155,8 @@ pub struct TileServer {
     /// The certificate of its servers is not checked (a self-signed one of the customer's own network).
     pub allow_untrusted: bool,
     pub key_set: bool,
-    /// The entry used for the dark theme when this one is the light one.
-    pub dark: Option<Uuid>,
+    /// A user may choose it as the base map of their browser; the active one can always be chosen.
+    pub offered: bool,
     /// A Nominatim-compatible search address, for the search box of a map (`{q}` is the text, `{key}` the key).
     pub geocoder: String,
     pub active: bool,
@@ -165,7 +165,7 @@ pub struct TileServer {
 
 impl Default for TileServer {
     fn default() -> Self {
-        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), allow_untrusted: false, key_set: false, dark: None, geocoder: String::new(), active: false, modified: Utc::now() }
+        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), allow_untrusted: false, key_set: false, offered: false, geocoder: String::new(), active: false, modified: Utc::now() }
     }
 }
 

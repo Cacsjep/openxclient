@@ -32,9 +32,8 @@ calls the provider with the address and the key you entered. The key is stored s
 | **Allow untrusted certificate** | For a server of your own with a self-signed certificate. Off, the certificate must be one the computer of the service trusts. Leave it off for servers on the internet. |
 | **Key** | Where the provider wants a key, write `{key}` in the address and type the key here. |
 | **Attribution** | The text the map shows in its corner, as the provider asks. |
-| **Dark theme uses** | Another entry for the dark theme. With none, the same entry is used for both themes. |
-| **Search address** | Optional: a Nominatim-compatible address with `{q}` where the text goes, for example `https://geocoder.example/search?format=jsonv2&limit=8&q={q}`. The search box on a map looks for places with it when you press Enter. |
-| **Active** | The entry the maps draw from. One entry is active. |
+| **Users can choose it as base map** | Users find it under **Base map** on a geographic map. |
+| **Active** | The base map everybody starts with. One entry is active; without one no map is drawn. |
 
 Addresses begin with `https://` or `http://`. With `http://` nothing is encrypted between the service and the tile
 server, a key included: use it in your own network only. The server may be on the internet or in your own network; on
@@ -42,7 +41,13 @@ the computer of OpenXClient itself write `localhost` with the port of the
 tile server. Redirects are not followed. PMTiles files are not supported.
 
 An entry is saved only when the server answers: OpenXClient asks for a tile of the whole world, or of Austria if
-there is none, and for the style, the sprite and the search if you gave them. If that fails, the dialog says why and nothing is saved.
+there is none, and for the style and the sprite if you gave them. If that fails, the dialog says why and nothing is saved.
+
+## Several base maps
+
+Make one entry for each kind of map, for example streets, satellite and a dark one, and leave **Users can choose it as
+base map** on. A geographic map then has a **Base map** button in the bar on its left. The choice is kept in the browser
+and holds for all geographic maps; it does not depend on the light or dark theme of the page.
 
 ## Cameras from Smart Map
 

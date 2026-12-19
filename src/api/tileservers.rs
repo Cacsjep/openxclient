@@ -203,8 +203,7 @@ pub struct Asked {
     /// A key to set; absent or empty keeps the one there is.
     key: Option<String>,
     clear_key: bool,
-    /// The id of the dark entry; empty for none.
-    dark: Option<String>,
+    offered: Option<bool>,
     geocoder: Option<String>,
     active: Option<bool>,
     modified: Option<DateTime<Utc>>,
@@ -255,36 +254,16 @@ fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own: Option<
     if key_set && !uses_key {
         return Err(bad(format!("The key is sent where an address has {KEY_HERE}. Write it into the address, or remove the key.")));
     }
-    let dark = match asked.dark.as_deref().map(str::trim) {
-        None => before.dark,
-        Some("") => None,
-        Some(id) => {
-            let id = Uuid::parse_str(id).map_err(|_| bad("The dark entry is named by its id."))?;
-            if !others.iter().any(|o| o.id == id && o.id != before.id) {
-                return Err(bad("The dark entry is not one of the tile servers."));
-            }
-            if !pair_ok(others, before.id, id) {
-                return Err(bad("An entry is the light one or the dark one of a pair, not both."));
-            }
-            Some(id)
-        }
-    };
     if others.iter().any(|o| o.name.eq_ignore_ascii_case(&name) && o.id != before.id) {
         return Err(conflict(format!("A tile server named “{name}” exists already.")));
     }
     let active = asked.active.unwrap_or(before.active);
-    Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, allow_untrusted: asked.allow_untrusted.unwrap_or(before.allow_untrusted), key_set, dark, geocoder, active, modified: before.modified }, key))
-}
-
-/// Whether `dark` may be the dark entry of `id` among `all`: it has none of its own, `id` is nobody's dark one, and it
-/// is nobody else's dark one.
-fn pair_ok(all: &[TileServer], id: Uuid, dark: Uuid) -> bool {
-    all.iter().find(|o| o.id == dark).is_some_and(|o| o.dark.is_none()) && !all.iter().any(|o| o.dark == Some(id) || (o.id != id && o.dark == Some(dark)))
+    Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, allow_untrusted: asked.allow_untrusted.unwrap_or(before.allow_untrusted), key_set, offered: asked.offered.unwrap_or(before.offered), geocoder, active, modified: before.modified }, key))
 }
 
 /// An entry in words, for Activity: its kind, the host (never the whole address, never the key).
 fn words(t: &TileServer) -> String {
-    format!("{}, {}, {}{}{}", t.kind, host_of(&t.url), if t.key_set { "key set" } else { "no key" }, if t.allow_untrusted { ", untrusted certificate allowed" } else { "" }, if t.active { ", active" } else { "" })
+    format!("{}, {}, {}{}{}{}", t.kind, host_of(&t.url), if t.key_set { "key set" } else { "no key" }, if t.allow_untrusted { ", untrusted certificate allowed" } else { "" }, if t.offered { ", users can choose it" } else { "" }, if t.active { ", active" } else { "" })
 }
 
 fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<String> {
@@ -311,8 +290,8 @@ fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<Stri
         KeyChange::Clear if before.key_set => parts.push("key: (removed)".into()),
         _ => {}
     }
-    if before.dark != after.dark {
-        parts.push(format!("dark entry: {}", if after.dark.is_some() { "set" } else { "none" }));
+    if before.offered != after.offered {
+        parts.push(format!("users can choose it: {}", if after.offered { "yes" } else { "no" }));
     }
     if before.geocoder != after.geocoder {
         parts.push(format!("search address: {} -> {}", quoted(&host_of(&before.geocoder)), quoted(&host_of(&after.geocoder))));
@@ -339,10 +318,6 @@ fn write(app: &App, t: &mut TileServer, key: KeyChange, new: bool, seen: DateTim
     }
     if all.iter().any(|x| x.id != t.id && x.name.eq_ignore_ascii_case(&t.name)) {
         return Err(conflict(format!("A tile server named “{}” exists already.", t.name)));
-    }
-    // The pair was checked against the list read before: it is checked again against this one.
-    if t.dark.is_some_and(|d| d == t.id || !pair_ok(&all, t.id, d)) {
-        return Err(conflict(format!("The dark entry of this tile server was changed by somebody else meanwhile. {OPEN_AGAIN}")));
     }
     // The entry and the end of the earlier active one are written together: never two are the active one.
     let mut others: Vec<TileServer> = if t.active { all.into_iter().filter(|x| x.id != t.id && x.active).collect() } else { vec![] };
@@ -378,8 +353,8 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 pub async fn test(State(app): State<App>, Extension(me): Extension<super::Me>, uri: Uri, headers: HeaderMap, Json(asked): Json<Asked>) -> R {
     not_too_often(&me.user, "tile server tests", CHANGES_A_MINUTE)?;
     let own = own_address(&app, &uri, &headers);
-    // The wizard asks for the name after the test; a name or a pair says nothing about the server.
-    let (t, key) = shaped(Asked { name: Some("New tile server".into()), dark: None, ..asked }, &TileServer::default(), &[], Some(&own))?;
+    // The wizard asks for the name after the test; a name says nothing about the server.
+    let (t, key) = shaped(Asked { name: Some("New tile server".into()), ..asked }, &TileServer::default(), &[], Some(&own))?;
     let key = if let KeyChange::Set(k) = key { Some(k) } else { None };
     Ok(Json(super::tiles::report(&me, &t, key, &own).await))
 }
@@ -407,7 +382,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     if parts.is_empty() {
         return Ok(Json(json!(before)));
     }
-    // A name, a pair or who is active changes while the server is away too.
+    // A name, who may choose it or who is active changes while the server is away too.
     let called = |t: &TileServer| (t.kind.clone(), t.url.clone(), t.style_url.clone(), t.glyphs_url.clone(), t.sprite_url.clone(), t.geocoder.clone(), t.allow_untrusted);
     if called(&before) != called(&t) || !matches!(key, KeyChange::Keep) {
         tested(&app, &me, &t, &key, &own).await.map_err(&refused)?;
@@ -418,17 +393,13 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     Ok(Json(json!(t)))
 }
 
-/// `DELETE /api/viewitems/tileservers/{id}`. Its key goes with it; an entry that had it as its dark one has none then.
+/// `DELETE /api/viewitems/tileservers/{id}`. Its key goes with it.
 pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<super::Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "tile server changes", CHANGES_A_MINUTE)?;
     let t = app.store.tile_server(id).ok_or_else(|| not_found(WHAT))?;
     let written = {
         let _editing = app.store.editing();
-        // The entry goes, and the entries that had it as their dark one have none, in one write.
-        let mut users: Vec<TileServer> = app.store.tile_servers().into_iter().filter(|x| x.dark == Some(id)).collect();
-        users.iter_mut().for_each(|o| o.dark = None);
-        let mut save: Vec<(&mut TileServer, KeyChange)> = users.iter_mut().map(|o| (o, KeyChange::Keep)).collect();
-        kept(app.store.try_change_tile_servers(Some(id), &mut save))
+        kept(app.store.try_change_tile_servers(Some(id), &mut []))
     };
     note(&app, &who, "Tile server deleted", &t.name, &written);
     written?;
@@ -553,23 +524,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_of_a_light_and_a_dark_entry_is_not_a_chain_and_a_key_belongs_to_an_address_that_has_a_place_for_it() {
+    fn a_key_belongs_to_an_address_that_has_a_place_for_it() {
         let entry = |name: &str| TileServer { name: name.into(), url: "https://t.example.org/{z}/{x}/{y}.png".into(), ..Default::default() };
-        let (light, dark) = (entry("Light"), entry("Dark"));
+        let light = entry("Light");
         let ask = |v: Value| serde_json::from_value::<Asked>(v).unwrap();
-        let others = vec![dark.clone()];
-        assert_eq!(shaped(ask(json!({ "dark": dark.id.to_string() })), &light, &others, None).unwrap().0.dark, Some(dark.id));
-        assert!(shaped(ask(json!({ "dark": Uuid::new_v4().to_string() })), &light, &others, None).is_err(), "not an entry");
-        assert!(shaped(ask(json!({ "dark": light.id.to_string() })), &light, std::slice::from_ref(&light), None).is_err(), "not itself");
-        assert!(pair_ok(std::slice::from_ref(&dark), light.id, dark.id));
-        assert!(!pair_ok(std::slice::from_ref(&dark), light.id, Uuid::new_v4()), "gone meanwhile");
-        assert!(!pair_ok(&[TileServer { dark: Some(Uuid::new_v4()), ..dark.clone() }], light.id, dark.id), "became a light one meanwhile");
-        assert!(!pair_ok(&[dark.clone(), TileServer { dark: Some(light.id), ..entry("Other") }], light.id, dark.id), "became a dark one meanwhile");
-        assert!(!pair_ok(&[dark.clone(), TileServer { dark: Some(dark.id), ..entry("Other") }], light.id, dark.id), "taken as dark one by another");
-        let paired = TileServer { dark: Some(Uuid::new_v4()), ..dark.clone() };
-        assert!(shaped(ask(json!({ "dark": paired.id.to_string() })), &light, &[paired], None).is_err(), "a dark one that has a dark one");
-        let takes = TileServer { dark: Some(light.id), ..dark.clone() };
-        assert!(shaped(ask(json!({ "dark": dark.id.to_string() })), &light, &[takes], None).is_err(), "a light one that is a dark one");
+        assert!(shaped(ask(json!({ "offered": true })), &light, &[], None).unwrap().0.offered);
         assert!(shaped(ask(json!({ "key": "Some-Key-1" })), &light, &[], None).is_err(), "no place for the key in the address");
         let keyed = TileServer { url: "https://t.example.org/{z}/{x}/{y}.png?k={key}".into(), ..entry("Keyed") };
         assert!(shaped(ask(json!({})), &keyed, &[], None).is_err(), "a place for the key, and no key");

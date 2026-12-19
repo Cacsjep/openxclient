@@ -225,13 +225,20 @@ fn validator(value: &str) -> Option<&str> {
     (!value.is_empty() && value.len() <= 200 && value.bytes().all(|b| (0x21..0x7f).contains(&b) || b == b' ')).then_some(value)
 }
 
-/// The entry the page asked for, when it is in use: the active one or the dark one of the active one.
+/// The entries a map may draw from: the active one first, then those a user may choose, by name. Without an active one there is none.
+fn base_maps(mut all: Vec<TileServer>) -> Vec<TileServer> {
+    if !all.iter().any(|t| t.active) {
+        return vec![];
+    }
+    all.retain(|t| t.active || t.offered);
+    all.sort_by_key(|t| (!t.active, t.name.to_lowercase()));
+    all
+}
+
+/// The entry the page asked for, when it is in use (`base_maps`).
 fn in_use(app: &App, id: &str) -> Result<TileServer, ApiError> {
     let id = Uuid::parse_str(id).map_err(|_| not_found("This tile server"))?;
-    let all = app.store.tile_servers();
-    let active = all.iter().find(|t| t.active);
-    let used = active.is_some_and(|a| a.id == id || a.dark == Some(id));
-    all.iter().find(|t| t.id == id && used).cloned().ok_or_else(|| fail(StatusCode::NOT_FOUND, NOT_IN_USE))
+    base_maps(app.store.tile_servers()).into_iter().find(|t| t.id == id).ok_or_else(|| fail(StatusCode::NOT_FOUND, NOT_IN_USE))
 }
 
 // ---------- the call
@@ -620,26 +627,21 @@ pub async fn asset(State(app): State<App>, Extension(me): Extension<Me>, uri: Ur
     pass_through(&app, &me, entry, template, values, (&uri, &headers), expect).await
 }
 
-/// `GET /api/viewing/mapbase`: which entries a map draws from, for every signed-in user: the id, the kind and the
-/// attribution of the active entry and of its dark one, and whether a search address is set. Never an address or a key.
+/// `GET /api/viewing/mapbase`: the base maps to choose from, for every signed-in user: the id, the name, the kind and the
+/// attribution of each, the active one first, whether a search address is set, and whether there are entries and all are
+/// turned off. Never an address or a key.
 pub async fn base(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "map base", BASE_A_MINUTE)?;
     let all = app.store.tile_servers();
-    let part = |t: &TileServer| json!({ "id": t.id, "kind": t.kind, "attribution": t.attribution });
-    let Some(active) = all.iter().find(|t| t.active) else {
-        return Ok(Json(json!({ "light": null, "dark": null, "search": false })));
-    };
-    let dark = active.dark.and_then(|d| all.iter().find(|t| t.id == d));
-    Ok(Json(json!({ "light": part(active), "dark": dark.map(part), "search": searcher(&all).is_some() })))
+    let off = !all.is_empty() && !all.iter().any(|t| t.active);
+    let all = base_maps(all);
+    let items: Vec<Value> = all.iter().map(|t| json!({ "id": t.id, "name": t.name, "kind": t.kind, "attribution": t.attribution })).collect();
+    Ok(Json(json!({ "items": items, "search": searcher(all).is_some(), "off": off })))
 }
 
-/// The entry whose search address answers: the active one, else its dark one.
-fn searcher(all: &[TileServer]) -> Option<TileServer> {
-    let active = all.iter().find(|t| t.active)?;
-    if !active.geocoder.is_empty() {
-        return Some(active.clone());
-    }
-    active.dark.and_then(|d| all.iter().find(|t| t.id == d && !t.geocoder.is_empty())).cloned()
+/// The entry whose search address answers, whatever base map is chosen: the first of `base_maps` that has one.
+fn searcher(all: Vec<TileServer>) -> Option<TileServer> {
+    all.into_iter().find(|t| !t.geocoder.is_empty())
 }
 
 /// A number the geocoder gave as text or as a number, when it lies within `from` to `to`.
@@ -671,7 +673,7 @@ fn places(answer: &Value) -> Vec<Value> {
     }).take(RESULTS_AT_MOST).collect()).unwrap_or_default()
 }
 
-/// `GET /api/viewing/mapsearch?q=`: places by name, from the search address of the active entry (a Nominatim-compatible
+/// `GET /api/viewing/mapsearch?q=`: places by name, from the search address of the first base map that has one (a Nominatim-compatible
 /// one, set by an administrator). The text is only put into that address, encoded; no redirect is followed; nothing of
 /// the user goes with it, and the text is not logged. Without an address the answer says so.
 pub async fn search(State(app): State<App>, Extension(me): Extension<Me>, uri: Uri, headers: HeaderMap, Query(asked): Query<HashMap<String, String>>) -> R {
@@ -680,7 +682,7 @@ pub async fn search(State(app): State<App>, Extension(me): Extension<Me>, uri: U
     if text.is_empty() || text.chars().count() > SEARCH_AT_MOST || text.chars().any(char::is_control) || dots_only(text) {
         return Err(fail(StatusCode::BAD_REQUEST, format!("A search is a text of one line, up to {SEARCH_AT_MOST} characters.")));
     }
-    let Some(entry) = searcher(&app.store.tile_servers()) else {
+    let Some(entry) = searcher(base_maps(app.store.tile_servers())) else {
         return Ok(Json(json!({ "available": false, "results": [] })));
     };
     let template = entry.geocoder.clone();

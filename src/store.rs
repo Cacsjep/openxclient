@@ -667,13 +667,8 @@ mod tests {
         assert_eq!(all.iter().filter(|t| t.active).map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Old"], "nothing of the failed change was kept");
         assert!(all.iter().all(|t| t.name != "New"));
         store.db().execute_batch("DROP TRIGGER refuse;").unwrap();
-        // Deleting an entry and clearing where it was the dark one is one change too.
-        let mut day = crate::models::TileServer { name: "Day".into(), dark: Some(dark.id), ..Default::default() };
-        store.try_save_tile_server(&mut day, KeyChange::Keep).unwrap();
-        let mut cleared = day.clone();
-        cleared.dark = None;
-        store.try_change_tile_servers(Some(dark.id), &mut [(&mut cleared, KeyChange::Keep)]).unwrap();
-        assert!(store.tile_server(dark.id).is_none() && store.tile_server(day.id).unwrap().dark.is_none());
+        store.try_change_tile_servers(Some(dark.id), &mut []).unwrap();
+        assert!(store.tile_server(dark.id).is_none());
     }
 
     #[test]

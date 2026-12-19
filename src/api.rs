@@ -10501,11 +10501,9 @@ mod tests {
         let active: Vec<String> = app.store.tile_servers().into_iter().filter(|t| t.active).map(|t| t.name).collect();
         assert_eq!(active, ["Dark"]);
         assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "streets 2", "url": "https://x.example.org/{z}/{x}/{y}" }).to_string()).await.0, 409);
-        // Its key goes with it, and the entry that had it as its dark one has none then.
-        let (status, paired) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "dark": dark["id"], "modified": modified_of(&made["id"]) }).to_string()).await;
-        assert_eq!((status, &paired["dark"]), (200, &dark["id"]), "{paired}");
+        let (status, offered) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "offered": true, "modified": modified_of(&made["id"]) }).to_string()).await;
+        assert_eq!((status, &offered["offered"]), (200, &json!(true)), "{offered}");
         assert_eq!(ask(at, "DELETE", &one(&dark["id"]), &admin, "").await.0, 200);
-        assert_eq!(app.store.tile_server(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()).unwrap().dark, None);
         assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "clearKey": true, "url": format!("{site}/{{z}}/{{x}}/{{y}}.png"), "modified": modified_of(&made["id"]) }).to_string()).await.0, 200);
         assert_eq!(app.store.tile_key(Uuid::parse_str(made["id"].as_str().unwrap()).unwrap()), None);
         assert_eq!(app.store.setting(&format!("tilekey:{}", made["id"].as_str().unwrap())), None);
@@ -10667,7 +10665,7 @@ mod tests {
         assert_eq!(ask(at, "GET", "/api/viewing/maptiles/not-an-id/1/0/0", &anna, "").await.0, 404);
         assert_eq!(ask(at, "GET", &format!("/api/viewing/maptiles/{}/1/0/0", Uuid::new_v4()), &anna, "").await, (404, "This tile server is not in use.".into()));
         assert_eq!(sent(), before);
-        // An entry that is not the active one (or its dark one) gives nothing; and calls beyond the places of a user wait for one.
+        // An entry that is neither the active one nor one to choose gives nothing; and calls beyond the places of a user wait for one.
         let mut other = TileServer { name: "Other".into(), url: entry.url.clone(), ..Default::default() };
         app.store.try_save_tile_server(&mut other, crate::store::KeyChange::Keep).unwrap();
         assert_eq!(ask(at, "GET", &format!("/api/viewing/maptiles/{}/1/0/0", other.id), &anna, "").await, (404, "This tile server is not in use.".into()));
@@ -10839,17 +10837,25 @@ mod tests {
         let (app, at) = served("map-base", None, true).await;
         sign_in(&app, "anna", "anna", false, "http://127.0.0.1:9");
         let anna = [("Cookie", "oxc_session=anna")];
-        assert_eq!(ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await, (200, json!({ "light": null, "dark": null, "search": false })));
-        let mut dark = TileServer { name: "Night".into(), url: "https://night.example.org/{z}/{x}/{y}.png".into(), attribution: "© Night".into(), ..Default::default() };
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await, (200, json!({ "items": [], "search": false, "off": false })));
+        let mut dark = TileServer { name: "Night".into(), offered: true, url: "https://night.example.org/{z}/{x}/{y}.png".into(), attribution: "© Night".into(), ..Default::default() };
         app.store.try_save_tile_server(&mut dark, crate::store::KeyChange::Keep).unwrap();
-        let mut day = TileServer { name: "Day".into(), url: "https://day.example.org/{z}/{x}/{y}.png?k={key}".into(), geocoder: "https://find.example.org/s?q={q}".into(), attribution: "© Day".into(), dark: Some(dark.id), active: true, ..Default::default() };
+        let mut day = TileServer { name: "Day".into(), url: "https://day.example.org/{z}/{x}/{y}.png?k={key}".into(), geocoder: "https://find.example.org/s?q={q}".into(), attribution: "© Day".into(), active: true, ..Default::default() };
         app.store.try_save_tile_server(&mut day, crate::store::KeyChange::Set(TILE_KEY.into())).unwrap();
+        let mut hidden = TileServer { name: "Hidden".into(), url: "https://hidden.example.org/{z}/{x}/{y}.png".into(), ..Default::default() };
+        app.store.try_save_tile_server(&mut hidden, crate::store::KeyChange::Keep).unwrap();
         let (status, said) = ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await;
         assert_eq!(status, 200);
-        assert_eq!(said, json!({ "light": { "id": day.id, "kind": "raster", "attribution": "© Day" }, "dark": { "id": dark.id, "kind": "raster", "attribution": "© Night" }, "search": true }));
+        assert_eq!(said, json!({ "items": [{ "id": day.id, "name": "Day", "kind": "raster", "attribution": "© Day" }, { "id": dark.id, "name": "Night", "kind": "raster", "attribution": "© Night" }], "search": true, "off": false }));
         let text = said.to_string();
         assert!(!text.contains(TILE_KEY) && !text.contains("example.org") && !text.contains("keySet"), "{text}");
         assert_eq!(ask(at, "GET", "/api/viewing/mapbase", &[], "").await.0, 401, "behind the sign-in");
+        let style = |id: Uuid| format!("/api/viewing/mapassets/{id}/style");
+        assert_eq!((ask(at, "GET", &style(dark.id), &anna, "").await.1, ask(at, "GET", &style(hidden.id), &anna, "").await.1), ("This tile server has no style.".into(), "This tile server is not in use.".into()), "one to choose is in use, another is not");
+        // Without an active entry there is no map, whatever may be chosen.
+        day.active = false;
+        app.store.try_save_tile_server(&mut day, crate::store::KeyChange::Keep).unwrap();
+        assert_eq!(ask_json(at, "GET", "/api/viewing/mapbase", &anna, "").await.1, json!({ "items": [], "search": false, "off": true }));
     }
 
     #[tokio::test]

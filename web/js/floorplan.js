@@ -92,7 +92,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   overlay.append(areaLayer, coneLayer, draftLayer, handleLayer);
   const markers = h('div', { class: 'mp-markers', hidden: geo }); // of a geographic map: shown by the first layout, without which no marker has a place
   if (geo) {
-    surface = geoSurface({ moved: () => layout() });
+    surface = geoSurface({ moved: () => layout(), based: () => { baseBtn.hidden = surface.baseMaps().items.length < 2; } });
     wrap.append(surface.el, overlay, bubbles, markers);
     surface.wheelOver(wrap);
   } else wrap.append(blank, img, overlay, markers);
@@ -1262,6 +1262,12 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     backBtn.hidden = false;
   }
   function go(p) { leave(); look(p); }
+  // The base map of a geographic map (streets, satellite …); there only when there is more than one to choose from.
+  const baseBtn = geo ? tool('basemap', 'Base map', () => {
+    const b = baseBtn.getBoundingClientRect();
+    const { items: all, now } = surface.baseMaps();
+    menuAt(b.right + 8, b.top, all.map((t) => ({ label: t.name, icon: t.id === now ? 'check' : '', run: () => surface.chooseBase(t.id) })), 'Base map');
+  }, { 'aria-haspopup': 'menu', hidden: true }) : null;
   // The saved positions of this map, to go to one; there only when there is one.
   const spotsBtn = tool('pin', 'Saved positions', () => {
     const b = spotsBtn.getBoundingClientRect();
@@ -1277,8 +1283,8 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       menuAt(b.right + 8, b.top, [...adds, { label: 'Draw an area', icon: 'edit', items: [
         { label: 'Polygon', run: () => setTool('polygon') }, { label: 'Rectangle', run: () => setTool('rect') }, { label: 'Circle', run: () => setTool('circle') }] }], 'Add');
     }, { 'aria-haspopup': 'menu' });
-    fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, spotsBtn, backBtn);
-  } else fill(toolsEl, fit, spotsBtn, backBtn);
+    fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, baseBtn, spotsBtn, backBtn);
+  } else fill(toolsEl, fit, baseBtn, spotsBtn, backBtn);
   // The wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a map, which does both itself.
   if (!geo) {
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (e.deltaY) setZoom(zoom * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 33 : 1), -100, 100) * 0.0015), e); }, { passive: false });

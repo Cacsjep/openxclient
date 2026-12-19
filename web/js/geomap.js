@@ -1,8 +1,8 @@
 // The ground of a geographic map: MapLibre GL JS (web\vendor\maplibre, the build for pages with a strict CSP) drawing the tiles of
-// the active tile-server entry. The page never talks to a provider: every tile, style, glyph and sprite is asked of the service
-// (api\tiles.rs), which holds the address and the key. The entry is learned from `viewing/mapbase`; the dark theme takes the dark entry
-// of the pair, and a change of theme changes the style. floorplan.js lays its markers, cones and clusters over this.
-import { h } from './util.js';
+// the base map the user chose, or of the active tile-server entry. The page never talks to a provider: every tile, style, glyph and sprite is asked of the service
+// (api\tiles.rs), which holds the address and the key. The base maps are learned from `viewing/mapbase`, the active one first; the
+// choice is kept in this browser and holds for every geographic map in it. floorplan.js lays its markers, cones and clusters over this.
+import { h, keep, kept } from './util.js';
 import { get } from './api.js';
 import { S } from './state.js';
 import { theme } from './client.js';
@@ -11,6 +11,9 @@ import { emptyStyle, rasterStyle, restyle, glyphAddress, metresPerPixel, niceLen
 
 const FLAT = { dark: '#1d1d22', light: '#e4e4ea' };
 let loading = null;
+const CHOSEN = 'oxc.basemap';
+let chosen = kept(CHOSEN); // the id of the base map this browser chose; none is the active one
+const drawn = new Set(); // what draws the maps on the page anew after a choice
 
 /** Loads MapLibre once, from this service (script, worker and style sheet are all files of the page: the CSP stays 'self'). */
 function loadMapLibre() {
@@ -45,9 +48,10 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * The map under a stage. `moved()` is called while the map moves (once a frame at most) and when it is drawn first.
+ * `based()` is called when the base maps to choose from are known or others.
  * Answers { el, attribution, notice, ready, ... }: `el` goes into the stage, `attribution` and `notice` are panels the stage places.
  */
-export function geoSurface({ moved = () => {} }) {
+export function geoSurface({ moved = () => {}, based = () => {} }) {
   const el = h('div', { class: 'mp-gl' });
   const attribution = h('div', { class: 'mp-panel mp-attr', hidden: true });
   const notice = h('div', { class: 'mp-panel mp-notice', role: 'status', hidden: true });
@@ -66,16 +70,16 @@ export function geoSurface({ moved = () => {} }) {
   let baseRead = 0; // when `viewing/mapbase` was last asked
 
   const say = (...children) => { notice.hidden = !children.length; notice.replaceChildren(...children); };
-  const noEntry = () => say(h('b', {}, 'No tile server set. Add one to draw a map.'),
-    S.admin ? h('button', { type: 'button', class: 'pill small', onclick: () => go('tiles') }, 'Tile Servers') : h('small', {}, 'An administrator sets one under Visuals > Maps > Tile Servers.'));
+  const noEntry = () => say(h('b', {}, base?.off ? 'The map is turned off: no tile server is active.' : 'No tile server set. Add one to draw a map.'),
+    S.admin ? h('button', { type: 'button', class: 'pill small', onclick: () => go('tiles') }, 'Tile Servers') : h('small', {}, `An administrator ${base?.off ? 'turns one on' : 'sets one'} under Visuals > Maps > Tile Servers.`));
 
-  const entryNow = () => (base?.light ? (theme() === 'dark' && base.dark ? base.dark : base.light) : null);
-  /** Draws the style of the entry for the theme now, when it is another than the one drawn. */
+  const entryNow = () => base?.items.find((t) => t.id === chosen) || base?.items[0] || null;
+  /** Draws the style of the entry now, when it is another than the one drawn. */
   async function restyleFor() {
     const entry = entryNow();
     const wanted = entry ? entry.id : `none:${theme()}`;
     if (!map) return;
-    const mine = ++asked; // before the way out: the style of a theme that was left again is not drawn when it comes late
+    const mine = ++asked; // before the way out: the style of an entry that was left again is not drawn when it comes late
     if (wanted === usedId) {
       failed = 0;
       failing = false;
@@ -97,7 +101,7 @@ export function geoSurface({ moved = () => {} }) {
     }
   }
   /**
-   * Another tile server may have been made active since: its tiles are then asked of an entry that is not in use, which the service
+   * Another tile server may have been made active since, or the chosen one be gone: tiles are then asked of an entry that is not in use, which the service
    * answers with 404, and MapLibre says nothing of a 404. So while tiles are asked for, the entry is read again, once a minute at most,
    * and the map drawn anew only when it is another one.
    */
@@ -108,10 +112,12 @@ export function geoSurface({ moved = () => {} }) {
     if (dead || !learned) return;
     const before = JSON.stringify(entryNow());
     base = learned;
+    based();
     if (JSON.stringify(entryNow()) === before) return;
     usedId = null;
     restyleFor();
   }
+  drawn.add(restyleFor);
   const themed = new MutationObserver(() => restyleFor());
   themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -161,9 +167,12 @@ export function geoSurface({ moved = () => {} }) {
     attribution.hidden = !entry?.attribution;
     attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
     if (entry) say(); else noEntry();
+    if (entryNow()?.id !== entry?.id) restyleFor(); // chosen on another map while this one was made
+    based();
     moved();
     return true;
-  }).catch((e) => { if (!dead) say(h('b', {}, 'The map could not be drawn.'), h('small', {}, e.message)); return false; });
+    // What goes wrong in the code (a TypeError) is said in the console; the rest are sentences of ours.
+  }).catch((e) => { if (!dead) { console.error(e); say(h('b', {}, 'The map could not be drawn.'), h('small', {}, e instanceof TypeError ? 'Reload the page to try again.' : e.message)); } return false; });
 
   const lonLat = (x, y) => [Math.max(-180, Math.min(180, x)), Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, y))];
   const duration = () => (reduced() ? 0 : 600);
@@ -200,6 +209,14 @@ export function geoSurface({ moved = () => {} }) {
     },
     /** A pan has just ended: the click that follows it is no press on the map. */
     justPanned: () => performance.now() - panned < 300,
+    /** The base maps to choose from, the active one first, and which is drawn. */
+    baseMaps: () => ({ items: base?.items || [], now: entryNow()?.id }),
+    /** Another base map for every geographic map of this browser; the active one is kept as no choice, so it stays whichever is active. */
+    chooseBase(id) {
+      chosen = id === base?.items[0]?.id ? '' : id;
+      keep(CHOSEN, chosen || null);
+      for (const again of drawn) again();
+    },
     /** Whether a search address is set, for the places of the search box. */
     canSearch: () => !!base?.search,
     /** Pixels of a place, from the top left of the map. */
@@ -231,6 +248,7 @@ export function geoSurface({ moved = () => {} }) {
     stop() {
       dead = true;
       themed.disconnect();
+      drawn.delete(restyleFor);
       cancelAnimationFrame(frame);
       clearTimeout(doublesTimer);
       try { map?.remove(); } catch { /* the map was gone with its page */ }
