@@ -930,7 +930,7 @@ every write answers at once, no task record):
   Needs GENERIC_READ and EXPORT on the microphone (`effectivePermissions` of `microphones`, names of the rights [D]), asked at the start and at
   every download. What keeps the sound out (no right, no recordings, a format like G.726, the connection) is said in the text of
   the export (`Status.notes`) and the video is exported without it. Seen 2026-12-19 with made files (a tone, a pause, a tone): Chrome and VLC decode
-  MP4 and Matroska with the tones at their times, Windows' media player opens all of them with sound. [U] with the recordings of a real microphone.
+  MP4 and Matroska with the tones at their times, Windows' media player opens all of them with sound. [M] 2026 R2, 2026-12-19: an export with the recordings of a real microphone was heard by the owner.
 - [M] Test system: 1920×1080 H.264 at about 4 Mbit/s exports at roughly 85 MB/s (ten minutes, 291 MB,
   3.4 s). VLC 3 demuxes the Matroska file and Chrome plays it in a `video` element.
 - [M] 2026-12-15, through the product: one minute of two cameras as MP4 (one H.264, one H.265,

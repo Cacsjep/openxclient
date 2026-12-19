@@ -185,7 +185,7 @@ export function exportsCenter() {
     if (dead) return false;
     const sound = heard.length ? h('ak-check', { checked: kept('oxc.export.sound') !== 'no' || null }, 'With sound') : null;
     const soundPart = {
-      el: sound && h('div', { class: 'vw-exp-sound' }, sound),
+      el: sound && h('div', { class: 'vw-exp-sound' }, h('span', { class: 'cap' }, 'Sound'), sound),
       order: () => (sound && format.value !== 'jpeg' ? { sound: sound.checked } : {}),
     };
     const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
