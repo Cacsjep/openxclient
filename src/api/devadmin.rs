@@ -4,6 +4,7 @@
 //! Everything here goes to Milestone with the login of who is signed in; only the cleaning up of
 //! task records is done with the login of the service.
 
+use std::net::IpAddr;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -862,7 +863,7 @@ fn express_rows(ended: &Value) -> Vec<&Value> {
 /// One row of an express scan for the page: as a scan of one address answers, never with a
 /// password. `typed` are the logins that were asked with: a row found with another user name was
 /// found with the factory login.
-fn express_row(recorder: &str, found: &Value, typed: &[&Login]) -> Value {
+fn express_row(recorder: &str, found: &Value, typed: &[&Login], here: &[IpAddr]) -> Value {
     let (address, user, password) = (found["hardwareAddress"].as_str().unwrap_or(""), found["userName"].as_str().unwrap_or(""), found["password"].as_str().unwrap_or(""));
     let state = scan_state(found);
     // Whatever login fitted stays in the service, as after a scan with the factory login: the
@@ -875,6 +876,8 @@ fn express_row(recorder: &str, found: &Value, typed: &[&Login]) -> Value {
     let nameless = state == "found" && !own && user.is_empty();
     json!({
         "address": address,
+        // Something on the recording server itself answers (Milestone's ONVIF Bridge does), not a camera.
+        "ownAddress": at_one_of(address, here),
         "userName": user,
         "factoryLogin": kept && !own,
         "kept": kept,
@@ -886,6 +889,21 @@ fn express_row(recorder: &str, found: &Value, typed: &[&Login]) -> Value {
         "onThisRecorder": found["macAddressExistsLocal"].as_bool().unwrap_or(false),
         "onAnotherRecorder": found["macAddressExistsGlobal"].as_bool().unwrap_or(false) && !found["macAddressExistsLocal"].as_bool().unwrap_or(false),
     })
+}
+
+/// The addresses the name of a recording server leads to: on the same computer all of its network cards, the virtual ones too.
+async fn own_addresses(app: &App, recorder: &str) -> Vec<IpAddr> {
+    let Ok(all) = app.conn.recorders().await else { return vec![] };
+    match all.iter().find(|r| r.id.eq_ignore_ascii_case(recorder)) {
+        Some(r) if !r.host.is_empty() => crate::recorders::resolve(&r.host, r.port).await.into_iter().map(|a| a.ip()).collect(),
+        _ => vec![],
+    }
+}
+
+/// Whether the address of a hardware is one of these.
+fn at_one_of(address: &str, own: &[IpAddr]) -> bool {
+    let host = reqwest::Url::parse(address).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_string()));
+    host.and_then(|h| h.parse::<IpAddr>().ok()).is_some_and(|ip| own.contains(&ip))
 }
 
 /// Milestone says "Another scanning session is already running" (VMO60631) also when its discovery program crashed in
@@ -927,7 +945,11 @@ pub async fn scan_express(State(app): State<App>, Extension(me): Extension<Me>, 
         tokio::time::sleep(AGAIN_AFTER).await;
         found = search().await.map_err(|e| if broke_off(&e) { bad(BROKE_OFF) } else { e });
     }
-    let list: Vec<Value> = found.as_ref().map(|ended| express_rows(ended).into_iter().map(|r| express_row(&recorder, r, &typed)).collect()).unwrap_or_default();
+    let own = match &found {
+        Ok(_) => own_addresses(&app, &recorder).await,
+        Err(_) => vec![],
+    };
+    let list: Vec<Value> = found.as_ref().map(|ended| express_rows(ended).into_iter().map(|r| express_row(&recorder, r, &typed, &own)).collect()).unwrap_or_default();
     let said = match &found {
         Ok(_) => format!("{} found", list.iter().filter(|r| r["found"] == true).count()) + &match list.iter().filter(|r| r["answered"] == true).count() { 0 => String::new(), n => format!(", {n} more answered and refused the login") },
         Err(e) => e.1["error"].as_str().unwrap_or("failed").to_string(),
@@ -1239,6 +1261,17 @@ mod tests {
 
     /// Milestone repeats a login in plain words too, where no line of the log could know it for one.
     #[test]
+    fn an_address_of_the_recording_server_itself_is_told_from_a_camera() {
+        let own = ["192.0.2.17".parse().unwrap(), "169.254.15.1".parse().unwrap(), "2001:db8::5".parse().unwrap()];
+        for yes in ["http://169.254.15.1/", "http://192.0.2.17:580/", "https://[2001:db8::5]/"] {
+            assert!(at_one_of(yes, &own), "{yes}");
+        }
+        for no in ["http://192.0.2.170/", "http://camera.example/", "", "169.254.15.1 x"] {
+            assert!(!at_one_of(no, &own), "{no}");
+        }
+    }
+
+    #[test]
     fn why_a_task_failed_never_says_the_login_its_record_holds() {
         let ended = json!({ "state": "Error", "userName": "root", "password": "plain-word-7781", "errorText": "The device did not take plain-word-7781 for root." });
         assert_eq!(reason_without_secrets(&ended), reason(&ended).replace("plain-word-7781", "***"));
@@ -1308,7 +1341,7 @@ mod tests {
             { "hardwareAddress": "http://198.51.100.73:80/", "userName": "root", "password": "", "hardwareScanValidated": false, "macAddress": "", "hardwareDriverPath": driver },
             { "hardwareAddress": "", "userName": "x" } ] });
         let typed = Login { user_name: "admin".into(), password: "typed-pw".into() };
-        let rows: Vec<Value> = express_rows(&ended).into_iter().map(|r| express_row("rx", r, &[&typed])).collect();
+        let rows: Vec<Value> = express_rows(&ended).into_iter().map(|r| express_row("rx", r, &[&typed], &[])).collect();
         assert_eq!(rows.len(), 3, "a row without an address is none");
         assert!(!rows.iter().any(|r| r.to_string().contains("-pw") || r.get("password").is_some()), "never a password: {rows:?}");
         assert_eq!((&rows[0]["found"], &rows[0]["factoryLogin"], &rows[0]["kept"], &rows[0]["onAnotherRecorder"], &rows[0]["mac"]), (&json!(true), &json!(false), &json!(true), &json!(true), &json!("AABBCC000001")));

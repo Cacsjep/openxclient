@@ -20,7 +20,7 @@ const SERVERS_AT_MOST: usize = 50;
 const ADDRESS_AT_MOST: usize = 1000;
 
 /// Longitude and latitude of a `gisPoint` ("POINT (lon lat 0)"), none for `POINT EMPTY` or a point our maps do not hold.
-fn place(point: &str) -> Option<(f64, f64)> {
+pub(super) fn place(point: &str) -> Option<(f64, f64)> {
     let inner = point.trim().strip_prefix("POINT")?.trim().strip_prefix('(')?.strip_suffix(')')?;
     let mut n = inner.split_whitespace().map(|n| n.parse::<f64>().ok().filter(|n| n.is_finite()));
     let (lon, lat) = (n.next()??, n.next()??);

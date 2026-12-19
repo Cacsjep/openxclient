@@ -63,7 +63,7 @@ On geographic maps the position of a camera is shared with Milestone, so it is t
   stays where you put it, and **Save** gives that position to Milestone.
 - When you **move** a camera, **Save** moves it in Milestone too. That changes Smart Map for everyone.
 - Taking a camera off a map changes nothing in Milestone. The view cone is read from Milestone, never written back.
-- A position changed later in Smart Map, or on another of your maps, does not move the camera on maps it is already on.
+- A position changed in Smart Map, or on another of your maps, shows on every geographic map the next time it is opened.
 
 Floor plans keep positions of their own.
 

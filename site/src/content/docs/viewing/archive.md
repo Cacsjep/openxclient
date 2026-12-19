@@ -17,10 +17,11 @@ Every camera that is played has a thin row of its own, in the order of the cells
 **recordings** in blue, red where the recording has **motion**. A camera that records all the time is mostly blue;
 one that records on motion is mostly red, with blue for the seconds before and after. The moment that is shown
 stays in the middle, under a line through all rows with its time; the rows move under it. A row ends at the
-present, and the scale of the time stands beneath the rows.
+present, and the scale of the time stands beneath the rows. A thin line through the middle of a row shows where there is
+recorded **sound** of the camera's [microphone](../live/#sound).
 
 Up to eight cameras have their names to the left of their rows. With more, the rows are thinner and have no
-names: the row under the pointer says its camera. On a stripe the pointer says "Motion". While one camera is
+names: the row under the pointer says its camera. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
 enlarged, the timeline shows the row of that camera alone.
 
 | | |

@@ -260,7 +260,7 @@
     {
       "title": "Audio",
       "items": [
-        { "name": "Listen to microphones", "client": "sc", "status": "built", "text": "The microphone related to a camera is heard live and with its recordings, one camera at a time. Built after Milestone's documentation and not yet tried with a real microphone; G.711, PCM and AAC, not G.726.", "where": "sound.rs, sound.js", "docs": "viewing/live/#sound" },
+        { "name": "Listen to microphones", "client": "sc", "status": "built", "text": "The microphone related to a camera is heard live and with its recordings, one camera at a time. The timeline shows where there is recorded sound. G.711, PCM and AAC, not G.726.", "where": "sound.rs, sound.js", "docs": "viewing/live/#sound" },
         { "name": "Talk through speakers", "client": "sc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "Not looked into." },
         { "name": "Audio messages", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "Config REST has audioMessages with tasks for their content.", "source": "openapi" }
       ]

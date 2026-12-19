@@ -316,6 +316,23 @@ fn count_of(m: &Map, key: &str) -> usize {
     m.items.get(key).and_then(Value::as_array).map_or(0, Vec::len)
 }
 
+/// Puts the cameras of a geographic map where Milestone has them now, as the user's own login reads it: a camera has one
+/// place, on every map and in Smart Map. One without a place there, or a Milestone that does not answer, leaves what the map keeps.
+async fn where_they_stand(me: &Me, m: &mut Map) {
+    if m.kind != "geo" || count_of(m, "cameras") == 0 {
+        return;
+    }
+    let Ok(all) = me.client.cameras_all().await else { return };
+    let now: HashMap<String, (f64, f64)> = all.iter().filter_map(|c| Some((c["id"].as_str()?.to_lowercase(), super::smartmap::place(c["gisPoint"].as_str()?)?))).collect();
+    let six = |v: f64| (v * 1e6).round() / 1e6; // as the editor keeps a place
+    for c in m.items["cameras"].as_array_mut().into_iter().flatten() {
+        if let Some((x, y)) = c["camera"].as_str().and_then(|id| now.get(&id.to_lowercase())) {
+            c["x"] = json!(six(*x));
+            c["y"] = json!(six(*y));
+        }
+    }
+}
+
 // ---------- who sees one
 
 fn sees(roles: &[String], mine: &Option<HashSet<String>>) -> bool {
@@ -336,12 +353,12 @@ pub async fn seen(State(app): State<App>, Extension(me): Extension<Me>) -> R {
 pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     not_too_often(&me.user, "maps shown", SHOWN_A_MINUTE)?;
     let store = app.store.clone();
-    let m = tokio::task::spawn_blocking(move || store.map(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map could not be read"))?.ok_or_else(|| not_found(WHAT))?;
+    let mut m = tokio::task::spawn_blocking(move || store.map(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The map could not be read"))?.ok_or_else(|| not_found(WHAT))?;
     let roles = roles_of(&app, &me).await?;
     if !sees(&m.roles, &roles) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
-    let seen = me.sees(&app, false).await;
+    let (seen, ()) = tokio::join!(me.sees(&app, false), where_they_stand(&me, &mut m));
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
     let others: HashMap<String, Vec<String>> = heads.into_iter().map(|(id, _, _, of)| (id.to_string(), of)).collect();
@@ -521,8 +538,9 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
 
 /// `GET /api/viewitems/maps/{id}`: one map whole, with the names of Milestone's roles.
 pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
-    let m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
-    let names = role_names(&app, &me).await.unwrap_or_default();
+    let mut m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
+    let (names, ()) = tokio::join!(role_names(&app, &me), where_they_stand(&me, &mut m));
+    let names = names.unwrap_or_default();
     Ok(Json(json!({ "map": m, "names": names })))
 }
 

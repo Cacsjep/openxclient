@@ -2473,6 +2473,8 @@ pub(crate) mod tests {
                     { "id": RECORDER, "name": "Recorder", "enabled": true, "hostName": "ignored", "webServerUri": format!("{base}/") },
                     { "id": FAR_RECORDER, "name": "Far recorder", "enabled": true, "hostName": "127.0.0.1", "webServerUri": "http://127.0.0.1:9/" }
                 ] }).to_string())
+            } else if line.contains(&format!("/api/rest/v1/cameras/{CAMERA}/clientSettings")) {
+                (200, json!({ "array": [{ "related": [{ "type": "microphones", "id": MICROPHONE }] }] }).to_string())
             } else if line.contains(&format!("/api/rest/v1/cameras/{CAMERA}")) {
                 item(CAMERA, "Front door", "hardware", HARDWARE)
             } else if line.contains(&format!("/api/rest/v1/cameras/{FAR_CAMERA}")) {

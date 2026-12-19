@@ -1281,7 +1281,7 @@ export async function addHardware(recorderId) {
     check.addEventListener('change', () => { r.ticked = check.checked; foot(); });
     const el = h('div', { class: 'wiz-row', role: 'row' }, check,
       h('span', { class: 'wiz-addr', role: 'cell' }, plainAddress(r.address)),
-      h('span', { class: 'wiz-state', role: 'cell' }, state, r.onThis ? badge('Already on this recording server') : null, r.onOther ? badge('On another recording server') : null, r.sameAs && !r.sent ? badge(`Same device as ${plainAddress(r.sameAs)}`) : null),
+      h('span', { class: 'wiz-state', role: 'cell' }, state, r.own ? badge('The recording server itself') : null, r.onThis ? badge('Already on this recording server') : null, r.onOther ? badge('On another recording server') : null, r.sameAs && !r.sent ? badge(`Same device as ${plainAddress(r.sameAs)}`) : null),
       h('span', { class: 'wiz-mac mono', role: 'cell' }, r.mac || ''),
       // One scan at a time: while it runs the other rows cannot start theirs.
       h('button', { class: 'pill tiny', type: 'button', disabled: st.scanning || r.sent === 'added' || st.busy, 'data-tip': st.scanning && r.status !== 'scanning' && r.status !== 'waiting' ? 'A scan is running' : null, onclick: () => rescan(r) }, r.status === 'waiting' ? 'Scan' : 'Rescan'));
@@ -1392,7 +1392,7 @@ export async function addHardware(recorderId) {
       }
       const { rows } = await job;
       // A login that fitted stays in the service (`kept`): the hardware is added with it from there.
-      st.rows = (rows || []).map((f) => ({ address: f.address, status: f.found ? 'found' : f.answered ? 'answered' : 'none', mac: f.mac || '', driverId: f.driverId || '', express: f.driverId || '', onThis: !!f.onThisRecorder, onOther: !!f.onAnotherRecorder,
+      st.rows = (rows || []).map((f) => ({ address: f.address, status: f.found ? 'found' : f.answered ? 'answered' : 'none', mac: f.mac || '', driverId: f.driverId || '', express: f.driverId || '', onThis: !!f.onThisRecorder, onOther: !!f.onAnotherRecorder, own: !!f.ownAddress,
         factory: !!f.factoryLogin, userName: f.userName || '', note: f.note || '', login: f.kept ? { factoryLogin: true } : null, ticked: !!f.found && !!f.kept && !f.onThisRecorder && !f.onAnotherRecorder }))
         .sort((a, b) => byName(plainAddress(a.address), plainAddress(b.address)));
     } catch (e) { if (!NOTHING.test(e.message)) st.failed = e.message; } // Milestone's error for "nothing took a login" is no failure: nothing was found

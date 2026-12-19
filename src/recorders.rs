@@ -909,7 +909,7 @@ const RESOLVED_FOR: Duration = Duration::from_secs(300);
 const UNRESOLVED_FOR: Duration = Duration::from_secs(30);
 const RESOLVED_AT_MOST: usize = 256;
 
-async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
+pub(crate) async fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
     let key = (host.to_lowercase(), port);
     if let Some((at, found)) = RESOLVED.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         if at.elapsed() < if found.is_empty() { UNRESOLVED_FOR } else { RESOLVED_FOR } {

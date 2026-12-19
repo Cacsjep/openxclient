@@ -336,6 +336,7 @@ Administrators; the camera list is filtered to what the caller may read.
   The next scan starts the program again. `scan_express` tries once more, then says so.
 - [M] An express scan finds Milestone's own ONVIF Bridge under an address of the recording server, without the port (580) it
   listens on; a scan of that address then asks port 80 and finds nothing.
+  `own_addresses` (what the recording server's name resolves to) marks such a row (`ownAddress`).
 - [M] **Add**: `AddHardware {hardwareAddress, hardwareDriverPath:{type:"hardwareDrivers",id}, userName, password}`.
   After about a second the record names the new hardware. It and all its devices are **switched off**
   and named "<driver> (<address>)"; the wizard enables and names them.
@@ -703,7 +704,7 @@ devices of an own simulated hardware, each read back):
   (`lookAgain` in `live.js`) and goes back to it.
 
 **Sound of a microphone (`sound.rs`)** [D] (Milestone's public pages "ImageServer - requests and responses" and "Audio
-sub-formats"; built after them and run only against the stand-in of the tests, [U] until a microphone was listened to):
+sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded sound of a real microphone (8 kHz, 20 ms a packet live) was heard by the owner:
 
 - The same protocol and port as video, with the id of the **microphone** in `connect`; `live` (asked here with
   `sendinitialimage` no only), `goto`, `connectupdate` as for a camera. The sound is a stream of its own, never inside the video.
@@ -712,7 +713,8 @@ sub-formats"; built after them and run only against the stand-in of the tests, [
   (30). Codecs: 1 PCM, 2 companded PCM, 3 G.711 (sub-type 1 µ-law, 2 A-law), 4 G.721, 7 G.723, 9 G.726, 0x11 / 0x12 AAC
   with ADTS headers. Played: PCM, companded PCM, G.711, AAC; the others are refused with a sentence.
 - Recorded: every piece is asked with `goto` at the `Next` of the piece before, not with `next`: a thread of Milestone's developer
-  forum reports that `next` fails on a microphone. [U] how long a piece is, and what comes outside the time limit of a role.
+  forum reports that `next` fails on a microphone.
+- Where a microphone recorded: `TimeLineInformationGet` with its id in place of the camera's (6.13) [U]. [U] how long a piece is, and what comes outside the time limit of a role.
 - Which microphone belongs to a camera: `related` of `cameras/<id>/clientSettings`, entries of the type `microphones`.
 - Talking to a speaker is documented too (the page `audiospeakdevice_support`: connect, initialize, beginspeak, speak, endspeak);
   not built.

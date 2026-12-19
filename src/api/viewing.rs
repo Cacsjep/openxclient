@@ -959,6 +959,7 @@ pub async fn sound(State(app): State<App>, Extension(Who(who)): Extension<Who>, 
 /// cameras it names; at most 64). A camera whose recordings the user may not look up (Playback
 /// and Read sequences), that is gone, or whose recording server did not answer has its line all
 /// the same, with `said` in place of the marks: one row stays empty, the others are drawn.
+/// `sound` has the recordings of the camera's microphone, where the user may hear one.
 /// The recording servers are asked for four cameras at a time.
 pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     use futures::StreamExt;
@@ -977,7 +978,7 @@ pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Que
     let interval = (((to - from) / count as f64).ceil() as i64).max(1);
     let own = super::presets::token_of(&me);
     let lines: Vec<Value> = futures::stream::iter(ids.into_iter().map(|id| {
-        let (app, seen, own) = (app.clone(), seen.clone(), own.clone());
+        let (app, seen, own, me) = (app.clone(), seen.clone(), own.clone(), me.clone());
         async move {
             let marks = async {
                 if !may(&seen, &id, |s| &s.playback) {
@@ -987,10 +988,12 @@ pub async fn timelines(State(app): State<App>, Extension(me): Extension<Me>, Que
                     return Err(NO_SEQUENCES.to_string());
                 }
                 let place = app.live.place(&id).await.map_err(|(_, text)| if text == crate::live::NO_SUCH_CAMERA { "This camera no longer exists".to_string() } else { text })?;
-                app.recorders.timeline(&place.recorder, &own, &id, from as i64, interval, count).await
+                let (line, sound) = tokio::join!(app.recorders.timeline(&place.recorder, &own, &id, from as i64, interval, count), app.sounds.line(&me.client, &me.user, &id, &own, (from as i64, interval, count)));
+                line.map(|line| (line, sound))
             };
             match marks.await {
-                Ok(line) => json!({ "camera": id, "recorded": line.recorded, "motion": line.motion }),
+                Ok((line, None)) => json!({ "camera": id, "recorded": line.recorded, "motion": line.motion }),
+                Ok((line, Some(sound))) => json!({ "camera": id, "recorded": line.recorded, "motion": line.motion, "sound": sound }),
                 Err(said) => json!({ "camera": id, "said": crate::log::without_os_error(&said) }),
             }
         }

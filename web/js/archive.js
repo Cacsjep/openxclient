@@ -341,11 +341,13 @@ function runsOf(marks) {
   }
   return out;
 }
-/** The rows of some cameras in a span, read with one request: { begin, interval, of: camera → { recorded, motion, bars, stripes } }. */
+/** The rows of some cameras in a span, read with one request: { begin, interval, of: camera → { recorded, motion, bars, stripes, sound } }. */
 async function readRows(ids, from, to, count) {
   const got = await get(`archive/timelines?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}&count=${Math.min(4000, Math.max(200, Math.round(count)))}`);
-  return { begin: got.begin, interval: got.interval, of: new Map(got.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), { ...l, bars: runsOf(l.recorded), stripes: runsOf(l.motion || '') }])) };
+  return { begin: got.begin, interval: got.interval, of: new Map(got.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), { ...l, bars: runsOf(l.recorded), stripes: runsOf(l.motion || ''), sound: runsOf(l.sound || '') }])) };
 }
+/** Where the microphone of a camera recorded: a thin line through the middle of its row, over recordings and motion. */
+const drawSound = (ctx, data, mine, x, w, y, bar, colour) => { const ht = bar > 6 ? 2 : 1; drawRuns(ctx, data, mine?.sound, x, w, y + (bar - ht) / 2, ht, colour); };
 /** Draws the runs of a row: `x(time)` is where a time lies, `w` the width of the canvas. */
 function drawRuns(ctx, data, runs, x, w, y, ht, colour) {
   if (!runs) return;
@@ -570,6 +572,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       // Two colours: recorded without motion, and with motion over it, the whole height (owner's choice, 2026-12-17).
       drawRuns(ctx, data, mine?.bars, x, w, y, s.bar, rec);
       drawRuns(ctx, data, mine?.stripes, x, w, y, s.bar, motion);
+      drawSound(ctx, data, mine, x, w, y, s.bar, colour('--tl-sound'));
       ctx.restore();
     });
     // The span marked for an export: tinted over all rows, with a bracket at each end.
@@ -639,15 +642,15 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       ctx.fillStyle = colour(midnight ? '--tl-text' : '--tl-sec');
       ctx.fillText(label, px + 4, labelY);
     }
-    // Under the pointer: a thin line, and what the row there is (its camera where no names stand, "Motion" on a mark of it).
+    // Under the pointer: a thin line, and what the row there is (its camera where no names stand, "Motion" and "Sound" on a mark of it).
     if (hover && !drag && !cardOf) {
       ctx.fillStyle = colour('--tl-sec');
       ctx.fillRect(Math.round(hover.x), 0, 1, rowsEnd);
       const i = rowAt(hover.y);
       if (i >= 0) {
         const mine = marksOf(rows[i].id);
-        const moved = mine && mine.motion[Math.floor((t(hover.x) - data.begin) / data.interval)] === '1';
-        const tip = [s.named ? '' : rows[i].name, moved ? 'Motion' : ''].filter(Boolean).join(' · ');
+        const on = (marks) => marks?.[Math.floor((t(hover.x) - data.begin) / data.interval)] === '1';
+        const tip = [s.named ? '' : rows[i].name, on(mine?.motion) ? 'Motion' : '', on(mine?.sound) ? 'Sound' : ''].filter(Boolean).join(' · ');
         if (tip) {
           const lw = Math.min(w - 8, ctx.measureText(tip).width + 12);
           const lx = Math.max(4, Math.min(w - lw - 4, hover.x + 10));
@@ -878,6 +881,7 @@ export function momentTimeline({ moment, cameras, now, seek, before = MIN, after
       const mine = data?.of.get(r.id.toLowerCase());
       drawRuns(ctx, data, mine?.bars, x, w, y, BAR, colour('--tl-rec'));
       drawRuns(ctx, data, mine?.stripes, x, w, y, BAR, colour('--tl-motion'));
+      drawSound(ctx, data, mine, x, w, y, BAR, colour('--tl-sound'));
       ctx.restore();
     });
     // The scale: a mark at every step, the time at every second mark.

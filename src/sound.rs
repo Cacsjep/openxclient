@@ -123,6 +123,15 @@ impl Sounds {
         Ok(None)
     }
 
+    /// Where the microphone a user hears with a camera has recordings, as marks like those of its video (`Recorders::timeline`);
+    /// none without a microphone, or when the recording server does not say: the row of the camera is drawn without it.
+    pub async fn line(&self, own: &Milestone, user: &str, camera: &str, token: &UserToken, (begin, interval, count): (i64, i64, u32)) -> Option<String> {
+        let (id, _) = self.microphone(own, user, camera).await.ok()??;
+        let place = self.live.place_of("microphones", &id).await.ok()?;
+        let line = self.live.recorders.timeline(&place.recorder, token, &id, begin, interval, count).await;
+        line.map_err(|e| crate::warn!("the recordings of a microphone could not be looked up camera={camera} {}", crate::log::kv("said", &e))).ok().map(|l| l.recorded)
+    }
+
     fn seat(self: &Arc<Self>, who: &str) -> Option<Seat> {
         let who = who.to_lowercase();
         let mut open = self.open.lock().unwrap();
@@ -544,5 +553,18 @@ mod tests {
         assert_eq!((heard(&mut ws).await, heard(&mut ws).await), (Ok(60_000), Ok(61_000)));
         ws.send(Message::Text("{\"type\":\"stop\"}".into())).await.unwrap();
         assert!(tokio::time::timeout(Duration::from_millis(1300), heard(&mut ws)).await.is_err(), "nothing while the clock stands");
+    }
+
+    #[tokio::test]
+    async fn the_recordings_of_a_microphone_are_the_marks_of_its_camera_and_a_camera_without_one_has_none() {
+        let b = bench(crate::live::Limits::default()).await;
+        let sounds = Sounds::new(b.live.clone());
+        let ms = b.live.conn.need().unwrap();
+        let t0 = 1_766_000_000_000u64;
+        b.fake.set(|s| s.recorded = vec![t0 + 500, t0 + 2500]);
+        let token: UserToken = own(&b.live.recorders);
+        let line = |camera: &'static str| sounds.line(&ms, "ann", camera, &token, (t0 as i64, 1000, 4));
+        assert_eq!(line(CAMERA).await.as_deref(), Some("1010"));
+        assert_eq!(line(crate::live::tests::FAR_CAMERA).await, None);
     }
 }

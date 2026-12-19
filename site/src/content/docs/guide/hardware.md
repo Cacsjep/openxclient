@@ -33,7 +33,8 @@ nine steps:
 4. **Addresses** (not with Express).
 5. **Detection**: the table shows every address with what was found: the driver, or that the login was refused,
    or nothing. Rows are marked when the device is already on this recording server, on another recording server,
-   or the same device as another row. Detection changes nothing in Milestone, and the search of Express can be
+   or the same device as another row. **The recording server itself** marks an address of that computer: software on it
+   answered, such as Milestone's ONVIF Bridge, not a camera. Detection changes nothing in Milestone, and the search of Express can be
    cancelled. Tick what is to be added.
 6. **Add**: the ticked hardware is added to Milestone, one at a time. Each row says whether it was added or what
    Milestone answered.

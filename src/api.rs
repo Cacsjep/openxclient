@@ -7101,6 +7101,17 @@ mod tests {
             { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Dome", "enabled": true, "x": 12.6, "y": 55.8, "cone": null },
             { "id": CAM1, "name": "Gate", "enabled": true, "x": 12.5, "y": 55.7, "cone": { "dir": 90.0, "angle": 108.0, "range": 120.0 } },
             { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "x": 12.7, "y": 55.9, "cone": null }] })));
+        // A geographic map shows a camera where Milestone has it now, whatever it was saved with; one without a place there stays, and a floor plan is left alone.
+        let kept = json!({ "v": 1, "cameras": [{ "id": "a1", "camera": CAM1, "x": 1.0, "y": 2.0 }, { "id": "a2", "camera": CAM2, "x": 0.5, "y": 0.25 }], "links": [] });
+        for (kind, gate) in [("geo", [12.5, 55.7]), ("floorplan", [1.0, 2.0])] {
+            let mut m = crate::models::Map { id: Uuid::new_v4(), name: kind.into(), kind: kind.into(), items: kept.clone(), ..Default::default() };
+            app.store.try_save_map(&mut m).unwrap();
+            let editor = ask_json(at, "GET", &format!("/api/viewitems/maps/{}", m.id), &admin, "").await.1["map"]["items"]["cameras"].clone();
+            let viewer = ask_json(at, "GET", &format!("/api/viewing/maps/{}", m.id), &admin, "").await.1["items"]["cameras"].clone();
+            for shown in [editor, viewer] {
+                assert_eq!([&shown[0]["x"], &shown[0]["y"], &shown[1]["x"], &shown[1]["y"]], [&json!(gate[0]), &json!(gate[1]), &json!(0.5), &json!(0.25)], "{kind}: {shown}");
+            }
+        }
         let (status, got) = ask_json(at, "GET", "/api/viewitems/smartmap/servers", &admin, "").await;
         assert_eq!((status, &got), (200, &json!({ "items": [{ "url": "https://tiles.vms.example/{z}/{x}/{y}.png", "profiles": ["Guards"] }] })));
         assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET ") || l.contains("connect/token")), "{:?}", asked.lock().unwrap());
