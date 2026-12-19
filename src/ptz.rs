@@ -486,7 +486,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
         Err((_, text)) => {
             crate::warn!("ptz socket refused camera={camera} {} {}", crate::log::kv("user", &who), crate::log::kv("said", &text));
             page.say(json!({ "type": "error", "text": text, "fatal": true }).to_string()).await;
-            page.close(None).await;
+            page.close(None, &mut source).await;
             return;
         }
     };
@@ -660,7 +660,7 @@ async fn serve(ptz: Arc<Ptz>, socket: WebSocket, who: String, camera: String, to
     write_burst(&mut burst);
     stop_for_good(&mut hand, &mut steering, &pace).await;
     crate::info!("ptz socket closed camera={camera} {} s={} asks={asks} moves={moves} refused={refusals} stopped={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), steering.moving.is_none(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
-    page.close((reason == STOPPING).then_some(GOING_AWAY)).await;
+    page.close((reason == STOPPING).then_some(GOING_AWAY), &mut source).await;
     drop(door);
 }
 

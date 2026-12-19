@@ -871,7 +871,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
         Err(sentence) => {
             crate::warn!("archive socket refused {} {}", crate::log::kv("user", &who), crate::log::kv("said", &sentence));
             page.say(json!({ "type": "session", "state": "limit", "text": sentence }).to_string()).await;
-            page.close(None).await;
+            page.close(None, &mut source).await;
             return;
         }
     };
@@ -1071,7 +1071,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
     cells.shutdown().await;
     // Its connections are closed: the place is free, however long Milestone takes to say the names.
     drop(seat);
-    page.close((reason == live::STOPPING).then_some(live::GOING_AWAY)).await;
+    page.close((reason == live::STOPPING).then_some(live::GOING_AWAY), &mut source).await;
     let names = naming.await.unwrap_or_default();
     let span = *shared.span.lock().unwrap();
     crate::info!("archive socket closed cells={} {} s={} sent={} bytes={} commands={commands} looked_at={} {}", cameras.len(), crate::log::kv("user", &who), began.elapsed().as_secs(), page.sent, page.bytes, span.is_some(), crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));

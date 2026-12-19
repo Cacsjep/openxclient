@@ -685,7 +685,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
             },
             _ = check.tick() => {
                 if !allowed().await {
-                    page.close(Some(SIGNED_OUT)).await;
+                    page.close(Some(SIGNED_OUT), &mut source).await;
                     break "the session is over";
                 }
                 // A page that went without a goodbye (a laptop that sleeps, another network) is only
@@ -695,7 +695,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
                 }
             }
             _ = door.stopping() => {
-                page.close(Some(GOING_AWAY)).await;
+                page.close(Some(GOING_AWAY), &mut source).await;
                 break STOPPING;
             }
         }

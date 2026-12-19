@@ -442,6 +442,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   Windows lets `0.0.0.0:<port>` be bound beside it ([M], Windows 10 1809), and `localhost` would lead to the other
   program. At a start whose stored port cannot be had the service listens on that of `--listen`: one ERROR line, and
   `portMissed` in `/api/status` (administrators), which Configuration shows as a banner.
+- **Close of a socket with a code** (`Browser::close`): what the browser still sends is read until it has closed too, 2 s at
+  most. Windows resets a connection that is dropped with something unread, and the page never sees the code.
 - **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left

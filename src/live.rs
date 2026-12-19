@@ -891,13 +891,18 @@ impl Browser {
         self.put(Message::Ping(Bytes::new())).await
     }
 
-    /// Closes the socket, `with` a code and a reason where the page goes by them (`GOING_AWAY`).
-    pub(crate) async fn close(&mut self, with: Option<(u16, &'static str)>) {
+    /// Closes the socket, `with` a code and a reason where the page goes by them (`GOING_AWAY`). What the
+    /// browser still sends is read until it has closed too: Windows resets a connection that is dropped
+    /// with something unread (the answer to a ping), and the browser then never sees the code.
+    pub(crate) async fn close(&mut self, with: Option<(u16, &'static str)>, source: &mut futures::stream::SplitStream<WebSocket>) {
         let closing = async {
             if let Some((code, reason)) = with {
                 let _ = self.sink.send(Message::Close(Some(axum::extract::ws::CloseFrame { code, reason: reason.into() }))).await;
             }
             let _ = self.sink.close().await;
+            if with.is_some() {
+                while let Some(Ok(_)) = source.next().await {}
+            }
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), closing).await;
     }
@@ -1840,7 +1845,7 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
         }
     }
     drop(viewer);
-    page.close((reason == STOPPING).then_some(GOING_AWAY)).await;
+    page.close((reason == STOPPING).then_some(GOING_AWAY), &mut source).await;
     let name = naming.await.unwrap_or_else(|_| camera.clone());
     crate::info!("live socket closed camera={camera} {} s={} sent={} bytes={} {}", crate::log::kv("user", &who), began.elapsed().as_secs(), page.sent, page.bytes, crate::log::kv("reason", if reason.is_empty() { "sending to the browser failed" } else { reason }));
     if began.elapsed() >= WATCH_NOTED {
@@ -3436,6 +3441,30 @@ pub(crate) mod tests {
         };
         assert_eq!(closed, Some(CloseCode::Away));
         assert!(lines().iter().any(|line| line.contains("live socket closed") && line.contains(&format!("camera={CAMERA}")) && line.contains("reason=\"the service is stopping\"")), "{:?}", lines());
+    }
+
+    #[tokio::test]
+    async fn the_browser_gets_the_code_of_a_close_though_the_service_had_not_read_all_it_sent() {
+        use futures::SinkExt;
+        use tokio_tungstenite::tungstenite::{protocol::frame::coding::CloseCode, Message as Sent};
+        // The service reads nothing until it closes; by then words of the browser lie unread.
+        let route = |ws: WebSocketUpgrade| async move {
+            ws.on_upgrade(|socket| async move {
+                let (sink, mut source) = socket.split();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                Browser::new(sink, Duration::from_secs(2)).close(Some(GOING_AWAY), &mut source).await;
+            })
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/live", axum::routing::get(route))).await });
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{at}/live")).await.unwrap();
+        for _ in 0..3 {
+            ws.send(Sent::Text("unread".into())).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let Some(Ok(Sent::Close(Some(frame)))) = ws.next().await else { panic!("closed without a word") };
+        assert_eq!(frame.code, CloseCode::Away);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
