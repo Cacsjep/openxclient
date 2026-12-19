@@ -1,8 +1,8 @@
 //! What Milestone's Smart Map holds that our own maps take over (6.19): where the cameras stand with what they cover
-//! (`viewitems/smartmap/cameras`, for "Add cameras from Smart Map…" of the editor of a geographic map), and the
+//! (`viewitems/smartmap/cameras`: the editor of a geographic map puts a camera where Milestone has it), and the
 //! OpenStreetMap tile servers the Smart Client profiles name (`viewitems/smartmap/servers`, to start a tile server
-//! from). Administrators only, read with their own login when asked; a copy is made in the page and nothing is
-//! followed afterwards. Nothing is ever written to Milestone from here.
+//! from). Administrators only, read with their own login when asked. A place goes back to Milestone as a change of
+//! the camera (`PUT /api/cameras/{id}`, `gisPoint`), not from here.
 
 use axum::extract::State;
 use axum::http::Method;
@@ -46,21 +46,20 @@ fn cone(camera: &Value) -> Option<Value> {
     Some(json!({ "dir": dir, "angle": round(angle.clamp(1.0, 360.0)), "range": round(range).max(0.1) }))
 }
 
-/// `GET /api/viewitems/smartmap/cameras`: the enabled cameras Milestone places on its map, as items of a geographic map
+/// `GET /api/viewitems/smartmap/cameras`: the cameras Milestone has a place for, those that are off too (`enabled`), as items of a geographic map
 /// (`x` the longitude, `y` the latitude, `cone` or null).
 pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     not_too_often(&me.user, "smart map read", READ_A_MINUTE)?;
     let (all, seen) = tokio::join!(me.client.cameras_all(), me.sees(&app, false));
     let mut items: Vec<Value> = all?
         .iter()
-        .filter(|c| c["enabled"].as_bool().unwrap_or(false))
         .filter_map(|c| {
             let id = c["id"].as_str()?.to_lowercase();
             if !may(&seen, &id, |s| &s.cameras) {
                 return None;
             }
             let (x, y) = place(c["gisPoint"].as_str()?)?;
-            Some(json!({ "id": id, "name": c["name"].as_str().or(c["displayName"].as_str()).unwrap_or(""), "x": x, "y": y, "cone": cone(c) }))
+            Some(json!({ "id": id, "name": c["name"].as_str().or(c["displayName"].as_str()).unwrap_or(""), "enabled": c["enabled"].as_bool().unwrap_or(false), "x": x, "y": y, "cone": cone(c) }))
         })
         .collect();
     items.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));

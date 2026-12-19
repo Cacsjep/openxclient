@@ -48,6 +48,7 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   pictureUrl(map) the address of the picture, or '' for none
  *   cameraName(id) the name of a camera, state(id) 'ok' | 'warn' | 'down', learn(id, name) a camera that was dropped from the tree
  *   changed(items) the editor's items after a change (copies)
+ *   known()   the cameras Milestone has a place for, a promise of Map(id -> { id, name, x, y, cone }) (a geographic map)
  *   pressCamera(camera, marker) the viewer's press on a camera; follow(link) a press on a link
  *   still(camera) { el, start, destroy } for the card over a camera (started once it has its size), or null
  *   openGrid(ids, area) the viewer's press on "Open as live grid" of an area: the ids of the cameras inside, or none (the button is not shown)
@@ -56,7 +57,7 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   maps() the maps the editor may link to, [{ id, name, kind }]; null while not read
  *   search { maps() the maps to jump to [{ id, name, kind }] or null, open(id) } the search panel's way to other maps; null: none
  */
-export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, placesOf = () => [], search = null, openGrid = null }) {
+export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, known = async () => new Map(), pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, placesOf = () => [], search = null, openGrid = null }) {
   const geo = map.kind === 'geo';
   let items = copyOf(map.items || {});
   let aspect = 1000 / 640; // width over height of the picture, once it is known
@@ -636,37 +637,40 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   const iconOfKind = (kind) => { const same = items.cameras.filter((c) => c.kind === kind); return same.length && same[0].icon && same.every((c) => c.icon === same[0].icon) ? { icon: same[0].icon } : {}; };
 
   /** Cameras put at (x, y); one that was dropped lies exactly where it was let go (`exact`), several in rows round it. */
-  function addCameras(devices, x, y, exact = false) {
+  async function addCameras(devices, x, y, exact = false) {
+    let places = new Map();
+    if (geo) {
+      if (!surface.isReady()) return;
+      // Without knowing where Milestone has them nothing is placed: a camera would be put where it does not stand.
+      try { places = await known(); } catch (e) { if (!dead) toast(e.message, { kind: 'bad' }); return; }
+      if (dead) return;
+    }
     const have = new Set(items.cameras.map((c) => c.camera));
     const fresh = devices.filter((d) => !have.has(d.id));
     if (!fresh.length) { toast(devices.length === 1 ? 'This camera is on the plan already.' : 'These cameras are on the plan already.', { kind: 'warn' }); return; }
-    if (geo && !surface.isReady()) return;
     if (items.cameras.length + fresh.length > CAMERAS_AT_MOST) { toast(`A map holds at most ${CAMERAS_AT_MOST} cameras.`, { kind: 'bad' }); return; }
-    const places = spots(x, y, fresh.length, !exact || fresh.length > 1);
-    fresh.forEach((d, i) => {
-      const [px, py] = places[i];
+    const placed = fresh.filter((d) => places.has(d.id));
+    const loose = fresh.filter((d) => !places.has(d.id));
+    const free = loose.length ? spots(x, y, loose.length, !exact || loose.length > 1) : [];
+    loose.forEach((d, i) => {
+      const [px, py] = free[i];
       items.cameras.push({ id: newId(), camera: d.id, kind: 'default', x: px, y: py, ...iconOfKind('default') });
       learn(d.id, d.name);
     });
+    // One Milestone has a place for goes there with its view cone, wherever it was let go, and the whole map comes into view.
+    for (const { id, name } of placed) {
+      const p = places.get(id);
+      items.cameras.push({ id: newId(), camera: id, kind: 'default', x: rd(p.x), y: rd(p.y), ...(p.cone ? { cone: { ...p.cone } } : {}), ...iconOfKind('default') });
+      learn(id, name);
+    }
     if (fresh.length < devices.length) toast('Some of these cameras are on the plan already.', { kind: 'warn' });
     drawMarkers();
     choose({ type: 'camera', id: items.cameras[items.cameras.length - 1].id });
     tell();
-  }
-
-  /** Cameras that bring their place and view cone along ({ id, name, x, y, cone }), each put where it stands; none is chosen. */
-  function addPlaced(cameras) {
-    const have = new Set(items.cameras.map((c) => c.camera));
-    for (const d of cameras) {
-      if (have.has(d.id)) continue;
-      have.add(d.id);
-      items.cameras.push({ id: newId(), camera: d.id, kind: 'default', x: rd(d.x), y: rd(d.y), ...(d.cone ? { cone: { ...d.cone } } : {}), ...iconOfKind('default') });
-      learn(d.id, d.name);
-    }
-    drawMarkers();
-    choose(null);
-    tell();
-    fitAll(); // they may lie anywhere
+    if (!placed.length) return;
+    leave();
+    fitAll();
+    toast(placed.length === 1 ? `“${placed[0].name || cameraName(placed[0].id)}” has a position in Milestone and was put there.` : `${placed.length} cameras have a position in Milestone and were put there.`, { kind: 'ok' });
   }
 
   /** Other items ([{ type, item, name, sub }]) put at the middle of what is in sight, with the icon their kind has on this map. */
@@ -1393,7 +1397,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     el: stage,
     /** What the editor holds now (a copy). */
     items: () => copyOf(items),
-    addPlaced, addLink, addThings, savePlace, newId, look, go,
+    addLink, addThings, savePlace, newId, look, go,
     /** The states of the inputs and outputs, by id. */
     showIo(states) {
       ioStates = states;

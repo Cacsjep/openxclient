@@ -260,3 +260,19 @@ export function radiusBetween(cx, cy, x, y, { geo = false, aspect = 1 } = {}) {
   const dy = y - cy;
   return geo ? Math.hypot(dx * Math.cos((cy * Math.PI) / 180) * METRES_A_DEGREE, dy * METRES_A_DEGREE) : Math.hypot(dx, dy / (aspect > 0 ? aspect : 1));
 }
+
+/**
+ * What a save of a geographic map changes of the places Milestone has: of the cameras that are new on the map or were
+ * moved since `before`, those Milestone has no place for (`set`) and those it has at another one (`move`). `known` is
+ * what Milestone has, camera id -> { x, y }; places are compared to six digits, as the editor keeps them.
+ */
+export function placesToTell(before, after, known) {
+  const six = (v) => Math.round(v * 1e6);
+  const same = (a, b) => six(a.x) === six(b.x) && six(a.y) === six(b.y);
+  const was = new Map(before.map((c) => [c.camera, c]));
+  const touched = after.filter((c) => !was.has(c.camera) || !same(was.get(c.camera), c));
+  return {
+    set: touched.filter((c) => !known.has(c.camera)),
+    move: touched.filter((c) => known.has(c.camera) && !same(known.get(c.camera), c)),
+  };
+}

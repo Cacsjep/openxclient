@@ -49,12 +49,6 @@ Make one entry for each kind of map, for example streets, satellite and a dark o
 base map** on. A geographic map then has a **Base map** button in the bar on its left. The choice is kept in the browser
 and holds for all geographic maps; it does not depend on the light or dark theme of the page.
 
-## Cameras from Smart Map
-
-If cameras are placed in Milestone's Smart Map already, open a geographic map under **Visuals > Maps**, press the plus in
-the bar on its left and choose **Add all cameras from Smart Map**. Every camera that is not on your map yet is added with its place and view cone; if there are more than the map has room for (500 cameras), none is added. It is a copy: move them as you like, Smart Map stays as
-it is, and a later change there changes nothing here.
-
 ## OpenStreetMap
 
 The OpenStreetMap preset uses the public server at `tile.openstreetmap.org`. It is meant for **light use only**: read

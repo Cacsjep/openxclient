@@ -41,8 +41,8 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 3. For a floor plan press **Choose a picture…**: PNG or JPEG, up to 6 MB. The picture is kept at once, without **Save**.
 4. Under **Who sees it** press **Choose roles…**. With no role ticked, only administrators see the map.
 5. Drag cameras, hardware or several chosen rows from the tree onto the map, or press the plus on the left and choose
-   **Add cameras…**. Several cameras are laid out in rows; drag each to its place. On a geographic map,
-   **Add all cameras from Smart Map** copies the place and view cone of every camera in Milestone's Smart Map, once.
+   **Add cameras…**. Several cameras are laid out in rows; drag each to its place. On a
+   geographic map, cameras with a position in Milestone are put there by themselves: see [below](#positions-of-cameras).
 6. The plus also adds links, inputs, outputs, events and other items, and saves the position in sight under a
    name. **Draw an area** draws a polygon, a rectangle or a circle.
 7. A press on an item opens its settings on the right: the icon, the side its name stands on, the map or saved position a link opens, the name and
@@ -53,5 +53,19 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 
 When two administrators change one map at the same time, the second save is refused, and so is another picture: open the map
 again to see it as it is now, and make the change there.
+
+## Positions of cameras
+
+On geographic maps the position of a camera is shared with Milestone, so it is the same in Smart Map:
+
+- A **new geographic map** begins with every enabled camera that has a position in Milestone, with its view cone.
+- A camera you **add later** goes to its position by itself, and the map zooms out to show everything. A camera without one
+  stays where you put it, and **Save** gives that position to Milestone.
+- When you **move** a camera that has another position in Milestone, **Save** asks before it is moved there too. That changes
+  Smart Map for everyone.
+- Taking a camera off a map changes nothing in Milestone. The view cone is read from Milestone, never written back.
+- A position changed later in Smart Map, or on another of your maps, does not move the camera on maps it is already on.
+
+Floor plans keep positions of their own.
 
 There may be 200 maps, each with up to 500 cameras, 200 other items, 100 areas, 50 links and 50 saved positions.

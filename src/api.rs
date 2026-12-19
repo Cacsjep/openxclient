@@ -7098,8 +7098,9 @@ mod tests {
         }
         let (status, got) = ask_json(at, "GET", "/api/viewitems/smartmap/cameras", &admin, "").await;
         assert_eq!((status, got), (200, json!({ "items": [
-            { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Dome", "x": 12.6, "y": 55.8, "cone": null },
-            { "id": CAM1, "name": "Gate", "x": 12.5, "y": 55.7, "cone": { "dir": 90.0, "angle": 108.0, "range": 120.0 } }] })));
+            { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Dome", "enabled": true, "x": 12.6, "y": 55.8, "cone": null },
+            { "id": CAM1, "name": "Gate", "enabled": true, "x": 12.5, "y": 55.7, "cone": { "dir": 90.0, "angle": 108.0, "range": 120.0 } },
+            { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "x": 12.7, "y": 55.9, "cone": null }] })));
         let (status, got) = ask_json(at, "GET", "/api/viewitems/smartmap/servers", &admin, "").await;
         assert_eq!((status, &got), (200, &json!({ "items": [{ "url": "https://tiles.vms.example/{z}/{x}/{y}.png", "profiles": ["Guards"] }] })));
         assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET ") || l.contains("connect/token")), "{:?}", asked.lock().unwrap());

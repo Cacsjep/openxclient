@@ -1508,6 +1508,7 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 
 - [M] **Where a device stands is on the device**: a camera has `gisPoint`, `icon`, `coverageDirection`, `coverageDepth` and
   `coverageFieldOfView`. `gisPoint` is read as `POINT (<longitude> <latitude> 0)`, with a third number (`gis_point` takes it).
+  Written as `POINT (<longitude> <latitude>)` by a save of a geographic map [U]: not measured yet.
   A few dozen of several hundred cameras had a position; no input, output or microphone had one.
 - [M] **`coverageDirection` and `coverageFieldOfView` are not degrees**: values between −1 and 1 were read, `coverageDepth`
   a few hundred. [C] They are fractions of a whole turn and the depth is metres: another map of the site draws the same

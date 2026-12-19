@@ -2,16 +2,17 @@
 // last read, the nodes of the tree under Visuals > Maps, new, rename, copy and delete, the list as cards and the page of one map
 // with its editor (floorplan.js): the picture of a plan, cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
 // map is chosen by Milestone's roles, as for dashboards; administrators see all. Viewing: mapview.js.
-import { h, fill, icon, toast, byNameOf, matches, findToggle } from './util.js';
+import { h, fill, icon, toast, byNameOf, matches, findToggle, pool } from './util.js';
 import { get, post, put, del, putFile } from './api.js';
 import { S, onReset, isAdminRole } from './state.js';
 import { go } from './nav.js';
-import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said, working } from './ui.js';
+import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { pickThings, THINGS, THINGS_AT_MOST } from './mapthings.js';
 import { floorPlan, CAMERAS_AT_MOST } from './floorplan.js';
 import { pictureOf } from './mapview.js';
+import { placesToTell } from './mapmath.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
 /** As api\maps.rs takes it. */
@@ -92,11 +93,19 @@ export function newFloorPlan() {
   });
 }
 
+/** The cameras Milestone has a place for: id -> { id, name, enabled, x, y, cone }. */
+const placesInMilestone = async () => new Map(((await get('viewitems/smartmap/cameras')).items || []).map((c) => [c.id, c]));
+
+/** A new geographic map has every camera that is on and that Milestone has a place for, with its view cone. */
 export function newGeoMap() {
   return askName('New geographic map', '', 'Create', async (name) => {
-    const made = await post('viewitems/maps', { name, kind: 'geo' });
+    const all = [...(await placesInMilestone()).values()].filter((c) => c.enabled);
+    const cameras = all.slice(0, CAMERAS_AT_MOST).map((c) => ({ camera: c.id, kind: 'default', x: c.x, y: c.y, ...(c.cone ? { cone: c.cone } : {}) }));
+    const made = await post('viewitems/maps', { name, kind: 'geo', ...(cameras.length ? { items: { v: 1, cameras, links: [] } } : {}) });
     await loadMaps();
     go(`map:${made.id}`);
+    if (all.length > cameras.length) toast(`${all.length} cameras have a position in Milestone. A map holds at most ${CAMERAS_AT_MOST}: the first ${CAMERAS_AT_MOST} were added.`, { kind: 'warn' });
+    else if (cameras.length) toast(cameras.length === 1 ? 'One camera was added at its position in Milestone.' : `${cameras.length} cameras were added at their positions in Milestone.`, { kind: 'ok' });
   });
 }
 
@@ -183,6 +192,7 @@ export function mapPage(main, { chrome, param: id }) {
         const open = (plan?.items().links || []).find((l) => !l.target && !l.to);
         if (open) throw new Error(`Choose the map the link “${open.name}” opens, or remove the link.`);
       }
+      const tell = 'items' in changes && item.kind === 'geo' ? await placesChanged(changes.items.cameras) : [];
       const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
       saved();
       item = r;
@@ -190,7 +200,26 @@ export function mapPage(main, { chrome, param: id }) {
       if ('items' in changes && plan && same(plan.items(), changes.items)) plan.load(r.items);
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
       loadMaps();
+      await tellMilestone(tell);
     } });
+  // On a geographic map a camera stands where it stands: its place is Milestone's too (the Smart Map of everybody). A
+  // place Milestone does not have is given to it with the save; one it has at another place is moved after a question.
+  async function placesChanged(cameras) {
+    if (!placesToTell(item.items.cameras, cameras, new Map()).set.length) return []; // none is new or moved: nothing to ask Milestone
+    const { set, move } = placesToTell(item.items.cameras, cameras, await placesInMilestone());
+    if (move.length) {
+      const one = move.length === 1;
+      const sure = await confirmDialog(`${one ? `“${cameraName(move[0].camera)}” has` : `${move.length} cameras have`} another position in Milestone. Saving moves ${one ? 'it' : 'them'} there too, for everyone who uses Smart Map.`,
+        { title: one ? 'Move the camera in Milestone too?' : 'Move the cameras in Milestone too?', ok: 'Save and move' });
+      if (!sure) throw new Error('The map was not saved.');
+    }
+    return [...set, ...move];
+  }
+  async function tellMilestone(cameras) {
+    const failed = [];
+    await pool(cameras, 4, async (c) => { try { await put(`cameras/${c.camera}`, { gisPoint: `POINT (${c.x} ${c.y})` }); } catch (e) { failed.push(`${cameraName(c.camera)}: ${e.message}`); } });
+    if (failed.length) toast(`The map is saved, but Milestone did not take the position of ${failed.length === 1 ? 'one camera' : `${failed.length} cameras`}. ${failed[0]}`, { kind: 'bad' });
+  }
   const read = async () => {
     try {
       const [r] = await Promise.all([get(`viewitems/maps/${id}`), loadCameraNames()]);
@@ -262,21 +291,6 @@ export function mapPage(main, { chrome, param: id }) {
       drawTools();
     } });
 
-  // Every camera Milestone's Smart Map has a place for, wherever the map stands, copied with its place and view cone: after that they
-  // are cameras of this map like any other, and nothing follows Smart Map or goes back to it. Those on the map already stay as they are.
-  async function addFromSmartMap() {
-    let all = [];
-    if (!(await working('Reading Smart Map…', async () => { all = (await get('viewitems/smartmap/cameras')).items || []; }))) return undefined;
-    if (over || !main.isConnected) return undefined;
-    const have = new Set(plan.items().cameras.map((c) => c.camera));
-    const fresh = all.filter((c) => !have.has(c.id));
-    if (!fresh.length) return toast(all.length ? 'All cameras of Smart Map are on this map already.' : 'No camera has a place in Smart Map.', { kind: 'warn' });
-    const room = CAMERAS_AT_MOST - have.size;
-    if (fresh.length > room) return toast(`Smart Map has ${fresh.length} more cameras. A map holds at most ${CAMERAS_AT_MOST}: ${room} more can be added.`, { kind: 'bad' });
-    plan.addPlaced(fresh);
-    return toast(fresh.length === 1 ? 'One camera added from Smart Map' : `${fresh.length} cameras added from Smart Map`, { kind: 'ok' });
-  }
-
   function paint() {
     if (gone || !item) return;
     const now = { ...item, ...edits.changes };
@@ -325,14 +339,13 @@ export function mapPage(main, { chrome, param: id }) {
     // What the plus in the left bar of the map offers.
     const adds = [
       { label: 'Add cameras…', icon: 'cctv', run: addCameras },
-      item.kind === 'geo' ? { label: 'Add all cameras from Smart Map', icon: 'map', run: addFromSmartMap } : null,
       { label: 'Add a link', icon: 'link', run: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) },
       { label: 'Add other item', icon: 'shapes', items: THINGS.map(([type, , many, , glyph]) => ({ label: `${many}…`, icon: glyph, run: () => addOther(type) })) },
       { label: 'Save this position…', icon: 'star', run: savePosition },
-    ].filter(Boolean);
+    ];
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
-      changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
+      known: placesInMilestone, changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
     fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools),
