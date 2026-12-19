@@ -139,7 +139,7 @@ the limit, in OpenXClient and in Milestone's clients, from the next picture on.
 ### Device groups and inheritance
 
 Switch **Rows** from **Devices** to **Groups** to set what the role has on a device group itself. It then holds
-for every device in the group and in the groups below it, and shows there as a dashed tick.
+for every device in the group and in the groups below it, and shows there as a dashed tick. **Permissions of a role…** in the menu of a device group leads to the same place.
 
 ### Claims
 

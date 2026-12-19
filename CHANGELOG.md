@@ -11,6 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Delete a recording server**: Its menu deletes a recording server with all its hardware, after you type its name.
 - **Presets from the camera**: The presets stored in a PTZ camera can be taken over; not yet tried with a real camera.
+- **Permissions of a device group**: The menu of a device group opens a role right where its permissions on that group are set.
 
 ### Changed
 

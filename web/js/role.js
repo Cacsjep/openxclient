@@ -212,9 +212,11 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   }
 
   // ----- devices
-  let kind = '';
+  let kind = opened.kind || '';
+  let toGroup = opened.group || ''; // the device group the page was opened for, once
   let view = 'devices'; // or 'groups': what the role has on the device groups themselves
-  async function devices(focus = '') {
+  async function devices() {
+    let focus = '';
     kind = kind || lookups.deviceKinds[0].resource;
     const picker = h('ak-select', { value: kind, label: 'Device type' }, lookups.deviceKinds.map((k) => h('option', { value: k.resource }, k.name)));
     picker.addEventListener('change', async (e) => {
@@ -496,6 +498,9 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     });
     const groupPick = paths.length ? h('ak-select', { value: '', label: 'Device group' }, h('option', { value: '' }, 'All groups'), paths.map((g) => h('option', { value: g }, g))) : null;
     groupPick?.addEventListener('change', (e) => { if (e.target === groupPick) { groupName = e.detail; paint(); } });
+    focus = groups.find((g) => sameId(g.id, toGroup))?.id || '';
+    toGroup = '';
+    if (focus) view = 'groups';
     if (!groups.length) view = 'devices';
     const seg = h('ak-seg', { value: view, label: 'Rows' }, h('option', { value: 'devices' }, 'Devices'), h('option', { value: 'groups' }, `Groups (${groups.length})`));
     seg.addEventListener('change', (e) => { if (e.target === seg) { view = e.detail; paint(); } });

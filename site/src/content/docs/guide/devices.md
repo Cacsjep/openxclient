@@ -69,9 +69,10 @@ From 400 devices in one group OpenXClient shows a warning: Milestone advises few
 ### Permissions in a group
 
 What a role may do on a device group, and so on every device in it and below, is set in the
-[role editor](../roles/#device-groups-and-inheritance).
+[role editor](../roles/#device-groups-and-inheritance). **Permissions of a role…** in the menu of a group, for administrators,
+asks for the role and opens it there, at this group.
 
-The menu of a group has, for administrators, **Clear a role's permissions in this group…** and **… in this group
+The same menu has **Clear a role's permissions in this group…** and **… in this group
 and below…**; see [Clearing](../roles/#clearing-a-roles-permissions-in-a-group).
 
 ## The Cameras page

@@ -251,10 +251,18 @@ export function groupActions(kind, g) {
     edit && { label: 'New subgroup…', icon: 'folder', run: () => newGroup(kind, g) },
     edit && !g.builtIn && { label: 'Rename…', icon: 'edit', run: () => renameGroup(kind, g) },
     edit && g.devices.length > 0 && { label: `Remove ${word}…`, icon: 'minus', run: () => removeDevices(kind, g) },
+    S.admin && { label: 'Permissions of a role…', icon: 'shield', run: () => rolePermissions(kind, g) },
     S.admin && { label: 'Clear a role’s permissions in this group…', icon: 'shield', run: () => clearPermissions(kind, g, false) },
     S.admin && { label: 'Clear a role’s permissions in this group and below…', icon: 'shield', run: () => clearPermissions(kind, g, true) },
     edit && !g.builtIn && { label: 'Delete…', icon: 'trash', danger: true, run: () => deleteGroup(kind, g) },
   ];
+}
+
+/** "Permissions of a role…": the role editor at this group, where what the role has on it is set. The role editor names the inputs as Milestone does. */
+async function rolePermissions(kind, g) {
+  const roles = S.data.roles.filter((r) => r.roleType === 'UserDefined');
+  const r = await pickDialog({ title: `Permissions in “${g.name}”`, primary: 'Open role', need: 'Pick a role first.', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', many: false, items: roles.map((x) => ({ id: x.id, name: x.name, icon: 'shield' })) });
+  if (r?.length) go(`role:${r[0].id}`, { tab: 'devices', kind: kind === 'inputs' ? 'inputEvents' : kind, group: g.id });
 }
 
 /** What a Clear would take away, in the words of the question: `n` devices, `m` groups below. */
