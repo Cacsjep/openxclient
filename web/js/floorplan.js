@@ -7,6 +7,7 @@
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
 import { h, fill, icon, toast } from './util.js';
+import { menuAt } from './ui.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
 import { dragged } from './tree.js';
 import { get } from './api.js';
@@ -47,10 +48,11 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   pressCamera(camera, marker) the viewer's press on a camera; follow(link) a press on a link
  *   still(camera) { el, destroy } for the card over a camera, or null
  *   openGrid(ids, area) the viewer's press on "Open as live grid" of an area: the ids of the cameras inside, or none (the button is not shown)
+ *   adds the entries of the editor's plus under the pointer, for `menuAt` ([{ label, icon, run }])
  *   maps() the maps the editor may link to, [{ id, name, kind }]; null while not read
  *   search { maps() the maps to jump to [{ id, name, kind }] or null, open(id) } the search panel's way to other maps; null: none
  */
-export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, search = null, openGrid = null }) {
+export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, search = null, openGrid = null }) {
   const geo = map.kind === 'geo';
   let items = copyOf(map.items || { cameras: [], links: [] });
   items.cameras ||= [];
@@ -1007,7 +1009,12 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
   const fit = tool('fit', geo ? 'Show everything' : 'Fit the plan', () => { if (geo) return fitAll(); zoom = 1; size(); canvas.scrollLeft = canvas.scrollTop = 0; return undefined; });
   if (editing) {
     const one = (id, glyph, label, run) => { toolBtns[id] = tool(glyph, label, run, { 'aria-pressed': String(id === 'select') }); return toolBtns[id]; };
-    fill(toolsEl, one('select', 'select', 'Select', () => setTool(null)), h('hr'), one('polygon', 'polygon', 'Draw a polygon area', () => setTool(drawTool === 'polygon' ? null : 'polygon')),
+    const plus = tool('plus', 'Add', () => {
+      setTool(null);
+      const b = plus.getBoundingClientRect();
+      menuAt(b.right + 8, b.top, adds, 'Add');
+    }, { 'aria-haspopup': 'menu' });
+    fill(toolsEl, one('select', 'select', 'Select', () => setTool(null)), adds.length ? plus : null, h('hr'), one('polygon', 'polygon', 'Draw a polygon area', () => setTool(drawTool === 'polygon' ? null : 'polygon')),
       one('rect', 'rectangle', 'Draw a rectangle area', () => setTool(drawTool === 'rect' ? null : 'rect')), one('circle', 'circle-area', 'Draw a circle area', () => setTool(drawTool === 'circle' ? null : 'circle')), h('hr'), zoomIn, zoomOut, h('hr'), fit);
   } else fill(toolsEl, zoomIn, zoomOut, h('hr'), fit);
   // Ctrl and the wheel zoom the plan, as on a map; the wheel alone scrolls it. A map zooms with the wheel itself.
