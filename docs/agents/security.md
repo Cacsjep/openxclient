@@ -74,6 +74,7 @@
 | XVideo-Wall: the events socket of the management server (6.18) | service account; what the pages then show is read with each user's own login |
 | Configuration changes on the events socket (`changes.rs`, 6.18) | service account |
 | Names of plug-in items and kinds (`plugin_things`, 6.17) | the user's own, kept per login |
+| Smart Map (`viewing/map`, 6.19): the Smart Client profiles and the profile of each role | service account (an operator may not read them; the user's own login while the service is not connected); the cameras and the saved locations with the user's own login, cameras filtered by `Me::sees` |
 | Members of the roles an alarm may be assigned to (6.16) | service account; which roles these are is asked with the user's own login |
 | Bookmarks: read, add, change, delete | the user's own token of `Login` (`Me::vms_token`) on the management server's `ServerCommandService`; the four rights of the camera asked first |
 | Evidence locks: read, set, lift | the same token and service; the three rights of each camera asked first |
