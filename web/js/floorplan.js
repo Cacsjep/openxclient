@@ -107,6 +107,19 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   // ---------- size and zoom
 
   let fitBtn = { disabled: false }; // the button of the left bar, once it is made
+  // The default view of a plan (`items.view`, none is the whole plan): how it opens, and what the button of the zoom goes back to.
+  let atHome = !geo; // it has that view now, and keeps it when its room changes
+  /** How far a plan is scrolled with the place (x, y) at the middle, as far as it can be. */
+  const scrollTo = ({ x, y }) => [
+    clamp(x * wrap.offsetWidth - canvas.clientWidth / 2 + wrap.offsetLeft, 0, Math.max(0, canvas.scrollWidth - canvas.clientWidth)),
+    clamp(y * wrap.offsetHeight - canvas.clientHeight / 2 + wrap.offsetTop, 0, Math.max(0, canvas.scrollHeight - canvas.clientHeight))];
+  function homeSync() {
+    if (geo) return;
+    atHome = zoom === (items.view?.zoom ?? 1);
+    if (atHome && items.view && zoom > 1) { const [l, t] = scrollTo(items.view); atHome = Math.abs(l - canvas.scrollLeft) < 3 && Math.abs(t - canvas.scrollTop) < 3; }
+    fitBtn.disabled = atHome;
+  }
+  function goHome() { look(items.view || { x: 0.5, y: 0.5, zoom: 1 }); atHome = true; }
   const size = () => {
     if (!stage.clientWidth) return;
     if (geo) { surface.resize(); layout(); return; }
@@ -115,10 +128,10 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     wrap.style.width = `${Math.round(base * zoom)}px`;
     wrap.style.aspectRatio = String(aspect);
     overlay.setAttribute('viewBox', `0 0 ${SIDE} ${SIDE / aspect}`);
-    fitBtn.disabled = zoom === 1;
     canvas.classList.toggle('pan', zoom > 1); // at the fitted size (and smaller) nothing scrolls
     drawCones();
     queueLabels();
+    homeSync();
   };
 
   // ---------- names that would be cut at the edge
@@ -174,8 +187,8 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   /** The name of an item beside its marker, on the side chosen for it (right when none is). */
   const nameEl = (item, text, ...more) => h('span', { class: `mp-lbl ${item.label || ''}`, dataset: { side: item.label || 'right' } }, text, ...more);
   const queueLabels = () => { if (!labelFrame) labelFrame = requestAnimationFrame(fitLabels); };
-  if (!geo) canvas.addEventListener('scroll', queueLabels, { passive: true });
-  const watch = new ResizeObserver(size);
+  if (!geo) canvas.addEventListener('scroll', () => { queueLabels(); homeSync(); }, { passive: true });
+  const watch = new ResizeObserver(() => { const keep = atHome && !geo && items.view; size(); if (keep) goHome(); });
   watch.observe(stage);
   if (!geo) watch.observe(canvas);
   // The column on the right (the panel of the chosen item, the live picture) takes its room from the plan instead of lying over it.
@@ -205,7 +218,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     if (Number.isFinite(z)) zoom = clamp(z, 0.5, 4);
     size();
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      requestAnimationFrame(() => { canvas.scrollLeft = x * wrap.offsetWidth - canvas.clientWidth / 2 + wrap.offsetLeft; canvas.scrollTop = y * wrap.offsetHeight - canvas.clientHeight / 2 + wrap.offsetTop; });
+      requestAnimationFrame(() => { [canvas.scrollLeft, canvas.scrollTop] = scrollTo({ x, y }); homeSync(); });
     }
   };
 
@@ -1219,9 +1232,18 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     const box = boundsOf([...items.cameras, ...items.links, ...items.things]);
     if (box) surface.fit(box, { max: 17, animate }); else surface.look({ x: 10, y: 30, zoom: 1.5 });
   };
-  const fit = tool(geo ? 'fit' : 'zoom-reset', geo ? 'Show everything' : 'Default zoom', () => { leave(); if (geo) return fitAll(); zoom = 1; size(); canvas.scrollLeft = canvas.scrollTop = 0; return undefined; });
+  const fit = tool(geo ? 'fit' : 'zoom-reset', geo ? 'Show everything' : 'Default zoom', () => { leave(); if (geo) fitAll(); else goHome(); });
   fitBtn = fit;
-  if (!geo) fit.disabled = zoom === 1;
+  homeSync();
+  // The editor of a plan: what is in sight becomes the default view, or the whole plan is it again.
+  const viewBtn = geo ? null : tool('view-set', 'Default view', () => {
+    const b = viewBtn.getBoundingClientRect();
+    const set = (view, said) => { if (view) items.view = view; else delete items.view; homeSync(); tell(); toast(said, { kind: 'ok' }); };
+    menuAt(b.right + 8, b.top, [
+      { label: 'Use what is in sight as the default', icon: 'check', disabled: atHome, run: () => set(zoom === 1 ? null : viewNow(), 'The plan opens like this once it is saved') },
+      items.view ? { label: 'Use the whole plan as the default', icon: 'image', run: () => { set(null, 'The plan opens as a whole once it is saved'); goHome(); } } : null,
+    ], 'Default view');
+  }, { 'aria-haspopup': 'menu' });
   // Where the map looked before each jump (a saved position, a find, a bubble, a link to a place of this map, everything): one step back each.
   const left = [];
   const backBtn = tool('back', 'Back to the last position', () => {
@@ -1255,7 +1277,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       menuAt(b.right + 8, b.top, [...adds, { label: 'Draw an area', icon: 'edit', items: [
         { label: 'Polygon', run: () => setTool('polygon') }, { label: 'Rectangle', run: () => setTool('rect') }, { label: 'Circle', run: () => setTool('circle') }] }], 'Add');
     }, { 'aria-haspopup': 'menu' });
-    fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, spotsBtn, backBtn);
+    fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, spotsBtn, backBtn);
   } else fill(toolsEl, fit, spotsBtn, backBtn);
   // The wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a map, which does both itself.
   if (!geo) {
@@ -1360,6 +1382,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
   drawMarkers();
   drawCones();
   if (editing) drawPanel();
+  if (!geo && items.view) goHome();
 
   return {
     el: stage,
@@ -1386,7 +1409,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
       if (here) addCameras(devices, here.x, here.y);
     },
     /** Draws what the editor holds as `next`: after Discard, or when the page took another version. */
-    load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); },
+    load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); homeSync(); },
     /** A new picture (the token of the map changed). */
     pictureChanged(next) { map = next; setPicture(); },
     /** The states of the cameras changed: the colours of markers and cones. */

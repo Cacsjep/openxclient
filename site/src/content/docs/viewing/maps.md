@@ -16,7 +16,7 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 `#viewing/map/<id>` opens it too.
 
 - **Move and zoom.** Zoom with the mouse wheel and drag to move; **+** and **-** zoom too. The first button on the left leads
-  back to the default zoom of a floor plan, and shows everything on a geographic map.
+  back to the default view of a floor plan, and shows everything on a geographic map.
 - **Cameras** carry their state as a ring: one ring for online, a second one for not fully online, a dashed one for no connection.
   Rest the pointer on one for a live picture; press it to open the picture large. **Open as live view tab** on it leads to the
   camera's recordings, snapshots and PTZ.
@@ -46,7 +46,9 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
    name. **Draw an area** draws a polygon, a rectangle or a circle.
 7. A press on an item opens its settings on the right: the icon, the side its name stands on, the map or saved position a link opens, the name and
    colour of an area. The view cone of a camera is dragged by its dots: length, width and direction. The arrow keys move the chosen item, **Delete** removes it.
-8. Press **Save**.
+8. A floor plan opens as a whole. To open it closer, zoom and move it, press **Default view** on the left and choose
+   **Use what is in sight as the default**.
+9. Press **Save**.
 
 When two administrators change one map at the same time, the second save is refused, and so is another picture: open the map
 again to see it as it is now, and make the change there.

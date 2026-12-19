@@ -11,6 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Icons on maps**: The icon of an item can be changed, for one or for all of its kind.
 - **Names on maps**: The name of an item can stand above, below, left or right of it.
 - **Larger pictures on maps**: Resting on a camera shows a large live picture, and a press opens it at full size.
+- **Default view of a floor plan**: A floor plan can open at a chosen zoom and place, and one press goes back to it.
 - **Saved positions**: Positions of a map can be saved, opened with a press and used by links, with a way back to the last position; links can also lead back or home.
 - **New version notice**: Administrators see when a new version is out, what is new in it and the link to the installer; the daily check can be switched off.
 - **Retrieve from camera**: Recordings are no longer requested from a camera that is offline, which left a task that never ended.

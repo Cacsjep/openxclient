@@ -270,7 +270,7 @@ fn area(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, places}`, every item checked, only its keys. A map
+/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, places, view}`, every item checked, only its keys. A map
 /// made before a kind of item was there has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     if !v.is_object() {
@@ -289,11 +289,23 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     let areas: Vec<Value> = list("areas", AREAS_AT_MOST, "areas")?.iter().map(|a| area(a, kind)).collect::<Result<_, _>>()?;
     let things: Vec<Value> = list("things", THINGS_AT_MOST, "other items")?.iter().map(|t| thing(t, kind)).collect::<Result<_, _>>()?;
     let places: Vec<Value> = list("places", PLACES_AT_MOST, "saved positions")?.iter().map(|p| position(p, kind)).collect::<Result<_, _>>()?;
+    // Where a floor plan opens, and what its zoom goes back to; none is the whole plan.
+    let view = match v.get("view") {
+        Some(o) if kind == "floorplan" && !o.is_null() => {
+            let o = o.as_object().ok_or("The default view of a floor plan is an object.")?;
+            let (x, y) = place(o, kind)?;
+            Some(json!({ "x": x, "y": y, "zoom": number(o, "zoom", 0.5, 4.0, "zoom")? }))
+        }
+        _ => None,
+    };
     let mut seen = HashSet::new();
     if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&places).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
         return Err("Two items of a map have the same id.".into());
     }
-    let out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "places": places });
+    let mut out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "places": places });
+    if let Some(view) = view {
+        out["view"] = view;
+    }
     if out.to_string().len() > BYTES_AT_MOST {
         return Err("This map is too large.".into());
     }
@@ -469,6 +481,9 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
             if old != new {
                 parts.push(format!("{} -> {}", counted(old, word), counted(new, word)));
             }
+        }
+        if before.items.get("view") != after.items.get("view") {
+            parts.push(if after.items.get("view").is_some() { "default view set" } else { "default view taken away" }.into());
         }
     }
     parts
@@ -1029,6 +1044,17 @@ mod tests {
         assert!(camera(json!("right")).unwrap().get("label").is_none());
         for bad in [json!("middle"), json!(1)] {
             assert!(camera(bad.clone()).is_err() && thing(json!({ "label": bad })).is_err() && link(json!({ "to": "home", "label": bad })).is_err());
+        }
+    }
+
+    #[test]
+    fn a_floor_plan_keeps_the_view_it_opens_with_and_a_geographic_map_has_none() {
+        let view = |v: Value, kind: &str| checked(&json!({ "view": v }), kind).map(|i| i.get("view").cloned());
+        let whole = json!({ "x": 0.25, "y": 0.75, "zoom": 2.5 });
+        assert_eq!(view(json!({ "x": 0.25, "y": 0.75, "zoom": 2.5, "more": 1 }), "floorplan").unwrap(), Some(whole.clone()));
+        assert_eq!((view(Value::Null, "floorplan").unwrap(), view(whole, "geo").unwrap()), (None, None));
+        for bad in [json!(1), json!({ "x": 2, "y": 0, "zoom": 1 }), json!({ "x": 0, "y": 0 }), json!({ "x": 0, "y": 0, "zoom": 9 })] {
+            assert!(view(bad.clone(), "floorplan").is_err(), "{bad}");
         }
     }
 
