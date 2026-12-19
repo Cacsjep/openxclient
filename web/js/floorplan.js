@@ -1310,7 +1310,6 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'pin', data: p }));
   };
   const finder = searchBox({
-    maps: geo && !!search,
     note: geo ? 'Places come from the search address set under Visuals > Maps > Tile Servers.' : '',
     groups: () => [
       { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), sub: STATE_WORDS[state(c.camera)], icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
