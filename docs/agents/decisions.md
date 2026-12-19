@@ -73,7 +73,7 @@
 | The Archive timeline has a row per camera, read with one request for the whole view | Where each camera has recordings is seen at a glance; per-camera requests would multiply with every drag. |
 | PTZ v1: basics only; recording dot on tiles stays | Ship the useful core first. |
 | PTZ presets are made, changed and deleted here, and a PTZ camera in Live has an icon with a menu that sends it to one (2026-12-16) | Owner's wish; it replaces "presets are used, never changed". |
-| The camera's own presets are not taken over (`GetDevicePresets`) | What it does to the presets there is not documented, and it was not tried. |
+| The camera's own presets are not taken over yet (`GetDevicePresets`); planned (owner, 2026-12-19) | What it does to the presets there is not documented: measured first. |
 | After a PTZ refusal nothing is sent until the gesture ends | A held pointer must not hammer the recorder with requests it refuses. |
 | Export writes Matroska and MP4 with own muxers, without re-encoding | No ffmpeg to ship; the camera's own video stays bit for bit; every player and Chrome read it. |
 | Sound goes into the video file of its camera; G.711 and PCM as FLAC, not compressed | One file to play. Browsers and Windows do not play G.711 in MP4; FLAC loses nothing and needs a few lines here, an AAC encoder would be a dependency. Pauses are written as silence, because players go by the length of the sound. What keeps the sound out never keeps the video out: it is said. |
@@ -106,7 +106,7 @@
 | An action with devices that a rule did not have makes the rule anew, after a question | Milestone does not take it in place; the question says the id changes. |
 | A copy of a rule or an alarm definition asks for its name; a copied rule is off | Two of one name confuse; a copy that runs at once would double what the first does. |
 | The instructions of an alarm definition are left out | Owner's decision; set in the Management Client. |
-| No test e-mail of a notification profile | Owner's decision: the product never sends mail. |
+| No test e-mail of a notification profile for now | To be checked whether Milestone sends one when asked (owner, 2026-12-19); the product itself sends no mail. |
 | An unreadable rule is removed through the SOAP configuration interface, by administrators only | It is the one way that worked, and it goes past Milestone's own checks. |
 | The server report redacts by value long random secrets and the service account's password (a short one as a whole word), never a user's password | The service password must never leave; a user's short word replaced everywhere would show where it stood. |
 | A CSV of a log is an Activity entry, as the server report is | What people did leaves the service in one file; who took it, and with which search, must be found later. |

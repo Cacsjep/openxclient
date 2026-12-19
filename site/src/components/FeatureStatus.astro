@@ -37,7 +37,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 		<dl>
 			{Object.entries(data.statuses).map(([k, v]) => <><dt><StatusMark kind={k} label={v.label} /></dt><dd>{v.meaning}</dd></>)}
 			{Object.entries(data.efforts).map(([k, v]) => <><dt><StatusMark kind={k} label={`Effort: ${v.label}`} /></dt><dd>{v.meaning}</dd></>)}
-			<dt>Planned, Not planned, Left out on purpose</dt><dd>Whether a missing row is on the list of things to come, nobody works on it (that can change), or it was decided against.</dd>
+			<dt>Planned, Need to check, Not planned, Left out on purpose</dt><dd>Whether a missing row is on the list of things to come, it has to be found out first whether it can be done, nobody works on it (that can change), or it was decided against.</dd>
 		</dl>
 	</details>
 </div>
@@ -119,7 +119,7 @@ const clientKeys = Object.keys(data.clients).filter((k) => rows.some((r) => r.cl
 
 		// Missing rows by their plan, so that "Status" lists what is closest to being built first.
 		const statusOf = (r: HTMLElement) => (r.dataset.status === 'missing' ? `missing ${r.dataset.plan}` : r.dataset.status!);
-		const STATUS = ['built', 'differ', 'missing planned', 'missing not planned', 'missing left out'];
+		const STATUS = ['built', 'differ', 'missing planned', 'missing check', 'missing not planned', 'missing left out'];
 		const statusWord = (k: string) => (k.startsWith('missing ') ? `Missing, ${text(pick('plan'), k.slice(8)).toLowerCase()}` : text(pick('status'), k));
 		const EFFORT = [...pick('effort').options].map((o) => o.value).filter(Boolean);
 		const effortIndex = (r: HTMLElement) => (r.dataset.effort ? EFFORT.indexOf(r.dataset.effort) : EFFORT.length);

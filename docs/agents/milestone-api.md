@@ -592,8 +592,8 @@ devices of an own simulated hardware, each read back):
   `UploadFileChunk`, never called. The product changes the name only (owner's decision, 2026-12-18: the Management Client
   shows no description), through `change_item` (`SITE`); [M] tried by the owner in the page, the name was taken. It
   shows version, computer and time zone and hands nothing else over.
-- Left out on purpose: truncating, moving and encrypting storages and archives, disabling or deleting a
-  recording server.
+- Left out on purpose: truncating storages and archives. Planned, not built: moving and encrypting them, deleting a
+  recording server ([D] `DELETE recordingServers/<id>`).
 
 ### 6.11 Recorder status (SOAP)
 

@@ -8,7 +8,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - **Rows** (`areas`): one per thing Milestone's Management Client, Smart Client or Web and Mobile Client offers, each
   with one status: `built`, `differ` (the need met in OpenXClient's own way) or `missing`. Built is built: the public texts
   do not say what was tried (section 9); what was not is the list "Not exercised" below and the [U] of section 6. A missing row has a
-  `plan` (`planned`, `not planned`, `left out`) and an `effort`: `low`, `medium`, `high` (plain work with documented
+  `plan` (`planned`, `check`: to be found out first whether it can be done, `not planned`, `left out`) and an `effort`: `low`, `medium`, `high` (plain work with documented
   interfaces), `extreme` (only through Milestone's .NET MIP SDK, hosted beside the service), `impossible` (not even
   that; "probably" where not certain) or `unknown` (not measured, not settled by the documentation). A row that
   covers part of a thing is split, so every row has one status. A claim about Milestone names its `source`
@@ -139,6 +139,14 @@ The next plan, in this order:
    a real microphone (2026-12-19). Its recordings on the timeline: to be seen against the real system.
 2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 
+Also planned, without an order yet (owner, 2026-12-19): the permissions of a role per item beyond devices (tabs PTZ to MIP), the presets
+stored in a camera taken over (`GetDevicePresets`, 6.13: measure first), a recording server deleted (its name is changed already; section 7), an evidence lock
+extended or shortened, metadata search, bookmarks searched and listed, search for motion, people and vehicles, export as AVI.
+
+Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), the Management Client
+profile of a role ([D] Milestone's public reference of Config REST names neither the field nor the profiles), a test e-mail of a notification profile, generic events with
+Search and Match, their data sources, CPU, memory and network of the servers through the Status API.
+
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 
 1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
@@ -149,7 +157,7 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
 
-Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), a Management Client profile, making of Smart Client
+Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the
 recording servers, a list of recordings with pictures, recording started and stopped by hand, passwords of several devices at once, tries of moving
 hardware to another recording server and of hot standby.
