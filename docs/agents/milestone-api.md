@@ -810,8 +810,15 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - The position of a new preset is read when "Save this position…" is pressed, not when the name is confirmed: a rule
   may drive the camera home meanwhile. [U] reading a position and going to a preset made here were only tried while
   the camera was offline (a sentence came).
-- `GetDevicePresets` ("Get presets from camera") is not used and was not called: its body is an unexplained
-  `sessionDataId`, and what it does to the presets there is not known [U].
+- `GetDevicePresets` ("Get presets from camera") takes over the presets stored in the camera (`import`). [D] The
+  administrator guide ("Use preset positions from the camera (type 2)"): those defined before are deleted, which affects rules
+  and patrolling profiles and takes them from the Smart Client; a preset of the camera can be renamed and deleted, its position is
+  changed on the camera and then imported again. [D] Milestone's staff on its forum ("PtzPresetFolder.GetDevicePresets is
+  not working"): two calls, `{"sessionDataId":0}` only fetches, the second with the `sessionDataId` the first task ended
+  with puts them there; some cameras end with "Error". **[U] Never run here, the camera was offline**: how REST spells and types
+  the id in what the task ends with (read in any spelling, as a number or text), whether a patrolling profile that uses a
+  preset makes it refuse (as it does a delete), whether the presets taken over have `devicePreset`. An offline camera is
+  refused first: its task would never end.
 - Milestone refuses to delete a preset a patrolling profile goes to, at a stop or at the end: 400 "could not move the hardware
   … The preset is used by one or more patrolling profiles". The product says so first (409, and a toast instead of the question).
 

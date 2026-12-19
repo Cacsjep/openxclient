@@ -35,6 +35,19 @@ Who may manage the presets of the camera in Milestone also finds there:
 The same list is the tab **Presets** of the camera's page in the Configuration. A rule keeps a preset that is renamed
 or set to another position. A rule whose preset is deleted stays, without its target.
 
+### Presets stored in the camera
+
+**Get from camera…**, above the list, takes over the presets that are stored in the camera itself. They **replace** the
+presets there: with presets in the list a question comes first and names the rules and patrolling profiles that use them.
+When the camera cannot be reached, nothing is replaced.
+
+A preset from the camera can be renamed and deleted. Its position is changed in the camera, on its own web page; then get
+the presets again.
+
+:::caution
+This is built after Milestone's documentation and not yet tried with a real camera. Not every camera can do it.
+:::
+
 ## Patrolling
 
 A patrolling profile sends the camera from preset to preset, in an order of yours and for the time you set at each, and
@@ -80,10 +93,9 @@ the request.
 
 Every burst of moves, every preset and every home position is written to Activity with your name: "PTZ moved",
 "PTZ preset", "PTZ home". So is every change of a preset: "PTZ preset created", "PTZ preset changed", "PTZ preset made
-the default", "PTZ preset deleted", and of a patrolling profile: "Patrolling profile created",
+the default", "PTZ preset deleted", "PTZ presets taken over from the camera", and of a patrolling profile: "Patrolling profile created",
 "Patrolling profile changed", "Patrolling profile deleted", "PTZ patrolling started", "PTZ patrolling stopped".
 
 ## Not built
 
-Taking over the presets stored in the camera itself, reserving a PTZ session, and moving by dragging a
-rectangle.
+Reserving a PTZ session, and moving by dragging a rectangle.

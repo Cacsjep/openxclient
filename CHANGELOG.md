@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Delete a recording server**: Its menu deletes a recording server with all its hardware, after you type its name.
+- **Presets from the camera**: The presets stored in a PTZ camera can be taken over; not yet tried with a real camera.
 
 ## [0.8.0] - 2026-12-19
 

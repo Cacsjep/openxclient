@@ -3,7 +3,9 @@
 //! Measured on 2026 R2: `POST`, `PATCH` and `DELETE` of `cameras/<id>/ptzPresets` and its task
 //! `DefaultPtzPreset` answer at once, without a task record. A changed preset keeps its id, so the
 //! rules that name it keep it; one that is deleted is gone for them, and Milestone does not ask.
-//! Its task `GetDevicePresets` is left out: what it does to the presets there was not measured.
+//! Its task `GetDevicePresets` takes over the presets stored in the camera, in two calls: the first
+//! (`sessionDataId` 0) only fetches them, the second, with the id the first one gave, puts them in place
+//! of those there. [D] Milestone's administrator guide and its staff on its forum; [U] never run here.
 
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
@@ -11,14 +13,17 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::devadmin::{follow, lost};
+use super::devadmin::{follow, lost, unknown};
 use super::events::{guid, used_by};
 use super::viewing::{camera_id, may};
 use super::{bad, conflict, done, fail, gone, name_of, not_found, not_too_often, note, shown, ApiError, App, Me, Who, NAME_AT_MOST, R};
+use crate::sysstatus::CamState;
 
 const CHANGES_A_MINUTE: u32 = 60;
 const READS_A_MINUTE: u32 = 120;
 const DESCRIPTION_AT_MOST: usize = 1024;
+/// How long each of the two calls that take over the presets of the camera may run.
+const IMPORT_WITHIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 const NO_CHANGE: &str = "Milestone does not allow you to change the presets of this camera";
 
@@ -137,7 +142,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Path(cam
     not_too_often(&me.user, "PTZ presets", READS_A_MINUTE)?;
     let mut all = read(&me, &id).await?;
     all.sort_by(|a, b| crate::report::natural(name(a), name(b)));
-    let items: Vec<Value> = all.iter().map(|p| json!({ "id": p["id"], "name": name(p), "description": p["description"].as_str().unwrap_or(""), "locked": p["locked"] == true, "default": p["defaultPreset"] == true })).collect();
+    let items: Vec<Value> = all.iter().map(|p| json!({ "id": p["id"], "name": name(p), "description": p["description"].as_str().unwrap_or(""), "locked": p["locked"] == true, "default": p["defaultPreset"] == true, "device": p["devicePreset"] == true })).collect();
     Ok(Json(json!({ "items": items, "may": { "go": go, "edit": edit, "lock": edit && lock } })))
 }
 
@@ -221,6 +226,9 @@ pub async fn change(State(app): State<App>, Extension(me): Extension<Me>, Extens
         detail = format!("{camera}: {}{}", name(old), if body.is_empty() { String::new() } else { format!("; {}", in_words(old, &body)) });
         one(&all, &preset, lock)?;
         lockable(&body, lock)?;
+        if old["devicePreset"] == true && ["pan", "tilt", "zoom"].iter().any(|k| body.contains_key(*k)) {
+            return Err(conflict("This preset is stored in the camera. Change its position there, then take over the presets of the camera again."));
+        }
         if body.is_empty() {
             return Ok(false);
         }
@@ -263,8 +271,86 @@ pub async fn used(State(app): State<App>, Extension(me): Extension<Me>, Path((ca
     let preset = guid(&preset, "a preset")?;
     not_too_often(&me.user, "PTZ presets", READS_A_MINUTE)?;
     let ids = [preset];
-    let (patrols, rules) = tokio::join!(super::patrols::that_use(&me, &id, &ids[0]), used_by(&me, &ids));
-    Ok(Json(json!({ "users": patrols.zip(rules).map(|(patrols, rules)| [patrols, rules].concat()) })))
+    Ok(Json(json!({ "users": users_of(&me, &id, &ids).await })))
+}
+
+/// The patrolling profiles, rules and alarm definitions that name one of these presets; None when they could not be read.
+async fn users_of(me: &Me, camera: &str, presets: &[String]) -> Option<Vec<Value>> {
+    let (patrols, rules) = tokio::join!(super::patrols::that_use(me, camera, presets), used_by(me, presets));
+    Some([patrols?, rules?].concat())
+}
+
+fn ids_of(all: &[Value]) -> Vec<String> {
+    all.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect()
+}
+
+/// `GET /api/presets/{camera}/usedby`: how many presets there are and what names one of them, for the question
+/// before they are replaced by those of the camera.
+pub async fn all_used(State(app): State<App>, Extension(me): Extension<Me>, Path(camera): Path<String>) -> R {
+    let (id, _) = rights(&app, &me, &camera).await?;
+    not_too_often(&me.user, "PTZ presets", READS_A_MINUTE)?;
+    let ids = ids_of(&read(&me, &id).await?);
+    Ok(Json(json!({ "presets": ids.len(), "users": users_of(&me, &id, &ids).await })))
+}
+
+/// The id by which the fetched presets are put in place, out of what the first call ended with: a number, also
+/// when it is written as text. Its spelling differs between Milestone's interfaces.
+fn session_of(ended: &Value) -> Option<u64> {
+    let (_, value) = ended.as_object()?.iter().find(|(key, _)| key.eq_ignore_ascii_case("sessionDataId"))?;
+    value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()).filter(|id| *id != 0)
+}
+
+/// One of the two calls, sent once and followed to its end.
+async fn device_presets(app: &App, me: &Me, id: &str, session: u64, what: &str, by: (&str, &str)) -> Result<Value, ApiError> {
+    let path = format!("cameras/{id}/ptzPresets?task=GetDevicePresets");
+    let started = me.client.change_once(Method::POST, &path, json!({ "sessionDataId": session })).await.map_err(|e| {
+        // No answer to the call that replaces them, or one of something in between: it may have got through.
+        if session != 0 && e.retry_in().is_none() && e.status.is_none_or(|status| status >= 500) {
+            unknown("Milestone did not say whether it replaced the presets. Look at them before you try again.".into(), "unknown")
+        } else {
+            lost("This camera")(e)
+        }
+    })?;
+    follow(&app.store, &me.client, app.conn.client().as_deref(), &started, IMPORT_WITHIN, what, by).await
+}
+
+/// `POST /api/presets/{camera}/import`: the presets stored in the camera take the place of those there. When they
+/// cannot be fetched, nothing is replaced.
+pub async fn import(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(camera): Path<String>) -> R {
+    let (id, camera, lock) = to_change(&app, &me, &camera).await?;
+    // Goes on to its end, with its entry, also when the page is closed meanwhile.
+    crate::log::spawn(async move {
+        let mut detail = camera.clone();
+        let result = async {
+            let old = read(&me, &id).await?;
+            if !lock && old.iter().any(|p| p["locked"] == true) {
+                return Err(fail(StatusCode::FORBIDDEN, "A preset of this camera is locked, and Milestone does not allow you to change locked presets"));
+            }
+            // [C] A task for a camera that is offline is taken all the same and then never ends (edge.rs).
+            if let Some((state, why)) = app.sysstatus.not_running(&app.conn, &app.recorders, &id).await {
+                return Err(conflict(if state == CamState::Offline { "This camera is offline.".into() } else { format!("This camera does not run: {why}.") }));
+            }
+            let users = users_of(&me, &id, &ids_of(&old)).await.unwrap_or_default();
+            let fetched = device_presets(&app, &me, &id, 0, "Fetching the presets of the camera", (&who, &camera)).await?;
+            let Some(session) = session_of(&fetched) else {
+                return Err(fail(StatusCode::BAD_GATEWAY, "Milestone fetched the presets of the camera, but did not say how to take them over. Nothing was replaced."));
+            };
+            detail = format!("{camera}: {} replaced{}", old.len(), named_by(&users));
+            device_presets(&app, &me, &id, session, "Taking over the presets of the camera", (&who, &detail)).await?;
+            // They are taken over by now: a list that cannot be read is no failure.
+            let count = read(&me, &id).await.ok().map(|now| now.len());
+            if let Some(count) = count {
+                detail = format!("{camera}: {count} taken over, {} replaced{}", old.len(), named_by(&users));
+            }
+            Ok(count)
+        }
+        .await;
+        note(&app, &who, "PTZ presets taken over from the camera", &detail, &result);
+        super::forget_kept(me.client.base());
+        Ok(Json(json!({ "ok": true, "presets": result? })))
+    })
+    .await
+    .unwrap_or_else(|_| Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "Taking over the presets of the camera broke off. Look at the presets before you try again.")))
 }
 
 /// “x”, “y”
@@ -286,7 +372,7 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extens
         let all = read(&me, &id).await?;
         detail = format!("{camera}: {}", name(one(&all, &preset, lock)?));
         // Milestone refuses this too, with the words "could not move the hardware".
-        let patrols = super::patrols::that_use(&me, &id, &preset).await.unwrap_or_default();
+        let patrols = super::patrols::that_use(&me, &id, std::slice::from_ref(&preset)).await.unwrap_or_default();
         if !patrols.is_empty() {
             return Err(conflict(format!("This preset is used by the patrolling profile {}. Take it out there first.", quoted(&patrols))));
         }
@@ -298,4 +384,23 @@ pub async fn remove(State(app): State<App>, Extension(me): Extension<Me>, Extens
     result?;
     super::forget_kept(me.client.base());
     done()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_id_of_the_fetched_presets_is_found_however_it_is_spelled_and_none_is_never_taken_for_one() {
+        for (ended, id) in [
+            (json!({ "state": "Success", "sessionDataId": 7 }), Some(7)),
+            (json!({ "SessionDataId": "7" }), Some(7)),
+            (json!({ "sessionDataId": 0 }), None),
+            (json!({ "sessionDataId": "" }), None),
+            (json!({ "state": "Success" }), None),
+            (Value::Null, None),
+        ] {
+            assert_eq!(session_of(&ended), id, "{ended}");
+        }
+    }
 }

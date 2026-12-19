@@ -395,8 +395,9 @@ pub async fn stop(State(app): State<App>, Extension(me): Extension<Me>, Extensio
     order(&app, &me, &who, &camera, &profile, false).await
 }
 
-/// The profiles of a camera that go to this preset, as `used_by` says the rules; None when they could not be read.
-pub(super) async fn that_use(me: &Me, camera: &str, preset: &str) -> Option<Vec<Value>> {
+/// The profiles of a camera that go to one of these presets (ids in small letters), as `used_by` says the rules; None when they could not be read.
+pub(super) async fn that_use(me: &Me, camera: &str, presets: &[String]) -> Option<Vec<Value>> {
     let all = read(me, camera).await.ok()?;
-    Some(all.iter().filter(|p| id_of(&p["endPresetId"]) == preset || entries(p).iter().any(|e| id_of(&e["presetId"]) == preset)).map(|p| json!({ "kind": "patrol", "id": p["id"], "name": name(p) })).collect())
+    let goes = |id: &Value| presets.contains(&id_of(id));
+    Some(all.iter().filter(|p| goes(&p["endPresetId"]) || entries(p).iter().any(|e| goes(&e["presetId"]))).map(|p| json!({ "kind": "patrol", "id": p["id"], "name": name(p) })).collect())
 }

@@ -74,7 +74,7 @@
 | The Archive timeline has a row per camera, read with one request for the whole view | Where each camera has recordings is seen at a glance; per-camera requests would multiply with every drag. |
 | PTZ v1: basics only; recording dot on tiles stays | Ship the useful core first. |
 | PTZ presets are made, changed and deleted here, and a PTZ camera in Live has an icon with a menu that sends it to one (2026-12-16) | Owner's wish; it replaces "presets are used, never changed". |
-| The camera's own presets are not taken over yet (`GetDevicePresets`); planned (owner, 2026-12-19) | What it does to the presets there is not documented: measured first. |
+| The camera's own presets are taken over (`GetDevicePresets`), after a small question when there are presets that go; built without a try and marked as untested (owner, 2026-12-19) | Milestone's guide says that those there are deleted; the PTZ camera was offline. |
 | After a PTZ refusal nothing is sent until the gesture ends | A held pointer must not hammer the recorder with requests it refuses. |
 | Export writes Matroska and MP4 with own muxers, without re-encoding | No ffmpeg to ship; the camera's own video stays bit for bit; every player and Chrome read it. |
 | Sound goes into the video file of its camera; G.711 and PCM as FLAC, not compressed | One file to play. Browsers and Windows do not play G.711 in MP4; FLAC loses nothing and needs a few lines here, an AAC encoder would be a dependency. Pauses are written as silence, because players go by the length of the sound. What keeps the sound out never keeps the video out: it is said. |

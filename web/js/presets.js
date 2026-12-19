@@ -64,18 +64,32 @@ async function add(camera, after = null) {
   if (outcome) toast(`Saved preset “${name}”`, { kind: 'ok' });
 }
 
-/** The presets of a camera as rows with what the user may do with each: { el, add }. `add` is the button for a new one; `after` runs when one was changed. */
+/** The presets of a camera as rows with what the user may do with each: { el, add }. `add` are the buttons for a new one and for those stored in the camera; `after` runs when one was changed. */
 function presetList(camera, after) {
   const base = baseOf(camera);
   let list = { items: [], may: {} };
   const rows = h('div', { class: 'group presets' }, h('ak-empty', { kind: 'loading', heading: 'Reading the presets' }));
   const addButton = h('button', { class: 'pill tiny', type: 'button', hidden: true, onclick: () => add(camera, async () => { await load(); after(); }) }, 'Save this position…');
+  // Those stored in the camera take the place of these: asked first when there are any.
+  const takeOver = async () => {
+    let now;
+    try { now = await get(`${base}/usedby`); } catch (e) { failed(e); return; }
+    let count = null;
+    const run = () => changed(post(`${base}/import`).then((r) => { count = r.presets; }));
+    const used = now.users === null ? ' Whether a rule or a patrolling profile uses them could not be read.' : now.users.length ? ` They are used by ${usedWords(now.users).join(', ')}, which then ${now.users.length === 1 ? 'misses' : 'miss'} them.` : '';
+    const many = now.presets !== 1;
+    const done = now.presets
+      ? await confirmDialog(`The ${many ? `${now.presets} presets` : 'preset'} in Milestone ${many ? 'are' : 'is'} deleted and cannot be brought back.${used}`, { title: 'Get the presets from the camera?', ok: 'Delete and get', danger: true, run })
+      : await working('Getting the presets from the camera…', run);
+    if (done) toast(count === null ? 'Got the presets from the camera' : count ? `Got ${count} preset${count === 1 ? '' : 's'} from the camera` : 'The camera has no presets', { kind: 'ok' });
+  };
+  const fromCamera = h('button', { class: 'pill tiny', type: 'button', hidden: true, onclick: takeOver }, 'Get from camera…');
   const row = (p) => h('div', { class: 'row', tabindex: '0', 'aria-label': p.name, dataset: { id: p.id } },
     h('span', { class: 'grow' }, h('span', { class: 'title' }, p.name), p.description ? h('span', { class: 'sub' }, p.description) : null),
     p.default || p.locked ? tags(p.default ? tag('star', 'Default') : null, p.locked ? tag('lock', 'Locked') : null) : null,
     h('button', { class: 'pill tiny', type: 'button', 'aria-haspopup': 'menu', 'aria-label': `Actions for ${p.name}`, dataset: { more: '' } }, '⋯'));
   const paint = () => {
-    addButton.hidden = !list.may.edit;
+    addButton.hidden = fromCamera.hidden = !list.may.edit;
     morph(rows, h('div', { class: 'group presets' }, list.items.length ? list.items.map(row) : h('ak-empty', { heading: 'No presets' })));
   };
   async function load() {
@@ -110,7 +124,7 @@ function presetList(camera, after) {
     menuAt(x, y, [
       { label: 'Go to preset', icon: 'next', disabled: !list.may.go, run: () => todo.go(p) }, { sep: true },
       { label: 'Name and description…', icon: 'edit', key: 'Enter', disabled: !edit, run: () => todo.rename(p) },
-      { label: 'Set to this position…', icon: 'pin', disabled: !edit, run: () => todo.position(p) },
+      p.device ? null : { label: 'Set to this position…', icon: 'pin', disabled: !edit, run: () => todo.position(p) }, // else it is changed in the camera
       p.default ? null : { label: 'Make default', icon: 'star', disabled: !edit, run: () => todo.default(p) },
       list.may.lock ? { label: p.locked ? 'Unlock' : 'Lock', icon: 'lock', run: () => todo.lock(p) } : null,
       { label: 'Delete…', icon: 'trash', danger: true, key: 'Del', disabled: !edit, run: () => todo.delete(p) },
@@ -122,7 +136,7 @@ function presetList(camera, after) {
     if (b) { const at = b.getBoundingClientRect(); menu(b.closest('.row'), at.left, at.bottom + 4); }
   });
   load();
-  return { el: rows, add: addButton };
+  return { el: rows, add: h('span', { class: 'tag-chips' }, fromCamera, addButton) };
 }
 
 /** The presets of a camera and below them its patrolling profiles, each with the button for a new one. */

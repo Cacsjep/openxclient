@@ -3576,6 +3576,8 @@ pub fn routes() -> Router<App> {
         .route("/api/presets/{camera}", get(presets::list).post(presets::create))
         .route("/api/presets/{camera}/go", post(presets::go))
         .route("/api/presets/{camera}/position", get(presets::position))
+        .route("/api/presets/{camera}/usedby", get(presets::all_used))
+        .route("/api/presets/{camera}/import", post(presets::import))
         .route("/api/presets/{camera}/{id}", put(presets::change).delete(presets::remove))
         .route("/api/presets/{camera}/{id}/default", post(presets::make_default))
         .route("/api/presets/{camera}/{id}/usedby", get(presets::used))
@@ -9798,6 +9800,16 @@ mod tests {
                 return match method.as_str() {
                     _ if path.contains("atrollingProfiles") => patrolling(&mut patrols.lock().unwrap(), &method, &path, sent_body),
                     "DELETE" => { all.retain(|p| p["id"] != json!(of)); (200, json!({ "state": "Success" }).to_string()) }
+                    // As Milestone's staff describe it: 0 fetches and gives an id, the id replaces what is there.
+                    "POST" if path.ends_with("?task=GetDevicePresets") => match sent_body["sessionDataId"].as_u64() {
+                        Some(0) if all.iter().any(|p| p["name"] == "Unreachable") => (200, json!({ "result": { "state": "Error", "errorText": "No connection" } }).to_string()),
+                        Some(0) => (200, json!({ "result": { "state": "Success", "sessionDataId": 7 } }).to_string()),
+                        Some(7) => {
+                            *all = vec![json!({ "id": "aaaaaaaa-0000-4000-8000-000000000007", "name": "From the camera", "description": "", "pan": 0, "tilt": 0, "zoom": 0, "locked": false, "defaultPreset": false, "devicePreset": true })];
+                            (200, json!({ "result": { "state": "Success", "sessionDataId": 7 } }).to_string())
+                        }
+                        _ => (400, "{}".into()),
+                    },
                     "POST" if path.contains("?task=") => (200, json!({ "result": { "state": "Success" } }).to_string()),
                     "POST" => { all.push(sent_body); (200, json!({ "result": { "id": "aaaaaaaa-0000-4000-8000-000000000009", "state": "Success" } }).to_string()) }
                     _ => (200, json!({ "data": sent_body }).to_string()),
@@ -10238,12 +10250,12 @@ mod tests {
         // Who may only send the camera there changes nothing, and who may only change them does not send it.
         let whole = json!({ "name": "New", "position": { "pan": 0, "tilt": 0, "zoom": 0 } }).to_string();
         let of = |path: &str| format!("/api/presets/{CAM1}{path}");
-        for (method, path, body) in [("POST", of(""), whole.as_str()), ("PUT", of(&format!("/{GATE}")), "{\"name\":\"X\"}"), ("DELETE", of(&format!("/{GATE}")), ""), ("POST", of(&format!("/{GATE}/default")), ""), ("GET", of("/position"), "")] {
+        for (method, path, body) in [("POST", of(""), whole.as_str()), ("PUT", of(&format!("/{GATE}")), "{\"name\":\"X\"}"), ("DELETE", of(&format!("/{GATE}")), ""), ("POST", of(&format!("/{GATE}/default")), ""), ("POST", of("/import"), ""), ("GET", of("/position"), "")] {
             assert_eq!(ask(at, method, &path, &[("Cookie", "oxc_session=guard"), ("Content-Type", "application/json")], body).await, (403, "Milestone does not allow you to change the presets of this camera".into()), "{method} {path}");
         }
         assert_eq!(ask(at, "POST", &of("/go"), &[("Cookie", "oxc_session=keeper"), ("Content-Type", "application/json")], "{\"name\":\"Gate 2\"}").await, (403, crate::ptz::NO_PRESET.into()));
         // A locked one, and the lock itself, are for who may lock; the refusal is in Activity with its reason.
-        for (method, path, body) in [("PUT", of(&format!("/{DOOR}")), "{\"name\":\"X\"}"), ("DELETE", of(&format!("/{DOOR}")), ""), ("POST", of(&format!("/{DOOR}/default")), ""), ("PUT", of(&format!("/{GATE}")), "{\"locked\":true}")] {
+        for (method, path, body) in [("PUT", of(&format!("/{DOOR}")), "{\"name\":\"X\"}"), ("DELETE", of(&format!("/{DOOR}")), ""), ("POST", of(&format!("/{DOOR}/default")), ""), ("POST", of("/import"), ""), ("PUT", of(&format!("/{GATE}")), "{\"locked\":true}")] {
             assert_eq!(ask(at, method, &path, &[("Cookie", "oxc_session=keeper"), ("Content-Type", "application/json")], body).await.0, 403, "{method} {path}");
         }
         assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
@@ -10308,6 +10320,41 @@ mod tests {
         assert_eq!(send("DELETE", format!("/{RAMP}"), Value::Null).await, (404, "This preset no longer exists".into()));
         assert_eq!(entry("PTZ preset deleted").0, 2);
     }
+
+    #[tokio::test]
+    async fn the_presets_of_the_camera_replace_those_there_only_once_they_were_fetched() {
+        let (base, kept, writes) = milestone_with_presets(three_presets());
+        let (app, at) = served("presets-import", Some(&base), true).await;
+        sign_in(&app, "boss", "boss", true, &base);
+        let me = [("Cookie", "oxc_session=boss"), ("Content-Type", "application/json")];
+        let of = |path: &str| format!("/api/presets/{CAM1}{path}");
+        let entry = || { let e = app.store.audit_page("PTZ presets taken over from the camera", 0, 10).0; (e.len(), e[0].success, e[0].detail.clone()) };
+        let sent = || writes.lock().unwrap().iter().map(|(user, what, body)| format!("{user} {what} {body}")).collect::<Vec<_>>();
+        let call = |session: u32| format!("boss POST cameras/{CAM1}/ptzPresets?task=GetDevicePresets {{\"sessionDataId\":{session}}}");
+
+        // What is lost is said before: how many, and who names one.
+        let (_, used, _) = ask_cookie(at, "GET", &of("/usedby"), &me[..1], "").await;
+        assert_eq!(used, json!({ "presets": 3, "users": [{ "kind": "rule", "id": "r-1", "name": "Night round" }] }));
+
+        // A fetch that failed replaces nothing.
+        kept.lock().unwrap()[0]["name"] = json!("Unreachable");
+        assert_eq!(ask(at, "POST", &of("/import"), &me, "").await.0, 400);
+        assert_eq!((sent(), kept.lock().unwrap().len(), entry().1), (vec![call(0)], 3, false));
+
+        kept.lock().unwrap()[0]["name"] = json!("Gate 10");
+        writes.lock().unwrap().clear();
+        assert_eq!(ask(at, "POST", &of("/import"), &me, "").await.0, 200);
+        assert_eq!(sent(), [call(0), call(7)]);
+        assert_eq!(entry(), (2, true, "Yard: 1 taken over, 3 replaced; named by “Night round”".into()));
+
+        // One stored in the camera keeps its position here, and may be renamed.
+        let (_, list, _) = ask_cookie(at, "GET", &of(""), &me[..1], "").await;
+        assert_eq!((&list["items"][0]["name"], &list["items"][0]["device"]), (&json!("From the camera"), &json!(true)));
+        let one = of("/aaaaaaaa-0000-4000-8000-000000000007");
+        assert_eq!(ask(at, "PUT", &one, &me, &json!({ "position": { "pan": 1, "tilt": 0, "zoom": 0 } }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one, &me, "{\"name\":\"Yard door\"}").await.0, 200);
+    }
+
     #[tokio::test]
     async fn a_patrolling_profile_is_written_in_the_steps_milestone_takes_and_read_back() {
         let (base, _, writes) = milestone_with_presets(three_presets());

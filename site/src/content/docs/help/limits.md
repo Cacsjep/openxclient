@@ -110,7 +110,7 @@ Beyond these the answer is "Too many requests of this kind. Wait a moment":
 | Appointments and series of a time profile: added, changed, removed | 30 |
 | Views and folders: new, saved, moved, renamed, deleted (together) | 30 |
 | PTZ presets: read | 120 |
-| PTZ presets: new, changed, made the default, deleted | 60 |
+| PTZ presets: new, changed, made the default, deleted, taken over from the camera | 60 |
 | Patrolling profiles: read | 120 |
 | Patrolling profiles: new, changed, deleted | 60 |
 | Patrolling started or stopped | 30 |

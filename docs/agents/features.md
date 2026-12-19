@@ -56,7 +56,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - PTZ: move, zoom, click to centre, presets, home; dead-man stop; back-off after a refusal.
 - Playback of one camera in its live cell, with a short timeline, while the others stay live (4.5).
 - PTZ presets (6.13): a menu on the live cell and in the PTZ layer, made, renamed, set to another position, made the
-  default, locked and deleted there and on the tab Presets of the camera page.
+  default, locked and deleted there and on the tab Presets of the camera page; those stored in the camera taken over
+  (never run against a real camera).
 - Patrolling profiles (6.13): made of presets, changed and deleted on the tab Presets of the camera page and in the dialog
   "Edit presets…"; started and stopped from the menu of the live cell.
 - Snapshot of the shown picture; export of up to 24 hours of up to 16 cameras as MP4, Matroska or still
@@ -120,7 +121,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
   system), hot standby (6.10), saving the position a
-  PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol (the camera was offline, 6.13),
+  PTZ camera stands at and sending it to a preset made here, starting and stopping a patrol, taking over the presets stored in the camera (the camera was offline, 6.13),
   the rule actions new device settings, remote recordings between two times, event on another site, archiving and Matrix (6.17), an
   output switched by hand (only against a stand-in, 6.8).
 - Licence activation in every one of its ways: no task was ever called (6.9); the owner tries it.
@@ -140,8 +141,7 @@ The next plan, in this order:
    a real microphone (2026-12-19). Its recordings on the timeline: to be seen against the real system.
 2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 
-Also planned, without an order yet (owner, 2026-12-19): the permissions of a role per item beyond devices (tabs PTZ to MIP), the presets
-stored in a camera taken over (`GetDevicePresets`, 6.13: measure first), metadata search, bookmarks searched and listed.
+Also planned, without an order yet (owner, 2026-12-19): the permissions of a role per item beyond devices (tabs PTZ to MIP), metadata search, bookmarks searched and listed.
 
 Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion, people and vehicles (is there a documented interface?), a test e-mail of a notification profile, generic events with
 Search and Match, their data sources, CPU, memory and network of the servers through the Status API.
@@ -151,7 +151,8 @@ To try against a real system (throwaway objects only, section 7; each needs the 
 1. Replace hardware; the password also on the device; add over HTTPS (test devices named by the owner).
 2. A Milestone that stops answering, with a relay between a dev instance and the management server.
 3. Storage of a camera changed with its recordings.
-4. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
+4. The presets stored in a PTZ camera taken over (6.13), with a preset, a patrolling profile and a rule of our own there
+   before: what becomes of each. The position of a PTZ camera saved as a preset, the camera sent to it, and a patrol of two such presets started and
    stopped, once it is online.
 5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
