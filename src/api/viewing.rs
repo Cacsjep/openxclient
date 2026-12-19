@@ -1078,6 +1078,9 @@ pub struct ExportAsked {
     /// For "jpeg": the seconds between two still images.
     #[serde(default)]
     every: Option<f64>,
+    /// For video: with the sound of the microphones related to the cameras.
+    #[serde(default)]
+    sound: bool,
 }
 
 pub(crate) const NO_EXPORT: &str = "Milestone does not allow you to export the recordings of this camera";
@@ -1088,7 +1091,7 @@ pub async fn exports(State(app): State<App>, Extension(me): Extension<Me>) -> R 
     Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600 } })))
 }
 
-/// `POST /api/exports` `{cameras, from, to, format, every}`: writes the recordings of the cameras
+/// `POST /api/exports` `{cameras, from, to, format, every, sound}`: writes the recordings of the cameras
 /// in this span to files, for who may export every one of these cameras in Milestone. Answers at
 /// once; the list tells how far it is.
 pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, Json(ask): Json<ExportAsked>) -> R {
@@ -1127,9 +1130,31 @@ pub async fn start_export(State(app): State<App>, Extension(me): Extension<Me>, 
         there(&app, &seen, &id).await?;
         cameras.push((id, name));
     }
-    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason };
+    let sound = if ask.sound && !matches!(format, crate::export::Format::Stills { .. }) { microphones_to_export(&app, &me, &cameras).await } else { Default::default() };
+    let order = crate::export::Order { cameras, from: ask.from as i64, to: ask.to as i64, format, reason, sound };
     let job = app.exports.start(&me.user, super::presets::token_of(&me), order).map_err(|r| if r.conflict { conflict(r.sentence) } else { bad(r.sentence) })?;
     Ok(Json(json!({ "ok": true, "export": job.json() })))
+}
+
+/// The microphones that are exported with these cameras: each with the one the user hears with it, when
+/// Milestone allows them to export that too. A camera without one is left out; what else keeps the
+/// sound out is said in the export, which is made without it.
+async fn microphones_to_export(app: &App, me: &Me, cameras: &[(String, String)]) -> crate::export::Microphones {
+    let mut out = crate::export::Microphones::new();
+    let allowed = me.client.may_export_sound().await;
+    for (id, _) in cameras {
+        let found = match app.sounds.microphone(&me.client, &me.user, id).await {
+            Ok(None) => continue,
+            Ok(Some((microphone, _))) => match &allowed {
+                Ok(ids) if ids.as_ref().is_none_or(|ids| ids.contains(&microphone)) => Ok(microphone),
+                Ok(_) => Err("Milestone does not allow you to export the recordings of its microphone.".to_string()),
+                Err(e) => Err(format!("{}.", e.message.trim_end_matches('.'))),
+            },
+            Err(e) => Err(format!("its microphone could not be read: {}.", e.message.trim_end_matches('.'))),
+        };
+        out.insert(id.clone(), found);
+    }
+    out
 }
 
 /// `DELETE /api/exports/{id}`: stops an export that runs, or deletes a finished one with its files.
@@ -1156,6 +1181,13 @@ pub async fn export_file(State(app): State<App>, Extension(me): Extension<Me>, E
     let exported = job.exported();
     if let Some((_, name)) = exported.iter().find(|(camera, _)| !may(&seen, camera, |s| &s.export)) {
         return Err(fail(StatusCode::FORBIDDEN, if exported.len() == 1 { EXPORT_NO_LONGER.to_string() } else { format!("Milestone no longer allows you to export the recordings of {name}, so this export cannot be downloaded") }));
+    }
+    let microphones = job.microphones();
+    if !microphones.is_empty() {
+        let allowed = me.client.may_export_sound().await?;
+        if let Some((_, name)) = microphones.iter().find(|(id, _)| allowed.as_ref().is_some_and(|ids| !ids.contains(id))) {
+            return Err(fail(StatusCode::FORBIDDEN, format!("Milestone no longer allows you to export the sound of {name}, so this export cannot be downloaded")));
+        }
     }
     if method == axum::http::Method::HEAD {
         let package = app.exports.package(&job).await.ok_or_else(|| not_found("This export"))?;

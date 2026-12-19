@@ -30,6 +30,7 @@ mod shifts;
 mod store;
 mod sync;
 mod sound;
+mod soundtrack;
 mod statistics;
 mod sysstatus;
 mod tls;

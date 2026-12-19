@@ -138,7 +138,7 @@ The next plan, in this order:
 1. Sound of a camera's microphone in Live and Archive: built after Milestone's documentation (6.12), heard live and recorded from
    a real microphone (2026-12-19). Its recordings on the timeline: to be seen against the real system.
 2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
-3. Export: audio (no microphone of the test system records).
+3. Export with sound (6.13): built and tried with a stand-in only; to be seen with the recordings of a real microphone.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
 

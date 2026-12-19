@@ -964,6 +964,7 @@
   .vw-exp-picks > ak-check { min-height: 32px; min-width: 0; } .vw-exp-picks > ak-check > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A row of tabs is as wide as its tabs, also inside a column that stretches its children (owner's wish). */
   ak-seg { width: fit-content; }
+  .vw-exp-sound { margin-bottom: 12px; padding-left: 10px; }
   .vw-exp-format ak-seg { align-self: flex-start; } .vw-exp-every { max-width: 240px; } .vw-exp-every .ak-fl { padding-left: 10px; }
   .vw-exp-span { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; } .vw-exp-span > div { display: flex; flex-direction: column; gap: 4px; } .vw-exp-span > div > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } .vw-exp-span .sec { padding-bottom: 7px; font-size: 13px; }
   /* The timeline: a thin row per camera (track, recordings, motion), the names in a column on the left, the scale beneath.

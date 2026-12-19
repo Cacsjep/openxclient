@@ -166,13 +166,14 @@ fn a_law(coded: u8) -> i16 {
     if a & 0x80 != 0 { t } else { -t }
 }
 
-/// One packet for the browser, or the sentence why it cannot be played.
-fn wire(sound: &Sound) -> Result<Bytes, String> {
+/// The content of a packet as everyone can play it, and what it is (1: PCM of 16 bits,
+/// little-endian, 2: AAC with ADTS headers), or the sentence why it cannot be played.
+pub fn playable(sound: &Sound) -> Result<(u8, Vec<u8>), String> {
     if !(1..=2).contains(&sound.channels) || !(8000..=96_000).contains(&sound.rate) {
         return Err(format!("This microphone sends {} channels at {} Hz, which cannot be played here.", sound.channels, sound.rate));
     }
     let samples = |of: fn(u8) -> i16| sound.data.iter().flat_map(|b| of(*b).to_le_bytes()).collect::<Vec<u8>>();
-    let (kind, data) = match (sound.codec, sound.sub, sound.bits) {
+    Ok(match (sound.codec, sound.sub, sound.bits) {
         (0x0001, _, 16) => (1, sound.data.to_vec()),
         // As in a WAVE file: 8 bits are unsigned.
         (0x0001, _, 8) => (1, samples(|b| (i16::from(b) - 128) << 8)),
@@ -188,7 +189,12 @@ fn wire(sound: &Sound) -> Result<Bytes, String> {
             };
             return Err(format!("This microphone sends its sound as {name}, which cannot be played here. G.711 and AAC can."));
         }
-    };
+    })
+}
+
+/// One packet for the browser, or the sentence why it cannot be played.
+fn wire(sound: &Sound) -> Result<Bytes, String> {
+    let (kind, data) = playable(sound)?;
     let mut out = Vec::with_capacity(16 + data.len());
     out.extend_from_slice(&[kind, sound.channels, 0, 0]);
     out.extend_from_slice(&sound.rate.to_be_bytes());

@@ -846,7 +846,7 @@ every write answers at once, no task record):
   these with its .NET exporters (`AVIExporter`, `MKVExporter`, `DBExporter`). **Built here**: MP4,
   Matroska, still images (JPEG), up to 16 cameras, 24 hours. **Not built**: the XProtect format and its
   signature (only Milestone's .NET libraries write it), AVI, anything burnt in or side by side (that
-  means coding anew), audio (below).
+  means coding anew), sound on its own.
 - **Formats** (`Format`): `mp4` (default), `mkv`, `jpeg` with `every` 1, 5, 10, 30 or 60 s. A camera
   that records JPEG has no video for a file: "This camera records JPEG pictures. Export it as still
   images." The format chosen last is kept in the browser (`oxc.export.format`).
@@ -921,8 +921,16 @@ every write answers at once, no task record):
   together at most `exportsMaxTotalGb` (20); nothing starts, and a running job fails, while the disk
   has less than 2 GiB free (checked at the start and once a second). Needs the **Export** permission of
   the camera for the signed-in user.
-- **Audio** is not exported: [M] on the test system all 31 microphones are switched off, so no audio
-  recordings exist to measure the protocol with. [U] how the recorder sends audio over playback.
+- **Sound** (`soundtrack.rs`; field `sound`, kept in the browser as `oxc.export.sound`): the microphone the user hears with the
+  camera (6.12) is read over a connection of its own, `goto` by the time each answer names for the next piece, as far as the group of
+  pictures at hand reaches, and goes into the file as track 2. AAC loses its ADTS headers and stays as it is (`mp4a` / `A_AAC`); G.711 and PCM
+  become FLAC of 16 bits that is not compressed (`fLaC` / `A_FLAC`). **The track has no holes**: a packet up to 100 ms off its
+  place goes right behind the one before, a larger gap is silence (a FLAC frame of one value, or a silent frame of AAC-LC; other AAC goes
+  on at its time). Sound from before the first picture is cut off. In MP4 the track counts in samples, a second `traf` per fragment.
+  Needs GENERIC_READ and EXPORT on the microphone (`effectivePermissions` of `microphones`, names of the rights [D]), asked at the start and at
+  every download. What keeps the sound out (no right, no recordings, a format like G.726, the connection) is said in the text of
+  the export (`Status.notes`) and the video is exported without it. Seen 2026-12-19 with made files (a tone, a pause, a tone): Chrome and VLC decode
+  MP4 and Matroska with the tones at their times, Windows' media player opens all of them with sound. [U] with the recordings of a real microphone.
 - [M] Test system: 1920×1080 H.264 at about 4 Mbit/s exports at roughly 85 MB/s (ten minutes, 291 MB,
   3.4 s). VLC 3 demuxes the Matroska file and Chrome plays it in a `video` element.
 - [M] 2026-12-15, through the product: one minute of two cameras as MP4 (one H.264, one H.265,

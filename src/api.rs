@@ -7745,6 +7745,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_export_with_sound_is_handed_out_only_while_the_microphone_may_be_exported_too() {
+        const MIC: &str = "dddddddd-0000-4000-8000-000000000001";
+        let mask = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let says = mask.clone();
+        let milestone = stand_in(move |head, _| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            match path.trim_start_matches("/api/rest/v1/") {
+                "/API/IDP/connect/token" => (200, TOKEN.into()),
+                "securitynamespaces" => {
+                    let of = |kind: &str| json!({ "id": format!("ns-{kind}"), "resourceType": kind, "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "EXPORT", "securityMask": 512 }] });
+                    (200, json!({ "array": [of("cameras"), of("microphones")] }).to_string())
+                }
+                "effectivePermissions/ns-cameras" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1, "mask": 513 }] } }).to_string()),
+                "effectivePermissions/ns-microphones" => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": MIC.to_uppercase(), "mask": says.load(std::sync::atomic::Ordering::SeqCst) }] } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("export-sound", None, true).await;
+        let me = sign_in(&app, "ann-tok", "ann", false, &milestone);
+        let cookie = [("Cookie", "oxc_session=ann-tok")];
+        let loud = format!("/api/exports/{}/file", app.exports.plant_with_sound("ann", CAM1, "Gate", b"with sound", Some(MIC)).id);
+        let silent = format!("/api/exports/{}/file", app.exports.plant("ann", CAM1, "Gate", b"without").id);
+        assert_eq!(ask(at, "GET", &loud, &cookie, "").await, (403, "Milestone no longer allows you to export the sound of Gate, so this export cannot be downloaded".into()));
+        assert_eq!((ask(at, "HEAD", &loud, &cookie, "").await.0, ask(at, "HEAD", &silent, &cookie, "").await.0), (403, 200));
+        mask.store(513, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(me.client.may_export_sound().await.unwrap(), Some([MIC.to_string()].into()));
+        assert_eq!(ask(at, "HEAD", &loud, &cookie, "").await.0, 200);
+    }
+
+    #[tokio::test]
     async fn an_export_of_several_cameras_needs_the_export_permission_of_every_one_and_a_known_format() {
         let fake = fake_milestone();
         let (app, at) = served("export-start", Some(&fake.base), true).await;

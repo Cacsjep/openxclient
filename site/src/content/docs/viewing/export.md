@@ -24,6 +24,18 @@ An export writes a span of the recordings of **one or more cameras** into files,
 For video nothing is encoded again, so an export is fast and loses nothing. A gap in the recordings stays a gap
 in the time of the file: the player shows the last picture before it until the recordings go on.
 
+### Sound
+
+When a camera has a [microphone](../live/#sound), the dialog has **With sound**: the recorded sound goes into the same
+MP4 or Matroska file. Sound in AAC stays as it was recorded; G.711 and PCM are stored as FLAC, which loses nothing.
+Where the microphone recorded nothing, the file is silent.
+
+You need the *Export* permission in Milestone for the microphone too. When the sound of a camera cannot be exported, its
+video is exported without it, and the row of the export and `export.txt` say why. Still images have no sound, and sound is
+not exported on its own.
+
+### The files
+
 **Every export comes as one ZIP file**, also one video of one camera. The ZIP holds `export.txt` with the
 cameras, the span, the format, who exported it and when, and the SHA-256 checksum of every file in the form
 `sha256sum -c` reads, so a recipient can check that nothing was changed. Each camera has its own file (or its
@@ -45,9 +57,9 @@ You need the *Export* permission in Milestone for every camera of the export.
    (key **O**). The span is tinted on the timeline; the **×** beside the export button (the save icon) clears the marks.
 3. Press the export button (the save icon). **From** and **To** stand first and can be corrected. When the view shows more cameras
    you may export, the dialog lists them under **Cameras**, one a line, with the chosen one ticked: tick the
-   others you want in the same export. Choose the **Format** (for still images also the interval).
+   others you want in the same export. Choose the **Format** (for still images also the interval), and **With sound** when a camera has a microphone.
    When a [user group](../../guide/user-groups/#ask-for-a-reason) of yours asks for one, write the
-   **Reason**: it goes into the entry "Export created" and into `export.txt`. **Export** starts it. The dialog remembers the format for the next time.
+   **Reason**: it goes into the entry "Export created" and into `export.txt`. **Export** starts it. The dialog remembers the format and the sound for the next time.
 4. The export is written by the service, one camera after the other; you can go on working or close the
    page. A toast says when it is ready.
 5. Open **Exports** (the button with the arrow down in the control row) and press **Download**.
@@ -84,7 +96,6 @@ Wait until it is done, or stop it."
 
 ### What an export cannot hold, and what Milestone's Smart Client offers beside it
 
-- **Audio.** Microphones are not exported.
 - **The XProtect format** (a database with the Smart Client Player, password, re-export prevention and a
   digital signature): it is written by Milestone's own export libraries, which OpenXClient does not have. Where
   a proof of origin matters, export with Smart Client. The SHA-256 checksums of `export.txt` show that a file

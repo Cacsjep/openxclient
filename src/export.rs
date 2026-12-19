@@ -4,7 +4,8 @@
 //! A job has a connection for recordings of its own (imageserver.rs, `Client::playback`), one
 //! camera after the other. For video: `goto` the begin of the span, then `next` until its end.
 //! Every answer is one group of pictures as the camera coded them, and that is what goes into the
-//! file: video only, H.264 or H.265, nothing is coded again. For still images the connection asks
+//! file: H.264, H.265 or AV1, nothing is coded again. The sound of the camera's microphone is read
+//! beside it over a connection of its own and goes in as a second track (soundtrack.rs). For still images the connection asks
 //! the recording server for JPEG (it converts the pictures itself) and `goto` every interval of
 //! the span. The pictures are fetched with the login of the service, as all recordings are; who
 //! may export a camera is decided before (api/viewing.rs: the user's own Export permission).
@@ -42,6 +43,7 @@ use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Live};
 use crate::ptz::UserToken;
 use crate::recorders::OwnToken;
+use crate::soundtrack::Track;
 
 // ---------- limits
 
@@ -269,6 +271,7 @@ pub struct Mkv {
     step: i64,
     cues: Vec<(u64, u64)>,
     coded: Coded,
+    sound: Option<Track>,
     pub pictures: u64,
     segment_size_at: u64,
     duration_at: u64,
@@ -277,7 +280,7 @@ pub struct Mkv {
 
 impl Mkv {
     pub fn new(title: &str) -> Mkv {
-        Mkv { title: title.chars().take(200).collect(), app: format!("OpenXClient {}", env!("CARGO_PKG_VERSION")), pos: 0, segment: 0, start: None, last: -1, step: 40, cues: vec![], coded: Coded::default(), pictures: 0, segment_size_at: 0, duration_at: 0, cues_seek_at: 0 }
+        Mkv { title: title.chars().take(200).collect(), app: format!("OpenXClient {}", env!("CARGO_PKG_VERSION")), pos: 0, segment: 0, start: None, last: -1, step: 40, cues: vec![], coded: Coded::default(), sound: None, pictures: 0, segment_size_at: 0, duration_at: 0, cues_seek_at: 0 }
     }
 
     /// How many bytes the end of the file takes at most.
@@ -302,7 +305,12 @@ impl Mkv {
         };
         let video = el(0xE0, &[uint(0xB0, params.width as u64), uint(0xBA, params.height as u64)].concat());
         let entry = el(0xAE, &[uint(0xD7, 1), uint(0x73C5, 1), uint(0x83, 1), uint(0x9C, 0), text(0x86, codec_id), el(0x63A2, &params.description()), uint(0x23_E383, self.step.max(1) as u64 * 1_000_000), video].concat());
-        let tracks = el(TRACKS, &entry);
+        let sound = self.sound.as_ref().map(|t| {
+            let (codec_id, setup) = t.matroska();
+            let audio = el(0xE1, &[el(0xB5, &f64::from(t.rate).to_be_bytes()), uint(0x9F, u64::from(t.channels)), uint(0x6264, 16)].concat());
+            el(0xAE, &[uint(0xD7, 2), uint(0x73C5, 2), uint(0x83, 2), uint(0x9C, 0), text(0x86, codec_id), el(0x63A2, &setup), audio].concat())
+        });
+        let tracks = el(TRACKS, &[entry, sound.unwrap_or_default()].concat());
         let seek_head = el(SEEK_HEAD, &[seek(INFO, seek_head_size), seek(TRACKS, seek_head_size + info.len() as u64), seek(CUES, 0)].concat());
 
         self.segment_size_at = ebml.len() as u64 + 4;
@@ -340,13 +348,23 @@ impl Mkv {
                 out.extend(bytes);
             }
         };
+        // The pictures (track 1) and the sound (track 2) in the order of their times, a picture first.
+        let frames = self.sound.as_mut().map(|t| t.frames(start, next)).unwrap_or_default();
+        let mut blocks: Vec<(i64, u8, bool, &[u8])> = vec![];
         for ((_, key, data), time) in pictures.iter().zip(times) {
             // Never back, and never two pictures at one time: players sort by it.
-            let at = (time - start).max(self.last + 1);
-            self.last = at;
+            self.last = (time - start).max(self.last + 1);
+            blocks.push((self.last, 1, *key, data));
+        }
+        self.pictures += pictures.len() as u64;
+        if let Some(t) = &self.sound {
+            blocks.extend(frames.iter().map(|f| (t.ms(f.at), 2, true, &f.data[..])));
+        }
+        blocks[1..].sort_by_key(|b| (b.0, b.1));
+        for (at, track, key, data) in blocks {
             if cluster.as_ref().is_none_or(|(began, _)| at - began > CLUSTER_AT_MOST_MS) {
                 close(self, &mut out, cluster.take());
-                if *key {
+                if key && track == 1 {
                     self.cues.push((at as u64, self.pos - self.segment));
                 }
                 cluster = Some((at, uint(0xE7, at as u64)));
@@ -354,11 +372,10 @@ impl Mkv {
             let (began, body) = cluster.as_mut().expect("a cluster is open");
             body.extend(id_bytes(0xA3));
             body.extend(vint(data.len() as u64 + 4));
-            body.push(0x81);
+            body.push(0x80 | track);
             body.extend_from_slice(&((at - *began) as i16).to_be_bytes());
-            body.push(if *key { 0x80 } else { 0 });
+            body.push(if key { 0x80 } else { 0 });
             body.extend_from_slice(data);
-            self.pictures += 1;
         }
         close(self, &mut out, cluster.take());
         Ok(out)
@@ -372,7 +389,7 @@ impl Mkv {
         let cues = el(CUES, &points);
         let cues_at = self.pos - self.segment;
         self.pos += cues.len() as u64;
-        let duration = (self.last + self.step) as f64;
+        let duration = (self.last + self.step).max(self.sound.as_ref().map_or(0, |t| t.ms(t.length()))) as f64;
         Some((cues, vec![(self.segment_size_at, vint8(self.pos - self.segment).to_vec()), (self.cues_seek_at, cues_at.to_be_bytes().to_vec()), (self.duration_at, duration.to_be_bytes().to_vec())]))
     }
 }
@@ -386,6 +403,21 @@ fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
 /// A box with a version and flags in front of its body.
 fn full(kind: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8> {
     boxed(kind, &[&[version][..], &flags.to_be_bytes()[1..], body].concat())
+}
+
+/// The sample table of a track of a fragmented file: how its samples are coded, and no samples.
+fn sample_table(entry: &[u8]) -> Vec<u8> {
+    boxed(b"stbl", &[full(b"stsd", 0, 0, &[&1u32.to_be_bytes()[..], entry].concat()), full(b"stts", 0, 0, &[0u8; 4]), full(b"stsc", 0, 0, &[0u8; 4]), full(b"stsz", 0, 0, &[0u8; 8]), full(b"stco", 0, 0, &[0u8; 4])].concat())
+}
+
+/// A `traf`: the samples of one track in a fragment, the first at `at`. `run` is the body of its
+/// `trun`, which begins with their number and the place of their data (filled in later); answers
+/// where in the box that place is.
+fn track_run(track: u32, at: u64, flags: u32, run: &[u8]) -> (Vec<u8>, usize) {
+    let tfhd = full(b"tfhd", 0, 0x02_0000, &track.to_be_bytes());
+    let tfdt = full(b"tfdt", 1, 0, &at.to_be_bytes());
+    let place = 8 + tfhd.len() + tfdt.len() + 12 + 4;
+    (boxed(b"traf", &[tfhd, tfdt, full(b"trun", 0, flags, run)].concat()), place)
 }
 
 const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
@@ -402,6 +434,7 @@ const NOT_SYNC: u32 = 0x0101_0000;
 #[derive(Clone)]
 pub struct Mp4 {
     coded: Coded,
+    sound: Option<Track>,
     /// Bytes handed out so far.
     pub pos: u64,
     /// The time of the first picture: the zero of the file.
@@ -414,13 +447,16 @@ pub struct Mp4 {
     pub pictures: u64,
     /// Each fragment: its time and where its `moof` begins in the file.
     fragments: Vec<(u64, u64)>,
-    /// Where the durations (eight bytes each) are filled in when the file is complete.
-    durations: Vec<u64>,
+    /// Where the durations (eight bytes each) are filled in when the file is complete: of the film,
+    /// of the pictures, and of the sound (in milliseconds, then in samples).
+    film_at: Vec<u64>,
+    pictures_at: Vec<u64>,
+    sound_at: Vec<u64>,
 }
 
 impl Default for Mp4 {
     fn default() -> Mp4 {
-        Mp4 { coded: Coded::default(), pos: 0, start: None, last: -1, end: 0, step: 40, sequence: 0, pictures: 0, fragments: vec![], durations: vec![] }
+        Mp4 { coded: Coded::default(), sound: None, pos: 0, start: None, last: -1, end: 0, step: 40, sequence: 0, pictures: 0, fragments: vec![], film_at: vec![], pictures_at: vec![], sound_at: vec![] }
     }
 }
 
@@ -439,7 +475,7 @@ impl Mp4 {
         let ftyp = boxed(b"ftyp", &[b"isom".as_slice(), &0x200u32.to_be_bytes(), b"isom", b"iso6", b"mp41", kind].concat());
         let created = (start / 1000 + MP4_EPOCH_S).max(0) as u64;
         let matrix: Vec<u8> = MATRIX.iter().flat_map(|m| m.to_be_bytes()).collect();
-        let mvhd = full(b"mvhd", 1, 0, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &1000u32.to_be_bytes(), &0u64.to_be_bytes(), &0x0001_0000u32.to_be_bytes(), &0x0100u16.to_be_bytes(), &[0u8; 10], &matrix, &[0u8; 24], &2u32.to_be_bytes()].concat());
+        let mvhd = full(b"mvhd", 1, 0, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &1000u32.to_be_bytes(), &0u64.to_be_bytes(), &0x0001_0000u32.to_be_bytes(), &0x0100u16.to_be_bytes(), &[0u8; 10], &matrix, &[0u8; 24], &(if self.sound.is_some() { 3u32 } else { 2 }).to_be_bytes()].concat());
         let (w, h) = (params.width.min(0xFFFF), params.height.min(0xFFFF));
         let tkhd = full(b"tkhd", 1, 3, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &1u32.to_be_bytes(), &[0u8; 4], &0u64.to_be_bytes(), &[0u8; 8], &[0u8; 8], &matrix, &(w << 16).to_be_bytes(), &(h << 16).to_be_bytes()].concat());
         let mdhd = full(b"mdhd", 1, 0, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &1000u32.to_be_bytes(), &0u64.to_be_bytes(), &0x55C4u16.to_be_bytes(), &[0u8; 2]].concat());
@@ -447,21 +483,37 @@ impl Mp4 {
         // The parameter sets go in front of key frames too (`Coded`): `hev1` is the HEVC entry that allows that; `avc1` allows it as it is.
         let config = boxed(record, &params.description());
         let entry = boxed(kind, &[&[0u8; 6][..], &1u16.to_be_bytes(), &[0u8; 16], &(w as u16).to_be_bytes(), &(h as u16).to_be_bytes(), &0x0048_0000u32.to_be_bytes(), &0x0048_0000u32.to_be_bytes(), &[0u8; 4], &1u16.to_be_bytes(), &[0u8; 32], &0x0018u16.to_be_bytes(), &0xFFFFu16.to_be_bytes(), &config].concat());
-        let stbl = boxed(b"stbl", &[full(b"stsd", 0, 0, &[&1u32.to_be_bytes()[..], &entry].concat()), full(b"stts", 0, 0, &[0u8; 4]), full(b"stsc", 0, 0, &[0u8; 4]), full(b"stsz", 0, 0, &[0u8; 8]), full(b"stco", 0, 0, &[0u8; 4])].concat());
         let dinf = boxed(b"dinf", &full(b"dref", 0, 0, &[&1u32.to_be_bytes()[..], &full(b"url ", 0, 1, &[])].concat()));
-        let minf = boxed(b"minf", &[full(b"vmhd", 0, 1, &[0u8; 8]), dinf, stbl].concat());
+        let minf = boxed(b"minf", &[full(b"vmhd", 0, 1, &[0u8; 8]), dinf.clone(), sample_table(&entry)].concat());
         let mdia = boxed(b"mdia", &[mdhd.clone(), hdlr, minf].concat());
         let trak = boxed(b"trak", &[tkhd.clone(), mdia].concat());
-        let mvex = boxed(b"mvex", &[full(b"mehd", 1, 0, &0u64.to_be_bytes()), full(b"trex", 0, 0, &[&1u32.to_be_bytes()[..], &1u32.to_be_bytes(), &[0u8; 12]].concat())].concat());
-        let moov = boxed(b"moov", &[mvhd.clone(), trak.clone(), mvex].concat());
+        let trex = |track: u32| full(b"trex", 0, 0, &[&track.to_be_bytes()[..], &1u32.to_be_bytes(), &[0u8; 12]].concat());
+        let mut sound = vec![];
+        let mut extends = vec![full(b"mehd", 1, 0, &0u64.to_be_bytes()), trex(1)];
+        if let Some(t) = &self.sound {
+            let tkhd = full(b"tkhd", 1, 3, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &2u32.to_be_bytes(), &[0u8; 4], &0u64.to_be_bytes(), &[0u8; 8], &[0, 0, 0, 0, 1, 0, 0, 0], &matrix, &[0u8; 8]].concat());
+            let mdhd = full(b"mdhd", 1, 0, &[&created.to_be_bytes()[..], &created.to_be_bytes(), &t.rate.to_be_bytes(), &0u64.to_be_bytes(), &0x55C4u16.to_be_bytes(), &[0u8; 2]].concat());
+            let hdlr = full(b"hdlr", 0, 0, &[&[0u8; 4][..], b"soun", &[0u8; 12], b"SoundHandler\0"].concat());
+            let (kind, setup_kind, setup) = t.mp4();
+            // The field has 16 bits for the samples a second; more than that only the set-up says.
+            let rate = u16::try_from(t.rate).unwrap_or(0);
+            let entry = boxed(kind, &[&[0u8; 6][..], &1u16.to_be_bytes(), &[0u8; 8], &u16::from(t.channels).to_be_bytes(), &16u16.to_be_bytes(), &[0u8; 4], &rate.to_be_bytes(), &[0u8; 2], &full(setup_kind, 0, 0, &setup)].concat());
+            let minf = boxed(b"minf", &[full(b"smhd", 0, 0, &[0u8; 4]), dinf, sample_table(&entry)].concat());
+            let at = (ftyp.len() + 8 + mvhd.len() + trak.len() + 8) as u64;
+            self.sound_at = vec![at + 36, at + tkhd.len() as u64 + 8 + 32];
+            sound = boxed(b"trak", &[tkhd, boxed(b"mdia", &[mdhd, hdlr, minf].concat())].concat());
+            extends.push(trex(2));
+        }
+        let mvex = boxed(b"mvex", &extends.concat());
+        let moov = boxed(b"moov", &[mvhd.clone(), trak.clone(), sound.clone(), mvex].concat());
         // Where the durations are: in mvhd, tkhd and mdhd after the box, version, flags and two dates (and the time scale or track), in mehd right after its flags.
         let moov_at = ftyp.len() as u64;
         let mvhd_at = moov_at + 8;
         let trak_at = mvhd_at + mvhd.len() as u64;
         let tkhd_at = trak_at + 8;
         let mdhd_at = tkhd_at + tkhd.len() as u64 + 8;
-        let mehd_at = trak_at + trak.len() as u64 + 8;
-        self.durations = vec![mvhd_at + 32, tkhd_at + 36, mdhd_at + 32, mehd_at + 12];
+        let mehd_at = trak_at + (trak.len() + sound.len()) as u64 + 8;
+        (self.film_at, self.pictures_at) = (vec![mvhd_at + 32, mehd_at + 12], vec![tkhd_at + 36, mdhd_at + 32]);
         [ftyp, moov].concat()
     }
 
@@ -503,14 +555,27 @@ impl Mp4 {
             run.extend((if *key { SYNC } else { NOT_SYNC }).to_be_bytes());
         }
         let mfhd = full(b"mfhd", 0, 0, &self.sequence.to_be_bytes());
-        let tfhd = full(b"tfhd", 0, 0x02_0000, &1u32.to_be_bytes());
-        let tfdt = full(b"tfdt", 1, 0, &(at[0] as u64).to_be_bytes());
-        let trun = full(b"trun", 0, 0x00_0701, &run);
-        let offset_at = 8 + mfhd.len() + 8 + tfhd.len() + tfdt.len() + 12 + 4;
-        let mut moof = boxed(b"moof", &[mfhd, boxed(b"traf", &[tfhd, tfdt, trun].concat())].concat());
-        let data_at = (moof.len() + 8) as u32;
-        moof[offset_at..offset_at + 4].copy_from_slice(&data_at.to_be_bytes());
-        let data: Vec<u8> = pictures.iter().flat_map(|p| p.2.iter().copied()).collect();
+        let (traf, place) = track_run(1, at[0] as u64, 0x00_0701, &run);
+        let frames = self.sound.as_mut().map(|t| t.frames(start, next)).unwrap_or_default();
+        let (sound, sound_place) = frames.first().map_or((vec![], 0), |first| {
+            let mut run = [(frames.len() as u32).to_be_bytes(), [0; 4]].concat();
+            for (i, f) in frames.iter().enumerate() {
+                let duration = frames.get(i + 1).map_or(u64::from(f.samples), |n| n.at - f.at);
+                run.extend((duration as u32).to_be_bytes());
+                run.extend((f.data.len() as u32).to_be_bytes());
+            }
+            track_run(2, first.at, 0x00_0301, &run)
+        });
+        let (place, sound_place) = (8 + mfhd.len() + place, 8 + mfhd.len() + traf.len() + sound_place);
+        let mut moof = boxed(b"moof", &[mfhd, traf, sound].concat());
+        // The pictures, then the sound.
+        let mut data: Vec<u8> = pictures.iter().flat_map(|p| p.2.iter().copied()).collect();
+        let data_at = moof.len() + 8;
+        moof[place..place + 4].copy_from_slice(&(data_at as u32).to_be_bytes());
+        if !frames.is_empty() {
+            moof[sound_place..sound_place + 4].copy_from_slice(&((data_at + data.len()) as u32).to_be_bytes());
+            data.extend(frames.iter().flat_map(|f| f.data.iter().copied()));
+        }
         self.fragments.push((at[0] as u64, self.pos));
         self.pos += moof.len() as u64 + 8 + data.len() as u64;
         self.pictures += pictures.len() as u64;
@@ -529,8 +594,11 @@ impl Mp4 {
         let size = (8 + tfra.len() + 16) as u32;
         let mfra = boxed(b"mfra", &[tfra, full(b"mfro", 0, 0, &size.to_be_bytes())].concat());
         self.pos += mfra.len() as u64;
-        let duration = (self.end.max(1) as u64).to_be_bytes().to_vec();
-        Some((mfra, self.durations.iter().map(|at| (*at, duration.clone())).collect()))
+        let pictures = self.end.max(1) as u64;
+        let (sound, samples) = self.sound.as_ref().map_or((0, 0), |t| (t.ms(t.length()) as u64, t.length()));
+        let film = self.film_at.iter().map(|at| (*at, pictures.max(sound)));
+        let all = film.chain(self.pictures_at.iter().map(|at| (*at, pictures))).chain(self.sound_at.iter().copied().zip([sound, samples]));
+        Some((mfra, all.map(|(at, n)| (at, n.to_be_bytes().to_vec())).collect()))
     }
 }
 
@@ -596,10 +664,26 @@ impl Mux {
     pub fn follow(&self, title: &str) -> Mux {
         let carried = |c: &Coded| Coded { codec: c.codec, sets: c.sets.clone(), params: None, unreadable: 0 };
         match self {
-            Mux::Mkv(m) => Mux::Mkv(Mkv { coded: carried(&m.coded), ..Mkv::new(title) }),
-            Mux::Mp4(m) => Mux::Mp4(Mp4 { coded: carried(&m.coded), ..Mp4::default() }),
+            Mux::Mkv(m) => Mux::Mkv(Mkv { coded: carried(&m.coded), sound: m.sound.as_ref().map(Track::again), ..Mkv::new(title) }),
+            Mux::Mp4(m) => Mux::Mp4(Mp4 { coded: carried(&m.coded), sound: m.sound.as_ref().map(Track::again), ..Mp4::default() }),
         }
     }
+
+    /// The track with the sound, when the file gets one: set before the first group.
+    pub fn sound(&mut self) -> &mut Option<Track> {
+        match self {
+            Mux::Mkv(m) => &mut m.sound,
+            Mux::Mp4(m) => &mut m.sound,
+        }
+    }
+
+    /// The sound for the next group: up to where the group after it begins.
+    fn hear(&mut self, sounds: &[imageserver::Sound]) {
+        if let Some(track) = self.sound() {
+            track.hear(sounds);
+        }
+    }
+
 
     pub fn group(&mut self, codec: Codec, shots: &[Shot], next: Option<i64>) -> Result<Vec<u8>, String> {
         match self {
@@ -714,7 +798,12 @@ pub struct Order {
     pub format: Format,
     /// Why the recordings are exported, when the user was asked: it goes into the note of the export.
     pub reason: Option<String>,
+    /// The microphones whose sound goes into the video files.
+    pub sound: Microphones,
 }
+
+/// Camera → the microphone that is exported with it, or why none is, though sound was asked for.
+pub type Microphones = HashMap<String, Result<String, String>>;
 
 /// One file of an export: its name in the download, its size, and what a recipient checks it by.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -746,11 +835,14 @@ pub struct Status {
     pub files: Vec<Made>,
     /// The cameras of an export of several that were not exported (their place in the order), and why.
     pub missed: Vec<(usize, String)>,
+    /// The cameras whose files have sound (their place in the order), and what is to be said about sound that is missing.
+    pub heard: Vec<usize>,
+    pub notes: Vec<String>,
 }
 
 impl Status {
     fn new(from: i64) -> Status {
-        Status { state: "running", text: String::new(), bytes: 0, at: from, pictures: 0, codec: String::new(), ended: None, camera: 0, files: vec![], missed: vec![] }
+        Status { state: "running", text: String::new(), bytes: 0, at: from, pictures: 0, codec: String::new(), ended: None, camera: 0, files: vec![], missed: vec![], heard: vec![], notes: vec![] }
     }
 
     fn made(&self) -> u64 {
@@ -759,12 +851,14 @@ impl Status {
 
     /// What it is before a camera of the export begins, to go back to when that camera is not exported after all.
     fn before(&self) -> Before {
-        Before { files: self.files.len(), pictures: self.pictures, codec: self.codec.clone() }
+        Before { files: self.files.len(), pictures: self.pictures, codec: self.codec.clone(), heard: self.heard.len(), notes: self.notes.len() }
     }
 
     /// Back to what it was before a camera that is not exported: its files, pictures and codec are not the export's.
     fn back_to(&mut self, before: &Before) {
         self.files.truncate(before.files);
+        self.heard.truncate(before.heard);
+        self.notes.truncate(before.notes);
         (self.pictures, self.codec) = (before.pictures, before.codec.clone());
         self.bytes = self.made();
     }
@@ -776,6 +870,8 @@ struct Before {
     files: usize,
     pictures: u64,
     codec: String,
+    heard: usize,
+    notes: usize,
 }
 
 /// What is said of a camera with a privacy mask: its recordings are not exported.
@@ -792,6 +888,7 @@ pub struct Job {
     pub to: i64,
     pub format: Format,
     pub reason: Option<String>,
+    pub sound: Microphones,
     pub created: DateTime<Utc>,
     pub status: Mutex<Status>,
     cancel: watch::Sender<bool>,
@@ -859,7 +956,7 @@ impl Job {
             [(_, first), more @ ..] => format!("{first} and {} more", more.len()),
             [] => String::new(),
         };
-        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: AtomicBool::new(false), dropped: AtomicBool::new(false) }
+        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: order.sound.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: AtomicBool::new(false), dropped: AtomicBool::new(false) }
     }
 
     fn running(&self) -> bool {
@@ -888,6 +985,12 @@ impl Job {
         self.cameras.iter().enumerate().filter(|(i, _)| !missed.contains(i)).map(|(_, c)| c.clone()).collect()
     }
 
+    /// The microphones whose sound is in its files, each with the name of its camera.
+    pub fn microphones(&self) -> Vec<(String, String)> {
+        let heard = self.status.lock().unwrap().heard.clone();
+        heard.iter().filter_map(|i| self.cameras.get(*i)).filter_map(|(id, name)| Some((self.sound.get(id)?.as_ref().ok()?.clone(), name.clone()))).collect()
+    }
+
     /// The name the download gets in the browser: the camera (or how many) and the span, of the cameras that are in it.
     pub fn file_name(&self) -> String {
         let cameras = Some(self.exported()).filter(|c| !c.is_empty()).unwrap_or_else(|| self.cameras.clone());
@@ -901,14 +1004,14 @@ impl Job {
         let within = ((s.at - self.from) as f64 / (self.to - self.from).max(1) as f64).clamp(0.0, 1.0);
         let done = if s.state == "done" { 1.0 } else { ((s.camera as f64 + within) / n).clamp(0.0, 1.0) };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-        json!({ "id": self.id, "camera": self.cameras.first().map(|c| c.0.clone()), "cameras": cameras, "name": self.name, "from": self.from, "to": self.to, "format": self.format.word(), "state": s.state, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "files": s.files.len(), "progress": done, "created": self.created.timestamp_millis(), "ended": s.ended.map(|t| t.timestamp_millis()), "file": self.file_name() })
+        json!({ "id": self.id, "camera": self.cameras.first().map(|c| c.0.clone()), "cameras": cameras, "name": self.name, "from": self.from, "to": self.to, "format": self.format.word(), "state": s.state, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "sound": !s.heard.is_empty(), "files": s.files.len(), "progress": done, "created": self.created.timestamp_millis(), "ended": s.ended.map(|t| t.timestamp_millis()), "file": self.file_name() })
     }
 
     fn sidecar(&self) -> Value {
         let s = self.status.lock().unwrap().clone();
         let every = if let Format::Stills { every_ms } = self.format { Some(every_ms) } else { None };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-        json!({ "id": self.id, "owner": self.owner, "cameras": cameras, "from": self.from, "to": self.to, "format": self.format.word(), "everyMs": every, "reason": self.reason, "created": self.created, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "ended": s.ended, "files": s.files, "missed": s.missed })
+        json!({ "id": self.id, "owner": self.owner, "cameras": cameras, "from": self.from, "to": self.to, "format": self.format.word(), "everyMs": every, "reason": self.reason, "created": self.created, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "ended": s.ended, "files": s.files, "missed": s.missed, "sound": self.sound, "heard": s.heard })
     }
 
     /// A job of an earlier run of the service, from its note.
@@ -919,14 +1022,15 @@ impl Job {
             word => Format::parse(word, None).ok()?,
         };
         let files: Vec<Made> = serde_json::from_value(v["files"].clone()).ok()?;
-        let order = Order { cameras, from: v["from"].as_i64()?, to: v["to"].as_i64()?, format, reason: v["reason"].as_str().map(str::to_string) };
+        let order = Order { cameras, from: v["from"].as_i64()?, to: v["to"].as_i64()?, format, reason: v["reason"].as_str().map(str::to_string), sound: serde_json::from_value(v["sound"].clone()).unwrap_or_default() };
         let mut job = Job::new(v["owner"].as_str()?, &order);
         job.id = serde_json::from_value(v["id"].clone()).ok()?;
         job.created = serde_json::from_value(v["created"].clone()).ok()?;
         let ended: DateTime<Utc> = serde_json::from_value(v["ended"].clone()).ok()?;
         // A note of an earlier build has no list of the cameras that were not exported.
         let missed: Vec<(usize, String)> = serde_json::from_value(v["missed"].clone()).unwrap_or_default();
-        job.status = Mutex::new(Status { state: "done", text: v["text"].as_str().unwrap_or("").to_string(), bytes: v["bytes"].as_u64()?, at: order.to, pictures: v["pictures"].as_u64().unwrap_or(0), codec: v["codec"].as_str().unwrap_or("").to_string(), ended: Some(ended), camera: order.cameras.len().saturating_sub(1), files, missed });
+        let heard: Vec<usize> = serde_json::from_value(v["heard"].clone()).unwrap_or_default();
+        job.status = Mutex::new(Status { state: "done", text: v["text"].as_str().unwrap_or("").to_string(), bytes: v["bytes"].as_u64()?, at: order.to, pictures: v["pictures"].as_u64().unwrap_or(0), codec: v["codec"].as_str().unwrap_or("").to_string(), ended: Some(ended), camera: order.cameras.len().saturating_sub(1), files, missed, heard, notes: vec![] });
         let any = !job.status.lock().unwrap().files.is_empty();
         any.then_some(job)
     }
@@ -943,6 +1047,10 @@ impl Job {
             _ => format!("{}, the cameras' own video ({}), not coded again", self.format.said(), if s.codec.is_empty() { "H.264 or H.265" } else { &s.codec }),
         };
         lines.push(format!("Format: {how}"));
+        let heard: Vec<&str> = s.heard.iter().filter_map(|i| self.cameras.get(*i)).map(|(_, n)| n.as_str()).collect();
+        if !heard.is_empty() {
+            lines.push(format!("Sound: of the microphones of {}", heard.join(", ")));
+        }
         lines.push(format!("Exported by: {}", self.owner));
         lines.push(format!("Exported at: {}", moment(self.created.timestamp_millis())));
         if let Some(reason) = self.reason.as_deref().filter(|r| !r.trim().is_empty()) {
@@ -1117,6 +1225,27 @@ struct Opened {
     client: Client,
     own: OwnToken,
     recorder: crate::recorders::Recorder,
+}
+
+/// The recordings of a microphone, read beside those of its camera.
+struct Ear {
+    open: Opened,
+    microphone: String,
+    /// The time asked for next, and whether anything was asked for.
+    at: i64,
+    asked: bool,
+    /// The time of the last packet taken.
+    last: i64,
+    ended: bool,
+    /// Packets that belong to a later group of pictures.
+    held: VecDeque<imageserver::Sound>,
+    track: Option<Track>,
+    /// Whether there were packets that do not fit the track.
+    other: bool,
+}
+
+fn no_sound(job: &Job) -> String {
+    format!("Its microphone has no recordings between {} and {}.", moment(job.from), moment(job.to))
 }
 
 /// The time limits of the role, kept by the recording server: nothing is exported with a hole nobody sees.
@@ -1344,12 +1473,18 @@ impl Exports {
     /// A finished export of one video file with these bytes, for a test of its download.
     #[cfg(test)]
     pub(crate) fn plant(&self, who: &str, camera: &str, name: &str, bytes: &[u8]) -> Arc<Job> {
-        let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None };
+        self.plant_with_sound(who, camera, name, bytes, None)
+    }
+
+    /// The same, with the sound of a microphone in it.
+    #[cfg(test)]
+    pub(crate) fn plant_with_sound(&self, who: &str, camera: &str, name: &str, bytes: &[u8], microphone: Option<&str>) -> Arc<Job> {
+        let order = Order { cameras: vec![(camera.into(), name.into())], from: 10_000, to: 20_000, format: Format::Mkv, reason: None, sound: microphone.iter().map(|id| (camera.to_string(), Ok(id.to_string()))).collect() };
         let job = Job::new(who, &order);
         let mut crc = flate2::Crc::new();
         crc.update(bytes);
         let made = Made { name: format!("{name}.mkv"), size: bytes.len() as u64, sha256: String::new(), crc: crc.sum() };
-        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: bytes.len() as u64, at: 20_000, pictures: 1, codec: "H.264".into(), ended: Some(Utc::now()), camera: 0, files: vec![made], missed: vec![] };
+        *job.status.lock().unwrap() = Status { state: "done", text: String::new(), bytes: bytes.len() as u64, at: 20_000, pictures: 1, codec: "H.264".into(), ended: Some(Utc::now()), camera: 0, files: vec![made], missed: vec![], heard: microphone.iter().map(|_| 0).collect(), notes: vec![] };
         std::fs::create_dir_all(self.files_of(job.id)).unwrap();
         std::fs::write(self.files_of(job.id).join("0"), bytes).unwrap();
         std::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).unwrap();
@@ -1536,6 +1671,7 @@ impl Exports {
         }
         let store = &self.live.store;
         let what = format!("{}: {}", job.names(), job.format.said());
+        let with_sound = if job.status.lock().unwrap().heard.is_empty() { "" } else { " with sound" };
         match outcome {
             Ok(_) => {
                 let (bytes, pictures, files, missed, sha) = {
@@ -1553,7 +1689,7 @@ impl Exports {
                 let _ = tokio::fs::write(self.path(job.id, "json"), job.sidecar().to_string()).await;
                 let seconds = began.elapsed().as_secs_f64().max(0.001);
                 crate::info!("export written id={} {} {} format={} {} bytes={bytes} files={files} s={:.1} pictures={pictures}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), seconds);
-                store.audit(&job.owner, "Export created", &format!("{exported}: {}, recordings from {}, {}{not}{sha}{}", job.format.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
+                store.audit(&job.owner, "Export created", &format!("{exported}: {}{with_sound}, recordings from {}, {}{not}{sha}{}", job.format.said(), job.span(), size_text(bytes), crate::api::reasons::because(job.reason.as_deref().unwrap_or("").trim())), true);
             }
             Err(why) => {
                 crate::warn!("export not written id={} {} {} format={} {} {}", job.id, crate::log::kv("user", &job.owner), crate::log::kv("cameras", &job.names()), job.format.word(), crate::log::kv("span", &job.span()), crate::log::kv("said", &why));
@@ -1599,7 +1735,7 @@ impl Exports {
             let had = before.files;
             let ended = match job.format {
                 Format::Stills { every_ms } => self.stills(job, camera, label, every_ms, dir).await,
-                _ => self.video(job, camera, name, label, dir).await,
+                _ => self.video(job, index, label, dir).await,
             };
             match ended {
                 Ok(None) => {}
@@ -1643,7 +1779,8 @@ impl Exports {
                 (None, _) => format!("Nothing was exported. {}", said.join(" ")),
             });
         }
-        Ok(stopped.into_iter().chain(said).collect::<Vec<_>>().join(" "))
+        let notes = job.status.lock().unwrap().notes.clone();
+        Ok(stopped.into_iter().chain(said).chain(notes).collect::<Vec<_>>().join(" "))
     }
 
     /// Opens a connection for recordings of a camera.
@@ -1657,21 +1794,26 @@ impl Exports {
             Err(why) => return Err(why),
         }
         let place = live.place(camera).await.map_err(|(_, text)| text)?;
-        let r = place.recorder;
+        self.connect(job, place.recorder, "camera", |io| Client::export(io, camera, picture)).await
+    }
+
+    /// A connection to a recording server for what was recorded of a device, with the login of the export's owner.
+    async fn connect(&self, job: &Job, r: crate::recorders::Recorder, what: &str, client: impl FnOnce(Box<dyn imageserver::Io>) -> Client) -> Result<Opened, String> {
+        let live = &self.live;
         let ask = job.token.lock().unwrap().clone().ok_or("The export has ended.")?;
         let own = OwnToken::get(&ask).await?;
         let (addresses, _) = live.recorders.addresses(&r).await?;
         let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why))?;
-        let mut client = Client::export(io, camera, picture);
+        let mut client = client(io);
         match tokio::time::timeout(live.pace.dial, client.connect(&own.token)).await {
             Ok(Ok(Ok(()))) => Ok(Opened { client, own, recorder: r }),
             Ok(Ok(Err(reason))) => {
                 if live::token_trouble(&reason) {
                     own.refused().await;
                 }
-                Err(format!("{} refused the camera: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')))
+                Err(format!("{} refused the {what}: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')))
             }
-            Ok(Err(_)) => Err("The recording server has no recordings of this camera: the camera is disabled, or it closed the connection.".into()),
+            Ok(Err(_)) => Err(format!("The recording server has no recordings of this {what}: the {what} is disabled, or it closed the connection.")),
             Err(_) => Err(format!("{} did not answer the request for recordings.", r.name)),
         }
     }
@@ -1728,13 +1870,36 @@ impl Exports {
     }
 
     /// The video of one camera: one file, or more when it passes the size of a file.
-    async fn video(&self, job: &Job, camera: &str, name: &str, label: &str, dir: &Path) -> Ended {
+    async fn video(&self, job: &Job, index: usize, label: &str, dir: &Path) -> Ended {
+        let (camera, name) = job.cameras.get(index).ok_or_else(|| Fault::Export("The export has ended.".into()))?;
+        let missing = |why: &str| job.status.lock().unwrap().notes.push(format!("{name} has no sound: {why}"));
         let mut open = self.open(job, camera, Picture::Raw).await.map_err(Fault::Camera)?;
         let nothing = || format!("This camera has no recordings between {} and {}.", moment(job.from), moment(job.to));
         let title = format!("{name} {}", job.span());
         let extension = job.format.extension();
         let first_file = job.status.lock().unwrap().files.len();
         let mut mux = job.format.mux(&title);
+        // The sound beside the pictures. What keeps it out is said, and the video is exported without it.
+        let mut ear = match job.sound.get(camera) {
+            None => None,
+            Some(Err(why)) => {
+                missing(why);
+                None
+            }
+            Some(Ok(microphone)) => match self.listen(job, microphone).await {
+                Ok((ear, track)) => {
+                    *mux.sound() = Some(track);
+                    Some(ear)
+                }
+                Err(why) => {
+                    missing(&why);
+                    None
+                }
+            },
+        };
+        if ear.is_some() {
+            job.status.lock().unwrap().heard.push(index);
+        }
         // The file being written: its place among the files of the export, and the file.
         let mut writing: Option<(usize, tokio::fs::File)> = None;
         let mut request = open.client.goto(job.from.max(0) as u64).await.map_err(Fault::Camera)?;
@@ -1787,7 +1952,20 @@ impl Exports {
                 self.disk_low(&mut looked)?;
                 // A group that would not fit is not begun: the file ends before it, whole. The
                 // muxer is marked first and taken back when the group is not written after all.
+                let sounds = match ear.as_mut() {
+                    Some(listening) => match self.heard_until(job, listening, next.unwrap_or(job.to + 1)).await {
+                        Ok(sounds) => sounds,
+                        Err(why) => {
+                            let from = moment(shots.first().map_or(job.from, |s| s.0));
+                            job.status.lock().unwrap().notes.push(format!("{name} has no sound from {from} on: {why}"));
+                            ear = None;
+                            vec![]
+                        }
+                    },
+                    None => vec![],
+                };
                 let mut mark = mux.mark();
+                mux.hear(&sounds);
                 let mut bytes = mux.group(codec, &shots, next).map_err(Fault::Camera)?;
                 if mux.takes() > self.limits.bytes && mark.started() {
                     // The file is as large as a file may be: it ends here, and the next part begins with this group.
@@ -1799,6 +1977,7 @@ impl Exports {
                     earlier += mux.pictures();
                     mux = mux.follow(&title);
                     mark = mux.mark();
+                    mux.hear(&sounds);
                     bytes = mux.group(codec, &shots, next).map_err(Fault::Camera)?;
                 }
                 if mux.takes() > self.limits.bytes {
@@ -1836,6 +2015,9 @@ impl Exports {
             open.renew().await.map_err(Fault::Camera)?;
             request = open.client.following().await.map_err(Fault::Camera)?;
         }
+        if ear.is_some_and(|e| e.other) {
+            job.status.lock().unwrap().notes.push(format!("{name}: the microphone changed its sound format inside this span. The sound in the second format is missing."));
+        }
         // The files of this camera are named as they are closed: one is the camera's, more are its parts.
         if let Some((n, file)) = writing.take() {
             let name = if n == first_file { format!("{label}.{extension}") } else { format!("{label} part {}.{extension}", n - first_file + 1) };
@@ -1851,6 +2033,56 @@ impl Exports {
             (_, None) => Ok(None),
             (_, Some(why)) => Ok(Some(format!("The export stopped at {}: {why}. It has the recordings up to {}.", size_text(job.status.lock().unwrap().bytes), moment(at.1)))),
         }
+    }
+
+    /// Opens the recordings of a microphone at the begin of the span. Answers them with the track
+    /// for what it sends, or why there is none.
+    async fn listen(&self, job: &Job, microphone: &str) -> Result<(Ear, Track), String> {
+        let place = self.live.place_of("microphones", microphone).await.map_err(|(_, text)| text)?;
+        let open = self.connect(job, place.recorder, "microphone", |io| Client::sound(io, microphone, true)).await?;
+        let mut ear = Ear { open, microphone: microphone.to_string(), at: job.from, asked: false, last: job.from.saturating_sub(1000), ended: false, held: VecDeque::new(), track: None, other: false };
+        while ear.held.is_empty() && !ear.ended {
+            self.hear_on(job, &mut ear).await?;
+        }
+        let track = Track::of(ear.held.front().ok_or_else(|| no_sound(job))?)?;
+        ear.track = Some(track.clone());
+        Ok((ear, track))
+    }
+
+    /// The next piece of what a microphone recorded.
+    async fn hear_on(&self, job: &Job, ear: &mut Ear) -> Result<(), String> {
+        ear.open.renew().await?;
+        let request = ear.open.client.goto(ear.at.max(0) as u64).await?;
+        let first = !std::mem::replace(&mut ear.asked, true);
+        let answer = self.answer(&mut ear.open, request, first, &ear.microphone, job.from, no_sound(job)).await?;
+        let (current, next) = (answer.current as i64, answer.next as i64);
+        if answer.locked && (job.from..=job.to).contains(&current) {
+            return Err(LOCKED.into());
+        }
+        for piece in answer.pictures {
+            let Event::Sound(sound) = piece else { continue };
+            let time = i64::try_from(sound.timestamp_ms).unwrap_or(i64::MAX);
+            if time > ear.last && time <= job.to {
+                ear.last = time;
+                ear.held.push_back(sound);
+            }
+        }
+        // The next is asked for by the time the recording server names for it: none after the last piece.
+        ear.ended = next <= ear.at || next > job.to;
+        ear.at = ear.at.max(next);
+        Ok(())
+    }
+
+    /// What a microphone recorded before a time and was not handed out yet.
+    async fn heard_until(&self, job: &Job, ear: &mut Ear, time: i64) -> Result<Vec<imageserver::Sound>, String> {
+        while !ear.ended && ear.at < time {
+            self.hear_on(job, ear).await?;
+        }
+        let n = ear.held.iter().position(|s| s.timestamp_ms as i64 >= time).unwrap_or(ear.held.len());
+        let mut sounds: Vec<_> = ear.held.drain(..n).collect();
+        sounds.retain(|s| ear.track.as_ref().is_some_and(|t| t.takes(s)));
+        ear.other |= sounds.len() < n;
+        Ok(sounds)
     }
 
     /// The size of the pictures a camera recorded around a time: from the parameter sets of a
@@ -1972,7 +2204,7 @@ pub(crate) mod tests {
 
     /// One camera's recordings as Matroska, as an export was before there were more ways.
     pub(crate) fn one(camera: &str, name: &str, from: i64, to: i64) -> Order {
-        Order { cameras: vec![(camera.into(), name.into())], from, to, format: Format::Mkv, reason: None }
+        Order { cameras: vec![(camera.into(), name.into())], from, to, format: Format::Mkv, reason: None, sound: Default::default() }
     }
 
     /// The bytes of the nth file of a finished export.
@@ -2857,6 +3089,119 @@ pub(crate) mod tests {
         all_of(exports.read(who, job).await.expect("a download")).await
     }
 
+    /// The sound track of a file: what its codec is called, and its frames as (begin in samples, samples, bytes).
+    fn sound_of_mp4(b: &[u8]) -> (String, Vec<(u64, u64, Vec<u8>)>) {
+        let top = boxes(b, 0..b.len());
+        let traks: Vec<&Mp4Box> = top[1].children.iter().filter(|c| &c.kind == b"trak").collect();
+        assert_eq!((traks.len(), be(b, top[1].child(b"mvhd").body.end - 4, 4)), (2, 3));
+        let mdia = traks[1].child(b"mdia");
+        let entry = &mdia.child(b"minf").child(b"stbl").child(b"stsd").body;
+        let kind = String::from_utf8(b[entry.start + 12..entry.start + 16].to_vec()).unwrap();
+        let mut frames = vec![];
+        for pair in top[2..top.len() - 1].chunks(2) {
+            let trafs: Vec<&Mp4Box> = pair[0].children.iter().filter(|c| &c.kind == b"traf").collect();
+            let Some(traf) = trafs.get(1) else { continue };
+            assert_eq!(be(b, traf.child(b"tfhd").body.start + 4, 4), 2);
+            let (mut at, run) = (be(b, traf.child(b"tfdt").body.start + 4, 8), traf.child(b"trun").body.start);
+            let mut data = pair[0].at + be(b, run + 8, 4) as usize;
+            for i in 0..be(b, run + 4, 4) as usize {
+                let (samples, length) = (be(b, run + 12 + i * 8, 4), be(b, run + 16 + i * 8, 4) as usize);
+                frames.push((at, samples, b[data..data + length].to_vec()));
+                at += samples;
+                data += length;
+            }
+            assert_eq!(data, pair[1].body.end, "the sound ends its mdat");
+        }
+        let end = frames.last().map_or(0, |f| f.0 + f.1);
+        assert_eq!(be(b, mdia.child(b"mdhd").body.start + 24, 8), end, "the length of the track in samples");
+        (kind, frames)
+    }
+
+    #[test]
+    fn sound_is_a_second_track_of_both_kinds_of_file_at_the_time_of_the_pictures() {
+        use crate::soundtrack::tests::{aac, packet};
+        let start = 1_796_900_000_000u64;
+        let groups: Vec<Vec<Shot>> = [0, 1000, 5000].map(|at| h264_group(start as i64 + at, 5, 40)).into();
+        // Sound in the first second and, after the pause, from a quarter of a second into the last group.
+        let spoken: Vec<imageserver::Sound> = (0..50).map(|i| packet(start + i * 20)).chain((0..10).map(|i| packet(start + 5250 + i * 20))).collect();
+        for (format, sounds, codec) in [(Format::Mp4, spoken.clone(), "fLaC"), (Format::Mkv, spoken, "A_FLAC"), (Format::Mp4, vec![aac(start, &[1, 2, 3])], "mp4a"), (Format::Mkv, vec![aac(start, &[1, 2, 3])], "A_AAC")] {
+            let mut mux = format.mux("Gate");
+            *mux.sound() = Some(Track::of(&sounds[0]).unwrap());
+            let mut file = vec![];
+            for (i, group) in groups.iter().enumerate() {
+                let next = groups.get(i + 1).map(|n| n[0].0);
+                let of_group: Vec<_> = sounds.iter().filter(|s| s.timestamp_ms as i64 >= group[0].0 && next.is_none_or(|n| (s.timestamp_ms as i64) < n)).cloned().collect();
+                // A group that is taken back leaves nothing of its sound behind.
+                let mark = mux.mark();
+                mux.hear(&of_group);
+                mux.group(Codec::H264, group, next).unwrap();
+                mux.rewind(mark);
+                mux.hear(&of_group);
+                file.extend(mux.group(Codec::H264, group, next).unwrap());
+            }
+            let (tail, patches) = mux.finish().unwrap();
+            file.extend(tail);
+            for (at, bytes) in patches {
+                file[at as usize..at as usize + bytes.len()].copy_from_slice(&bytes);
+            }
+            let (rate, kind, frames) = if format == Format::Mp4 {
+                let (kind, frames) = sound_of_mp4(&file);
+                (if codec == "fLaC" { 8000 } else { 48_000 }, kind, frames.into_iter().map(|f| (f.0, f.2)).collect::<Vec<_>>())
+            } else {
+                let segment = &walk(&file, 0..file.len())[1];
+                let track = segment.child(TRACKS).all(0xAE)[1].clone();
+                assert_eq!((track.child(0xD7).number(&file), track.child(0x83).number(&file)), (2, 2));
+                let mut frames = vec![];
+                for cluster in segment.all(CLUSTER) {
+                    for block in cluster.all(0xA3) {
+                        let d = &file[block.data.clone()];
+                        if d[0] == 0x82 {
+                            frames.push(((cluster.child(0xE7).number(&file) as i64 + i64::from(i16::from_be_bytes([d[1], d[2]]))) as u64, d[4..].to_vec()));
+                        }
+                    }
+                }
+                (1000, String::from_utf8(file[track.child(0x86).data.clone()].to_vec()).unwrap(), frames)
+            };
+            assert_eq!(kind, codec);
+            if codec.ends_with("AAC") || codec == "mp4a" {
+                assert_eq!(frames[0], (0, vec![1, 2, 3]));
+                continue;
+            }
+            assert!(frames.iter().all(|f| f.1[..2] == [0xFF, 0xF9]));
+            let loud: Vec<u64> = frames.iter().filter(|f| f.1.len() > 30).map(|f| f.0 * 1000 / rate).collect();
+            assert_eq!(loud, [0, 512, 5250], "{format:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_sound_of_a_camera_goes_into_its_file_and_what_keeps_it_out_is_said() {
+        let b = bench(crate::live::Limits::default()).await;
+        b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000]);
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
+        let order = |sound: Result<String, String>| Order { format: Format::Mp4, sound: [(CAMERA.to_string(), sound)].into(), ..one(CAMERA, "Front door", 10_000, 13_500) };
+        let job = exports.start("ann", own(&b.live.recorders), order(Ok(crate::live::tests::MICROPHONE.into()))).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.text.as_str(), status.heard.clone()), ("done", "", vec![0]));
+        let (kind, frames) = sound_of_mp4(&file_of(&exports, &job, 0));
+        // Two samples at every one of the four times, made whole to the least a frame has, and silence between them.
+        assert_eq!((kind.as_str(), frames.iter().map(|f| f.0).filter(|at| at % 8000 == 0).collect::<Vec<_>>()), ("fLaC", vec![0, 8000, 16_000, 24_000]));
+        assert!(job.note().contains("Sound: of the microphones of Front door\r\n"), "{}", job.note());
+        assert_eq!(job.microphones(), [(crate::live::tests::MICROPHONE.to_string(), "Front door".to_string())]);
+        assert!(b.store.audit_page("Export created", 0, 10).0[0].detail.starts_with("Front door: MP4 with sound, recordings from "));
+        // After a restart the export still knows whose sound it has.
+        assert_eq!(Job::kept(&job.sidecar()).unwrap().microphones(), job.microphones());
+
+        // Without it the video is exported all the same: not allowed, or a microphone that cannot be read.
+        for (sound, why) in [(Err("Not allowed.".to_string()), "Front door has no sound: Not allowed."), (Ok(Uuid::new_v4().to_string()), "Front door has no sound: ")] {
+            let job = exports.start("ann", own(&b.live.recorders), order(sound)).map_err(|r| r.sentence).unwrap();
+            let status = finished(&job).await;
+            assert!(status.state == "done" && status.text.starts_with(why) && status.heard.is_empty(), "{status:?}");
+            assert_eq!(read_mp4(&file_of(&exports, &job, 0)).blocks.len(), 20);
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_video_file_comes_with_who_why_and_its_checksum_too() {
         let b = bench(crate::live::Limits::default()).await;
@@ -2881,7 +3226,7 @@ pub(crate) mod tests {
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
         // The camera of the far recording server cannot be reached; the other two are the same camera under two names that clash.
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "front door".to_string())];
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()) }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 13_500, format: Format::Mp4, reason: Some("Incident 42".into()), sound: Default::default() }).map_err(|r| r.sentence).unwrap();
         assert_eq!(job.name, "Front door and 2 more");
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
@@ -2913,7 +3258,7 @@ pub(crate) mod tests {
         assert!(created.detail.starts_with("Front door, front door: MP4, recordings from ") && created.detail.contains("; not exported: Far camera (Far recorder ") && created.detail.ends_with(&format!("on this port); SHA-256: {}, {}; reason: \"Incident 42\"", sha(&inside[1].1), sha(&inside[2].1))), "{}", created.detail);
 
         // Of two cameras one is left: the ZIP is named by its camera and says which one is missing; after a restart too.
-        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
+        let alone = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 10_000, to: 13_500, format: Format::Mp4, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
         assert_eq!(finished(&alone).await.state, "done");
         let note = folder.join(format!("{}.json", alone.id));
         until("the note of the export is written", || std::fs::read_to_string(&note).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| Job::kept(&v)).is_some()).await;
@@ -2929,7 +3274,7 @@ pub(crate) mod tests {
         assert!(note.contains("Cameras: Front door\r\n") && note.contains("Note: Far camera: ") && note.contains(&format!("{}  Front door.mp4\r\n", sha(&inside[1].1))), "{note}");
 
         // Nothing of any camera: the export fails and says why for each.
-        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None }).map_err(|r| r.sentence).unwrap();
+        let none = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(crate::live::tests::FAR_CAMERA.to_string(), "Far camera".to_string()), (CAMERA.to_string(), "Front door".to_string())], from: 30_000, to: 40_000, format: Format::Mp4, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
         let status = finished(&none).await;
         assert!(status.state == "failed" && status.text.starts_with("Nothing was exported. Far camera: ") && status.text.contains("Front door: This camera has no recordings between "), "{}", status.text);
         let _ = std::fs::remove_dir_all(folder);
@@ -2944,7 +3289,7 @@ pub(crate) mod tests {
         // A file of at most 4000 bytes: about four of the stand-in's groups, so both cameras are split into parts.
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { bytes: 4000, answer: Duration::from_millis(300), ..Limits::default() });
         let cameras = vec![(CAMERA.to_string(), "Front door".to_string()), (CAMERA.to_string(), "Back door".to_string())];
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras, from: 10_000, to: 39_000, format: Format::Mkv, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!(status.state, "done", "{status:?}");
         assert!(status.files.len() >= 5);
@@ -3004,7 +3349,7 @@ pub(crate) mod tests {
         b.fake.set(|s| s.recorded = vec![10_000, 11_000, 12_000, 13_000, 14_000, 15_000, 60_000, 61_000]);
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits { answer: Duration::from_millis(500), ..Limits::default() });
-        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None }).map_err(|r| r.sentence).unwrap();
+        let job = exports.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.codec.as_str(), status.pictures), ("done", "", "JPEG", 8));
         // The size of the camera's pictures is read first (one group of its video), then a JPEG connection of that size, one `goto` a picture;
@@ -3024,7 +3369,7 @@ pub(crate) mod tests {
 
         // So many still images in an export, and no more.
         let few = Exports::with(b.live.clone(), folder.join("few"), Limits { stills: 3, ..Limits::default() });
-        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None }).map_err(|r| r.sentence).unwrap();
+        let job = few.start("ann", own(&b.live.recorders), Order { cameras: vec![(CAMERA.into(), "Front door".into())], from: 10_000, to: 61_500, format: Format::Stills { every_ms: 1000 }, reason: None, sound: Default::default() }).map_err(|r| r.sentence).unwrap();
         let status = finished(&job).await;
         assert_eq!((status.state, status.text.as_str(), status.files.len()), ("done", "The export stopped at 3 still images: an export holds at most 3 still images.", 3));
         let _ = std::fs::remove_dir_all(folder);

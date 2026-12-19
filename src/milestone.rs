@@ -2159,12 +2159,23 @@ impl Milestone {
     /// Whether this login may switch this output now, as Milestone says: the same two rights as `may_edit` asks
     /// for, but of this one output. An administrator gets an empty list and may. An error is "not known".
     pub(crate) async fn may_switch(&self, output: &str) -> Res<bool> {
-        let unknown = || MsError::new("Milestone does not say who may switch outputs");
-        let ns = self.security_namespaces().await?.iter().find(|n| n.resource_type == "outputs").ok_or_else(unknown)?;
-        let bits = SWITCH_OUTPUT.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits)).ok_or_else(unknown)?;
+        Ok(self.allowed("outputs", SWITCH_OUTPUT).await?.is_none_or(|ids| ids.contains(&output.to_lowercase())))
+    }
+
+    /// The microphones whose recordings this login may export now; none for an administrator, who may with all.
+    pub(crate) async fn may_export_sound(&self) -> Res<Option<std::collections::HashSet<String>>> {
+        self.allowed("microphones", &["GENERIC_READ", "EXPORT"]).await
+    }
+
+    /// The devices of one kind (ids in small letters) on which this login has all of these rights now;
+    /// none for an administrator, who has them on all. An error is "not known".
+    async fn allowed(&self, resource: &str, actions: &[&str]) -> Res<Option<std::collections::HashSet<String>>> {
+        let unknown = || MsError::new(format!("Milestone does not say what you may do with {resource}"));
+        let ns = self.security_namespaces().await?.iter().find(|n| n.resource_type == resource).ok_or_else(unknown)?;
+        let bits = actions.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits)).ok_or_else(unknown)?;
         let said = self.get(&format!("effectivePermissions/{}", ns.id)).await?;
         let admin = said.get("data").unwrap_or(&said)["isAdministrator"] == true;
-        Ok(admin || masks_for([output], &masks_of(&said))[0] & bits == bits)
+        Ok((!admin).then(|| masks_of(&said).into_iter().filter(|(_, mask)| mask & bits == bits).map(|(id, _)| id).collect()))
     }
 
     /// Removes a rule through the SOAP Configuration API, the one way that worked for a rule that

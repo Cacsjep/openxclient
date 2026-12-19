@@ -22,7 +22,7 @@ export function lengthText(ms) {
 /** What a row of the list says of an export: span, format, codec or pictures, size. */
 function aboutText(j) {
   const what = j.format === 'jpeg' ? (j.pictures ? j.pictures === 1 ? 'one picture' : `${j.pictures} pictures` : null) : j.codec || null;
-  return [spanText(j.from, j.to), formatText(j.format) || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
+  return [spanText(j.from, j.to), [formatText(j.format), j.sound ? 'with sound' : ''].filter(Boolean).join(' ') || null, what, j.bytes ? bytes(j.bytes) : null].filter(Boolean).join(' · ');
 }
 
 const DOWNLOAD = svg('M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z');
@@ -180,6 +180,14 @@ export function exportsCenter() {
       el: h('div', { class: 'vw-exp-format' }, h('span', { class: 'cap' }, 'Format'), format, everyBox),
       order: () => ({ format: format.value, ...(format.value === 'jpeg' ? { every: Number(every.value) } : {}) }),
     };
+    // Sound goes with video only, and is offered when Milestone relates a microphone to one of the cameras.
+    const heard = Object.keys((await get(`viewing/sound?cameras=${pool.map((c) => encodeURIComponent(c.id)).join(',')}`).catch(() => null))?.microphones || {});
+    if (dead) return false;
+    const sound = heard.length ? h('ak-check', { checked: kept('oxc.export.sound') !== 'no' || null }, 'With sound') : null;
+    const soundPart = {
+      el: sound && h('div', { class: 'vw-exp-sound' }, sound),
+      order: () => (sound && format.value !== 'jpeg' ? { sound: sound.checked } : {}),
+    };
     const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
     const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
     const times = () => [begin.value, end.value];
@@ -197,9 +205,9 @@ export function exportsCenter() {
     if (dead) return false; // the Viewing mode was left, or the user signed out, while the service was asked
     const reasonPart = { el: why, order: () => (why ? { reason: reasonOf(why) } : {}) };
     // What and when first, then which cameras, then how (owner's choice, 2026-12-18).
-    const parts = [spanPart, camerasPart, formatPart, reasonPart];
+    const parts = [spanPart, camerasPart, formatPart, soundPart, reasonPart];
     // The interval belongs to still images only. No sentence about what comes of it: the choices say it (owner's decision).
-    const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; };
+    const showEvery = () => { everyBox.hidden = format.value !== 'jpeg'; if (sound) soundPart.el.hidden = format.value === 'jpeg'; };
     format.addEventListener('change', (e) => { if (e.target === format) showEvery(); });
     showEvery();
     const body = parts.map((p) => p.el).filter(Boolean);
@@ -207,6 +215,7 @@ export function exportsCenter() {
       const order = Object.assign({}, ...parts.map((p) => p.order()));
       await post('exports', order);
       keep('oxc.export.format', order.format);
+      if ('sound' in order) keep('oxc.export.sound', order.sound ? 'yes' : 'no');
       await read();
     } } });
     if (outcome !== 'saved') return false;
