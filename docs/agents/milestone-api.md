@@ -307,7 +307,10 @@ them.
 - [M] `ChangeOverallSecurityPermissions` reads the namespaces of plug-ins too (42 beyond the list of `catalog.rs`). Overall security
   of a role shows them, named with the plug-in, as several have an area "Jobs"; they are
   read after those of XProtect, in the line of `api\overall.rs` (4 a second). The lens Areas does not read them.
-- [U] Saving on such an item, whether `GENERIC_WRITE` is kept there, and whether an access control group passes on to its units.
+- [M] Saving works, `GENERIC_WRITE` too (unlike on cameras): set and taken back on a Smart Wall, a view group, a user-defined event and an
+  item of a plug-in, each time read back and seen in `effectivePermissions`; an area of a plug-in set by the overall security as well
+  (2026-12-19, a role of our own, deleted afterwards with its view group).
+- [U] Saving on an access control group, and whether it passes on to its units.
 - [D] Access control units: no system with units was there.
 - [M] `DEVICEPTZPRIORITY` of a camera is a yes or no (`valueType` bool, false without it). [U] The number: presumably a second
   value that is named only while it is on, as the limits of Playback.
