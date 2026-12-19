@@ -3470,7 +3470,7 @@ pub fn routes() -> Router<App> {
         .route("/api/devicegroups/{kind}/{id}/clear", post(devadmin::clear_permissions))
         .route("/api/devicegroups/{kind}/{id}/members/{device}", delete(devadmin::remove_member))
         .route("/api/servers", get(servers::list))
-        .route("/api/recorders/{id}", get(servers::recorder).put(servers::update_recorder))
+        .route("/api/recorders/{id}", get(servers::recorder).put(servers::update_recorder).delete(servers::remove_recorder))
         .route("/api/recorders/{id}/storages", post(servers::add_storage))
         .route("/api/recorders/{id}/{part}", put(servers::update_recorder_part))
         .route("/api/storages/{id}", put(servers::update_storage).delete(servers::remove_storage))
@@ -6017,6 +6017,7 @@ mod tests {
             ("POST", format!("/api/hardware/{X}/update"), json!({}), "Hardware updated"),
             ("POST", format!("/api/hardware/{X}/move"), json!({ "recorder": Y }), "Hardware moved"),
             ("PUT", format!("/api/hardware/{X}/password"), json!({ "password": "pw" }), "Hardware password changed"),
+            ("DELETE", format!("/api/recorders/{Y}"), json!({ "name": "Guards" }), "Recording server deleted"),
             ("POST", format!("/api/recorders/{Y}/storages"), json!({ "name": "Third", "diskPath": "D:\\Video", "maxSize": 1024, "retainMinutes": 1440 }), "Storage added"),
             ("DELETE", format!("/api/storages/{X}"), Value::Null, "Storage removed"),
             ("POST", format!("/api/storages/{X}/default"), json!({}), "Storage made default"),
@@ -6043,6 +6044,43 @@ mod tests {
             assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
             assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
         }
+    }
+
+    #[tokio::test]
+    async fn a_recording_server_is_deleted_only_with_its_name_typed() {
+        const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        let writes = Arc::new(Mutex::new(Vec::<String>::new()));
+        let w = writes.clone();
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if !line.starts_with("GET ") {
+                w.lock().unwrap().push(format!("{} {path}", line.split(' ').next().unwrap_or("")));
+                return (200, json!({ "state": "Success" }).to_string());
+            }
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                p if p == format!("recordingServers/{REC}") => (200, json!({ "data": { "id": REC, "name": "Recorder North" } }).to_string()),
+                p if p.starts_with("recordingServers/") => (404, "{}".into()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (app, at) = served("delete-recorder", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let path = format!("/api/recorders/{REC}");
+        for body in ["", "{}", "{\"name\":\"\"}", "{\"name\":\"recorder north\"}", "{\"name\":\"Recorder\"}", "{\"confirm\":true}"] {
+            let (status, said) = ask(at, "DELETE", &path, &me, body).await;
+            assert!((400..500).contains(&status), "{body}: {status} {said}");
+        }
+        assert_eq!(ask(at, "DELETE", "/api/recorders/0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10", &me, "{\"name\":\"Recorder North\"}").await.0, 404);
+        assert!(writes.lock().unwrap().is_empty(), "{:?}", writes.lock().unwrap());
+        assert_eq!(ask(at, "DELETE", &path, &me, "{\"name\":\" Recorder North \"}").await.0, 200);
+        assert_eq!(*writes.lock().unwrap(), [format!("DELETE recordingServers/{REC}")]);
+        let entry = app.store.audit_page("", 0, 1).0.remove(0);
+        assert_eq!((entry.action.as_str(), entry.detail.as_str(), entry.success), ("Recording server deleted", "Recorder North", true));
     }
 
     #[test]

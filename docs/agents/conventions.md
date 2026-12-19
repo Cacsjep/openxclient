@@ -301,7 +301,8 @@ Rules and alarm definitions in detail:
 - **Every delete asks first** (also by the Delete key and for an export) and **says so in a toast that
   names kind and thing**: "Deleted role “x”", "Deleted user group “x”", "Deleted work schedule “x”",
   "Deleted view “x”", "Deleted report “x”", "Deleted the export of x". Remove dialogs name the thing and
-  what is lost; no typing of names to confirm.
+  what is lost; no typing of names to confirm, with one exception: a recording server is
+  deleted only with its name typed (`deleteRecorder`), and the service compares the name again.
 - **A menu of several chosen rows offers what is valid for all of them, the delete too**: basic users
   are deleted together after one question that names them (`deleteUsers`); the Delete key takes users
   out of the group or role they are shown under, and deletes them in the list of basic users.

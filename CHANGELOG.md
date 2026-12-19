@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Delete a recording server**: Its menu deletes a recording server with all its hardware, after you type its name.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

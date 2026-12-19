@@ -1025,7 +1025,35 @@ export const recorderActions = (r) => [
   { label: 'Open', icon: 'next', run: () => go(`status/recorder:${r.id}`) },
   manyEntry(camerasIn(r.id).map((c) => c.id)),
   can('addHardware') && { label: 'Add hardware…', icon: 'plus', run: () => addHardware(r.id) },
+  can('recorders') && { sep: true },
+  can('recorders') && { label: 'Delete recording server…', icon: 'trash', danger: true, run: () => deleteRecorder(r) },
 ];
+
+/** Deletes a recording server with all its hardware. The only question that wants the name typed: the red button works once it is there, and the service compares it again. */
+async function deleteRecorder(r) {
+  const [hw, cams] = [hardwareIn(r.id), camerasIn(r.id)];
+  const typed = field('Name of the recording server', { autocomplete: 'off', spellcheck: 'false' });
+  const how = await formDialog({ title: `Delete “${r.name}”?`, wide: true, enter: false, body: [
+    h('p', { class: 'ak-ask' }, `The recording server is deleted from Milestone with its settings and all its hardware${hw.length ? `: ${hw.length} hardware with ${plural(cams.length, 'camera')}` : ''}.`),
+    h('ak-banner', { kind: 'bad' }, 'The recordings of its devices are lost: they can no longer be reached. The devices are taken out of their groups, views and rules. This cannot be undone.'),
+    h('p', { class: 'ak-ask' }, `Type “${r.name}” to delete it.`), typed],
+    ready({ save }) {
+      const follow = () => { save.disabled = !r.name.trim() || typed.value.trim() !== r.name.trim(); };
+      for (const type of ['input', 'change']) typed.addEventListener(type, follow);
+      follow();
+      setTimeout(() => typed.focus?.(), 60);
+    },
+    primary: { label: 'Delete recording server', danger: true, async run({ say }) {
+      say('Milestone deletes the recording server…');
+      await del(`recorders/${encodeURIComponent(r.id)}`, { name: typed.value.trim() });
+      notStarting(cams.map((c) => c.id));
+      for (const id of [r.id, ...hw.map((x) => x.id), ...cams.map((c) => c.id)]) forgetChanges(id);
+      if (openKey().includes(`recorder:${r.id}`)) go('recorders');
+      say('Reading the tree…');
+      await hardwareChanged(() => !(lastStatus()?.recorders || []).some((x) => x.id === r.id));
+    } } });
+  if (how === 'saved') toast(`Deleted recording server “${r.name}”`, { kind: 'ok' });
+}
 
 // ---------- several at once: one after another through the same routes, each with its own entry in Activity
 

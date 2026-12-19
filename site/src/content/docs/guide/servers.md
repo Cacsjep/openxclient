@@ -92,6 +92,16 @@ or Disabled.
 tries the direct connection from the service to each recording server and says **Connected**, **Failed** or
 **Disabled**. Status, live pictures, recordings and PTZ need this connection.
 
+### Delete a recording server
+
+**Delete recording server…** in the menu of a recording server (right-click it in the tree or on its strip) deletes it
+from Milestone with its settings and all its hardware. The question says what is lost: the recordings of its devices can
+no longer be reached, and the devices are taken out of their groups, views and rules. The button works only once you
+have typed the name of the recording server, with capital and small letters as shown. This cannot be undone.
+
+Your role needs the right to delete the recording server and its hardware. When its devices have evidence locks, Milestone
+deletes a recording server only while it is offline.
+
 ## Failover servers
 
 The folder shows a lane per failover group with its servers in their order (numbered), and a lane **Not in a
@@ -138,7 +148,7 @@ OpenXClient is signed in as is not listed as a user.
 Use Management Client for these; a mistake costs recordings or a server:
 
 - moving, truncating and encrypting a storage or an archive,
-- disabling, removing or installing a recording server or a failover server.
+- disabling or installing a recording server; disabling, removing or installing a failover server.
 
 :::note
 Hot standby, failover with more than one failover server, the mobile server settings and its users could be tried on a

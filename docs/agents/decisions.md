@@ -53,6 +53,7 @@
 | No "Advanced" section: useless rows are hidden | One flat, short page per thing. |
 | No Refresh buttons, no in-app help | Pages keep themselves current; help lives in the documentation. |
 | Hardware removal without typing the name | A clear confirm dialog is enough. |
+| A recording server is deleted from its menu, only with its name typed | Owner's decision (2026-12-19): it takes all its hardware and recordings with it, so one press is too little. |
 | "Add hardware" is shown by Read and "Manage hardware" of a recording server | That is what Milestone asks for; Edit of the recording server is another right. |
 | Serial number stays hidden | Not useful to the reader, kept out of screens. |
 | Firmware update stays out | Too risky for the benefit. |

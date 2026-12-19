@@ -14,7 +14,7 @@
 //! The archives of a storage are in archives.rs.
 //!
 //! Left out on purpose: truncating, moving and encrypting storages and archives,
-//! and disabling or deleting a recording server.
+//! and disabling a recording server.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -378,6 +378,33 @@ pub async fn update_recorder_part(State(app): State<App>, Extension(me): Extensi
         return Ok(Json(json!({ "ok": true, "note": FAILOVER_WARNING })));
     }
     Ok(answer)
+}
+
+#[derive(Deserialize)]
+pub struct DeleteAsked {
+    /// The name of the recording server, typed by who deletes it.
+    name: String,
+}
+
+/// `DELETE /api/recorders/{id}` with `{ "name" }`: deletes a recording server with its hardware and
+/// settings. Taken only with the name it has in Milestone at this moment, so that neither a slip
+/// nor an old page deletes another one. [U] not tried: the test system has one recording server.
+pub async fn remove_recorder(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, Json(asked): Json<DeleteAsked>) -> R {
+    let id = guid(&id, RECORDER.this)?;
+    let client = &*me.client;
+    let name = text(&one(get(client, format!("recordingServers/{id}")).await.map_err(gone(RECORDER.this))?), "name");
+    if asked.name.trim().is_empty() || asked.name.trim() != name.trim() {
+        return Err(bad("This is not the name of the recording server. Nothing was deleted."));
+    }
+    // Sent once: a second one would find nothing and call the first a failure.
+    let result = match client.call(Method::DELETE, &format!("recordingServers/{id}"), None).await {
+        Ok(started) => follow(&app.store, client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Deleting the recording server", (&who, &name)).await.map(|_| ()),
+        Err(e) => Err(lost(RECORDER.this)(e)),
+    };
+    note(&app, &who, "Recording server deleted", &name, &result);
+    app.conn.invalidate();
+    result?;
+    done()
 }
 
 // ---------- storages

@@ -40,7 +40,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
   settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8);
   an output activated, deactivated or triggered by hand.
-- Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), storages and their archives (6.10;
+- Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), a recording server deleted from its menu, storages and their archives (6.10;
   exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server, its status and who uses it (6.10).
 - Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).
 - Licence and system (System › Milestone): one page with the licence and the management server (the site's name changed; 6.10).
@@ -115,6 +115,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Sign-in with an account of a real Active Directory domain, through Kerberos, or with the role held through a Windows
   group only (6.1).
 - The last part of an external sign-in, from the provider back to a session (6.1; tested with stand-ins).
+- A recording server deleted (6.10; tested with a stand-in only, the test system has one).
 - Move hardware (value format a guess), replace hardware, update hardware (no driver at hand offers
   it), password "also on the device", storage move for a device, HTTPS add, factory-default login path,
   light-theme measurements, the breaker's banner in the page (unit-tested, never tripped against a real
@@ -140,8 +141,7 @@ The next plan, in this order:
 2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 
 Also planned, without an order yet (owner, 2026-12-19): the permissions of a role per item beyond devices (tabs PTZ to MIP), the presets
-stored in a camera taken over (`GetDevicePresets`, 6.13: measure first), a recording server deleted (its name is changed already; section 7), an evidence lock
-extended or shortened, metadata search, bookmarks searched and listed.
+stored in a camera taken over (`GetDevicePresets`, 6.13: measure first), metadata search, bookmarks searched and listed.
 
 Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion, people and vehicles (is there a documented interface?), a test e-mail of a notification profile, generic events with
 Search and Match, their data sources, CPU, memory and network of the servers through the Status API.
@@ -199,7 +199,7 @@ hardware to another recording server and of hot standby.
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
 - Recordings are retrieved from cameras' own storage for at most 16 cameras and 24 hours at a time, a task per camera (6.8).
 - Bookmarks are seen on the timelines only (Archive, playback in a live cell, the alarm dialog), with no search and no list (owner's decision, 2026-12-17); evidence locks
-  also as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened.
+  also as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened (not planned: owner, 2026-12-19).
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking
   plays on until its socket connects again (5.7).

@@ -592,8 +592,11 @@ devices of an own simulated hardware, each read back):
   `UploadFileChunk`, never called. The product changes the name only (owner's decision, 2026-12-18: the Management Client
   shows no description), through `change_item` (`SITE`); [M] tried by the owner in the page, the name was taken. It
   shows version, computer and time zone and hands nothing else over.
-- Left out on purpose: truncating storages and archives. Planned, not built: moving and encrypting them, deleting a
-  recording server ([D] `DELETE recordingServers/<id>`).
+- Left out on purpose: truncating storages and archives. Planned, not built: moving and encrypting them.
+- **A recording server deleted**: [D] `DELETE recordingServers/<id>`; its settings and all its hardware go with it, the login needs
+  the delete right on the recording server (and on its hardware), and one whose devices have evidence locks can be deleted only while
+  it is offline (Milestone's manual, "Remove a recording server"). [U] never executed (one recording server on the test system): whether
+  it answers at once or with a task (`follow` takes both), and whether the recordings stay on the disk.
 
 ### 6.11 Recorder status (SOAP)
 
