@@ -9,7 +9,7 @@ import { S, CAM_TONE } from './state.js';
 import { liveView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
-import { bookmarkDialog } from './bookmarks.js';
+import { bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
@@ -61,6 +61,7 @@ const I = {
   small: svg('M14,14H19V16H16V19H14V14M5,14H10V19H8V16H5V14M8,5H10V10H5V8H8V5M19,8V10H14V5H16V8H19Z'),
   out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
   bookmark: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,7V9H9V11H11V13H13V11H15V9H13V7H11Z'),
+  bookmarks: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,6A3.5,3.5 0 0,0 11,13A3.5,3.5 0 0,0 11,6M11,7.5A2,2 0 0,1 11,11.5A2,2 0 0,1 11,7.5M13,12.6L15.2,14.8L16.2,13.8L14,11.6Z'),
   lock: svg('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z'),
   retrieve: svg('M2,12H4V17H20V12H22V17A2,2 0 0,1 20,19H4A2,2 0 0,1 2,17V12M12,15L17.55,9.54L16.13,8.13L13,11.25V2H11V11.25L7.88,8.13L6.46,9.55L12,15Z'),
   markIn: svg('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z'),
@@ -245,7 +246,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
   const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
   bookBtn.hidden = true;
-  const leftCtl = h('div', { class: 'vw-ctl left' }, said, when, bookBtn, ctl(I.seqBack, 'Previous recording (Ctrl+←)', () => sequence(-1)), ctl(I.stepBack, 'One picture back (←)', () => step(-1)), backBtn);
+  const booksBtn = ctl(I.bookmarks, 'Search bookmarks…', () => findBookmarks());
+  booksBtn.hidden = true;
+  const leftCtl = h('div', { class: 'vw-ctl left' }, said, when, booksBtn, bookBtn, ctl(I.seqBack, 'Previous recording (Ctrl+←)', () => sequence(-1)), ctl(I.stepBack, 'One picture back (←)', () => step(-1)), backBtn);
   // The span for an export: its begin and its end are set at the time of the clock, of the selected camera.
   const markIn = ctl(I.markIn, 'Start of the export here (I)', () => mark('from'));
   const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
@@ -1754,6 +1757,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const cam = mode === 'archive' && session ? exportCam() : null;
     exportBox.hidden = !cam;
     bookBtn.hidden = !(mode === 'archive' && session && lineCam && line?.bookmarkRights(lineCam)?.add);
+    booksBtn.hidden = !bookCams().length;
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
     retrieveBtn.hidden = !(mode === 'archive' && session && lineCam && retrievable.get(lineCam) === true);
     retrieveBtn.disabled = isOffline(lineCam);
@@ -1790,6 +1794,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!session || !lineCam || !line?.bookmarkRights(lineCam)?.add) return;
     const at = session.now();
     if ((await bookmarkDialog({ camera: camOf(lineCam), at, may: line.bookmarkRights(lineCam) })) === 'saved' && !dead) { toast('Bookmark added', { kind: 'ok' }); line?.reload(); }
+  }
+  /** The cameras played whose bookmarks the user may read. */
+  const bookCams = () => (mode === 'archive' && session && line ? lineRows.filter((r) => line.bookmarkRights(r.id)) : []);
+  let bookListOpen = null;
+  function findBookmarks() {
+    const cameras = bookCams();
+    if (!cameras.length) return;
+    bookListOpen?.close();
+    bookListOpen = bookmarkList({ cameras: cameras.map((r) => ({ id: r.id, name: r.name })), go: (b) => goTo([b.camera], b.at) });
   }
   async function openBookmark(b) {
     const outcome = await bookmarkDialog({ b, camera: camOf(b.camera), may: line?.bookmarkRights(b.camera) || {} });
@@ -1855,13 +1868,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
     lockListOpen = lockList({ locks: allLocks, nameOf: (id) => camOf(id).name, go: (l) => goToLock(l) });
   }
   /** Goes to the begin of a lock, with a cell of one of its cameras chosen. */
-  function goToLock(l) {
+  const goToLock = (l) => goTo(l.cameras, l.begin);
+  /** Goes to a time, with a cell of one of these cameras chosen. */
+  function goTo(ids, time) {
     if (!session) return;
-    const of = new Set((l.cameras || []).map((id) => String(id).toLowerCase()));
+    const of = new Set((ids || []).map((id) => String(id).toLowerCase()));
     const cell = cells.find((c) => c.cam && of.has(String(c.cam.id).toLowerCase()));
     if (cell) select(cell.index);
-    session.seek(l.begin, true);
-    line?.show(l.begin);
+    session.seek(time, true);
+    line?.show(time);
   }
   async function openLock(l) {
     const names = (l.cameras || []).map((id) => camOf(id).name).join(', ');
@@ -2143,6 +2158,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     destroy() {
       dead = true;
       lockListOpen?.close();
+      bookListOpen?.close();
       retrieveTimers.forEach(clearTimeout);
       clearTimeout(wallTimer);
       forgetReason(); // the next Viewing mode asks again

@@ -49,6 +49,10 @@ pointer on it shows its header, time, description and who made it. Bookmarks set
 seconds before to 30 seconds after, which you can change before it is added. A press on the icon opens a
 bookmark to change its header, description and times, or to delete it.
 
+**Search bookmarks…** (the bookmark with a magnifier, left of it) lists the bookmarks of the cameras shown, newest first.
+Type a word of the header, the description or the user, choose one camera or a period up to a year, and press a bookmark
+to go there. At most 1000 bookmarks are read at once; **Read older bookmarks** reads the ones before them.
+
 What you see and do follows the four bookmark rights of your role on the camera in Milestone (read, create, edit,
 delete): without them the icons, the button or the buttons of the dialog are not there. Every bookmark added,
 changed or deleted is in Activity.
@@ -103,7 +107,7 @@ From left to right:
 - **Play** / **Pause**, **One picture on**, **Next recording**,
 - the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
 - **Latest**: the newest recordings,
-- **Add a bookmark here**, **Lock evidence…**, **Retrieve from camera…**,
+- **Search bookmarks…**, **Add a bookmark here**, **Lock evidence…**, **Retrieve from camera…**,
 - the two marks and the export button (a save icon) for an [export](../export/), and the list of your exports.
 
 Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in

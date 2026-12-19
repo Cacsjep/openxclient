@@ -1,7 +1,7 @@
 // Bookmarks of cameras on the timelines of the Archive (AGENTS.md 4.5, 6.13): read with the rows, shown on a card under the
 // pointer, added, changed and deleted in one dialog. Milestone decides with the user's own login; the service asks the four
 // rights of the camera first and says them per camera (`may`), so the page offers only what will be taken.
-import { h, toast, when } from './util.js';
+import { h, svg, toast, when, matches, debounce } from './util.js';
 import { get, post, put, del } from './api.js';
 import { formDialog, momentField } from './ui.js';
 import { onReset } from './state.js';
@@ -14,20 +14,93 @@ const AFTER = 30 * SECOND;
 /** The bookmarks of some cameras that touch a span: { list, may: camera → {add, edit, delete} } (ids in small letters). */
 let cutSaid = false; // said once a user: more bookmarks than are read at once
 onReset(() => { cutSaid = false; });
-export async function readBookmarks(ids, from, to) {
+/** `quiet`: the caller says itself that older ones are missing (`cut`). */
+export async function readBookmarks(ids, from, to, quiet = false) {
   const got = await get(`bookmarks?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}`);
-  if (got.cut && !cutSaid) { cutSaid = true; toast('These cameras have more bookmarks than are read at once. Older ones may be missing on the timeline.', { kind: 'warn' }); }
+  if (got.cut && !quiet && !cutSaid) { cutSaid = true; toast('These cameras have more bookmarks than are read at once. Older ones may be missing on the timeline.', { kind: 'warn' }); }
   const may = new Map(Object.entries(got.may || {}).map(([id, m]) => [id.toLowerCase(), m]));
-  return { list: (got.bookmarks || []).map((b) => ({ ...b, camera: String(b.camera).toLowerCase() })), may };
+  return { list: (got.bookmarks || []).map((b) => ({ ...b, camera: String(b.camera).toLowerCase() })), may, cut: !!got.cut };
+}
+
+const spanOf = (b) => {
+  const day = when(b.begin, 'date');
+  return `${day} ${when(b.begin, 'time')} – ${when(b.end, 'date') === day ? '' : `${when(b.end, 'date')} `}${when(b.end, 'time')}`;
+};
+
+const BOOKMARK = svg('M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z');
+const PERIODS = [[1, 'Last 24 hours'], [7, 'Last 7 days'], [30, 'Last 30 days'], [365, 'Last year']];
+let searched = { text: '', days: 30 }; // what was searched last, until somebody else signs in: the dialog opens with it
+onReset(() => { searched = { text: '', days: 30 }; });
+
+/**
+ * The bookmarks of the cameras played, newest first, searched in a dialog (owner's wish, 2026-12-19): by text, camera and period.
+ * A press closes it and hands the bookmark to `go`. `cameras` are `{id, name}`.
+ */
+export function bookmarkList({ cameras, go }) {
+  const MOST = 200;
+  const nameOf = new Map(cameras.map((c) => [String(c.id).toLowerCase(), c.name]));
+  let got = { list: [], cut: false };
+  let asked = 0;
+  let trouble = '';
+  let reading = true;
+  const find = h('ak-field', { type: 'search', placeholder: 'Search bookmarks', 'aria-label': 'Search bookmarks', value: searched.text });
+  const of = cameras.length > 1 ? h('ak-select', { value: '', label: 'Camera' }, h('option', { value: '' }, 'All cameras shown'), cameras.map((c) => h('option', { value: String(c.id).toLowerCase() }, c.name))) : null;
+  const period = h('ak-select', { value: String(searched.days), label: 'Period' }, PERIODS.map(([days, text]) => h('option', { value: String(days) }, text)));
+  const rows = h('div', { class: 'el-list', role: 'list' });
+  const more = h('p', { class: 'sec', role: 'status' });
+  const older = h('button', { class: 'pill tiny', type: 'button', hidden: true, onclick: () => read(true) }, 'Read older bookmarks');
+  const d = h('ak-dialog', { label: 'Bookmarks', class: 'wide' }, find, h('div', { class: 'bm-find' }, of, period), rows, more, older, h('button', { slot: 'foot', class: 'pill', type: 'button', 'data-close': true }, 'Close'));
+  const draw = () => {
+    const q = find.value.trim();
+    const shown = got.list.filter((b) => (!of?.value || b.camera === of.value) && (!q || matches([b.header, b.description, b.reference, nameOf.get(b.camera), b.user].filter(Boolean).join(' '), q)));
+    rows.replaceChildren(...shown.slice(0, MOST).map((b) => {
+      const parts = [b.header || 'Bookmark', spanOf(b), nameOf.get(b.camera) || ''];
+      return h('button', { class: 'el-row bm-row', type: 'button', role: 'listitem', 'data-tip': [...parts, b.user, b.description].filter(Boolean).join('\n'), onclick: () => { d.close(); go(b); } },
+        h('span', { class: 'el-row-ic', prop: { innerHTML: BOOKMARK } }),
+        h('span', { class: 'el-row-text' }, h('b', {}, parts[0]), h('span', {}, parts[1]), h('span', { class: 'sec' }, [parts[2], b.description].filter(Boolean).join(' · '))));
+    }));
+    more.textContent = reading ? 'Reading…' : trouble || [
+      shown.length > MOST ? `${shown.length - MOST} more. Narrow the search to see them.` : shown.length ? '' : 'No bookmark found.',
+      got.cut ? `Read back to ${when(got.from)}.` : ''].filter(Boolean).join(' ');
+    older.hidden = !got.cut;
+    older.disabled = reading;
+  };
+  /** Reads the period for the cameras chosen; `on`: goes on before the oldest one read, as at most 1000 come at once. */
+  const read = async (on = false) => {
+    const mine = ++asked;
+    const ids = of?.value ? [of.value] : cameras.map((c) => c.id);
+    const start = on ? got.start : Date.now() - searched.days * 86400 * SECOND;
+    const to = on ? got.from : Date.now();
+    reading = true;
+    trouble = '';
+    draw();
+    let next = null;
+    try { next = await readBookmarks(ids, start, to, true); } catch (e) { if (mine === asked) trouble = e.message; }
+    if (mine !== asked || !d.isConnected) return; // another period was chosen, or the dialog is gone
+    reading = false;
+    if (!next) { if (!on) got = { list: [], cut: false }; return draw(); } // what was read before stays, and may be gone on from
+    // The one the reading goes on from comes again: each is listed once. Nothing new before it: it would go on for ever.
+    const known = new Set(on ? got.list.map((b) => b.id) : []);
+    const fresh = next.list.filter((b) => !known.has(b.id));
+    const from = Math.min(to, ...next.list.map((b) => b.end)); // the end, not the begin: one long bookmark must not skip those beside it
+    got = { list: [...(on ? got.list : []), ...fresh].sort((a, b) => b.at - a.at), cut: next.cut && fresh.length > 0 && from > start, from, start };
+    draw();
+  };
+  find.addEventListener('input', debounce(() => { searched.text = find.value.trim(); draw(); }, 120));
+  of?.addEventListener('change', (e) => { if (e.target === of) read(); });
+  period.addEventListener('change', (e) => { if (e.target === period) { searched.days = Number(period.value); read(); } });
+  d.addEventListener('close', (e) => { if (e.target === d && !d.querySelector('dialog')?.open) setTimeout(() => d.remove(), 400); });
+  document.body.append(d);
+  d.open();
+  read();
+  return d;
 }
 
 /** The card of a bookmark under the pointer: header, its time, what is written in it, who made it. */
 export function bookmarkCard(b, camera) {
-  const day = when(b.begin, 'date');
-  const span = `${day} ${when(b.begin, 'time')} – ${when(b.end, 'date') === day ? '' : `${when(b.end, 'date')} `}${when(b.end, 'time')}`;
   return h('div', { class: 'tl-card', role: 'tooltip' },
     h('b', {}, b.header || 'Bookmark'),
-    h('div', { class: 'sec' }, [camera, span].filter(Boolean).join(' · ')),
+    h('div', { class: 'sec' }, [camera, spanOf(b)].filter(Boolean).join(' · ')),
     b.description ? h('div', { class: 'tl-card-text' }, b.description) : null,
     b.user ? h('div', { class: 'sec' }, b.user) : null);
 }

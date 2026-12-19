@@ -489,7 +489,10 @@ see: Visuals and System are for administrators only, and Security shows others t
   After a drag the middle stays where let go: a word of the service about the clock never takes the band
   out of the hand, and an answer to an earlier seek never sets the clock back. Where there is no
   recording the time stays and the cell says "No recording at this time".
-- **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17; no search and no list for now): a round badge in the accent
+- **Search of bookmarks** (owner's wish, 2026-12-19): a bookmark with a magnifier left of "Add a bookmark here", shown while the user may read
+  the bookmarks of a camera played. Its dialog (`bookmarkList`) lists those of the cameras played, newest first: text (header, description,
+  number, camera, user), a camera when there are several, a period (30 days at first; kept until sign-out). One pressed is gone to: its moment, a cell of its camera chosen.
+- **Bookmarks on the Archive timeline** (owner's decisions 2026-12-17): a round badge in the accent
   colour (`--tl-book`) with a black bookmark in it (`badge` of `archive.js`; owner's choice 2026-12-18) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
   shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks
   out of it). A press opens it where it is, the band stays (`bookmarkDialog`: header, description, From, To; Delete

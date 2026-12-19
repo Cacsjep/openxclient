@@ -1002,6 +1002,8 @@
   .bm-span > div { display: flex; flex-direction: column; gap: 4px; }
 
   /* The side of the Viewing mode: the cameras and views, at its foot a strip of the New alarms, and the alarms as a sheet that
+  .bm-find { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .bm-find > ak-select { flex: 1; min-width: 160px; }
+  .bm-row .el-row-ic { color: var(--accent); }
      slides up over the tree (and down again) in --t2, which the kit sets to nothing where less motion is asked for. */
   .vw-cams, .al-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
   :is(.vw-cams, .al-panel)[hidden] { display: none; }
