@@ -141,9 +141,8 @@ The next plan, in this order:
    a real microphone (2026-12-19). Its recordings on the timeline: to be seen against the real system.
 2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 
-Also planned, without an order yet (owner, 2026-12-19): metadata search.
-
-Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion, people and vehicles (is there a documented interface?), a test e-mail of a notification profile, generic events with
+Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion in a part of the picture (documented, 6.13), search for people, vehicles and location in metadata (no documented search command found; "Metadata Use" in the
+Management Client only sets which of these filters the Smart Client shows), a test e-mail of a notification profile, generic events with
 Search and Match, their data sources, CPU, memory and network of the servers through the Status API.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):

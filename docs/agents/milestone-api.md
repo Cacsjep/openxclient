@@ -760,6 +760,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   second) with a 36-byte header (codec, length, start, end, width, height, picture count) and the times
   `Prev`, `Current`, `Next`. `next` / `previous` answer the group after / before; `begin` / `end` the
   first / last (only `goto` and `next` are used). **At the end of the recordings `Next == Current`.**
+- [D] Motion search in a part of the picture: `RecorderCommandService` has `SmartSearchStart`, `SmartSearchGetStatus`,
+  `SmartSearchGetResult` and `SmartSearchCancel` (camera, period, sensitivity, interval, mask of the area; the result is a time and the
+  areas with motion). Not tried. For people, vehicles and location no search command was found.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the
