@@ -41,11 +41,8 @@ server, a key included: use it in your own network only. The server may be on th
 the computer of OpenXClient itself write `localhost` with the port of the
 tile server. Redirects are not followed. PMTiles files are not supported.
 
-An entry is saved only when the server answers: OpenXClient asks for the tile of the whole world (zoom 0), and for the
-style, the sprite and the search if you gave them. If that fails, the dialog says why and nothing is saved.
-
-A server that holds only a region may have no tile of the whole world. Then you are asked for **a place the server has a
-map of**: latitude, longitude and zoom. It is used for the test only and is not kept.
+An entry is saved only when the server answers: OpenXClient asks for a tile of the whole world, or of Austria if
+there is none, and for the style, the sprite and the search if you gave them. If that fails, the dialog says why and nothing is saved.
 
 ## Cameras from Smart Map
 

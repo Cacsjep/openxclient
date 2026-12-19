@@ -60,37 +60,18 @@ function fieldsOf(t = null) {
     untrusted: h('ak-switch', { checked: t?.allowUntrusted || null }, 'Allow untrusted certificate'),
     geocoder: field('Search address (optional)', t?.geocoder, { placeholder: 'https://geocoder.example/search?format=jsonv2&q={q}', hint: '{q} stands for the text to look for.' }),
     active: h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the maps draw from this entry'),
-    latitude: field('Latitude', '', { placeholder: '48.2082' }),
-    longitude: field('Longitude', '', { placeholder: '16.3738' }),
-    zoom: h('ak-number', { label: 'Zoom', value: '12', min: '0', max: '22' }),
   };
-  // Shown once the server had no tile of the whole world.
-  f.place = h('div', { class: 'wiz-part', hidden: true }, h('div', { class: 'cap' }, 'A place the server has a map of'), h('div', { class: 'wiz-three' }, f.latitude, f.longitude, f.zoom));
   return f;
 }
 
 const textOf = (f) => String(f.value || '').trim();
 
-/** The place for the test, or nothing while none is named. Nothing of it is kept. */
-function placeOf(f) {
-  const [latitude, longitude] = [f.latitude, f.longitude].map((x) => textOf(x).replace(',', '.'));
-  if (!latitude && !longitude) return null;
-  if (!latitude || !longitude || Number.isNaN(Number(latitude)) || Number.isNaN(Number(longitude))) throw new Error('The place needs a latitude and a longitude, as numbers.');
-  return { latitude: Number(latitude), longitude: Number(longitude), zoom: f.zoom.value ?? 0 };
-}
-
 /** What the server is asked with; the rest of an entry (`restOf`) says how it is used. */
 function serverOf(f) {
   const vector = f.kind.value === 'vector';
-  return { kind: f.kind.value, url: textOf(f.url), styleUrl: vector ? textOf(f.style) : '', glyphsUrl: vector ? textOf(f.glyphs) : '', spriteUrl: vector ? textOf(f.sprite) : '', allowUntrusted: !!f.untrusted.checked, place: placeOf(f) };
+  return { kind: f.kind.value, url: textOf(f.url), styleUrl: vector ? textOf(f.style) : '', glyphsUrl: vector ? textOf(f.glyphs) : '', spriteUrl: vector ? textOf(f.sprite) : '', allowUntrusted: !!f.untrusted.checked };
 }
 const restOf = (f) => ({ name: textOf(f.name), attribution: textOf(f.attribution), dark: f.dark.value || '', geocoder: textOf(f.geocoder), active: !!f.active.checked });
-
-/** Sends an entry; where the server has no tile of the whole world, the fields of a place are shown with the sentence. */
-async function send(f, job) {
-  try { await job(); } catch (e) { if (e.body?.place) { f.place.hidden = false; f.latitude.focus(); setTimeout(() => f.place.closest('ak-dialog')?.querySelector('.form-error')?.scrollIntoView({ block: 'nearest' }), 0); } throw e; }
-  await loadTileServers();
-}
 
 // ---------- the dialog of an entry there is
 
@@ -103,14 +84,15 @@ export function tileServerDialog(t) {
   showKind();
   return formDialog({
     title: `Tile server “${t.name}”`, wide: true,
-    body: [h('div', { class: 'dash-col dash-gap' }, f.name, f.kind, f.url, vector, f.attribution, f.untrusted, f.key, clear, f.dark, f.geocoder, f.active, f.place)],
+    body: [h('div', { class: 'dash-col dash-gap' }, f.name, f.kind, f.url, vector, f.attribution, f.untrusted, f.key, clear, f.dark, f.geocoder, f.active)],
     ready: () => setTimeout(() => f.name.focus?.(), 60),
-    primary: { label: 'Save', run: () => send(f, () => {
+    primary: { label: 'Save', run: async () => {
       const body = { ...serverOf(f), ...restOf(f), modified: t.modified };
       if (f.key.value) body.key = String(f.key.value);
       if (clear?.checked) body.clearKey = true;
-      return put(`viewitems/tileservers/${t.id}`, body);
-    }) },
+      await put(`viewitems/tileservers/${t.id}`, body);
+      await loadTileServers();
+    } },
   });
 }
 
@@ -168,7 +150,7 @@ async function openWizard() {
   let turn = 0;
   const testStep = (again) => {
     const out = h('div', { class: 'wiz-part', role: 'status' });
-    const more = h('div', { class: 'wiz-part' }); // the place and the button stand here only while they are wanted: what is hidden takes no focus
+    const more = h('div', { class: 'wiz-part' }); // the button stands here only while it is wanted: what is hidden takes no focus
     const retry = h('button', { class: 'pill wiz-narrow', type: 'button', onclick: () => run() }, 'Try again');
     const run = async () => {
       const mine = ++turn;
@@ -186,12 +168,10 @@ async function openWizard() {
       const picture = tile ? h('img', { class: 'mp-tried', src: tile.picture, alt: 'The tile of the server' }) : null;
       if (picture) await picture.decode().catch(() => { passed = false; Object.assign(tile, { ok: false, text: 'The browser cannot show the picture the server gave.', picture: null }); });
       if (mine !== turn || !out.isConnected) { if (mine === turn) passed = false; return; }
-      if (parts.some((p) => p.place)) f.place.hidden = false;
       fill(out, h('div', { class: 'group' }, parts.map((p) => h('div', { class: 'row' }, h('span', { class: 'sec cam-key' }, PART[p.part] || p.part), said(p.ok ? 'done' : 'warn', p.text, p.ok ? 'on' : 'bad', 'grow wraps')))), tile?.picture ? picture : null);
-      fill(more, f.place.hidden ? null : f.place, passed ? null : retry);
+      fill(more, passed ? null : retry);
       again();
     };
-    if (!f.place.hidden) more.append(f.place);
     run();
     return [out, more];
   };
@@ -209,10 +189,9 @@ async function openWizard() {
       if (source === choice.value) return;
       source = choice.value;
       const s = sources[source];
-      for (const [field, value] of [[f.name, s.name], [f.url, s.url], [f.attribution, s.attribution], [f.style], [f.glyphs], [f.sprite], [f.key], [f.latitude], [f.longitude]]) field.value = value || '';
+      for (const [field, value] of [[f.name, s.name], [f.url, s.url], [f.attribution, s.attribution], [f.style], [f.glyphs], [f.sprite], [f.key]]) field.value = value || '';
       f.kind.value = s.kind;
       f.untrusted.checked = wants.checked = false;
-      f.place.hidden = true;
     } },
     { title: 'Address', skip: () => choice.value === 'osm', build: () => { address.append(f.key); showAddress(); return address; }, leave: async () => {
       if (!textOf(f.url)) throw new Error('The tile address is empty.');
@@ -224,7 +203,8 @@ async function openWizard() {
     { title: 'Entry', build: () => { showEntry(); return entry; } },
   ], finish: { label: 'Add', run: async () => {
     const body = { ...serverOf(f), ...restOf(f), ...keyFor(...called(), f.geocoder) };
-    await send(f, () => post('viewitems/tileservers', body));
+    await post('viewitems/tileservers', body);
+    await loadTileServers();
     return body;
   } } });
   if (made) toast(`Added “${made.name}”`, { kind: 'ok' });

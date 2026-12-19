@@ -10424,7 +10424,7 @@ mod tests {
                 p if p.starts_with("/big/") => of("image/png", &vec![b'a'; 3 * 1024 * 1024]),
                 p if p.starts_with("/moved/") => (302, vec![("Location", "/0/0/0.png".into())], vec![], 0),
                 "/empty/0/0/0" => (204, vec![], vec![], 0),
-                "/0/0/0.png" | "/region/12/2234/1420" => of("image/png", b"tile"),
+                "/0/0/0.png" | "/afar/6/34/22" | "/region/12/2234/1420" => of("image/png", b"tile"),
                 _ => (404, vec![], vec![], 0),
             }
         }).await;
@@ -10439,7 +10439,6 @@ mod tests {
             (json!({ "url": format!("{site}/{{z}}/{{x}}") }), "needs {y}"),
             (json!({ "url": format!("{site}/{{z}}/{{x}}/{{y}}?k={{key}}") }), "Give the key first"),
             (json!({ "kind": "vector", "url": format!("{site}/v/{{z}}/{{x}}/{{y}}") }), "address of its style"),
-            (json!({ "url": format!("{site}/{{z}}/{{x}}/{{y}}.png"), "place": { "latitude": 91, "longitude": 0, "zoom": 3 } }), "The place for the test"),
         ] {
             let (status, said) = of(body).await;
             assert!(status == 400 && said["error"].as_str().unwrap().contains(why), "{status} {said}");
@@ -10448,11 +10447,11 @@ mod tests {
         // A raster tile comes with its picture.
         assert_eq!(of(raster("{z}/{x}/{y}.png")).await, (200, json!({ "ok": true, "parts": [{ "part": "tile", "ok": true, "text": "The server gave a tile.", "picture": "data:image/png;base64,dGlsZQ==" }] })));
         assert_eq!(of(raster("empty/{z}/{x}/{y}")).await.1["parts"][0], json!({ "part": "tile", "ok": true, "text": "The server gave an empty tile.", "picture": null }));
-        // What is no picture, too large or elsewhere is not passed on; only a missing tile asks for another place.
+        // What is no picture, too large or elsewhere is not passed on.
         for (path, why) in [("svg/{z}/{x}/{y}", "did not answer with a tile"), ("big/{z}/{x}/{y}", "larger than 2 MiB"), ("moved/{z}/{x}/{y}", "not followed")] {
             let (status, said) = of(raster(path)).await;
             let part = &said["parts"][0];
-            assert!(status == 200 && said["ok"] == false && part["ok"] == false && part["place"] == false && part["picture"].is_null() && part["text"].as_str().unwrap().contains(why), "{path}: {status} {said}");
+            assert!(status == 200 && said["ok"] == false && part["ok"] == false && part["picture"].is_null() && part["text"].as_str().unwrap().contains(why), "{path}: {status} {said}");
         }
         // Each part of a vector style has its own answer, and none has the provider's text.
         let vector = |style: &str, sprite: &str| json!({ "kind": "vector", "url": format!("{site}/v/{{z}}/{{x}}/{{y}}"), "styleUrl": format!("{site}/{style}"), "spriteUrl": format!("{site}/{sprite}") });
@@ -10462,28 +10461,24 @@ mod tests {
         assert!(said["parts"][0]["picture"].is_null(), "{said}");
         let (_, said) = of(vector("not.json", "none")).await;
         assert_eq!((&said["ok"], parts(&said)), (&json!(false), vec![("tile".into(), true), ("style".into(), false), ("sprite".into(), false)]), "{said}");
-        assert!(!said.to_string().contains("Provider-Text") && said["parts"][2]["place"] == false, "{said}");
-        // A server of one region has no tile of the whole world: with a place in it, it is tested, kept and changed.
-        let region = raster("region/{z}/{x}/{y}");
-        let (_, said) = of(region.clone()).await;
-        assert!(said["ok"] == false && said["parts"][0]["place"] == true && said["parts"][0]["text"].as_str().unwrap().contains("(404)"), "{said}");
-        let with = |mut body: Value, latitude: f64| { body["name"] = json!("Region"); body["place"] = json!({ "latitude": latitude, "longitude": 16.3738, "zoom": 12 }); body };
-        assert_eq!(of(with(region.clone(), 48.2082)).await.1["ok"], true);
-        assert_eq!(of(with(region.clone(), 10.0)).await.1["parts"][0]["place"], true, "a place it has nothing of");
+        assert!(!said.to_string().contains("Provider-Text"), "{said}");
+        // A server without a tile of the whole world is asked for Austria, from afar and from near; it is tested, kept and changed.
+        assert_eq!(of(raster("afar/{z}/{x}/{y}")).await.1["ok"], true);
+        let (_, said) = of(raster("none/{z}/{x}/{y}")).await;
+        assert!(said["ok"] == false && said["parts"][0]["text"].as_str().unwrap().contains("no tile of the world or of Austria"), "{said}");
+        let mut region = raster("region/{z}/{x}/{y}");
+        assert_eq!(of(region.clone()).await.1["ok"], true);
+        // Only a missing tile asks for the next one.
+        let asked = heads.lock().unwrap().len();
+        of(raster("svg/{z}/{x}/{y}")).await;
+        assert_eq!(heads.lock().unwrap().len(), asked + 1);
         assert!(app.store.tile_servers().is_empty() && app.store.audit_page("Tile server", 0, 30).0.is_empty(), "a test keeps nothing");
         let all = "/api/viewitems/tileservers";
-        let mut unplaced = region.clone();
-        unplaced["name"] = json!("Region");
-        let (status, said) = ask_json(at, "POST", all, &admin, &unplaced.to_string()).await;
-        assert_eq!((status, &said["place"]), (400, &json!(true)), "{said}");
-        assert_eq!(ask(at, "POST", all, &admin, &with(region.clone(), 95.0).to_string()).await.0, 400);
-        let (status, made) = ask_json(at, "POST", all, &admin, &with(region.clone(), 48.2082).to_string()).await;
-        assert_eq!((status, made.get("place")), (200, None), "{made}");
+        region["name"] = json!("Region");
+        let (status, made) = ask_json(at, "POST", all, &admin, &region.to_string()).await;
+        assert_eq!(status, 200, "{made}");
         let one = format!("{all}/{}", made["id"].as_str().unwrap());
-        let change = |place: Value| json!({ "allowUntrusted": true, "modified": made["modified"], "place": place }).to_string();
-        let (status, said) = ask_json(at, "PUT", &one, &admin, &change(Value::Null)).await;
-        assert_eq!((status, &said["place"]), (400, &json!(true)), "{said}");
-        assert_eq!(ask(at, "PUT", &one, &admin, &change(json!({ "latitude": 48.2082, "longitude": 16.3738, "zoom": 12 }))).await.0, 200);
+        assert_eq!(ask(at, "PUT", &one, &admin, &json!({ "allowUntrusted": true, "modified": made["modified"] }).to_string()).await.0, 200);
         // Tests have a limit of their own.
         let mut last = 200;
         for _ in 0..30 {

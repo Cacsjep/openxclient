@@ -27,7 +27,7 @@ use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
 use crate::models::TileServer;
 
 /// The deepest zoom of a tile, as maps of the web have it.
-pub const ZOOM_AT_MOST: u32 = 22;
+const ZOOM_AT_MOST: u32 = 22;
 /// The largest answer of a provider that is passed on.
 const BYTES_AT_MOST: usize = 2 * 1024 * 1024;
 const CALL_WITHIN: Duration = Duration::from_secs(10);
@@ -395,16 +395,14 @@ struct Try {
     expect: Expect,
 }
 
-/// Why a part gave nothing, in words; `missing` where the server answers but has no tile at the place asked.
-struct Refused {
-    why: String,
-    missing: bool,
-}
+/// The tiles `z/x/y` a server is asked for, one after the other until it has one: the whole world, then Austria from afar
+/// and Vienna from near, for a server that has only the zooms or the region of a customer.
+const TRIED_AT: [(u32, u32, u32); 3] = [(0, 0, 0), (6, 34, 22), (12, 2234, 1420)];
 
-/// What an entry is tested with: the tile `z/x/y`, and of what else it names the style, the sprite and the search. The
+/// What an entry is tested with: a tile (`TRIED_AT`), and of what else it names the style, the sprite and the search. The
 /// glyphs are not asked for: their fonts are known from the style only.
-fn tries(t: &TileServer, (z, x, y): (u32, u32, u32)) -> Vec<Try> {
-    let mut all = vec![Try { what: "tile", template: t.url.clone(), values: vec![("z", z.to_string()), ("x", x.to_string()), ("y", y.to_string())], expect: if t.kind == "vector" { Expect::Vector } else { Expect::Raster } }];
+fn tries(t: &TileServer) -> Vec<Try> {
+    let mut all = vec![Try { what: "tile", template: t.url.clone(), values: vec![], expect: if t.kind == "vector" { Expect::Vector } else { Expect::Raster } }];
     if t.kind == "vector" {
         all.push(Try { what: "style", template: t.style_url.clone(), values: vec![], expect: Expect::Json });
         if !t.sprite_url.is_empty() {
@@ -417,37 +415,51 @@ fn tries(t: &TileServer, (z, x, y): (u32, u32, u32)) -> Vec<Try> {
     all
 }
 
-async fn ask_one(me: &Me, t: &TileServer, key: Option<String>, own: &Own, one: Try) -> Result<Fetched, Refused> {
+/// One part of the test; what is wrong with it as a sentence.
+async fn ask_one(me: &Me, t: &TileServer, key: Option<String>, own: &Own, one: Try) -> Result<Fetched, String> {
     let Try { what, template, values, expect } = one;
-    let got = call_with(me, t.clone(), key, template, values, (own.clone(), None), expect).await.map_err(|e| {
-        let none = e.0 == StatusCode::NOT_FOUND;
-        Refused { why: if none { "The server answers, but has nothing at this address (404).".into() } else { e.1["error"].as_str().unwrap_or("").to_string() }, missing: none && what == "tile" }
+    let ask = |values| call_with(me, t.clone(), key.clone(), template.clone(), values, (own.clone(), None), expect);
+    let got = if what == "tile" {
+        let mut got = Err(not_found("a tile"));
+        for (z, x, y) in TRIED_AT {
+            got = ask(vec![("z", z.to_string()), ("x", x.to_string()), ("y", y.to_string())]).await;
+            if !matches!(&got, Err(e) if e.0 == StatusCode::NOT_FOUND) {
+                break;
+            }
+        }
+        got
+    } else {
+        ask(values).await
+    };
+    let got = got.map_err(|e| match e.0 {
+        StatusCode::NOT_FOUND if what == "tile" => "The server answers, but has no tile of the world or of Austria at this address (404).".to_string(),
+        StatusCode::NOT_FOUND => "The server answers, but has nothing at this address (404).".to_string(),
+        _ => e.1["error"].as_str().unwrap_or("").to_string(),
     })?;
     let wrong = match what {
         "style" if !serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v["layers"].is_array()) => "The answer is not a map style.",
         "search" if !serde_json::from_slice::<Value>(&got.body).is_ok_and(|v| v.is_array()) => "The answer is not a list of places.",
         _ => return Ok(got),
     };
-    Err(Refused { why: wrong.into(), missing: false })
+    Err(wrong.into())
 }
 
-/// Whether an entry gives a map, asked before it is kept (`tries`). The answer of a refusal carries `place` where the
-/// page may name another place for the tile.
-pub async fn tried(me: &Me, t: &TileServer, key: Option<String>, own: &Own, at: (u32, u32, u32)) -> Result<(), ApiError> {
-    for one in tries(t, at) {
+/// Whether an entry gives a map, asked before it is kept (`tries`).
+pub async fn tried(me: &Me, t: &TileServer, key: Option<String>, own: &Own) -> Result<(), ApiError> {
+    for one in tries(t) {
         let what = one.what;
-        ask_one(me, t, key.clone(), own, one).await.map_err(|r| ApiError(StatusCode::BAD_REQUEST, json!({ "error": format!("Not saved, the test of the {what} address failed: {}", r.why), "place": r.missing })))?;
+        ask_one(me, t, key.clone(), own, one).await.map_err(|why| fail(StatusCode::BAD_REQUEST, format!("Not saved, the test of the {what} address failed: {why}")))?;
     }
     Ok(())
 }
 
 /// The same test for the page, which shows what came of each part, and the picture of a raster tile as a `data:` address
 /// (one of the picture types of `Expect::Raster`, at most `BYTES_AT_MOST`). Nothing of a style or of the key is in it.
-pub async fn report(me: &Me, t: &TileServer, key: Option<String>, own: &Own, at: (u32, u32, u32)) -> Value {
-    let parts = futures::future::join_all(tries(t, at).into_iter().map(|one| async {
+pub async fn report(me: &Me, t: &TileServer, key: Option<String>, own: &Own) -> Value {
+    let parts = futures::future::join_all(tries(t).into_iter().map(|one| async {
         let (what, expect) = (one.what, one.expect);
         match ask_one(me, t, key.clone(), own, one).await {
-            Err(r) => json!({ "part": what, "ok": false, "text": r.why, "place": r.missing }),
+            Err(why) => json!({ "part": what, "ok": false, "text": why }),
             Ok(got) => {
                 let text = match what {
                     "tile" if got.body.is_empty() => "The server gave an empty tile.",
