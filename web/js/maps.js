@@ -6,13 +6,15 @@ import { h, fill, icon, toast, byNameOf, matches, findToggle } from './util.js';
 import { get, post, put, del, putFile } from './api.js';
 import { S, onReset, isAdminRole } from './state.js';
 import { go } from './nav.js';
-import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
+import { confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said, working } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
+/** As api\maps.rs takes them. */
+const CAMERAS_AT_MOST = 500;
 export const PICTURE_AT_MOST = 6 * 1024 * 1024;
 
 // ---------- the list as last read: read when the tree first shows it and after every change
@@ -258,6 +260,27 @@ export function mapPage(main, { chrome, param: id }) {
     } catch (e) { toast(e.message, { kind: 'bad' }); }
   }
 
+  // The cameras Milestone's Smart Map has in the part of the map in sight, copied with their place and view cone: after that they are
+  // cameras of this map like any other, and nothing follows Smart Map or goes back to it.
+  async function addFromSmartMap() {
+    if (plan.inSight(0, 0) === null) return toast('The map is not drawn yet.', { kind: 'warn' });
+    let all = [];
+    if (!(await working('Reading Smart Map…', async () => { all = (await get('viewitems/smartmap/cameras')).items || []; }))) return undefined;
+    if (over || !main.isConnected) return undefined;
+    const have = new Set(plan.items().cameras.map((c) => c.camera));
+    const here = all.filter((c) => plan.inSight(c.x, c.y));
+    const fresh = here.filter((c) => !have.has(c.id));
+    if (!fresh.length) return toast(!all.length ? 'No camera has a place in Smart Map.' : here.length ? 'The Smart Map cameras in sight are on this map already.' : 'Smart Map has no camera in this part of the map. Move it or zoom out.', { kind: 'warn' });
+    const room = CAMERAS_AT_MOST - have.size;
+    const got = await pickDialog({ title: 'Add cameras from Smart Map', primary: 'Add', need: 'Tick at least one camera.', placeholder: 'Search cameras…', empty: 'No camera matches.', label: 'Cameras in sight', many: true,
+      picked: new Set(fresh.map((c) => c.id)), items: fresh.map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })),
+      run: (chosen) => { if (chosen.length > room) throw new Error(`A map holds at most ${CAMERAS_AT_MOST} cameras: ${room} more can be added.`); } });
+    if (!got?.length || over) return undefined;
+    const ids = new Set(got.map((c) => c.id));
+    plan.addPlaced(fresh.filter((c) => ids.has(c.id)));
+    return undefined;
+  }
+
   function paint() {
     if (gone || !item) return;
     const now = { ...item, ...edits.changes };
@@ -288,12 +311,13 @@ export function mapPage(main, { chrome, param: id }) {
         items: cameraList().map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })) });
       if (got?.length && !over) plan.addHere(got.map((c) => ({ id: c.id, name: c.name })));
     } }, icon('plus'), 'Add cameras…');
+    const fromSmartMap = item.kind === 'geo' ? h('button', { class: 'pill', type: 'button', onclick: addFromSmartMap }, icon('map'), 'Add cameras from Smart Map…') : null;
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
-    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addCamera, addLink),
+    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addCamera, fromSmartMap, addLink),
       h('div', { class: 'mp-editor' }, plan.el), edits.bar);
     edits.mark();
   }

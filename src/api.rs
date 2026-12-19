@@ -10332,8 +10332,8 @@ mod tests {
         let good = json!({ "name": "Streets", "url": "https://tiles.example.org/{z}/{x}/{y}.png?subscription-key={key}", "attribution": "© Example <b>contributors</b>", "key": TILE_KEY, "active": true });
         assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask(at, "POST", all, &anna, &good.to_string()).await, (403, ADMIN_ONLY.into()));
-        // Every address that could lead into the computer or its network is refused, before anything is kept.
-        for url in ["http://tiles.example.org/{z}/{x}/{y}", "https://127.0.0.1/{z}/{x}/{y}", "https://localhost/{z}/{x}/{y}", &format!("https://{}/{{z}}/{{x}}/{{y}}", std::net::Ipv4Addr::new(10, 0, 0, 5)), "https://u:p@tiles.example.org/{z}/{x}/{y}", "https://[::1]/{z}/{x}/{y}", "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
+        // Every address that leads to the computer or the service itself is refused, before anything is kept.
+        for url in ["http://tiles.example.org/{z}/{x}/{y}", "https://127.0.0.1/{z}/{x}/{y}", "https://localhost/{z}/{x}/{y}", "https://u:p@tiles.example.org/{z}/{x}/{y}", "https://[::1]/{z}/{x}/{y}", "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
             let (status, said) = ask(at, "POST", all, &admin, &json!({ "name": "Bad", "url": url }).to_string()).await;
             assert_eq!(status, 400, "{url}: {said}");
             assert!(!said.contains("Pasted-Key-1"), "{said}");
@@ -10456,13 +10456,41 @@ mod tests {
         // More than a few at once wait for a place and are served; they are refused only after 5 s without one (`tiles` unit test).
         assert_eq!((count(200), count(429)), (12, 0), "{:?}", slow.iter().map(|a| a.0).collect::<Vec<_>>());
         // An address that was changed in the database to one that may not be called is not called either.
-        let mut tampered = TileServer { url: format!("https://{}/{{z}}/{{x}}/{{y}}.png", std::net::Ipv4Addr::new(10, 0, 0, 5)), ..entry.clone() };
+        let mut tampered = TileServer { url: "https://169.254.169.254/{z}/{x}/{y}.png".into(), ..entry.clone() };
         app.store.try_save_tile_server(&mut tampered, crate::store::KeyChange::Keep).unwrap();
         let before = sent();
         let (status, said) = ask(at, "GET", &path(1), &anna, "").await;
         assert!(status == 502 && said.starts_with("The address of this tile server cannot be used"), "{status} {said}");
         assert_eq!(sent(), before);
         assert!(!crate::log::seen().iter().any(|l| l.contains(TILE_KEY)), "the log has the key");
+    }
+
+    /// A self-signed certificate: refused with a sentence that says what to do, and taken only for the entry that allows it.
+    #[tokio::test]
+    async fn a_self_signed_tile_server_is_called_only_when_its_entry_allows_an_untrusted_certificate() {
+        let (cert, key, _) = crate::tls::tests::made(&["tiles.vms.example"], -1, 30);
+        let config = axum_server::tls_rustls::RustlsConfig::from_pem(cert.into_bytes(), key.into_bytes()).await.unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tileservers::allow_stand_in(port);
+        let site = Router::new().fallback(|| async { ([(header::CONTENT_TYPE, "image/png")], "tile") });
+        tokio::spawn(axum_server::from_tcp_rustls(listener, config).unwrap().serve(site.into_make_service()));
+        let (app, at) = served("untrustedtiles", None, true).await;
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let (status, made) = ask_json(at, "POST", "/api/viewitems/tileservers", &admin, &json!({ "name": "Own", "url": format!("https://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png"), "active": true }).to_string()).await;
+        assert_eq!((status, &made["allowUntrusted"]), (200, &json!(false)), "{made}");
+        let tile = format!("/api/viewing/maptiles/{}/0/0/0", made["id"].as_str().unwrap());
+        assert_eq!(ask(at, "GET", &tile, &admin, "").await, (502, "The certificate of the tile server is not trusted. An administrator can allow it under Tile Servers.".into()));
+        let one = format!("/api/viewitems/tileservers/{}", made["id"].as_str().unwrap());
+        let (status, changed) = ask_json(at, "PUT", &one, &admin, &json!({ "allowUntrusted": true, "modified": made["modified"] }).to_string()).await;
+        assert_eq!((status, &changed["allowUntrusted"]), (200, &json!(true)), "{changed}");
+        let (status, _, body) = ask_whole(at, "GET", &tile, &admin, "").await;
+        assert_eq!((status, body.as_slice()), (200, b"tile".as_slice()));
+        // A change that does not speak of it leaves it, and Activity has it.
+        let (_, renamed) = ask_json(at, "PUT", &one, &admin, &json!({ "name": "Own 2", "modified": changed["modified"] }).to_string()).await;
+        assert_eq!(renamed["allowUntrusted"], json!(true), "{renamed}");
+        assert!(app.store.audit_page("Tile server", 0, 30).0.iter().any(|a| a.action == "Tile server changed" && a.detail == "Own: untrusted certificate: allowed"));
     }
 
     #[tokio::test]

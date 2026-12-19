@@ -91,6 +91,7 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
   if (geo) {
     surface = geoSurface({ moved: () => layout() });
     wrap.append(surface.el, overlay, bubbles, markers);
+    surface.wheelOver(wrap);
   } else wrap.append(blank, img, overlay, markers);
   if (!geo) canvas.append(wrap);
   const rcol = h('div', { class: 'mp-rcol' });
@@ -529,6 +530,20 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     if (fresh.length < devices.length) toast('Some of these cameras are on the plan already.', { kind: 'warn' });
     drawMarkers();
     choose({ type: 'camera', id: items.cameras[items.cameras.length - 1].id });
+    tell();
+  }
+
+  /** Cameras that bring their place and view cone along ({ id, name, x, y, cone }), each put where it stands; none is chosen. */
+  function addPlaced(cameras) {
+    const have = new Set(items.cameras.map((c) => c.camera));
+    for (const d of cameras) {
+      if (have.has(d.id)) continue;
+      have.add(d.id);
+      items.cameras.push({ id: newId(), camera: d.id, kind: 'default', x: rd(d.x), y: rd(d.y), ...(d.cone ? { cone: { ...d.cone } } : {}) });
+      learn(d.id, d.name);
+    }
+    drawMarkers();
+    choose(null);
     tell();
   }
 
@@ -1080,7 +1095,14 @@ export function floorPlan({ map, editing = false, pictureUrl = () => '', cameraN
     selected: () => selected,
     onSelect: (fn) => { onSelect = fn; },
     addTool: (button) => toolsEl.insertBefore(button, zoomIn),
-    addCameras, addLink, newId, look,
+    addCameras, addPlaced, addLink, newId, look,
+    /** Whether a place lies in the part of a geographic map that is in sight; null while the map is not drawn. */
+    inSight(x, y) {
+      if (!geo || !surface.isReady()) return null;
+      const [px, py] = surface.project(x, y);
+      const [w, ht] = surface.size();
+      return px >= 0 && py >= 0 && px <= w && py <= ht;
+    },
     /** Cameras put at the middle of the plan, or of what a map shows now (the keyboard's way to place them). */
     addHere(devices) {
       const here = geo ? (surface.isReady() ? surface.view() : null) : { x: 0.5, y: 0.5 };

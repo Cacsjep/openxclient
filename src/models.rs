@@ -152,6 +152,8 @@ pub struct TileServer {
     pub glyphs_url: String,
     pub sprite_url: String,
     pub attribution: String,
+    /// The certificate of its servers is not checked (a self-signed one of the customer's own network).
+    pub allow_untrusted: bool,
     pub key_set: bool,
     /// The entry used for the dark theme when this one is the light one.
     pub dark: Option<Uuid>,
@@ -163,7 +165,7 @@ pub struct TileServer {
 
 impl Default for TileServer {
     fn default() -> Self {
-        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), key_set: false, dark: None, geocoder: String::new(), active: false, modified: Utc::now() }
+        TileServer { id: Uuid::new_v4(), name: String::new(), kind: "raster".into(), url: String::new(), style_url: String::new(), glyphs_url: String::new(), sprite_url: String::new(), attribution: String::new(), allow_untrusted: false, key_set: false, dark: None, geocoder: String::new(), active: false, modified: Utc::now() }
     }
 }
 

@@ -108,6 +108,17 @@ fn cause_of(timed_out: bool, chain: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a request failed because the certificate of the server is not trusted.
+pub(crate) fn is_untrusted(e: &reqwest::Error) -> bool {
+    let mut why = vec![];
+    let mut source = std::error::Error::source(e);
+    while let Some(inner) = source {
+        why.push(inner.to_string());
+        source = inner.source();
+    }
+    cause_of(e.is_timeout(), &why.join(" | ")) == Some(UNTRUSTED)
+}
+
 /// What a server that answers a request with a redirect is to be told as: "This address sends on
 /// to https://other.example. Type that address." Of `location` only scheme, host, port and path,
 /// never a query; the part of the path that is this service's own request (`asked`) is left off.

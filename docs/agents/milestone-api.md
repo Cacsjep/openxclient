@@ -1485,7 +1485,7 @@ range"); a regular expression is taken.
   their members every 5 minutes; a reading that fails keeps those of before and is tried again after 30 s) count for their devices. [U] the `source` of other kinds of events (device
   events are expected as `cameras/<id>`, as the stand-in of the tests has them).
 
-### 6.19 Smart Map (`api\map.rs`; measured with `tools\probe-smartmap.ps1`)
+### 6.19 Smart Map (`api\smartmap.rs`; measured with `tools\probe-smartmap.ps1`)
 
 Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the contributor of pull request 16, on their system.
 
@@ -1513,11 +1513,11 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   PNG tiles, so the Smart Client asks `<address>{z}/{x}/{y}.png`. [U] whether Milestone writes the address in another form
   elsewhere ("{z}" templates).
 - [D] A user in several roles gets the Smart Client profile with the **highest priority** (Milestone's documentation, Smart
-  Client profiles). [U] whether the order of `clientProfiles` is that priority. `profiles_of` takes the first of their roles by
-  name, which is not Milestone's rule: to be changed once the order is measured.
+  Client profiles). Nothing here needs it: an administrator sees the servers of all profiles and chooses.
+- There is **one** Smart Map a system: a place is a property of the camera, the saved locations are the same for everybody.
 - [D] Without an address, or with one that is not valid, OpenStreetMap is not offered in Smart Client.
 - [C] `coverageDirection` is a compass bearing (clockwise from north) in turns, as the cones of our maps. A value
-  beyond one turn is taken as degrees (`degrees`), as no such value was seen.
+  beyond one turn is taken as degrees (`degrees`), as no such value was seen. [U] what a negative field of view means: its size is taken.
 - [M] No plug-in kind of a map (`mipKinds`) holds items: [U] where custom overlays (images, shapefiles, CAD) are kept.
 
 End of the guide.

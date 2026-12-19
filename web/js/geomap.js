@@ -7,7 +7,7 @@ import { get } from './api.js';
 import { S } from './state.js';
 import { theme } from './client.js';
 import { go } from './nav.js';
-import { emptyStyle, rasterStyle, restyle, glyphAddress, metresPerPixel, niceLength, ZOOM_AT_MOST, LATITUDE_AT_MOST, wrapLongitude } from './mapmath.js';
+import { emptyStyle, rasterStyle, restyle, glyphAddress, metresPerPixel, niceLength, wheelSlides, ZOOM_AT_MOST, LATITUDE_AT_MOST, wrapLongitude } from './mapmath.js';
 
 const FLAT = { dark: '#1d1d22', light: '#e4e4ea' };
 let loading = null;
@@ -121,6 +121,9 @@ export function geoSurface({ moved = () => {} }) {
       if ([404, 410].includes(e?.error?.status) || !entryNow() || failing || ++failed < 3) return;
       failing = true;
       say(h('b', {}, 'The tile server did not answer. Check it under Tile Servers.'));
+      // Why, in the service's own words (a certificate that is not trusted, a key refused): asked once.
+      const entry = usedId;
+      fetch(`${root()}maptiles/${encodeURIComponent(entry)}/0/0/0`).then((r) => (r.ok || r.status === 404 ? null : r.json())).then((r) => { if (r?.error && failing && !dead && entry === usedId) say(h('b', {}, r.error)); }, () => { /* the sentence above stays */ });
     });
     map.on('data', (e) => {
       if (e.dataType !== 'source' || !e.tile) return;
@@ -142,6 +145,24 @@ export function geoSurface({ moved = () => {} }) {
     isReady: () => !!map,
     /** Whether a drag moves the map (not while a rectangle or a circle is drawn by dragging). */
     panning(on) { panning = on; if (map) { if (on) map.dragPan.enable(); else map.dragPan.disable(); } },
+    /**
+     * The wheel over `ground`, the map with the markers that lie on it: two fingers that slide on a touchpad move the map, a mouse wheel
+     * and a pinch are MapLibre's, which zooms. Over a marker MapLibre would not hear of it: it is told.
+     */
+    wheelOver(ground) {
+      let slid = -Infinity;
+      ground.addEventListener('wheel', (e) => {
+        if (!map || !e.isTrusted) return;
+        const slides = wheelSlides(e, slid);
+        if (!slides && el.contains(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (slides) {
+          slid = e.timeStamp;
+          map.panBy([e.deltaX, e.deltaY], { duration: 0 });
+        } else map.getCanvasContainer().dispatchEvent(new WheelEvent('wheel', e));
+      }, { capture: true, passive: false });
+    },
     /** A pan has just ended: the click that follows it is no press on the map. */
     justPanned: () => performance.now() - panned < 300,
     /** Whether a search address is set, for the places of the search box. */

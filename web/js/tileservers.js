@@ -36,8 +36,8 @@ export async function loadTileServers() {
 const PRESETS = [
   ['', 'Custom'],
   ['osm', 'OpenStreetMap (public server, light use only)'],
-  ['self-raster', 'Own server (public address), raster tiles'],
-  ['self-vector', 'Own server (public address), vector style'],
+  ['self-raster', 'Own server, raster tiles'],
+  ['self-vector', 'Own server, vector style'],
 ];
 const PRESET_FILLS = {
   osm: { name: 'OpenStreetMap', kind: 'raster', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© OpenStreetMap contributors' },
@@ -69,13 +69,26 @@ export function tileServerDialog(t = null) {
   const clear = t?.keySet ? h('ak-switch', {}, 'Remove the key') : null;
   const dark = h('ak-select', { label: 'Dark theme uses', value: t?.dark || '' }, h('option', { value: '' }, 'The same entry'),
     others.filter((o) => !o.dark && !(list || []).some((x) => x.dark === o.id) || o.id === t?.dark).map((o) => h('option', { value: o.id }, o.name)));
+  const untrusted = h('ak-switch', { checked: t?.allowUntrusted || null }, 'Allow untrusted certificate');
   const geocoder = field('Search address (geocoder)', t?.geocoder, { placeholder: 'https://geocoder.example/search?q={q}' });
   const active = h('ak-switch', { checked: t ? (t.active || null) : (!(list || []).some((o) => o.active) || null) }, 'Active: the maps draw from this entry');
   const showKind = () => { vector.hidden = kind.value !== 'vector'; };
   // Presets are for a new entry: they set the form and nothing else.
   const preset = t ? null : h('ak-select', { label: 'Start from', value: '' }, PRESETS.map(([v, text]) => h('option', { value: v }, text)));
+  // The tile servers the Smart Client profiles name come when they are read; without them the list is as it was.
+  const fills = { ...PRESET_FILLS };
+  if (preset) {
+    get('viewitems/smartmap/servers').then((r) => {
+      const found = (r.items || []).map((s, i) => {
+        const of = s.profiles.filter(Boolean).join(', ') || 'Smart Client';
+        fills[`profile-${i}`] = { name: `Smart Client: ${of}`.slice(0, 256), kind: 'raster', url: s.url, attribution: '© OpenStreetMap contributors' };
+        return { value: `profile-${i}`, label: `Smart Client profile ${of}: ${hostOf(s.url)}` };
+      });
+      if (found.length) preset.options = [...PRESETS.map(([value, label]) => ({ value, label })), ...found];
+    }, () => { /* Milestone did not say: the other starts are there */ });
+  }
   preset?.addEventListener('change', () => {
-    const fill = PRESET_FILLS[preset.value];
+    const fill = fills[preset.value];
     if (!fill) return;
     for (const [field, value] of [[name, fill.name], [url, fill.url], [attribution, fill.attribution]]) if (value !== undefined && (value || !field.value)) field.value = value;
     kind.value = fill.kind;
@@ -85,11 +98,11 @@ export function tileServerDialog(t = null) {
   showKind();
   return formDialog({
     title: t ? `Tile server “${t.name}”` : 'New tile server', wide: true,
-    body: [h('div', { class: 'dash-col dash-gap' }, preset, name, kind, url, vector, attribution, key, clear, dark, geocoder, active,
+    body: [h('div', { class: 'dash-col dash-gap' }, preset, name, kind, url, vector, attribution, untrusted, key, clear, dark, geocoder, active,
       h('div', { class: 'mp-note' }, 'The service calls these addresses; the browser never does. Where an address has {key}, the service writes the key there. In the search address {q} is the text to look for. PMTiles files are not supported.'))],
     ready: () => setTimeout(() => name.focus?.(), 60),
     primary: { label: t ? 'Save' : 'Add', run: async () => {
-      const body = { name: String(name.value || '').trim(), kind: kind.value, url: String(url.value || '').trim(), attribution: String(attribution.value || '').trim(), dark: dark.value || '', geocoder: String(geocoder.value || '').trim(), active: !!active.checked,
+      const body = { name: String(name.value || '').trim(), kind: kind.value, url: String(url.value || '').trim(), attribution: String(attribution.value || '').trim(), dark: dark.value || '', geocoder: String(geocoder.value || '').trim(), active: !!active.checked, allowUntrusted: !!untrusted.checked,
         styleUrl: kind.value === 'vector' ? String(style.value || '').trim() : '', glyphsUrl: kind.value === 'vector' ? String(glyphs.value || '').trim() : '', spriteUrl: kind.value === 'vector' ? String(sprite.value || '').trim() : '' };
       if (key.value) body.key = String(key.value);
       if (clear?.checked) body.clearKey = true;
@@ -121,7 +134,7 @@ export function tileServersPage(main, { chrome }) {
     return h('div', { class: 'row' },
       icon('tiles', 'go'),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, t.name), h('span', { class: 'sub' }, [KIND[t.kind] || t.kind, hostOf(t.url), darkOf ? `dark: ${darkOf.name}` : ''].filter(Boolean).join(' · '))),
-      tags(...[t.keySet ? tag('lock', 'Key set') : null, t.geocoder ? tag('search', 'Search') : null].filter(Boolean)),
+      tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.geocoder ? tag('search', 'Search') : null].filter(Boolean)),
       on,
       h('button', { class: 'pill small', type: 'button', onclick: () => tileServerDialog(t) }, 'Edit'),
       h('button', { class: 'pill small', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')));

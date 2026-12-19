@@ -98,7 +98,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
-- Smart Map read (`viewing/map`, 6.19): the route is tested against a stand-in only.
+- Cameras and tile servers taken over from Smart Map (`viewitems/smartmap`, 6.19): the service against a stand-in, the page with invented data in a browser; not against a real system.
 - Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
 - Recordings retrieved from a camera's own storage (6.8; tested with stand-ins only: the test system has no camera that records there).
 - The status of a mobile server read by the service and its users with connections (6.10; the protocol tested with a stand-in, the answer

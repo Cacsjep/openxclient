@@ -2,8 +2,9 @@
 //! (a raster template, or a vector style with its tiles, glyphs and sprites). Administrators only (`viewitems`). The
 //! page never learns an address to call, and never a key: a key is kept sealed (`Store::tile_key`) and sent by
 //! the service alone (`tiles.rs`); an entry says only that one is set. Every address is checked here, when it is saved
-//! and again before each call: https, no login in it, and never this computer, a private network or the host the page
-//! was opened with.
+//! and again before each call: https, no login in it, and never this computer by its loopback address, a link-local one
+//! or the service itself. A server in the customer's own network may be named (owner's decision, 2026-12-19): an
+//! administrator sets it, and the service passes on nothing but tiles.
 
 use std::net::IpAddr;
 
@@ -15,8 +16,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use super::dashboards::own_host;
-use super::{bad, conflict, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use super::{bad, conflict, host_port, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::models::{cut, TileServer};
 use crate::store::KeyChange;
 
@@ -35,15 +35,14 @@ const SECRET_NAMES: [&str; 8] = ["key", "token", "secret", "password", "passwd",
 
 // ---------- addresses
 
-/// Whether an address of the internet may be called: not this computer, not a private or special network.
-/// (The documentation ranges are left alone: nothing is there, and the tests use them.)
-pub fn is_public(ip: IpAddr) -> bool {
+/// Whether an address may be called: one of the internet or of a private network, never this computer (loopback), a
+/// link-local address (where clouds answer with their secrets) or one that names no single computer.
+pub fn may_be_reached(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(a) => {
             let o = a.octets();
-            !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast()
+            !(a.is_loopback() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || a.is_multicast()
                 || o[0] == 0
-                || (o[0] == 100 && (o[1] & 0xc0) == 64)
                 || (o[0] == 192 && o[1] == 0 && o[2] == 0)
                 || (o[0] == 198 && (o[1] & 0xfe) == 18)
                 || o[0] >= 240)
@@ -62,9 +61,9 @@ pub fn is_public(ip: IpAddr) -> bool {
                 None
             };
             if let Some(inner) = inner {
-                return is_public(inner);
+                return may_be_reached(inner);
             }
-            !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 || (s[0] == 0x2001 && s[1] == 0))
+            !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || (s[0] & 0xffc0) == 0xfe80 || (s[0] == 0x2001 && s[1] == 0))
         }
     }
 }
@@ -78,9 +77,14 @@ pub fn allow_stand_in(port: u16) {
     TEST_PORTS.lock().unwrap().push(port);
 }
 
-/// Whether `url` may be called: https, a host, no login in it, and never this service, this computer, a private
-/// network or the host the page was opened with. A name is checked again when it is resolved (`tiles::PublicOnly`).
-pub fn may_be_called(url: &reqwest::Url, own_host: Option<&str>) -> Result<(), String> {
+/// The address the page was opened with, host and port: the service itself, which is never called as a tile server.
+pub fn own_address(uri: &Uri, headers: &HeaderMap) -> Option<String> {
+    uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok())).map(str::to_string)
+}
+
+/// Whether `url` may be called: https, a host, no login in it, and never this service (`own`, its host and port) or this
+/// computer by a loopback name. A name is checked again when it is resolved (`tiles::Reachable`).
+pub fn may_be_called(url: &reqwest::Url, own: Option<&str>) -> Result<(), String> {
     #[cfg(test)]
     if url.host_str() == Some("127.0.0.1") && url.port().is_some_and(|p| TEST_PORTS.lock().unwrap().contains(&p)) {
         return Ok(());
@@ -92,19 +96,18 @@ pub fn may_be_called(url: &reqwest::Url, own_host: Option<&str>) -> Result<(), S
         return Err("An address must not carry a user name or password.".into());
     }
     let host = url.host_str().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
-    let here = || "A tile server is on the internet: not this computer, not a private network, not this service.".to_string();
+    let here = || "This address leads to this computer or to this service itself. Name the tile server by its own name or network address.".to_string();
     if host.is_empty() {
         return Err("This is not an address of a page.".into());
     }
-    if own_host.is_some_and(|o| o.trim_end_matches('.').eq_ignore_ascii_case(&host)) {
+    // Another port of the same computer is another server.
+    if own.and_then(host_port).is_some_and(|(h, port)| h.trim_end_matches('.') == host && port.unwrap_or(443) == url.port_or_known_default().unwrap_or(443)) {
         return Err(here());
     }
     if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        return if is_public(ip) { Ok(()) } else { Err(here()) };
+        return if may_be_reached(ip) { Ok(()) } else { Err(here()) };
     }
-    // A name without a dot is one of the local network; these endings are never the internet.
-    let local = !host.contains('.') || host == "localhost" || [".localhost", ".local", ".internal", ".localdomain", ".lan", ".home.arpa", ".intranet", ".corp"].iter().any(|e| host.ends_with(e));
-    if local { Err(here()) } else { Ok(()) }
+    if host == "localhost" || host.ends_with(".localhost") { Err(here()) } else { Ok(()) }
 }
 
 /// Everything but letters, digits and `-._~` as `%XX`.
@@ -119,7 +122,7 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
 
 /// An address template as an administrator wrote it, checked. `places` are the names it may hold in braces,
 /// `needs` those it must. Answers it trimmed, as it is kept.
-pub fn template(raw: &str, places: &[&str], needs: &[&str], own_host: Option<&str>) -> Result<String, String> {
+pub fn template(raw: &str, places: &[&str], needs: &[&str], own: Option<&str>) -> Result<String, String> {
     let raw = raw.trim();
     if raw.chars().count() > ADDRESS_AT_MOST || raw.chars().any(char::is_control) {
         return Err(format!("An address has at most {ADDRESS_AT_MOST} characters, on one line."));
@@ -140,7 +143,7 @@ pub fn template(raw: &str, places: &[&str], needs: &[&str], own_host: Option<&st
         return Err(format!("An address may hold only {} in braces.", places.iter().map(|p| format!("{{{p}}}")).collect::<Vec<_>>().join(", ")));
     }
     let url = reqwest::Url::parse(&probe).map_err(|_| "This is not an address of a page.".to_string())?;
-    may_be_called(&url, own_host)?;
+    may_be_called(&url, own)?;
     // A key written into the address would be shown to every administrator and kept unsealed: it has its own field.
     let query = raw.split_once('?').map_or("", |(_, q)| q.split('#').next().unwrap_or(""));
     for pair in query.split('&').filter(|p| !p.is_empty()) {
@@ -171,6 +174,7 @@ pub struct Asked {
     glyphs_url: Option<String>,
     sprite_url: Option<String>,
     attribution: Option<String>,
+    allow_untrusted: Option<bool>,
     /// A key to set; absent or empty keeps the one there is.
     key: Option<String>,
     clear_key: bool,
@@ -186,16 +190,16 @@ fn pick(asked: &Option<String>, before: &str) -> String {
 }
 
 /// What was asked, checked, over what was there before: the entry, and what happens to its key.
-fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own_host: Option<&str>) -> Result<(TileServer, KeyChange), ApiError> {
+fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own: Option<&str>) -> Result<(TileServer, KeyChange), ApiError> {
     let name = name_of(Some(asked.name.as_deref().unwrap_or(&before.name)), "A tile server", NAME_AT_MOST)?;
     let kind = pick(&asked.kind, &before.kind);
     if !KINDS.contains(&kind.as_str()) {
         return Err(bad("A tile server gives raster tiles or a vector style."));
     }
     let raster = kind == "raster";
-    let url = template(&pick(&asked.url, &before.url), &["z", "x", "y", "key"], &["z", "x", "y"], own_host).map_err(bad)?;
+    let url = template(&pick(&asked.url, &before.url), &["z", "x", "y", "key"], &["z", "x", "y"], own).map_err(bad)?;
     let (style_url, glyphs_url, sprite_url) = (pick(&asked.style_url, &before.style_url), pick(&asked.glyphs_url, &before.glyphs_url), pick(&asked.sprite_url, &before.sprite_url));
-    let optional = |raw: &str, places: &[&str], needs: &[&str]| if raw.trim().is_empty() { Ok(String::new()) } else { template(raw, places, needs, own_host).map_err(bad) };
+    let optional = |raw: &str, places: &[&str], needs: &[&str]| if raw.trim().is_empty() { Ok(String::new()) } else { template(raw, places, needs, own).map_err(bad) };
     let (style_url, glyphs_url, sprite_url) = if raster {
         if [&style_url, &glyphs_url, &sprite_url].iter().any(|u| !u.trim().is_empty()) {
             return Err(bad("A style, glyphs and sprites belong to a vector entry."));
@@ -244,7 +248,7 @@ fn shaped(asked: Asked, before: &TileServer, others: &[TileServer], own_host: Op
         return Err(conflict(format!("A tile server named “{name}” exists already.")));
     }
     let active = asked.active.unwrap_or(before.active);
-    Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, key_set, dark, geocoder, active, modified: before.modified }, key))
+    Ok((TileServer { id: before.id, name, kind, url, style_url, glyphs_url, sprite_url, attribution, allow_untrusted: asked.allow_untrusted.unwrap_or(before.allow_untrusted), key_set, dark, geocoder, active, modified: before.modified }, key))
 }
 
 /// Whether `dark` may be the dark entry of `id` among `all`: it has none of its own, `id` is nobody's dark one, and it
@@ -255,7 +259,7 @@ fn pair_ok(all: &[TileServer], id: Uuid, dark: Uuid) -> bool {
 
 /// An entry in words, for Activity: its kind, the host (never the whole address, never the key).
 fn words(t: &TileServer) -> String {
-    format!("{}, {}, {}{}", t.kind, host_of(&t.url), if t.key_set { "key set" } else { "no key" }, if t.active { ", active" } else { "" })
+    format!("{}, {}, {}{}{}", t.kind, host_of(&t.url), if t.key_set { "key set" } else { "no key" }, if t.allow_untrusted { ", untrusted certificate allowed" } else { "" }, if t.active { ", active" } else { "" })
 }
 
 fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<String> {
@@ -273,6 +277,9 @@ fn changes(before: &TileServer, after: &TileServer, key: &KeyChange) -> Vec<Stri
     }
     if before.attribution != after.attribution {
         parts.push("attribution changed".into());
+    }
+    if before.allow_untrusted != after.allow_untrusted {
+        parts.push(format!("untrusted certificate: {}", if after.allow_untrusted { "allowed" } else { "not allowed" }));
     }
     match key {
         KeyChange::Set(_) => parts.push("key: (changed)".into()),
@@ -331,7 +338,7 @@ pub async fn create(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let named = name_of(asked.name.as_deref(), "A tile server", NAME_AT_MOST)?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server created", &named, &e); e };
     let others = app.store.tile_servers();
-    let (mut t, key) = shaped(asked, &TileServer::default(), &others, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
+    let (mut t, key) = shaped(asked, &TileServer::default(), &others, own_address(&uri, &headers).as_deref()).map_err(&refused)?;
     let seen = t.modified;
     let written = write(&app, &mut t, key, true, seen);
     note(&app, &who, "Tile server created", &format!("{}: {}", t.name, words(&t)), &written);
@@ -346,7 +353,7 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let refused = |e: ApiError| { note_refused(&app, &who, "Tile server changed", &before.name, &e); e };
     super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
     let others = app.store.tile_servers();
-    let (mut t, key) = shaped(asked, &before, &others, own_host(&uri, &headers).as_deref()).map_err(&refused)?;
+    let (mut t, key) = shaped(asked, &before, &others, own_address(&uri, &headers).as_deref()).map_err(&refused)?;
     let parts = changes(&before, &t, &key);
     if parts.is_empty() {
         return Ok(Json(json!(before)));
@@ -384,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_https_on_the_internet_and_never_this_computer_or_a_private_network() {
+    fn an_address_is_https_and_never_this_computer_or_the_service_itself() {
         assert!(ok("https://tiles.example.org/{z}/{x}/{y}.png").is_ok());
         assert!(ok("HTTPS://tiles.example.org/{z}/{x}/{y}.png?subscription-key={key}").is_ok());
         assert!(ok("https://203.0.113.9:8443/{z}/{x}/{y}.png").is_ok());
@@ -409,17 +416,12 @@ mod tests {
             "https://[::ffff:7f00:1]/{z}/{x}/{y}.png",
             "https://[::]/{z}/{x}/{y}.png",
             "https://[fe80::1]/{z}/{x}/{y}.png",
-            "https://[fd00::1]/{z}/{x}/{y}.png",
             "https://[64:ff9b::7f00:1]/{z}/{x}/{y}.png",
             "https://[2002:7f00:1::]/{z}/{x}/{y}.png",
             "https://169.254.169.254/latest/meta-data/{z}{x}{y}",
-            "https://100.64.0.1/{z}/{x}/{y}.png",
             "https://0.0.0.0/{z}/{x}/{y}.png",
             "https://224.0.0.1/{z}/{x}/{y}.png",
             "https://255.255.255.255/{z}/{x}/{y}.png",
-            "https://intranet/{z}/{x}/{y}.png",
-            "https://tiles.internal/{z}/{x}/{y}.png",
-            "https://printer.local/{z}/{x}/{y}.png",
             "https://vms.example/{z}/{x}/{y}.png",
             "https://VMS.example./{z}/{x}/{y}.png",
             "https://{z}.example.org/{x}/{y}",
@@ -428,12 +430,17 @@ mod tests {
         ] {
             assert!(ok(bad).is_err(), "{bad}");
         }
-        // The private networks, written out of their numbers (a test that holds no such address as text).
-        for (a, b, c, d) in [(10, 1, 2, 3), (172, 16, 0, 1), (172, 31, 255, 255), (192, 168, 1, 1), (10, 0, 0, 1)] {
-            for bad in [format!("https://{a}.{b}.{c}.{d}/{{z}}/{{x}}/{{y}}.png"), format!("https://tiles.example.org:443@{a}.{b}.{c}.{d}/{{z}}/{{x}}/{{y}}.png")] {
-                assert!(ok(&bad).is_err(), "{bad}");
-            }
+        // A server of the customer's own network, by name or address, and another port of the computer of the service.
+        for good in ["https://intranet/{z}/{x}/{y}.png", "https://tiles.internal/{z}/{x}/{y}.png", "https://tiles.local:8443/{z}/{x}/{y}.png", "https://[fd00::1]/{z}/{x}/{y}.png", "https://vms.example:8443/{z}/{x}/{y}.png"] {
+            assert!(ok(good).is_ok(), "{good}");
         }
+        for (a, b, c, d) in [(10, 1, 2, 3), (172, 16, 0, 1), (192, 168, 1, 1)] {
+            assert!(ok(&format!("https://{a}.{b}.{c}.{d}/{{z}}/{{x}}/{{y}}.png")).is_ok(), "{a}.{b}.{c}.{d}");
+        }
+        let with_port = |raw: &str| template(raw, &["z", "x", "y"], &["z", "x", "y"], Some("vms.example:5290"));
+        assert!(with_port("https://VMS.example:5290/{z}/{x}/{y}.png").is_err(), "the service itself");
+        assert!(with_port("https://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
+        assert!(template("https://[2001:db8::1]:5290/{z}/{x}/{y}.png", &["z", "x", "y"], &["z"], Some("[2001:db8::1]:5290")).is_err());
     }
 
     #[test]
@@ -453,18 +460,16 @@ mod tests {
     }
 
     #[test]
-    fn the_special_networks_are_not_public_and_the_documentation_ranges_are_left_alone() {
-        let private = |a: u8, b: u8, c: u8, d: u8| std::net::Ipv4Addr::new(a, b, c, d);
-        let mut not_public: Vec<IpAddr> = [private(10, 0, 0, 1), private(172, 20, 1, 1), private(192, 168, 0, 9)].into_iter().map(IpAddr::from).collect();
-        not_public.push(private(10, 0, 0, 1).to_ipv6_mapped().into());
-        for ip in not_public {
-            assert!(!is_public(ip), "{ip}");
+    fn the_own_network_may_be_reached_and_this_computer_or_a_link_local_address_in_any_form_may_not() {
+        let v4 = |a: u8, b: u8, c: u8, d: u8| std::net::Ipv4Addr::new(a, b, c, d);
+        for ip in [v4(10, 0, 0, 1), v4(172, 20, 1, 1), v4(192, 168, 0, 9), v4(100, 100, 1, 1)] {
+            assert!(may_be_reached(ip.into()) && may_be_reached(ip.to_ipv6_mapped().into()), "{ip}");
         }
-        for ip in ["127.0.0.1", "169.254.1.1", "100.100.1.1", "0.1.2.3", "198.18.0.1", "192.0.0.8", "240.0.0.1", "::1", "::", "fc00::1", "fe80::1", "ff02::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b::a00:1", "2002:c0a8:101::", "::a00:1", "::7f00:1", "64:ff9b:1::1", "64:ff9b:1:ffff::8"] {
-            assert!(!is_public(ip.parse().unwrap()), "{ip}");
+        for ip in ["127.0.0.1", "::ffff:127.0.0.1", "169.254.1.1", "::ffff:169.254.169.254", "0.1.2.3", "198.18.0.1", "192.0.0.8", "240.0.0.1", "224.0.0.1", "::1", "::", "fe80::1", "ff02::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b::7f00:1", "2002:7f00:1::", "2002:a9fe:a9fe::", "::7f00:1", "64:ff9b:1::1", "64:ff9b:1:ffff::8"] {
+            assert!(!may_be_reached(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["8.8.8.8", "203.0.113.9", "198.51.100.4", "192.0.2.1", "2001:db8::1", "2606:4700::1111", "::ffff:8.8.8.8", "::808:808"] {
-            assert!(is_public(ip.parse().unwrap()), "{ip}");
+        for ip in ["8.8.8.8", "203.0.113.9", "2001:db8::1", "2606:4700::1111", "::ffff:8.8.8.8", "::808:808", "fd00::1"] {
+            assert!(may_be_reached(ip.parse().unwrap()), "{ip}");
         }
     }
 

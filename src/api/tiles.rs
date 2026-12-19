@@ -4,9 +4,9 @@
 //!
 //! **Nothing is stored and nothing is fetched ahead**: every request is one call to the provider, its answer passed on
 //! with the provider's own `Cache-Control` and `ETag` (a browser may keep a tile as the provider allows). No redirect is
-//! followed, the certificate is checked, a call has a time limit and a size limit, each user has a few at once, and
-//! a name is resolved to public addresses only, so that no entry of the settings (or a name that changes) leads into the
-//! network of the service.
+//! followed, the certificate is checked (unless the entry says otherwise), a call has a time limit and a size limit, each
+//! user has a few at once, and a name that resolves to this computer or a link-local address is not called. A server of
+//! the customer's own network may be named; a name that changes its address still has to show a certificate for it.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -22,8 +22,7 @@ use serde_json::{json, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
-use super::dashboards::own_host;
-use super::tileservers::{encoded, fill, may_be_called};
+use super::tileservers::{encoded, fill, may_be_called, own_address};
 use super::{fail, not_found, not_too_often, ApiError, App, Me, R};
 use crate::models::TileServer;
 
@@ -59,44 +58,49 @@ pub struct KeepCache;
 
 // ---------- the one client
 
-/// Resolves a name to public addresses only. One address of a private network among them refuses the name whole.
-struct PublicOnly;
+/// Resolves a name to addresses that may be called. One that may not among them refuses the name whole.
+struct Reachable;
 
-/// The addresses of `host`, when all are public (the call itself goes to what this answered, so a name cannot lead
-/// into the network of the service by changing between the check and the call).
-pub async fn resolve_public(host: &str) -> Result<Vec<SocketAddr>, String> {
+/// The addresses of `host`, when all may be called (the call itself goes to what this answered, so a name cannot lead
+/// to this computer by changing between the check and the call).
+pub async fn resolve(host: &str) -> Result<Vec<SocketAddr>, String> {
     let found: Vec<SocketAddr> = tokio::time::timeout(RESOLVE_WITHIN, tokio::net::lookup_host((host, 0))).await.map_err(|_| "the name did not resolve in time".to_string())?.map_err(|_| "the name does not resolve".to_string())?.collect();
     if found.is_empty() {
         return Err("the name does not resolve".into());
     }
-    if found.iter().any(|a| !super::tileservers::is_public(a.ip())) {
-        return Err("the name leads into a private network".into());
+    if found.iter().any(|a| !super::tileservers::may_be_reached(a.ip())) {
+        return Err("the name leads to this computer".into());
     }
     Ok(found)
 }
 
-impl reqwest::dns::Resolve for PublicOnly {
+impl reqwest::dns::Resolve for Reachable {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_string();
         Box::pin(async move {
-            let found = resolve_public(&host).await?;
+            let found = resolve(&host).await?;
             Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
         })
     }
 }
 
-pub(crate) static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+/// Two clients, one that checks certificates and one that takes any (an entry with `allow_untrusted`): they share no connection.
+static CLIENTS: LazyLock<[Option<reqwest::Client>; 2]> = LazyLock::new(|| [false, true].map(client_of));
+
+fn client_of(allow_untrusted: bool) -> Option<reqwest::Client> {
     reqwest::Client::builder()
+        .danger_accept_invalid_certs(allow_untrusted)
+        .danger_accept_invalid_hostnames(allow_untrusted)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(CALL_WITHIN)
         .connect_timeout(CONNECT_WITHIN)
-        // A proxy would resolve the name itself and so go past the check of `PublicOnly`.
+        // A proxy would resolve the name itself and so go past the check of `Reachable`.
         .no_proxy()
-        .dns_resolver(std::sync::Arc::new(PublicOnly))
+        .dns_resolver(std::sync::Arc::new(Reachable))
         .user_agent("OpenXClient")
         .build()
         .ok()
-});
+}
 
 // ---------- how many at once
 
@@ -258,7 +262,7 @@ fn without_key(v: &mut Value, key: &str) {
 
 /// One call to a provider. The error is the sentence for the page.
 async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<String>, expect: Expect, key: Option<String>) -> Result<Fetched, ApiError> {
-    let Some(client) = CLIENT.as_ref() else {
+    let Some(client) = CLIENTS[usize::from(entry.allow_untrusted)].as_ref() else {
         return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "The service could not set up its connection to tile servers"));
     };
     let mut request = client.get(url);
@@ -267,6 +271,10 @@ async fn fetch(entry: TileServer, url: reqwest::Url, if_none_match: Option<Strin
     }
     let mut answer = match request.send().await {
         Ok(a) => a,
+        Err(e) if crate::milestone::is_untrusted(&e) => {
+            said_once(&entry, "its certificate is not trusted");
+            return Err(fail(StatusCode::BAD_GATEWAY, "The certificate of the tile server is not trusted. An administrator can allow it under Tile Servers."));
+        }
         Err(e) => {
             said_once(&entry, if e.is_timeout() { "no answer in time" } else { "not reached" });
             return Err(fail(StatusCode::BAD_GATEWAY, if e.is_timeout() { "The tile server did not answer in time." } else { "The tile server could not be reached." }));
@@ -366,7 +374,7 @@ async fn call(app: &App, me: &Me, entry: TileServer, template: String, values: V
 async fn pass_through(app: &App, me: &Me, entry: TileServer, template: String, values: Vec<(&'static str, String)>, from: (&Uri, &HeaderMap), expect: Expect) -> Result<Response, ApiError> {
     let (uri, headers) = from;
     let tag = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).and_then(validator).map(str::to_string);
-    let got = call(app, me, entry, template, values, (own_host(uri, headers), tag), expect).await?;
+    let got = call(app, me, entry, template, values, (own_address(uri, headers), tag), expect).await?;
     Ok(respond(got))
 }
 
@@ -514,7 +522,7 @@ pub async fn search(State(app): State<App>, Extension(me): Extension<Me>, uri: U
         return Ok(Json(json!({ "available": false, "results": [] })));
     };
     let template = entry.geocoder.clone();
-    let got = call(&app, &me, entry, template, vec![("q", encoded(text))], (own_host(&uri, &headers), None), Expect::Json).await.map_err(|e| if e.0 == StatusCode::NOT_FOUND { fail(StatusCode::BAD_GATEWAY, "The search address gave no answer.") } else { e })?;
+    let got = call(&app, &me, entry, template, vec![("q", encoded(text))], (own_address(&uri, &headers), None), Expect::Json).await.map_err(|e| if e.0 == StatusCode::NOT_FOUND { fail(StatusCode::BAD_GATEWAY, "The search address gave no answer.") } else { e })?;
     let answer: Value = serde_json::from_slice(&got.body).unwrap_or(Value::Null);
     Ok(Json(json!({ "available": true, "results": places(&answer) })))
 }
@@ -647,15 +655,17 @@ mod tests {
     #[tokio::test]
     async fn a_name_that_leads_into_this_computer_is_not_called_even_when_it_passes_the_check_of_the_address() {
         // The name resolves, to the computer itself: refused whole.
-        assert!(resolve_public("localhost").await.is_err());
+        assert!(resolve("localhost").await.is_err());
         // A stand-in on this computer is not reached through a name either, by the client the service calls providers with.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seen = hits.clone();
         tokio::spawn(async move { while listener.accept().await.is_ok() { seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst); } });
-        let reached = CLIENT.as_ref().unwrap().get(format!("http://localhost:{port}/")).send().await;
-        assert!(reached.is_err(), "the name was resolved to this computer and called");
+        for client in CLIENTS.iter() {
+            let reached = client.as_ref().unwrap().get(format!("http://localhost:{port}/")).send().await;
+            assert!(reached.is_err(), "the name was resolved to this computer and called");
+        }
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

@@ -1,6 +1,6 @@
 ---
 title: Tile servers
-description: Where the pictures of a geographic map come from in OpenXClient, what to enter for OpenStreetMap, a server of your own on a public address or another provider, and what the service does and does not keep.
+description: Where the pictures of a geographic map come from in OpenXClient, what to enter for OpenStreetMap, a server of your own or another provider, and what the service does and does not keep.
 ---
 
 A **geographic map** in OpenXClient draws its ground from a **tile server** that an administrator sets under
@@ -14,24 +14,31 @@ calls the provider with the address and the key you entered. The key is stored s
 
 | Field | What to enter |
 | --- | --- |
-| **Start from** | A preset only fills the form below: **OpenStreetMap**, **Own server** (raster tiles, or a vector style) or **Custom**. Nothing is called when you choose one. |
+| **Start from** | A preset only fills the form below: **OpenStreetMap**, **Own server** (raster tiles, or a vector style), a tile server named in one of your **Smart Client profiles**, or **Custom**. Nothing is called when you choose one, and a later change of the profile changes nothing here. |
 | **Raster address** | The address of one tile, with `{z}`, `{x}` and `{y}` where the zoom, column and row go: `https://tiles.example/{z}/{x}/{y}.png`. |
 | **Vector style** | The address of the style (JSON). Its tiles use the tile address above (the vector tiles), its fonts the **Glyphs address** (with `{fontstack}` and `{range}`) and its icons the **Sprite address**. OpenXClient brings no fonts: your style's own are used. Sources of a style that are not vector tiles are left out. |
+| **Allow untrusted certificate** | For a server of your own with a self-signed certificate. Off, the certificate must be one the computer of the service trusts. Leave it off for servers on the internet. |
 | **Key** | Where the provider wants a key, write `{key}` in the address and type the key here. |
 | **Attribution** | The text the map shows in its corner, as the provider asks. |
 | **Dark theme uses** | Another entry for the dark theme. With none, the same entry is used for both themes. |
 | **Search address** | Optional: a Nominatim-compatible address with `{q}` where the text goes, for example `https://geocoder.example/search?format=jsonv2&limit=8&q={q}`. The search box on a map looks for places with it when you press Enter. |
 | **Active** | The entry the maps draw from. One entry is active. |
 
-Addresses begin with `https://` and the service calls only addresses that resolve to public internet addresses: never
-this computer, a private network (a server that has only a name or an address inside your own network does not work)
-or the service itself. Redirects are not followed. PMTiles files are not supported.
+Addresses begin with `https://`. The server may be on the internet or in your own network; name it by its name or
+network address, not as `localhost`. Redirects are not followed. PMTiles files are not supported.
+
+## Cameras from Smart Map
+
+If cameras are placed in Milestone's Smart Map already, open a geographic map under **Visuals > Maps**, move it to the
+part you want and press **Add cameras from Smart Map…**. It lists the cameras in sight that are not on your map yet;
+those you leave ticked are added with their place and view cone. It is a copy: move them as you like, Smart Map stays as
+it is, and a later change there changes nothing here.
 
 ## OpenStreetMap
 
 The OpenStreetMap preset uses the public server at `tile.openstreetmap.org`. It is meant for **light use only**: read
 the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) before you use it for more than a few
-people. For a busy system use a provider that sells tiles or a server of your own that has a public address.
+people. For a busy system use a provider that sells tiles or a server of your own.
 
 ## What the service keeps
 

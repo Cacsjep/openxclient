@@ -15,6 +15,23 @@ export const RASTER_TILES_TO = 19;
 /** Metres across one pixel at this latitude and zoom. */
 export const metresPerPixel = (lat, zoom) => (METRES_AT_ZERO * Math.cos((Math.max(-LATITUDE_AT_MOST, Math.min(LATITUDE_AT_MOST, lat)) * Math.PI) / 180)) / 2 ** zoom;
 
+/**
+ * Whether a wheel event is of a mouse wheel (it zooms) or of two fingers that slide on a touchpad (they move the map). A wheel turns
+ * in steps of 120 of the old `wheelDelta`, whatever the zoom of the browser, or speaks in lines; a touchpad in small steps, often
+ * sideways too. `slid` is when a touchpad was last told from a wheel: a step of 120 in the middle of a slide is still the slide.
+ * A pinch comes as a wheel with Ctrl and zooms.
+ */
+export function wheelSlides(e, slid = -Infinity) {
+  if (e.ctrlKey) return false;
+  if (e.deltaMode !== 0) return false;
+  if (e.timeStamp - slid < 250) return true;
+  if (!e.deltaX && e.deltaY && e.deltaY % 4.000244140625 === 0) return false; // the steps of a mouse wheel on a Mac, as MapLibre knows them
+  if (Math.abs(e.deltaX) < 20 && Math.abs(e.deltaY) < 20) return true; // no wheel turns by so little
+  const steps = [e.wheelDeltaX || 0, e.wheelDeltaY || 0];
+  if (!steps[0] && !steps[1]) return !!e.deltaX || Math.abs(e.deltaY) < 50;
+  return steps.every(Boolean) || steps.some((s) => s % 120 !== 0);
+}
+
 /** A length for a scale bar: the longest of 1, 2, 5 times a power of ten that fits in `most` pixels. Gives { metres, pixels, text }. */
 export function niceLength(perPixel, most = 120) {
   if (!(perPixel > 0) || !Number.isFinite(perPixel)) return { metres: 0, pixels: 0, text: '' };
