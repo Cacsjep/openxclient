@@ -24,7 +24,8 @@ calls the provider with the address and the key you entered. The key is stored s
 | **Search address** | Optional: a Nominatim-compatible address with `{q}` where the text goes, for example `https://geocoder.example/search?format=jsonv2&limit=8&q={q}`. The search box on a map looks for places with it when you press Enter. |
 | **Active** | The entry the maps draw from. One entry is active. |
 
-Addresses begin with `https://`. The server may be on the internet or in your own network; name it by its name or
+Addresses begin with `https://` or `http://`. With `http://` nothing is encrypted between the service and the tile
+server, a key included: use it in your own network only. The server may be on the internet or in your own network; name it by its name or
 network address, not as `localhost`. Redirects are not followed. PMTiles files are not supported.
 
 ## Cameras from Smart Map

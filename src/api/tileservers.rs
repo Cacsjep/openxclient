@@ -2,7 +2,7 @@
 //! (a raster template, or a vector style with its tiles, glyphs and sprites). Administrators only (`viewitems`). The
 //! page never learns an address to call, and never a key: a key is kept sealed (`Store::tile_key`) and sent by
 //! the service alone (`tiles.rs`); an entry says only that one is set. Every address is checked here, when it is saved
-//! and again before each call: https, no login in it, and never this computer by its loopback address, a link-local one
+//! and again before each call: http or https, no login in it, and never this computer by its loopback address, a link-local one
 //! or the service itself. A server in the customer's own network may be named (owner's decision, 2026-12-19): an
 //! administrator sets it, and the service passes on nothing but tiles.
 
@@ -82,15 +82,17 @@ pub fn own_address(uri: &Uri, headers: &HeaderMap) -> Option<String> {
     uri.authority().map(|a| a.as_str()).or_else(|| headers.get(axum::http::header::HOST).and_then(|v| v.to_str().ok())).map(str::to_string)
 }
 
-/// Whether `url` may be called: https, a host, no login in it, and never this service (`own`, its host and port) or this
+const NOT_WEB: &str = "Only addresses that begin with https:// or http:// are used.";
+
+/// Whether `url` may be called: http or https, a host, no login in it, and never this service (`own`, its host and port) or this
 /// computer by a loopback name. A name is checked again when it is resolved (`tiles::Reachable`).
 pub fn may_be_called(url: &reqwest::Url, own: Option<&str>) -> Result<(), String> {
     #[cfg(test)]
     if url.host_str() == Some("127.0.0.1") && url.port().is_some_and(|p| TEST_PORTS.lock().unwrap().contains(&p)) {
         return Ok(());
     }
-    if url.scheme() != "https" {
-        return Err("Only addresses that begin with https:// are used.".into());
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(NOT_WEB.into());
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err("An address must not carry a user name or password.".into());
@@ -100,8 +102,9 @@ pub fn may_be_called(url: &reqwest::Url, own: Option<&str>) -> Result<(), String
     if host.is_empty() {
         return Err("This is not an address of a page.".into());
     }
-    // Another port of the same computer is another server.
-    if own.and_then(host_port).is_some_and(|(h, port)| h.trim_end_matches('.') == host && port.unwrap_or(443) == url.port_or_known_default().unwrap_or(443)) {
+    // Another port of the same computer is another server. Without a port the service is on 443, or on 80 (`--http`): neither is called.
+    let port = url.port_or_known_default().unwrap_or(443);
+    if own.and_then(host_port).is_some_and(|(h, own)| h.trim_end_matches('.') == host && own.map_or(port == 443 || port == 80, |own| own == port)) {
         return Err(here());
     }
     if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
@@ -127,7 +130,7 @@ pub fn template(raw: &str, places: &[&str], needs: &[&str], own: Option<&str>) -
     if raw.chars().count() > ADDRESS_AT_MOST || raw.chars().any(char::is_control) {
         return Err(format!("An address has at most {ADDRESS_AT_MOST} characters, on one line."));
     }
-    let rest = raw.get(..8).filter(|s| s.eq_ignore_ascii_case("https://")).map(|_| &raw[8..]).ok_or("Only addresses that begin with https:// are used.")?;
+    let rest = raw.split_once("://").filter(|(s, _)| s.eq_ignore_ascii_case("https") || s.eq_ignore_ascii_case("http")).map(|(_, rest)| rest).ok_or(NOT_WEB)?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains(['{', '}']) {
         return Err("The name of the server in an address is written out, not a place in braces.".into());
@@ -391,12 +394,16 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_https_and_never_this_computer_or_the_service_itself() {
+    fn an_address_is_http_or_https_and_never_this_computer_or_the_service_itself() {
         assert!(ok("https://tiles.example.org/{z}/{x}/{y}.png").is_ok());
         assert!(ok("HTTPS://tiles.example.org/{z}/{x}/{y}.png?subscription-key={key}").is_ok());
         assert!(ok("https://203.0.113.9:8443/{z}/{x}/{y}.png").is_ok());
         for bad in [
-            "http://tiles.example.org/{z}/{x}/{y}.png",
+            "http://127.0.0.1/{z}/{x}/{y}.png",
+            "http://localhost:8080/{z}/{x}/{y}.png",
+            "http://169.254.169.254/latest/meta-data/{z}{x}{y}",
+            "http://user:pw@tiles.example.org/{z}/{x}/{y}.png",
+            "http://vms.example/{z}/{x}/{y}.png",
             "ftp://tiles.example.org/{z}/{x}/{y}.png",
             "//tiles.example.org/{z}/{x}/{y}.png",
             "file:///c:/{z}/{x}/{y}",
@@ -431,7 +438,7 @@ mod tests {
             assert!(ok(bad).is_err(), "{bad}");
         }
         // A server of the customer's own network, by name or address, and another port of the computer of the service.
-        for good in ["https://intranet/{z}/{x}/{y}.png", "https://tiles.internal/{z}/{x}/{y}.png", "https://tiles.local:8443/{z}/{x}/{y}.png", "https://[fd00::1]/{z}/{x}/{y}.png", "https://vms.example:8443/{z}/{x}/{y}.png"] {
+        for good in ["http://tiles.example.org/{z}/{x}/{y}.png", "HTTP://intranet:8080/{z}/{x}/{y}.png", "http://vms.example:8080/{z}/{x}/{y}.png", "https://intranet/{z}/{x}/{y}.png", "https://tiles.internal/{z}/{x}/{y}.png", "https://tiles.local:8443/{z}/{x}/{y}.png", "https://[fd00::1]/{z}/{x}/{y}.png", "https://vms.example:8443/{z}/{x}/{y}.png"] {
             assert!(ok(good).is_ok(), "{good}");
         }
         for (a, b, c, d) in [(10, 1, 2, 3), (172, 16, 0, 1), (192, 168, 1, 1)] {
@@ -439,7 +446,9 @@ mod tests {
         }
         let with_port = |raw: &str| template(raw, &["z", "x", "y"], &["z", "x", "y"], Some("vms.example:5290"));
         assert!(with_port("https://VMS.example:5290/{z}/{x}/{y}.png").is_err(), "the service itself");
+        assert!(with_port("http://vms.example:5290/{z}/{x}/{y}.png").is_err(), "the service itself, without encryption");
         assert!(with_port("https://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
+        assert!(with_port("http://vms.example/{z}/{x}/{y}.png").is_ok(), "another server of its computer");
         assert!(template("https://[2001:db8::1]:5290/{z}/{x}/{y}.png", &["z", "x", "y"], &["z"], Some("[2001:db8::1]:5290")).is_err());
     }
 
@@ -505,7 +514,7 @@ mod tests {
         assert!(shaped(ask(json!({ "kind": "vector", "styleUrl": "https://t.example.org/style.json", "glyphsUrl": "https://t.example.org/f/{fontstack}/{range}.pbf" })), &light, &[], None).is_ok());
         assert!(shaped(ask(json!({ "kind": "wms" })), &light, &[], None).is_err());
         // The search address has the place of the text, and no other.
-        for (address, good) in [("https://find.example.org/search?format=jsonv2&q={q}", true), ("https://find.example.org/search?format=jsonv2", false), ("https://find.example.org/{z}?q={q}", false), ("https://{q}.example.org/search", false), ("http://find.example.org/search?q={q}", false), ("https://localhost/search?q={q}", false)] {
+        for (address, good) in [("https://find.example.org/search?format=jsonv2&q={q}", true), ("https://find.example.org/search?format=jsonv2", false), ("https://find.example.org/{z}?q={q}", false), ("https://{q}.example.org/search", false), ("http://find.example.org/search?q={q}", true), ("ftp://find.example.org/search?q={q}", false), ("https://localhost/search?q={q}", false)] {
             assert_eq!(shaped(ask(json!({ "geocoder": address })), &light, &[], None).is_ok(), good, "{address}");
         }
     }

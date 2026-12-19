@@ -10333,7 +10333,7 @@ mod tests {
         assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
         assert_eq!(ask(at, "POST", all, &anna, &good.to_string()).await, (403, ADMIN_ONLY.into()));
         // Every address that leads to the computer or the service itself is refused, before anything is kept.
-        for url in ["http://tiles.example.org/{z}/{x}/{y}", "https://127.0.0.1/{z}/{x}/{y}", "https://localhost/{z}/{x}/{y}", "https://u:p@tiles.example.org/{z}/{x}/{y}", "https://[::1]/{z}/{x}/{y}", "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
+        for url in ["ftp://tiles.example.org/{z}/{x}/{y}", "http://127.0.0.1/{z}/{x}/{y}", "https://127.0.0.1/{z}/{x}/{y}", "https://localhost/{z}/{x}/{y}", "https://u:p@tiles.example.org/{z}/{x}/{y}", "https://[::1]/{z}/{x}/{y}", "https://169.254.169.254/{z}/{x}/{y}", &format!("https://{at}/{{z}}/{{x}}/{{y}}"), "https://tiles.example.org/{z}/{x}/{y}?key=Pasted-Key-1"] {
             let (status, said) = ask(at, "POST", all, &admin, &json!({ "name": "Bad", "url": url }).to_string()).await;
             assert_eq!(status, 400, "{url}: {said}");
             assert!(!said.contains("Pasted-Key-1"), "{said}");
