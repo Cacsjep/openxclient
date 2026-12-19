@@ -135,8 +135,8 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 
 The next plan, in this order:
 
-1. Sound of a camera's microphone in Live and Archive: off until the audio icon is pressed, and the icon only where the
-   camera has a microphone (needs one switched on at the test system).
+1. Sound of a camera's microphone in Live and Archive: built after Milestone's documentation (6.12), never heard yet: to be
+   tried with a microphone switched on at the test system.
 2. Storages moved and encrypted, after a question, tried on a storage of our own. Never truncated.
 3. Export: audio (no microphone of the test system records).
 

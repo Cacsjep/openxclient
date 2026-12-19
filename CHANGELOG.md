@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Sound**: You can listen to the microphone of a camera, live and with its recordings; see the docs for the limits.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

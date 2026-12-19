@@ -44,6 +44,8 @@ pub const MAX_GROUP: usize = 128 * 1024 * 1024;
 pub const MAX_GROUP_PICTURES: usize = 4096;
 /// The header of a GenericByteData video packet.
 const VIDEO_HEADER: usize = 32;
+/// The header of a GenericByteData audio stream packet ([D], Milestone's "Audio sub-formats").
+const SOUND_HEADER: usize = 42;
 /// A request is written within this time or the connection counts as dead.
 const WRITE_WITHIN: Duration = Duration::from_secs(5);
 
@@ -58,12 +60,29 @@ pub struct Status {
     pub disk_low: bool,
 }
 
+/// One packet of sound as a microphone sends it, without its header: every packet stands for itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sound {
+    pub codec: u16,
+    /// Which law of a companded codec.
+    pub sub: u16,
+    pub channels: u8,
+    /// Of a sample that is not compressed.
+    pub bits: u8,
+    pub rate: u32,
+    /// Of its first sample.
+    pub timestamp_ms: u64,
+    pub data: Bytes,
+}
+
 /// One thing a recording server sent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// One coded picture in Annex B, without the 32 bytes the recording server puts in front.
     Frame { codec: Codec, key: bool, timestamp_ms: u64, data: Bytes },
     Jpeg { timestamp_ms: u64, data: Bytes },
+    /// Only on the connection of a microphone (`Client::sound`).
+    Sound(Sound),
     Status(Status),
     /// The `PrivacyMask` header of the picture that follows: `none`, or a mask (privacy.rs).
     Mask(String),
@@ -120,6 +139,8 @@ pub struct Framer {
     status: Status,
     /// A connection for recordings: replies are told with `Position` and `End`.
     playback: bool,
+    /// The connection of a microphone: sound is told, not passed over.
+    sound: bool,
     /// Inside a multipart reply: the line that starts a part.
     multi: Option<String>,
     /// The body that is waited for ends a reply.
@@ -285,6 +306,20 @@ impl Framer {
             return Ok(Some(Event::Jpeg { timestamp_ms: current, data: body }));
         }
         let kind = be16(&body, 0);
+        if kind == 0x0020 && self.sound && body.len() > SOUND_HEADER {
+            let four = |at: usize| u32::from_be_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]]);
+            let total = four(2) as usize;
+            let end = if total > SOUND_HEADER && total <= body.len() { total } else { body.len() };
+            return Ok(Some(Event::Sound(Sound {
+                codec: be16(&body, 6),
+                sub: be16(&body, 30),
+                channels: body[24],
+                bits: body[25],
+                rate: four(26),
+                timestamp_ms: u64::from(four(12)) << 32 | u64::from(four(16)),
+                data: body.slice(SOUND_HEADER..end),
+            })));
+        }
         if kind != 0x0010 {
             return Ok(Some(Event::Skipped(kind)));
         }
@@ -460,7 +495,7 @@ pub struct Group {
     pub mask: Option<String>,
     /// The role of the user may not play it now: its time limits, kept by the recording server.
     pub locked: bool,
-    /// `Frame` and `Jpeg` events, in the order they came.
+    /// `Frame`, `Jpeg` and `Sound` events, in the order they came.
     pub pictures: Vec<Event>,
 }
 
@@ -478,6 +513,17 @@ impl Client {
     /// pictures itself, so a masked camera never sends it an unmasked one.
     pub fn export(io: Box<dyn Io>, camera: &str, picture: Picture) -> Client {
         Client { privacy: false, ..Client::playback(io, camera, picture) }
+    }
+
+    /// A connection for a microphone, live (`listen`) or for what was recorded of it (`goto`).
+    pub fn sound(io: Box<dyn Io>, microphone: &str, recorded: bool) -> Client {
+        Client { framer: Framer { playback: recorded, sound: true, ..Framer::default() }, privacy: false, ..Client::new(io, microphone, Picture::Raw) }
+    }
+
+    /// Asks a microphone for its sound as it comes.
+    pub async fn listen(&mut self) -> Result<(), String> {
+        self.request += 1;
+        self.write(method_call(self.request, "live", "<sendinitialimage>no</sendinitialimage>")).await
     }
 
     /// Asks for the group of pictures at a time. Answers the number of the request.
@@ -511,10 +557,11 @@ impl Client {
                         g.locked = true;
                     }
                 }
-                picture @ (Event::Frame { .. } | Event::Jpeg { .. }) => {
+                picture @ (Event::Frame { .. } | Event::Jpeg { .. } | Event::Sound(_)) => {
                     if let Some(g) = group.as_mut() {
                         held += match &picture {
                             Event::Frame { data, .. } | Event::Jpeg { data, .. } => data.len(),
+                            Event::Sound(sound) => sound.data.len(),
                             _ => 0,
                         };
                         if held > MAX_GROUP || g.pictures.len() >= MAX_GROUP_PICTURES {
@@ -620,6 +667,22 @@ pub mod samples {
         out.extend_from_slice(&time.to_be_bytes());
         out.extend_from_slice(&time.to_be_bytes());
         out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    /// A GenericByteData audio stream packet, after Milestone's documentation.
+    pub fn sound(codec: u16, sub: u16, rate: u32, time: u64, payload: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x00, 0x20];
+        out.extend_from_slice(&((payload.len() + 42) as u32).to_be_bytes());
+        out.extend_from_slice(&codec.to_be_bytes());
+        out.extend_from_slice(&[0, 7, 0, 0]);
+        out.extend_from_slice(&time.to_be_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(&[1, 16]);
+        out.extend_from_slice(&rate.to_be_bytes());
+        out.extend_from_slice(&sub.to_be_bytes());
+        out.extend_from_slice(&[0; 10]);
         out.extend_from_slice(payload);
         out
     }
@@ -747,6 +810,17 @@ mod tests {
             }
             assert_eq!(seen, expected, "pieces of {size}");
         }
+    }
+
+    #[test]
+    fn sound_is_told_on_the_connection_of_a_microphone_only() {
+        let bytes = response(5, "", &sound(0x0003, 2, 8000, REAL_TIME, &[1, 2, 3]));
+        assert_eq!(events(&bytes), vec![Event::Skipped(0x0020)]);
+        let mut framer = Framer { sound: true, ..Framer::default() };
+        framer.feed(&bytes);
+        framer.feed(&response(6, "", &sound(0x0003, 2, 8000, 6, &[])));
+        let told = Event::Sound(Sound { codec: 3, sub: 2, channels: 1, bits: 16, rate: 8000, timestamp_ms: REAL_TIME, data: Bytes::from_static(&[1, 2, 3]) });
+        assert_eq!(all(&mut framer), vec![told, Event::Skipped(0x0020)]);
     }
 
     #[test]

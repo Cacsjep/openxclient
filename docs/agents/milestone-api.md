@@ -696,6 +696,21 @@ devices of an own simulated hardware, each read back):
   because its browser cannot decode the codec asks every two minutes, on a short second connection, what the video is now
   (`lookAgain` in `live.js`) and goes back to it.
 
+**Sound of a microphone (`sound.rs`)** [D] (Milestone's public pages "ImageServer - requests and responses" and "Audio
+sub-formats"; built after them and run only against the stand-in of the tests, [U] until a microphone was listened to):
+
+- The same protocol and port as video, with the id of the **microphone** in `connect`; `live` (asked here with
+  `sendinitialimage` no only), `goto`, `connectupdate` as for a camera. The sound is a stream of its own, never inside the video.
+- A packet: GenericByteData of type 0x0020 with a header of 42 bytes, big-endian: length (at 2), codec (6), sequence (8), flags (10),
+  time of the first sample in ms (12, u64), samples per channel (20), channels (24), bits (25), samples a second (26), sub-type
+  (30). Codecs: 1 PCM, 2 companded PCM, 3 G.711 (sub-type 1 µ-law, 2 A-law), 4 G.721, 7 G.723, 9 G.726, 0x11 / 0x12 AAC
+  with ADTS headers. Played: PCM, companded PCM, G.711, AAC; the others are refused with a sentence.
+- Recorded: every piece is asked with `goto` at the `Next` of the piece before, not with `next`: a thread of Milestone's developer
+  forum reports that `next` fails on a microphone. [U] how long a piece is, and what comes outside the time limit of a role.
+- Which microphone belongs to a camera: `related` of `cameras/<id>/clientSettings`, entries of the type `microphones`.
+- Talking to a speaker is documented too (the page `audiospeakdevice_support`: connect, initialize, beginspeak, speak, endspeak);
+  not built.
+
 ### 6.13 Playback, sequences, timeline, PTZ, export (in the code)
 
 **Playback (`imageserver.rs`, `archive.rs`)**

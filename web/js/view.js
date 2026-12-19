@@ -15,6 +15,7 @@ import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
 import { presetMenu } from './presets.js';
+import { listen } from './sound.js';
 import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
@@ -32,6 +33,9 @@ const I = {
   // A privacy mask lifted, and one that is painted (Material Design Icons "eye", "eye-off").
   unmask: svg('M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z'),
   remask: svg('M11.83,9L15,12.16C15,12.11 15,12.05 15,12A3,3 0 0,0 12,9C11.94,9 11.89,9 11.83,9M7.53,9.8L9.08,11.35C9.03,11.56 9,11.77 9,12A3,3 0 0,0 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17A5,5 0 0,1 7,12C7,11.21 7.2,10.47 7.53,9.8M2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.81,19.08L19.73,22L21,20.73L3.27,3M12,7A5,5 0 0,1 17,12C17,12.64 16.87,13.26 16.64,13.82L19.57,16.75C21.07,15.5 22.27,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8,5.2L10.17,7.35C10.74,7.13 11.35,7 12,7Z'),
+  // A camera that is heard, and one that is not (Material Design Icons "volume-high", "volume-off").
+  heard: svg('M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z'),
+  mute: svg('M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z'),
   camera: svg('M17,10.5V7A1,1 0 0,0 16,6H4A1,1 0 0,0 3,7V17A1,1 0 0,0 4,18H16A1,1 0 0,0 17,17V13.5L21,17.5V6.5L17,10.5Z'),
   move: svg('M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z'),
   ptz: svg('M12,8A4,4 0 0,1 16,12A4,4 0 0,1 12,16A4,4 0 0,1 8,12A4,4 0 0,1 12,8M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
@@ -1013,13 +1017,68 @@ export function mountViewing({ tools, target = '', configure = null }) {
     line?.destroy();
     session = line = null;
     cells = [];
+    queueMicrotask(settleSound); // once the new cells are there, when some come
+  }
+
+  // ---------- sound: one camera is heard at a time
+  const mics = new Map(); // camera → { name (null: none to hear), at }
+  let hear = null; // { camera, index, source, player }: what is heard, `source` null is live
+  const soundOf = (c) => (mode === 'archive' ? (c.player ? session : undefined) : c.own ? c.own.session : c.cam.live ? null : undefined);
+  function hearNo() { hear?.player.stop(); hear = null; }
+  function hearCell(c) {
+    hearNo();
+    const source = soundOf(c);
+    if (source === undefined) return;
+    const mine = { camera: c.cam.id, index: c.index, source };
+    mine.player = listen({ camera: c.cam.id, source, reason: c.own ? c.own.why : heldReason(), onEnd: (text) => {
+      if (hear !== mine) return;
+      hear = null;
+      paintSound();
+      if (text) toast(`${c.cam.name}: ${text}`, { kind: 'warn' });
+    } });
+    hear = mine;
+  }
+  /** After the cells changed: what is heard goes on with its camera, live or recorded as its cell is, and ends with it. */
+  function settleSound() {
+    if (hear) {
+      const of = dead ? [] : cells.filter((c) => c.cam?.id === hear.camera);
+      const c = of.find((x) => x.index === hear.index) || of[0];
+      if (!c || soundOf(c) === undefined) hearNo();
+      else if (soundOf(c) !== hear.source) hearCell(c);
+      else hear.index = c.index;
+    }
+    if (!dead) paintSound();
+  }
+  function paintSound() {
+    for (const c of cells) {
+      const b = c.box.querySelector('.vw-tool.sound');
+      if (!b) continue;
+      b.hidden = !mics.get(c.cam.id)?.name || soundOf(c) === undefined;
+      const on = hear?.camera === c.cam.id;
+      const tip = on ? 'Switch the sound off' : 'Switch the sound on';
+      if (b.dataset.tip !== tip) { b.innerHTML = on ? I.heard : I.mute; b.dataset.tip = tip; b.setAttribute('aria-label', tip); }
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
+  /** Asks which of the cameras shown have a microphone (Milestone's related devices); what is known counts for five minutes. */
+  function readMics() {
+    const ids = [...new Set(cells.filter((c) => c.cam).map((c) => c.cam.id))].filter((id) => !(performance.now() - mics.get(id)?.at < 300000));
+    if (!ids.length) return;
+    const at = performance.now();
+    for (const id of ids) mics.set(id, { name: mics.get(id)?.name || null, at });
+    get(`viewing/sound?cameras=${ids.join(',')}`).then((got) => {
+      if (dead) return;
+      for (const id of ids) mics.set(id, { name: got.microphones[id] || null, at });
+      paintSound();
+    }, () => { for (const id of ids) mics.delete(id); }); // asked again with the next change of the grid
   }
 
   /** One camera of the Live grid plays its recordings in its own cell, on its own clock, with a short timeline at its foot. The live
    *  picture goes on behind it (further cells of the camera show it, and it is there at once when the recordings are left). */
   function playerOf(cam, why) {
     const from = Date.now() - 30000;
-    const own = { cell: null, time: from };
+    const own = { cell: null, time: from, why };
     const s = archiveSession({ cameras: [{ id: cam.id, name: cam.name }], time: from, play: 1, reason: why, onClock: (c) => { if (!c.playing) paintFigures(); },
       onEnd: (text, state) => { if (state === 'reason') setTimeout(() => { const c = own.cell; if (dead || c?.own !== own) return; endPlay(c); replay(c, text); }); } });
     own.session = s;
@@ -1062,6 +1121,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (b) { b.classList.toggle('on', !!c.own); b.setAttribute('aria-pressed', String(!!c.own)); b.dataset.tip = c.own ? 'Back to live' : 'Play the recordings of this camera'; b.setAttribute('aria-label', b.dataset.tip); }
     if (client.stats) c.read = meter(); // another player is counted from here on
     c.zoom?.again();
+    settleSound();
     paintFigures();
   }
   /** `refused`: the service's sentence when it has just refused for want of a reason. */
@@ -1341,6 +1401,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
+        tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
         liftTool(c, tool),
         mode === 'live' && c.cam.playback ? tool(I.replay, 'Play the recordings of this camera', () => replay(c), ' replay') : null,
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
@@ -1354,6 +1415,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     select(sel, true);
     paintBar();
     dress();
+    paintSound();
+    readMics();
   }
 
   function select(i, force = false) {

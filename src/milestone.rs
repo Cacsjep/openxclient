@@ -1642,6 +1642,23 @@ impl Milestone {
         Ok(out)
     }
 
+    /// The microphones a camera is related to (its client settings, where the Management Client keeps them), in their order.
+    pub async fn related_microphones(&self, camera: &str) -> Res<Vec<String>> {
+        let read = self.look_up(&format!("cameras/{camera}/clientSettings")).await?;
+        let related = list(&read).first().and_then(|c| c["related"].as_array()).cloned().unwrap_or_default();
+        Ok(related.iter().filter(|d| d["type"] == "microphones").filter_map(|d| uuid::Uuid::parse_str(d["id"].as_str()?).ok()).map(|id| id.to_string()).take(10).collect())
+    }
+
+    /// The name of a microphone that is enabled and that this login may read; None for any other.
+    pub async fn microphone(&self, id: &str) -> Res<Option<String>> {
+        match self.look_up(&format!("microphones/{id}")).await {
+            Ok(v) if v["data"]["enabled"] == false => Ok(None),
+            Ok(v) => Ok(Some([s(&v["data"], "displayName"), s(&v["data"], "name")].into_iter().find(|n| !n.is_empty()).unwrap_or_else(|| id.to_string()))),
+            Err(e) if matches!(e.status, Some(403 | 404)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The streams of a camera: the ones in use, in their order, and every stream the camera
     /// offers as (reference, name).
     pub async fn camera_streams(&self, id: &str) -> Res<CameraStreams> {

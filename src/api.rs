@@ -378,6 +378,8 @@ pub struct AppState {
     pub mobile: crate::mobilestatus::MobileStatus,
     /// The views of recordings that are open.
     pub archive: Arc<crate::archive::Archive>,
+    /// The microphones that are listened to.
+    pub sounds: Arc<crate::sound::Sounds>,
     /// Recordings that are written to files, and the files that wait for their download.
     pub exports: Arc<crate::export::Exports>,
     /// Moving PTZ cameras.
@@ -3523,6 +3525,8 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/tileservers/{id}", put(tileservers::change).delete(tileservers::remove))
         .route("/api/viewing/snapshot", post(viewing::snapshot))
         .route("/api/archive", get(viewing::archive))
+        .route("/api/viewing/sound", get(viewing::microphones))
+        .route("/api/sound/{camera}", get(viewing::sound))
         .route("/api/archive/sequence", get(viewing::sequence))
         .route("/api/bookmarks", get(bookmarks::list).post(bookmarks::create))
         .route("/api/bookmarks/{id}", put(bookmarks::change).delete(bookmarks::remove))
@@ -3870,6 +3874,7 @@ mod tests {
             reports: Arc::new(crate::report::Reports::new(std::env::temp_dir().join(format!("oxc-test-reports-{name}")), store.clone(), conn.clone())),
             archive: crate::archive::Archive::new(live.clone()),
             exports: crate::export::Exports::new(live.clone(), std::env::temp_dir().join(format!("oxc-test-exports-{name}"))),
+            sounds: crate::sound::Sounds::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
             wall: crate::wall::Wall::new(store.clone(), conn.clone()),
             live,

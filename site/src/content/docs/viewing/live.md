@@ -61,6 +61,20 @@ play and pause, the time and a small timeline at its foot:
 The same button brings the live picture back. PTZ is not offered meanwhile. Up to four cameras of one person play this way at once. The
 button needs the **Playback** permission of the camera; whoever is asked for a reason in Archive is asked here too.
 
+## Sound
+
+A camera with a microphone has a **sound** button among its tools. Sound is off at first; press the button to hear the
+camera, and press it again to switch it off. One camera is heard at a time: switching another one on ends the first.
+The same button is there in the [Archive](../archive/) and for one camera back in time, where you hear what was
+recorded. Recorded sound is heard at normal speed forwards, not at other speeds or backwards.
+
+- The button shows when Milestone relates an enabled microphone to the camera: **Related microphones** on the
+  [Client tab of the camera](../../guide/camera-settings/). With several, the first one you may read is heard.
+- Milestone decides whether you may listen to the microphone, as it does for the camera.
+- G.711, PCM and AAC can be played, G.726 cannot.
+- Exports have no sound.
+- Listening is written to [Activity](../../guide/activity-log/) ("Live sound started", "Recorded sound opened").
+
 ## Stream statistics
 
 Switch on **Stream statistics** in the [Client Settings](../views/#client-settings), and every cell shows over its picture what
@@ -130,7 +144,7 @@ A camera with a privacy mask is not [exported](../export/).
 
 ## Not built
 
-Audio (listening and talking) and smart search. Use Smart Client. A camera on a [map](../maps/) shows its live
+Talking through a speaker and smart search. Use Smart Client. A camera on a [map](../maps/) shows its live
 picture there. Bookmarks and evidence locks are on the
 timeline of the [Archive](../archive/). Alarms are
 in the Viewing mode: see [Alarms](../alarms/).

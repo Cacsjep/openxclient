@@ -799,6 +799,7 @@
   .vw-empty strong { color: var(--text); font-weight: 600; }
   .vw-tools { position: absolute; top: 7px; right: 7px; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: color-mix(in srgb, #000 58%, transparent); opacity: 0; transition: opacity var(--t1) var(--ease); }
   .vw-cell:hover > .vw-tools, .vw.is-archive .vw-cell.sel > .vw-tools, .vw-cell:focus-visible > .vw-tools, .vw-cell:only-of-type > .vw-tools, .vw-cell.big > .vw-tools, .vw-tools:focus-within { opacity: 1; }
+  .vw-tools:has(.sound.on) { opacity: 1; } /* which camera is heard is seen without the mouse */
   @media (hover: none) { .vw-cell.sel > .vw-tools { opacity: 1; } } /* without a mouse the cell that was pressed shows its tools */
   .vw-cell .live-marks { right: auto; left: 10px; top: 10px; } /* the tools of the cell are on the right */
   /* One camera that plays its recordings in Live: its player over the live picture, the short timeline at the foot of the cell. Over a picture, so in fixed colours. */

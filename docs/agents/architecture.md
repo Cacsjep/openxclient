@@ -88,6 +88,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
+| `sound.rs` | The sound of the microphone Milestone relates to a camera, live and recorded: which one it is for a user (`Sounds::microphone`), one socket and one recorder connection per listener (4 a user), G.711 made into PCM, AAC passed on (6.12). |
 | `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. |
 | `privacy.rs` | Privacy masks (6.12): the `PrivacyMask` header of a recording server (`from_header`, `stored_level`) and the mask of Config REST (`from_rest`), which one holds (`settle`), the words for the page (`word`, `lift_word`), the masks of Config REST kept (`Masks`), `LIFT_FOR`, `MayLift`, lifts approved by another user (`Approvals`, `APPROVED_FOR`). |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
@@ -142,6 +143,7 @@ random numbers come from ring).
 | `areas.js` | The page of each area of the Configuration (`areaOf(key)`: `servers`, `rx`, `viewitems`, `devices`, `security`, `system`; 4.5): `serversArea`, `rulesArea`, `visualsArea`, `devicesArea`, `securityArea`, `systemArea`, each in the frame `areaPage` (a band of figures, cards; one listener of `data-act`, `morph`); `followStatus` reads `status/system` while one shows. |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
+| `sound.js` | Plays what `sound.rs` sends with WebAudio (`listen`): live, or along with the clock of an archive session (4.5.5). |
 | `stats.js` | `tally()` (a few additions per picture, always on, one per player) and `meter()` (rates, read once a second, only while statistics show). |
 | `chime.js` | The sound of a new alarm, made with WebAudio (no file): `chime()` once, silent when the browser holds sound back; `chimeFor(ids)` unless a window of this browser played it for these alarms (`oxc.alarms.heard`, the last 200 ids). |
 | `client.js` | Settings of this browser (`client`, `onClient`, `setClient`, `openSettings`, `theme()`, `setTheme`, `client.keys`, `comboOf(event)` writes a press as "Ctrl+Shift+K", `refused`; 4.5). |
@@ -444,7 +446,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   `portMissed` in `/api/status` (administrators), which Configuration shows as a banner.
 - **Close of a socket with a code** (`Browser::close`): what the browser still sends is read until it has closed too, 2 s at
   most. Windows resets a connection that is dropped with something unread, and the page never sees the code.
-- **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Live` and `Wall` ends every socket through its own
+- **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Sounds`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left
   of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service, Windows
@@ -612,6 +614,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Overall security of roles; values of a device group | login; user, role, group | 30 min; 5 min | own writes of that role only |
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
+| Microphones related to a camera; whether a user may read one, and its name (`sound.rs`) | camera; user and microphone | 5 min, 4096 each | changes |
 | Privacy masks of Config REST (`privacy::Masks`, `Live::stored_mask`); the one a live or archive connection holds (`live::Stored`) | camera; connection | 5 min (a failure 15 s), 4096 cameras; 60 s (`mask_recheck`), then read anew | changes |
 | Lifts of a privacy mask approved by another user (`privacy::Approvals`) | session and camera | 31 min (`APPROVED_FOR`), 1000 at most (the oldest go first) | time (a sign-out leaves it unused: keyed by the session) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
@@ -642,6 +645,7 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | Definitions, event lists of a wizard | while it lives | closing it |
 | Stop actions, link names, view names, words of event groups (`rulewiz.js`), `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
 | Shape of each camera's live picture (`aspects`, `view.js`); the dashboards the user sees (`dashes`); whether a camera's recordings may be retrieved from it (`retrievable`) | while the Viewing mode lives | leaving it |
+| Which cameras have a microphone (`mics` of `view.js`) | 5 min, read when the grid is built | leaving the Viewing mode |
 | `localStorage` `oxc.*`: looks, filters (never their values), the column a table is sorted by (`oxc.sort.*`), how the list of rules is grouped (`oxc.rules.group`), the base map of geographic maps (`oxc.basemap`), last view, tabs and recent picks per user, the last 200 alarms a sound was played for | for good | the user |
 
 **Two people at once.** The service reads, changes and writes its own things under `store.editing()` (nothing is

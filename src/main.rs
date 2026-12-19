@@ -29,6 +29,7 @@ mod report;
 mod shifts;
 mod store;
 mod sync;
+mod sound;
 mod statistics;
 mod sysstatus;
 mod tls;
@@ -325,6 +326,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         reports: reports.clone(),
         archive: archive::Archive::new(live.clone()),
         exports: export::Exports::new(live.clone(), data.join("exports")),
+        sounds: sound::Sounds::new(live.clone()),
         ptz: ptz::Ptz::new(live.clone()),
         wall: wall::Wall::new(store.clone(), conn.clone()),
         live,
@@ -394,7 +396,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         // The sockets end by themselves now, each through its own closing (a moving camera is told
         // to stop, a view gets its entry in Activity), while the listener lets its connections go.
         let asked = std::time::Instant::now();
-        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT));
+        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT));
         let _ = sockets_ended.send(asked);
     });
     crate::info!("listening {} encrypted={}", log::kv("address", &format!("{}://{address}", if plain { "http" } else { "https" })), !plain);

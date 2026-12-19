@@ -31,6 +31,8 @@ const CELLS_AT_MOST: usize = 64;
 /// and for a recording with a press of a button: it stays far below both.
 const TIMELINES_A_MINUTE: u32 = 120;
 const SEQUENCES_A_MINUTE: u32 = 60;
+/// The page asks which cameras have a microphone once for the cameras it shows anew.
+const MICROPHONES_A_MINUTE: u32 = 120;
 /// Recordings are not asked for before 2000-01-01, nor for more than a day ahead of now.
 const EARLIEST_MS: i64 = 946_684_800_000;
 const AHEAD_MS: i64 = 86_400_000;
@@ -886,6 +888,69 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
         })
     });
     crate::archive::upgrade(app.archive.clone(), who, own, cameras, time, reason, &headers, app.secure, allowed, lift, ws)
+}
+
+/// `GET /api/viewing/sound?cameras=id,id`: which of these cameras have a microphone this user may
+/// listen to: the first one Milestone relates to the camera that is enabled and that they may read.
+pub async fn microphones(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    super::not_too_often(&me.user, "microphones", MICROPHONES_A_MINUTE)?;
+    let ids = cameras_asked(q.get("cameras").map_or("", String::as_str))?;
+    let seen = me.sees(&app, false).await;
+    let asked = ids.into_iter().filter(|id| may(&seen, id, |s| &s.cameras)).map(|id| {
+        let (app, me) = (app.clone(), me.clone());
+        async move {
+            let found = app.sounds.microphone(&me.client, &me.user, &id).await;
+            (id, found)
+        }
+    });
+    let found: Vec<_> = futures::StreamExt::collect(futures::StreamExt::buffer_unordered(futures::stream::iter(asked), 4)).await;
+    let mut out = serde_json::Map::new();
+    for (id, found) in found {
+        match found {
+            Ok(Some((_, name))) => {
+                out.insert(id, json!(name));
+            }
+            Ok(None) => {}
+            Err(e) => crate::warn!("the microphone of a camera could not be read camera={id} {}", crate::log::kv("said", &e.message)),
+        }
+    }
+    Ok(Json(json!({ "microphones": out })))
+}
+
+/// `GET /api/sound/{camera}`: the WebSocket with the sound of a camera's microphone, live, or with
+/// `recorded=1` what was recorded of it. It is fetched with the user's own token, so the recording
+/// server refuses a microphone they may not listen to; the right to the camera is asked here.
+pub async fn sound(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(camera): Path<String>, Query(q): Query<HashMap<String, String>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
+    let id = match camera_id(&camera) {
+        Ok(id) => id,
+        Err(refused) => return refused.into_response(),
+    };
+    let recorded = q.get("recorded").is_some_and(|v| v == "1");
+    if recorded && super::reasons::asked(&app, &me) && super::reasons::given(q.get("reason").map(String::as_str)).is_none() {
+        return crate::archive::refuse_without_reason(who, super::reasons::ARCHIVE_FIRST, &headers, app.secure, ws);
+    }
+    let right: fn(&Visible) -> &HashSet<String> = if recorded { |s| &s.playback } else { |s| &s.live };
+    if !may(&me.sees(&app, false).await, &id, right) {
+        return fail(StatusCode::FORBIDDEN, if recorded { NO_PLAYBACK } else { super::NO_LIVE }).into_response();
+    }
+    let microphone = match app.sounds.microphone(&me.client, &me.user, &id).await {
+        Ok(Some((microphone, _))) => microphone,
+        Ok(None) => return not_found("A microphone of this camera that you may listen to").into_response(),
+        Err(e) => return fail(StatusCode::BAD_GATEWAY, super::said(&e)).into_response(),
+    };
+    let token = cookie(&headers);
+    let own = super::presets::token_of(&me);
+    let (app_of, camera, same) = (app.clone(), id.clone(), microphone.clone());
+    let allowed: crate::live::Allowed = Arc::new(move || {
+        let (app, me, id, token, same) = (app_of.clone(), me.clone(), camera.clone(), token.clone(), same.clone());
+        Box::pin(async move {
+            me.still_signed_in(&app, token.as_deref())
+                && may(&me.sees(&app, false).await, &id, right)
+                // A Milestone that does not answer is no refusal.
+                && app.sounds.microphone(&me.client, &me.user, &id).await.map_or(true, |now| now.is_some_and(|(now, _)| now == same))
+        })
+    });
+    crate::sound::upgrade(app.sounds.clone(), who, own, id, microphone, recorded, &headers, app.secure, allowed, ws)
 }
 
 /// `GET /api/archive/timelines?cameras=id,id&from=ms&to=ms&count=n`: where each of these cameras
