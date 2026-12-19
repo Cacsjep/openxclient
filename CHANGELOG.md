@@ -11,25 +11,14 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **Items on maps**: Inputs, outputs, events, microphones, speakers, servers and plug-in items can be placed on a map; outputs and events can be used from it.
-- **Icons on maps**: The icon of an item can be changed, for one or for all of its kind.
-- **Names on maps**: The name of an item can stand above, below, left or right of it.
-- **Larger pictures on maps**: Resting on a camera shows a large live picture, and a press opens it at full size.
-- **Default view of a floor plan**: A floor plan can open at a chosen zoom and place, and one press goes back to it.
-- **Saved positions**: Positions of a map can be saved, opened with a press and used by links, with a way back to the last position; links can also lead back or home.
-- **New version notice**: Administrators see when a new version is out, what is new in it and the link to the installer; the daily check can be switched off.
-- **Terms of use**: The terms are shown once, before the first setup or to the first administrator after the update.
-- **Port in the settings**: Administrators can change the port of the page under Connection, without a restart.
-- **Map areas**: Areas can be drawn on a map and a press on one opens the cameras inside as a live grid.
-- **Geographic maps**: Maps can be drawn on a world map from the active tile server, with clustered items, view cones in metres, links and a search box.
-- **Cameras from Smart Map**: All cameras placed in Milestone's Smart Map can be added to a geographic map at once, with their view cones.
-- **Base maps**: Users can switch a geographic map between the tile servers an administrator offers, such as streets and satellite.
-- **Own tile servers**: A map can use a tile server in your own network, also over http or with a self-signed certificate, and one named in a Smart Client profile; it is tested before it is saved.
-- **Floor plans**: Administrators can draw floor plans with cameras, view cones and links, share them with roles and open them in Viewing.
+- **Maps**: Floor plans and geographic maps with cameras and other items, shared with roles and opened in Viewing.
+- **New version notice**: Administrators see when a new version is out.
+- **Terms of use**: The terms are shown once, before the first setup or after the update.
+- **Port in the settings**: Administrators can change the port of the page under Connection.
 
 ### Fixed
 
-- **Retrieve from camera**: Recordings are no longer requested from a camera that is offline, which left a task that never ended.
+- **Retrieve from camera**: Recordings are no longer requested from a camera that is offline.
 
 ## [0.6.0] - 2026-12-18
 
