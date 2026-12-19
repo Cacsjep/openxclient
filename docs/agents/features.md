@@ -141,10 +141,9 @@ The next plan, in this order:
 
 Also planned, without an order yet (owner, 2026-12-19): the permissions of a role per item beyond devices (tabs PTZ to MIP), the presets
 stored in a camera taken over (`GetDevicePresets`, 6.13: measure first), a recording server deleted (its name is changed already; section 7), an evidence lock
-extended or shortened, metadata search, bookmarks searched and listed, search for motion, people and vehicles, export as AVI.
+extended or shortened, metadata search, bookmarks searched and listed, export as AVI.
 
-Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), the Management Client
-profile of a role ([D] Milestone's public reference of Config REST names neither the field nor the profiles), a test e-mail of a notification profile, generic events with
+Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion, people and vehicles (is there a documented interface?), a test e-mail of a notification profile, generic events with
 Search and Match, their data sources, CPU, memory and network of the servers through the Status API.
 
 To try against a real system (throwaway objects only, section 7; each needs the owner's word before it starts):
@@ -156,6 +155,8 @@ To try against a real system (throwaway objects only, section 7; each needs the 
    stopped, once it is online.
 5. A view with a cell of an unknown plug-in type (6.13) opened in the Smart Client: does it stay blank, say the plug-in is
    missing, or crash? The owner looks; the view is made for it in a private group and deleted afterwards.
+
+Not possible yet: the Management Client profile of a role ([D] Milestone's public reference of Config REST names neither the field nor the profiles; SOAP not looked into).
 
 Not wanted for now: weekly and monthly schedules of an archive, a reserved PTZ session, feedback of the motion detection on the camera page (level bar and overlay; 6.12), the 2-step method of each user at the mobile server (6.10), making of Smart Client
 profiles, buttons in the live picture for outputs and user-defined events, Milestone's other Tools > Options (`toolOptions`; of that dialog only the external identity provider), image settings of a camera, maps (perhaps later), load of the

@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
 ### Added
 
 - **Sound**: You can listen to the microphone of a camera, live and with its recordings, and export it with the video; see the docs for the limits.
