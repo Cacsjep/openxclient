@@ -399,7 +399,7 @@ pub async fn remove_recorder(State(app): State<App>, Extension(me): Extension<Me
     if asked.name.trim().is_empty() || asked.name.trim() != name.trim() {
         return Err(bad("This is not the name of the recording server. Nothing was deleted."));
     }
-    storagetasks::all_left_alone(&app, client, &id)?;
+    let _changing = storagetasks::changing_all(&app, client, &id)?;
     // Sent once: a second one would find nothing and call the first a failure.
     let result = match client.call(Method::DELETE, &format!("recordingServers/{id}"), None).await {
         Ok(started) => follow(&app.store, client, app.conn.client().as_deref(), &started, Duration::from_secs(600), "Deleting the recording server", (&who, &name)).await.map(|_| ()),
@@ -510,8 +510,8 @@ pub(crate) fn shrinks(now: &Value, asked: &Value) -> Option<String> {
 pub async fn update_storage(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(mut asked): Json<Value>) -> R {
     let id = guid(&id, STORAGE.this)?;
     let confirmed = asked.as_object_mut().and_then(|o| o.remove("confirm")) == Some(json!(true));
+    let _changing = storagetasks::changing(&app, &me.client, &id)?;
     let now = me.client.item("storages", &id).await.map_err(gone(STORAGE.this))?;
-    storagetasks::left_alone(&app, &me.client, &id)?;
     if let Some(what) = shrinks(&now, &asked).filter(|_| !confirmed) {
         return Err(ApiError(StatusCode::CONFLICT, json!({ "error": what, "needsConfirm": true })));
     }
@@ -530,8 +530,8 @@ pub(super) async fn storage_of(client: &Milestone, id: &str) -> Result<(Value, S
 pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, body: axum::body::Bytes) -> R {
     let id = guid(&id, STORAGE.this)?;
     let client = &*me.client;
+    let _changing = storagetasks::changing(&app, client, &id)?;
     let (storage, recorder) = storage_of(client, &id).await?;
-    storagetasks::left_alone(&app, client, &id)?;
     let name = text(&storage, "name");
     if storage["isDefault"] == true {
         return Err(conflict(format!("“{name}” is the default storage of its recording server. Make another storage the default first.")));
@@ -556,7 +556,7 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
 pub async fn default_storage(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
     let id = guid(&id, STORAGE.this)?;
     let client = &*me.client;
-    storagetasks::left_alone(&app, client, &id)?;
+    let _changing = storagetasks::changing(&app, client, &id)?;
     let (storage, recorder) = storage_of(client, &id).await?;
     if storage["isDefault"] == true {
         return done();

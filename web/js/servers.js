@@ -420,15 +420,28 @@ export function recorderFrame(left, id, o = {}) {
     // A failover server chosen or taken away: the warning above follows. Not while the port is typed.
     linked: (part, path) => part === F && path[1] !== 'failoverPort',
     asks: (changes) => (changes.some((c) => c.part === F && c.path.includes('failoverPort')) ? 'The recording server uses the new failover port only after it was restarted.' : '') });
-  // While a storage is moved or encrypted its state is read again now and then, as long as the page is there and nothing is typed.
+  // While a storage is moved or encrypted a small question is asked now and then: which are still at it. Only when that has
+  // changed is everything read again, and not while something is typed or nobody looks.
   let watching = null;
+  let over = false;
+  const sorted = (ids) => ids.map((x) => String(x).toLowerCase()).sort().join();
   function watch(cfg) {
     clearTimeout(watching);
-    if (!(cfg.storages || []).some((s) => s.busy || (s.archives || []).some((a) => a.busy))) return;
-    watching = setTimeout(() => { if (!side.el.isConnected) return; if (side.dirty() || document.querySelector('ak-dialog')) watch(cfg); else side.reload(); }, 15000);
+    const shown = (cfg.storages || []).flatMap((s) => [s, ...(s.archives || [])]).filter((x) => x.busy).map((x) => x.id);
+    if (!shown.length || over) return;
+    const round = async () => {
+      if (!document.hidden && !side.dirty() && !document.querySelector('ak-dialog')) {
+        let now = null;
+        try { now = (await get(`recorders/${encodeURIComponent(id)}/busy`)).busy; } catch { /* asked again in the next round */ }
+        if (over || side.cfg() !== cfg) return; // read again meanwhile: that drawing has a watch of its own
+        if (now && sorted(now) !== sorted(shown) && !side.dirty() && !document.querySelector('ak-dialog')) { side.reload(); return; }
+      }
+      watching = setTimeout(round, 15000);
+    };
+    watching = setTimeout(round, 15000);
   }
   side.reload();
-  return { el: split(left, side.el), dirty: side.dirty, save: side.save };
+  return { el: split(left, side.el), dirty: side.dirty, save: side.save, stop: () => { over = true; clearTimeout(watching); } };
 }
 
 // ---------- the folders: recording servers, failover servers, mobile servers

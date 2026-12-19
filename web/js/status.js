@@ -767,5 +767,5 @@ export function recorderPage(main, { chrome, param, frame = null }) {
     await cameras;
     return last && !last.ready ? 1000 : EVERY;
   });
-  return { update: () => true, dirty: side?.dirty, save: side?.save, stop: () => { loop.stop(); wall.stop(); } };
+  return { update: () => true, dirty: side?.dirty, save: side?.save, stop: () => { loop.stop(); wall.stop(); side?.stop(); } };
 }

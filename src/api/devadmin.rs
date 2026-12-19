@@ -289,6 +289,11 @@ fn first_time(about: String) -> bool {
     WARNED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(about)
 }
 
+/// Whether somebody waits for the end of this task.
+pub(super) fn followed(task: &str) -> bool {
+    FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|all| all.contains(task))
+}
+
 pub(super) struct Followed(String);
 
 impl Followed {
@@ -423,14 +428,20 @@ async fn follow_whole(store: &Store, client: &Milestone, service: Option<&Milest
     store.task_opened(task, what, client.base(), by.0, by.1);
     let began = Instant::now();
     let mut warned = false;
+    let mut refused: Option<Instant> = None; // since when every question was refused
     let ended = loop {
         tokio::time::sleep(pause(began.elapsed())).await;
         match client.poll(&format!("tasks/{task}")).await {
             Ok(now) if !still_running(now["data"]["state"].as_str()) => break now["data"].clone(),
-            Ok(_) => {}
+            Ok(_) => refused = None,
             Err(e) if e.status == Some(404) => {
                 store.task_closed(task);
                 return Err(unknown(format!("{what}: Milestone no longer has the record of this task, so the outcome is unknown. Look in Management Client before trying again."), "unknown"));
+            }
+            // A login that may not ask (any more) is not asked with for days: the timer goes on, with the login of then.
+            Err(e) if matches!(e.status, Some(400..=499)) && refused.get_or_insert_with(Instant::now).elapsed() > REFUSED_FOR => {
+                crate::warn!("task {task} ({what}) is left to the timer, as Milestone refuses to say how it is: {}", e.message);
+                return Err(unknown(format!("{what}: Milestone does not say how it is, so the outcome is unknown. Look in Management Client before trying again."), "running"));
             }
             // One answer that did not come says nothing about the task: asked again until the time is up.
             Err(e) if !warned => {
@@ -481,16 +492,20 @@ async fn clean_up(store: &Store, client: &Milestone, task: &str) -> bool {
 /// How long a task that never ends, or never lets itself be cleaned up, is tried.
 const TASK_GIVEN_UP: chrono::Duration = chrono::Duration::days(7);
 
+/// How long a task is followed whose state Milestone refuses to tell, and how old one is of which the timer then says so.
+const REFUSED_FOR: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 600 });
+const REFUSED_LEFT: chrono::Duration = chrono::Duration::minutes(15);
+
 /// How a task ended that nobody waited for any more, for Activity: said once, under the name of
 /// who asked for it, before its record is cleaned up. What Milestone says about a failure may
 /// repeat a login the record holds: never written down.
-/// `undone`: it ended like one that went well, and what it was for is not so.
+/// `undone`: what to say instead, when it ended like one that went well and what it was for is not so, or nobody can know.
 fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>, undone: Option<String>) {
     let about = if task.about.is_empty() { task.what.clone() } else { format!("{} ({})", task.what, task.about) };
     let stopped = stopping_task(&task.id, false);
     let (said, fine) = match ended {
         Some(_) if stopped => ("was stopped".to_string(), true),
-        Some(_) if undone.is_some() => (undone.unwrap_or_default(), false),
+        _ if undone.is_some() => (undone.unwrap_or_default(), false),
         None => ("Milestone no longer has the record of this task: how it ended stays unknown".to_string(), false),
         Some(e) if went_well(e["state"].as_str()) => ("went well in the end".to_string(), true),
         Some(e) => (format!("failed in the end ({}): {}", e["state"].as_str().unwrap_or("no state"), reason_without_secrets(e)), false),
@@ -510,7 +525,7 @@ fn tell_ended(store: &Store, task: &OpenTask, ended: Option<&Value>, undone: Opt
 pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chrono::DateTime<chrono::Utc>) {
     for id in store.open_tasks().into_iter().map(|t| t.id) {
         let id = id.as_str();
-        if FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|all| all.contains(id)) {
+        if followed(id) {
             continue;
         }
         // As it is now: a round takes a while, and whoever followed this task when it began may
@@ -538,6 +553,10 @@ pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chro
             Err(e) if e.status.is_none_or(|status| status >= 500) => continue, // Milestone is away
             // A refusal (400, 403) does not go away by itself: tried until the task is given up.
             Err(e) => {
+                // A storage is not left alone for a week on that: said, and free to be changed again.
+                if !task.told && !task.subject.is_empty() && at - task.since > REFUSED_LEFT {
+                    tell_ended(store, &task, None, Some("Milestone refuses to say how it is, so how it ends stays unknown. Look in Management Client".into()));
+                }
                 if first_time(format!("asked {id}")) {
                     crate::warn!("Milestone does not say how task {id} ({}) is, trying on for a week: {}", task.what, e.message);
                 }
@@ -548,7 +567,11 @@ pub(super) async fn clean_left_tasks(store: &Store, client: &Milestone, at: chro
             Ok(now) if still_running(now["data"]["state"].as_str()) => false,
             Ok(now) => {
                 if !task.told {
-                    let undone = if went_well(now["data"]["state"].as_str()) { super::storagetasks::undone(client, &task.subject).await } else { None };
+                    let undone = match went_well(now["data"]["state"].as_str()) {
+                        true => super::storagetasks::undone(client, &task.subject).await,
+                        false => Ok(None),
+                    };
+                    let Ok(undone) = undone else { continue }; // Milestone is away: read back in the next round
                     tell_ended(store, &task, Some(&now["data"]), undone);
                 }
                 clean_up(store, client, id).await
@@ -734,11 +757,16 @@ fn may_not_be_stopped(kind: &str) -> Option<&'static str> {
     let kind = kind.to_lowercase();
     if kind.contains("firmware") {
         Some("A firmware update is not stopped: the device could be left without a working firmware.")
-    } else if kind.contains("encrypt") || (kind.contains("move") && (kind.contains("storage") || kind.contains("archive"))) {
+    } else if works_on_storage(&kind) {
         Some(STORAGE_NOT_STOPPED)
     } else {
         None
     }
+}
+/// Whether a task of this type moves or encrypts a storage or an archive.
+pub(super) fn works_on_storage(kind: &str) -> bool {
+    let kind = kind.to_lowercase();
+    kind.contains("encrypt") || (kind.contains("move") && (kind.contains("storage") || kind.contains("archive")))
 }
 const STORAGE_NOT_STOPPED: &str = "Moving or encrypting a storage is not stopped: recordings could be lost.";
 

@@ -2409,8 +2409,7 @@ async fn camera_storage(State(app): State<App>, Extension(Who(who)): Extension<W
     let to_name = named(&to).ok_or_else(|| bad("This storage does not belong to the recording server of the camera."))?;
     let name = camera["name"].as_str().unwrap_or(&id).to_string();
     let said = format!("{name}: storage: {} -> {to_name}", named(&from).unwrap_or_else(|| from.clone()));
-    storagetasks::left_alone(&app, &client, &from)?;
-    storagetasks::left_alone(&app, &client, &to)?;
+    let _changing = (storagetasks::changing(&app, &client, &from)?, storagetasks::changing(&app, &client, &to)?);
     // Followed for half a minute. A task that still runs then is left alone: when it has ended,
     // Activity gets a second entry with how, and its record is cleaned up (`clean_left_tasks`).
     let result = match client.change_recording_storage(&id, &to).await {
@@ -3473,6 +3472,7 @@ pub fn routes() -> Router<App> {
         .route("/api/servers", get(servers::list))
         .route("/api/recorders/{id}", get(servers::recorder).put(servers::update_recorder).delete(servers::remove_recorder))
         .route("/api/recorders/{id}/storages", post(servers::add_storage))
+        .route("/api/recorders/{id}/busy", get(storagetasks::busy))
         .route("/api/recorders/{id}/{part}", put(servers::update_recorder_part))
         .route("/api/storages/{id}", put(servers::update_storage).delete(servers::remove_storage))
         .route("/api/storages/{id}/move", post(storagetasks::move_storage))
@@ -6201,6 +6201,9 @@ mod tests {
             }
             match path.as_str() {
                 "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "tasks/41" if disk.0["refuses"] == true => (403, "{}".into()),
+                "tasks" => (200, json!({ "array": if disk.0["others"] == true { vec![json!({ "taskType": "MoveRecordingStorage", "state": "InProgress", "relations": { "self": { "type": "tasks", "id": "77" } } })] } else { vec![] } }).to_string()),
+                p if p == format!("storages/{MAIN}") && disk.0["away"] == true => (503, "{}".into()),
                 "tasks/41" => (200, json!({ "data": { "id": "41", "taskType": "Unheard", "displayName": "A task", "state": if disk.2 { "Completed" } else { "InProgress" } } }).to_string()),
                 p if p.starts_with("tasks/41?task=") => (200, json!({ "state": "Success" }).to_string()),
                 p if p == format!("storages/{MAIN}") => (200, json!({ "data": disk.0 }).to_string()),
@@ -6300,7 +6303,45 @@ mod tests {
         both.sort_unstable();
         assert_eq!(both, [200, 409]);
         assert!(post(moved.clone(), json!({ "diskPath": "L:\\Lost", "confirm": true })).await.0 >= 500);
-        assert_eq!(post(moved.clone(), json!({ "diskPath": "K:\\Video", "confirm": true })).await.0, 409);
+        // Until Milestone works on no storage any more: then it was never begun, or has ended.
+        let busy = || async move { ask_json(at, "GET", &format!("/api/recorders/{NORTH}/busy"), &me, "").await.1["busy"].clone() };
+        disk.lock().unwrap().0["others"] = json!(true);
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!((post(moved.clone(), json!({ "diskPath": "K:\\Video", "confirm": true })).await.0, busy().await), (409, json!([MAIN])));
+        disk.lock().unwrap().0["others"] = json!(false);
+        for _ in 0..80 {
+            if busy().await == json!([]) { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(busy().await, json!([]));
+
+        // Milestone is away when the timer reads back: nothing is said before it answers.
+        left();
+        (disk.lock().unwrap().0["diskPath"], disk.lock().unwrap().0["away"]) = (json!("H:\\Video"), json!(true));
+        let before = last();
+        devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now()).await;
+        assert_eq!((last(), app.store.open_tasks().len()), (before, 1));
+        disk.lock().unwrap().0["away"] = json!(false);
+        for _ in 0..40 {
+            devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now()).await;
+            if app.store.open_tasks().is_empty() { break; }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        assert!(last().2 && last().0 == "Task ended" && last().1.contains("went well in the end"), "{:?}", last());
+
+        // Milestone refuses to say how the task is: left to the timer, which says so once, and the storage is free again.
+        disk.lock().unwrap().0["refuses"] = json!(true);
+        assert_eq!(post(moved.clone(), json!({ "diskPath": "M:\\Video", "confirm": true })).await.0, 200);
+        for minutes in [0, 20, 25] {
+            for _ in 0..60 { // until nobody follows it any more
+                if app.store.open_tasks().iter().all(|t| !devadmin::followed(&t.id)) { break; }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            devadmin::clean_left_tasks(&app.store, &client, chrono::Utc::now() + chrono::Duration::minutes(minutes)).await;
+            assert_eq!(busy().await, if minutes == 0 { json!([MAIN]) } else { json!([]) }, "{minutes}");
+        }
+        assert!(!last().2 && last().0 == "Task ended" && last().1.contains("stays unknown"), "{:?}", last());
+        assert_eq!(app.store.audit_page("stays unknown", 0, 10).1, 1);
     }
 
     #[tokio::test]
