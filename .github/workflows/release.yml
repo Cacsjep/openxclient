@@ -176,19 +176,22 @@ jobs:
             }
             throw "The page or the docs did not answer on $port (page $code, docs $docs)"
           }
-          function Rule { (netsh advfirewall firewall show rule name=OpenXClient | Out-String) }
-          # The entries in the Start menu and on the desktop of all users, as the .url files they are.
+          function Rule { (netsh advfirewall firewall show rule name=OpenXClient verbose | Out-String) }
+          # The rule is for the program of that folder, on any port.
+          function RuleIsFor($rule, $folder) { $rule -match 'LocalPort:\s+Any' -and $rule -match [regex]::Escape((Join-Path $env:ProgramFiles "$folder\openxclient.exe")) }
+          # The entries in the Start menu and on the desktop of all users.
           function Shortcuts {
             $menu = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient'
-            @((Join-Path $menu 'OpenXClient.url'), (Join-Path $menu 'OpenXClient documentation.url'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'OpenXClient.url'))
+            @((Join-Path $menu 'OpenXClient.lnk'), (Join-Path $menu 'OpenXClient documentation.lnk'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'OpenXClient.lnk'))
           }
-          function ShortcutsOpen($port, $folder) {
-            $ico = Join-Path $env:ProgramFiles "$folder\openxclient.ico"
-            if (-not (Test-Path $ico)) { throw "$ico is missing" }
+          # They start the program, which finds the port by itself.
+          function ShortcutsOpen($folder) {
+            $exe = Join-Path $env:ProgramFiles "$folder\openxclient.exe"
             foreach ($file in Shortcuts) {
               if (-not (Test-Path $file)) { throw "$file is missing" }
-              $text = Get-Content $file -Raw
-              if ($text -notmatch [regex]::Escape("URL=https://localhost:$port/") -or $text -notmatch [regex]::Escape("IconFile=$ico")) { throw "$file is not as expected: $text" }
+              $link = (New-Object -ComObject WScript.Shell).CreateShortcut($file)
+              $arguments = if ($file -like '*documentation.lnk') { '--open docs' } else { '--open' }
+              if ($link.TargetPath -ne $exe -or $link.Arguments -ne $arguments) { throw "$file is not as expected: $($link.TargetPath) $($link.Arguments)" }
             }
           }
           function Products { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'OpenXClient' }) }
@@ -223,9 +226,9 @@ jobs:
           DataIsSafe 1
           if (-not (Test-Path (Join-Path (Aside)[0].FullName 'tls\file.txt'))) { throw 'The folder that was set aside is not the planted one' }
           Set-Content (Join-Path $data 'kept.txt') 'kept'
-          ShortcutsOpen 5290 'OpenXClient'
+          ShortcutsOpen 'OpenXClient'
           $rule = Rule
-          if ($LASTEXITCODE -ne 0 -or $rule -notmatch 'LocalPort:\s+5290' -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
+          if ($LASTEXITCODE -ne 0 -or -not (RuleIsFor $rule 'OpenXClient') -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
 
           # The same version once more, as another product, with another port, the Public profile and another folder.
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
@@ -246,17 +249,17 @@ jobs:
           Install $again @('DESKTOPSHORTCUT=1') 'again2.log'
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the upgrades" }
           Answers 5391
-          ShortcutsOpen 5391 'OpenXClient elsewhere'
+          ShortcutsOpen 'OpenXClient elsewhere'
           # The upgrades kept the data folder and what is in it.
           DataIsSafe 1
           if (-not (Test-Path (Join-Path $data 'kept.txt'))) { throw 'An upgrade did not keep the data folder' }
           $rule = Rule
-          if ($rule -notmatch 'LocalPort:\s+5391' -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the second installation: $rule" }
+          if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the second installation: $rule" }
           # The product that is installed, run once more, is a repair: it keeps the port and the rule whatever is given.
           Install $again @('REINSTALL=ALL', 'REINSTALLMODE=omus', 'PORT=5392', 'FIREWALLPUBLIC=0') 'repair.log'
           Answers 5391
           $rule = Rule
-          if ($rule -notmatch 'LocalPort:\s+5391' -or $rule -notmatch 'Public') { throw "A repair changed the firewall rule: $rule" }
+          if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public') { throw "A repair changed the firewall rule: $rule" }
           # A port that is none is refused before anything is changed.
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'PORT=http' -Wait -PassThru
           if ($p.ExitCode -eq 0) { throw 'An installation with PORT=http was taken' }

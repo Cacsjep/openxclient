@@ -51,7 +51,7 @@ server) and a Milestone basic user in the Administrators role as the service acc
    management server and the service account.
 3. **Sign in.** From any computer open `https://<computer>:5290` and sign in with your own Milestone user.
 
-Settings on the `msiexec` command line: `PORT=5290`, `INSTALLFOLDER=...`, `FIREWALLPUBLIC=1` (open the port on
+Settings on the `msiexec` command line: `PORT=5290` (changed later in the page), `INSTALLFOLDER=...`, `FIREWALLPUBLIC=1` (open the port on
 networks Windows holds for public too), `DESKTOPSHORTCUT=0` (no entry on the desktop). Details, the certificate, update and uninstall:
 [Installation](site/src/content/docs/start/installation.md).
 

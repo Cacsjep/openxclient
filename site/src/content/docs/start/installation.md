@@ -47,13 +47,14 @@ Run the `.msi`. It asks no questions, and refuses a Windows before Windows 10 or
   Windows makes for this one service; it has no password and nobody can sign in with it),
 - creates the data folder `C:\ProgramData\OpenXClient` and gives it to SYSTEM, the Administrators and the account
   of the service only ([when one is there already](#a-data-folder-that-is-there-already)),
-- opens the Windows firewall for TCP port 5290 in the network profiles **Domain** and **Private** (rule
-  **OpenXClient**),
+- opens the Windows firewall for the program (TCP, whatever its port) in the network profiles **Domain** and
+  **Private** (rule **OpenXClient**),
 - adds the Start menu entries **OpenXClient** (the page) and **OpenXClient documentation** (these pages, served
   by the service itself),
 - puts **OpenXClient** (the page) on the desktop of all users.
 
-The entries open `https://localhost:<port>` in your browser, so they are of use on the computer of the service.
+The entries open `https://localhost:<port>` in your browser, with the port the service listens on at that moment, so
+they are of use on the computer of the service.
 
 ### Options on the command line
 
@@ -65,7 +66,7 @@ msiexec /i OpenXClient-<version>-win-x64.msi PORT=8443 FIREWALLPUBLIC=1 INSTALLF
 
 | Property | |
 | --- | --- |
-| `PORT=<number>` | The port of the page, a number from 1 to 65535; anything else is refused. Standard 5290. Remembered: an update keeps it, unless you give another one then. |
+| `PORT=<number>` | The port of the page, a number from 1 to 65535; anything else is refused. Standard 5290. Remembered: an update keeps it, unless you give another one then. Later you [change it in the page](#change-the-port). |
 | `FIREWALLPUBLIC=1` | The firewall rule also covers the **Public** profile. Needed on a server whose network Windows holds for public. Remembered for updates. |
 | `DESKTOPSHORTCUT=0` | No **OpenXClient** on the desktop. Remembered for updates; `DESKTOPSHORTCUT=1` with an update brings it back. |
 | `INSTALLFOLDER="<folder>"` | Where the program goes. Remembered for updates. Choose a folder that only administrators may write to: the installer runs the program with the rights of the system, and whoever can replace it gets them. |
@@ -75,7 +76,7 @@ Add `/qn` to install without windows.
 These properties take effect when OpenXClient is installed and when a **newer version** is installed
 over it. Running the installer that is already installed once more only repairs it: the port, the firewall
 rule, the folder and the desktop entry stay as they are, whatever the command line says. (An installer of the same version that was built anew replaces the installed one, like a
-newer version.) To change them for an installed version, uninstall it (the data folder stays, with
+newer version.) The port is [changed in the page](#change-the-port). To change the others for an installed version, uninstall it (the data folder stays, with
 everything in it) and install again with the property, or give the property when you install the next version.
 
 ### A data folder that is there already
@@ -200,8 +201,27 @@ A certificate the browser trusts is also what [Install as app](../install-as-app
 - A firewall between a browser and the service must let TCP 5290 (or your port) through.
 - The browser only talks to the service. The service needs to reach the management server (HTTPS, 443 unless
   changed) and every recording server (7563 unless changed).
-- To change the port later: uninstall (the data folder stays) and install again with `PORT=<new port>`, or give
-  `PORT=<new port>` when you install a newer version. Running the same installer again only repairs.
+
+### Change the port
+
+**System > OpenXClient > Connection**, **Web page**, **Port** (administrators only). The service listens on the new port at
+once, without a restart, and your page moves there by itself.
+
+- A port another program uses is refused, and so is one that browsers do not open (6000, for example). Nothing is
+  changed then.
+- **Everybody else has to open the new address**: bookmarks, links and an [installed app](../install-as-app/) lead to the
+  old one. Live pictures that are open run on until they are closed.
+- The Windows firewall of the computer needs no change. A firewall between a browser and the service does.
+- With an [external identity provider](../external-identity-provider/), add the new address to the redirect URIs at
+  Milestone first; the question before the change names it.
+- Behind a reverse proxy the page stays where it is: change the port in the proxy too.
+- What a browser keeps for the page, such as the theme, starts anew at the new port.
+
+An update keeps the port. Another `PORT=<number>` than the one you installed with wins over it.
+
+When the port is taken at a start of the service, the page is served on the port it was installed with, and
+administrators see a warning. If you cannot reach the page at all, see
+[Troubleshooting](../../help/troubleshooting/#the-page-does-not-open).
 
 ## Update
 

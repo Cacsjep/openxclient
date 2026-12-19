@@ -74,7 +74,6 @@ Status: decided by the owner on 2026-12-18; nothing built yet. For whoever build
 
 ## Next wishes of the owner (2026-12-19), not built
 
-- **Port of the page** as an option under Settings, nothing in the page or the service fixed to one port. The service account may change neither the firewall nor the registry: the installer's firewall rule would name the program instead of the port, and the shortcuts must follow.
 - **Other items**: "Add other item..." in the plus: inputs, outputs, microphones, speakers, user-defined events, servers, plug-in (MIP) items.
 - **Icon of an item** can be changed, with "Apply for all items of this kind" ticked by default.
 - **Links** back and home, beside those to a map.

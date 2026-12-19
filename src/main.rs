@@ -21,6 +21,7 @@ mod milestone;
 mod models;
 mod mslog_names;
 mod mslogs;
+mod port;
 mod privacy;
 mod ptz;
 mod recorders;
@@ -141,11 +142,13 @@ const DATA_FOLDER: &str = "OpenXClient";
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("openxclient [--listen 127.0.0.1:5290] [--data <folder>] [--http] [--reset-connection] [--service]");
+        println!("openxclient [--listen 127.0.0.1:5290] [--data <folder>] [--http] [--reset-connection] [--reset-port] [--service] [--open [docs]]");
         println!("  --listen            address and port of the page (also OXC_LISTEN)");
         println!("  --data              folder of the database, the certificate and the log (also OXC_DATA; default %ProgramData%\\OpenXClient)");
         println!("  --http              serve without encryption, for development; the default is HTTPS with tls\\cert.pem and tls\\key.pem of the data folder");
         println!("  --reset-connection  forget the stored service account, then start: the first setup is asked for again");
+        println!("  --reset-port        forget the port set in the page, then start: the port of --listen is used again");
+        println!("  --open              open the page (or, with docs, the documentation) of the installed service in the browser; for its shortcuts");
         println!("  --service           run as the Windows service {SERVICE_NAME} (set by the installer)");
         return;
     }
@@ -160,6 +163,10 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        return;
+    }
+    if let Some(at) = args.iter().position(|a| a == "--open") {
+        service::show(args.get(at + 1).is_some_and(|a| a == "docs"));
         return;
     }
     if args.iter().any(|a| a == "--service") {
@@ -271,8 +278,15 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         store.audit("", "Settings", "Stored connection removed from the command line", true);
         println!("The stored service account was removed.");
     }
+    if args.iter().any(|a| a == "--reset-port") {
+        store.try_forget_setting(port::KEY).map_err(&fail)?;
+        store.audit("", "Port changed", "The port set in the page was removed from the command line", true);
+        println!("The port set in the page was removed.");
+    }
     store.note_left_role_members();
     let address: std::net::SocketAddr = listen.parse().map_err(|_| fail(format!("'{listen}' is not an address like 0.0.0.0:5290")))?;
+    let (listener, page_port, moves) = port::at_start(&store, address).await.map_err(&fail)?;
+    let address = page_port.listen();
 
     // The certificate of the page, before anything is served. A PFX file someone put into tls\ is taken first.
     let tls = if plain {
@@ -297,7 +311,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert, &key).await.map_err(|e| fail(format!("Cannot read the certificate {} and its key: {e}", cert.display())))?;
         Some(api::Tls { data: data.clone(), config })
     };
-    let listener = tls.as_ref().map(|t| t.config.clone());
+    let certificate = tls.as_ref().map(|t| t.config.clone());
 
     let conn = Arc::new(Conn::new(store.clone()));
     let worker = Arc::new(Worker::default());
@@ -323,7 +337,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         external: Default::default(),
         secure: !plain,
         tls,
-        place: api::Place::new(data.clone(), &listen),
+        place: api::Place::new(data.clone(), page_port),
         statistics: Arc::new(statistics::Statistics::new(data.join("statistics.db"))),
     });
     {
@@ -369,30 +383,24 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     tokio::spawn(mobilestatus::run(state.clone()));
 
     let app = api::guarded(api::routes().fallback(page), &state).with_state(state);
-    let handle = axum_server::Handle::new();
-    let stopper = handle.clone();
+    let (close, closing) = tokio::sync::oneshot::channel::<()>();
     let (sockets_ended, sockets_end) = tokio::sync::oneshot::channel::<std::time::Instant>();
     tokio::spawn(async move {
         stop.await;
         let sessions = running.sessions.lock().map(|s| s.len()).unwrap_or(0);
         crate::info!("stopping: asked to stop sessions={sessions} live={} archive_sessions={} exports={} wall={} {}", running.live.figures(), running.archive.open(), running.exports.figures(), running.wall.figures(), log::kv("requests_changing_something", &api::jobs_running().join(" | ")));
-        stopper.graceful_shutdown(Some(std::time::Duration::from_secs(5)));
+        let _ = close.send(());
         // The sockets end by themselves now, each through its own closing (a moving camera is told
         // to stop, a view gets its entry in Activity), while the listener lets its connections go.
         let asked = std::time::Instant::now();
         tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT));
         let _ = sockets_ended.send(asked);
     });
-    let served = match listener {
-        None => {
-            crate::info!("listening {} encrypted=false", log::kv("address", &format!("http://{listen}")));
-            given_up_after(axum_server::bind(address), HEAD_WITHIN).handle(handle).serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| fail(format!("Cannot listen on {listen}: {e}")))
-        }
-        Some(config) => {
-            crate::info!("listening {} encrypted=true", log::kv("address", &format!("https://{listen}")));
-            given_up_after(axum_server::bind_rustls(address, config), HEAD_WITHIN).handle(handle).serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.map_err(|e| fail(format!("Cannot listen on {listen}: {e}")))
-        }
+    crate::info!("listening {} encrypted={}", log::kv("address", &format!("{}://{address}", if plain { "http" } else { "https" })), !plain);
+    let closing = async move {
+        let _ = closing.await; // dropped only when the service ends
     };
+    let served = port::serve(app, listener, certificate, moves, closing).await.map_err(|e| fail(format!("Cannot serve the page: {e}")));
     // Nobody is answered any more, but a change that is half way at Milestone is let to its end
     // (and to its entry in Activity) before everything is dropped.
     if served.is_ok() {
@@ -401,17 +409,6 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     }
     crate::info!("stopped {} uptime_s={}", log::kv("clean", &served.is_ok().to_string()), started.elapsed().as_secs());
     served
-}
-
-/// How long a connection may take to send the head of a request. The listener has no such limit of
-/// its own: anybody could hold connections open that never ask for anything.
-const HEAD_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// The server with that limit: for the first request (HTTP/2 too) and for every later one of HTTP/1.
-fn given_up_after<T>(server: axum_server::Server<std::net::SocketAddr, T>, wait: std::time::Duration) -> axum_server::Server<std::net::SocketAddr, T> {
-    let mut server = server.first_request_timeout(wait);
-    server.http_builder().http1().header_read_timeout(wait);
-    server
 }
 
 /// How long the service takes to stop at most, from the moment it is asked: the sockets first,
@@ -443,6 +440,26 @@ mod service {
     use super::SERVICE_NAME;
 
     define_windows_service!(ffi_main, service_main);
+
+    /// The port the installed service listens on now, asked of Windows: the process the service manager names, and
+    /// the port it listens on. So nothing has to be written down where a user can read it. Both are told to every
+    /// user of the computer.
+    fn port() -> Option<u16> {
+        use windows_service::service::ServiceAccess;
+        use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+        let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).ok()?;
+        let process = manager.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS).ok()?.query_status().ok()?.process_id?;
+        crate::win::listening_ports(process).first().copied().filter(|port| *port > 0)
+    }
+
+    /// Opens the page (or the documentation) of the installed service in the browser of the user: what the entries
+    /// in the Start menu and on the desktop run.
+    pub fn show(docs: bool) {
+        match port() {
+            Some(port) => crate::win::open_address(&format!("https://localhost:{port}/{}", if docs { "docs/index.html" } else { "" })),
+            None => crate::win::message(SERVICE_NAME, "The service OpenXClient is not running."),
+        }
+    }
 
     pub fn start() -> windows_service::Result<()> {
         service_dispatcher::start(SERVICE_NAME, ffi_main)
@@ -536,18 +553,6 @@ mod tests {
         // The sockets, then the requests: together never more than the bound, which is under the hint and the 30 seconds of the installer.
         assert!(SOCKETS_WAIT < STOP_WITHIN && STOP_WITHIN < STOP_HINT && STOP_HINT <= s(30));
         assert_eq!((left_for_requests(Some(s(0))), left_for_requests(Some(s(10))), left_for_requests(Some(s(40))), left_for_requests(None)), (s(25), s(15), s(0), s(14)));
-    }
-
-    #[tokio::test]
-    async fn a_connection_that_never_ends_the_head_of_its_request_is_closed() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let handle = axum_server::Handle::new();
-        let server = given_up_after(axum_server::bind(std::net::SocketAddr::from(([127, 0, 0, 1], 0))), std::time::Duration::from_millis(200)).handle(handle.clone());
-        tokio::spawn(server.serve(axum::Router::<()>::new().into_make_service()));
-        let mut slow = tokio::net::TcpStream::connect(handle.listening().await.unwrap()).await.unwrap();
-        slow.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nX: ").await.unwrap();
-        let mut said = vec![];
-        tokio::time::timeout(std::time::Duration::from_secs(5), slow.read_to_end(&mut said)).await.expect("the connection is closed").ok();
     }
 
     #[test]

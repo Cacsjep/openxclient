@@ -25,6 +25,10 @@
 | Cookie `__Host-` over HTTPS; nosniff; no redirects followed | Cheap, and each closes a door. |
 | No `Strict-Transport-Security` header | A browser holds it for the whole host name on every port; the host is usually the management server, whose pages over plain HTTP it would break. |
 | Firewall rule for the Domain and Private profiles only; `FIREWALLPUBLIC=1` adds Public | A laptop on a public network does not offer the page; a stand-alone server whose network Windows holds for public is reached again by a choice. |
+| The firewall rule names the program, not the port | Owner's wish: the port is changed in the page, and the service account may not change the firewall. |
+| The port is changed at once, not at the next start | The new port is bound before anything is stored, so a port that cannot be had costs nothing; the service account cannot restart the service. |
+| A port set in the page stands in for one port of `--listen`, and falls back to it | An upgrade keeps it, a new `PORT=` wins, and a port that is taken at the start locks nobody out (`--reset-port` forgets it). |
+| The shortcuts start `openxclient.exe --open`, which asks Windows for the port the service listens on | The data folder is closed to users. A registry key or file for the port would need rights of its own and could be wrong or planted; Windows' answer is neither. |
 | Installer: a value on the command line wins over the remembered one; the same version built anew upgrades | What is typed is what is meant; two products of one name must not stand side by side. |
 | Installer: a data folder that cannot be trusted is renamed aside and a new one made, without a question; nothing is deleted | Owner's decision (2026-12-16): anybody can make a folder under `%ProgramData%`; the installation goes on, and what was there can be looked at. |
 | Installer is not signed | No certificate for the first release; documented for users. |

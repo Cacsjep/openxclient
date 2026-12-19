@@ -583,7 +583,7 @@ export function settingsPage(main, { chrome, signOut }) {
   const body = h('div', {});
   // Each part is a card that is filled by itself.
   const part = () => h('div', { class: 'set-part' });
-  const [logging, support] = [part(), part()];
+  const [logging, support, web] = [part(), part(), part()];
   fill(main, body);
 
   // The recording servers are asked only when "Check" is pressed: opening this page costs Milestone nothing.
@@ -710,9 +710,35 @@ export function settingsPage(main, { chrome, signOut }) {
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Check Milestone every'), every),
         outcome, h('div', { class: 'bar end' }, save)], { icon: 'user' }),
       card('Recording servers', recorders, { icon: 'server', side: check }),
-      cert, logging, support,
+      web, cert, logging, support,
       card('Signed in', h('div', { class: 'row' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, S.user || '')), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')), { icon: 'shield' })));
   };
+  // ---- the port of the page: the service listens on another one at once, and this page goes there
+  const loadPort = async () => {
+    const now = await get('settings/port');
+    const port = h('ak-number', { 'aria-label': 'Port', value: now.port, min: 1, max: 65535, step: 1 });
+    const save = h('button', { class: 'pill primary', type: 'button' }, 'Save');
+    save.addEventListener('click', async () => {
+      const wanted = Number(port.value);
+      const there = new URL(location.href);
+      if (now.direct) there.port = String(wanted);
+      let done = null;
+      if (wanted !== now.port) {
+        if (!(await confirmDialog(now.direct ? `Everybody opens OpenXClient at ${there.origin} from then on.` : `The service listens on port ${wanted} from then on. What passes requests on to it has to be changed too.`, { title: `Change the port to ${wanted}?`, ok: 'Change port',
+          body: now.external && now.direct ? h('ak-banner', { kind: 'warn' }, `Signing in through the identity provider works there only when ${there.origin}/index.html is among the redirect URIs for web clients in the Management Client.`) : null,
+          run: async () => { done = await put('settings/port', { port: wanted }); } }))) return;
+      } else await run(async () => { done = await put('settings/port', { port: wanted }); }, 'Port saved');
+      if (done?.follow) {
+        fill(main, h('ak-empty', { kind: 'loading', heading: `OpenXClient moves to ${there.origin}` }));
+        location.assign(there);
+      } else if (done) {
+        await refreshStatus();
+        await loadPort();
+      }
+    });
+    fill(web, card('Web page', [h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Port'), port), h('div', { class: 'bar end' }, save)]));
+  };
+
   // ---- the log: how much it says and how large it gets
   const loadLogging = async () => {
     const now = await get('log/settings');
@@ -782,6 +808,7 @@ export function settingsPage(main, { chrome, signOut }) {
 
   run(load);
   loadCert();
+  run(loadPort);
   run(loadLogging);
   return { update: () => true };
 }

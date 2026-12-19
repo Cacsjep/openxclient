@@ -57,6 +57,7 @@ mod loginproviders;
 mod logcsv;
 mod overall;
 mod patrols;
+mod port;
 mod presets;
 pub(crate) mod reasons;
 pub(crate) mod servers;
@@ -404,16 +405,16 @@ impl AppState {
     }
 }
 
-/// The data folder, the address the page is served at, and when the service started.
+/// The data folder, the port the page is served at, and when the service started.
 pub struct Place {
     pub data: PathBuf,
-    pub listen: String,
+    pub port: crate::port::Port,
     pub started: (Instant, chrono::DateTime<Local>),
 }
 
 impl Place {
-    pub fn new(data: PathBuf, listen: &str) -> Place {
-        Place { data, listen: listen.to_string(), started: (Instant::now(), Local::now()) }
+    pub fn new(data: PathBuf, port: crate::port::Port) -> Place {
+        Place { data, port, started: (Instant::now(), Local::now()) }
     }
 }
 
@@ -732,6 +733,11 @@ async fn known_name(app: &AppState, name: &str) -> bool {
 fn host_port(text: &str) -> Option<(String, Option<u16>)> {
     let a: axum::http::uri::Authority = text.parse().ok()?;
     (!a.host().is_empty() && !a.as_str().contains('@')).then(|| (a.host().to_ascii_lowercase(), a.port_u16()))
+}
+
+/// The host and port the browser opened the page with: the address of the request over HTTP/2, else the Host header.
+fn opened_at<'a>(headers: &'a HeaderMap, uri: &'a axum::http::Uri) -> Option<&'a str> {
+    uri.authority().map(|a| a.as_str()).or_else(|| headers.get(header::HOST).and_then(|v| v.to_str().ok()))
 }
 
 /// Whether a request comes from a page of this service, or from no page at all. Checked for every
@@ -1713,7 +1719,7 @@ async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
 async fn status(State(app): State<App>, Extension(me): Extension<Me>) -> Json<Value> {
     let mut all = status_of(&app);
     if !me.admin {
-        for own in ["lastError", "lastReconcile", "nextScheduledChange", "stored"] {
+        for own in ["lastError", "lastReconcile", "nextScheduledChange", "stored", "portMissed"] {
             all[own] = Value::Null;
         }
     }
@@ -1730,6 +1736,8 @@ fn status_of(app: &AppState) -> Value {
         // Milestone does not answer and is left alone for this many seconds (the breaker).
         "milestoneWait": app.conn.client().and_then(|c| c.breaker().wait()),
         "stored": stored(app),
+        // Why the page is not on the port that was set, as a sentence.
+        "portMissed": app.place.port.missed(),
         // Another number: a page reads its data again (the shifts, a write through the service, what Milestone announced, our own things).
         "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed) + app.conn.changes() + app.store.changes(),
         "lastReconcile": app.worker.last_run.read().unwrap().map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
@@ -3573,6 +3581,7 @@ pub fn routes() -> Router<App> {
         .route("/api/log/settings", get(get_log_settings).put(put_log_settings))
         .route("/api/clientlog", post(client_log))
         .route("/api/tour/shown", post(tour_shown))
+        .route("/api/settings/port", get(port::get).put(port::put))
         .route("/api/settings/report", post(support::build))
         .route("/api/settings/report/{id}", get(support::download))
         .route("/api/reports", get(reports))
@@ -3815,7 +3824,7 @@ mod tests {
     const TOKEN: &str = "{\"access_token\":\"t\",\"expires_in\":3600}";
 
     /// Signs `user` in without asking anyone: the session `token` with a client of that user's own at `base`.
-    fn sign_in(app: &App, token: &str, user: &str, admin: bool, base: &str) -> Me {
+    pub(super) fn sign_in(app: &App, token: &str, user: &str, admin: bool, base: &str) -> Me {
         let client = Milestone::for_user(&ConnectionSettings { server_url: base.into(), username: user.into(), password: Some("x".into()), ..Default::default() }).unwrap();
         let me = Me::new(user.into(), format!("S-{user}"), admin, Arc::new(client));
         app.sessions.lock().unwrap().insert(token.into(), Session::new(me.clone(), false));
@@ -3826,8 +3835,10 @@ mod tests {
     /// an administrator, whose own client goes to `milestone` too), with the service
     /// connected to `milestone` when one is given. `whole`: with everything main.rs puts before
     /// the routes; without it `to_the_end` is left out, to see what that is there for.
-    async fn served(name: &str, milestone: Option<&str>, whole: bool) -> (App, std::net::SocketAddr) {
+    pub(super) async fn served(name: &str, milestone: Option<&str>, whole: bool) -> (App, std::net::SocketAddr) {
         let store = temp_store(name);
+        let (listener, port, moves) = crate::port::at_start(&store, "127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let address = port.listen();
         let conn = Arc::new(Conn::new(store.clone()));
         let recorders = Arc::new(crate::recorders::Recorders::new(conn.clone(), store.clone()));
         let live = crate::live::Live::new(conn.clone(), recorders.clone(), store.clone());
@@ -3850,7 +3861,7 @@ mod tests {
             external: Default::default(),
             secure: false,
             tls: None,
-            place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), "127.0.0.1:0"),
+            place: Place::new(std::env::temp_dir().join(format!("oxc-test-data-{name}")), port),
             statistics: Arc::new(crate::statistics::Statistics::new(std::env::temp_dir().join(format!("oxc-test-statistics-{name}.db")))),
         });
         if let Some(base) = milestone {
@@ -3860,9 +3871,7 @@ mod tests {
         }
         sign_in(&app, "tok", "tester", true, milestone.unwrap_or("http://127.0.0.1:9"));
         let router = if whole { guarded(routes(), &app) } else { routes().layer(axum::middleware::from_fn_with_state(app.clone(), guard)) }.with_state(app.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, router.into_make_service_with_connect_info::<std::net::SocketAddr>()).await });
+        tokio::spawn(crate::port::serve(router, listener, None, moves, std::future::pending()));
         (app, address)
     }
 
@@ -3877,7 +3886,7 @@ mod tests {
     }
 
     /// Sends one request and reads the answer: the status and the `error` of its body (or the body).
-    async fn ask(address: std::net::SocketAddr, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, String) {
+    pub(super) async fn ask(address: std::net::SocketAddr, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, String) {
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         stream.write_all(wire(address, method, path, headers, body).as_bytes()).await.unwrap();
         let mut all = String::new();
@@ -6660,7 +6669,7 @@ mod tests {
         assert_eq!(files.keys().map(String::as_str).collect::<Vec<_>>(), ["activity.csv", "db.txt", "errors.txt", "logs/client.log", "manifest.txt", "milestone.json", "open-tasks.csv", "reports.csv", "schedules.json", "system.json"]);
         assert!(std::fs::read_dir(app.place.data.join("support")).map(|d| d.count()).unwrap_or(0) == 0, "nothing is left on the disk");
         let system: Value = serde_json::from_str(&files["system.json"]).unwrap();
-        assert_eq!((&system["version"], &system["milestoneRequests"]["slots"]["atMost"], &system["settings"]["connection"]["passwordStored"], &system["settings"]["connection"]["username"], &system["listen"]["address"]), (&json!(env!("CARGO_PKG_VERSION")), &json!(6), &json!(true), &json!("service"), &json!("127.0.0.1:0")), "{system}");
+        assert_eq!((&system["version"], &system["milestoneRequests"]["slots"]["atMost"], &system["settings"]["connection"]["passwordStored"], &system["settings"]["connection"]["username"], &system["listen"]["address"]), (&json!(env!("CARGO_PKG_VERSION")), &json!(6), &json!(true), &json!("service"), &json!(app.place.port.listen().to_string())), "{system}");
         assert!(system["now_running"]["sessions"].as_array().is_some_and(|s| s.len() == 2) && system["milestoneRequests"]["breakers"].is_array() && system["os"]["version"].as_str().is_some_and(|v| v.starts_with("10.")) && system["memoryBytes"]["inUse"].as_u64() > Some(0), "{system}");
         let ms: Value = serde_json::from_str(&files["milestone.json"]).unwrap();
         assert_eq!((&ms["sites"][0]["name"], &ms["recordingServers"][0]["name"], &ms["recordingServers"][0]["version"], &ms["hardware"]["all"], &ms["cameras"], &ms["roles"], &ms["basicUsers"]), (&json!("HQ-Site"), &json!("REC-ALPHA"), &json!("26.2.0.1"), &json!(1), &json!({ "all": 2, "enabled": 1, "disabled": 1 }), &json!({ "all": 2, "members": 1 }), &json!(1)), "{ms}");

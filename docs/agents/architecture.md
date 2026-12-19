@@ -28,9 +28,10 @@ Before writing to a kind of Milestone item, read its part of section 6.
 
 | Module | Role |
 | --- | --- |
-| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start, TLS listener, static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
+| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start, `--reset-port`, `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
 | `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
 | `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
+| `api\port.rs` | `settings/port` (administrators only): `get` (`port`, `direct`: the page is opened at the service itself, no proxy between, `external`: an identity provider is set up), `put` (the change; `follow` says whether the page goes along). |
 | `api\certificate.rs` | Own certificate: read, check, replace (PEM or PFX), back to self-signed. Administrators only. |
 | `api\devadmin.rs` | Device groups; the devices of the other kinds than cameras (`edited`: the allow-list of a kind; `device`, `update_device`, `update_device_part`; 6.8); an output switched by hand (`switch_output`; 6.8); hardware scan / express scan / add / replace / move / update / password / removal; following Milestone tasks, task clean-up, the tasks Milestone is working on (`running`). |
 | `api\viewing.rs` | Viewing mode: cameras and groups a user may see, the views of XProtect, called Views (read; new, saved, made anew, moved to another folder and deleted with the user's own login: `create_xview`, `update_xview`, `move_xview`, `delete_xview`; a drawn layout checked by `Grid::check`) and their folders, the view groups (`create_folder`, `rename_folder`, `delete_folder`: only an empty one), snapshot audit, archive and PTZ sockets, timeline and sequences, exports (start, list, cancel, download). |
@@ -85,6 +86,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
+| `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. |
 | `privacy.rs` | Privacy masks (6.12): the `PrivacyMask` header of a recording server (`from_header`, `stored_level`) and the mask of Config REST (`from_rest`), which one holds (`settle`), the words for the page (`word`, `lift_word`), the masks of Config REST kept (`Masks`), `LIFT_FOR`, `MayLift`, lifts approved by another user (`Approvals`, `APPROVED_FOR`). |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
 | `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
@@ -96,7 +98,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered`, panics, tail for the Log page (section 2.7). |
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |
 | `windows_login.rs` | The token for a Windows account (6.1): the handshake with the management server (`ask`) on one connection of its own, closed after it; the sentence of each refusal (`why_refused`, `NO_ROLE`, `NOT_OFFERED`, `NOT_CARRIED`). |
-| `win.rs` | Windows calls: the handshake of a Windows account through SSPI (`Handshake`, package Negotiate, bound to the certificate of the connection), DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type. |
+| `win.rs` | Windows calls: the handshake of a Windows account through SSPI (`Handshake`, package Negotiate, bound to the certificate of the connection), DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type, the TCP ports a process listens on (`listening_ports`), opening an address in the browser and a sentence in a window (`open_address`, `message`). |
 | `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`), the page socket (`upgrade`, `serve`). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
@@ -229,18 +231,21 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
     `Package.wxs`. While something is set aside every start of the service writes one WARN line.
   - What lies inside a trusted folder is not judged: an administrator's PFX in `tls\` must not cost the data.
   - The installed service makes a default data folder that was deleted with the same rights (`datafolder::make`).
-- Firewall rule for the Domain and Private profiles; `FIREWALLPUBLIC=1` adds Public. The firewall
+- Firewall rule for the program (`openxclient.exe`, TCP, any port), so it holds after a change of the port in the
+  page, for the Domain and Private profiles; `FIREWALLPUBLIC=1` adds Public. The firewall
   actions run from the Windows folder, so the rule goes at a removal.
 - `PORT`, `FIREWALLPUBLIC`, `DESKTOPSHORTCUT` and `INSTALLFOLDER` are remembered for upgrades; given on the command line
   of an installation or upgrade they win (put aside before `AppSearch`, put back after). Running the
-  installed MSI again is a repair and changes neither port nor profiles. An installer of the same
+  installed MSI again is a repair and changes neither port nor profiles. `PORT` is only what the service is started
+  with (`--listen 0.0.0.0:<PORT>`); a port set in the page stands in for it (settings key `port`). An installer of the same
   version built anew replaces the installed one (`AllowSameVersionUpgrades`). It refuses Windows before
   10 / Server 2016 and a `PORT` that is not a number from 1 to 65535.
 - Icon and shortcuts: `installer\openxclient.ico` (16, 24, 32, 48, 64 as 32-bit bitmaps on whole
   pixels, 256 as PNG; drawn from the numbers of `web\favicon.svg` by `installer\icon.ps1`, run again
-  only when the mark changes) is inside the exe (`build.rs`), is `ARPPRODUCTICON` and is installed
-  beside the program for the shortcuts. Shortcuts are `.url` files (`util:InternetShortcut`, target
-  `https://localhost:[PORT]/`): "OpenXClient" and, when the build carries the documentation,
+  only when the mark changes) is inside the exe (`build.rs`), from where the shortcuts have it, and is
+  `ARPPRODUCTICON`. Shortcuts start `openxclient.exe --open` (the documentation: `--open docs`): it asks Windows for
+  the process of the service and the port that process listens on, and opens `https://localhost:<port>/` in the
+  standard browser; when the service does not run a window says so. They are "OpenXClient" and, when the build carries the documentation,
   "OpenXClient documentation" in the Start menu folder "OpenXClient", and "OpenXClient" on the desktop
   of all users (`DESKTOPSHORTCUT=0` leaves it out; an upgrade does not bring it back unless
   `DESKTOPSHORTCUT=1` is given). All go at a removal; the release workflow checks the files after an
@@ -256,6 +261,9 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   is one JSON value: a new field is a serde-default field (for example a user group's `askReason`),
   not a column.
 - **Settings keys:**
+  - `port`: `{port, instead}`, the port set in the page and the port of `--listen` it stands in for. It counts only
+    while `--listen` still names that one, so a new `PORT=` at an upgrade wins; it never changes the address. The port
+    of `--listen` itself is not stored: choosing it removes the key, as `--reset-port` does.
   - `connection`: management server and service account; the password is sealed with DPAPI **for the
     account the service runs as** (prefix `u1:`). An older machine-scope value is read and sealed anew
     at the first read; one that cannot be unsealed gives one ERROR line and the first setup again,
@@ -420,6 +428,13 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   (`SETTLE`): a write already on its way on a blocking thread can make `<id>.part` anew, so what is
   left then goes into `left`; for ten minutes every tidy deletes such leftovers (`stopped`; not counted
   against `exportsMaxTotalGb` meanwhile).
+- **Change of the port** (`port.rs`, `PUT settings/port`): the new port is bound first, then stored, then the same
+  router and TLS settings are served on it and the old listener is let go. A request on its way is answered; sockets
+  that are open (live, archive, PTZ) run on at the old port until they end by themselves, and the stop of the service
+  ends them too. One change at a time. A port counts as taken also when another program has it on loopback alone:
+  Windows lets `0.0.0.0:<port>` be bound beside it ([M], Windows 10 1809), and `localhost` would lead to the other
+  program. At a start whose stored port cannot be had the service listens on that of `--listen`: one ERROR line, and
+  `portMissed` in `/api/status` (administrators), which Configuration shows as a banner.
 - **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left

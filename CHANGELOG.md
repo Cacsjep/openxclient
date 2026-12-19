@@ -7,6 +7,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+- **Port in the settings**: Administrators can change the port of the page under Connection, without a restart.
 - **Map areas**: Areas can be drawn on a map and a press on one opens the cameras inside as a live grid.
 - **Geographic maps**: Maps can be drawn on a world map from the active tile server, with clustered cameras, view cones in metres, links and a search box.
 - **Cameras from Smart Map**: Cameras placed in Milestone's Smart Map can be added to a geographic map with their view cones.

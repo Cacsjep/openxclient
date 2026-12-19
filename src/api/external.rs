@@ -201,6 +201,11 @@ async fn known(app: &AppState, fresh: bool) -> Option<Known> {
     known
 }
 
+/// Whether anybody can sign in through a provider; false too when Milestone cannot be asked.
+pub(super) async fn offered(app: &AppState) -> bool {
+    known(app, false).await.is_some_and(|k| !k.providers.is_empty())
+}
+
 /// `GET /api/signin/providers`: the providers one can sign in through, for the sign-in page. Who
 /// is not signed in learns their names and nothing else.
 pub(super) async fn providers(State(app): State<App>) -> Json<Value> {
