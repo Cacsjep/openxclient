@@ -73,6 +73,8 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
   const noEntry = () => say(h('b', {}, base?.off ? 'The map is turned off: no tile server is active.' : 'No tile server set. Add one to draw a map.'),
     S.admin ? h('button', { type: 'button', class: 'pill small', onclick: () => go('tiles') }, 'Tile Servers') : h('small', {}, `An administrator ${base?.off ? 'turns one on' : 'sets one'} under Visuals > Maps > Tile Servers.`));
 
+  const noStyle = (e) => say(h('b', {}, 'The map style could not be read.'), h('small', {}, e.message));
+
   const entryNow = () => base?.items.find((t) => t.id === chosen) || base?.items[0] || null;
   /** Draws the style of the entry now, when it is another than the one drawn. */
   async function restyleFor() {
@@ -97,7 +99,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
       attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
       if (entry) say(); else noEntry();
     } catch (e) {
-      if (!dead && mine === asked) say(h('b', {}, 'The map style could not be read.'), h('small', {}, e.message));
+      if (!dead && mine === asked) noStyle(e);
     }
   }
   /**
@@ -128,9 +130,11 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     base = learned;
     baseRead = performance.now();
     const entry = entryNow();
-    const style = await styleOf(entry);
+    // A style that cannot be read leaves a map without ground: its cameras are there, and another base map can be chosen.
+    let unread = null;
+    const style = await styleOf(entry).catch((e) => { unread = e; return emptyStyle(FLAT[theme()]); });
     if (dead) return false;
-    usedId = entry ? entry.id : `none:${theme()}`;
+    usedId = unread ? null : entry ? entry.id : `none:${theme()}`;
     try {
       map = new ml.Map({
         container: el, style, center: [10, 30], zoom: 1.5, maxZoom: ZOOM_AT_MOST, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
@@ -166,7 +170,7 @@ export function geoSurface({ moved = () => {}, based = () => {} }) {
     });
     attribution.hidden = !entry?.attribution;
     attribution.replaceChildren(h('span', {}, entry?.attribution || ''));
-    if (entry) say(); else noEntry();
+    if (unread) noStyle(unread); else if (entry) say(); else noEntry();
     if (entryNow()?.id !== entry?.id) restyleFor(); // chosen on another map while this one was made
     based();
     moved();

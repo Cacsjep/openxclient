@@ -52,7 +52,7 @@ and holds for all geographic maps; it does not depend on the light or dark theme
 ## Cameras from Smart Map
 
 If cameras are placed in Milestone's Smart Map already, open a geographic map under **Visuals > Maps**, press the plus in
-the bar on its left and choose **Add all cameras from Smart Map**. Every camera that is not on your map yet is added with its place and view cone. It is a copy: move them as you like, Smart Map stays as
+the bar on its left and choose **Add all cameras from Smart Map**. Every camera that is not on your map yet is added with its place and view cone; if there are more than the map has room for (500 cameras), none is added. It is a copy: move them as you like, Smart Map stays as
 it is, and a later change there changes nothing here.
 
 ## OpenStreetMap

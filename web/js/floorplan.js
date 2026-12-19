@@ -115,7 +115,7 @@ export function floorPlan({ map, editing = false, adds = [], pictureUrl = () => 
     clamp(y * wrap.offsetHeight - canvas.clientHeight / 2 + wrap.offsetTop, 0, Math.max(0, canvas.scrollHeight - canvas.clientHeight))];
   function homeSync() {
     if (geo) return;
-    atHome = zoom === (items.view?.zoom ?? 1);
+    atHome = Math.abs(zoom - (items.view?.zoom ?? 1)) < 0.006; // a saved zoom has two decimals
     if (atHome && items.view && zoom > 1) { const [l, t] = scrollTo(items.view); atHome = Math.abs(l - canvas.scrollLeft) < 3 && Math.abs(t - canvas.scrollTop) < 3; }
     fitBtn.disabled = atHome;
   }
