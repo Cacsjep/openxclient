@@ -63,7 +63,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     }
     if (l.gone) return toast('This map is gone.', { kind: 'warn' });
     if (l.open === false || !l.target) return toast('No access. Ask an administrator to share the linked map with you.', { kind: 'warn' });
-    if (l.target === map.id) return l.start ? plan.look(l.start) : undefined;
+    if (l.target === map.id) return l.start ? plan.go(l.start) : undefined;
     return open(l.target, l.start || null, trailOf([...trail, { id: map.id, name: map.name }]));
   };
 

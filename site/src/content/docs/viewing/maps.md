@@ -18,16 +18,18 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 - **Move and zoom.** Zoom with the mouse wheel and drag to move; **+** and **-** zoom too. The first button on the left shows
   everything again.
 - **Cameras** carry their state as a ring: one ring for online, a second one for not fully online, a dashed one for no connection.
-  Rest the pointer on one for a live picture; press it to open the picture large. **Open with timeline** on it leads to the
+  Rest the pointer on one for a live picture; press it to open the picture large. **Open as live view tab** on it leads to the
   camera's recordings, snapshots and PTZ.
-- **Numbers** on a geographic map stand for cameras that lie close together. A press zooms in on them.
+- **Numbers** on a geographic map stand for items that lie close together. A press zooms in on them. A name without room shows
+  when the pointer rests on its item.
 - **Areas** are coloured shapes. A press lists the cameras inside with their state; **Open as live grid** shows them in a
   tab of their own, up to 16 cameras.
 - **Links** open another map, with a way back at the top of the map. A lock means that the map is not shared with you.
 - **Inputs and outputs** show whether they are active. A press on an output offers to activate, deactivate or trigger it, one on
   a user-defined event to trigger it, with your own rights.
-- **Saved positions** are behind the pin button on the left, when the map has any.
-- **Search** finds what is on the map by name and, on a geographic map, your other maps. Where a search address is set,
+- **Saved positions** are behind the pin button on the left, when the map has any. After a jump, the arrow below it leads back
+  to the last position.
+- **Search** lists everything on the map, finds it by name and, on a geographic map, your other maps. Where a search address is set,
   **Enter** looks for places.
 
 ## Setting one up

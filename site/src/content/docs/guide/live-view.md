@@ -10,7 +10,7 @@ The Configuration shows cameras live wherever it shows cameras, so you see what 
 - on the page of a **camera**: that camera, large.
 
 Press a tile, or a camera in a list, to open it large; **Esc** closes it. The large picture has the button
-**Open with timeline**: recordings, the timeline, snapshots, PTZ and views are in the
+**Open as live view tab**: recordings, the timeline, snapshots, PTZ and views are in the
 [Viewing mode](../../viewing/views/).
 
 The pictures work as in the Viewing mode: the same way through the service, the same decoding, the same

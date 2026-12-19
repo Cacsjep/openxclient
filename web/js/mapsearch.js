@@ -54,7 +54,7 @@ export function searchBox({ groups, places: given = null, maps = false, onPick, 
     }
     let any = flat.length > 0;
     for (const g of groups()) {
-      const items = g.items.filter((i) => !q || plain(i.label).includes(q)).slice(0, q ? 6 : 4);
+      const items = g.items.filter((i) => !q || plain(i.label).includes(q));
       any ||= items.length > 0;
       group(g.title, items, g.title);
     }

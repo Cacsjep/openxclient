@@ -234,12 +234,11 @@ export function tileServersPage(main, { chrome }) {
       tags(...[t.allowUntrusted ? tag('warn', 'Untrusted certificate allowed') : null, t.keySet ? tag('lock', 'Key set') : null, t.geocoder ? tag('search', 'Search') : null].filter(Boolean)),
       on,
       h('button', { class: 'pill small', type: 'button', onclick: () => tileServerDialog(t) }, 'Edit'),
-      h('button', { class: 'pill small', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')));
+      h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${t.name}`, onclick: () => removeEntry(t) }, icon('trash')));
   };
   const paint = () => {
     if (!list) return fill(box, error ? h('ak-empty', { heading: error }) : h('ak-empty', { kind: 'loading', heading: 'Reading' }));
     return fill(box,
-      h('div', { class: 'ov-calm' }, icon('info', 'ov-i is-idle'), 'The service calls these addresses, never the browser. With one entry set it is used for both themes; with a light and a dark entry the map follows the theme. The service stores no tiles.'),
       list.length ? h('div', { class: 'group' }, list.map(entry)) : h('ak-empty', { heading: 'No tile server set. Add one to draw a map.' }),
       list.length && !list.some((t) => t.active) ? h('div', { class: 'mp-note' }, said('warn', 'No entry is active.', 'warn')) : null);
   };
