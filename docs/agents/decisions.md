@@ -77,6 +77,7 @@
 | After a PTZ refusal nothing is sent until the gesture ends | A held pointer must not hammer the recorder with requests it refuses. |
 | Export writes Matroska and MP4 with own muxers, without re-encoding | No ffmpeg to ship; the camera's own video stays bit for bit; every player and Chrome read it. |
 | Sound goes into the video file of its camera; G.711 and PCM as FLAC, not compressed | One file to play. Browsers and Windows do not play G.711 in MP4; FLAC loses nothing and needs a few lines here, an AAC encoder would be a dependency. Pauses are written as silence, because players go by the length of the sound. What keeps the sound out never keeps the video out: it is said. |
+| No export as AVI | Owner's decision (2026-12-19): AVI has no proper place for H.265 and AV1, nor times for single pictures; MP4 and Matroska have both. |
 | MP4 is fragmented, a fragment per group of pictures | It is written as the groups arrive, needs no index of the whole file in memory and stays readable up to the last fragment. |
 | Several cameras are one file per camera in a stored ZIP, not one file with several tracks | Every player shows a file of one camera; cameras may have different codecs; a camera that fails leaves the others. Stored, because video does not compress, and the ZIP is put together while it is sent. |
 | An export carries SHA-256 sums in `export.txt`, not a signature | A sum shows a change; a signature would need a key that a recipient can trust, which the service does not have. |

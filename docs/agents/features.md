@@ -141,7 +141,7 @@ The next plan, in this order:
 
 Also planned, without an order yet (owner, 2026-12-19): the permissions of a role per item beyond devices (tabs PTZ to MIP), the presets
 stored in a camera taken over (`GetDevicePresets`, 6.13: measure first), a recording server deleted (its name is changed already; section 7), an evidence lock
-extended or shortened, metadata search, bookmarks searched and listed, export as AVI.
+extended or shortened, metadata search, bookmarks searched and listed.
 
 Need to check (owner, 2026-12-19; `plan` `check`): XProtect 2025 R2 and 2025 R3 (2026 stays the supported version until then), search for motion, people and vehicles (is there a documented interface?), a test e-mail of a notification profile, generic events with
 Search and Match, their data sources, CPU, memory and network of the servers through the Status API.

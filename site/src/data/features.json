@@ -219,7 +219,7 @@
         { "name": "Export with audio", "client": "sc", "status": "built", "text": "The sound of the microphone related to a camera goes into its MP4 or Matroska file: AAC as recorded, G.711 and PCM as FLAC without loss. Not sound on its own.", "where": "soundtrack.rs, export.rs", "docs": "viewing/export/#sound" },
         { "name": "XProtect format (database with the Smart Client Player)", "client": "sc", "status": "missing", "plan": "not planned", "effort": "extreme", "text": "Only Milestone's .NET exporter of the MIP SDK writes it; the service would have to host .NET beside itself.", "source": "AGENTS.md 6.13 (Milestone documentation)" },
         { "name": "Signed or password-protected export", "client": "sc", "status": "missing", "plan": "not planned", "effort": "extreme", "text": "Part of the XProtect format, same reason. OpenXClient's SHA-256 sums show a change, not who made the file." },
-        { "name": "AVI", "client": "sc", "status": "missing", "plan": "planned", "effort": "medium", "text": "An own AVI writer would be needed; MP4 and Matroska play everywhere." },
+        { "name": "AVI", "client": "sc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "AVI has no proper place for H.265 and AV1 video. MP4 and Matroska hold the video of every camera that records H.264, H.265 or AV1." },
         { "name": "Timestamps and texts burnt in, cameras side by side", "client": "sc", "status": "missing", "plan": "not planned", "effort": "high", "text": "Means encoding the video again, which the service does not do." }
       ]
     },
