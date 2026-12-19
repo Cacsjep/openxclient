@@ -30,7 +30,7 @@ network address, not as `localhost`. Redirects are not followed. PMTiles files a
 ## Cameras from Smart Map
 
 If cameras are placed in Milestone's Smart Map already, open a geographic map under **Visuals > Maps**, move it to the
-part you want and press **Add cameras from Smart Map…**. It lists the cameras in sight that are not on your map yet;
+part you want, press the plus in the bar on its left and choose **Add cameras from Smart Map…**. It lists the cameras in sight that are not on your map yet;
 those you leave ticked are added with their place and view cone. It is a copy: move them as you like, Smart Map stays as
 it is, and a later change there changes nothing here.
 

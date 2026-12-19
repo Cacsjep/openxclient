@@ -310,19 +310,18 @@ export function mapPage(main, { chrome, param: id }) {
         items: cameraList().map((c) => ({ id: c.id, name: c.name || c.id, icon: 'cctv' })) });
       if (got?.length && !over) plan.addHere(got.map((c) => ({ id: c.id, name: c.name })));
     };
-    // One list for the buttons above the map and the plus in its left bar.
+    // What the plus in the left bar of the map offers.
     const adds = [
       { label: 'Add cameras…', icon: 'cctv', run: addCameras },
       item.kind === 'geo' ? { label: 'Add cameras from Smart Map…', icon: 'map', run: addFromSmartMap } : null,
       { label: 'Add a link', icon: 'link', run: () => plan.addLink({ id: plan.newId(), name: 'Link', icon: 'link', target: '', x: 0.5, y: 0.5 }) },
     ].filter(Boolean);
-    const addButtons = adds.map((a) => h('button', { class: 'pill', type: 'button', onclick: a.run }, icon(a.icon === 'map' ? 'map' : 'plus'), a.label));
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, adds, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
-    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools, addButtons),
+    fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools),
       h('div', { class: 'mp-editor' }, plan.el), edits.bar);
     edits.mark();
   }
