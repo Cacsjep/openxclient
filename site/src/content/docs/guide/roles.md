@@ -84,7 +84,8 @@ Time profiles and Smart Client profiles are chosen here. A [time profile](../rul
 ![Overall security of a role](../../../assets/screens/role-overall.png)
 
 The permissions of the role for a whole area, such as Management Server, Recording Servers, Cameras, View
-Groups, Rules or Alarms. An area your XProtect does not have is left out.
+Groups, Rules or Alarms. An area your XProtect does not have is left out. The areas of plug-ins
+are there too, named with their plug-in.
 
 - Every permission is a chip with three states. Press it to go from **Not set** to **Allow** to **Deny**.
 - Press the name of an area to set all its permissions at once.
@@ -141,6 +142,16 @@ the limit, in OpenXClient and in Milestone's clients, from the next picture on.
 Switch **Rows** from **Devices** to **Groups** to set what the role has on a device group itself. It then holds
 for every device in the group and in the groups below it, and shows there as a dashed tick. **Permissions of a role…** in the menu of a device group leads to the same place.
 
+### Items
+
+What else has permissions of its own, one by one: Smart Walls, view groups, user-defined events, Matrix, access control
+and the items of plug-ins, such as incident projects. The tree on the left shows the kinds your system has; those of
+plug-ins are under **Plug-ins**. Choose one: the table has a row per item and a column per permission, and works like that of
+**Devices**. A dashed tick comes from the role's overall security.
+
+Of view groups only those at the top have permissions; the groups inside follow them. What Management Client shows as PTZ,
+Speech and Remote Recordings are columns of the **Devices** tab.
+
 ### Claims
 
 Who signs in through an [external identity provider](../../start/external-identity-provider/) has the role when the provider
@@ -169,13 +180,9 @@ name. A view group that holds views is kept, and the page says so: "The view gro
 
 ## Not built
 
-These tabs of a role in Management Client are missing: PTZ, Speech, Remote Recordings, Smart Wall, External
-Event, View Group, Servers, Matrix, Alarms, Access Control, LPR, Incidents and MIP.
-
-- Where Milestone gives a device such a permission, for example *Speak* or *Retrieve remote recordings*, it is a
-  column of the **Devices** tab.
-- The areas as a whole can be allowed or denied under **Overall security**.
-- Permissions per single view group, Smart Wall, alarm and so on: use Management Client.
+- Permissions on a single recording server, alarm definition, rule, analytics or generic event, or LPR match list: Milestone
+  offers none to other programs. The areas as a whole can be allowed or denied under **Overall security**.
+- The number of a role's PTZ priority: use Management Client.
 - Permissions that hold only during a time profile, but for Playback.
 
 Which role may do what on which camera is also a [report](../reports/#camera-permissions).

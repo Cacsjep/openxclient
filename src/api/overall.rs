@@ -140,6 +140,12 @@ impl Readings {
         self.sent.load(Ordering::Relaxed)
     }
 
+    /// Waits for the turn of one reading: for the areas of plug-ins in the role editor too, which may be
+    /// more than those of XProtect.
+    pub(crate) async fn turn(&self) {
+        crate::milestone::turn(&self.line, self.every).await;
+    }
+
     /// One pass: the roles, then every area of every role not known yet (`again`: every one,
     /// the roles that could not be read and the areas taken for missing too), one at a time in
     /// the line of the whole service. Ends when the session whose client it reads with is over.
@@ -205,7 +211,7 @@ impl Readings {
                     break;
                 }
             }
-            crate::milestone::turn(&self.line, self.every).await;
+            self.turn().await;
             let Some(now) = client.upgrade().filter(|c| !c.gave_up()) else {
                 ended = "signed out";
                 break;

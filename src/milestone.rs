@@ -449,14 +449,30 @@ pub fn permission_seconds(requests: usize) -> u64 {
 
 /// A kind of thing permissions are given on (cameras, outputs, …) as Milestone describes it
 /// under "securitynamespaces": its actions, and the bits of each in a permission mask.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SecurityNamespace {
     pub id: String,
+    /// As Milestone shows it ("Smart Wall").
+    pub name: String,
     /// The REST resource it is about ("cameras"). Empty for the many that have none.
     pub resource_type: String,
     pub actions: Vec<(String, u64)>,
     /// The actions Milestone marks as not shown ("visible": false).
     pub hidden: Vec<String>,
+    /// Action to the name Milestone shows for it: a plug-in says "Manage" where a camera says "Edit".
+    pub shown: BTreeMap<String, String>,
+}
+
+/// A kind of item of a plug-in (MIP), as far as permissions need it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MipKind {
+    /// In small letters. Where its items take permissions it is the id of their namespace too.
+    pub id: String,
+    pub name: String,
+    pub plugin: String,
+    /// Its items take permissions: Milestone names actions for the kind (measured on 2026 R2: of
+    /// 54 kinds with items exactly these offer the task, also where a namespace exists without).
+    pub permissions: bool,
 }
 
 impl SecurityNamespace {
@@ -586,7 +602,34 @@ fn mask_of(v: &Value) -> u64 {
 fn namespaces_of(answer: &Value) -> Vec<SecurityNamespace> {
     let actions = |n: &Value| n["securityActions"].as_array().map(|a| a.iter().map(|x| (s(x, "name"), mask_of(&x["securityMask"]))).filter(|(name, bits)| !name.is_empty() && *bits != 0).collect()).unwrap_or_default();
     let hidden = |n: &Value| n["securityActions"].as_array().map(|a| a.iter().filter(|x| x["visible"].as_bool() == Some(false)).map(|x| s(x, "name")).collect()).unwrap_or_default();
-    list(answer).iter().map(|n| SecurityNamespace { id: s(n, "id").to_lowercase(), resource_type: s(n, "resourceType"), actions: actions(n), hidden: hidden(n) }).collect()
+    let shown = |n: &Value| n["securityActions"].as_array().map(|a| a.iter().map(|x| (s(x, "name"), s(x, "displayName"))).filter(|(name, shown)| !name.is_empty() && !shown.is_empty()).collect()).unwrap_or_default();
+    list(answer).iter().map(|n| SecurityNamespace { id: s(n, "id").to_lowercase(), name: shown_name(n), resource_type: s(n, "resourceType"), actions: actions(n), hidden: hidden(n), shown: shown(n) }).collect()
+}
+
+/// The name of a thing as Milestone shows it.
+fn shown_name(v: &Value) -> String {
+    let shown = s(v, "displayName");
+    if shown.is_empty() { s(v, "name") } else { shown }
+}
+
+/// Everything of one kind in a list whose groups have their own in them, whatever the depth.
+fn within(answer: &Value, groups: &str, kind: &str) -> Vec<NamedRef> {
+    fn walk(list: &[Value], groups: &str, kind: &str, out: &mut Vec<NamedRef>) {
+        for x in list {
+            if let Some(own) = x[kind].as_array() {
+                out.extend(own.iter().map(|u| NamedRef { id: s(u, "id"), name: shown_name(u) }));
+                walk(own, groups, kind, out);
+            }
+            if let Some(inner) = x[groups].as_array().filter(|_| groups != kind) {
+                walk(inner, groups, kind, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(list(answer), groups, kind, &mut out);
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|x| seen.insert(x.id.to_lowercase()));
+    out
 }
 
 /// The answer of "effectivePermissions": id in small letters (Milestone mixes the case) to mask.
@@ -746,7 +789,8 @@ pub struct Milestone {
     token: Mutex<Option<(String, Instant, Instant)>>,
     /// Read once per connection: they change with a new version of Milestone, if at all.
     namespaces: tokio::sync::OnceCell<Vec<SecurityNamespace>>,
-    /// Per kind of device ("cameras") the permissions the task takes: every one a reading named so far.
+    mip_kinds: tokio::sync::OnceCell<Vec<MipKind>>,
+    /// Per kind of device ("cameras") or item the permissions the task takes: every one a reading named so far.
     settable: std::sync::Mutex<HashMap<String, Vec<String>>>,
 }
 
@@ -1021,6 +1065,7 @@ impl Milestone {
             breaker: breaker(settings.server_url.trim().trim_end_matches('/')),
             token: Mutex::new(None),
             namespaces: tokio::sync::OnceCell::new(),
+            mip_kinds: tokio::sync::OnceCell::new(),
             settable: std::sync::Mutex::new(HashMap::new()),
         })
     }
@@ -2287,6 +2332,39 @@ impl Milestone {
         self.namespaces.get_or_try_init(|| async { Ok(namespaces_of(&self.get("securitynamespaces").await?)) }).await.map(|all| all.as_slice())
     }
 
+    /// The kinds of items the plug-ins of this Milestone have, one quick request, kept like the namespaces.
+    pub async fn mip_kinds(&self) -> Res<&[MipKind]> {
+        self.mip_kinds.get_or_try_init(|| async {
+            Ok(list(&self.get("mipKinds").await?).iter().map(|k| MipKind { id: s(k, "id").to_lowercase(), name: shown_name(k), plugin: s(k, "pluginName"), permissions: !s(k, "securityActionNames").is_empty() }).collect())
+        }).await.map(|all| all.as_slice())
+    }
+
+    /// The items of one kind of a plug-in, or of all kinds: (kind in small letters, item). Only id
+    /// and name leave this function: the payload of an item is the plug-in's own and may hold secrets.
+    pub async fn mip_items(&self, kind: Option<&str>) -> Res<Vec<(String, NamedRef)>> {
+        let path = kind.map_or("mipItems".to_string(), |k| format!("mipKinds/{k}/mipItems"));
+        // Measured on 2026 R2: the id is "Id" here, and "id" under `relations`; the kind is the parent.
+        Ok(list(&self.get(&path).await?).iter().map(|x| {
+            let of = |which: &str| x["relations"][which]["id"].as_str().unwrap_or("").to_string();
+            (of("parent").to_lowercase(), NamedRef { id: of("self"), name: shown_name(x) })
+        }).filter(|(_, x)| !x.id.is_empty()).collect())
+    }
+
+    /// The access control groups, or the units in them ([D]: no system with units was there to measure).
+    pub async fn access_control(&self, units: bool) -> Res<Vec<NamedRef>> {
+        let all = self.get("accessControlGroups?includeChildren=accessControlGroups,accessControlUnits").await?;
+        if units {
+            return Ok(within(&all, "accessControlGroups", "accessControlUnits"));
+        }
+        let mut groups: Vec<NamedRef> = list(&all).iter().map(|g| NamedRef { id: s(g, "id"), name: shown_name(g) }).collect();
+        for inner in within(&all, "accessControlGroups", "accessControlGroups") {
+            if !groups.iter().any(|g| g.id.eq_ignore_ascii_case(&inner.id)) {
+                groups.push(inner);
+            }
+        }
+        Ok(groups)
+    }
+
     /// What a role can do on everything of one namespace: id in small letters to mask. One request
     /// (about 10 ms on 2026 R2) and, unlike the task below, harmless in any number. These are the
     /// effective permissions: what is set on the device itself and what the role's overall
@@ -2335,11 +2413,17 @@ impl Milestone {
     /// a list. A device group is read the same way, with the resource of the groups: what is set
     /// on a group counts for every device in it and under it (measured on 2026 R2).
     pub async fn device_permissions(&self, resource: &str, device_id: &str, role_id: &str) -> Res<BTreeMap<String, bool>> {
+        self.permissions_on(resource, resource, device_id, role_id).await
+    }
+
+    /// The same for anything that takes the task. `kind` is what the keys are kept under: the
+    /// items of all plug-ins are one resource ("mipItems"), and each kind has permissions of its own.
+    pub async fn permissions_on(&self, kind: &str, resource: &str, device_id: &str, role_id: &str) -> Res<BTreeMap<String, bool>> {
         let params = self.task_params(&format!("{resource}/{device_id}?task=ChangeSecurityPermissions"), json!({ "userPath": { "type": "roles", "id": role_id } })).await?;
         let read: BTreeMap<String, bool> = params.into_iter().filter(|(k, _)| k != "userPath").filter_map(|(k, v)| v.as_bool().map(|b| (k, b))).collect();
         // Devices of one kind may take different permissions: the columns are all that were seen.
         let mut all = self.settable.lock().unwrap_or_else(|e| e.into_inner());
-        let known = all.entry(resource.to_string()).or_default();
+        let known = all.entry(kind.to_string()).or_default();
         for key in read.keys().filter(|k| !known.iter().any(|x| x.eq_ignore_ascii_case(k))).cloned().collect::<Vec<_>>() {
             known.push(key);
         }
@@ -2580,6 +2664,17 @@ mod pace_tests {
     }
 
     #[test]
+    fn access_control_units_are_found_in_every_group_and_unit_once() {
+        let unit = |id: &str| json!({ "id": id, "displayName": format!("Door {id}") });
+        let all = json!({ "array": [
+            { "id": "g1", "accessControlUnits": [{ "id": "u1", "name": "Building", "accessControlUnits": [unit("u2")] }], "accessControlGroups": [{ "id": "g2", "name": "Yard", "accessControlUnits": [unit("u3"), unit("U2")] }] },
+            { "id": "g3" }] });
+        let of = |kind: &str| within(&all, "accessControlGroups", kind).into_iter().map(|x| (x.id, x.name)).collect::<Vec<_>>();
+        assert_eq!(of("accessControlUnits"), [("u1".into(), "Building".into()), ("u2".into(), "Door u2".into()), ("u3".into(), "Door u3".into())]);
+        assert_eq!(of("accessControlGroups"), [("g2".to_string(), "Yard".to_string())]);
+    }
+
+    #[test]
     fn a_mask_says_which_actions_are_granted() {
         let ns = camera_namespace();
         // The id in small letters; an action without a name or without bits is none.
@@ -2602,7 +2697,7 @@ mod pace_tests {
         assert_eq!(ns.granted_of(u64::MAX, None).keys().map(String::as_str).collect::<Vec<_>>(), ["GENERIC_READ", "PLAYBACK", "VIEW_LIVE"]);
         let task = ["generic_READ".to_string(), "ADMIN_SECURITY".to_string(), "DEVICEPTZPRIORITY".to_string()];
         assert_eq!(ns.granted_of(1, Some(&task)), BTreeMap::from([("generic_READ".to_string(), true), ("ADMIN_SECURITY".to_string(), false)]));
-        let wide = SecurityNamespace { id: String::new(), resource_type: String::new(), actions: vec![("BOTH".into(), 6)], hidden: vec![] };
+        let wide = SecurityNamespace { actions: vec![("BOTH".into(), 6)], ..Default::default() };
         assert_eq!((wide.granted(2)["BOTH"], wide.granted(4)["BOTH"], wide.granted(7)["BOTH"]), (false, false, true));
     }
 

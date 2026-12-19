@@ -515,6 +515,10 @@
   .legend { display: flex; gap: 6px; margin: 0 0 10px 14px; }
   .legend .tri { cursor: default; }
   .tabbody { margin-top: 14px; }
+  /* Role, tab Items: the kinds as a tree, the chosen one as a table. */
+  .role-items { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .role-items > .tree { max-height: calc(100vh - 200px); }
+  @media (max-width: 900px) { .role-items { grid-template-columns: 1fr; } .role-items > .tree { max-height: 34vh; } }
 
   /* the times of a shift, side by side */
   .sched-row { display: flex; flex-wrap: nowrap; gap: 10px; align-items: flex-end; }
@@ -998,12 +1002,12 @@
   .tl-card-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
   .bm-form { display: flex; flex-direction: column; gap: 10px; }
   .bm-form > ak-field { width: 100%; } .bm-form > ak-field textarea { resize: none; } /* as wide as the row of times, and it keeps its size */
+  .bm-find { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .bm-find > ak-select { flex: 1; min-width: 160px; }
+  .bm-row .el-row-ic { color: var(--accent); }
   .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
   .bm-span > div { display: flex; flex-direction: column; gap: 4px; }
 
   /* The side of the Viewing mode: the cameras and views, at its foot a strip of the New alarms, and the alarms as a sheet that
-  .bm-find { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .bm-find > ak-select { flex: 1; min-width: 160px; }
-  .bm-row .el-row-ic { color: var(--accent); }
      slides up over the tree (and down again) in --t2, which the kit sets to nothing where less motion is asked for. */
   .vw-cams, .al-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
   :is(.vw-cams, .al-panel)[hidden] { display: none; }

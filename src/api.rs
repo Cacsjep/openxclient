@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::catalog;
-use crate::milestone::{Milestone, MsError, Visible, NEW_PASSWORD_FIRST};
+use crate::milestone::{Milestone, MsError, SecurityNamespace, Visible, NEW_PASSWORD_FIRST};
 use crate::models::*;
 use crate::store::Store;
 use crate::sync::{Conn, Directory, Worker};
@@ -52,6 +52,7 @@ mod tileservers;
 mod tiles;
 pub(crate) mod updates;
 mod timeprofiles;
+mod roleitems;
 mod roles;
 mod rules;
 mod licenses;
@@ -3436,6 +3437,9 @@ pub fn routes() -> Router<App> {
         .route("/api/roleeditor/devices/{resource}", get(roles::devices))
         .route("/api/roleeditor/roles/{id}/devices/{resource}", get(roles::get_effective_device_permissions).put(roles::put_device_permissions))
         .route("/api/roleeditor/roles/{id}/devices/{resource}/{device}", get(roles::get_device_permissions))
+        .route("/api/roleeditor/items", get(roleitems::kinds))
+        .route("/api/roleeditor/roles/{id}/items/{kind}", get(roleitems::get_effective).put(roleitems::put_items))
+        .route("/api/roleeditor/roles/{id}/items/{kind}/{item}", get(roleitems::get_own))
         .route("/api/roleeditor/roles/{id}/playback/{resource}/{thing}", get(roles::get_playback_limit).put(roles::put_playback_limit))
         .route("/api/roleeditor/roles/{id}/groups/{resource}", get(roles::get_groups).put(roles::put_group_permissions))
         .route("/api/roleeditor/roles/{id}/groups/{resource}/{group}", get(roles::get_group_permissions))
@@ -5513,6 +5517,112 @@ mod tests {
         let wrote = written_overall.lock().unwrap().clone();
         assert_eq!(wrote, vec![json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Allow" })], "once, in Milestone's spelling");
         assert!(audits().iter().any(|a| a == "Overall security changed: Guards: Cameras"), "{:?}", audits());
+    }
+
+    #[tokio::test]
+    async fn items_take_permissions_like_devices_and_only_those_of_their_own_kind() {
+        const ROLE: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+        const WALL: &str = "cccccccc-0000-4000-8000-000000000001";
+        const RELAY: &str = "cccccccc-0000-4000-8000-000000000002";
+        const OTHER: &str = "cccccccc-0000-4000-8000-000000000003";
+        const TOP: &str = "cccccccc-0000-4000-8000-000000000004";
+        const KIND: &str = "dddddddd-0000-4000-8000-000000000001";
+        const BARE: &str = "dddddddd-0000-4000-8000-000000000002";
+        let wall_ns = catalog::ITEM_KINDS[0].2;
+        let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(vec![]));
+        let seen = sent.clone();
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let said: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            if path.ends_with("task=ChangeOverallSecurityPermissions") {
+                if said.as_object().is_some_and(|o| o.len() > 1) {
+                    seen.lock().unwrap().push((path, said));
+                    return (200, "{}".into());
+                }
+                return (400, json!({ "params": { "securityNamespace": "x", "GENERIC_READ": "Allow", "OPERATE": "None" } }).to_string());
+            }
+            if path.ends_with("task=ChangeSecurityPermissions") {
+                if said.as_object().is_some_and(|o| o.len() == 1) {
+                    let params = if path.starts_with("videoWalls") { json!({ "userPath": {}, "GENERIC_READ": false, "OPERATE": false }) } else { json!({ "userPath": {}, "GENERIC_READ": true, "GENERIC_WRITE": false }) };
+                    return (400, json!({ "params": params }).to_string());
+                }
+                seen.lock().unwrap().push((path, said));
+                return (200, "{}".into());
+            }
+            let item = |id: &str, name: &str, kind: &str| json!({ "Id": id, "displayName": name, "Payload": "<x password=\"hunter2\"/>", "relations": { "self": { "id": id }, "parent": { "id": kind.to_uppercase() } } });
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [
+                    { "id": wall_ns, "displayName": "Smart Wall", "resourceType": "videoWalls", "securityActions": [{ "name": "GENERIC_READ", "displayName": "Read", "securityMask": 1 }, { "name": "OPERATE", "displayName": "Operate", "securityMask": 8 }, { "name": "ADMIN_SECURITY", "displayName": "Manage security", "visible": false, "securityMask": 32 }] },
+                    { "id": KIND, "displayName": "Relays", "resourceType": KIND, "securityActions": [{ "name": "GENERIC_WRITE", "displayName": "Manage", "securityMask": 1 }, { "name": "GENERIC_READ", "displayName": "Read", "securityMask": 2 }] }] }).to_string()),
+                "mipKinds" => (200, json!({ "array": [{ "id": KIND, "displayName": "Relay", "pluginName": "Intercom", "securityActionNames": "Manage,Read" }, { "id": BARE, "displayName": "Page", "pluginName": "Intercom", "securityActionNames": "" }] }).to_string()),
+                "mipItems" => (200, json!({ "array": [item(RELAY, "Gate relay", KIND), item(OTHER, "Start", BARE)] }).to_string()),
+                p if p == format!("mipKinds/{KIND}/mipItems") => (200, json!({ "array": [item(RELAY, "Gate relay", KIND)] }).to_string()),
+                "videoWalls" => (200, json!({ "array": [{ "id": WALL, "name": "Control room" }] }).to_string()),
+                // The private group of a user takes no permissions, nor does a group in another.
+                "viewGroups?includeChildren=viewGroups,views" => (200, json!({ "array": [{ "id": OTHER, "name": "[BASIC]\\anna", "displayName": "Private", "relations": {} },
+                    { "id": TOP, "name": "Guards", "displayName": "Guards", "relations": {}, "viewGroups": [{ "id": RELAY, "name": "Inner", "relations": { "parent": { "id": TOP } } }] }] }).to_string()),
+                "userDefinedEvents" | "matrix" => (200, json!({ "array": [] }).to_string()),
+                "accessControlGroups?includeChildren=accessControlGroups,accessControlUnits" => (400, String::new()),
+                p if p == format!("effectivePermissions/{wall_ns}?roleId={ROLE}") => (200, json!({ "data": { "objectPermissions": [{ "id": WALL.to_uppercase(), "mask": 9 }] } }).to_string()),
+                p if p == format!("effectivePermissions/{KIND}?roleId={ROLE}") => (200, json!({ "data": { "objectPermissions": [{ "id": RELAY, "mask": 2 }] } }).to_string()),
+                p if p == format!("roles/{ROLE}") => (200, json!({ "data": { "id": ROLE, "name": "Guards", "roleType": "UserDefined" } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("item-permissions", None, true).await;
+        sign_in(&app, "tok2", "editor", true, &base);
+        let head = [("Cookie", "oxc_session=tok2"), ("Content-Type", "application/json")];
+        let read = |path: String| async move { let (status, said) = ask(at, "GET", &path, &head, "").await; (status, serde_json::from_str::<Value>(&said).unwrap_or(json!(said))) };
+        assert_eq!(ask(at, "GET", "/api/roleeditor/items", &[], "").await.0, 401, "behind the guard");
+
+        // Only kinds with something in them that takes permissions; never what a plug-in keeps in its items.
+        let (status, said) = read("/api/roleeditor/items".into()).await;
+        assert_eq!((status, &said), (200, &json!({ "kinds": [
+            { "key": "videoWalls", "name": "Smart Walls", "plugin": "", "items": [{ "id": WALL, "name": "Control room" }] },
+            { "key": "viewGroups", "name": "View groups", "plugin": "", "items": [{ "id": TOP, "name": "Guards" }] },
+            { "key": KIND, "name": "Relay", "plugin": "Intercom", "items": [{ "id": RELAY, "name": "Gate relay" }] }] })));
+
+        // The areas of the plug-ins apart from those of XProtect, with the plug-in's own names of the permissions.
+        let (_, said) = read(format!("/api/roleeditor/roles/{ROLE}/overall/{KIND}")).await;
+        assert_eq!((said["namespaceName"].as_str(), said["labels"]["GENERIC_WRITE"].as_str()), (Some("Intercom: Relays"), Some("Manage")), "{said}");
+
+        // What the role can do, where the overall security gives it, and the names Milestone shows.
+        let of = |kind: &str| format!("/api/roleeditor/roles/{ROLE}/items/{kind}");
+        let (status, said) = read(of("videoWalls")).await;
+        assert_eq!((status, &said["devices"][WALL], &said["overall"]), (200, &json!({ "GENERIC_READ": true, "OPERATE": true }), &json!(["GENERIC_READ"])), "{said}");
+        let (_, said) = read(of(KIND)).await;
+        assert_eq!((&said["devices"][RELAY], &said["labels"]["GENERIC_WRITE"]), (&json!({ "GENERIC_READ": true, "GENERIC_WRITE": false }), &json!("Manage")), "{said}");
+        assert_eq!(read(format!("{}/{RELAY}", of(KIND))).await, (200, json!({ "GENERIC_READ": true, "GENERIC_WRITE": false })));
+        for wrong in ["cameras", "recordingServers", BARE, "x"] {
+            assert_eq!(read(of(wrong)).await.0, 404, "{wrong}");
+        }
+
+        // Saved: only what changed, on the item, with an entry that names it as Milestone does.
+        let body = |id: &str, key: &str| json!([{ "deviceId": id, "deviceName": "Forged", "before": { "GENERIC_READ": true, "GENERIC_WRITE": false }, "values": { "GENERIC_READ": true, (key): true } }]).to_string();
+        let read_at = app.conn.changes();
+        let (status, said) = ask(at, "PUT", &of(KIND), &head, &body(RELAY, "GENERIC_WRITE")).await;
+        assert_eq!(status, 200, "{said}");
+        assert!(app.conn.changes() > read_at, "saved item permissions make the shared reading stale");
+        assert_eq!(*sent.lock().unwrap(), vec![(format!("mipItems/{RELAY}?task=ChangeSecurityPermissions"), json!({ "userPath": { "type": "roles", "id": ROLE }, "GENERIC_WRITE": true }))]);
+        let last = app.store.audit_page("Item permissions changed", 0, 10).0;
+        assert_eq!((last.len(), last[0].detail.as_str(), last[0].success), (1, "Guards: Intercom: Relay (Gate relay: Manage off → on)", true));
+        // An item of another kind, a permission this kind does not have, too many: nothing goes out.
+        assert_eq!(ask(at, "PUT", &of(KIND), &head, &body(OTHER, "GENERIC_WRITE")).await.0, 404);
+        assert_eq!(ask(at, "PUT", &of(KIND), &head, &body(RELAY, "OPERATE")).await.0, 400);
+        let many: Vec<Value> = (0..501).map(|n| json!({ "deviceId": format!("cccccccc-0000-4000-8000-{n:012}"), "values": {} })).collect();
+        assert_eq!(ask(at, "PUT", &of(KIND), &head, &json!(many).to_string()).await.0, 400);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+
+        // The overall security knows the areas of the plug-ins too, after those of XProtect, named with the plug-in.
+        let (status, said) = ask(at, "PUT", &format!("/api/roleeditor/roles/{ROLE}/overall"), &head, &json!([{ "namespaceId": KIND, "namespaceName": "Forged", "values": { "GENERIC_READ": "Deny" } }]).to_string()).await;
+        assert_eq!(status, 200, "{said}");
+        assert_eq!(sent.lock().unwrap()[1].1, json!({ "securityNamespace": KIND, "GENERIC_READ": "Deny" }));
+        assert_eq!(app.store.audit_page("Overall security changed", 0, 1).0[0].detail, "Guards: Intercom: Relays");
     }
 
     // ---------- the log: what a request leaves in it, and what never gets there

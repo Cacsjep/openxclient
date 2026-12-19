@@ -19,6 +19,7 @@ const CAMERAS: &str = "623d03f8-c5d5-46bc-a2f4-4c03562d4f85";
 const MICROPHONES: &str = "15f48f88-ca89-4926-9a84-2b02864ec77a";
 const METADATA: &str = "ede4d51c-f691-4894-9c0b-c3ae096dc04d";
 const VIEW_GROUPS: &str = "ec543c56-adf7-4600-b9ad-97e166552be9";
+const ACCESS_CONTROL_UNITS: &str = "6d3bdb33-d913-470f-8784-3dd4ee94db8c";
 const SEARCH: &str = "d2d396e4-819e-4226-aa7f-af36896d78bc";
 
 /// Overall-security areas: (id, name).
@@ -47,7 +48,7 @@ pub const NAMESPACES: &[(&str, &str)] = &[
     ("55bf1320-0224-48c7-8f57-bd41090576c8", "Metadata Search"),
     (SEARCH, "Search"),
     ("c201ae6f-6ff3-41d4-bcbf-0f9db5049988", "Server Logs"),
-    ("6d3bdb33-d913-470f-8784-3dd4ee94db8c", "Access Control Units"),
+    (ACCESS_CONTROL_UNITS, "Access Control Units"),
     ("77fa1106-fa1d-4c52-a945-b6f87f89deec", "Incident Properties"),
     ("743c1a10-c864-4f9f-8a56-57f31e42d1db", "Incident Projects"),
     ("14d0e992-e258-4582-8ee3-ae8e42966c66", "Reports"),
@@ -68,6 +69,18 @@ pub const DEVICE_KINDS: &[(&str, &str, &str)] = &[
     ("metadata", "Metadata", "metadataGroups"),
     ("inputEvents", "Inputs", "inputEventGroups"),
     ("outputs", "Outputs", "outputGroups"),
+];
+
+/// What else a role is given permissions on, one by one: (REST resource, name, security namespace).
+/// The items of plug-ins come with it, as Milestone names them. Not here, as Milestone has no such
+/// task for them (measured on 2026 R2): recording servers, rules, alarm definitions, analytics events.
+pub const ITEM_KINDS: &[(&str, &str, &str)] = &[
+    ("videoWalls", "Smart Walls", "8732fcac-a63c-46ea-9683-532b4c6644e7"),
+    ("viewGroups", "View groups", VIEW_GROUPS),
+    ("userDefinedEvents", "User-defined events", USER_EVENTS_NS),
+    ("matrix", "Matrix", "988d493d-1597-4be6-aff0-396bfd5d047a"),
+    ("accessControlGroups", "Access control groups", ACCESS_CONTROL_UNITS),
+    ("accessControlUnits", "Access control units", ACCESS_CONTROL_UNITS),
 ];
 
 pub fn group_resource(resource: &str) -> Option<&'static str> {

@@ -14,6 +14,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Stop a task**: A task Milestone is working on can be stopped from the list of current tasks.
 - **Add hardware from the smart bar**: The smart bar opens the Add hardware wizard of each recording server.
 - **Permissions of a device group**: The menu of a device group opens a role right where its permissions on that group are set.
+- **Permissions on items**: A role's permissions on single Smart Walls, view groups, events and plug-in items can be set; see the docs for the limits.
 - **Search bookmarks**: The Archive lists and searches the bookmarks of the cameras shown and goes to the one you press.
 
 ### Changed

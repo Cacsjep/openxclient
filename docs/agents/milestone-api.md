@@ -291,6 +291,27 @@ them.
   the keys are those Milestone names for it (written back in its spelling), the values `Allow`, `Deny`
   or `None`, and everything is checked before the first write.
 
+**Permissions on items that are no devices** (2026 R2, 2026-12-19, reads with an ordinary role; tab Items, `api\roleitems.rs`):
+
+- [D] The public reference names `ChangeSecurityPermissions` for `videoWalls`, `viewGroups`, `userDefinedEvents`, `matrix`,
+  `accessControlGroups`, `accessControlUnits`, `mipItems` and `childSites` too. [M] `?tasks` lists it on a Smart Wall, each
+  user-defined event, an access control group and the view groups **at the top** (not on a user's private one, not on a group in
+  another); not on recording servers, rules, alarm definitions, analytics events.
+- [M] Of plug-ins the items of exactly those kinds take it whose `mipKinds` entry has `securityActionNames`; the id of the kind is
+  then the id of its namespace. `mipItems` lists all, `mipKinds/<id>/mipItems` those of one kind (the same ones); the id is `Id`
+  there and `relations.self.id`, the kind `relations.parent`. An item's `Payload` may hold secrets.
+- [M] The reading is that of a device. The keys are the actions of the namespace, with `GENERIC_WRITE`, for plug-ins also
+  `ADMIN_SECURITY`; the names shown are the `displayName` of the actions ("Manage" for `GENERIC_WRITE` of a plug-in).
+  `effectivePermissions/<namespace>` answers for them (for view groups also for those inside others). For the Administrators role the
+  task answers without any permission.
+- [M] `ChangeOverallSecurityPermissions` reads the namespaces of plug-ins too (42 beyond the list of `catalog.rs`). Overall security
+  of a role shows them, named with the plug-in, as several have an area "Jobs"; they are
+  read after those of XProtect, in the line of `api\overall.rs` (4 a second). The lens Areas does not read them.
+- [U] Saving on such an item, whether `GENERIC_WRITE` is kept there, and whether an access control group passes on to its units.
+- [D] Access control units: no system with units was there.
+- [M] `DEVICEPTZPRIORITY` of a camera is a yes or no (`valueType` bool, false without it). [U] The number: presumably a second
+  value that is named only while it is on, as the limits of Playback.
+
 **Inheritance in 2026 R2** [M]: a device's effective mask is the OR of what is set on the device, on
 every device group it is in, on all groups above those, and of the role's overall security. A camera in
 two groups gets both. A value that is off on the device does not take away what a group gives.

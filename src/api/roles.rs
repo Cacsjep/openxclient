@@ -51,10 +51,38 @@ pub(super) async fn remove_role_member(State(app): State<App>, Extension(Who(who
 
 // ---------- role editor
 
+/// The areas of the overall security that the plug-ins of this Milestone brought, beside those of `catalog.rs`. Several plug-ins have an area "Jobs", so theirs are named with the plug-in.
+async fn plugin_areas(client: &Milestone) -> Result<Vec<(String, String)>, MsError> {
+    let (namespaces, kinds) = tokio::join!(client.security_namespaces(), client.mip_kinds());
+    let namespaces = namespaces.or_else(|e| roleitems::nothing_of("securitynamespaces", e))?;
+    let kinds = kinds.or_else(|e| roleitems::nothing_of("mipKinds", e))?;
+    let mut all = vec![];
+    for n in namespaces.iter().filter(|n| catalog::namespace_name(&n.id).is_none() && !n.name.is_empty()) {
+        let plugin = kinds.iter().find(|k| k.id == n.id).map(|k| k.plugin.as_str()).filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case(&n.name));
+        all.push((n.id.clone(), plugin.map_or_else(|| n.name.clone(), |p| format!("{p}: {}", n.name))));
+    }
+    Ok(all)
+}
+
+async fn area_name(client: &Milestone, id: &str) -> Result<Option<String>, MsError> {
+    Ok(match catalog::namespace_name(id) {
+        Some(name) => Some(name.to_string()),
+        None => plugin_areas(client).await?.into_iter().find(|a| a.0.eq_ignore_ascii_case(id)).map(|a| a.1),
+    })
+}
+
 pub(super) async fn lookups(Extension(me): Extension<Me>) -> R {
     let client = me.client.clone();
     let (profiles, times) = tokio::join!(client.named("clientProfiles"), client.named("timeProfiles"));
     let mut all = catalog::lookups();
+    // Without the areas of plug-ins the role editor still works, and says that they are missing.
+    match plugin_areas(&client).await {
+        Ok(more) => all["pluginAreas"] = json!(more.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>()),
+        Err(e) => {
+            crate::warn!("role editor: the areas of the plug-ins could not be read {}", crate::log::kv("reason", &e.message));
+            all["pluginAreasError"] = json!(said(&e));
+        }
+    }
     all["clientProfiles"] = json!(profiles?);
     all["timeProfiles"] = json!(times?);
     Ok(Json(all))
@@ -168,11 +196,20 @@ pub(super) async fn get_overall_of_all(Extension(me): Extension<Me>) -> R {
 /// One security area of a role: read one by one, so the page can show how far it is.
 pub(super) async fn get_overall(Extension(me): Extension<Me>, Path((id, ns)): Path<(String, String)>) -> R {
     let id = role_id(&id)?;
-    let Some(name) = catalog::namespace_name(&ns) else { return Ok(Json(Value::Null)) };
-    Ok(Json(match me.client.overall(&id, &ns).await {
-        Some(values) => json!(OverallPermissions { namespace_id: ns, namespace_name: name.into(), values }),
-        None => Value::Null,
-    }))
+    let Some(name) = area_name(&me.client, &ns).await? else { return Ok(Json(Value::Null)) };
+    let plugin = catalog::namespace_name(&ns).is_none();
+    if plugin {
+        // A system may have more areas of plug-ins than of XProtect: in the line of the other long reading.
+        overall::READINGS.turn().await;
+    }
+    let Some(values) = me.client.overall(&id, &ns).await else { return Ok(Json(Value::Null)) };
+    let mut area = json!(OverallPermissions { namespace_id: ns.clone(), namespace_name: name, values });
+    if plugin {
+        // A plug-in names its permissions itself ("Manage" where a camera has "Edit").
+        let shown = me.client.security_namespaces().await?.iter().find(|n| n.id.eq_ignore_ascii_case(&ns)).map(|n| n.shown.clone()).unwrap_or_default();
+        area["labels"] = json!(shown.into_iter().map(|(k, name)| (k.to_uppercase(), name)).collect::<BTreeMap<_, _>>());
+    }
+    Ok(Json(area))
 }
 
 /// Sets the overall security of a role, area by area. Only areas this service knows (named by
@@ -183,9 +220,9 @@ pub(super) async fn put_overall(State(app): State<App>, Extension(Who(who)): Ext
     let id = role_id(&id)?;
     short_enough(&changes, "security areas")?;
     let client = me.client.clone();
-    let mut checked: Vec<(&'static str, &str, BTreeMap<String, String>)> = vec![];
+    let mut checked: Vec<(String, &str, BTreeMap<String, String>)> = vec![];
     for o in &changes {
-        let name = catalog::namespace_name(&o.namespace_id).ok_or_else(|| bad("This security area is not known."))?;
+        let name = area_name(&client, &o.namespace_id).await?.ok_or_else(|| bad("This security area is not known."))?;
         let keys = client.overall_keys(&id, &o.namespace_id).await;
         if keys.is_empty() {
             return Err(fail(StatusCode::BAD_GATEWAY, NO_KEYS));
@@ -208,7 +245,7 @@ pub(super) async fn put_overall(State(app): State<App>, Extension(Who(who)): Ext
     }
     overall::READINGS.forget_role(&client, &id);
     let role = client.role(&id).await.map(|r| r.name).unwrap_or(id);
-    let areas: Vec<&str> = checked.iter().map(|c| c.0).collect();
+    let areas: Vec<&str> = checked.iter().map(|c| c.0.as_str()).collect();
     // What everybody may see was read with the permissions of before (also when only a part was saved).
     app.conn.invalidate();
     note(&app, &who, "Overall security changed", &format!("{role}: {}", areas.join(", ")), &all_saved(&errors));
@@ -265,27 +302,32 @@ pub(super) async fn get_effective_device_permissions(Extension(me): Extension<Me
     let id = role_id(&id)?;
     let client = me.client.clone();
     let (read, list) = tokio::join!(client.effective_device_permissions(resource, &id), client.named(resource));
+    Ok(Json(effective_on(&client, &id, (resource, resource), read, &list?).await?.1))
+}
+
+/// The answer about what a role can do on everything of one kind: `(kind, resource)` as
+/// `Milestone::permissions_on` takes them, `read` what Milestone said, `list` what there is of it.
+pub(super) async fn effective_on(client: &Milestone, id: &str, (kind, resource): (&str, &str), read: Result<(SecurityNamespace, HashMap<String, u64>), MsError>, list: &[NamedRef]) -> Result<(SecurityNamespace, Value), ApiError> {
     let (namespace, masks) = match read {
         Ok(read) => read,
         // A 404 is a Milestone without this route (before 2025 R3), or a role that is gone: the role is asked.
-        Err(e) if e.status == Some(404) => return Err(match client.role(&id).await {
+        Err(e) if e.status == Some(404) => return Err(match client.role(id).await {
             Err(gone) if gone.status == Some(404) => not_found("The role"),
             _ => fail(StatusCode::NOT_IMPLEMENTED, NO_EFFECTIVE),
         }),
         Err(e) if e.status == Some(400) && e.message.contains("Only administrators") => return Err(fail(StatusCode::FORBIDDEN, ADMINS_ONLY_EFFECTIVE)),
         Err(e) => return Err(e.into()),
     };
-    let list = list?;
     let found = crate::milestone::masks_for(list.iter().map(|d| d.id.as_str()), &masks);
     // The columns are what the task takes for this kind of device. Nobody read it yet: it is read
     // for one device, once for as long as the connection lasts (one paced request).
     let some: Vec<&str> = list.iter().map(|d| d.id.as_str()).collect();
-    let settable = settable(&client, resource, &some, &id).await;
+    let settable = settable(client, kind, resource, &some, id).await;
     let devices: serde_json::Map<String, Value> = list.iter().zip(found).map(|(d, mask)| (d.id.to_lowercase(), json!(namespace.granted_of(mask, settable.as_deref())))).collect();
     // What the role's overall security allows for this kind of device: one of the places a tick
     // can come from. One quick request that is not held back.
-    let overall: Vec<String> = client.overall(&id, &namespace.id).await.unwrap_or_default().into_iter().filter(|(_, v)| v == "Allow").map(|(k, _)| k).collect();
-    Ok(Json(json!({ "devices": devices, "overall": overall })))
+    let overall: Vec<String> = client.overall(id, &namespace.id).await.unwrap_or_default().into_iter().filter(|(_, v)| v == "Allow").map(|(k, _)| k).collect();
+    Ok((namespace, json!({ "devices": devices, "overall": overall })))
 }
 
 /// What is written of the permissions of one device or one group: only the permissions whose
@@ -297,7 +339,7 @@ pub(super) async fn get_effective_device_permissions(Extension(me): Extension<Me
 /// would ignore it without a word. Measured on 2026 R2 with "Edit" (GENERIC_WRITE) of a camera:
 /// the namespace has it, the task does not, so a request that named it answered 200 and nothing
 /// was set. Edit on cameras is given in the overall security only.
-fn permission_changes(before: &BTreeMap<String, bool>, wanted: &BTreeMap<String, bool>, settable: Option<&[String]>) -> Result<BTreeMap<String, bool>, String> {
+pub(super) fn permission_changes(before: &BTreeMap<String, bool>, wanted: &BTreeMap<String, bool>, settable: Option<&[String]>) -> Result<BTreeMap<String, bool>, String> {
     let was = |key: &str| before.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| *v);
     let mut out = BTreeMap::new();
     for (key, on) in wanted {
@@ -318,22 +360,28 @@ fn permission_changes(before: &BTreeMap<String, bool>, wanted: &BTreeMap<String,
 /// "Playback off → on, Export off → on" for Activity: each permission by the name the role
 /// editor shows for it (`catalog::label`), not by the key of the task. What was not read before is "?".
 fn changes_said(before: &BTreeMap<String, bool>, changes: &BTreeMap<String, bool>) -> String {
+    changes_said_as(before, changes, &BTreeMap::new())
+}
+
+/// The same with the names Milestone shows for the permissions of this kind (`shown`) where it has some.
+fn changes_said_as(before: &BTreeMap<String, bool>, changes: &BTreeMap<String, bool>, shown: &BTreeMap<String, String>) -> String {
+    let label = |key: &str| shown.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map_or_else(|| catalog::label(key), |(_, name)| name.clone());
     let word = |on: Option<bool>| match on { Some(true) => "on", Some(false) => "off", None => "?" };
-    changes.iter().map(|(k, on)| format!("{} {} → {}", catalog::label(k), word(before.iter().find(|(b, _)| b.eq_ignore_ascii_case(k)).map(|(_, v)| *v)), word(Some(*on)))).collect::<Vec<_>>().join(", ")
+    changes.iter().map(|(k, on)| format!("{} {} → {}", label(k), word(before.iter().find(|(b, _)| b.eq_ignore_ascii_case(k)).map(|(_, v)| *v)), word(Some(*on)))).collect::<Vec<_>>().join(", ")
 }
 
 /// The permissions the task takes for this kind of device or group. Nobody read it yet: it is
 /// read for one of `some`, once for as long as the connection lasts (one paced request). One
 /// that cannot be read (it is gone, or not this user's to read) is not the end: the next two
 /// are asked before it is given up.
-async fn settable<S: AsRef<str>>(client: &Milestone, resource: &str, some: &[S], role: &str) -> Option<Vec<String>> {
+async fn settable<S: AsRef<str>>(client: &Milestone, kind: &str, resource: &str, some: &[S], role: &str) -> Option<Vec<String>> {
     for one in some.iter().take(3) {
-        if client.settable(resource).is_some() {
+        if client.settable(kind).is_some() {
             break;
         }
-        let _ = client.device_permissions(resource, one.as_ref(), role).await;
+        let _ = client.permissions_on(kind, resource, one.as_ref(), role).await;
     }
-    client.settable(resource)
+    client.settable(kind)
 }
 
 /// What roles have set on device groups, as it was read: (user, role, group) to the values. Each
@@ -395,7 +443,7 @@ pub(super) async fn put_group_permissions(State(app): State<App>, Extension(Who(
     if ids.is_empty() {
         return Ok(Json(json!({ "saved": 0, "errors": [] })));
     }
-    let keys = settable(&client, group_resource, &ids, &id).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, NO_KEYS))?;
+    let keys = settable(&client, group_resource, group_resource, &ids, &id).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, NO_KEYS))?;
     // All of it is checked before the first group is written: a request is taken whole or not at all.
     let send: Vec<BTreeMap<String, bool>> = changes.iter().map(|g| permission_changes(&g.before, &g.values, Some(&keys))).collect::<Result<_, _>>().map_err(bad)?;
     let role = client.role(&id).await.map(|r| r.name).unwrap_or(id.clone());
@@ -518,22 +566,40 @@ pub(super) async fn put_device_permissions(State(app): State<App>, Extension(Who
     if ids.is_empty() {
         return Ok(Json(json!({ "saved": 0, "errors": [] })));
     }
-    // Only what was changed goes out, in the spelling of the task: see `permission_changes`.
-    let keys = settable(&client, resource, &ids, &id).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, NO_KEYS))?;
-    let send: Vec<BTreeMap<String, bool>> = changes.iter().map(|d| permission_changes(&d.before, &d.values, Some(&keys))).collect::<Result<_, _>>().map_err(bad)?;
-    let results = join_all(send.iter().zip(&ids).map(|(values, device)| { let (client, id) = (&client, &id); async move { if values.is_empty() { Ok(()) } else { client.set_device_permissions(resource, device, id, values).await } } })).await;
     // Activity and the errors name a device as Milestone does, not as the request does.
-    let named: HashMap<String, String> = client.named(resource).await.unwrap_or_default().into_iter().map(|d| (d.id.to_lowercase(), d.name)).collect();
-    let name = |device: &String| named.get(&device.to_lowercase()).cloned().unwrap_or_else(|| device.clone());
+    let named = client.named(resource).await.unwrap_or_default();
+    save_on(&app, &who, &client, &id, &Things { kind: resource, resource, action: "Device permissions changed", what: &|n| crate::models::counted(n, device_word(resource)), named: &named, shown: &BTreeMap::new() }, &changes, &ids).await
+}
+
+/// What permissions are saved on, for `save_on`.
+pub(super) struct Things<'a> {
+    /// `kind` and `resource` as `Milestone::permissions_on` takes them.
+    pub kind: &'a str,
+    pub resource: &'a str,
+    /// The entry in Activity, and what it calls so many of them ("2 cameras").
+    pub action: &'a str,
+    pub what: &'a (dyn Fn(usize) -> String + Send + Sync),
+    pub named: &'a [NamedRef],
+    /// The names of the permissions, where Milestone's own are shown.
+    pub shown: &'a BTreeMap<String, String>,
+}
+
+/// Writes what was changed for a role on single things, one paced request each.
+pub(super) async fn save_on(app: &App, who: &str, client: &Milestone, id: &str, on: &Things<'_>, changes: &[DevicePermissions], ids: &[String]) -> R {
+    // Only what was changed goes out, in the spelling of the task: see `permission_changes`.
+    let keys = settable(client, on.kind, on.resource, ids, id).await.ok_or_else(|| fail(StatusCode::BAD_GATEWAY, NO_KEYS))?;
+    let send: Vec<BTreeMap<String, bool>> = changes.iter().map(|d| permission_changes(&d.before, &d.values, Some(&keys))).collect::<Result<_, _>>().map_err(bad)?;
+    let results = join_all(send.iter().zip(ids).map(|(values, thing)| async move { if values.is_empty() { Ok(()) } else { client.set_device_permissions(on.resource, thing, id, values).await } })).await;
+    let name = |thing: &String| on.named.iter().find(|x| x.id.eq_ignore_ascii_case(thing)).map_or_else(|| thing.clone(), |x| x.name.clone());
     let errors: Vec<String> = ids.iter().zip(results).filter_map(|(d, r)| r.err().map(|e| format!("{}: {}", name(d), said(&e)))).collect();
-    let role = client.role(&id).await.map(|r| r.name).unwrap_or(id);
-    let names: Vec<String> = changes.iter().zip(&ids).zip(&send).filter(|(_, values)| !values.is_empty()).take(5).map(|((d, device), values)| format!("{}: {}", name(device), changes_said(&d.before, values))).collect();
+    let role = client.role(id).await.map(|r| r.name).unwrap_or(id.to_string());
+    let names: Vec<String> = changes.iter().zip(ids).zip(&send).filter(|(_, values)| !values.is_empty()).take(5).map(|((d, thing), values)| format!("{}: {}", name(thing), changes_said_as(&d.before, values, on.shown))).collect();
     // Counted is what was sent: a device whose values are what they were is no change.
     let sent = send.iter().filter(|values| !values.is_empty()).count();
     if sent > 0 {
         // What the members of the role see (status, live view, recordings) is read anew, also when a part failed.
         app.conn.invalidate();
-        note(&app, &who, "Device permissions changed", &format!("{role}: {} ({}{})", crate::models::counted(sent, device_word(resource)), names.join("; "), if sent > 5 { " …" } else { "" }), &all_saved(&errors));
+        note(app, who, on.action, &format!("{role}: {} ({}{})", (on.what)(sent), names.join("; "), if sent > 5 { " …" } else { "" }), &all_saved(&errors));
     }
     Ok(Json(json!({ "saved": sent - errors.len(), "errors": errors })))
 }

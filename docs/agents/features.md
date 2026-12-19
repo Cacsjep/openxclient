@@ -197,6 +197,8 @@ hardware to another recording server and of hot standby.
   download given up at its very end (or of a small file) counts as taken; an export whose camera
   permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
   AVI, burnt-in timestamps or cameras side by side (6.13).
+- Permissions of a role on single items (6.5): built, read against a real system (2026-12-19); **saving is not tried there yet**. None for recording
+  servers, alarms, rules and LPR lists, as Milestone has no such task: those only as a whole area. The number of a PTZ priority cannot be set.
 - With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
 - Recordings are retrieved from cameras' own storage for at most 16 cameras and 24 hours at a time, a task per camera (6.8).
 - Bookmarks are searched for the cameras played only, in at most a year, 1000 read at a time ("Read older bookmarks" goes on); 200 rows are listed. Evidence locks

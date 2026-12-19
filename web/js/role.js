@@ -1,4 +1,4 @@
-// The role editor: general settings, overall security, permissions per device.
+// The role editor: general settings, overall security, permissions per device and per item (Smart Walls, view groups, events, plug-ins).
 import { h, fill, icon, matches, plural, pool, byName, toast, findToggle } from './util.js';
 import { get, post, put } from './api.js';
 import { S, role as roleOf, reloadAll, sameId, onReset } from './state.js';
@@ -8,8 +8,9 @@ import { numberError } from './sheet.js';
 import * as dialogs from './dialogs.js';
 
 let lookups = null;
+const ICONS = { videoWalls: 'wall', viewGroups: 'folder', userDefinedEvents: 'bolt', matrix: 'tiles', accessControlGroups: 'lock', accessControlUnits: 'lock' };
 const NEXT = { None: 'Allow', Allow: 'Deny', Deny: 'None' };
-const label = (key) => lookups.labels[key] || lookups.labels[key.toUpperCase()] || key.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+const labelOf = (key) => lookups.labels[key] || lookups.labels[key.toUpperCase()] || key.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
 const options = (list) => list.map((o) => h('option', { value: o.id }, o.name));
 
 /** Saves one area or one device through the route that takes a list of them; what Milestone refused is thrown. */
@@ -27,7 +28,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   if (readOnly) tab = 'general';
   let runs = 0; // grows whenever a tab is built: what an earlier build still waits for (readings of Milestone) changes nothing any more
   const body = h('div', { class: 'tabbody' });
-  const tabs = h('ak-seg', { value: tab, label: 'Role', hidden: readOnly }, [['general', 'General'], ['overall', 'Overall security'], ['devices', 'Devices'], ['claims', 'Claims']].map(([v, t]) => h('option', { value: v }, t)));
+  const tabs = h('ak-seg', { value: tab, label: 'Role', hidden: readOnly }, [['general', 'General'], ['overall', 'Overall security'], ['devices', 'Devices'], ['items', 'Items'], ['claims', 'Claims']].map(([v, t]) => h('option', { value: v }, t)));
 
   const paintChrome = () => {
     if (readOnly) return chrome({ title: listed.name, icon: 'shield' });
@@ -66,7 +67,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     changed(null);
     fill(body, );
     if (details.isAdministrators && which !== 'general' && which !== 'claims') return fill(body, h('ak-empty', { heading: 'Full access' }));
-    ({ general, overall, devices, claims })[which]();
+    ({ general, overall, devices, items, claims })[which]();
   }
   tabs.addEventListener('change', (e) => { if (e.target === tabs) show(e.detail); });
 
@@ -154,19 +155,22 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const per = lookups.permissionSeconds || 1;
     const me = runs;
     const away = () => me !== runs || tab !== 'overall' || !body.isConnected;
-    const areas = [];
+    let areas = [];
     const unread = []; // areas that could not be read: said above the list, so that a missing area is not taken for one without settings
-    await pool(lookups.namespaces, 6, async (ns) => {
+    if (lookups.pluginAreasError) unread.push(['Plug-ins', lookups.pluginAreasError]);
+    const read = (into) => async (ns) => {
       try {
         const o = await get(`roleeditor/roles/${listed.id}/overall/${ns.id}`);
-        if (o) areas.push({ ...o, before: { ...o.values } });
+        if (o) into.push({ ...o, before: { ...o.values } });
       } catch (e) { if (e.status !== 404) unread.push([ns.name || ns.id, e.message]); } // 404: an area this server does not have
-    }, (done, total) => wait.step(done, total, 'areas'), away);
+    };
+    await pool(lookups.namespaces, 6, read(areas), (done, total) => wait.step(done, total, 'areas'), away);
     if (away()) return;
     areas.sort((a, b) => byName(a.namespaceName, b.namespaceName));
     let term = '';
     let onlySet = false;
     const list = h('div', { class: 'areas' });
+    const named = (a, k) => a.labels?.[k.toUpperCase()] || labelOf(k); // a plug-in names its permissions itself
     const isChanged = (a) => Object.keys(a.values).some((k) => a.values[k] !== a.before[k]);
     const save = async () => {
       const send = areas.filter(isChanged).map(({ namespaceId, namespaceName, values }) => ({ namespaceId, namespaceName, values }));
@@ -186,10 +190,10 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     };
     const mark = () => { const n = areas.filter(isChanged).length; changed(n ? { label: `Save (${plural(n, 'change')})`, run: save } : null); };
     const paint = () => {
-      const rows = areas.filter((a) => (!onlySet || Object.values(a.values).some((v) => v !== 'None')) && matches(`${a.namespaceName} ${Object.keys(a.values).map(label).join(' ')}`, term));
+      const rows = areas.filter((a) => (!onlySet || Object.values(a.values).some((v) => v !== 'None')) && matches(`${a.namespaceName} ${Object.keys(a.values).map((k) => named(a, k)).join(' ')}`, term));
       fill(list, ...(rows.length ? rows.map((a) => h('div', { class: 'area', dataset: { ns: a.namespaceId } },
         h('button', { class: 'area-name', type: 'button', 'data-tip': 'All: not set → allow → deny', dataset: { all: '1' } }, a.namespaceName),
-        h('div', { class: 'chips' }, Object.keys(a.values).sort((x, y) => byName(label(x), label(y))).map((k) => h('button', { class: `tri ${a.values[k].toLowerCase()}${a.values[k] !== a.before[k] ? ' changed' : ''}`, type: 'button', dataset: { key: k }, 'aria-label': `${label(k)}: ${a.values[k]}` }, label(k)))))) : [h('ak-empty', { heading: 'No area matches' })]));
+        h('div', { class: 'chips' }, Object.keys(a.values).sort((x, y) => byName(named(a, x), named(a, y))).map((k) => h('button', { class: `tri ${a.values[k].toLowerCase()}${a.values[k] !== a.before[k] ? ' changed' : ''}`, type: 'button', dataset: { key: k }, 'aria-label': `${named(a, k)}: ${a.values[k]}` }, named(a, k)))))) : [h('ak-empty', { heading: 'No area matches' })]));
     };
     list.addEventListener('click', (e) => {
       const b = e.target.closest('button');
@@ -203,11 +207,23 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       paint();
       mark();
     });
-    fill(body,
-      unread.length ? h('ak-banner', { kind: 'bad' }, `${unread.length === 1 ? `The area “${unread[0][0]}” could not be read` : `${unread.length} areas could not be read (${unread.slice(0, 3).map(([n]) => n).join(', ')}${unread.length > 3 ? ', …' : ''})`}: ${unread[0][1]}`) : null,
+    const trouble = h('div', {});
+    const say = () => fill(trouble, unread.length ? h('ak-banner', { kind: 'bad' }, `${unread.length === 1 ? `The area “${unread[0][0]}” could not be read` : `${unread.length} areas could not be read (${unread.slice(0, 3).map(([n]) => n).join(', ')}${unread.length > 3 ? ', …' : ''})`}: ${unread[0][1]}`) : null);
+    const still = h('p', { class: 'hint', role: 'status' });
+    say();
+    fill(body, trouble,
       h('div', { class: 'bar' }, chip('Only areas with settings', false, (on) => { onlySet = on; paint(); }), findToggle(h('ak-field', { type: 'search', placeholder: 'Search areas or permissions…', oninput: (e) => { term = e.currentTarget.value; paint(); } }), 'Search areas or permissions')),
       h('p', { class: 'legend' }, h('span', { class: 'tri none' }, 'Not set'), h('span', { class: 'tri allow' }, 'Allow'), h('span', { class: 'tri deny' }, 'Deny')),
-      list);
+      list, still);
+    paint();
+    // The areas of plug-ins may be many and come one after the other (the service paces them): meanwhile the others can be used.
+    const more = [];
+    if (!lookups.pluginAreas?.length) return;
+    await pool(lookups.pluginAreas, 2, read(more), (done, total) => { if (!away()) still.textContent = `Reading the areas of plug-ins: ${total - done} to go`; }, away);
+    if (away()) return;
+    still.textContent = '';
+    areas = [...areas, ...more].sort((a, b) => byName(a.namespaceName, b.namespaceName));
+    say();
     paint();
   }
 
@@ -215,24 +231,98 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
   let kind = opened.kind || '';
   let toGroup = opened.group || ''; // the device group the page was opened for, once
   let view = 'devices'; // or 'groups': what the role has on the device groups themselves
-  async function devices() {
-    let focus = '';
+  function devices() {
     kind = kind || lookups.deviceKinds[0].resource;
     const picker = h('ak-select', { value: kind, label: 'Device type' }, lookups.deviceKinds.map((k) => h('option', { value: k.resource }, k.name)));
     picker.addEventListener('change', async (e) => {
       if (e.target !== picker) return;
-      if (dirty && !(await confirmDialog('The changes for these devices are not saved.', { title: 'Discard changes?', ok: 'Discard', danger: true }))) { picker.value = kind; return; }
+      if (!(await leave('these devices'))) { picker.value = kind; return; }
       kind = e.detail;
-      changed(null);
       devices();
     });
+    return grid({ tab: 'devices', box: body, lead: picker, thing: 'device', kind, now: () => kind, at: `devices/${kind}`, groupsAt: `groups/${kind}`, list: () => get(`roleeditor/devices/${kind}`) });
+  }
+
+  /** Another kind is chosen: true when there is nothing unsaved, or it may go. */
+  async function leave(what) {
+    if (dirty && !(await confirmDialog(`The changes for ${what} are not saved.`, { title: 'Discard changes?', ok: 'Discard', danger: true }))) return false;
+    changed(null);
+    return true;
+  }
+
+  // ----- items: what else has permissions of its own, as a tree of its kinds, and the chosen kind as the same table
+  let kinds = null; // what Milestone has, read once while the page is open
+  let item = ''; // the kind that is shown
+  const open = new Set(['plugins']);
+  async function items() {
+    const me = runs;
+    if (!kinds) {
+      fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
+      try { kinds = (await get('roleeditor/items')).kinds; } catch (e) {
+        if (me === runs && main.isConnected) fill(body, h('ak-empty', { kind: 'error', heading: 'The items could not be read', text: e.message }));
+        return;
+      }
+      if (me !== runs || !main.isConnected) return;
+    }
+    if (!kinds.length) return fill(body, h('ak-empty', { heading: 'No items with permissions' }));
+    if (!kinds.some((k) => k.key === item)) item = kinds[0].key;
+    const plugins = [...new Set(kinds.map((k) => k.plugin).filter(Boolean))].sort(byName);
+    const tree = h('div', { class: 'tree', role: 'tree', 'aria-label': 'Items' });
+    const box = h('div', {});
+    const table = () => {
+      const k = kinds.find((x) => x.key === item);
+      return grid({ tab: 'items', box, thing: 'item', kind: item, now: () => item, at: `items/${item}`, list: async () => k.items.map((x) => ({ deviceId: x.id, deviceName: x.name || 'Without a name', groups: [] })) });
+    };
+    const row = (key, depth, name, text, kids) => {
+      const el = h('div', { class: `tn${key === item ? ' cur' : ''}`, role: 'treeitem', tabindex: '-1', 'aria-selected': kids ? null : String(key === item), 'aria-expanded': kids ? String(open.has(key)) : null, dataset: { key, ...(kids ? { folds: '' } : {}) } },
+        icon('chevron', `tw${kids ? '' : ' none'}`), icon(name, 'ti'), h('span', { class: 'tt' }, text));
+      el.style.setProperty('--d', depth);
+      return el;
+    };
+    const paint = (focus = '') => {
+      const at = (plugin) => kinds.filter((k) => k.plugin === plugin).sort((a, b) => (plugin ? byName(a.name, b.name) : 0));
+      fill(tree, at('').map((k) => row(k.key, 0, ICONS[k.key] || 'shield', k.name)),
+        plugins.length ? row('plugins', 0, 'shapes', 'Plug-ins', true) : null,
+        open.has('plugins') ? plugins.flatMap((p) => [row(`plugin:${p}`, 1, 'shapes', p, true), ...(open.has(`plugin:${p}`) ? at(p).map((k) => row(k.key, 2, 'shield', k.name)) : [])]) : null);
+      const rows = [...tree.children];
+      const to = rows.find((x) => x.dataset.key === (focus || item)) || rows[0];
+      to.tabIndex = 0;
+      if (focus) to.focus();
+    };
+    const press = async (el) => {
+      const { key } = el.dataset;
+      if ('folds' in el.dataset) { if (!open.delete(key)) open.add(key); return paint(key); }
+      if (key === item || !(await leave('these items')) || tab !== 'items' || !tree.isConnected) return;
+      item = key;
+      paint(key);
+      table();
+    };
+    tree.addEventListener('click', (e) => { const el = e.target.closest('.tn'); if (el) press(el); });
+    tree.addEventListener('keydown', (e) => {
+      const folds = e.target.getAttribute('aria-expanded');
+      if ((e.key === 'ArrowRight' && folds === 'false') || (e.key === 'ArrowLeft' && folds === 'true')) { e.preventDefault(); press(e.target); }
+    });
+    rowKeys(tree, '.tn', { open: press });
+    const shown = kinds.find((k) => k.key === item);
+    if (shown.plugin) open.add(`plugin:${shown.plugin}`);
+    fill(body, h('div', { class: 'role-items' }, tree, box));
+    paint();
+    return table();
+  }
+
+  // ----- the table of both tabs: a row for each thing of one kind, a column for each permission.
+  // `at` and `groupsAt` are the routes of the kind, `now()` the kind chosen meanwhile, `box` what it fills.
+  async function grid({ tab: mineTab, box, lead = null, thing, kind: mine, now, at, groupsAt = null, list }) {
+    const kind = mine;
+    let focus = '';
+    let labels = {}; // the names Milestone shows for the permissions of this kind, for items
+    const label = (key) => labels[key] || labelOf(key);
     const wait = loading('Reading permissions');
-    fill(body, h('div', { class: 'bar' }, picker), wait.el);
-    const mine = kind;
+    fill(box, lead && h('div', { class: 'bar' }, lead), wait.el);
     const me = ++runs;
     const per = lookups.permissionSeconds || 1;
     // Built again (Discard, a save, another type of device) or left: what this build still waits for must not tick, paint or offer to save.
-    const away = () => me !== runs || tab !== 'devices' || mine !== kind || !body.isConnected;
+    const away = () => me !== runs || tab !== mineTab || mine !== now() || !box.isConnected;
     // Permissions are named in capitals here, whatever the task spells ("ptz_CONTROL"): the service writes its spelling.
     const up = (values) => Object.fromEntries(Object.entries(values || {}).map(([k, v]) => [k.toUpperCase(), v]));
     let rows = [];
@@ -242,14 +332,15 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     // request, and the groups come in one more; then what is set on each group is read, one after the other.
     // What is set on a device itself (`own`) is read when its row is changed.
     try {
-      rows = await get(`roleeditor/devices/${kind}`);
-      const [all, tree] = await Promise.all([get(`roleeditor/roles/${listed.id}/devices/${kind}`), get(`roleeditor/roles/${listed.id}/groups/${kind}`).catch(() => ({ groups: [] }))]); // without the groups the devices still show
+      rows = await list();
+      const [all, tree] = await Promise.all([get(`roleeditor/roles/${listed.id}/${at}`), groupsAt ? get(`roleeditor/roles/${listed.id}/${groupsAt}`).catch(() => ({ groups: [] })) : { groups: [] }]); // without the groups the devices still show
       for (const d of rows) { d.id = d.deviceId.toLowerCase(); d.can = up(all.devices[d.id]); d.own = null; d.before = null; }
+      labels = all.labels || {};
       overall = new Set((all.overall || []).map((k) => k.toUpperCase()));
       groups = tree.groups.map((g) => ({ ...g, values: g.values && up(g.values), before: g.values && up(g.values) }));
     } catch (e) {
       if (away()) return;
-      return fill(body, h('div', { class: 'bar' }, picker), e.status === 501 ? h('ak-empty', { heading: 'Not with this Milestone', text: e.message }) : h('ak-empty', { kind: 'error', heading: 'Could not read the devices', text: e.message }));
+      return fill(box, lead && h('div', { class: 'bar' }, lead), e.status === 501 ? h('ak-empty', { heading: 'Not with this Milestone', text: e.message }) : h('ak-empty', { kind: 'error', heading: `Could not read the ${thing}s`, text: e.message }));
     }
     if (away()) return;
     // One paced request for each group (the service keeps them for a while). Until all are there a tick that comes from
@@ -261,7 +352,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     };
     if (unread.length) step(0, unread.length);
     await pool(unread, 2, async (g) => {
-      try { g.values = up(await get(`roleeditor/roles/${listed.id}/groups/${kind}/${g.id}`)); g.before = { ...g.values }; } catch (e) { g.failed = e.message; }
+      try { g.values = up(await get(`roleeditor/roles/${listed.id}/${groupsAt}/${g.id}`)); g.before = { ...g.values }; } catch (e) { g.failed = e.message; }
     }, (done, total) => { if (!away()) step(done, total); }, away);
     if (away()) return;
     // The devices the role may do something on first, then a line, then the others; each part by name. Decided once
@@ -297,19 +388,19 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     };
 
     // Reads what is set on the device itself, once, before its row is changed: one paced request.
-    const own = (d) => (d.reading ??= get(`roleeditor/roles/${listed.id}/devices/${kind}/${d.deviceId}`).then((values) => {
+    const own = (d) => (d.reading ??= get(`roleeditor/roles/${listed.id}/${at}/${d.deviceId}`).then((values) => {
       d.own = up(values);
       d.before = { ...d.own };
       more(d.own);
     }, (e) => { d.reading = null; throw e; }));
     const ownAll = async (list) => {
       const todo = list.filter((d) => !d.own);
-      if (todo.length > 3) toast(`Reading what is set on ${plural(todo.length, 'device')} takes ${about(todo.length * per)}: Milestone takes them one at a time.`);
+      if (todo.length > 3) toast(`Reading what is set on ${plural(todo.length, thing)} takes ${about(todo.length * per)}: Milestone takes them one at a time.`);
       await pool(todo, 6, own);
     };
     let term = '';
     let groupName = '';
-    let every = false;
+    let every = !groupsAt; // an item has a handful of permissions: all are columns
     const paths = groups.map((g) => g.path);
     const isChanged = (x) => { const [now, was] = x.deviceId ? [x.own, x.before] : [x.values, x.before]; return !!now && Object.keys(now).some((k) => now[k] !== was[k]); };
     const table = h('div', { class: 'matrix-wrap' });
@@ -334,8 +425,8 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       // The groups first: what they give decides what the devices still need.
       const todo = [...groups.filter(isChanged), ...rows.filter(isChanged)];
       const job = (x) => (x.deviceId
-        ? one(`roleeditor/roles/${listed.id}/devices/${kind}`)({ deviceId: x.deviceId, deviceName: x.deviceName, before: x.before, values: x.own })
-        : one(`roleeditor/roles/${listed.id}/groups/${kind}`)({ groupId: x.id, groupName: x.path, before: x.before, values: x.values }));
+        ? one(`roleeditor/roles/${listed.id}/${at}`)({ deviceId: x.deviceId, deviceName: x.deviceName, before: x.before, values: x.own })
+        : one(`roleeditor/roles/${listed.id}/${groupsAt}`)({ groupId: x.id, groupName: x.path, before: x.before, values: x.values }));
       // Nothing to send (the tick was taken back, or its device could not be read): nothing is said to be saved.
       if (!todo.length) return true;
       const { done, failed, left } = await progressDialog({ title: `Saving ${plural(todo.length, 'change')}${todo.length > 3 ? ` · ${about(todo.length * per)}` : ''}`, items: todo, name: (x) => x.deviceName || `Group ${x.path}`, doing: 'saving', job });
@@ -349,15 +440,15 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
         toast(notSaved(done.length, failed.length, left, 'change'), { kind: failed.length ? 'bad' : 'warn' });
         return true;
       }
-      toast(`Permissions saved on ${[plural(todo.filter((x) => !x.deviceId).length, 'group'), plural(todo.filter((x) => x.deviceId).length, 'device')].filter((t) => !t.startsWith('0 ')).join(' and ')}`, { kind: 'ok' });
+      toast(`Permissions saved on ${[plural(todo.filter((x) => !x.deviceId).length, 'group'), plural(todo.filter((x) => x.deviceId).length, thing)].filter((t) => !t.startsWith('0 ')).join(' and ')}`, { kind: 'ok' });
       dirty = false;
-      show('devices', true); // reads what is effective again: the rows of the devices show what the groups give now
+      show(mineTab, true); // reads what is effective again: the rows of the devices show what the groups give now
     };
     const mark = () => {
       if (away() || saving) return;
       const [g, d] = [groups.filter(isChanged).length, rows.filter(isChanged).length];
       if (ticking.size && !(g + d)) return changed({ label: 'Save', run: save }); // a tick still waits for its device to be read: the page has a change already
-      changed(g + d ? { label: `Save (${[g && plural(g, 'group'), d && plural(d, 'device')].filter(Boolean).join(', ')} changed)`, run: save } : null);
+      changed(g + d ? { label: `Save (${[g && plural(g, 'group'), d && plural(d, thing)].filter(Boolean).join(', ')} changed)`, run: save } : null);
     };
     // Nothing works without Read: ticking anything sets it on the device too, unless Read comes
     // from a group or the overall security already. Taking away the device's own Read clears its
@@ -396,28 +487,28 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       } } }) === 'saved') toast(`Playback limit saved on “${x.deviceName || x.name}”`, { kind: 'ok' });
     };
     const tips = {
-      own: () => 'Set on this device itself',
-      both: (d, k) => `Set on this device itself, and it also comes from ${from(d, k) || 'elsewhere'}. Unticking takes away only what is set here.`,
-      in: (d, k) => `Comes from ${from(d, k) || 'a group or the overall security'}, not from the device. It cannot be unticked here${givers(d, k).length ? ': press to go to the group' : overall.has(k) ? ': press to go to the overall security' : ''}.`,
-      'in?': (d, k) => `Comes from ${from(d, k)}. Whether it is also set on the device itself shows once the row is read: press the name of the device.`,
+      own: () => `Set on this ${thing} itself`,
+      both: (d, k) => `Set on this ${thing} itself, and it also comes from ${from(d, k) || 'elsewhere'}. Unticking takes away only what is set here.`,
+      in: (d, k) => `Comes from ${from(d, k) || 'a group or the overall security'}, not from the ${thing}. It cannot be unticked here${givers(d, k).length ? ': press to go to the group' : overall.has(k) ? ': press to go to the overall security' : ''}.`,
+      'in?': (d, k) => `Comes from ${from(d, k)}. Whether it is also set on the ${thing} itself shows once the row is read: press the name of the ${thing}.`,
     };
     let shown = [];
     let keys = [];
     const head = (first) => h('thead', {}, h('tr', {}, h('th', {}, first), keys.map((k) => h('th', {}, h('button', { class: 'colhead', type: 'button', dataset: { col: k }, 'data-tip': 'Tick or untick for all shown' }, label(k))))));
     const paintDevices = () => {
       shown = rows.filter((d) => (!groupName || d.groups.some((p) => p === groupName || p.startsWith(`${groupName} / `))) && matches(`${d.deviceName} ${d.groups.join(' ')}`, term));
-      fill(table, shown.length ? h('table', { class: 'matrix' }, head('Device'),
+      fill(table, shown.length ? h('table', { class: 'matrix' }, head(groupsAt ? 'Device' : 'Item'),
         h('tbody', {}, shown.slice(0, 400).flatMap((d, i, all) => [i && all[i - 1].given && !d.given ? h('tr', { class: 'matrix-gap', 'aria-hidden': 'true' }, h('td', { colspan: keys.length + 1 })) : null, h('tr', { class: isChanged(d) ? 'changed' : '', dataset: { id: d.deviceId } },
-          h('th', { scope: 'row' }, h('button', { class: `rowname${d.own ? ' read' : ''}`, type: 'button', dataset: { own: '1' }, 'data-tip': [d.groups.join(', '), d.own ? 'The row shows what is set on the device itself and what comes from elsewhere' : 'Press to read what is set on this device itself'].filter(Boolean).join(' · ') }, d.deviceName)),
+          h('th', { scope: 'row' }, h('button', { class: `rowname${d.own ? ' read' : ''}`, type: 'button', dataset: { own: '1' }, 'data-tip': [d.groups.join(', '), d.own ? `The row shows what is set on the ${thing} itself and what comes from elsewhere` : `Press to read what is set on this ${thing} itself`].filter(Boolean).join(' · ') }, d.deviceName)),
           keys.map((k) => {
             const o = origin(d, k);
-            const lost = !shows(d, k) && d.own?.[k] ? 'Set on this device, but nothing counts without Read' : !shows(d, k) && givers(d, k).length ? `${from(d, k)} gives this, but nothing counts without Read` : null;
+            const lost = !shows(d, k) && d.own?.[k] ? `Set on this ${thing}, but nothing counts without Read` : !shows(d, k) && givers(d, k).length ? `${from(d, k)} gives this, but nothing counts without Read` : null;
             const waits = pending.get(`${d.deviceId}|${k}`);
             if (waits !== undefined) return h('td', { class: 'mid' }, h('ak-check', { checked: waits, label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }));
             return h('td', { class: `mid${o ? ` o-${o.replace('?', '')}` : ''}`, 'data-tip': o ? tips[o](d, k) : lost },
               o.startsWith('in') ? h('button', { class: 'inh', type: 'button', dataset: { key: k }, 'aria-label': `${d.deviceName}: ${label(k)}, ${tips[o](d, k)}` }, '✓')
                 : k in d.can || (d.own && k in d.own) ? h('ak-check', { checked: shows(d, k) || !!d.own?.[k], label: `${d.deviceName}: ${label(k)}`, dataset: { key: k } }) : null, k === 'PLAYBACK' && timed(d) ? limitButton(d, d.deviceName) : null);
-          }))].filter(Boolean)))) : h('ak-empty', { heading: rows.length ? 'No device matches' : 'No devices of this type' }),
+          }))].filter(Boolean)))) : h('ak-empty', { heading: rows.length ? `No ${thing} matches` : `No ${thing}s of this type` }),
         shown.length > 400 ? h('p', { class: 'hint' }, `${shown.length - 400} more. Narrow the search to see them. Column headers still apply to all.`) : null);
     };
     const paintGroups = () => {
@@ -432,7 +523,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const paint = () => {
       keys = order(every ? [...allKeys] : allKeys.filter((k) => lookups.essentialKeys.some((e) => e.toUpperCase() === k)));
       if (!keys.length) keys = order([...allKeys]);
-      (view === 'groups' ? paintGroups : paintDevices)();
+      (view === 'groups' && groupsAt ? paintGroups : paintDevices)();
     };
     const toGroups = (id) => { view = 'groups'; focus = id; seg.value = view; groupName = ''; if (groupPick) groupPick.value = ''; paint(); };
     table.addEventListener('change', async (e) => {
@@ -453,7 +544,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
         ticking.delete(read);
         pending.delete(cell);
         if (away()) return;
-        if (!set(d, key, on) && !on && shows(d, key)) toast(`${label(key)} comes from ${from(d, key) || 'elsewhere'}, not from the device: it cannot be unticked here.`);
+        if (!set(d, key, on) && !on && shows(d, key)) toast(`${label(key)} comes from ${from(d, key) || 'elsewhere'}, not from the ${thing}: it cannot be unticked here.`);
       }
       paint();
       mark();
@@ -478,7 +569,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       if (!b || saving) return;
       const key = b.dataset.col;
       const list = [...shown];
-      if (view === 'groups') {
+      if (view === 'groups' && groupsAt) {
         const read = list.filter((g) => g.values && key in g.values);
         const on = !read.every((g) => g.values[key]);
         for (const g of read) setGroup(g, key, on);
@@ -498,15 +589,18 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     });
     const groupPick = paths.length ? h('ak-select', { value: '', label: 'Device group' }, h('option', { value: '' }, 'All groups'), paths.map((g) => h('option', { value: g }, g))) : null;
     groupPick?.addEventListener('change', (e) => { if (e.target === groupPick) { groupName = e.detail; paint(); } });
-    focus = groups.find((g) => sameId(g.id, toGroup))?.id || '';
-    toGroup = '';
-    if (focus) view = 'groups';
-    if (!groups.length) view = 'devices';
+    if (groupsAt) { // the tab Devices alone has groups: Items leaves alone how it is shown
+      focus = groups.find((g) => sameId(g.id, toGroup))?.id || '';
+      toGroup = '';
+      if (focus) view = 'groups';
+      if (!groups.length) view = 'devices';
+    }
     const seg = h('ak-seg', { value: view, label: 'Rows' }, h('option', { value: 'devices' }, 'Devices'), h('option', { value: 'groups' }, `Groups (${groups.length})`));
     seg.addEventListener('change', (e) => { if (e.target === seg) { view = e.detail; paint(); } });
-    fill(body,
-      h('div', { class: 'bar' }, picker, groups.length ? seg : null, groupPick, chip('All permissions', false, (on) => { every = on; paint(); }), findToggle(h('ak-field', { type: 'search', placeholder: 'Search devices or groups…', oninput: (e) => { term = e.currentTarget.value; paint(); } }), 'Search devices or groups')),
-      h('p', { class: 'hint' }, h('span', { class: 'o-key o-in' }, '✓'), ' From a group or the overall security  ', h('span', { class: 'o-key o-both' }, '✓'), ' Also set on the device'),
+    const find = groupsAt ? 'Search devices or groups' : 'Search items';
+    fill(box,
+      h('div', { class: 'bar' }, lead, groups.length ? seg : null, groupPick, groupsAt ? chip('All permissions', false, (on) => { every = on; paint(); }) : null, findToggle(h('ak-field', { type: 'search', placeholder: `${find}…`, oninput: (e) => { term = e.currentTarget.value; paint(); } }), find)),
+      h('p', { class: 'hint' }, h('span', { class: 'o-key o-in' }, '✓'), groupsAt ? ' From a group or the overall security  ' : ' From the overall security  ', h('span', { class: 'o-key o-both' }, '✓'), ` Also set on the ${thing}`),
       table);
     paint();
   }
