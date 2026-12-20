@@ -61,9 +61,10 @@ On geographic maps the position of a camera is shared with Milestone, so it is t
 - A **new geographic map** begins with every enabled camera that has a position in Milestone, with its view cone.
 - A camera you **add later** goes to its position by itself, and the map zooms out to show everything. A camera without one
   stays where you put it, and **Save** gives that position to Milestone.
-- When you **move** a camera, **Save** moves it in Milestone too. That changes Smart Map for everyone.
-- Taking a camera off a map changes nothing in Milestone. The view cone is read from Milestone, never written back.
-- A position changed in Smart Map, or on another of your maps, shows on every geographic map the next time it is opened.
+- When you **move** a camera or change its **view cone**, **Save** changes it in Milestone too. That changes Smart Map for everyone.
+- Taking a camera off a map changes nothing in Milestone. A camera without a view cone here keeps the one it has in
+  Milestone.
+- A position or view cone changed in Smart Map, or on another of your maps, shows on every geographic map the next time it is opened.
 
 Floor plans keep positions of their own.
 
@@ -74,8 +75,7 @@ Milestone's Smart Map is **one** map for the whole system, so what is shared cha
 
 | What | Shared with Smart Client |
 | --- | --- |
-| Position of a camera on a geographic map | Yes, both ways |
-| View cone of a camera | Read from Smart Map when the camera is added; a change here stays here |
+| Position and view cone of a camera on a geographic map | Yes, both ways |
 | Tile server of a Smart Client profile | Offered as a start when you add a [tile server](../../guide/tile-servers/); later changes are not followed |
 | Microphones, speakers, inputs and outputs | No, their positions are kept in each product |
 | Saved positions here, locations in Smart Map | No, each product has its own |

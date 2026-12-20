@@ -12,7 +12,7 @@ import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
-import { placesToTell } from './mapmath.js';
+import { camerasToTell } from './mapmath.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
 /** As api\maps.rs takes it. */
@@ -206,16 +206,16 @@ export function mapPage(main, { chrome, param: id }) {
       loadMaps();
       await tellMilestone(tell);
     } });
-  // On a geographic map a camera stands where it stands: its place is Milestone's too (the Smart Map of everybody). A
-  // place Milestone does not have is given to it with the save; one it has at another place is moved with it.
+  // On a geographic map a camera stands where it stands and looks where it looks: both are Milestone's too (the Smart Map of
+  // everybody). What Milestone does not have is given to it with the save, and what it has otherwise is changed.
   async function placesChanged(cameras) {
-    if (!placesToTell(item.items.cameras, cameras, new Map()).length) return []; // none is new or moved: nothing to ask Milestone
-    return placesToTell(item.items.cameras, cameras, await placesInMilestone());
+    if (!camerasToTell(item.items.cameras, cameras, new Map()).length) return []; // none is new or changed: nothing to ask Milestone
+    return camerasToTell(item.items.cameras, cameras, await placesInMilestone());
   }
   async function tellMilestone(cameras) {
     const failed = [];
-    await pool(cameras, 4, async (c) => { try { await put(`cameras/${c.camera}`, { gisPoint: `POINT (${c.x} ${c.y})` }); } catch (e) { failed.push(`${cameraName(c.camera)}: ${e.message}`); } });
-    if (failed.length) toast(`The map is saved, but Milestone did not take the position of ${failed.length === 1 ? 'one camera' : `${failed.length} cameras`}. Move it again to try once more. ${failed[0]}`, { kind: 'bad' });
+    await pool(cameras, 4, async (c) => { try { await put(`cameras/${c.camera}`, c.changes); } catch (e) { failed.push(`${cameraName(c.camera)}: ${e.message}`); } });
+    if (failed.length) toast(`The map is saved, but Milestone did not take the position or view cone of ${failed.length === 1 ? 'one camera' : `${failed.length} cameras`}. Change it again to try once more. ${failed[0]}`, { kind: 'bad' });
   }
   const read = async () => {
     try {

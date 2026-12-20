@@ -1588,8 +1588,9 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   A few dozen of several hundred cameras had a position; no input, output or microphone had one.
 - [M] **`coverageDirection` and `coverageFieldOfView` are not degrees**: values between −1 and 1 were read, `coverageDepth`
   a few hundred. [C] They are fractions of a whole turn and the depth is metres: another map of the site draws the same
-  cameras with those values times 360 as degrees and the depth as metres. So the allow-list of `CAMERA` in `api.rs` (both 0 to 360) is wrong for them [U]
-  which range and sign Milestone takes.
+  cameras with those values times 360 as degrees and the depth as metres. [M] Written through `PUT cameras/<id>` and read back
+  as written (2026-12-20): direction −1, −0.25, 0.25, 0.75 and 1, field of view 0.1 to 1, depth 1 to 50 with fractions; 0 in
+  all three is a camera without a cone. The allow-list of `CAMERA` takes −1 to 1 and 0 to 1; [U] what Milestone does with more.
 - [M] `toolOptions` is a list of seven groups (recording server, server log, privacy, mail server, network ranges, AVI generation,
   bookmarks): **no Smart Map setting** is among them.
 - [M] `gisMapLocations` (the Smart Map's saved locations): `name`, `scale` (a number, thousands to tens of thousands seen), `color` (`#AARRGGBB`),

@@ -856,9 +856,15 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       drawPanel(); // the standard icon is the kind's
       tell();
     });
-    showCone.addEventListener('change', () => {
-      c.cone = showCone.checked ? { dir: 0, angle: defaultAngle(c.kind), range: geo ? START_RANGE_GEO : START_RANGE } : undefined;
+    showCone.addEventListener('change', async () => {
       if (!showCone.checked) delete c.cone;
+      else {
+        // On a geographic map it is the cone Milestone has: a new one would take its place there with the save.
+        let there = null;
+        if (geo) try { there = (await known()).get(c.camera)?.cone; } catch (e) { showCone.checked = false; if (!dead) toast(e.message, { kind: 'bad' }); return; }
+        if (dead || !showCone.checked) return;
+        c.cone = there ? { ...there } : { dir: 0, angle: defaultAngle(c.kind), range: geo ? START_RANGE_GEO : START_RANGE };
+      }
       drawCones();
       setHint();
       tell();

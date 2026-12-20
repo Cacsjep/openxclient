@@ -2038,7 +2038,8 @@ const CAMERA: Kind = Kind {
     text: &["name", "shortName", "description", "gisPoint"],
     switch: &["enabled", "recordingEnabled", "recordKeyframesOnly", "recordOnRelatedDevices", "prebufferEnabled", "prebufferInMemory", "manualRecordingTimeoutEnabled"],
     number: &[("recordingFramerate", 0.0, 120.0, false), ("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true),
-        ("coverageDirection", 0.0, 360.0, false), ("coverageFieldOfView", 0.0, 360.0, false), ("coverageDepth", 0.0, 100_000.0, false)],
+        // Fractions of a whole turn, not degrees (6.19).
+        ("coverageDirection", -1.0, 1.0, false), ("coverageFieldOfView", 0.0, 1.0, false), ("coverageDepth", 0.0, 100_000.0, false)],
     parts: &["settings", "clientSettings", "hardwareDeviceEvents", "motionDetections", "privacyProtections"],
 };
 
@@ -3641,8 +3642,8 @@ mod tests {
 
     #[test]
     fn camera_changes_take_only_what_may_be_changed() {
-        let ok = item_changes(&CAMERA, &json!({ "name": " Gate ", "enabled": false, "recordingFramerate": 7.5, "prebufferSeconds": 5.0, "gisPoint": "POINT  ( 12.5   55.7 )", "coverageDirection": 90 })).unwrap();
-        assert_eq!(Value::Object(ok), json!({ "name": "Gate", "enabled": false, "recordingFramerate": 7.5, "prebufferSeconds": 5, "gisPoint": "POINT (12.5 55.7)", "coverageDirection": 90.0 }));
+        let ok = item_changes(&CAMERA, &json!({ "name": " Gate ", "enabled": false, "recordingFramerate": 7.5, "prebufferSeconds": 5.0, "gisPoint": "POINT  ( 12.5   55.7 )", "coverageDirection": -0.25, "coverageFieldOfView": 1 })).unwrap();
+        assert_eq!(Value::Object(ok), json!({ "name": "Gate", "enabled": false, "recordingFramerate": 7.5, "prebufferSeconds": 5, "gisPoint": "POINT (12.5 55.7)", "coverageDirection": -0.25, "coverageFieldOfView": 1.0 }));
         assert_eq!(item_changes(&CAMERA, &json!({ "gisPoint": "" })).unwrap()["gisPoint"], "POINT EMPTY");
         // Whole numbers are not rounded, and what is refused is said with the name people know.
         let said = |asked: Value| item_changes(&CAMERA, &asked).unwrap_err();
@@ -3657,7 +3658,7 @@ mod tests {
         assert_eq!(said(json!({ "name": "n".repeat(257) })), "A name can have at most 256 characters");
         assert!(item_changes(&HARDWARE, &json!({ "name": "n".repeat(257) })).is_err() && item_changes(&CAMERA, &json!({ "name": "a\u{0}b" })).is_err());
         for wrong in [json!({ "name": "" }), json!({ "enabled": "yes" }), json!({ "prebufferSeconds": -1 }), json!({ "recordingStorage": "x" }), json!({ "id": "x" }), json!([1]),
-            json!({ "gisPoint": "POINT (200 10)" }), json!({ "gisPoint": "here" }), json!({ "gisPoint": "POINT (1)" }), json!({ "coverageFieldOfView": 400 }), json!({ "address": "http://192.0.2.1/" })] {
+            json!({ "gisPoint": "POINT (200 10)" }), json!({ "gisPoint": "here" }), json!({ "gisPoint": "POINT (1)" }), json!({ "coverageFieldOfView": 90 }), json!({ "coverageFieldOfView": -0.1 }), json!({ "coverageDirection": 90 }), json!({ "coverageDirection": -1.1 }), json!({ "address": "http://192.0.2.1/" })] {
             assert!(item_changes(&CAMERA, &wrong).is_err(), "{wrong}");
         }
         assert!(item_id(&CAMERA, "c11c11cc-111c-cccc-1111-11c111111111").is_ok());
@@ -7446,7 +7447,9 @@ mod tests {
             { "id": CAM1, "name": "Gate", "enabled": true, "x": 12.5, "y": 55.7, "cone": { "dir": 90.0, "angle": 108.0, "range": 120.0 } },
             { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "x": 12.7, "y": 55.9, "cone": null }] })));
         // A geographic map shows a camera where Milestone has it now, whatever it was saved with; one without a place there stays, and a floor plan is left alone.
-        let kept = json!({ "v": 1, "cameras": [{ "id": "a1", "camera": CAM1, "x": 1.0, "y": 2.0 }, { "id": "a2", "camera": CAM2, "x": 0.5, "y": 0.25 }], "links": [] });
+        // So does its view cone, unless the map shows none of it or Milestone has none.
+        let own = json!({ "dir": 1.0, "angle": 2.0, "range": 0.5 });
+        let kept = json!({ "v": 1, "cameras": [{ "id": "a1", "camera": CAM1, "x": 1.0, "y": 2.0, "cone": own }, { "id": "a2", "camera": CAM2, "x": 0.5, "y": 0.25, "cone": own }, { "id": "a3", "camera": CAM1, "x": 1.0, "y": 2.0 }], "links": [] });
         for (kind, gate) in [("geo", [12.5, 55.7]), ("floorplan", [1.0, 2.0])] {
             let mut m = crate::models::Map { id: Uuid::new_v4(), name: kind.into(), kind: kind.into(), items: kept.clone(), ..Default::default() };
             app.store.try_save_map(&mut m).unwrap();
@@ -7454,6 +7457,8 @@ mod tests {
             let viewer = ask_json(at, "GET", &format!("/api/viewing/maps/{}", m.id), &admin, "").await.1["items"]["cameras"].clone();
             for shown in [editor, viewer] {
                 assert_eq!([&shown[0]["x"], &shown[0]["y"], &shown[1]["x"], &shown[1]["y"]], [&json!(gate[0]), &json!(gate[1]), &json!(0.5), &json!(0.25)], "{kind}: {shown}");
+                let theirs = json!({ "dir": 90.0, "angle": 108.0, "range": 120.0 });
+                assert_eq!([&shown[0]["cone"], &shown[1]["cone"], &shown[2]["cone"]], [if kind == "geo" { &theirs } else { &own }, &own, &Value::Null], "{kind}: {shown}");
             }
         }
         let (status, got) = ask_json(at, "GET", "/api/viewitems/smartmap/servers", &admin, "").await;

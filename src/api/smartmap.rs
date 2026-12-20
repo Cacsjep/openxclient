@@ -1,8 +1,8 @@
 //! What Milestone's Smart Map holds that our own maps take over (6.19): where the cameras stand with what they cover
 //! (`viewitems/smartmap/cameras`: the editor of a geographic map puts a camera where Milestone has it), and the
 //! OpenStreetMap tile servers the Smart Client profiles name (`viewitems/smartmap/servers`, to start a tile server
-//! from). Administrators only, read with their own login when asked. A place goes back to Milestone as a change of
-//! the camera (`PUT /api/cameras/{id}`, `gisPoint`), not from here.
+//! from). Administrators only, read with their own login when asked. A place and a view cone go back to Milestone as a
+//! change of the camera (`PUT /api/cameras/{id}`, `gisPoint` and `coverage…`), not from here.
 
 use axum::extract::State;
 use axum::http::Method;
@@ -35,7 +35,7 @@ fn degrees(v: &Value) -> Option<f64> {
 
 /// What a camera covers as the view cone of our maps (`maps.rs` `cone`): none where Milestone has no width or no depth.
 /// A whole turn stays 360 (it is a circle, not nothing).
-fn cone(camera: &Value) -> Option<Value> {
+pub(super) fn cone(camera: &Value) -> Option<Value> {
     let round = |v: f64| (v * 10.0).round() / 10.0;
     let range = camera["coverageDepth"].as_f64().filter(|d| d.is_finite() && *d > 0.0)?.min(RANGE_AT_MOST_GEO);
     let angle = degrees(&camera["coverageFieldOfView"])?.abs();

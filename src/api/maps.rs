@@ -322,19 +322,23 @@ fn count_of(m: &Map, key: &str) -> usize {
     m.items.get(key).and_then(Value::as_array).map_or(0, Vec::len)
 }
 
-/// Puts the cameras of a geographic map where Milestone has them now, as the user's own login reads it: a camera has one
-/// place, on every map and in Smart Map. One without a place there, or a Milestone that does not answer within a few seconds, leaves what the map keeps.
+/// Puts the cameras of a geographic map where Milestone has them now, with the view cone it has there when the map shows
+/// one, as the user's own login reads it: a camera has one place, on every map and in Smart Map. One without a place there, or a Milestone that does not answer within a few seconds, leaves what the map keeps.
 async fn where_they_stand(me: &Me, m: &mut Map) {
     if m.kind != "geo" || count_of(m, "cameras") == 0 {
         return;
     }
     let Ok(Ok(all)) = tokio::time::timeout(std::time::Duration::from_secs(5), me.client.cameras_all()).await else { return };
-    let now: HashMap<String, (f64, f64)> = all.iter().filter_map(|c| Some((c["id"].as_str()?.to_lowercase(), super::smartmap::place(c["gisPoint"].as_str()?)?))).collect();
+    let now: HashMap<String, &Value> = all.iter().filter_map(|c| Some((c["id"].as_str()?.to_lowercase(), c))).collect();
     let six = |v: f64| (v * 1e6).round() / 1e6; // as the editor keeps a place
     for c in m.items["cameras"].as_array_mut().into_iter().flatten() {
-        if let Some((x, y)) = c["camera"].as_str().and_then(|id| now.get(&id.to_lowercase())) {
-            c["x"] = json!(six(*x));
-            c["y"] = json!(six(*y));
+        let Some(there) = c["camera"].as_str().and_then(|id| now.get(&id.to_lowercase())) else { continue };
+        if let Some((x, y)) = there["gisPoint"].as_str().and_then(super::smartmap::place) {
+            c["x"] = json!(six(x));
+            c["y"] = json!(six(y));
+        }
+        if let Some(cone) = super::smartmap::cone(there).filter(|_| c["cone"].is_object()) {
+            c["cone"] = cone;
         }
     }
 }

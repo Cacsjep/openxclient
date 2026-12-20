@@ -265,14 +265,29 @@ export function radiusBetween(cx, cy, x, y, { geo = false, aspect = 1 } = {}) {
   return geo ? Math.hypot(dx * Math.cos((cy * Math.PI) / 180) * METRES_A_DEGREE, dy * METRES_A_DEGREE) : Math.hypot(dx, dy / (aspect > 0 ? aspect : 1));
 }
 
+const six = (v) => Math.round(v * 1e6);
+const samePlace = (a, b) => !!a && six(a.x) === six(b.x) && six(a.y) === six(b.y);
+const turns = (degrees) => Math.round((degrees / 360) * 1e6) / 1e6;
+/** The parts of a view cone as Milestone keeps them: fractions of a whole turn, and metres. */
+const CONE = [['dir', 'coverageDirection', (v) => turns((v || 0) % 360)], ['angle', 'coverageFieldOfView', turns], ['range', 'coverageDepth', (v) => v]];
+
 /**
- * The cameras whose place a save of a geographic map gives to Milestone: those that are new on the map or were moved
- * since `before` and that Milestone has at another place or at none. `known` is what Milestone has, camera id ->
- * { x, y }; places are compared to six digits, as the editor keeps them.
+ * What a save of a geographic map gives to Milestone: [{ camera, changes }], the place and the view cone of the cameras that are new
+ * on the map or were changed since `before`, of it what Milestone has otherwise or not at all. `known` is what Milestone has, camera
+ * id -> { x, y, cone }. Places are compared to six digits, as the editor keeps them, cones to a tenth, as they are read. A camera
+ * without a cone on the map leaves Milestone's as it is.
  */
-export function placesToTell(before, after, known) {
-  const six = (v) => Math.round(v * 1e6);
-  const same = (a, b) => !!a && six(a.x) === six(b.x) && six(a.y) === six(b.y);
+export function camerasToTell(before, after, known) {
   const was = new Map(before.map((c) => [c.camera, c]));
-  return after.filter((c) => !same(was.get(c.camera), c) && !same(known.get(c.camera), c));
+  const tenth = (v) => Math.round((v || 0) * 10);
+  return after.map((c) => {
+    const [old, there] = [was.get(c.camera), known.get(c.camera)];
+    const changes = {};
+    if (!samePlace(old, c) && !samePlace(there, c)) changes.gisPoint = `POINT (${c.x} ${c.y})`;
+    // A changed cone: the parts Milestone has otherwise, and all of them where it has none, which is no cone without each.
+    if (c.cone && CONE.some(([key]) => !old?.cone || tenth(old.cone[key]) !== tenth(c.cone[key]))) {
+      for (const [key, name, as] of CONE) if (!there?.cone || (tenth(there.cone[key]) !== tenth(c.cone[key]) && (!old?.cone || tenth(old.cone[key]) !== tenth(c.cone[key])))) changes[name] = as(c.cone[key]);
+    }
+    return { camera: c.camera, changes };
+  }).filter((t) => Object.keys(t.changes).length);
 }
