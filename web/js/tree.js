@@ -1,4 +1,4 @@
-// The side of the Configuration: a rail of the areas (Overview, Servers, Rules and events, Visuals, Devices, Security, System) and
+// The side of the Configuration: a rail of the areas (Overview, Servers, Devices, Rules and events, Visuals, Security, System) and
 // beside it the tree of the chosen area, whose top row is the area itself and opens its page (areas.js). Beside the Overview the
 // side is the rail alone, until its search button or Ctrl+F unfolds the tree. Selecting opens a page, the right mouse button opens
 // what can be done, users, groups and devices are dragged onto their targets. A search looks through every area.
@@ -154,11 +154,10 @@ function build() {
     // "Servers"; all cameras are on the page of "Cameras" under "Devices", and in its groups.
     { key: 'overview', kind: 'status', title: 'Overview', icon: 'dashboard' },
     serversNode(),
-    rulesNode(), // owner's decision: between Servers and Devices
-    // What a cell can show besides a camera (dashboards): OpenXClient's own, for administrators. Beside Rules, which act on what
-    // happens, and before the Devices the other cells show.
+    devicesNode(), // owner's decision: right under Servers, which hold the hardware
+    rulesNode(),
+    // What a cell can show besides a camera (dashboards): OpenXClient's own, for administrators. Beside Rules, which act on what happens.
     ...(S.admin ? [viewItemsNode()] : []),
-    devicesNode(),
     // What OpenXClient keeps itself (user groups and what follows from them, work schedules, reports, Activity,
     // the log, the connection) is shown to administrators of Milestone only: the service gives it to nobody else.
     // Users, roles and work schedules stand together under "Security", as Roles and Basic users do in Milestone's own Management Client.
