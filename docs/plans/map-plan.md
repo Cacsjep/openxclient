@@ -37,8 +37,8 @@ or a misuse (0.6: every list has an upper end), far above what somebody needs.
 - **Measure the page with 1000, 2000 and 5000 cameras before the numbers are fixed**, on a geographic map and on a floor
   plan: opening, moving, zooming, dragging one camera. Each camera is an element of the page today. What is slow is made
   faster (only what is in view is drawn); if 5000 stay slow, the owner hears the measured number.
-- A first save that gives many positions to Milestone sends one write for each camera, 4 at a time: it shows its progress,
-  can be stopped, and names what Milestone refused.
+- Saving stays as it is: a new map begins with cameras that have their place in Milestone already, so only the few that
+  somebody placed or moved by hand are written (owner, 2026-12-20).
 - The page takes the numbers from the service, so each stands in one place.
 - Tests: each limit is taken and one more refused; a map of 5000 cameras is saved and read back.
 
