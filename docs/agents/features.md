@@ -39,7 +39,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 - Several cameras set at once (4.5), exercised on own test cameras of two models (2026-12-17).
 - Devices: properties from definitions, streams, recording storage, motion regions, privacy mask, client
   settings, events; a page, rename and enable for microphones, speakers, metadata, inputs and outputs (6.8);
-  an output activated, deactivated or triggered by hand.
+  the recorded metadata of a metadata device with its XML (6.12); an output activated, deactivated or triggered by hand.
 - Servers: recording server tabs (Info, Storage, Failover, Multicast, Network), a recording server deleted from its menu, storages and their archives (6.10;
   exercised against a real system without recordings, 2026-12-16), failover servers and groups, mobile server, its status and who uses it (6.10).
 - Statistics over time with their settings (4.5 of the page in `statistics.js`), seen working against a real system (2026-12-17).

@@ -46,6 +46,8 @@ pub const MAX_GROUP_PICTURES: usize = 4096;
 const VIDEO_HEADER: usize = 32;
 /// The header of a GenericByteData audio stream packet ([D], Milestone's "Audio sub-formats").
 const SOUND_HEADER: usize = 42;
+/// The header of a GenericByteData metadata packet ([M] 2026 R2): type, length (u32), 0x0003, sequence, flags, time in ms (u64), 12 zeros.
+const METADATA_HEADER: usize = 32;
 /// A request is written within this time or the connection counts as dead.
 const WRITE_WITHIN: Duration = Duration::from_secs(5);
 
@@ -83,6 +85,8 @@ pub enum Event {
     Jpeg { timestamp_ms: u64, data: Bytes },
     /// Only on the connection of a microphone (`Client::sound`).
     Sound(Sound),
+    /// Only on the connection of a metadata device (`Client::metadata`): the XML as it was recorded.
+    Metadata { timestamp_ms: u64, data: Bytes },
     Status(Status),
     /// The `PrivacyMask` header of the picture that follows: `none`, or a mask (privacy.rs).
     Mask(String),
@@ -141,6 +145,8 @@ pub struct Framer {
     playback: bool,
     /// The connection of a microphone: sound is told, not passed over.
     sound: bool,
+    /// The connection of a metadata device: its packets are told, not passed over.
+    metadata: bool,
     /// Inside a multipart reply: the line that starts a part.
     multi: Option<String>,
     /// The body that is waited for ends a reply.
@@ -320,6 +326,12 @@ impl Framer {
                 data: body.slice(SOUND_HEADER..end),
             })));
         }
+        if kind == 0x0030 && self.metadata && body.len() > METADATA_HEADER {
+            let total = u32::from_be_bytes([body[2], body[3], body[4], body[5]]) as usize;
+            let end = if total > METADATA_HEADER && total <= body.len() { total } else { body.len() };
+            let time = u64::from_be_bytes([body[12], body[13], body[14], body[15], body[16], body[17], body[18], body[19]]);
+            return Ok(Some(Event::Metadata { timestamp_ms: if time > 0 { time } else { current }, data: body.slice(METADATA_HEADER..end) }));
+        }
         if kind != 0x0010 {
             return Ok(Some(Event::Skipped(kind)));
         }
@@ -495,7 +507,7 @@ pub struct Group {
     pub mask: Option<String>,
     /// The role of the user may not play it now: its time limits, kept by the recording server.
     pub locked: bool,
-    /// `Frame`, `Jpeg` and `Sound` events, in the order they came.
+    /// `Frame`, `Jpeg`, `Sound` and `Metadata` events, in the order they came.
     pub pictures: Vec<Event>,
 }
 
@@ -518,6 +530,11 @@ impl Client {
     /// A connection for a microphone, live (`listen`) or for what was recorded of it (`goto`).
     pub fn sound(io: Box<dyn Io>, microphone: &str, recorded: bool) -> Client {
         Client { framer: Framer { playback: recorded, sound: true, ..Framer::default() }, privacy: false, ..Client::new(io, microphone, Picture::Raw) }
+    }
+
+    /// A connection for what was recorded of a metadata device (`goto`).
+    pub fn metadata(io: Box<dyn Io>, device: &str) -> Client {
+        Client { framer: Framer { playback: true, metadata: true, ..Framer::default() }, privacy: false, ..Client::new(io, device, Picture::Raw) }
     }
 
     /// Asks a microphone for its sound as it comes.
@@ -557,10 +574,10 @@ impl Client {
                         g.locked = true;
                     }
                 }
-                picture @ (Event::Frame { .. } | Event::Jpeg { .. } | Event::Sound(_)) => {
+                picture @ (Event::Frame { .. } | Event::Jpeg { .. } | Event::Sound(_) | Event::Metadata { .. }) => {
                     if let Some(g) = group.as_mut() {
                         held += match &picture {
-                            Event::Frame { data, .. } | Event::Jpeg { data, .. } => data.len(),
+                            Event::Frame { data, .. } | Event::Jpeg { data, .. } | Event::Metadata { data, .. } => data.len(),
                             Event::Sound(sound) => sound.data.len(),
                             _ => 0,
                         };
@@ -684,6 +701,17 @@ pub mod samples {
         out.extend_from_slice(&sub.to_be_bytes());
         out.extend_from_slice(&[0; 10]);
         out.extend_from_slice(payload);
+        out
+    }
+
+    /// A GenericByteData metadata packet, as a real XProtect 26.2 sent it.
+    pub fn metadata(time: u64, xml: &str) -> Vec<u8> {
+        let mut out = vec![0x00, 0x30];
+        out.extend_from_slice(&((xml.len() + 32) as u32).to_be_bytes());
+        out.extend_from_slice(&[0, 3, 0, 0xF4, 0, 0]);
+        out.extend_from_slice(&time.to_be_bytes());
+        out.extend_from_slice(&[0; 12]);
+        out.extend_from_slice(xml.as_bytes());
         out
     }
 

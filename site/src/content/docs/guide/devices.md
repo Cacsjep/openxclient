@@ -109,6 +109,21 @@ The page has the tabs Milestone has something for:
 Which cameras a device belongs to is set on the [camera](../camera-settings/). Changes are kept with **Save**; the
 magnifier searches all tabs.
 
+### Recorded metadata
+
+The page of a metadata device shows on the left what the device recorded, as the camera sent it:
+
+- The thin line shows where something was recorded in the last **24 hours** or **3 days**. Press it to go to a time; **Newest**
+  goes back to the end.
+- Each row is one packet: its time, the kinds of objects in it with their number, or **Event**, and its size. **Object** stands for
+  one the camera gave no kind. **Load older** adds the 50 packets before.
+- Below is the XML of the chosen packet, with **Copy** and **Enlarge**.
+
+**Only with objects** and the search look through the packets that are loaded, not through everything that was recorded.
+
+Limits: 3 days back, and 512 KB of one packet. You need *Read*, *Playback* and *Read sequences* on the metadata device. When nothing is there,
+check that the device is enabled, that its recording is on, and that a rule records it.
+
 ### Switch an output
 
 The menu and the page of an enabled output have **Activate…**, **Deactivate…** and **Trigger…**. Each asks first and names

@@ -679,7 +679,7 @@ async fn configured(ms: &Milestone, path: &str) -> Result<Value, MsError> {
 /// Camera (or microphone: `resource`) → hardware → recording server: two requests, and the list of recording servers.
 async fn locate(ms: &Milestone, conn: &Conn, resource: &str, camera: &str) -> Result<Place, Problem> {
     let unavailable = |e: MsError| (Kind::Unavailable, crate::api::said(&e));
-    let item = configured(ms, &format!("{resource}/{camera}")).await.map_err(|e| if e.status == Some(404) { (Kind::Error, if resource == "cameras" { NO_SUCH_CAMERA } else { "Milestone has no microphone with this id." }.to_string()) } else { unavailable(e) })?;
+    let item = configured(ms, &format!("{resource}/{camera}")).await.map_err(|e| if e.status == Some(404) { (Kind::Error, match resource { "cameras" => NO_SUCH_CAMERA, "metadata" => "Milestone has no metadata device with this id.", _ => "Milestone has no microphone with this id." }.to_string()) } else { unavailable(e) })?;
     let name = [text_of(&item, "displayName"), text_of(&item, "name")].into_iter().find(|n| !n.is_empty()).unwrap_or_else(|| camera.to_string());
     let hardware = parent(&item, "hardware").ok_or_else(|| (Kind::Error, format!("Milestone does not say which hardware {name} belongs to.")))?;
     let hardware = configured(ms, &format!("hardware/{hardware}")).await.map_err(unavailable)?;
@@ -1863,13 +1863,14 @@ async fn serve(live: Arc<Live>, socket: WebSocket, who: String, camera: String, 
 pub(crate) mod tests {
     use super::*;
     use crate::h26x::samples::{annex_b, h264_delta, h264_key, h264_pps, h264_sps, h265_pps, h265_sps, h265_vps};
-    use crate::imageserver::samples::{group, jpeg, reply, response, sound, status, video, REAL_TIME};
+    use crate::imageserver::samples::{group, jpeg, metadata, reply, response, sound, status, video, REAL_TIME};
     use crate::models::ConnectionSettings;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
     pub(crate) const CAMERA: &str = "638bc8f1-cf28-4329-b8e6-5bba37bdb48f";
     pub(crate) const MICROPHONE: &str = "5e0c1d3a-7b42-4f0e-8c11-9a6d2b7f4e58";
+    pub(crate) const METADATA: &str = "6f1d2e4b-8c53-4a1f-9d22-0b7e3c8a5f69";
     const HARDWARE: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
     const RECORDER: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
     /// A camera on a recording server nobody listens at.
@@ -2346,6 +2347,8 @@ pub(crate) mod tests {
         pub recorded: Vec<u64>,
         /// What the microphone recorded, when it is not the same.
         pub heard: Vec<u64>,
+        /// What the metadata device recorded: the times of the packets of every group. With none the connection is closed.
+        pub packets: Vec<Vec<u64>>,
         pub group_pictures: u64,
         /// What was asked on connections for recordings ("goto 1000", "next"), and how many are open.
         pub asked: Vec<String>,
@@ -2389,7 +2392,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2483,6 +2486,8 @@ pub(crate) mod tests {
                 item(FAR_CAMERA, "Far camera", "hardware", FAR_HARDWARE)
             } else if line.contains(&format!("/api/rest/v1/microphones/{MICROPHONE}")) {
                 item(MICROPHONE, "Front door microphone", "hardware", HARDWARE)
+            } else if line.contains(&format!("/api/rest/v1/metadata/{METADATA}")) {
+                item(METADATA, "Front door metadata", "hardware", HARDWARE)
             } else if line.contains(&format!("/api/rest/v1/hardware/{HARDWARE}")) {
                 item(HARDWARE, "Front door hardware", "recordingServers", RECORDER)
             } else if line.contains(&format!("/api/rest/v1/hardware/{FAR_HARDWARE}")) {
@@ -2614,7 +2619,14 @@ pub(crate) mod tests {
                 let _ = Fake::block(&mut socket, &mut seen).await;
                 return;
             }
+            let of_metadata = connect.contains(&format!("<cameraid>{METADATA}<"));
+            if of_metadata && script.lock().unwrap().packets.is_empty() {
+                return;
+            }
             let _ = socket.write_all(&reply("connect", true, "Success")).await;
+            if of_metadata {
+                return Fake::metadata(socket, seen, &script).await;
+            }
             if connect.contains(&format!("<cameraid>{MICROPHONE}<")) {
                 return Fake::sounds(socket, seen, &script).await;
             }
@@ -2639,6 +2651,25 @@ pub(crate) mod tests {
                 _ => Fake::pictures(&mut socket, seen, connect.contains("<alwaysstdjpeg>yes"), does == Does::Mpeg4, &script).await,
             }
             script.lock().unwrap().open -= 1;
+        }
+
+        /// The connection of a metadata device, as a real XProtect 26.2 answers `goto`: the group that holds the
+        /// time, or the first one.
+        async fn metadata(mut socket: TcpStream, mut seen: Vec<u8>, script: &Mutex<Script>) {
+            while let Some(request) = Fake::block(&mut socket, &mut seen).await {
+                let number = |tag: &str| request.split(&format!("<{tag}>")).nth(1).and_then(|rest| rest.split('<').next()).unwrap_or("").parse::<u64>().unwrap_or(0);
+                let out = {
+                    let script = script.lock().unwrap();
+                    let at = script.packets.iter().rposition(|g| g[0] <= number("time")).unwrap_or(0);
+                    let start = |n: usize| script.packets[n.min(script.packets.len() - 1)][0];
+                    let xml = "<m><Frame><Object><Class><Type>Human</Type></Class></Object></Frame></m>";
+                    let packets: Vec<Vec<u8>> = if start(at) < script.locked_before { vec![video(0x0001, true, start(at), b"\xFF\xD8 LOCKED")] } else { script.packets[at].iter().map(|t| metadata(*t, xml)).collect() };
+                    group(number("requestid") as u32, start(at.saturating_sub(1)), start(at), start(at + 1), "", &packets)
+                };
+                if socket.write_all(&out).await.is_err() {
+                    break;
+                }
+            }
         }
 
         /// The connection of a microphone, after Milestone's documentation: live a packet every 10 ms,

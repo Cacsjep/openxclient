@@ -765,6 +765,20 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - Talking to a speaker is documented too (the page `audiospeakdevice_support`: connect, initialize, beginspeak, speak, endspeak);
   not built.
 
+**Recorded metadata (`metadata.rs`)** [M] 2026 R2, 2026-12-20, an AXIS camera:
+
+- The same protocol with the id of the **metadata device** in `connect` (with `multipartdata`) and `goto`. An answer is a group
+  of packets as for video: here 11 in 1.1 s while something moved, else one or two every 2 s. `Prev`, `Current`, `Next` as for
+  video; at the newest group `Next` equals `Current`. `next` works too.
+- A packet: GenericByteData of type 0x0030 with a header of 32 bytes, big-endian: length (at 2), 0x0003 (6), sequence (8),
+  flags 0 (10), time in ms (12, u64), 12 zeros; then the ONVIF `MetadataStream` as UTF-8, 260 to 1100 bytes here. Frames without
+  objects are recorded too. This camera's objects had a box and a polygon and **no `Class`**; its events are packets of their own.
+- `TimeLineInformationGet` and `SequencesGetAround` answer for its id. A device without recordings: `Count` 0 and no marks.
+- Two minutes of packets (266) were read in 0.1 s, so an hour takes a few seconds.
+- For a device whose camera the recording server does not reach and that has no recordings, `connect` is closed after 5 s without
+  an answer. A camera that is offline does the same.
+- [U] metadata of other makers, an object with several frames in a packet, what comes outside the time limit of a role.
+
 ### 6.13 Playback, sequences, timeline, PTZ, export (in the code)
 
 **Playback (`imageserver.rs`, `archive.rs`)**
@@ -779,9 +793,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   areas with motion). Not tried. Milestone's forum: the mask names the area to leave out, and the areas of the result are in a grid of 64 × 64.
 - [D] For people, vehicles and location there is no search command: Smart Client reads the recorded metadata from the recording
   servers and filters it itself (Milestone's "Metadata Search integration", which lists the fields and their categories). The
-  metadata is ONVIF `MetadataStream` XML; ImageServer gives it as GenericByteData of type 0x0030, whose header the public pages do not describe [U].
+  metadata is ONVIF `MetadataStream` XML; ImageServer gives it (6.12).
   `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
-  Plan: `docs\plans\metadata-viewer.md`.
+  The page of a metadata device shows it; what may follow: `docs\plans\metadata-viewer.md`.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the

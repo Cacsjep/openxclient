@@ -17,6 +17,7 @@ mod mobilestatus;
 mod live;
 mod log;
 mod migrate;
+mod metadata;
 mod milestone;
 mod models;
 mod mslog_names;

@@ -3466,6 +3466,8 @@ pub fn routes() -> Router<App> {
         .route("/api/devices/{kind}", get(devadmin::devices))
         .route("/api/devices/{kind}/{id}", get(devadmin::device).put(devadmin::update_device))
         .route("/api/devices/{kind}/{id}/{part}", put(devadmin::update_device_part))
+        .route("/api/devices/metadata/{id}/packets", get(devadmin::metadata_packets))
+        .route("/api/devices/metadata/{id}/recorded", get(devadmin::metadata_recorded))
         .route("/api/devices/outputs/{id}/switch", post(devadmin::switch_output))
         .route("/api/devicegroups/{kind}", get(devadmin::groups).post(devadmin::create_group))
         .route("/api/devicegroups/{kind}/{id}", put(devadmin::update_group).delete(devadmin::delete_group))
@@ -4498,6 +4500,7 @@ mod tests {
                     { "id": "ns-recorders", "resourceType": "recordingServers", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2, "visible": false }, { "name": "ADMIN_HARDWARE", "securityMask": 8, "visible": false }] },
                     { "id": "ns-inputs", "resourceType": "inputEvents", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] },
                     { "id": "ns-outputs", "resourceType": "outputs", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }] },
+                    { "id": "ns-metadata", "resourceType": "metadata", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "PLAYBACK", "securityMask": 16 }, { "name": "READ_SEQUENCES", "securityMask": 128 }] },
                     // Edit has other bits here than on devices, as on 2026 R2.
                     { "id": catalog::MANAGEMENT_SERVER, "resourceType": "sites", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 2 }, { "name": "GENERIC_WRITE", "securityMask": 4, "visible": false }] }] }).to_string()),
                 // The logs of Milestone are for administrators there.
@@ -4526,6 +4529,8 @@ mod tests {
                 "effectivePermissions/ns-recorders" => masks(&[("r1", 1), ("r2", 8)]),
                 "effectivePermissions/ns-inputs" => masks(&[("i1", 1), ("i2", 2)]),
                 "effectivePermissions/ns-outputs" => masks(&[("o1", 1)]),
+                // A metadata device it may play but not look up, and one it may only read.
+                "effectivePermissions/ns-metadata" => masks(&[(CAM1, 1 + 16), (CAM2, 1)]),
                 p if get && (p == format!("cameras/{CAM1}") || p == format!("cameras/{CAM2}")) => (200, json!({ "data": { "name": "Gate", "description": "" } }).to_string()),
                 p if line.starts_with("PATCH ") && p == format!("cameras/{CAM1}") => (200, "{}".into()),
                 p if line.starts_with("PATCH ") && p == format!("cameras/{CAM2}") && !admin => forbidden(),
@@ -6413,6 +6418,20 @@ mod tests {
         // A camera among the devices: its name and whether it is on, nothing else on this way.
         assert!(takes(&CAMERA_AS_DEVICE, "name", json!("Gate")) && takes(&CAMERA_AS_DEVICE, "enabled", json!(true)) && !takes(&CAMERA_AS_DEVICE, "description", json!("x")));
         assert!(part_changes(&CAMERA_AS_DEVICE, "settings", &json!({ "a": 1 }), None).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_recordings_of_a_metadata_device_are_for_who_may_play_them() {
+        let fake = fake_milestone();
+        let (_, at) = served("metadata-rights", Some(&fake.base), true).await;
+        let (_, _, cookie, _) = log_in(at, "sub", "pw", false).await;
+        let me = [("Cookie", cookie.as_str())];
+        let get = |id: &str, what: &str| { let path = format!("/api/devices/metadata/{id}/{what}"); async move { ask(at, "GET", &path, &me, "").await } };
+        // Read alone is not enough; with Playback the packets are asked for (no recording server here), the line not yet.
+        for (id, what, status, word) in [(CAM2, "packets", 403, "play the recordings"), (CAM2, "recorded", 403, "look up"), (CAM1, "packets?before=5", 502, ""), (CAM1, "recorded", 403, "look up"), ("x", "packets", 404, ""), (CAM1, "packets?hours=x", 400, "")] {
+            let (got, said) = get(id, what).await;
+            assert!(got == status && said.contains(word), "{id} {what}: {got} {said}");
+        }
     }
 
     #[tokio::test]

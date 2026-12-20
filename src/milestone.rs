@@ -2217,6 +2217,13 @@ impl Milestone {
         Ok(allowed.is_none_or(|ids| ids.contains(&microphone.to_lowercase())))
     }
 
+    /// Whether this login may play what a metadata device recorded, and with `sequences` look up where it
+    /// recorded. An error is "not known".
+    pub(crate) async fn may_play_metadata(&self, device: &str, sequences: bool) -> Res<bool> {
+        let rights: &[&str] = if sequences { &["GENERIC_READ", "PLAYBACK", "READ_SEQUENCES"] } else { &["GENERIC_READ", "PLAYBACK"] };
+        Ok(self.allowed("metadata", rights).await?.is_none_or(|ids| ids.contains(&device.to_lowercase())))
+    }
+
     /// The devices of one kind (ids in small letters) on which this login has all of these rights now;
     /// none for an administrator, who has them on all. An error is "not known".
     async fn allowed(&self, resource: &str, actions: &[&str]) -> Res<Option<std::collections::HashSet<String>>> {

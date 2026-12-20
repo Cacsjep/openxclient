@@ -1193,6 +1193,60 @@ pub async fn device(Extension(me): Extension<Me>, Path((k, id)): Path<(String, S
     Ok(Json(details))
 }
 
+const PACKETS_A_MINUTE: u32 = 60;
+const NO_METADATA: &str = "Milestone does not allow you to play the recordings of this metadata device.";
+const NO_METADATA_LINE: &str = "Milestone does not allow you to look up where this metadata device recorded.";
+
+#[derive(Deserialize)]
+pub struct MetadataSpan {
+    /// How far back from now: at most 3 days.
+    hours: Option<u32>,
+    /// Packets recorded before this time (ms); the newest without it.
+    before: Option<i64>,
+}
+
+impl MetadataSpan {
+    fn hours(&self) -> i64 {
+        i64::from(self.hours.unwrap_or(24).clamp(1, 72))
+    }
+}
+
+/// The id of a metadata device whose recordings this user may play. When Milestone does not answer about the
+/// right, the recording server decides by the user's own token.
+async fn playable_metadata(me: &Me, id: &str, sequences: bool) -> Result<String, ApiError> {
+    let id = guid(id, METADATA.this)?;
+    if me.client.may_play_metadata(&id, sequences).await.is_ok_and(|may| !may) {
+        return Err(fail(StatusCode::FORBIDDEN, if sequences { NO_METADATA_LINE } else { NO_METADATA }));
+    }
+    Ok(id)
+}
+
+/// `GET /api/devices/metadata/{id}/packets?hours=24&before=ms`: what the device recorded, 50 packets newest first
+/// (metadata.rs), with the user's own token.
+pub async fn metadata_packets(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Query(span): Query<MetadataSpan>) -> R {
+    not_too_often(&me.user, "metadata packets", PACKETS_A_MINUTE)?;
+    let id = playable_metadata(&me, &id, false).await?;
+    let _seat = crate::metadata::Seat::take(&me.user).ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment"))?;
+    let now = chrono::Utc::now().timestamp_millis();
+    // The clock of a recording server may be a little ahead.
+    let newest = now + 3_600_000;
+    let page = crate::metadata::page(&app.live, &super::presets::token_of(&me), &id, span.before.unwrap_or(newest).clamp(1, newest), now - span.hours() * 3_600_000).await;
+    page.map(Json).map_err(|text| fail(StatusCode::BAD_GATEWAY, crate::log::without_os_error(&text)))
+}
+
+/// `GET /api/devices/metadata/{id}/recorded?hours=24`: where the device recorded, as 600 marks up to now.
+pub async fn metadata_recorded(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<String>, Query(span): Query<MetadataSpan>) -> R {
+    const MARKS: u32 = 600;
+    not_too_often(&me.user, "metadata line", PACKETS_A_MINUTE)?;
+    let id = playable_metadata(&me, &id, true).await?;
+    let failed = |text: String| fail(StatusCode::BAD_GATEWAY, crate::log::without_os_error(&text));
+    let place = app.live.place_of("metadata", &id).await.map_err(|(_, text)| failed(text))?;
+    let interval = span.hours() * 3_600_000 / i64::from(MARKS);
+    let begin = chrono::Utc::now().timestamp_millis() - interval * i64::from(MARKS);
+    let line = app.recorders.timeline(&place.recorder, &super::presets::token_of(&me), &id, begin, interval, MARKS).await.map_err(failed)?;
+    Ok(Json(json!({ "begin": begin, "interval": interval, "recorded": line.recorded })))
+}
+
 /// How often one user may switch outputs in a minute.
 const SWITCHES_A_MINUTE: u32 = 30;
 const NO_SWITCH: &str = "Milestone does not allow you to switch this output.";

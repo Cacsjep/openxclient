@@ -239,7 +239,11 @@ Rules and alarm definitions in detail:
   below, groups below, state bar with words); a press opens the group, the menu, drop and Delete are the tree's.
 - A microphone, speaker, metadata device, input or output opens like a camera: from its row in the tree, in its group
   and on the tab Devices of its hardware (the tree then marks the hardware, whose rows are cameras only). Its page is the
-  property sheet alone; a tab Milestone has nothing for is not there. F2, Rename…, Enabled and Add to group… as for cameras.
+  property sheet alone (but for metadata); a tab Milestone has nothing for is not there. F2, Rename…, Enabled and Add to group… as for cameras.
+- **The page of a metadata device** has what it recorded where a camera has its picture (owner's design, 2026-12-20): a thin
+  line of 24 hours or 3 days with a mark at the time (a click or the arrow keys go there), the packets newest first (time,
+  classes with their number, "Object" where the device names none, "Event", size) with "Load older", and the XML of the
+  chosen one with Copy and Enlarge. "Only with objects" and the search look through the loaded packets only, and the list says so.
 - An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
   it, with the focus on Cancel. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;
@@ -648,8 +652,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   (administrators see every one; a member through a Windows group alone is not counted) and its widgets. It is always
   drawn 16:9 (owner's decision, 2026-12-18), as large as its place allows, so its widgets keep their proportions. At
   most 200 dashboards of 40 widgets each.
-- **Configuration**: the area Visuals (rail, after Rules and before Devices: like a rule it is set up once and used in
-  the Viewing mode, and the devices it shows come after it; icon `eye`), for administrators only (`admin_only`
+- **Configuration**: the area Visuals (rail, after Rules: like a rule it is set up once and used in
+  the Viewing mode; Devices stand right under Servers, owner's decision 2026-12-20; icon `eye`), for administrators only (`admin_only`
   `viewitems`; others do not see it), with the node Dashboards (a map would be one more node). Dashboards opens the cards
   of all of them (who sees each as chips, or "Administrators only"); a dashboard opens its page: Name, Who sees it
   (the one picker of the roles but the Administrators role, "Choose roles…") and Add widget and Remove widget in one row, the editor (the 16:9 canvas, a grid of

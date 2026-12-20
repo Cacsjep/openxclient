@@ -1,5 +1,6 @@
 // The page of one microphone, speaker, metadata device, input or output: the property sheet of a
-// camera (device.js) without a picture, with the tabs Milestone has something for.
+// camera (device.js) without a picture, with the tabs Milestone has something for. A metadata device has what it
+// recorded in the place of the picture (metadata.js).
 import { h, fill, bytes, arrow, byNameOf } from './util.js';
 import { get } from './api.js';
 import { can, sameId } from './state.js';
@@ -7,7 +8,8 @@ import { enabledWord } from './ui.js';
 import { go } from './nav.js';
 import { keeps, cameraById } from './status.js';
 import { walked, chosen, rowsOf, section, cards, grouped, groupCards, fact, jump, yes, plain, LEFT, DURING } from './sheet.js';
-import { pane, eventEntries, eventsTab, pageOpened, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
+import { pane, split, eventEntries, eventsTab, pageOpened, EVENT_LIST, CAMERA_FIELDS, CLIENT_FIELDS } from './device.js';
+import { recordedMetadata } from './metadata.js';
 import { DEVICE_KINDS, deviceInGroups, outputActions, loadGroups, whenGroupsChange } from './devadmin.js';
 
 const hasAny = (entries, tab) => entries.some((e) => e.tab === tab);
@@ -69,7 +71,8 @@ export function devicePage(main, { chrome, param }) {
   });
   pageOpened({ main, side, covers: (hid) => sameId(side.cfg()?.hardware?.id ?? '', hid) });
   title(null);
-  fill(main, h('div', { class: 'srv-page' }, side.el));
+  const recorded = kind === 'metadata' ? recordedMetadata(id) : null;
+  fill(main, recorded ? split(h('div', { class: 'cam-stage' }, recorded.el), side.el) : h('div', { class: 'srv-page' }, side.el));
   side.reload();
-  return { update: () => true, dirty: side.dirty, save: side.save, stop: off };
+  return { update: () => true, dirty: side.dirty, save: side.save, stop: () => { off(); recorded?.stop(); } };
 }
