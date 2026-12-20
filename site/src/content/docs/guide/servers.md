@@ -64,6 +64,8 @@ the new folder and how much there is to move, and begins only after your yes.
 
 #### Encrypt a storage
 
+![The dialog to encrypt a storage](../../../assets/screens/storage-encrypt.png)
+
 **Encrypt…** protects the recordings of a storage with a password, so that its files cannot be played by whoever gets hold of
 them. It needs XProtect Expert or Corporate. **Light** encrypts the beginning of each record and costs less processor time,
 **Strong** encrypts everything. Watching and exporting stay as they are.
@@ -148,6 +150,8 @@ group**. Press a server or the name of a group to open it.
   In standby a failover server runs no recording server, so its port 7563 is not asked.
 
 ## Mobile servers
+
+![The Status tab of a mobile server: who uses the mobile app now and their connections](../../../assets/screens/mobile-status.png)
 
 The page of a mobile server has its settings in the tabs **General**, **Connectivity**, **Performance**,
 **Investigations**, **Video Push**, **Notifications** and **Two-step verification**. Passwords of the mobile

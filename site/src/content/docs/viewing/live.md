@@ -121,6 +121,8 @@ per person and camera.
 
 ## Privacy masks
 
+![Another user approves lifting the privacy mask of a camera](../../../assets/screens/privacy-mask.png)
+
 A camera with privacy masking switched on is shown with its mask painted over the picture, live, in Archive, in
 the alarm dialog and in the tiles of the Configuration: solid areas in their colour, blurred ones as strongly as
 their level on the [Privacy tab](../../guide/camera-settings/) (1 is the lightest, 10 the strongest). The

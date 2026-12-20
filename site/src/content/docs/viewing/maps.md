@@ -12,6 +12,8 @@ shared map you see only the cameras Milestone lets you see.
 
 ## Using a map
 
+![A geographic map with cameras, their view cones, areas, devices and a link to a floor plan](../../../assets/screens/map-geo.png)
+
 In the Viewing mode, **Maps** lists the ones shared with you. A press opens one in a tab of its own, and a link
 `#viewing/map/<id>` opens it too.
 
@@ -34,7 +36,11 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
   to the last position.
 - **Search** lists everything on the map, finds it by name and, on a geographic map, your other maps.
 
+![A floor plan with cameras, an area, inputs, outputs and links to other maps](../../../assets/screens/map-plan.png)
+
 ## Setting one up
+
+![The editor of a floor plan with a camera chosen and its settings beside it](../../../assets/screens/map-editor.png)
 
 1. In the Configuration, choose **Visuals** on the rail and open **Maps**. For a geographic map, set a
    [tile server](../../guide/tile-servers/) first.

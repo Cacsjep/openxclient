@@ -25,6 +25,8 @@ calls the provider with the address and the key you entered. The key is stored s
 
 ## An entry
 
+![The page Tile Servers with three entries, one of them switched on](../../../assets/screens/tile-servers.png)
+
 | Field | What to enter |
 | --- | --- |
 | **Raster address** | The address of one tile, with `{z}`, `{x}` and `{y}` where the zoom, column and row go: `https://tiles.example/{z}/{x}/{y}.png`. |

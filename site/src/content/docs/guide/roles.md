@@ -144,6 +144,8 @@ for every device in the group and in the groups below it, and shows there as a d
 
 ### Items
 
+![What a role may do with each view group](../../../assets/screens/role-items.png)
+
 What else has permissions of its own, one by one: Smart Walls, view groups, user-defined events, Matrix, access control
 and the items of plug-ins, such as incident projects. The tree on the left shows the kinds your system has; those of
 plug-ins are under **Plug-ins**. Choose one: the table has a row per item and a column per permission, and works like that of

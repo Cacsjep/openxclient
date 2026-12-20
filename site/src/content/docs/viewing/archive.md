@@ -57,6 +57,8 @@ What you see and do follows the four bookmark rights of your role on the camera 
 delete): without them the icons, the button or the buttons of the dialog are not there. Every bookmark added,
 changed or deleted is in Activity.
 
+![The bookmarks of the cameras shown, with a search, the camera and the period](../../../assets/screens/bookmark-search.png)
+
 ## Evidence locks
 
 An **evidence lock** keeps recordings of one or more cameras from being deleted when their retention time is over, as
