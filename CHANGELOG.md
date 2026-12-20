@@ -26,6 +26,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Large maps**: A map holds up to 5000 cameras and stays quick with many of them; see the docs for the limits.
 - **Device permissions of a role**: The list shows once it is complete, with the progress until then.
 
+### Fixed
+
+- **Smart bar**: Its key opens it again at once after it was closed; now and then a press did nothing.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

@@ -304,7 +304,7 @@ function grouped(list) {
 // ---------- the bar
 
 export function openSmartBar() {
-  if (dialog) { dialog.close(); return; }
+  if (dialog?.open) { dialog.close(); return; } // `open`, not `dialog` alone: the browser may tell of the close up to a second later, and a press meanwhile opens it
   if (!S.user || !shell) return;
   const input = h('input', { class: 'sb-input', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'sb-list', 'aria-autocomplete': 'list', 'aria-label': 'Smart bar', placeholder: 'Cameras, views, pages, commands', autocomplete: 'off', spellcheck: 'false' });
   const list = h('div', { class: 'sb-list', id: 'sb-list', role: 'listbox', 'aria-label': 'Found' });
@@ -434,7 +434,7 @@ window.addEventListener('keydown', (e) => {
   if (e.target?.closest?.('[data-recording]')) return; // the Client Settings are taking a new key
   if (comboOf(e) !== client.keys) return;
   // Over a dialog of the page it stays shut: that dialog is not left half done.
-  if (!dialog && document.querySelector('dialog[open]')) return;
+  if (!dialog?.open && document.querySelector('dialog[open]')) return;
   e.preventDefault();
   e.stopPropagation();
   openSmartBar();
