@@ -21,6 +21,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Privacy masks**: Cameras whose mask leaves whole rows of the picture free are shown again, with their mask.
 - **Retrieve from camera**: A camera that is offline no longer keeps you from retrieving from the others shown.
 - **View cones on geographic maps**: The dots of a cone show only when you are near enough to use them.
 - **Lock evidence**: The cameras are a list with one a line, as in an export.

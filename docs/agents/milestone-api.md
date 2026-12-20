@@ -701,15 +701,15 @@ devices of an own simulated hardware, each read back):
     With `alwaysstdjpeg` no one early picture (the first or the second) has the header `PrivacyMask: <base64>`:
     `<mask><methods><solid value="1" removable="false"><color><red>169</red><green>169</green><blue>169</blue></color></solid>
     <blurring value="2" removable="true"><level>10</level></blurring></methods><grid size="8x8"><row index="0" values="0101010100000000" />…`,
-    two hex digits a cell naming the `value` of its method (00 free). As JPEG no such header comes. Version 1 says the liftable
+    two hex digits a cell naming the `value` of its method (00 free); [M] a row without a masked cell is not sent: it is free. As JPEG no such header comes. Version 1 says the liftable
     area as permanent solid, so version 2 is declared.
   - [M] The blurring of the header is not the level of Config REST and the Privacy tab: stored 3 is said as 10, stored 7 as 18,
     so header = 2 × stored + 4 (`privacy::stored_level`, the rest of the range taken to follow the line).
   - [U] the header on a playback connection with the capability, whether it comes again at a reconnect or when the mask changes,
     grids other than 8 × 8, what the recording server sends a user without the right to lift (live goes with the service's token).
   - In the product: live and playback connections declare version 2; an export does not (`Client::export`) and refuses a camera
-    whose mask Config REST names, or cannot say (6.13). The header is read strictly (grids 8, 16, 32, 64 square, every row once
-    and of its length, methods solid with a colour or blurring with a level, removable said; at most 15 methods): anything else is
+    whose mask Config REST names, or cannot say (6.13). The header is read strictly (grids 8, 16, 32, 64 square, at least one row, none twice,
+    each of its length, methods solid with a colour or blurring with a level, removable said; at most 15 methods): anything else is
     "masked" with `privacy::UNREADABLE`, never the plain picture. Where no header comes (JPEG, or none with the first three pictures
     or 2 s) the mask of Config REST (`cameras/<id>/privacyProtections?disabled`, service account, kept 2.9) decides; a header "none"
     with a mask in Config REST paints that one (rather too much than too little); neither known: nothing is shown (`NOT_KNOWN`,

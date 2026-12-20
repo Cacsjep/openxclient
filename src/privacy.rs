@@ -130,8 +130,8 @@ fn parts<'a, 'i>(doc: &'a roxmltree::Document<'i>) -> Result<(roxmltree::Node<'a
 /// `<mask><methods><solid value="1" removable="false"><color><red>169</red>…</color></solid>
 /// <blurring value="2" removable="true"><level>10</level></blurring></methods><grid size="8x8">
 /// <row index="0" values="0101010100000000" />…</grid></mask>`, two hex digits per cell naming the
-/// `value` of its method (00 free). [M] 2026 R2, version 2 of the capability. Anything else is an
-/// error: such a camera is not shown.
+/// `value` of its method (00 free); a row without a masked cell may be left out. [M] 2026 R2, version 2
+/// of the capability. Anything else is an error: such a camera is not shown.
 pub fn from_header(value: &str) -> Result<Option<Mask>, String> {
     let value = value.trim();
     if value.is_empty() || value.eq_ignore_ascii_case("none") {
@@ -189,8 +189,8 @@ pub fn from_header(value: &str) -> Result<Option<Mask>, String> {
             cells[index * n + x] = if v == 0 { 0 } else { *values.get(&v).ok_or("a cell of a method that is not named")? };
         }
     }
-    if seen.contains(&false) {
-        return Err("a row missing".into());
+    if !seen.contains(&true) {
+        return Err("a grid without rows".into());
     }
     Ok(cells.iter().any(|&c| c > 0).then_some(Mask { size: n, cells, methods }))
 }
@@ -414,13 +414,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_row_the_recording_server_leaves_out_has_nothing_masked() {
+        // [M] 2026 R2: only the rows with a masked cell are sent.
+        let xml = "<mask><methods><solid value=\"1\" removable=\"false\"><color><red>169</red><green>169</green><blue>169</blue></color></solid></methods><grid size=\"8x8\"><row index=\"2\" values=\"0001010000000000\" /><row index=\"5\" values=\"0000000000000001\" /></grid></mask>";
+        let mask = from_header(&header(xml)).unwrap().unwrap();
+        let covered: Vec<usize> = (0..64).filter(|&i| mask.cells[i] == 1).collect();
+        assert_eq!((mask.size, covered), (8, vec![17, 18, 47]));
+    }
+
+    #[test]
     fn a_header_that_is_not_quite_a_mask_is_refused_whole() {
         let bad = |xml: String| from_header(&header(&xml)).is_err();
         let rows = |n: usize, values: &str| (0..n).map(|i| format!("<row index=\"{i}\" values=\"{values}\" />")).collect::<String>();
         let solid = "<solid value=\"1\" removable=\"false\"><color><red>1</red><green>2</green><blue>3</blue></color></solid>";
         let mask = |methods: &str, size: &str, rows: String| format!("<mask><methods>{methods}</methods><grid size=\"{size}\">{rows}</grid></mask>");
         assert!(from_header(&header(&mask(solid, "8x8", rows(8, "0100000000000000")))).unwrap().is_some());
-        assert!(bad(mask(solid, "8x8", rows(7, "0100000000000000"))), "a row missing");
+        assert!(bad(mask(solid, "8x8", String::new())), "no row at all");
         assert!(bad(mask(solid, "8x8", rows(8, "01000000000000"))), "a row too short");
         assert!(bad(mask(solid, "8x8", rows(8, "010000000000000000"))), "a row too long");
         assert!(bad(mask(solid, "8x8", rows(8, "0300000000000000"))), "a method nobody named");
