@@ -5,7 +5,7 @@
 // for its download (one ZIP with export.txt): the service deletes it when all of it went out.
 import { h, fill, svg, keep, kept, toast, bytes, dated } from './util.js';
 import { get, post, del } from './api.js';
-import { formDialog, confirmDialog, momentField } from './ui.js';
+import { formDialog, confirmDialog, momentField, cameraTicks } from './ui.js';
 import { clockText, dayText } from './archive.js';
 import { whenAsked, reasonOf } from './reasons.js';
 
@@ -161,12 +161,11 @@ export function exportsCenter() {
     const pool = [camera, ...others.filter((c) => c && c.id !== camera.id && c.export !== false)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i);
     // The parts of the dialog: each has its element and adds its share to the request (or says what is wrong).
     // A field every export needs is one more part, in the place it belongs.
-    // One camera a line, the camera of the timeline first and ticked; a name too long for the line is cut, whole in the tip.
-    const picks = pool.length > 1 ? pool.map((c) => h('ak-check', { checked: c.id === camera.id || null, dataset: { id: c.id }, 'data-tip': c.name }, h('span', { class: 'nm' }, c.name))) : [];
+    const picks = cameraTicks(pool); // the camera of the timeline first
     const camerasPart = {
-      el: picks.length ? h('div', { class: 'vw-exp-cams' }, h('span', { class: 'cap' }, 'Cameras'), h('div', { class: 'vw-exp-picks' }, picks)) : null,
+      el: picks.el,
       order: () => {
-        const ids = picks.length ? picks.filter((p) => p.checked).map((p) => p.dataset.id) : [camera.id];
+        const ids = picks.ids();
         if (!ids.length) throw new Error('Choose at least one camera.');
         if (ids.length > limits.cameras) throw new Error(`One export holds at most ${limits.cameras} cameras.`);
         return { cameras: ids };
@@ -183,7 +182,7 @@ export function exportsCenter() {
     // Sound goes with video only, and is offered when Milestone relates a microphone to one of the cameras.
     const heard = Object.keys((await get(`viewing/sound?cameras=${pool.map((c) => encodeURIComponent(c.id)).join(',')}`).catch(() => null))?.microphones || {});
     if (dead) return false;
-    const sound = heard.length ? h('ak-check', { checked: kept('oxc.export.sound') !== 'no' || null }, 'With sound') : null;
+    const sound = heard.length ? h('ak-check', { class: 'small', checked: kept('oxc.export.sound') !== 'no' || null }, 'With sound') : null;
     const soundPart = {
       el: sound && h('div', { class: 'vw-exp-sound' }, h('span', { class: 'cap' }, 'Sound'), sound),
       order: () => (sound && format.value !== 'jpeg' ? { sound: sound.checked } : {}),

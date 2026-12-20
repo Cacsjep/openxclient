@@ -3,7 +3,7 @@
 // login; the service asks the rights of each camera first and says them per camera (`may`), so the page offers only what will be taken.
 import { h, toast, when, matches, ic } from './util.js';
 import { get, post, del } from './api.js';
-import { formDialog, momentField } from './ui.js';
+import { formDialog, momentField, cameraTicks } from './ui.js';
 import { onReset } from './state.js';
 
 const MINUTE = 60000;
@@ -70,23 +70,23 @@ export function lockList({ locks, nameOf, go }) {
  * Resolves to 'saved' or ''.
  */
 export async function lockDialog({ cameras, from, to }) {
-  const ticks = cameras.map((c, i) => h('label', { class: 'el-cam' }, h('input', { type: 'checkbox', checked: i === 0, value: c.id }), h('span', {}, c.name)));
+  const picks = cameraTicks(cameras);
   const header = h('ak-field', { label: 'Header', value: '', maxlength: '100' });
   const text = h('ak-field', { label: 'Description', rows: '3', value: '', maxlength: '2000' });
   const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
   const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
-  const forever = h('input', { type: 'checkbox', checked: true });
+  const forever = h('ak-check', { class: 'small', checked: true }, 'Keep until it is lifted');
   const until = momentField({ label: 'Kept until', value: Date.now() + 30 * DAY, date: true });
   const untilBox = h('div', { hidden: true }, h('span', { class: 'cap' }, 'Kept until'), until);
   forever.addEventListener('change', () => { untilBox.hidden = forever.checked; });
   const body = h('div', { class: 'bm-form' },
-    cameras.length > 1 ? h('div', { class: 'el-cams', role: 'group', 'aria-label': 'Cameras' }, ticks) : h('div', { class: 'sec' }, cameras[0]?.name || ''),
+    picks.el || h('div', { class: 'sec' }, cameras[0]?.name || ''),
     header, text,
     h('div', { class: 'bm-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end)),
-    h('label', { class: 'el-cam' }, forever, h('span', {}, 'Keep until it is lifted')),
+    forever,
     untilBox);
   const values = () => {
-    const ids = cameras.length > 1 ? ticks.map((t) => t.querySelector('input')).filter((i) => i.checked).map((i) => i.value) : cameras.map((c) => c.id);
+    const ids = picks.ids();
     if (!ids.length) throw new Error('Choose a camera.');
     if (!header.value.trim()) throw new Error('An evidence lock needs a header.');
     const [a, z] = [begin.value, end.value];

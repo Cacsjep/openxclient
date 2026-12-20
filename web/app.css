@@ -988,13 +988,16 @@
   .vw-exports { max-height: min(52vh, 420px); overflow-y: auto; }
   .vw-exp-row { gap: 8px; } .vw-exp-row .grow { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .vw-exp-row ak-progress { margin-top: 3px; }
   .vw-exp-row .sub.warn { color: var(--orange); } .vw-exp-row a.pill { text-decoration: none; }
-  .vw-exp-cams, .vw-exp-format, .vw-exp-sound { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .vw-exp-cams > .cap, .vw-exp-format > .cap, .vw-exp-sound > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
-  .vw-exp-picks { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }
-  .vw-exp-picks > ak-check { min-height: 32px; min-width: 0; } .vw-exp-picks > ak-check > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cam-ticks, .vw-exp-format, .vw-exp-sound { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; } .cam-ticks > .cap, .vw-exp-format > .cap, .vw-exp-sound > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; }
+  .bm-form > .cam-ticks { margin-bottom: 0; } .bm-form > ak-check { align-self: flex-start; margin-left: 10px; }
+  .cam-ticks-in { display: flex; flex-direction: column; max-height: 170px; overflow: auto; padding: 4px 10px; border-radius: var(--r); background: var(--strip); }
+  .cam-ticks-in > ak-check.small { flex: none; min-height: 28px; min-width: 0; } .cam-ticks-in > ak-check > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A row of tabs is as wide as its tabs, also inside a column that stretches its children (owner's wish). */
   ak-seg { width: fit-content; }
   .vw-exp-sound[hidden] { display: none; }
-  .vw-exp-sound > ak-check { align-self: flex-start; min-height: 22px; gap: 8px; margin-left: 10px; font-size: 13px; } .vw-exp-sound .ak-mark { width: 16px; height: 16px; border-width: 1.5px; border-radius: 5px; } .vw-exp-sound .ak-mark svg { width: 12px; height: 12px; }
+  .vw-exp-sound > ak-check { align-self: flex-start; margin-left: 10px; }
+  /* A tick in a dialog, as small as that of a picker. */
+  ak-check.small { min-height: 22px; gap: 8px; font-size: 13px; } ak-check.small .ak-mark { width: 16px; height: 16px; border-width: 1.5px; border-radius: 4px; } ak-check.small .ak-mark svg { width: 12px; height: 12px; }
   .vw-exp-format ak-seg { align-self: flex-start; } .vw-exp-every { max-width: 240px; } .vw-exp-every .ak-fl { padding-left: 10px; }
   .vw-exp-span { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 12px; } .vw-exp-span > div { display: flex; flex-direction: column; gap: 4px; } .vw-exp-span > div > .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } .vw-exp-span .sec { padding-bottom: 7px; font-size: 13px; }
   /* The timeline: a thin row per camera (track, recordings, motion), the names in a column on the left, the scale beneath.
@@ -1010,8 +1013,6 @@
   .tl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
   .tline.panning .tl-canvas { cursor: grabbing; }
   .tline { --tl-book: var(--accent); --tl-lock: var(--orange); }
-  .el-cams { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-  .el-cam { display: inline-flex; align-items: center; gap: 6px; }
   /* The list of evidence locks: one row each, the lock in the colour of its badge. */
   dialog.ak-dialog:has(.el-list) { width: min(520px, calc(100vw - 32px)); max-width: none; }
   .el-list { display: flex; flex-direction: column; gap: 2px; max-height: min(65vh, 600px); overflow: auto; margin-top: 8px; }
@@ -1031,7 +1032,7 @@
   .bm-find { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .bm-find > ak-select { flex: 1; min-width: 160px; }
   .bm-row .el-row-ic { color: var(--accent); }
   .bm-span { display: flex; flex-wrap: wrap; gap: 16px; }
-  .bm-span > div { display: flex; flex-direction: column; gap: 4px; }
+  .bm-span > div { display: flex; flex-direction: column; gap: 4px; } .bm-form .cap { color: var(--sec); margin: 0 0 0 10px; font-size: 12px; } /* the label of a field stays quiet */
 
   /* The side of the Viewing mode: the cameras and views, at its foot a strip of the New alarms, and the alarms as a sheet that
      slides up over the tree (and down again) in --t2, which the kit sets to nothing where less motion is asked for. */

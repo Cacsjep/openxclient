@@ -14,7 +14,7 @@ Look here first, and extend what is there before writing a second one:
 | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
 | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
 | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
-| choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`) |
+| choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`); `cameraTicks` (`ui.js`: the cameras of an export, a lock, a retrieval) |
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
 | requests, rights, state of a user | `get`, `post`, `put`, `del`, `download`, `socketUrl` (`api.js`), `can`, `onReset`, `sameId` (`state.js`) |
@@ -504,7 +504,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   it is kept, description, who set it), a press opens it (`lockView`, Lift by the right on every camera of the lock,
   pressed twice). "Lock evidence…" (the lock icon beside the bookmark button) for the selected camera where the role lets the
   user lock its evidence: the span of the export marks (one mark alone: a minute after the start or before the end), else a minute before the time shown to a minute
-  after; the other cameras of the grid that may be locked can be ticked too; kept until it is lifted (ticked at first) or until
+  after; the other cameras of the grid that may be locked can be ticked too, in the list an export and a retrieval have (`cameraTicks`: one a line, ticks of 16 px, scrolls; owner); kept until it is lifted (ticked at first) or until
   the end of a day. **A button with a lock and their number** (owner's wish, 2026-12-18; an exception to "no numbers") stands in the
   control row while the cameras played have evidence locks, whenever they are (`countLocks` of `view.js`, `locks?all`, read when
   the cameras change and after a lock is set or lifted); a press lists them newest first in a dialog (`lockList` of `locks.js`: header, span,

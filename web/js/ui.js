@@ -13,6 +13,18 @@ export function faces(names, most = 7) {
     all.slice(0, most).map((n) => h('span', { class: 'face' }, initials(n))), all.length > most ? h('span', { class: 'face more' }, `+${all.length - most}`) : null);
 }
 
+/**
+ * The cameras of an export, an evidence lock or a retrieval: one a line with a small tick, the first one ticked, in a list of its
+ * own height that scrolls; a name too long for the line is cut, whole in the tip. `.el` is null with one camera only, `.ids()` the ticked ones.
+ */
+export function cameraTicks(cameras) {
+  const picks = cameras.length > 1 ? cameras.map((c, i) => h('ak-check', { class: 'small', checked: i === 0 || null, dataset: { id: c.id }, 'data-tip': c.name }, h('span', { class: 'nm' }, c.name))) : [];
+  return {
+    el: picks.length ? h('div', { class: 'cam-ticks' }, h('span', { class: 'cap' }, 'Cameras'), h('div', { class: 'cam-ticks-in', role: 'group', 'aria-label': 'Cameras' }, picks)) : null,
+    ids: () => (picks.length ? picks.filter((p) => p.checked).map((p) => p.dataset.id) : cameras.map((c) => c.id)),
+  };
+}
+
 /** A state with its icon and word, never by colour alone: `tone` "on", "warn", "bad", "acc" (the accent) colours the icon, "off" greys both. `cls` "wraps" for a sentence. */
 export const said = (iconName, word, tone = '', cls = '') => h('span', { class: ['said', tone && `t-${tone}`, cls].filter(Boolean).join(' ') }, icon(iconName), word);
 /** Whether a device or its hardware is switched on in Milestone. */

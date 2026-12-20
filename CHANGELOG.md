@@ -15,6 +15,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Lock evidence**: The cameras are a list with one a line, as in an export.
 - **Archive buttons**: The Export button is no longer cut off at some window widths, and the time of the timeline is in the middle of the pictures.
 
 ## [0.9.0] - 2026-12-20

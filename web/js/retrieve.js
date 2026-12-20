@@ -2,7 +2,7 @@
 // remote recordings" on the camera; the recording server fetches them, a task per camera. The dialog is built like that of an export.
 import { h, toast } from './util.js';
 import { get, post } from './api.js';
-import { formDialog, momentField } from './ui.js';
+import { formDialog, cameraTicks, momentField } from './ui.js';
 
 const DAY = 86400000;
 
@@ -15,21 +15,20 @@ export async function mayRetrieve(id) {
  * `from` and `to` the span shown first. Resolves to 'saved' or ''. */
 export async function retrieveDialog({ camera, others = [], from, to }) {
   const pool = [camera, ...others.filter((c) => c && c.id !== camera.id)].filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i).slice(0, 16);
-  // One camera a line, the camera of the timeline first and ticked; a name too long for the line is cut, whole in the tip.
-  const picks = pool.length > 1 ? pool.map((c) => h('ak-check', { checked: c.id === camera.id || null, dataset: { id: c.id }, 'data-tip': c.name }, h('span', { class: 'nm' }, c.name))) : [];
+  const picks = cameraTicks(pool); // the camera of the timeline first
   const begin = momentField({ label: 'From', value: Math.floor(from / 1000) * 1000 });
   const end = momentField({ label: 'To', value: Math.ceil(to / 1000) * 1000 });
   const body = h('div', { class: 'bm-form' },
-    picks.length ? null : h('div', { class: 'sec' }, camera.name),
+    picks.el ? null : h('div', { class: 'sec' }, camera.name),
     h('div', { class: 'bm-span' }, h('div', {}, h('span', { class: 'cap' }, 'From'), begin), h('div', {}, h('span', { class: 'cap' }, 'To'), end)),
-    picks.length ? h('div', { class: 'vw-exp-cams' }, h('span', { class: 'cap' }, 'Cameras'), h('div', { class: 'vw-exp-picks' }, picks)) : null);
+    picks.el);
   const values = () => {
     const [a, z] = [begin.value, end.value];
     if (!Number.isFinite(a) || !Number.isFinite(z)) throw new Error('Set both times.');
     if (z <= a) throw new Error('The end must be after the begin.');
     if (a > Date.now()) throw new Error('The span must begin in the past.');
     if (z - a > DAY) throw new Error('Recordings of at most 24 hours are retrieved at once.');
-    const ids = picks.length ? picks.filter((p) => p.checked).map((p) => p.dataset.id) : [camera.id];
+    const ids = picks.ids();
     if (!ids.length) throw new Error('Choose at least one camera.');
     return { ids, from: a, to: z };
   };
