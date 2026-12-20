@@ -83,6 +83,9 @@ A view is a layout of cells with a camera in each, kept under a name **at Milest
 of XProtect, and Smart Client shows the same ones. Their layouts are mapped to the grid of OpenXClient; a cell
 that holds something besides a camera (a map, a plug-in) shows its name and keeps it.
 
+A view or folder made, renamed or deleted in Smart Client shows in the tree by itself: when you come back to the
+window, and otherwise within two minutes. Tabs that are open stay as they are.
+
 The views of your **Private** group, and for administrators every view, are changed here:
 
 - **New view…** (the **+** beside **Views**, or the menu of a folder) asks for a **Name** and a **Layout**.

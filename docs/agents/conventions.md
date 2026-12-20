@@ -576,6 +576,10 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   only a 403 or 404 forgets them. When the open tab is forgotten the grid shows the new open one. The
   hash names the open tab. Tabs of views are renamed when views are read again; a deleted view closes
   its tab.
+- **The tree reads views, dashboards and maps again by itself** (`readLists`; owner's decision, no command for it):
+  when the window gets the focus (10 s apart at least) and every 2 minutes in sight, not under an open dialog or menu.
+  It is drawn anew only when something differs; open tabs stay as they are, also of a view deleted elsewhere. A
+  reading begun before a change made here gives way to the one after it (`xreads`). Cameras and their groups are read once.
 
 #### 4.5.8 The smart bar
 

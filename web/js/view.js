@@ -200,6 +200,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let board = null; // the dashboard of a tab of its own
   let plans = null; // the maps this user sees ([{ id, name, kind }]); null: not read yet
   let mapHost = null; // the map of a tab of its own
+  let xreads = 0; // readings of the views after a change made here: one begun by itself before gives way to them
   let xTimer = null; // the cameras, then the views, are asked for again after a failure
   let term = '';
   const open = new Set(JSON.parse(kept('oxc.view.open') || '["all","views"]'));
@@ -806,10 +807,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // Saved to Milestone with the user's own login, which decides. Another layout, other cells or another folder make
   // the view anew under a new id (the service deletes the old one after): the tree and the tabs follow the new id.
 
-  /** Reads the views again; tabs in the back say the names as they are now. */
+  /** Reads the views again after a change made here. */
   async function loadX() {
+    xreads++;
     const x = await get('viewing/xprotect');
-    if (dead) return;
+    if (!dead) takeX(x);
+  }
+  /** The views as they were read; tabs in the back say the names as they are now. */
+  function takeX(x) {
     xerror = '';
     xgroups = x.groups;
     let renamed = false;
@@ -2088,25 +2093,52 @@ export function mountViewing({ tools, target = '', configure = null }) {
       xwait = Math.min(xwait * 2, 300000);
     });
     readX();
-    // The dashboards this user sees: their rows, and the names of their tabs.
-    get('viewing/dashboards').then((r) => {
-      if (dead) return;
-      dashes = (r.items || []).map((d) => ({ ...d, id: String(d.id).toLowerCase() }));
-      let renamed = false;
-      for (const t of tabs.all()) if (t.shown?.kind === 'dashboard') { const d = dashes.find((x) => x.id === t.shown.dash); if (d && d.name !== t.shown.title) { t.shown.title = d.name; renamed = true; } }
-      if (renamed) { tabs.paint(); tabs.save(); }
-      paintTree();
-    }, () => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
-    // The maps this user sees: their rows, and the names of their tabs.
-    get('viewing/maps').then((r) => {
-      if (dead) return;
-      plans = (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() }));
-      let renamed = false;
-      for (const t of tabs.all()) if (t.shown?.kind === 'map') { const m = plans.find((x) => x.id === t.shown.map); if (m && m.name !== t.shown.title) { t.shown.title = m.name; renamed = true; } }
-      if (renamed) { tabs.paint(); tabs.save(); }
-      paintTree();
-    }, () => { /* no rows of maps: their tabs read each one by itself */ });
+    readDashes();
+    readPlans();
+    listsAt = performance.now();
+    listsTimer = setInterval(readLists, LISTS_EVERY);
   })();
+
+  // ---------- the lists of the tree, read again
+  // Milestone announces no view or folder that is made, renamed or deleted elsewhere (6.18), so the tree asks by itself:
+  // when the window is come back to (from the Smart Client, say) and every two minutes in sight. Open tabs stay as they are.
+  const LISTS_EVERY = 120000;
+  const LISTS_PAUSE = 10000; // not more often, however often the window is come back to
+  let listsTimer = null;
+  let listsAt = 0;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // The dashboards this user sees: their rows, and the names of their tabs.
+  const readDashes = () => get('viewing/dashboards').then((r) => {
+    if (dead) return;
+    const next = (r.items || []).map((d) => ({ ...d, id: String(d.id).toLowerCase() }));
+    if (same(next, dashes)) return;
+    dashes = next;
+    let renamed = false;
+    for (const t of tabs.all()) if (t.shown?.kind === 'dashboard') { const d = dashes.find((x) => x.id === t.shown.dash); if (d && d.name !== t.shown.title) { t.shown.title = d.name; renamed = true; } }
+    if (renamed) { tabs.paint(); tabs.save(); }
+    paintTree();
+  }, () => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
+  // The maps this user sees: their rows, and the names of their tabs.
+  const readPlans = () => get('viewing/maps').then((r) => {
+    if (dead) return;
+    const next = (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() }));
+    if (same(next, plans)) return;
+    plans = next;
+    let renamed = false;
+    for (const t of tabs.all()) if (t.shown?.kind === 'map') { const m = plans.find((x) => x.id === t.shown.map); if (m && m.name !== t.shown.title) { t.shown.title = m.name; renamed = true; } }
+    if (renamed) { tabs.paint(); tabs.save(); }
+    paintTree();
+  }, () => { /* no rows of maps: their tabs read each one by itself */ });
+  function readLists() {
+    if (dead || !loaded || document.hidden || performance.now() - listsAt < LISTS_PAUSE) return;
+    if (document.querySelector('dialog[open], body > [role="menu"]')) return; // not under an open dialog or menu
+    listsAt = performance.now();
+    const begun = xreads;
+    if (xgroups) get('viewing/xprotect').then((x) => { if (dead || begun !== xreads || same(x.groups, xgroups)) return; takeX(x); paintTree(); }, () => { /* what was read stays; asked again in a while */ });
+    readDashes();
+    readPlans();
+  }
+  window.addEventListener('focus', readLists);
 
   // ---------- how the cameras are
   // The Configuration rests while this mode shows, so the tree asks by itself: every 15 s while the tab is in
@@ -2165,6 +2197,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
       closeReasonQuestions();
       clearTimeout(statesTimer);
       clearTimeout(xTimer);
+      clearInterval(listsTimer);
+      window.removeEventListener('focus', readLists);
       document.removeEventListener('visibilitychange', onVisible);
       exportsOf.destroy();
       alarms.destroy();

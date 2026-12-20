@@ -648,6 +648,7 @@ profiles and alarm definitions. The database holds the rest (2.4).
 | Definitions, event lists of a wizard | while it lives | closing it |
 | Stop actions, link names, view names, words of event groups (`rulewiz.js`), `oxc.page` (per user) | until sign-out | `resetAll` (2.3) |
 | Shape of each camera's live picture (`aspects`, `view.js`); the dashboards the user sees (`dashes`); whether a camera's recordings may be retrieved from it (`retrievable`) | while the Viewing mode lives | leaving it |
+| Views, dashboards and maps of the Viewing tree (`view.js`) | 2 min in sight | own write, coming back to the window (4.5.7) |
 | Which cameras have a microphone (`mics` of `view.js`) | 5 min, read when the grid is built | leaving the Viewing mode |
 | `localStorage` `oxc.*`: looks, filters (never their values), the column a table is sorted by (`oxc.sort.*`), how the list of rules is grouped (`oxc.rules.group`), the base map of geographic maps (`oxc.basemap`), last view, tabs and recent picks per user, the last 200 alarms a sound was played for | for good | the user |
 
