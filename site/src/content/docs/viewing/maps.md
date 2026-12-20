@@ -28,7 +28,8 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
   tab of their own, up to 16 cameras.
 - **Links** open another map, with a way back at the top of the map. A lock means that the map is not shared with you.
 - **Inputs and outputs** show whether they are active. A press on an output offers to activate, deactivate or trigger it, one on
-  a user-defined event to trigger it, with your own rights.
+  a user-defined event to trigger it, with your own rights. The commands of **plug-in items** are not on the map; where the
+  plug-in has an action for rules, let a rule run it on a user-defined event, and put that event on the map.
 - **Saved positions** are behind the pin button on the left, when the map has any. After a jump, the arrow below it leads back
   to the last position.
 - **Search** lists everything on the map, finds it by name and, on a geographic map, your other maps.

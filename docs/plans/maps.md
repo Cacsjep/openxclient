@@ -75,5 +75,5 @@ Status: decided by the owner on 2026-12-18; phases 1 to 4 are built, and what th
 ## Next wishes of the owner (2026-12-19)
 
 - Built (2026-12-19): the port of the page, other items, icon of an item, links back and home, saved positions, the actions of outputs and user-defined events.
-- Open: the actions of plug-in items.
+- Not built: the actions of plug-in items (no documented interface; `docs\agents\decisions.md`).
 - **Actions.** Built-in items have fixed actions, which the service has routes for: an output (activate, deactivate, trigger, 6.8), a user-defined event (trigger, 6.17). [D] SDK 26.2 (`VideoOS.Platform.xml`): the map menu of a plug-in item is a list of `MapAlarmContextMenu` (`DisplayName`, `Command`) given in the code of the plug-in (`ItemNode`), and the chosen one goes to the Event Server plug-in as `MessageId.Control.TriggerCommand`. [D] The messages socket (`/api/ws/messages/v1`) carries topics a plug-in subscribes to; its documentation does not name `TriggerCommand`. [U] whether REST shows the menu anywhere, and whether the two message systems meet.

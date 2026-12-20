@@ -17,7 +17,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
   missing: **Overall** (every row compared with Milestone's clients) and **What we plan to build** (built, differ and missing
   rows with `plan` `planned` only). Built and differ count 1, missing 0 (extreme too); impossible rows are left out of both, and
   `extras` and `service` never count. The page states the rule in one sentence under the bars; the start page shows Overall.
-- **Coming next**: above the table, the missing rows with `plan` `planned`, one line each linked to its row, then that the plan is open with a link to the issues on GitHub (not offline).
+- **Coming next**: above the table, the missing rows with `plan` `planned`, one line each linked to its row (a sentence when there is none), then that the plan is open with a link to the issues on GitHub (not offline).
 
 **Built**
 
@@ -105,7 +105,7 @@ is kept in line with the code (last checked row by row 2026-12-18); keep it ther
 **Not exercised (built, but never run against a real system; for whoever looks into a report about one of them)**
 
 - Video of a camera in AV1: live, playback and export (6.12, 6.13).
-- Other items of a map, icons, saved positions, links back and home: the service by unit tests, the page with invented data in headless Edge (dark and light); not against a real system, so no output was switched and no event triggered from a map. Open: the actions of plug-in items (`docs\plans\maps.md`).
+- Other items of a map, icons, saved positions, links back and home: the service by unit tests, the page with invented data in headless Edge (dark and light); not against a real system, so no output was switched and no event triggered from a map.
 - Camera places and view cones, and places of microphones, speakers, inputs and outputs, and saved positions as Smart Map locations, shared with Milestone's Smart Map both ways (cone values, one device of each kind and one location measured on a real system, 2026-12-20), tile servers taken over from it (`viewitems/smartmap`, 6.19): the service against a stand-in, the page with invented data in a browser (that places are written from a map was seen on a real system, 2026-12-19).
 - The wizard of a new tile server and its test (`viewitems/tileservers/test`): the service against a stand-in, the page with invented data in a browser; not against a real tile server.
 - Privacy masks in the page and their lift (6.12; the header was measured with the probe, the service and page only against stand-ins).
