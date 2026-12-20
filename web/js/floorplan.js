@@ -15,7 +15,7 @@ import { get } from './api.js';
 import { geoSurface } from './geomap.js';
 import { searchBox } from './mapsearch.js';
 import { ITEM_ICONS, iconField, ioWord, sameKind, thingActions, thingIcon, thingWord } from './mapthings.js';
-import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows } from './mapmath.js';
+import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows, PLACED } from './mapmath.js';
 import { sv, areaNode, draftNode, colourOf, shapeWord, rectCorners, rectBetween, moved, placeRange, radiusMost, radiusUnits } from './mapareas.js';
 
 const SIDE = 1000; // the plan's own width in the units of the overlay
@@ -51,6 +51,7 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   cameraName(id) the name of a camera, state(id) 'ok' | 'warn' | 'down', learn(id, name) a camera that was dropped from the tree
  *   changed(items) the editor's items after a change (copies)
  *   known()   the cameras Milestone has a place for, a promise of Map(id -> { id, name, x, y, cone }) (a geographic map)
+ *   knownDevices()   the same of microphones, speakers, inputs and outputs: a promise of Map(id -> { id, x, y })
  *   pressCamera(camera, marker) the viewer's press on a camera; follow(link) a press on a link
  *   still(camera) { el, start, destroy } for the card over a camera (started once it has its size), or null
  *   openGrid(ids, area) the viewer's press on "Open as live grid" of an area: the ids of the cameras inside, or none (the button is not shown)
@@ -60,7 +61,7 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   maps() the maps the editor may link to, [{ id, name, kind }]; null while not read
  *   search { maps() the maps to jump to [{ id, name, kind }] or null, open(id) } the search panel's way to other maps; null: none
  */
-export function floorPlan({ map, editing = false, limits = {}, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, known = async () => new Map(), pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, placesOf = () => [], search = null, openGrid = null }) {
+export function floorPlan({ map, editing = false, limits = {}, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, known = async () => new Map(), knownDevices = async () => new Map(), pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, placesOf = () => [], search = null, openGrid = null }) {
   const geo = map.kind === 'geo';
   let items = copyOf(map.items || {});
   let aspect = 1000 / 640; // width over height of the picture, once it is known
@@ -747,21 +748,33 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     toast(placed.length === 1 ? `“${placed[0].name || cameraName(placed[0].id)}” has a position in Milestone and was put there.` : `${placed.length} cameras have a position in Milestone and were put there.`, { kind: 'ok' });
   }
 
-  /** Other items ([{ type, item, name, sub }]) put at the middle of what is in sight, with the icon their kind has on this map. */
-  function addThings(list) {
+  /** Other items ([{ type, item, name, sub }]) put at the middle of what is in sight, or where Milestone has them, with the icon their kind has on this map. */
+  async function addThings(list) {
+    let there = new Map();
+    // As for cameras: without knowing where Milestone has them nothing is placed.
+    if (geo && list.some((d) => PLACED[d.type])) {
+      try { there = await knownDevices(); } catch (e) { if (!dead) toast(e.message, { kind: 'bad' }); return; }
+      if (dead) return;
+    }
     const here = viewNow();
     if (!here) { toast('The map is not drawn yet.', { kind: 'warn' }); return; }
     if (items.things.length + list.length > limits.things) { toast(`A map holds at most ${limits.things} other items.`, { kind: 'bad' }); return; }
-    const places = spots(here.x, here.y, list.length);
-    list.forEach((d, i) => {
-      const [x, y] = places[i];
+    const places = spots(here.x, here.y, list.filter((d) => !there.has(d.item)).length);
+    list.forEach((d) => {
+      const own = there.get(d.item);
+      const [x, y] = own ? [rd(own.x), rd(own.y)] : places.shift();
       const same = items.things.filter((o) => sameKind(o, d));
-      const own = same.length && same.every((o) => o.icon === same[0].icon) ? same[0].icon : '';
-      items.things.push({ id: newId(), type: d.type, item: d.item, name: d.name, ...(d.sub ? { sub: d.sub } : {}), ...(own ? { icon: own } : {}), x, y });
+      const glyph = same.length && same.every((o) => o.icon === same[0].icon) ? same[0].icon : '';
+      items.things.push({ id: newId(), type: d.type, item: d.item, name: d.name, ...(d.sub ? { sub: d.sub } : {}), ...(glyph ? { icon: glyph } : {}), x, y });
     });
     drawMarkers();
     choose({ type: 'thing', id: items.things[items.things.length - 1].id });
     tell();
+    const placed = list.filter((d) => there.has(d.item));
+    if (!placed.length) return;
+    leave();
+    fitAll();
+    toast(placed.length === 1 ? `“${placed[0].name}” has a position in Milestone and was put there.` : `${placed.length} items have a position in Milestone and were put there.`, { kind: 'ok' });
   }
 
   /** Where the map looks now: the place at its middle and the zoom, as `look` takes it; null while a map is not drawn. */

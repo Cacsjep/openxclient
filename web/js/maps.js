@@ -12,7 +12,7 @@ import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
-import { camerasToTell } from './mapmath.js';
+import { camerasToTell, thingsToTell, PLACED } from './mapmath.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
 /** As api\maps.rs takes it. */
@@ -97,6 +97,8 @@ export function newFloorPlan() {
 
 /** The cameras Milestone has a place for: id -> { id, name, enabled, x, y, cone }. */
 const placesInMilestone = async () => new Map(((await get('viewitems/smartmap/cameras')).items || []).map((c) => [c.id, c]));
+/** The same of microphones, speakers, inputs and outputs: id -> { id, x, y }. */
+const devicesInMilestone = async () => new Map(((await get('viewitems/smartmap/devices')).items || []).map((d) => [d.id, d]));
 
 /** A new geographic map has every camera that is on and that Milestone has a place for, with its view cone. */
 export function newGeoMap() {
@@ -195,7 +197,7 @@ export function mapPage(main, { chrome, param: id }) {
         const open = (plan?.items().links || []).find((l) => !l.target && !l.to);
         if (open) throw new Error(`Choose the map the link “${open.name}” opens, or remove the link.`);
       }
-      const tell = 'items' in changes && item.kind === 'geo' ? await placesChanged(changes.items.cameras) : [];
+      const tell = 'items' in changes && item.kind === 'geo' ? await placesChanged(changes.items) : [];
       const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
       saved();
       // A save of something else keeps the cameras where the page shows them: the answer has the places of the last save of the plan.
@@ -206,16 +208,23 @@ export function mapPage(main, { chrome, param: id }) {
       loadMaps();
       await tellMilestone(tell);
     } });
-  // On a geographic map a camera stands where it stands and looks where it looks: both are Milestone's too (the Smart Map of
+  // On a geographic map a device stands where it stands, and a camera looks where it looks: both are Milestone's too (the Smart Map of
   // everybody). What Milestone does not have is given to it with the save, and what it has otherwise is changed.
-  async function placesChanged(cameras) {
-    if (!camerasToTell(item.items.cameras, cameras, new Map()).length) return []; // none is new or changed: nothing to ask Milestone
-    return camerasToTell(item.items.cameras, cameras, await placesInMilestone());
+  async function placesChanged({ cameras, things }) {
+    const was = { things: [], ...item.items };
+    // Where none is new or changed there is nothing to ask Milestone.
+    const [cams, others] = await Promise.all([
+      camerasToTell(was.cameras, cameras, new Map()).length ? placesInMilestone() : null,
+      thingsToTell(was.things, things, new Map()).length ? devicesInMilestone() : null]);
+    return [
+      ...(cams ? camerasToTell(was.cameras, cameras, cams) : []).map((c) => ({ path: `cameras/${c.camera}`, name: cameraName(c.camera), changes: c.changes })),
+      ...(others ? thingsToTell(was.things, things, others) : []).map((t) => ({ path: `devices/${PLACED[t.thing.type]}/${t.thing.item}`, name: t.thing.name, changes: t.changes })),
+    ];
   }
-  async function tellMilestone(cameras) {
+  async function tellMilestone(devices) {
     const failed = [];
-    await pool(cameras, 4, async (c) => { try { await put(`cameras/${c.camera}`, c.changes); } catch (e) { failed.push(`${cameraName(c.camera)}: ${e.message}`); } });
-    if (failed.length) toast(`The map is saved, but Milestone did not take the position or view cone of ${failed.length === 1 ? 'one camera' : `${failed.length} cameras`}. Change it again to try once more. ${failed[0]}`, { kind: 'bad' });
+    await pool(devices, 4, async (d) => { try { await put(d.path, d.changes); } catch (e) { failed.push(`${d.name}: ${e.message}`); } });
+    if (failed.length) toast(`The map is saved, but Milestone did not take the position or view cone of ${failed.length === 1 ? 'one device' : `${failed.length} devices`}. Change it again to try once more. ${failed[0]}`, { kind: 'bad' });
   }
   const read = async () => {
     try {
@@ -343,7 +352,7 @@ export function mapPage(main, { chrome, param: id }) {
     ];
     plan = floorPlan({
       map: { ...item, items: now.items || item.items }, editing: true, limits, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
-      known: placesInMilestone, changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
+      known: placesInMilestone, knownDevices: devicesInMilestone, changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
     fill(body, h('div', { class: 'mp-bar' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), tools),

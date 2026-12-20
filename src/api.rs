@@ -2049,17 +2049,19 @@ const DEVICE_CHANGED: &str = "Device changed";
 /// and whether it is on. The rest goes through `CAMERA`.
 const CAMERA_AS_DEVICE: Kind = Kind { resource: "cameras", word: "camera", this: "This camera", audit: DEVICE_CHANGED, text: &["name"], switch: &["enabled"], number: &[], parts: &[] };
 // The other kinds of devices (measured on 2026 R2 with "?definitions": the three that record have the
-// same properties, inputs and outputs the rest of them). Not here: position, coverage and icon, which
-// no page shows, the edge storage, and the failover setting (`servers::device_failover`).
+// same properties, inputs and outputs the rest of them). Not here: coverage and icon, which no page
+// shows, the edge storage, and the failover setting (`servers::device_failover`).
 const DEVICE_TEXT: &[&str] = &["name", "shortName", "description"];
+/// Those that stand on a geographic map (`maps::PLACED`) have their position too.
+const PLACED_TEXT: &[&str] = &["name", "shortName", "description", "gisPoint"];
 const RECORDING_SWITCH: &[&str] = &["enabled", "recordingEnabled", "prebufferEnabled", "prebufferInMemory", "manualRecordingTimeoutEnabled"];
 const RECORDING_NUMBER: &[(&str, f64, f64, bool)] = &[("prebufferSeconds", 0.0, 3600.0, true), ("manualRecordingTimeoutMinutes", 1.0, 1440.0, true)];
 const RECORDING_PARTS: &[&str] = &["settings", "clientSettings", "hardwareDeviceEvents"];
-const MICROPHONE: Kind = Kind { resource: "microphones", word: "microphone", this: "This microphone", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
-const SPEAKER: Kind = Kind { resource: "speakers", word: "speaker", this: "This speaker", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
+const MICROPHONE: Kind = Kind { resource: "microphones", word: "microphone", this: "This microphone", audit: DEVICE_CHANGED, text: PLACED_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
+const SPEAKER: Kind = Kind { resource: "speakers", word: "speaker", this: "This speaker", audit: DEVICE_CHANGED, text: PLACED_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
 const METADATA: Kind = Kind { resource: "metadata", word: "metadata device", this: "This metadata device", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: RECORDING_SWITCH, number: RECORDING_NUMBER, parts: RECORDING_PARTS };
-const INPUT: Kind = Kind { resource: "inputEvents", word: "input", this: "This input", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: &["enabled"], number: &[], parts: &["settings", "hardwareDeviceEvents"] };
-const OUTPUT: Kind = Kind { resource: "outputs", word: "output", this: "This output", audit: DEVICE_CHANGED, text: DEVICE_TEXT, switch: &["enabled"], number: &[], parts: &["settings", "hardwareDeviceEvents"] };
+const INPUT: Kind = Kind { resource: "inputEvents", word: "input", this: "This input", audit: DEVICE_CHANGED, text: PLACED_TEXT, switch: &["enabled"], number: &[], parts: &["settings", "hardwareDeviceEvents"] };
+const OUTPUT: Kind = Kind { resource: "outputs", word: "output", this: "This output", audit: DEVICE_CHANGED, text: PLACED_TEXT, switch: &["enabled"], number: &[], parts: &["settings", "hardwareDeviceEvents"] };
 
 /// A hardware: the name, whether it is on, and where and as whom the recording server reaches it.
 /// Never the password. The parts are called as Milestone calls them (measured on 2026 R2).
@@ -3525,6 +3527,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/maps/{id}/copy", post(maps::copy))
         .route("/api/viewitems/maps/{id}/picture", put(maps::picture_put).layer(axum::extract::DefaultBodyLimit::max(maps::PICTURE_AT_MOST)).delete(maps::picture_remove))
         .route("/api/viewitems/smartmap/cameras", get(smartmap::cameras))
+        .route("/api/viewitems/smartmap/devices", get(smartmap::devices))
         .route("/api/viewitems/smartmap/servers", get(smartmap::servers))
         .route("/api/viewitems/tileservers", get(tileservers::list).post(tileservers::create))
         .route("/api/viewitems/tileservers/test", post(tileservers::test))
@@ -3661,6 +3664,10 @@ mod tests {
             json!({ "gisPoint": "POINT (200 10)" }), json!({ "gisPoint": "here" }), json!({ "gisPoint": "POINT (1)" }), json!({ "coverageFieldOfView": 90 }), json!({ "coverageFieldOfView": -0.1 }), json!({ "coverageDirection": 90 }), json!({ "coverageDirection": -1.1 }), json!({ "address": "http://192.0.2.1/" })] {
             assert!(item_changes(&CAMERA, &wrong).is_err(), "{wrong}");
         }
+        for kind in [&MICROPHONE, &SPEAKER, &INPUT, &OUTPUT] {
+            assert!(item_changes(kind, &json!({ "gisPoint": "POINT (12.5 55.7)" })).is_ok() && item_changes(kind, &json!({ "gisPoint": "POINT (200 10)" })).is_err(), "{}", kind.word);
+        }
+        assert!(item_changes(&METADATA, &json!({ "gisPoint": "POINT (12.5 55.7)" })).is_err());
         assert!(item_id(&CAMERA, "c11c11cc-111c-cccc-1111-11c111111111").is_ok());
         assert!(item_id(&CAMERA, "../roles/d72e17eb-865f-ffec-2353-44b9608").is_err());
         let unknown = item_id(&CAMERA, &"a".repeat(36)).err().unwrap();
@@ -6394,7 +6401,7 @@ mod tests {
             for (key, value) in [("recordingEnabled", json!(true)), ("prebufferEnabled", json!(true)), ("prebufferInMemory", json!(true)), ("prebufferSeconds", json!(3)), ("manualRecordingTimeoutEnabled", json!(true)), ("manualRecordingTimeoutMinutes", json!(5))] {
                 assert_eq!(takes(kind, key, value), records, "{word}: {key}");
             }
-            for (key, value) in [("recordingFramerate", json!(5)), ("failoverSetting", json!("Disabled")), ("gisPoint", json!("POINT EMPTY")), ("edgeStorageEnabled", json!(true)), ("recordingStorage", json!("x")), ("channel", json!(1)), ("icon", json!(1)), ("id", json!("x")), ("relations", json!({}))] {
+            for (key, value) in [("recordingFramerate", json!(5)), ("failoverSetting", json!("Disabled")), ("edgeStorageEnabled", json!(true)), ("recordingStorage", json!("x")), ("channel", json!(1)), ("icon", json!(1)), ("id", json!("x")), ("relations", json!({}))] {
                 assert!(!takes(kind, key, value), "{word}: {key}");
             }
             let part = |part: &str| part_changes(kind, part, &json!({ "shortcut": 4 }), None).is_ok();
@@ -7431,13 +7438,16 @@ mod tests {
                     { "id": CAM2, "name": "Yard", "enabled": true, "gisPoint": "POINT EMPTY" },
                     { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Dome", "enabled": true, "gisPoint": "POINT (12.6 55.8 0)" },
                     { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "gisPoint": "POINT (12.7 55.9 0)" }] }).to_string()),
+                "microphones?disabled" => (200, json!({ "array": [{ "id": CAM1.to_uppercase(), "gisPoint": "POINT (13.5 47.25)" }] }).to_string()),
+                "outputs?disabled" => (200, json!({ "array": [{ "id": CAM1, "gisPoint": "POINT EMPTY" }] }).to_string()),
+                "speakers?disabled" | "inputEvents?disabled" => (200, json!({ "array": [] }).to_string()),
                 _ => (404, String::new()),
             }
         });
         let (app, at) = served("smartmap", Some(&base), true).await;
         sign_in(&app, "anna", "anna", false, &base);
         let admin = [("Cookie", "oxc_session=tok")];
-        for path in ["/api/viewitems/smartmap/cameras", "/api/viewitems/smartmap/servers"] {
+        for path in ["/api/viewitems/smartmap/cameras", "/api/viewitems/smartmap/devices", "/api/viewitems/smartmap/servers"] {
             assert_eq!(ask(at, "GET", path, &[], "").await.0, 401);
             assert_eq!(ask(at, "GET", path, &[("Cookie", "oxc_session=anna")], "").await, (403, ADMIN_ONLY.into()));
         }
@@ -7446,6 +7456,16 @@ mod tests {
             { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Dome", "enabled": true, "x": 12.6, "y": 55.8, "cone": null },
             { "id": CAM1, "name": "Gate", "enabled": true, "x": 12.5, "y": 55.7, "cone": { "dir": 90.0, "angle": 108.0, "range": 120.0 } },
             { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "x": 12.7, "y": 55.9, "cone": null }] })));
+        let (status, got) = ask_json(at, "GET", "/api/viewitems/smartmap/devices", &admin, "").await;
+        assert_eq!((status, got), (200, json!({ "items": [{ "type": "microphones", "id": CAM1, "x": 13.5, "y": 47.25 }] })));
+        // A microphone stands where Milestone has it, an output without a place there and an event of the same id where the map has them.
+        let things: Vec<Value> = ["microphones", "outputs", "userDefinedEvents"].iter().enumerate().map(|(i, kind)| json!({ "id": format!("t{i}"), "type": kind, "item": CAM1, "name": "T", "x": 1.0, "y": 2.0 })).collect();
+        for (kind, first) in [("geo", [13.5, 47.25]), ("floorplan", [1.0, 2.0])] {
+            let mut m = crate::models::Map { id: Uuid::new_v4(), name: format!("{kind} things"), kind: kind.into(), items: json!({ "v": 1, "things": things }), ..Default::default() };
+            app.store.try_save_map(&mut m).unwrap();
+            let shown = ask_json(at, "GET", &format!("/api/viewing/maps/{}", m.id), &admin, "").await.1["items"]["things"].clone();
+            assert_eq!([&shown[0]["x"], &shown[0]["y"], &shown[1]["x"], &shown[2]["y"]], [&json!(first[0]), &json!(first[1]), &json!(1.0), &json!(2.0)], "{kind}: {shown}");
+        }
         // A geographic map shows a camera where Milestone has it now, whatever it was saved with; one without a place there stays, and a floor plan is left alone.
         // So does its view cone, unless the map shows none of it or Milestone has none.
         let own = json!({ "dir": 1.0, "angle": 2.0, "range": 0.5 });

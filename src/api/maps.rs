@@ -324,13 +324,30 @@ fn count_of(m: &Map, key: &str) -> usize {
 
 /// Puts the cameras of a geographic map where Milestone has them now, with the view cone it has there when the map shows
 /// one, as the user's own login reads it: a camera has one place, on every map and in Smart Map. One without a place there, or a Milestone that does not answer within a few seconds, leaves what the map keeps.
+/// The microphones, speakers, inputs and outputs stand where Milestone has them too.
 async fn where_they_stand(me: &Me, m: &mut Map) {
-    if m.kind != "geo" || count_of(m, "cameras") == 0 {
+    if m.kind != "geo" {
         return;
     }
-    let Ok(Ok(all)) = tokio::time::timeout(std::time::Duration::from_secs(5), me.client.cameras_all()).await else { return };
-    let now: HashMap<String, &Value> = all.iter().filter_map(|c| Some((c["id"].as_str()?.to_lowercase(), c))).collect();
+    let kinds: Vec<&'static str> = super::smartmap::PLACED.into_iter().filter(|k| m.items["things"].as_array().is_some_and(|all| all.iter().any(|t| t["type"] == *k))).collect();
+    let wait = std::time::Duration::from_secs(5);
+    let (cameras, things) = tokio::join!(
+        async { if count_of(m, "cameras") == 0 { None } else { tokio::time::timeout(wait, me.client.cameras_all()).await.ok()?.ok() } },
+        async { if kinds.is_empty() { None } else { tokio::time::timeout(wait, super::smartmap::standing(me, &kinds)).await.ok()?.ok() } },
+    );
     let six = |v: f64| (v * 1e6).round() / 1e6; // as the editor keeps a place
+    if let Some(all) = things {
+        let now: HashMap<(&str, &str), (f64, f64)> = all.iter().map(|(kind, id, at)| ((*kind, id.as_str()), *at)).collect();
+        for t in m.items["things"].as_array_mut().into_iter().flatten() {
+            let id = t["item"].as_str().unwrap_or("").to_lowercase();
+            if let Some((x, y)) = now.get(&(t["type"].as_str().unwrap_or(""), id.as_str())).copied() {
+                t["x"] = json!(six(x));
+                t["y"] = json!(six(y));
+            }
+        }
+    }
+    let Some(all) = cameras else { return };
+    let now: HashMap<String, &Value> = all.iter().filter_map(|c| Some((c["id"].as_str()?.to_lowercase(), c))).collect();
     for c in m.items["cameras"].as_array_mut().into_iter().flatten() {
         let Some(there) = c["camera"].as_str().and_then(|id| now.get(&id.to_lowercase())) else { continue };
         if let Some((x, y)) = there["gisPoint"].as_str().and_then(super::smartmap::place) {

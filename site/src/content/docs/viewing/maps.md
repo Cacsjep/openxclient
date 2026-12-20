@@ -54,7 +54,7 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 When two administrators change one map at the same time, the second save is refused, and so is another picture: open the map
 again to see it as it is now, and make the change there.
 
-## Positions of cameras
+## Positions of cameras and other devices
 
 On geographic maps the position of a camera is shared with Milestone, so it is the same in Smart Map:
 
@@ -65,6 +65,8 @@ On geographic maps the position of a camera is shared with Milestone, so it is t
 - Taking a camera off a map changes nothing in Milestone. A camera without a view cone here keeps the one it has in
   Milestone.
 - A position or view cone changed in Smart Map, or on another of your maps, shows on every geographic map the next time it is opened.
+- **Microphones, speakers, inputs and outputs** work the same way, except that a new map does not begin with them. Servers,
+  events and plug-in items have their position only here.
 
 Floor plans keep positions of their own.
 
@@ -77,7 +79,8 @@ Milestone's Smart Map is **one** map for the whole system, so what is shared cha
 | --- | --- |
 | Position and view cone of a camera on a geographic map | Yes, both ways |
 | Tile server of a Smart Client profile | Offered as a start when you add a [tile server](../../guide/tile-servers/); later changes are not followed |
-| Microphones, speakers, inputs and outputs | No, their positions are kept in each product |
+| Position of a microphone, speaker, input or output on a geographic map | Yes, both ways |
+| Servers, events and plug-in items on a map | No, only in OpenXClient |
 | Saved positions here, locations in Smart Map | No, each product has its own |
 | Floor plans here, maps (not Smart Map) in Smart Client | No |
 | Buildings, levels, overlays and links of Smart Map | No |

@@ -291,3 +291,11 @@ export function camerasToTell(before, after, known) {
     return { camera: c.camera, changes };
   }).filter((t) => Object.keys(t.changes).length);
 }
+
+/** The other items of a map that have a place in Milestone, as cameras have (api\maps.rs `PLACED`), and their name in `devices/<kind>`. */
+export const PLACED = { microphones: 'microphones', speakers: 'speakers', inputEvents: 'inputs', outputs: 'outputs' };
+/** The same of these items: [{ thing, changes }], their place alone. `known`: item id -> { x, y }. */
+export function thingsToTell(before, after, known) {
+  const was = new Map(before.map((t) => [t.item, t]));
+  return after.filter((t) => PLACED[t.type] && !samePlace(was.get(t.item), t) && !samePlace(known.get(t.item), t)).map((thing) => ({ thing, changes: { gisPoint: `POINT (${thing.x} ${thing.y})` } }));
+}

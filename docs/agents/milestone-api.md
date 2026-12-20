@@ -441,7 +441,7 @@ Administrators; the camera list is filtered to what the caller may read.
 **Microphones, speakers, metadata, inputs and outputs** [M] (2026 R2, 2026-12-16; the writes through the product on the
 devices of an own simulated hardware, each read back):
 
-- All five, settable: `enabled`, `name`, `shortName`, `description` (and `gisPoint`, `icon`, `coverage…`, not offered);
+- All five, settable: `enabled`, `name`, `shortName`, `description`, `gisPoint` (6.19; not offered for metadata) (and `icon`, `coverage…`, not offered);
   read-only `channel`, `createdDate`, `lastModified`. Microphones, speakers and metadata also `recordingEnabled`,
   `prebufferEnabled`, `prebufferInMemory`, `prebufferSeconds`, `manualRecordingTimeoutEnabled`,
   `manualRecordingTimeoutMinutes`, `edgeStorageEnabled`, `edgeStoragePlaybackEnabled`, `failoverSetting`; `recordingStorage`
@@ -1586,6 +1586,7 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   `coverageFieldOfView`. `gisPoint` is read as `POINT (<longitude> <latitude> 0)`, with a third number (`gis_point` takes it).
   Written as `POINT (<longitude> <latitude>)` by a save of a geographic map: taken, and read back as written (2026-12-19).
   A few dozen of several hundred cameras had a position; no input, output or microphone had one.
+  [M] A microphone, a speaker, an input and an output take and keep `gisPoint` the same way, `POINT EMPTY` takes it away (2026-12-20).
 - [M] **`coverageDirection` and `coverageFieldOfView` are not degrees**: values between −1 and 1 were read, `coverageDepth`
   a few hundred. [C] They are fractions of a whole turn and the depth is metres: another map of the site draws the same
   cameras with those values times 360 as degrees and the depth as metres. [M] Written through `PUT cameras/<id>` and read back

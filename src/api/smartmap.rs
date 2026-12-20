@@ -66,6 +66,39 @@ pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R 
     Ok(Json(json!({ "items": items })))
 }
 
+/// The other devices that have a place in Milestone as cameras have: the kind of item on our maps, which is the name of Milestone's list.
+pub(super) const PLACED: [&str; 4] = ["microphones", "speakers", "inputEvents", "outputs"];
+
+/// Where the devices of these kinds (of `PLACED`) stand, by their id, as the user's own login reads them. All lists or none.
+pub(super) async fn standing(me: &Me, kinds: &[&'static str]) -> Result<Vec<(&'static str, String, (f64, f64))>, crate::milestone::MsError> {
+    let read = futures::future::try_join_all(kinds.iter().map(|k| async move { me.client.call(Method::GET, &format!("{k}?disabled"), None).await.map(|all| (*k, all)) })).await?;
+    let mut found = vec![];
+    for (kind, all) in &read {
+        for d in all["array"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(at)) = (d["id"].as_str(), d["gisPoint"].as_str().and_then(place)) {
+                found.push((*kind, id.to_lowercase(), at));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// `GET /api/viewitems/smartmap/devices`: the microphones, speakers, inputs and outputs Milestone has a place for.
+pub async fn devices(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    not_too_often(&me.user, "smart map read", READ_A_MINUTE)?;
+    let (all, seen) = tokio::join!(standing(&me, &PLACED), me.sees(&app, false));
+    let items: Vec<Value> = all?
+        .into_iter()
+        .filter(|(kind, id, _)| match *kind {
+            "inputEvents" => may(&seen, id, |s| &s.inputs),
+            "outputs" => may(&seen, id, |s| &s.outputs),
+            _ => true,
+        })
+        .map(|(kind, id, (x, y))| json!({ "type": kind, "id": id, "x": x, "y": y }))
+        .collect();
+    Ok(Json(json!({ "items": items })))
+}
+
 /// The tile address of the Smart Map section of a Smart Client profile, as a tile server of ours has it: none when the
 /// profile offers no OpenStreetMap or names no server. Smart Client asks a plain address for `{z}/{x}/{y}.png`. The keys
 /// of Bing and Google beside it are never read. Whether the address may be used is checked when the entry is saved.
