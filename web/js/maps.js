@@ -185,7 +185,7 @@ export function mapPage(main, { chrome, param: id }) {
   chrome({ title: listed?.name || 'Map', icon: listed ? kindIcon(listed) : 'floorplan' });
   let item = null;
   let more = {}; // of the locations of Smart Map: { left } how many are not shown, { unread } why none is
-  let renamed = {}; // saved positions that became locations, old id to new one, until a save of the map has told the service
+  let newIds = {}; // saved positions that became locations, old id to new one, until a save of the map has told the service
   let plan = null;
   let stopStates = null;
   let gone = false;
@@ -204,8 +204,8 @@ export function mapPage(main, { chrome, param: id }) {
       const notMade = shares ? await makeLocations(changes) : [];
       const shown = item.items;
       const own = shares ? { items: { ...changes.items, places: changes.items.places.filter((p) => !p.shared) } } : {};
-      const r = await put(`viewitems/maps/${id}`, { ...changes, ...own, renamed, modified: item.modified });
-      renamed = {};
+      const r = await put(`viewitems/maps/${id}`, { ...changes, ...own, renamed: newIds, modified: item.modified });
+      newIds = {};
       saved();
       // The locations of Smart Map are not the map's: the answer has none of them, the page goes on with those it shows.
       if (shares) r.items.places = changes.items.places;
@@ -234,23 +234,27 @@ export function mapPage(main, { chrome, param: id }) {
   /**
    * The saved positions of a geographic map are locations of Smart Map: those Milestone does not have yet are made first, as links go
    * to them by the id it gives. One like it that is there already (of a copied map) is taken. Answers what was not made; that stays the map's own.
+   * A map somebody else changed meanwhile is refused here already, as its save would be: nothing is made for it.
    */
   async function makeLocations(changes) {
     const { made } = locationsToTell([], changes.items.places);
     if (!made.length) return [];
+    const { map: now } = await get(`viewitems/maps/${id}`);
+    if (now.modified !== item.modified) throw new Error('This map was changed by somebody else meanwhile. Open it again to see it as it is now.');
+    const there = [...(now.items.places || []), ...changes.items.places].filter((p) => p.shared);
     const failed = [];
     const ids = {};
     const like = (a, b) => a.name === b.name && ['x', 'y', 'zoom'].every((k) => Math.abs(a[k] - b[k]) < 1e-6);
     await pool(made, 4, async (p) => {
-      const twin = changes.items.places.find((o) => o.shared && like(o, p));
+      const twin = there.find((o) => like(o, p));
       try { ids[p.id] = twin ? twin.id : (await post('viewitems/smartmap/locations', { name: p.name, x: p.x, y: p.y, zoom: p.zoom })).id; } catch (e) { failed.push(`${p.name}: ${e.message}`); }
     });
     if (!Object.keys(ids).length) return failed;
-    Object.assign(renamed, ids);
-    const now = sharedAs(changes.items, ids, id);
+    Object.assign(newIds, ids);
+    const next = sharedAs(changes.items, ids, id);
     // They are there now, whatever becomes of the save: the map the page goes by has them too.
-    item = { ...item, items: { ...item.items, places: [...(item.items.places || []).filter((p) => !ids[p.id]), ...now.places.filter((p) => Object.values(ids).includes(p.id) && !(item.items.places || []).some((o) => o.id === p.id))] } };
-    changes.items = now;
+    item = { ...item, items: { ...item.items, places: [...(item.items.places || []).filter((p) => !ids[p.id]), ...next.places.filter((p) => Object.values(ids).includes(p.id) && !(item.items.places || []).some((o) => o.id === p.id))] } };
+    changes.items = next;
     if (!over) plan?.shared(ids);
     return failed;
   }
@@ -294,7 +298,9 @@ export function mapPage(main, { chrome, param: id }) {
       const r = await get(`viewitems/maps/${id}`);
       if (over || !item) return undefined;
       const another = r.map.picture !== item.picture;
-      const ours = same([item.items, item.roles], [r.map.items, r.map.roles]);
+      // The locations of Smart Map among the saved positions are not the map's, and stand in another order after a save.
+      const kept = ({ items: { places = [], ...rest }, roles }) => [rest, places.filter((p) => !p.shared), roles];
+      const ours = same(kept(item), kept(r.map));
       item = { ...item, name: r.map.name, ...(ours ? { modified: r.map.modified, picture: r.map.picture } : {}) };
       if (ours && another) { plan?.pictureChanged(item); drawTools(); }
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });

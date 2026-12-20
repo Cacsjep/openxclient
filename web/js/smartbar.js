@@ -168,7 +168,7 @@ async function syncViews() {
     cache.xview = null; // the bar's own copies: read again when it opens
     cache.dash = null;
     toast('Views are up to date', { kind: 'ok' });
-  } catch (e) { toast(`The views could not be read: ${e.message}`, { kind: 'bad' }); } finally { clearTimeout(late); }
+  } catch (e) { toast(`Not all views, dashboards and maps could be read: ${e.message}`, { kind: 'bad' }); } finally { clearTimeout(late); }
 }
 
 // Each Viewing setting of Client Settings as the one command that changes it from how it is now (owner's wish), so the

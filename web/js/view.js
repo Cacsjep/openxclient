@@ -2093,8 +2093,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
       xwait = Math.min(xwait * 2, 300000);
     });
     readX();
-    readDashes();
-    readPlans();
+    readDashes().catch(() => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
+    readPlans().catch(() => { /* no rows of maps: their tabs read each one by itself */ });
     listsNext = performance.now() + LISTS_PAUSE;
     listsTimer = setInterval(readLists, LISTS_EVERY);
   })();
@@ -2118,7 +2118,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const t of tabs.all()) if (t.shown?.kind === 'dashboard') { const d = dashes.find((x) => x.id === t.shown.dash); if (d && d.name !== t.shown.title) { t.shown.title = d.name; renamed = true; } }
     if (renamed) { tabs.paint(); tabs.save(); }
     paintTree();
-  }, () => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
+  });
   // The maps this user sees: their rows, and the names of their tabs.
   const readPlans = () => get('viewing/maps').then((r) => {
     if (dead) return;
@@ -2129,19 +2129,20 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const t of tabs.all()) if (t.shown?.kind === 'map') { const m = plans.find((x) => x.id === t.shown.map); if (m && m.name !== t.shown.title) { t.shown.title = m.name; renamed = true; } }
     if (renamed) { tabs.paint(); tabs.save(); }
     paintTree();
-  }, () => { /* no rows of maps: their tabs read each one by itself */ });
+  });
   let listsRun = null; // the reading that runs
-  /** Reads the lists now; fails when the views could not be read. */
+  /** Reads the lists now; fails when one of them could not be read, after the others were. */
   function readNow(views = true) {
     const at = performance.now();
     listsNext = Infinity;
     const begun = xreads;
     const x = views && get('viewing/xprotect').then((r) => { if (dead || begun !== xreads || same(r.groups, xgroups)) return; takeX(r); paintTree(); });
-    listsRun = Promise.allSettled([x, readDashes(), readPlans()]).then(([read]) => {
+    listsRun = Promise.allSettled([x, readDashes(), readPlans()]).then((reads) => {
       const now = performance.now();
       listsNext = now + Math.max(LISTS_PAUSE, (now - at) * LISTS_REST);
       listsRun = null;
-      if (read.status === 'rejected') throw read.reason;
+      const failed = reads.find((r) => r.status === 'rejected');
+      if (failed) throw failed.reason;
     });
     return listsRun;
   }

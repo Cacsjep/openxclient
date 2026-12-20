@@ -1,6 +1,7 @@
 # Plan: geographic maps in sync with Smart Map
 
-State: decided by the owner, 2026-12-20. Nothing of it is built; building starts on the owner's word.
+State: decided by the owner and built, 2026-12-20 (steps 0 to 6). Open: how near our zoom comes to Smart Client's picture of a
+location (6.19). The steps below are the plan as it was decided.
 
 **Goal.** Somebody who changes between OpenXClient and XProtect Smart Client, in either direction, finds the geographic
 map as they left it. Only the documented Configuration REST API is used.
@@ -23,7 +24,7 @@ Labels [M], [D], [U] as in `AGENTS.md`. What is known of Smart Map: `docs/agents
 A large site has 1000 cameras and more on one map (owner, 2026-12-20). A limit stays only as a guard against a mistake
 or a misuse (0.6: every list has an upper end), far above what somebody needs.
 
-| On one map | Today | Planned |
+| On one map | Before | Now |
 | --- | --- | --- |
 | Cameras | 500 | 5000 |
 | Other items | 200 | 2000 |
