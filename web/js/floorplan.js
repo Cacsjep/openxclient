@@ -15,7 +15,7 @@ import { get } from './api.js';
 import { geoSurface } from './geomap.js';
 import { searchBox } from './mapsearch.js';
 import { ITEM_ICONS, iconField, ioWord, sameKind, thingActions, thingIcon, thingWord } from './mapthings.js';
-import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows, PLACED } from './mapmath.js';
+import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows, sharedAs, PLACED } from './mapmath.js';
 import { sv, areaNode, draftNode, colourOf, shapeWord, rectCorners, rectBetween, moved, placeRange, radiusMost, radiusUnits } from './mapareas.js';
 
 const SIDE = 1000; // the plan's own width in the units of the overlay
@@ -36,6 +36,8 @@ const copyOf = (x) => {
 export const START_RANGE = 0.15;
 /** The view cone a camera gets on a geographic map, in metres. */
 export const START_RANGE_GEO = 40;
+/** With more saved positions than this their list is a dialog with a search. */
+const PLACES_IN_MENU = 15;
 /** Pixels across which cameras on a geographic map are gathered. */
 const CLUSTER_CELL = 56;
 /** Pixels round what is in sight in which items are drawn too: the room of a name, and what the next movement brings. */
@@ -45,7 +47,8 @@ const LABELS_AT_ONCE = 300;
 const worstOf = (states) => (states.includes('down') ? 'down' : states.includes('warn') ? 'warn' : '');
 
 /**
- * Builds the stage. `map`: { id, name, picture, items: { cameras, links } }. Options:
+ * Builds the stage. `map`: { id, name, picture, items: { cameras, links } }; of a geographic map, whose saved positions are the locations
+ * of Smart Map (`shared`), also { left } how many are not shown and { unread } why none is. Options:
  *   editing   the editor: markers move, handles show, a drop from the tree places a camera
  *   pictureUrl(map) the address of the picture, or '' for none
  *   cameraName(id) the name of a camera, state(id) 'ok' | 'warn' | 'down', learn(id, name) a camera that was dropped from the tree
@@ -684,7 +687,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const { type, id } = selected || {};
     const item = itemOf(selected);
     if (!item) return;
-    const sure = await confirmDialog(`${type === 'place' ? 'Links to it then open the map where it begins. ' : ''}It is gone for everyone when you press Save.`,
+    const sure = await confirmDialog(`${type === 'place' && geo ? 'It is a location of Smart Map too and goes for everyone who uses Smart Map. ' : ''}${type === 'place' ? 'Links to it then open the map where it begins. ' : ''}It is gone for everyone when you press Save.`,
       { title: `Remove “${type === 'camera' ? cameraName(item.camera) : item.name}” from the ${geo ? 'map' : 'plan'}?`, ok: 'Remove', danger: true });
     if (!sure || dead) return;
     items[LISTS[type]] = items[LISTS[type]].filter((x) => x.id !== id);
@@ -791,7 +794,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function savePlace(name) {
     const here = viewNow();
     if (!here) { toast('The map is not drawn yet.', { kind: 'warn' }); return; }
-    if (items.places.length >= limits.places) { toast(`A map holds at most ${limits.places} saved positions.`, { kind: 'bad' }); return; }
+    if (items.places.filter((p) => !p.shared).length >= limits.places) { toast(`A map holds at most ${limits.places} saved positions.`, { kind: 'bad' }); return; }
     const p = { id: newId(), name, ...here };
     items.places.push(p);
     placesChanged();
@@ -912,8 +915,9 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       ...[...items.places].sort(byNameOf).map((p) => ({ id: `place:${p.id}`, name: p.name, sub: 'Saved position', icon: 'star', group: 'This map' })),
       ...list.filter((m) => m.id !== map.id).sort(byNameOf).map((m) => ({ id: m.id, name: m.name, icon: m.kind === 'geo' ? 'map' : 'floorplan', group: 'Other maps' })),
     ];
+    const goneWord = map.unread ? 'A position that could not be read' : 'A position that is gone';
     const now = l.to || (here ? `place:${here}` : l.target) || '';
-    const opens = goes.find((g) => g.id === now)?.name || (here ? 'A position that is gone' : l.target ? 'A map that is gone' : 'Nothing yet');
+    const opens = goes.find((g) => g.id === now)?.name || (here ? goneWord : l.target ? 'A map that is gone' : 'Nothing yet');
     const chooseTarget = async () => {
       const got = await pickDialog({ title: 'What the link opens', items: goes, many: false, sort: false, picked: new Set(now ? [now] : []), placeholder: 'Search maps and positions…', empty: 'Nothing matches.', label: 'Maps and positions', need: 'Choose what the link opens.' });
       const v = got?.[0]?.id;
@@ -943,7 +947,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     Promise.resolve(l.to || !l.target || l.target === map.id ? [] : placesOf(l.target)).then((all) => {
       if (dead || l.target === map.id || (!all.length && !l.start?.place)) return;
       const own = [{ value: '', label: 'None' }, ...all.map((p) => ({ value: p.id, label: p.name }))];
-      if (l.start?.place && !all.some((p) => p.id === l.start.place)) own.push({ value: l.start.place, label: 'A position that is gone' });
+      if (l.start?.place && !all.some((p) => p.id === l.start.place)) own.push({ value: l.start.place, label: goneWord });
       saved.options = own;
       saved.value = l.start?.place || '';
       savedRow.hidden = false;
@@ -1366,9 +1370,17 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     menuAt(b.right + 8, b.top, all.map((t) => ({ label: t.name, icon: t.id === now ? 'check' : '', run: () => surface.chooseBase(t.id) })), 'Base map');
   }, { 'aria-haspopup': 'menu', hidden: true }) : null;
   // The saved positions of this map, to go to one; there only when there is one.
-  const spotsBtn = tool('pin', 'Saved positions', () => {
+  const spotsBtn = tool('pin', 'Saved positions', async () => {
+    const show = (p) => { go(p); if (editing) choose({ type: 'place', id: p.id }); };
+    if (items.places.length > PLACES_IN_MENU) {
+      const got = await pickDialog({ title: 'Saved positions', primary: 'Go there', need: 'Choose a position.', many: false, placeholder: 'Search positions…', empty: 'No position matches.', label: 'Saved positions',
+        before: map.left ? h('div', { class: 'mp-note' }, `${map.left} more locations of Smart Map are not shown: there are too many.`) : null, items: items.places.map((p) => ({ id: p.id, name: p.name, icon: 'star' })) });
+      const p = !dead && got?.[0] && items.places.find((x) => x.id === got[0].id);
+      if (p) show(p);
+      return;
+    }
     const b = spotsBtn.getBoundingClientRect();
-    menuAt(b.right + 8, b.top, items.places.map((p) => ({ label: p.name, run: () => { go(p); if (editing) choose({ type: 'place', id: p.id }); } })), 'Saved positions');
+    menuAt(b.right + 8, b.top, items.places.map((p) => ({ label: p.name, run: () => show(p) })), 'Saved positions');
   }, { 'aria-haspopup': 'menu' });
   const placesChanged = () => { spotsBtn.hidden = !items.places.length; };
   placesChanged();
@@ -1526,6 +1538,15 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       }
       if (geo) layout(); else { drawCones(); queueLabels(); }
       if (!editing && selected?.type === 'area') panel?.sync(); // the states in the list of the area
+    },
+    /** Saved positions became locations of Smart Map: old id -> the id Milestone gave. */
+    shared(ids) {
+      items = sharedAs(items, ids, map.id);
+      if (ids[selected?.id]) selected = { ...selected, id: ids[selected.id] };
+      drawMarkers(); // the links are others now
+      drawCones();
+      if (selected) drawPanel();
+      tell();
     },
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },

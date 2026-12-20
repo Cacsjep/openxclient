@@ -292,6 +292,25 @@ export function camerasToTell(before, after, known) {
   }).filter((t) => Object.keys(t.changes).length);
 }
 
+/**
+ * What a save of a geographic map does to the locations of Smart Map, which are its saved positions (`shared`): { made, changed,
+ * gone }. `made` are the positions Milestone does not have yet, `changed` [{ id, name, changes }]. Only what the editor showed is
+ * looked at: a location that could not be read is in neither list, so it is never deleted.
+ */
+export function locationsToTell(before, after) {
+  const was = new Map(before.filter((p) => p.shared).map((p) => [p.id, p]));
+  const there = new Set(after.map((p) => p.id));
+  const changed = after.filter((p) => p.shared && was.has(p.id)).map((p) => ({ id: p.id, name: p.name, changes: Object.fromEntries(['name', 'x', 'y', 'zoom'].filter((k) => p[k] !== was.get(p.id)[k]).map((k) => [k, p[k]])) }));
+  return { made: after.filter((p) => !p.shared), changed: changed.filter((c) => Object.keys(c.changes).length), gone: [...was.values()].filter((p) => !there.has(p.id)) };
+}
+
+/** The items of the map `mapId` with the saved positions of `ids` (old id -> new one) as locations of Smart Map, and its own links to them. */
+export const sharedAs = (items, ids, mapId) => {
+  const places = items.places.map((p) => (ids[p.id] ? { ...p, id: ids[p.id], shared: true } : p));
+  return { ...items, places: places.filter((p, i) => places.findIndex((o) => o.id === p.id) === i),
+    links: items.links.map((l) => (l.target === mapId && ids[l.start?.place] ? { ...l, start: { place: ids[l.start.place] } } : l)) };
+};
+
 /** The other items of a map that have a place in Milestone, as cameras have (api\maps.rs `PLACED`), and their name in `devices/<kind>`. */
 export const PLACED = { microphones: 'microphones', speakers: 'speakers', inputEvents: 'inputs', outputs: 'outputs' };
 /** The same of these items: [{ thing, changes }], their place alone. `known`: item id -> { x, y }. */

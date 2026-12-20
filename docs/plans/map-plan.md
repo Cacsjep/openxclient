@@ -14,7 +14,7 @@ Labels [M], [D], [U] as in `AGENTS.md`. What is known of Smart Map: `docs/agents
 | Position of a camera | `gisPoint` | shared both ways |
 | View cone of a camera | `coverageDirection`, `coverageFieldOfView`, `coverageDepth` | shared both ways |
 | Position of microphones, speakers, inputs, outputs | `gisPoint` [M] | shared both ways |
-| Saved positions | `gisMapLocations`: read, create, change, delete [D] | not shared |
+| Saved positions | `gisMapLocations`: read, create, change, delete [M] | shared both ways |
 
 ## Steps
 
@@ -98,7 +98,7 @@ move their rows to "shared". The tables below are the state after all steps.
 | Position of a camera | the camera on Smart Map | today |
 | View cone of a camera: direction, angle, depth | its field of view on Smart Map | done (step 2) |
 | Position of a microphone, speaker, input, output | the device on Smart Map | done (step 3) |
-| Saved position | Smart Map location | step 4 |
+| Saved position | Smart Map location | done (step 4) |
 
 **Taken over once, not kept the same**
 

@@ -12,7 +12,7 @@ import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
-import { camerasToTell, thingsToTell, PLACED } from './mapmath.js';
+import { camerasToTell, locationsToTell, sharedAs, thingsToTell, PLACED } from './mapmath.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
 /** As api\maps.rs takes it. */
@@ -184,6 +184,8 @@ export function mapPage(main, { chrome, param: id }) {
   const listed = list?.find((m) => m.id === id);
   chrome({ title: listed?.name || 'Map', icon: listed ? kindIcon(listed) : 'floorplan' });
   let item = null;
+  let more = {}; // of the locations of Smart Map: { left } how many are not shown, { unread } why none is
+  let renamed = {}; // saved positions that became locations, old id to new one, until a save of the map has told the service
   let plan = null;
   let stopStates = null;
   let gone = false;
@@ -197,9 +199,16 @@ export function mapPage(main, { chrome, param: id }) {
         const open = (plan?.items().links || []).find((l) => !l.target && !l.to);
         if (open) throw new Error(`Choose the map the link “${open.name}” opens, or remove the link.`);
       }
-      const tell = 'items' in changes && item.kind === 'geo' ? await placesChanged(changes.items) : [];
-      const r = await put(`viewitems/maps/${id}`, { ...changes, modified: item.modified });
+      const shares = 'items' in changes && item.kind === 'geo';
+      const tell = shares ? await placesChanged(changes.items) : [];
+      const notMade = shares ? await makeLocations(changes) : [];
+      const shown = item.items;
+      const own = shares ? { items: { ...changes.items, places: changes.items.places.filter((p) => !p.shared) } } : {};
+      const r = await put(`viewitems/maps/${id}`, { ...changes, ...own, renamed, modified: item.modified });
+      renamed = {};
       saved();
+      // The locations of Smart Map are not the map's: the answer has none of them, the page goes on with those it shows.
+      if (shares) r.items.places = changes.items.places;
       // A save of something else keeps the cameras where the page shows them: the answer has the places of the last save of the plan.
       item = 'items' in changes ? r : { ...r, items: item.items };
       // As the service kept it, unless the plan was changed meanwhile (or something is being dragged): that stays and is the next save's.
@@ -207,6 +216,7 @@ export function mapPage(main, { chrome, param: id }) {
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
       loadMaps();
       await tellMilestone(tell);
+      if (shares) await tellLocations(shown.places || [], changes.items.places, notMade);
     } });
   // On a geographic map a device stands where it stands, and a camera looks where it looks: both are Milestone's too (the Smart Map of
   // everybody). What Milestone does not have is given to it with the save, and what it has otherwise is changed.
@@ -221,6 +231,38 @@ export function mapPage(main, { chrome, param: id }) {
       ...(others ? thingsToTell(was.things, things, others) : []).map((t) => ({ path: `devices/${PLACED[t.thing.type]}/${t.thing.item}`, name: t.thing.name, changes: t.changes })),
     ];
   }
+  /**
+   * The saved positions of a geographic map are locations of Smart Map: those Milestone does not have yet are made first, as links go
+   * to them by the id it gives. One like it that is there already (of a copied map) is taken. Answers what was not made; that stays the map's own.
+   */
+  async function makeLocations(changes) {
+    const { made } = locationsToTell([], changes.items.places);
+    if (!made.length) return [];
+    const failed = [];
+    const ids = {};
+    const like = (a, b) => a.name === b.name && ['x', 'y', 'zoom'].every((k) => Math.abs(a[k] - b[k]) < 1e-6);
+    await pool(made, 4, async (p) => {
+      const twin = changes.items.places.find((o) => o.shared && like(o, p));
+      try { ids[p.id] = twin ? twin.id : (await post('viewitems/smartmap/locations', { name: p.name, x: p.x, y: p.y, zoom: p.zoom })).id; } catch (e) { failed.push(`${p.name}: ${e.message}`); }
+    });
+    if (!Object.keys(ids).length) return failed;
+    Object.assign(renamed, ids);
+    const now = sharedAs(changes.items, ids, id);
+    // They are there now, whatever becomes of the save: the map the page goes by has them too.
+    item = { ...item, items: { ...item.items, places: [...(item.items.places || []).filter((p) => !ids[p.id]), ...now.places.filter((p) => Object.values(ids).includes(p.id) && !(item.items.places || []).some((o) => o.id === p.id))] } };
+    changes.items = now;
+    if (!over) plan?.shared(ids);
+    return failed;
+  }
+  async function tellLocations(before, after, notMade) {
+    const { changed, gone } = locationsToTell(before, after);
+    const failed = [...notMade];
+    const path = (p) => `viewitems/smartmap/locations/${p.id}`;
+    await pool([...changed.map((p) => [p, () => put(path(p), p.changes)]), ...gone.map((p) => [p, () => del(path(p))])], 4, async ([p, run]) => {
+      try { await run(); } catch (e) { if (e.status !== 404 || !gone.includes(p)) failed.push(`${p.name}: ${e.message}`); } // gone already is what was wanted
+    });
+    if (failed.length) toast(`The map is saved, but Milestone did not take ${failed.length === 1 ? 'one saved position' : `${failed.length} saved positions`}. Open the map again to see them as they are. ${failed[0]}`, { kind: 'bad' });
+  }
   async function tellMilestone(devices) {
     const failed = [];
     await pool(devices, 4, async (d) => { try { await put(d.path, d.changes); } catch (e) { failed.push(`${d.name}: ${e.message}`); } });
@@ -233,7 +275,9 @@ export function mapPage(main, { chrome, param: id }) {
       Object.assign(names, r.names || {});
       limits = r.limits || limits;
       item = r.map;
+      more = { left: r.left, unread: r.unread };
       paint();
+      if (r.unread) toast(`The locations of Smart Map could not be read and are not shown. ${r.unread}`, { kind: 'warn' });
     } catch (e) {
       if (over || !main.isConnected) return;
       gone = true;
@@ -351,7 +395,7 @@ export function mapPage(main, { chrome, param: id }) {
       { label: 'Save this position…', icon: 'star', run: savePosition },
     ];
     plan = floorPlan({
-      map: { ...item, items: now.items || item.items }, editing: true, limits, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
+      map: { ...item, ...more, items: now.items || item.items }, editing: true, limits, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       known: placesInMilestone, knownDevices: devicesInMilestone, changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });

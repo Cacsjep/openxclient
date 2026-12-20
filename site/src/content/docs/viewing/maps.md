@@ -70,6 +70,18 @@ On geographic maps the position of a camera is shared with Milestone, so it is t
 
 Floor plans keep positions of their own.
 
+## Saved positions and Smart Map locations
+
+The saved positions of a geographic map are the **locations** of Smart Map. There is one list for the whole system:
+
+- Every geographic map offers all locations, whichever product they were made in.
+- A position you save on a geographic map is a location in Smart Map after **Save**.
+- A position you rename, move or remove changes for everyone, in Smart Map too. OpenXClient asks before it removes one.
+- Up to 5000 locations are shown. If there are more, the list says how many are left out; they are not changed.
+- The zoom is carried over as Smart Map's scale, so the section you see can differ a little.
+
+Floor plans keep saved positions of their own.
+
 ## OpenXClient maps and Smart Client maps
 
 You can use both products side by side or change from one to the other. This is what comes along and what does not.
@@ -81,7 +93,7 @@ Milestone's Smart Map is **one** map for the whole system, so what is shared cha
 | Tile server of a Smart Client profile | Offered as a start when you add a [tile server](../../guide/tile-servers/); later changes are not followed |
 | Position of a microphone, speaker, input or output on a geographic map | Yes, both ways |
 | Servers, events and plug-in items on a map | No, only in OpenXClient |
-| Saved positions here, locations in Smart Map | No, each product has its own |
+| Saved positions of a geographic map, locations in Smart Map | Yes, one list for both |
 | Floor plans here, maps (not Smart Map) in Smart Client | No |
 | Buildings, levels, overlays and links of Smart Map | No |
 | Areas, icons, links and the roles a map is shared with | No, only in OpenXClient |

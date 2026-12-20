@@ -72,7 +72,7 @@ const RANGE_AT_MOST_PLAN: f64 = 1.0;
 pub(super) const RANGE_AT_MOST_GEO: f64 = 10_000.0;
 /// The latitude the map of the web ends at (Web Mercator).
 pub(super) const LATITUDE_AT_MOST: f64 = 85.0511;
-const ZOOM_AT_MOST: f64 = 24.0;
+pub(super) const ZOOM_AT_MOST: f64 = 24.0;
 /// Maps made, changed, copied and deleted by one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 /// The list of the maps a user sees and the maps opened, together.
@@ -277,6 +277,11 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     if !v.is_object() {
         return Err("The items of a map are an object with cameras, links and areas.".into());
     }
+    // The locations of Smart Map among the saved positions (`share`) are Milestone's: never kept, and not counted.
+    let mut v = v.clone();
+    if let Some(places) = v.get_mut("places").and_then(Value::as_array_mut).filter(|_| kind == "geo") {
+        places.retain(|p| p["shared"] != true);
+    }
     let list = |key: &str, most: usize, what: &str| -> Result<Vec<Value>, String> {
         match v.get(key) {
             None | Some(Value::Null) => Ok(vec![]),
@@ -360,6 +365,28 @@ async fn where_they_stand(me: &Me, m: &mut Map) {
     }
 }
 
+/// The locations of Smart Map and how many more there are, or why they could not be read; `None` where none are wanted.
+type Locations = Option<Result<(Vec<Value>, usize), String>>;
+
+async fn locations(me: &Me, wanted: bool) -> Locations {
+    if !wanted {
+        return None;
+    }
+    Some(match tokio::time::timeout(std::time::Duration::from_secs(5), super::smartmap::locations(me)).await {
+        Ok(read) => read.map_err(|e| e.to_string()),
+        Err(_) => Err("Milestone did not answer in time".into()),
+    })
+}
+
+/// Adds them to the saved positions (`places`) a geographic map has itself; items without any stay as they are where none were read.
+fn share(items: &mut Value, read: &Locations) {
+    if let Some(Ok((shared, _))) = read {
+        let mut all = items.get("places").and_then(Value::as_array).cloned().unwrap_or_default();
+        all.extend(shared.iter().cloned());
+        items["places"] = json!(all);
+    }
+}
+
 // ---------- who sees one
 
 fn sees(roles: &[String], mine: &Option<HashSet<String>>) -> bool {
@@ -385,15 +412,23 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
     if !sees(&m.roles, &roles) {
         return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
     }
-    let (seen, ()) = tokio::join!(me.sees(&app, false), where_they_stand(&me, &mut m));
     let store = app.store.clone();
     let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
+    let geo: HashSet<Uuid> = heads.iter().filter(|h| h.2 == "geo").map(|h| h.0).collect();
     let others: HashMap<String, Vec<String>> = heads.into_iter().map(|(id, _, _, of)| (id.to_string(), of)).collect();
     // The saved positions the links name, out of the maps they lead to.
     let named: HashSet<Uuid> = m.items["links"].as_array().into_iter().flatten().filter(|l| l["start"]["place"].is_string()).filter_map(|l| l["target"].as_str()?.parse().ok()).collect();
+    let wanted = m.kind == "geo" || named.iter().any(|id| geo.contains(id));
+    let (seen, (), shared) = tokio::join!(me.sees(&app, false), where_they_stand(&me, &mut m), locations(&me, wanted));
     let store = app.store.clone();
-    let places = tokio::task::spawn_blocking(move || named.into_iter().filter_map(|id| Some((id.to_string(), store.map(id)?.items["places"].clone()))).collect::<HashMap<String, Value>>()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
-    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "picture": m.picture, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
+    let mut places = tokio::task::spawn_blocking(move || named.into_iter().filter_map(|id| Some((id, json!({ "places": store.map(id)?.items["places"] })))).collect::<Vec<_>>()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
+    places.iter_mut().filter(|(id, _)| geo.contains(id)).for_each(|(_, p)| share(p, &shared));
+    let places: HashMap<String, Value> = places.into_iter().map(|(id, mut p)| (id.to_string(), p["places"].take())).collect();
+    if m.kind == "geo" {
+        share(&mut m.items, &shared);
+    }
+    let left = shared.and_then(Result::ok).map_or(0, |s| s.1);
+    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "picture": m.picture, "left": left, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
 }
 
 /// What a viewer who is no administrator gets of the items: only the cameras their own login may read, and a link
@@ -457,6 +492,21 @@ pub struct Asked {
     items: Option<Value>,
     /// When it was last written as the page read it: a change of somebody else since is a conflict.
     modified: Option<DateTime<Utc>>,
+    /// The saved positions of a geographic map that became locations of Smart Map, old id to new one: the links of other maps follow.
+    renamed: HashMap<String, String>,
+}
+
+/// Leads the links to saved positions of `id` that have another id now there, in a map; whether one did.
+fn follow_renamed(m: &mut Map, id: Uuid, renamed: &HashMap<String, String>) -> bool {
+    let id = id.to_string();
+    let mut any = false;
+    for l in m.items["links"].as_array_mut().into_iter().flatten().filter(|l| l["target"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(&id))) {
+        if let Some(new) = l["start"]["place"].as_str().and_then(|p| renamed.get(p)) {
+            l["start"]["place"] = json!(new);
+            any = true;
+        }
+    }
+    any
 }
 
 /// What was asked, checked, over what was there before. A role that went from Milestone meanwhile goes from the map;
@@ -563,12 +613,20 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     Ok(Json(json!({ "items": items, "names": names, "limits": limits() })))
 }
 
-/// `GET /api/viewitems/maps/{id}`: one map whole, with the names of Milestone's roles.
+/// `GET /api/viewitems/maps/{id}`: one map whole, with the names of Milestone's roles; a geographic map with the locations of Smart
+/// Map among its saved positions (`shared`), how many are left out (`left`), or why they are missing (`unread`).
 pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id): Path<Uuid>) -> R {
     let mut m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
-    let (names, ()) = tokio::join!(role_names(&app, &me), where_they_stand(&me, &mut m));
+    let geo = m.kind == "geo";
+    let (names, (), shared) = tokio::join!(role_names(&app, &me), where_they_stand(&me, &mut m), locations(&me, geo));
     let names = names.unwrap_or_default();
-    Ok(Json(json!({ "map": m, "names": names, "limits": limits() })))
+    share(&mut m.items, &shared);
+    let (left, unread) = match shared {
+        Some(Ok((_, left))) => (left, None),
+        Some(Err(why)) => (0, Some(why)),
+        None => (0, None),
+    };
+    Ok(Json(json!({ "map": m, "names": names, "limits": limits(), "left": left, "unread": unread })))
 }
 
 /// `POST /api/viewitems/maps`: a new map.
@@ -589,8 +647,12 @@ fn changed_meanwhile() -> ApiError {
 }
 
 /// `PUT /api/viewitems/maps/{id}`: a map changed.
-pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(asked): Json<Asked>) -> R {
+pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Json(mut asked): Json<Asked>) -> R {
     not_too_often(&me.user, "map changes", CHANGES_A_MINUTE)?;
+    let renamed = std::mem::take(&mut asked.renamed);
+    if renamed.len() > PLACES_AT_MOST || !renamed.iter().all(|(old, new)| [old, new].into_iter().all(|id| item_id(&json!(id)).is_some())) {
+        return Err(bad("A saved position is named by its id."));
+    }
     let before = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map changed", &before.name, &e); e };
     super::unchanged_since(Some(super::must_name_modified(asked.modified).map_err(&refused)?), before.modified, WHAT, OPEN_AGAIN).map_err(&refused)?;
@@ -607,7 +669,16 @@ pub async fn change(State(app): State<App>, Extension(Who(who)): Extension<Who>,
             None => Err(not_found(WHAT)),
             Some(now) if now.modified != before.modified => Err(changed_meanwhile()),
             _ if app.store.map_heads().iter().any(|x| x.0 != id && x.1.eq_ignore_ascii_case(&m.name)) => Err(conflict(format!("A map named “{}” exists already.", m.name))),
-            _ => kept(app.store.try_save_map(&mut m)),
+            _ => kept(app.store.try_save_map(&mut m)).and_then(|()| {
+                for other in app.store.map_heads().into_iter().map(|h| h.0).filter(|x| !renamed.is_empty() && *x != id) {
+                    if let Some(mut other) = app.store.map(other).filter(|_| m.kind == "geo") {
+                        if follow_renamed(&mut other, id, &renamed) {
+                            kept(app.store.try_save_map(&mut other))?;
+                        }
+                    }
+                }
+                Ok(())
+            }),
         }
     };
     note(&app, &who, "Map changed", &format!("{}: {}", before.name, cut(&parts.join("; "), 600)), &written);
@@ -996,6 +1067,28 @@ mod tests {
         let mut full = cams(CAMERAS_AT_MOST, "microphone");
         full["things"] = json!((0..THINGS_AT_MOST).map(|i| json!({ "id": format!("t{i}"), "type": "mipItems", "item": CAM, "name": "x".repeat(250), "x": 1, "y": 1 })).collect::<Vec<_>>());
         assert!(checked(&full, "geo").unwrap_err().contains("too large"));
+    }
+
+    #[test]
+    fn smart_map_locations_are_shown_among_the_positions_of_a_map_and_never_kept() {
+        let own = json!({ "id": "p1", "name": "Own", "x": 1, "y": 2, "zoom": 3 });
+        let theirs: Vec<Value> = (0..PLACES_AT_MOST + 1).map(|i| json!({ "id": format!("{i:036x}"), "name": "Theirs", "x": 1, "y": 2, "zoom": 3, "shared": true })).collect();
+        let mut items = json!({ "places": [own] });
+        share(&mut items, &Some(Ok((theirs.clone(), 0))));
+        assert_eq!(items["places"].as_array().unwrap().len(), PLACES_AT_MOST + 2);
+        let kept = checked(&items, "geo").unwrap();
+        assert_eq!((kept["places"].as_array().unwrap().len(), &kept["places"][0]["id"]), (1, &json!("p1")), "they count for nothing either");
+        // Not read: what the map has itself stays, and nothing is taken for deleted.
+        let mut earlier = json!({ "v": 1 });
+        for items in [&mut items, &mut earlier] {
+            share(items, &Some(Err("broken off".into())));
+        }
+        assert_eq!((items["places"].as_array().unwrap().len(), earlier), (PLACES_AT_MOST + 2, json!({ "v": 1 })));
+        let (here, there) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut m = Map { items: json!({ "links": [{ "target": here.to_string(), "start": { "place": "p1" } }, { "target": there.to_string(), "start": { "place": "p1" } }, { "to": "back" }] }), ..Map::default() };
+        let renamed = HashMap::from([("p1".to_string(), "new".to_string())]);
+        assert!(follow_renamed(&mut m, here, &renamed) && !follow_renamed(&mut m, here, &renamed));
+        assert_eq!([&m.items["links"][0]["start"]["place"], &m.items["links"][1]["start"]["place"]], ["new", "p1"]);
     }
 
     fn areas(list: Value, kind: &str) -> Result<Value, String> {

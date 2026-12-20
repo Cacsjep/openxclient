@@ -3528,6 +3528,8 @@ pub fn routes() -> Router<App> {
         .route("/api/viewitems/maps/{id}/picture", put(maps::picture_put).layer(axum::extract::DefaultBodyLimit::max(maps::PICTURE_AT_MOST)).delete(maps::picture_remove))
         .route("/api/viewitems/smartmap/cameras", get(smartmap::cameras))
         .route("/api/viewitems/smartmap/devices", get(smartmap::devices))
+        .route("/api/viewitems/smartmap/locations", post(smartmap::create_location))
+        .route("/api/viewitems/smartmap/locations/{id}", put(smartmap::change_location).delete(smartmap::delete_location))
         .route("/api/viewitems/smartmap/servers", get(smartmap::servers))
         .route("/api/viewitems/tileservers", get(tileservers::list).post(tileservers::create))
         .route("/api/viewitems/tileservers/test", post(tileservers::test))
@@ -7484,6 +7486,88 @@ mod tests {
         let (status, got) = ask_json(at, "GET", "/api/viewitems/smartmap/servers", &admin, "").await;
         assert_eq!((status, &got), (200, &json!({ "items": [{ "url": "https://tiles.vms.example/{z}/{x}/{y}.png", "profiles": ["Guards"] }] })));
         assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET ") || l.contains("connect/token")), "{:?}", asked.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn smart_map_locations_are_the_saved_positions_of_every_geographic_map() {
+        const PLACE: &str = "dddddddd-0000-4000-8000-000000000001";
+        const MADE: &str = "dddddddd-0000-4000-8000-000000000002";
+        let wrote = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (w, b) = (wrote.clone(), broken.clone());
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            if !line.starts_with("GET ") {
+                w.lock().unwrap().push((line.split(" HTTP").next().unwrap_or("").replace("/api/rest/v1/", ""), body.to_string()));
+            }
+            let gate = json!({ "id": PLACE.to_uppercase(), "name": "Gate", "positionX": 16.5, "positionY": 48.25, "scale": 295_828_763.795_777 / 4096.0, "color": "#FFFF5611" });
+            match line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/") {
+                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                "gisMapLocations" if line.starts_with("POST") => (201, json!({ "result": { "id": MADE } }).to_string()),
+                p if p.starts_with("roles") || p == "basicUsers" => (200, json!({ "array": [] }).to_string()),
+                // An answer that breaks off.
+                "gisMapLocations" if b.load(std::sync::atomic::Ordering::SeqCst) => (200, "{\"array\":[{\"id\":".into()),
+                "gisMapLocations" => (200, json!({ "array": [gate] }).to_string()),
+                p if p.eq_ignore_ascii_case(&format!("gisMapLocations/{PLACE}")) => (200, json!({ "data": gate }).to_string()),
+                p if p.starts_with("gisMapLocations/") => (400, json!({ "error": { "httpCode": 400, "details": [{ "errorText": "ItemNotFound" }] } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("smartlocations", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let own = json!({ "id": "p1", "name": "Own", "x": 1.0, "y": 2.0, "zoom": 3.0 });
+        let save = |kind: &str, items: Value| {
+            let mut m = crate::models::Map { id: Uuid::new_v4(), name: Uuid::new_v4().to_string(), kind: kind.into(), items, ..Default::default() };
+            app.store.try_save_map(&mut m).unwrap();
+            m
+        };
+        let geo = save("geo", json!({ "v": 1, "places": [own] }));
+        let start = |id: &str, place: &str| json!({ "id": id, "name": "L", "icon": "link", "target": geo.id.to_string(), "x": 0.5, "y": 0.5, "start": { "place": place } });
+        let plan = save("floorplan", json!({ "v": 1, "places": [own], "links": [start("l1", PLACE), start("l2", "p1")] }));
+        let shared = json!({ "id": PLACE, "name": "Gate", "x": 16.5, "y": 48.25, "zoom": 12.0, "shared": true });
+        let editor = |id: Uuid| format!("/api/viewitems/maps/{id}");
+        let viewer = |id: Uuid| format!("/api/viewing/maps/{id}");
+        // In the editor and for who looks at the map; a floor plan has its own alone, and a link of it finds a location by its id.
+        let got = ask_json(at, "GET", &editor(geo.id), &admin, "").await.1;
+        assert_eq!((&got["map"]["items"]["places"], &got["left"], &got["unread"]), (&json!([own, shared]), &json!(0), &Value::Null));
+        assert_eq!(ask_json(at, "GET", &viewer(geo.id), &admin, "").await.1["items"]["places"], json!([own, shared]));
+        assert_eq!(ask_json(at, "GET", &editor(plan.id), &admin, "").await.1["map"]["items"]["places"], json!([own]));
+        let links = ask_json(at, "GET", &viewer(plan.id), &admin, "").await.1["items"]["links"].clone();
+        assert_eq!([&links[0]["start"], &links[1]["start"]], [&json!({ "x": 16.5, "y": 48.25, "zoom": 12.0 }), &json!({ "x": 1.0, "y": 2.0, "zoom": 3.0 })]);
+        // Administrators only; each write is one of Milestone's with one entry of Activity.
+        let all = "/api/viewitems/smartmap/locations";
+        let new = json!({ "name": "Yard", "x": 1.5, "y": 2.5, "zoom": 12 }).to_string();
+        assert_eq!(ask(at, "POST", all, &[("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")], &new).await.0, 403);
+        assert_eq!(ask_json(at, "POST", all, &admin, &new).await, (200, json!({ "ok": true, "id": MADE })));
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "Yard" }).to_string()).await.0, 400);
+        assert_eq!(ask(at, "PUT", &format!("{all}/{PLACE}"), &admin, &json!({ "name": "West gate", "x": 16.5 }).to_string()).await.0, 200);
+        assert_eq!(ask(at, "DELETE", &format!("{all}/{PLACE}"), &admin, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &format!("{all}/{MADE}"), &admin, "").await.0, 404);
+        assert_eq!(app.store.audit_page("", 0, 10).0.iter().filter(|e| e.action.starts_with("Smart Map location") && e.success).map(|e| e.action.as_str()).collect::<Vec<_>>(), ["Smart Map location deleted", "Smart Map location changed", "Smart Map location created"]);
+        {
+            let wrote = wrote.lock().unwrap();
+            let bodies: Vec<Value> = wrote.iter().map(|(_, b)| serde_json::from_str(b).unwrap_or_default()).collect();
+            assert_eq!(wrote.iter().map(|w| w.0.clone()).collect::<Vec<_>>(), ["POST gisMapLocations".to_string(), format!("PATCH gisMapLocations/{PLACE}"), format!("DELETE gisMapLocations/{PLACE}")]);
+            assert_eq!((&bodies[0]["positionX"], &bodies[0]["scale"], &bodies[1]), (&json!(1.5), &json!(295_828_763.795_777 / 4096.0), &json!({ "name": "West gate" })));
+        }
+        // A position of the map that became a location: the links of the other map follow it.
+        let body = json!({ "items": { "places": [shared] }, "renamed": { "p1": MADE }, "modified": geo.modified }).to_string();
+        let (status, after) = ask(at, "PUT", &editor(geo.id), &admin, &body).await;
+        assert_eq!(status, 200, "{after}");
+        let after: Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(after["items"]["places"], json!([]), "what is Milestone's is not kept");
+        let links = app.store.map(plan.id).unwrap().items["links"].clone();
+        assert_eq!([&links[0]["start"]["place"], &links[1]["start"]["place"]], [PLACE, MADE]);
+        // An answer that breaks off is no answer without locations: it is said, and nothing is written.
+        broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        let got = ask_json(at, "GET", &editor(geo.id), &admin, "").await.1;
+        assert_eq!(got["map"]["items"]["places"], json!([]));
+        assert!(got["unread"].as_str().is_some_and(|s| !s.is_empty()), "{got}");
+        assert_eq!(wrote.lock().unwrap().len(), 3);
     }
 
     #[tokio::test]

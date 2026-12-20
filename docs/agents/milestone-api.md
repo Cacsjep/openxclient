@@ -1596,6 +1596,10 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   bookmarks): **no Smart Map setting** is among them.
 - [M] `gisMapLocations` (the Smart Map's saved locations): `name`, `scale` (a number, thousands to tens of thousands seen), `color` (`#AARRGGBB`),
   `positionX` (longitude), `positionY` (latitude); no parts (`?resources` empty), `?definitions` answers the plain list.
+  [M] `POST`, `PATCH` of some of them and `DELETE` work, places and scale are read back as written; one that is gone is answered
+  with **400 `ItemNotFound`**, not 404 (2026-12-20). [D] `scale`: 2 million show about 300 km, 2000 a city block. So it is taken as
+  a scale 1 : N; our zoom is `log2(295828763.8 / scale)` (512 pixel tiles, 96 dpi, at the equator). [U] how near Smart Client's
+  own picture comes to it, at other latitudes above all.
 - [M] **The background is a setting of the Smart Client profile**, section `clientProfileGisMap` ("Smart map"), every value with
   a `…Locked` bool beside it, all `canSet:true`: `gisMapOpenStreetMapGeographicLayer` (enum `Available` / `Unavailable`),
   `gisMapOpenStreetMapAlternativeServer` (string, the tile server: an `https://…/` address), `gisMapCreateLayerLocation`
