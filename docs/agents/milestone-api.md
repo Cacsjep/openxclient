@@ -1565,8 +1565,9 @@ range"); a regular expression is taken.
   event: motion and recording events of the cameras came). [U] whether every kind of change is announced (plug-in
   items, event types of a new driver or plug-in, a rename): only make and delete of a user-defined event were
   measured; `changes.rs` forgets everything at any such event, and time stays the safety net (2.6).
-- [M] **A folder of views is not announced** (2026-12-20, 2026 R2): one made and then renamed in Smart Client was in
-  `viewGroups` within seconds, while the count of changes did not move with the socket open. [U] views themselves.
+- [M] **Views and their folders are not announced** (2026-12-20, 2026 R2): on a socket subscribed to every event type
+  nothing came for a folder and a view made, renamed and deleted through the product, while a user-defined event made and
+  deleted on the same socket came within 2 s. Nor did the count of changes move for a folder made and renamed in Smart Client.
   So the Viewing mode reads its tree again by itself (4.5.7).
 - [M] 2026-12-16, through the product, a throwaway user-defined event triggered five times by its Trigger route:
   each came on the socket with `type` the event's id and `source` `userDefinedEvents/<the event's id>` (not
