@@ -832,12 +832,12 @@
   @media (prefers-reduced-motion: reduce) { .vw-tab { transition: none; } }
   .vw-ctl { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; } /* margin: not that of the plain `.right` above */ .vw-ctl.left { grid-column: 1; justify-content: flex-end; } .vw-ctl.right { grid-column: 3; }
   .vw-ctl .pill { flex: none; } .vw-ctl .pill.icon svg { width: 18px; height: 18px; }
+  /* Which of these the row has is measured (`fitBar` in view.js), as the buttons in it come and go with locks, marks and rights. Closer together: */
+  .vw-row.tight .vw-ctl { gap: 4px; }
   /* Too narrow for the controls on both sides of the switch: they share the first row, the switch has the one below. */
-  @container vw-main (max-width: 1170px) { .vw-row { grid-template-columns: auto auto; justify-content: center; row-gap: 6px; } .vw-ctl.right { grid-column: 2; } .vw-gap { grid-column: 1 / -1; grid-row: 2; height: calc(var(--ctl) + var(--inset)); } .vw-said { display: none; } }
-  /* With the exports button the right side is wider than its half just above that: closer together it fits. */
-  @container vw-main (min-width: 1170.1px) and (max-width: 1250px) { .vw-ctl.right:has(> .vw-exp:not([hidden])) { gap: 4px; } }
+  .vw-row.two { grid-template-columns: auto auto; justify-content: center; row-gap: 6px; } .vw-row.two .vw-ctl.right { grid-column: 2; } .vw-row:is(.two, .stack) .vw-gap { grid-column: 1 / -1; grid-row: 2; height: calc(var(--ctl) + var(--inset)); } .vw-row:is(.two, .stack) .vw-said { display: none; }
   /* Narrower still (a 900 px window with the side open): each side of the controls has a row of its own and wraps. */
-  @container vw-main (max-width: 820px) { .vw-row { grid-template-columns: minmax(0, 1fr); } .vw-ctl.left, .vw-ctl.right { grid-column: 1; justify-content: center; flex-wrap: wrap; row-gap: 6px; } .vw-gap { grid-row: 3; } }
+  .vw-row.stack { grid-template-columns: minmax(0, 1fr); row-gap: 6px; } .vw-row.stack .vw-ctl { grid-column: 1; justify-content: center; flex-wrap: wrap; row-gap: 6px; } .vw-row.stack .vw-gap { grid-row: 3; }
   /* How the cells look by the settings of this browser (client.js): classes on the grid, so that no player is touched. */
   :is(.vw-grid, .al-pics).fills .live-pic { object-fit: fill; } /* the alarm dialog's pictures follow the same settings */
   :is(.vw-grid, .al-pics):not(.dots) :is(.live-rec, .live-motion) { display: none; }

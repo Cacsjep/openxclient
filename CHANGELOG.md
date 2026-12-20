@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Fixed
+
+- **Archive buttons**: The Export button is no longer cut off at some window widths.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added

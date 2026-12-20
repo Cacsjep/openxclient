@@ -516,6 +516,9 @@ see: Visuals and System are for administrators only, and Security shows others t
   for a lock (`firstSpan`), at most 24 hours, changed in the dialog; the other cameras of the grid can be ticked too, as in an export
   (owner's wish), a task each. The toast says it began; the round button of the tasks shows it,
   and the timeline is read again 15 s, 1 min and 3 min later.
+- **The control row takes the first layout in which every button is seen** (`fitBar` of `view.js`): beside the switch, closer together (`tight`),
+  the switch in a row below (`two`), each side in a row of its own (`stack`). It is measured, never a fixed width: locks, marks, exports and rights
+  change the buttons. A new button in `leftCtl` or `rightCtl` is watched by itself.
 
 #### 4.5.6 Client Settings and the round button
 

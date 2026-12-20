@@ -271,7 +271,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
   const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), ctl(I.latest, 'The newest recordings (End)', () => toLatest()), speedBtn, locksBtn, lockBtn, retrieveBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
-  const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl));
+  const barRow = h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl);
+  const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, barRow);
 
   const resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the side', tabindex: '0' });
   // The side is the cameras and views. At its foot a strip names the newest New alarm and their number; a press on it (or Alt+A)
@@ -1693,15 +1694,28 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const off = Math.round(was + (g.left + g.right) / 2 - (t.left + t.right) / 2);
     tab.style.translate = off ? `${off}px 0` : '';
   }
-  const centring = new ResizeObserver(() => centreTab());
-  centring.observe(bar);
+  // The first layout of the row in which every button is seen: beside the switch, closer together, the switch in a row below, or
+  // each side in a row of its own (`.vw-row` in `app.css`). Measured, as the buttons shown change with locks, marks and rights.
+  function fitBar() {
+    if (!bar.hidden) {
+      const fits = () => {
+        const r = barRow.getBoundingClientRect();
+        return [...leftCtl.children, ...rightCtl.children].every((b) => { const c = b.getBoundingClientRect(); return b === said || !c.width || (c.left >= r.left - 0.5 && c.right <= r.right + 0.5); });
+      };
+      for (const how of ['', 'tight', 'two', 'two tight', 'stack']) { barRow.className = `vw-row ${how}`.trim(); if (how === 'stack' || fits()) break; }
+    }
+    centreTab();
+  }
+  // In the next frame: the row changes the height of the bar, which is watched itself.
+  const centring = new ResizeObserver(() => requestAnimationFrame(fitBar));
+  for (const x of [bar, ...leftCtl.children, ...rightCtl.children]) if (x !== said) centring.observe(x);
 
   function paintBar() {
     const archive = mode === 'archive' && !!session;
     bar.hidden = !archive;
     // A little room beside the tab, so that with the row's gap the buttons stand 16 px off it on both sides.
     gap.style.width = `${tab.offsetWidth + 8}px`;
-    centreTab();
+    fitBar();
     tabShow(tab.matches(':hover'));
     modeSeg.toggleAttribute('disabled', !shown && !configure); // with nothing shown only the way to the Configuration is of use
     el.classList.toggle('is-archive', archive);
