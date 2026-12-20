@@ -481,11 +481,11 @@ see: Visuals and System are for administrators only, and Security shows others t
   shows fewer rows (in order of importance); a cell without a picture none. Only changed texts are
   written: 16 cells cost about 7 ms of main thread a second, beside 220 ms for the pictures.
 - **Archive timeline**: one thin row per camera played, in cell order (8 px rows with names over the
-  first 160 px, closer together from nine cameras on; under 700 px width, or with more than eight cameras in a window lower than 800 px, 4 px rows without names, the row under
+  first 160 px for up to eight cameras; else, or under 700 px width, 4 px rows without names (owner, 2026-12-20: no names there), the row under
   the pointer saying its camera, and "Motion" on a mark). A row is its track up to the present,
   recordings as a bar in a quiet blue, motion over it in red, the whole height (owner's choice, 2026-12-17: a
   recording without motion and one with motion are told apart at a glance; the two short timelines do the same). Scale beneath (a label that would be cut at the right edge, or lie under the time in the middle, is left out; its mark stays); the time in the middle under one line through all rows; an export's
-  span tinted over all rows. No legend, no counts; 37 px high with one camera, 221 px with sixteen (127 px without names).
+  span tinted over all rows. No legend, no counts; 37 px high with one camera, 127 px with sixteen. **With more than one row that of the selected cell has the accent frame of the cell** and is drawn 8 px high, the others at half strength (owner).
   After a drag the middle stays where let go: a word of the service about the clock never takes the band
   out of the hand, and an answer to an earlier seek never sets the clock back. Where there is no
   recording the time stays and the cell says "No recording at this time".

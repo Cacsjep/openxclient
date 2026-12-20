@@ -20,8 +20,8 @@ stays in the middle, under a line through all rows with its time; the rows move 
 present, and the scale of the time stands beneath the rows. A thin line through the middle of a row shows where there is
 recorded **sound** of the camera's [microphone](../live/#sound).
 
-The names of the cameras are to the left of their rows. In a narrow window, and with more than eight cameras in a low
-one, the rows are thinner and have no names: the row under the pointer says its camera. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
+Up to eight cameras have their names to the left of their rows. With more, the rows are thinner and have no
+names: the row under the pointer says its camera. The row of the camera you selected has a frame, as its picture has. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
 enlarged, the timeline shows the row of that camera alone.
 
 | | |

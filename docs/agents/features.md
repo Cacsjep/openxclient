@@ -198,7 +198,7 @@ hardware to another recording server and of hot standby.
   AVI, burnt-in timestamps or cameras side by side (6.13).
 - Permissions of a role on single items (6.5): built, read and saved against a real system (2026-12-19), but for access control and Matrix, where only reading or nothing was there. None for recording
   servers, alarms, rules and LPR lists, as Milestone has no such task: those only as a whole area. The number of a PTZ priority cannot be set.
-- With more than eight cameras in a window lower than 800 px the rows of the Archive timeline have no names beside them (4.5).
+- With more than eight cameras the rows of the Archive timeline have no names beside them (4.5).
 - Recordings are retrieved from cameras' own storage for at most 16 cameras and 24 hours at a time, a task per camera (6.8).
 - Bookmarks are searched for the cameras played only, in at most a year, 1000 read at a time ("Read older bookmarks" goes on); 200 rows are listed. Evidence locks
   are listed as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened (not planned: owner, 2026-12-19).

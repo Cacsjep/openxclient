@@ -470,13 +470,12 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   const x = (t) => ((t - left) / span) * width();
   const t = (px) => left + (px / width()) * span;
   const within = (time) => Math.min(Date.now(), Math.max(first ?? 0, time));
-  /** How the rows are laid out: closer when there are many; thin and without names where there is no room for names. */
+  /** How the rows are laid out: thinner and without names when there are many, or little room. */
   const shape = () => {
     const many = rows.length > 8;
-    const named = rows.length > 0 && el.clientWidth >= 700 && (!many || innerHeight >= 800);
-    const bar = many && !named ? 4 : 8;
-    const gap = !many ? 5 : named ? 4 : 2;
-    return { bar, gap, pitch: bar + gap, named, below: TOP + Math.max(1, rows.length) * (bar + gap) - gap };
+    const bar = many ? 4 : 8;
+    const gap = many ? 2 : 5;
+    return { bar, gap, pitch: bar + gap, named: !many && rows.length > 0 && el.clientWidth >= 700, below: TOP + Math.max(1, rows.length) * (bar + gap) - gap };
   };
   /** The row at a height of the canvas, or nothing. */
   const rowAt = (y) => { const s = shape(); const i = Math.floor((y - TOP + s.gap / 2) / s.pitch); return y <= s.below + s.gap / 2 && rows[i] ? i : -1; };
@@ -583,21 +582,29 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     // A row per camera: its track as far as the present (what has not happened yet has no track), the recordings on it, motion on those.
     const present = Math.min(w, x(Date.now()));
     const [lane, laneOn, rec, motion] = ['--tl-lane', '--tl-lane-on', '--tl-rec', '--tl-motion'].map(colour);
-    rows.forEach((r, i) => {
+    const at = rows.length > 1 ? rows.findIndex((r) => r.id === chosen) : -1;
+    const bar = (r, i) => {
       if (present <= 0) return;
-      const y = TOP + i * s.pitch;
+      // The row of the selected cell has the frame of that cell, the others step back; among thin rows it is as high as a row with a name.
+      const on = i === at;
+      const high = on ? 8 : s.bar;
+      const y = TOP + i * s.pitch - (high - s.bar) / 2;
       ctx.save();
-      ctx.beginPath(); ctx.roundRect(0, y, present, s.bar, s.bar / 2);
-      ctx.fillStyle = r.id === chosen && rows.length > 1 && !s.named ? laneOn : lane;
+      ctx.beginPath(); ctx.roundRect(0, y, present, high, high / 2);
+      if (on) { ctx.strokeStyle = colour('--accent'); ctx.lineWidth = 3; ctx.stroke(); ctx.fillStyle = colour('--panel'); ctx.fill(); }
+      else if (at >= 0) ctx.globalAlpha = 0.5;
+      ctx.fillStyle = on ? laneOn : lane;
       ctx.fill();
       ctx.clip();
       const mine = marksOf(r.id);
       // Two colours: recorded without motion, and with motion over it, the whole height (owner's choice, 2026-12-17).
-      drawRuns(ctx, data, mine?.bars, x, w, y, s.bar, rec);
-      drawRuns(ctx, data, mine?.stripes, x, w, y, s.bar, motion);
-      drawSound(ctx, data, mine, x, w, y, s.bar, colour('--tl-sound'));
+      drawRuns(ctx, data, mine?.bars, x, w, y, high, rec);
+      drawRuns(ctx, data, mine?.stripes, x, w, y, high, motion);
+      drawSound(ctx, data, mine, x, w, y, high, colour('--tl-sound'));
       ctx.restore();
-    });
+    };
+    rows.forEach((r, i) => { if (i !== at) bar(r, i); });
+    if (at >= 0) bar(rows[at], at); // last: its frame lies over its neighbours
     // The span marked for an export: tinted over all rows, with a bracket at each end.
     if (span_.from !== null || span_.to !== null) {
       const [a, b] = [span_.from, span_.to].map((time) => (time === null ? null : Math.round(x(time))));
@@ -766,7 +773,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let named = null;
   const sized = 'ResizeObserver' in window ? new ResizeObserver(() => { if (shape().named !== named) { named = shape().named; lay(); } loadSoon(); paint(); }) : null;
   sized?.observe(el);
-  sized?.observe(document.documentElement); // the height of the window decides about names too
   // What was recorded since: read again now and then while the present is in sight.
   const fresh = setInterval(() => { if (left + span > Date.now() - 5 * MIN) load(true); }, 30000);
   lay();
