@@ -1,15 +1,14 @@
 // Boxes over the pictures of the Archive: what the cameras recognised at the time of the picture (src/metasearch.rs, `boxes`;
-// AGENTS.md 4.5.5). People, vehicles and faces are green with their name, everything else is thin and white; while a metadata
-// search is shown only what fits it is green. They are drawn on a canvas of their own over the picture: never in a snapshot
+// AGENTS.md 4.5.5), while the Client Setting "Bounding boxes in the Archive" is on. People, vehicles and faces are green with
+// their name, everything else is thin and white; while a metadata search is shown only what fits it is green. They are drawn on a canvas of their own over the picture: never in a snapshot
 // or an export, and never over a privacy mask.
-import { h, kept, keep, toast } from './util.js';
+import { h, toast } from './util.js';
+import { client, onClient } from './client.js';
 import { get } from './api.js';
 import { heldReason } from './reasons.js';
 import { covered, cutMask } from './privacy.js';
 import { KINDS } from './metasearch.js';
 
-const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3,3H8V5H5V8H3V3M16,3H21V8H19V5H16V3M19,16H21V21H16V19H19V16M3,16H5V19H8V21H3V16M12,7A2.2,2.2 0 0,1 14.2,9.2A2.2,2.2 0 0,1 12,11.4A2.2,2.2 0 0,1 9.8,9.2A2.2,2.2 0 0,1 12,7M8,17V15.6C8,13.8 9.8,12.6 12,12.6C14.2,12.6 16,13.8 16,15.6V17H8Z"/></svg>';
-const KEY = 'oxc.view.boxes';
 const CHUNK = 8000; // what one request asks for at 1×; more when it plays faster
 const CHUNK_MOST = 60000; // as the service gives at most
 const EVERY = 1500; // between two requests
@@ -32,25 +31,23 @@ export function lastBefore(list, time) {
  * and its speed (0: it stands), `search` the metadata search (metasearch.js: `on`, `shows`). `draw()` is called with every frame.
  */
 export function metadataBoxes({ cells, clock, search }) {
-  let on = kept(KEY) === 'on';
   let had = new Map(); // camera → { from, to, sources: [{ frames, who }] }
   let without = new Map(); // camera → when it was said to have none
   const failed = new Map(); // camera → when its recording server failed: asked for by themselves, so that the others do not wait for them
   const lanes = [false, true].map((slow) => ({ slow, asking: false, asked: 0 }));
-  let pressed = false; // an answer to a press of the button says when there is nothing
+  let pressed = false; // the first answer after it was switched on says when there is nothing
   let last = { time: 0, at: 0, moved: 0 };
   let epoch = 0; // answers for cells that are gone are dropped
   const layers = new Map(); // the `.live` of a cell → { canvas, key }
 
-  const button = h('button', { class: 'pill icon ms-boxes', type: 'button', 'aria-label': 'Show what the cameras recognised', 'data-tip': 'Show what the cameras recognised', 'aria-pressed': String(on), onclick: () => {
-    on = !on;
-    pressed = on;
+  // A Client Setting, changed in its dialog or by the smart bar.
+  const stop = onClient((key) => {
+    if (key !== 'boxes') return;
+    pressed = client.boxes;
     without.clear();
     failed.clear();
-    keep(KEY, on ? 'on' : null);
-    button.setAttribute('aria-pressed', String(on));
-    if (!on) clear();
-  }, prop: { innerHTML: ICON } });
+    if (!client.boxes) clear();
+  });
 
   function clear() {
     for (const { canvas } of layers.values()) canvas.remove();
@@ -89,7 +86,7 @@ export function metadataBoxes({ cells, clock, search }) {
     const reason = heldReason();
     try {
       const said = await get(`archive/boxes?cameras=${short.join(',')}&from=${from}&to=${to}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`);
-      if (mine !== epoch || !on) return;
+      if (mine !== epoch || !client.boxes) return;
       short.forEach((id, i) => take(id, said.cameras[i], from, to));
       if (pressed && cells().every((c) => without.has(c.id))) toast('None of these cameras has metadata that you can see here.', { kind: 'warn' });
       pressed = false;
@@ -132,7 +129,7 @@ export function metadataBoxes({ cells, clock, search }) {
   }
 
   function draw() {
-    if (!on) return;
+    if (!client.boxes) return;
     const { time, speed } = clock();
     ask(time, speed);
     const seen = new Set();
@@ -208,7 +205,7 @@ export function metadataBoxes({ cells, clock, search }) {
   }
 
   return {
-    button, draw,
+    draw, stop,
     /** Other cells, or none: nothing of those before is drawn any more. */
     reset() { epoch += 1; clear(); without = new Map(); for (const lane of lanes) lane.asked = 0; pressed = false; },
   };

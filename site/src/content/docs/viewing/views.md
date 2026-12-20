@@ -175,6 +175,7 @@ are there after a reload.
 | **Recording and motion dots** | Off unless you switch them on |
 | **Adaptive streaming** | On: each cell is sent the camera's smallest live stream that is large enough for it, where the camera has several ([Live](../live/#how-the-video-gets-to-you)). Off: every cell gets the camera's default live stream |
 | **Stream statistics** | [Figures of the stream](../live/#stream-statistics) over every picture; off unless you switch them on |
+| **Bounding boxes in the Archive** | Boxes round [what the cameras recognised](../archive/#metadata-search), on the pictures of the Archive; off unless you switch them on |
 | **Sound for a new alarm** | Two short tones with the message of a [new alarm](../alarms/#new-alarms); off unless you switch it on, and heard once when you do |
 
 ## Links

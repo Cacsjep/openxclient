@@ -65,8 +65,8 @@ Cameras with analytics recognise people, vehicles or faces and send that as meta
 magnifier, left of Play, searches it. What it finds is drawn as green bars on the rows of the timeline.
 
 1. Show the time you are interested in on the timeline: that is what is searched, 7 days at most.
-2. Press the button and choose **People**, **Vehicles** or **Faces**, and how sure the camera has to be at least. For people
-   you can also choose colours of the clothing; [more filters](#more-filters) come with what your cameras send.
+2. Press the button and choose **People**, **Vehicles** or **Faces**, and how sure the camera has to be at least. For
+   vehicles there are the licence plate, type and colour; **Add filter** has [more](#more-filters), such as colours of the clothing.
 3. Press **Search**. The finds appear while it searches, the newest first. **✕** beside the button stops the search, and
    takes it away when it is done.
 
@@ -79,8 +79,8 @@ A camera can be searched when it has a metadata device in Milestone that is enab
 it. The card says which cameras of the view cannot be searched, and why. A camera that sends objects without saying
 what they are finds nothing. For a camera with a [privacy mask](../live/#privacy-masks) there is no small picture.
 
-**Show what the cameras recognised**, the button with the person in a frame right of Play, draws boxes on the pictures, with
-or without a search: green with a name for people, vehicles and faces, thin and white for everything else. While a search
+**Bounding boxes in the Archive** in the [Client Settings](../views/#client-settings), or **Show bounding boxes** in the
+[smart bar](../../start/smart-bar/), draws boxes on the pictures round what the cameras recognised, with or without a search: green with a name for people, vehicles and faces, thin and white for everything else. While a search
 is shown, only what fits it is green. Boxes are not in snapshots or exports, and not drawn over a privacy mask.
 
 You can run two searches at once, each for 10 minutes at most. Of one camera 5000 finds are shown; when there are more, the page
@@ -90,12 +90,12 @@ with the cameras and the time.
 ### More filters
 
 The card shows only the filters used most. **Add filter** adds others, and **✕** beside one removes it. Cameras differ in what they
-say of what they recognise: a filter is offered once a search found something with that information, until you sign out or
-load the page again.
+say of what they recognise: a filter your cameras send nothing for finds nothing. After a search, the filters
+that nothing found so far has are gray in the list; you can still add them, as a camera may send it at another time.
 
 | | At first | With **Add filter** |
 | --- | --- | --- |
-| People | Colours of the upper and lower clothing | Age, height, gender, face seen, hair, beard, mustache, sideburns, glasses, hat, helmet, mask, clothing (sleeves, style, pattern), shoes, gloves, scarf, bag, and the colours of these |
+| People | | Colours of the upper and lower clothing, age, height, gender, face seen, hair, beard, mustache, sideburns, glasses, hat, helmet, mask, clothing (sleeves, style, pattern), shoes, gloves, scarf, bag, and the colours of these |
 | Faces | | Age, gender, hair, beard, mustache, sideburns, glasses, hat, helmet, mask |
 | Vehicles | Licence plate, vehicle type, colour | Brand, model, speed in km/h, country, issuer and kind of the plate |
 | Locations | A latitude and longitude, and how far round it | |

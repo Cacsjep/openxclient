@@ -315,7 +315,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // What belongs to a time is on the left, Play under the time in the middle, what is taken out of the system on the right.
   const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn, meta.button, meta.stop);
   const midCtl = h('div', { class: 'vw-ctl mid' }, jumpBtns[0].el, dial.el, jumpBtns[1].el);
-  const rightCtl = h('div', { class: 'vw-ctl right' }, boxes.button, retrieveBtn, exportBox, exportsOf.button);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, retrieveBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const barRow = h('div', { class: 'vw-row' }, leftCtl, midCtl, rightCtl, gap);
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, barRow);
@@ -2334,6 +2334,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       tabs.destroy();
       document.removeEventListener('keydown', onKey);
       undress();
+      boxes.stop();
       endCells();
       centring.disconnect();
       el.remove();

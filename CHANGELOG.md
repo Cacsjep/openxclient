@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **Metadata search**: Find people, vehicles and faces that your cameras recognised, also by clothing, age, licence plate and more, as bars on the timeline of the Archive and as boxes on the pictures; see the docs for the limits.
+- **Metadata search**: Find people, vehicles and faces that your cameras recognised, also by clothing, age, licence plate and more, as bars on the timeline of the Archive, with bounding boxes on the pictures when you switch them on; see the docs for the limits.
 - **Recorded metadata**: The page of a metadata device shows what it recorded, packet by packet with its XML; see the docs for the limits.
 
 ### Changed

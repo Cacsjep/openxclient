@@ -1,6 +1,6 @@
 // The filters of the metadata search by what an object has (AGENTS.md 4.5.5, 6.13): colours, clothes, age, plate, speed, position
 // and the rest of Milestone's document. src/metatraits.rs gives each find its traits by these names. The form stays lean (owner's
-// decision): a kind shows three filters at most (`MAIN`), every other is added by hand; offered is what a camera sent.
+// decision): a kind shows three filters at most (`MAIN`), every other is added by hand.
 import { h, ic } from './util.js';
 import { onReset } from './state.js';
 
@@ -9,47 +9,59 @@ const COLOURS = [['black', '#23252b', 'cvh'], ['gray', '#85898f', 'cvh'], ['whit
 const PERSON = ['person'];
 const HEAD = ['person', 'face'];
 const CAR = ['vehicle'];
-const GRAIN = { decal: 'Printed design', purecolour: 'Solid colour', stria: 'Striped' };
+// Values as the document lists them, with its words; one it does not list is offered once a camera sent it.
+const GRAIN = { purecolour: 'Solid colour', plaid: 'Plaid', stria: 'Striped', decal: 'Printed design' };
+const WORN = { yes: 'Yes', no: 'No' };
+const SEEN = { yes: 'Yes' }; // a camera says it or says nothing
 
-/** [name, caption, kinds that have it, how it is chosen, more]: `c`, `v`, `h` colours, `pick` of what was sent, `range` with a unit, `text` a part of it, `geo` round a place. */
+/** [name, caption, kinds that have it, how it is chosen, more]: `c`, `v`, `h` colours, `pick` of values, `range` with a unit, `text` a part of it, `geo` round a place. */
 const FILTERS = [
   ['upper', 'Upper clothing', PERSON, 'c'], ['lower', 'Lower clothing', PERSON, 'c'],
-  ['gender', 'Gender', HEAD, 'pick'], ['age', 'Age', HEAD, 'range', 'years'], ['height', 'Height', PERSON, 'range', 'cm'], ['face', 'Face seen', PERSON, 'pick'],
-  ['hair', 'Hair colour', HEAD, 'h'], ['hairLength', 'Hair length', HEAD, 'pick'], ['beard', 'Beard', HEAD, 'pick'], ['mustache', 'Mustache', HEAD, 'pick'], ['sideburns', 'Sideburns', HEAD, 'pick'],
-  ['glasses', 'Glasses', HEAD, 'pick'], ['hat', 'Hat', HEAD, 'pick'], ['hatColor', 'Hat colour', HEAD, 'c'], ['helmet', 'Helmet', HEAD, 'pick'], ['helmetColor', 'Helmet colour', HEAD, 'c'], ['mask', 'Mask', HEAD, 'pick'], ['maskColor', 'Mask colour', HEAD, 'c'],
-  ['upperType', 'Upper, sleeves', PERSON, 'pick', { longsleeve: 'Long sleeves', shortsleeve: 'Short sleeves' }], ['upperStyle', 'Upper, style', PERSON, 'pick'], ['upperGrain', 'Upper, pattern', PERSON, 'pick', GRAIN],
-  ['lowerType', 'Lower, kind', PERSON, 'pick', { trousers: 'Pants' }], ['lowerStyle', 'Lower, style', PERSON, 'pick', { fornalpants: 'Dress pants', formalpants: 'Dress pants' }], ['lowerGrain', 'Lower, pattern', PERSON, 'pick', GRAIN],
-  ['shoes', 'Shoes', PERSON, 'pick', { leathershoes: 'Leather shoes', sandal: 'Sandals', slipper: 'Slippers' }], ['shoesColor', 'Shoe colour', PERSON, 'c'],
-  ['gloves', 'Gloves', PERSON, 'pick'], ['glovesColor', 'Glove colour', PERSON, 'c'], ['scarf', 'Scarf', PERSON, 'pick'], ['scarfColor', 'Scarf colour', PERSON, 'c'],
-  ['bag', 'Bag', PERSON, 'pick'], ['bagType', 'Kind of bag', PERSON, 'pick', { singleshoulderbag: 'Single shoulder bag' }], ['bagColor', 'Bag colour', PERSON, 'c'],
-  ['plate', 'Licence plate', CAR, 'text'], ['type', 'Vehicle type', CAR, 'pick'], ['color', 'Vehicle colour', CAR, 'v'], ['brand', 'Brand', CAR, 'text'], ['model', 'Model', CAR, 'text'], ['speed', 'Speed', CAR, 'range', 'km/h'],
-  ['country', 'Plate, country', CAR, 'text'], ['issuer', 'Plate, issuer', CAR, 'text'], ['plateType', 'Plate, kind', CAR, 'pick', { diplomat: 'Diplomatic', normal: 'Standard' }],
+  ['gender', 'Gender', HEAD, 'pick', { male: 'Male', female: 'Female' }], ['age', 'Age', HEAD, 'range', 'years'], ['height', 'Height', PERSON, 'range', 'cm'], ['face', 'Face seen', PERSON, 'pick', SEEN],
+  ['hair', 'Hair colour', HEAD, 'h'], ['hairLength', 'Hair length', HEAD, 'pick', { short: 'Short', medium: 'Medium', long: 'Long' }], ['beard', 'Beard', HEAD, 'pick', WORN], ['mustache', 'Mustache', HEAD, 'pick', WORN], ['sideburns', 'Sideburns', HEAD, 'pick', WORN],
+  ['glasses', 'Glasses', HEAD, 'pick', WORN], ['hat', 'Hat', HEAD, 'pick', WORN], ['hatColor', 'Hat colour', HEAD, 'c'], ['helmet', 'Helmet', HEAD, 'pick', WORN], ['helmetColor', 'Helmet colour', HEAD, 'c'], ['mask', 'Mask', HEAD, 'pick', WORN], ['maskColor', 'Mask colour', HEAD, 'c'],
+  ['upperType', 'Upper, sleeves', PERSON, 'pick', { longsleeve: 'Long sleeves', shortsleeve: 'Short sleeves' }], ['upperStyle', 'Upper, style', PERSON, 'pick', { jacket: 'Jacket', overcoat: 'Overcoat', sweater: 'Sweater', dress: 'Dress', tailor: 'Tailor' }], ['upperGrain', 'Upper, pattern', PERSON, 'pick', GRAIN],
+  ['lowerType', 'Lower, kind', PERSON, 'pick', { trousers: 'Pants', shorts: 'Shorts', skirt: 'Skirt' }], ['lowerStyle', 'Lower, style', PERSON, 'pick', { jeans: 'Jeans', fornalpants: 'Dress pants' }], ['lowerGrain', 'Lower, pattern', PERSON, 'pick', GRAIN],
+  ['shoes', 'Shoes', PERSON, 'pick', { sneakers: 'Sneakers', leathershoes: 'Leather shoes', sandal: 'Sandals', slipper: 'Slippers' }], ['shoesColor', 'Shoe colour', PERSON, 'c'],
+  ['gloves', 'Gloves', PERSON, 'pick', WORN], ['glovesColor', 'Glove colour', PERSON, 'c'], ['scarf', 'Scarf', PERSON, 'pick', WORN], ['scarfColor', 'Scarf colour', PERSON, 'c'],
+  ['bag', 'Bag', PERSON, 'pick', SEEN], ['bagType', 'Kind of bag', PERSON, 'pick', { backpack: 'Backpack', singleshoulderbag: 'Single shoulder bag' }], ['bagColor', 'Bag colour', PERSON, 'c'],
+  ['plate', 'Licence plate', CAR, 'text'], ['type', 'Vehicle type', CAR, 'pick', { car: 'Car', truck: 'Truck', bus: 'Bus', motorcycle: 'Motorcycle', bicycle: 'Bicycle' }], ['color', 'Vehicle colour', CAR, 'v'], ['brand', 'Brand', CAR, 'text'], ['model', 'Model', CAR, 'text'], ['speed', 'Speed', CAR, 'range', 'km/h'],
+  ['country', 'Plate, country', CAR, 'text'], ['issuer', 'Plate, issuer', CAR, 'text'], ['plateType', 'Plate, kind', CAR, 'pick', { normal: 'Standard', temporary: 'Temporary', police: 'Police', diplomat: 'Diplomatic' }],
   ['geo', 'Location', ['person', 'vehicle', 'face', 'place'], 'geo'],
 ];
-// The filters a kind shows by itself, and those of them that are there before any camera sent something.
-const MAIN = { person: ['upper', 'lower'], vehicle: ['plate', 'type', 'color'], face: [], place: ['geo'] };
-const ALWAYS = new Set(['upper', 'lower']);
-const VALUES = 24; // offered of one filter
+// The filters a kind shows by itself.
+const MAIN = { person: [], vehicle: ['plate', 'type', 'color'], face: [], place: ['geo'] };
+const VALUES = 24; // offered of one filter besides those of the document
 const PLACES = 64; // positions kept of one find
 const STEP = 25; // metres: positions closer than this to one that was told are left out by the service
 
-// What the cameras sent so far, until somebody else signs in: name → its values.
-const known = new Map();
-onReset(() => known.clear());
+// How a value is compared; the ONVIF schema misspells one, and a camera may not.
+const same = (v) => { const key = String(v).toLowerCase(); return key === 'formalpants' ? 'fornalpants' : key; };
 
-/** Remembers what a find has, so that its filters are offered. Says whether one is new. */
+// Kinds and values the document does not list that cameras sent so far, until somebody else signs in: name → its values.
+const known = new Map();
+// The names of all a find had, as `kind name`.
+const had = new Set();
+onReset(() => { known.clear(); had.clear(); });
+
+/** Remembers what a find has and its values that are not offered yet. Says whether something is new. */
 export function learn(f) {
   let fresh = false;
-  for (const [key, values] of [['kind', [f.kind]], ...Object.entries(f.has)]) {
-    if (!known.has(key)) { known.set(key, new Map()); fresh = true; }
-    const had = known.get(key);
-    if (key !== 'kind' && FILTERS.find(([id]) => id === key)?.[3] !== 'pick') continue;
-    for (const v of values) if (had.size < VALUES && !had.has(String(v).toLowerCase())) { had.set(String(v).toLowerCase(), String(v)); fresh = true; }
-  }
+  const put = (key, value, text) => {
+    if (!known.has(key)) known.set(key, new Map());
+    const values = known.get(key);
+    if (values.size < VALUES && !values.has(value)) { values.set(value, text); fresh = true; }
+  };
+  put('kind', f.kind, f.kind);
+  for (const key of Object.keys(f.has)) if (!had.has(`${f.kind} ${key}`)) { had.add(`${f.kind} ${key}`); fresh = true; }
+  for (const [key, , , how, words] of FILTERS) if (how === 'pick') for (const v of f.has[key] || []) if (!Object.hasOwn(words, same(v))) put(key, same(v), String(v));
   return fresh;
 }
 /** Whether a camera sent something of a kind. */
 export const sent = (kind) => !!known.get('kind')?.has(kind);
+
+/** Whether finds of a filter's chosen kinds came and none had it. Only a hint: nobody can say what a camera sends at other times. */
+const unseen = (key, its, kinds) => { const of = its.filter((kind) => kinds.has(kind) && sent(kind)); return of.length > 0 && !of.some((kind) => had.has(`${kind} ${key}`)); };
 
 const plain = (text) => String(text).toLowerCase().replace(/[\s·.-]/g, '');
 
@@ -71,7 +83,7 @@ export function passes(f, by, kinds) {
     const ok = how === 'range' ? has.length > 0 && has[1] >= (want.from ?? -Infinity) && has[0] <= (want.to ?? Infinity)
       : how === 'text' ? has.some((v) => plain(v).includes(plain(want)))
         : how === 'geo' ? has.some((p) => metres(p, want.at) <= want.radius + STEP)
-          : has.some((v) => want.has(String(v).toLowerCase()));
+          : has.some((v) => want.has(same(v)));
     if (!ok) return false;
   }
   return true;
@@ -88,7 +100,7 @@ export function together(a, b) {
   return out;
 }
 
-const valueWord = (words, v) => { const key = String(v).toLowerCase(); return words && Object.hasOwn(words, key) ? words[key] : String(v); };
+const valueWord = (words, v) => (words && Object.hasOwn(words, same(v)) ? words[same(v)] : String(v));
 
 /** What a find has, in words. What it has not ("no helmet") only where that is searched for. */
 export function facts(f, by) {
@@ -107,8 +119,8 @@ export function facts(f, by) {
 
 /**
  * The filters as rows, and the buttons that add one and take all away. `by` and `added` (the names of those added) are changed in place and
- * `changed()` told; `kinds()` are the kinds chosen. `draw()` shows what was sent until now: rows and values only come, so that
- * nothing under the pointer or the keyboard goes away.
+ * `changed()` told; `kinds()` are the kinds chosen. `draw()` adds the values sent until now and
+ * takes nothing away that is under the pointer or the keyboard.
  */
 export function filterRows({ by, added, kinds, changed }) {
   const list = h('div', { class: 'ms-rows' });
@@ -119,7 +131,7 @@ export function filterRows({ by, added, kinds, changed }) {
   const foot = h('div', { class: 'ms-more' }, more, wipe);
   const el = h('div', { class: 'ms-filters' }, list, foot, offer);
   const rows = new Map(); // name → { el, off, draw }
-  const offers = new Map(); // name → its button in the list of those to add
+  let offered = ''; // the names in the list of those to add
   // One that is set stays when the kinds change, with the way to take it off.
   const put = (key, value) => { if (value === undefined) by.delete(key); else { by.set(key, value); added.add(key); } told(); };
   function feet() {
@@ -160,10 +172,10 @@ export function filterRows({ by, added, kinds, changed }) {
       const chips = h('div', { class: 'chips', role: 'group', 'aria-label': caption });
       const there = new Set();
       const draw = () => {
-        for (const [value, text] of known.get(key) || []) {
+        for (const [value, text] of [...Object.entries(words), ...(known.get(key) || [])]) {
           if (there.has(value)) continue;
           there.add(value);
-          const b = h('button', { class: 'pill small chip', type: 'button', 'aria-pressed': pressed(key, value), onclick: () => toggle(key, value, b) }, value === 'yes' ? 'Yes' : value === 'no' ? 'No' : valueWord(words, text));
+          const b = h('button', { class: 'pill small chip', type: 'button', 'aria-pressed': pressed(key, value), onclick: () => toggle(key, value, b) }, text);
           chips.append(b);
         }
       };
@@ -218,10 +230,10 @@ export function filterRows({ by, added, kinds, changed }) {
     let before = null;
     const rest = [];
     for (const [key, caption, its, how, words] of FILTERS) {
-      const there = fitting(its) && (ALWAYS.has(key) || known.has(key) || by.has(key));
+      const there = fitting(its);
       const own = main(key);
       let row = rows.get(key);
-      if (there && !own && !added.has(key)) rest.push([key, caption]);
+      if (there && !own && !added.has(key)) rest.push([key, caption, its]);
       if (!row) {
         if (!there || !(own || added.has(key))) continue;
         const [control, redraw] = makers[how] ? makers[how](key, caption, words) : [swatches(key, caption, how)];
@@ -235,13 +247,19 @@ export function filterRows({ by, added, kinds, changed }) {
       row.off.hidden = own;
       before = row.el;
     }
-    for (const [key, b] of offers) if (!rest.some(([id]) => id === key)) { b.remove(); offers.delete(key); }
-    for (const [key, caption] of rest) {
-      if (!offers.has(key)) offers.set(key, h('button', { class: 'pill small chip', type: 'button', onclick: () => add(key) }, caption));
-      // In order; but what comes while the list is open goes to its end, as the pointer may be on it.
-      const b = offers.get(key);
-      if (offer.hidden || !b.isConnected) offer.append(b);
+    // Other ones only when a kind was chosen or a filter added or removed.
+    const names = rest.map(([key]) => key).join();
+    if (offered !== names) {
+      offered = names;
+      offer.replaceChildren(...rest.map(([key, caption]) => h('button', { class: 'pill small chip', type: 'button', onclick: () => add(key) }, caption)));
     }
+    // Grayed, but to be used: the cameras may send it at another time.
+    rest.forEach(([key, , its], i) => {
+      const b = offer.children[i];
+      const gray = unseen(key, its, kinds());
+      b.classList.toggle('ms-unseen', gray);
+      if (gray) b.dataset.tip = 'Nothing found so far has this'; else delete b.dataset.tip;
+    });
     more.hidden = !rest.length;
     if (!rest.length) open(false);
     list.hidden = ![...rows.values()].some((row) => !row.el.hidden);

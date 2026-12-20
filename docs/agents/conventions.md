@@ -524,12 +524,13 @@ see: Visuals and System are for administrators only, and Security shows others t
   with **no list of results**. The card over its button begins with a check: which cameras of the view cannot be searched and why; when none can, only
   that. It searches what the timeline shows, said on its button; moving the timeline searches nothing, a part not searched offers "Search here too".
   Where it was searched motion and recordings are muted, hatched where a camera could not be. Kind, sureness (50 % at first; a find without a
-  likelihood always fits) and the filters (`metafilters.js`) choose among the finds without a new search. **The form stays lean** (owner, 2026-12-20): a kind shows three filters at most by itself (`MAIN`: people upper and lower clothing;
-  vehicles licence plate, type and colour; faces none; locations the place), every other is off until it is added with "Add filter" and has an ✕. Clothing colours
-  are always there, everything else and the kind Locations once a camera sent such a thing. Within a filter one of the values is enough, all filters have to fit; a filter counts for the kinds that
+  likelihood always fits) and the filters (`metafilters.js`) choose among the finds without a new search. **The form stays lean** (owner, 2026-12-20): a kind shows three filters at most by itself (`MAIN`: people and faces none;
+  vehicles licence plate, type and colour; locations the place), every other, clothing colours too, is off until it is added with "Add filter" and has an ✕. **All filters are
+  offered from the start** with the values of Milestone's document; a value it does not list, and the kind Locations, once a camera sent it. In the list of "Add filter" those that no find of the kinds chosen had so far are gray and still
+  work (`unseen`): Milestone has no list of what a camera sends, and reading all recordings for it takes far too long. Within a filter one of the values is enough, all filters have to fit; a filter counts for the kinds that
   can have it and while its row is shown, and a find whose camera did not say it does not fit. "No helmet" is a value of its own. While a search is shown the jump buttons go from find to find
   and select its camera. Leaving the Archive ends it; the filters stay until somebody else signs in.
-- **Boxes in the Archive** (`metaboxes.js`): a button right of Play, off at first and kept (`oxc.view.boxes`), with or without a search. People, vehicles
+- **Boxes in the Archive** (`metaboxes.js`): the Client Setting "Bounding boxes in the Archive" (`client.boxes`, off at first) and its command of the smart bar, no button in the Archive (owner, 2026-12-20); with or without a search. People, vehicles
   and faces are green with their name and sureness, anything else thin and white; while a search is shown only what it shows is green (`shows`: the whole find decides and names it, as a plate is read once; where nothing was found of an object, the object itself). Drawn on a
   canvas of their own: they follow the zoom, are in no snapshot or export, and never over a privacy mask. What a camera said last holds for 2 s. A camera whose
   recording server fails is asked for by itself, so that the others keep their boxes.
@@ -552,7 +553,7 @@ offered in the Viewing mode only (owner's decision), every switch at once: Theme
 the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
 focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
 `::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Adaptive
-streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player, but Adaptive streaming and Picture may ask for another stream once the cells rest (`sizeOf`), and
+streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Bounding boxes in the Archive (off, 4.5.5), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player, but Adaptive streaming and Picture may ask for another stream once the cells rest (`sizeOf`), and
 **Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
 picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
 key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1

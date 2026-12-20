@@ -178,6 +178,7 @@ function viewingSettings(cmd) {
   const words = 'client settings viewing';
   return [
     client.stats ? cmd('Hide stream statistics', ic('pulse'), set('stats', false), `${words} fps bitrate figures`) : cmd('Show stream statistics', ic('pulse'), set('stats', true), `${words} fps bitrate figures`),
+    client.boxes ? cmd('Hide bounding boxes', ic('square'), set('boxes', false), `${words} metadata archive people vehicles`) : cmd('Show bounding boxes', ic('square'), set('boxes', true), `${words} metadata archive people vehicles`),
     client.dots ? cmd('Hide recording and motion dots', ic('camera'), set('dots', false), `${words} rec`) : cmd('Show recording and motion dots', ic('camera'), set('dots', true), `${words} rec`),
     client.name === 'always' ? cmd('Camera name on hover', ic('tag'), set('name', 'hover'), `${words} title label`) : cmd('Camera name always', ic('tag'), set('name', 'always'), `${words} title label`),
     client.fit === 'keep' ? cmd('Fill the pane', ic('square'), set('fit', 'fill'), `${words} picture aspect ratio stretch`) : cmd('Keep aspect ratio', ic('square'), set('fit', 'keep'), `${words} picture fill pane`),

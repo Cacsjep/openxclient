@@ -582,7 +582,6 @@
   .live-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; opacity: 0; transition: opacity var(--t3) var(--ease), filter var(--t2) var(--ease); }
   .live[data-shows='pic'] .live-pic { opacity: 1; }
   .live-boxes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .ms-boxes[aria-pressed='true'] { color: var(--green); background: color-mix(in srgb, var(--green) 18%, var(--surface)); }
   .live[data-dim] .live-pic { filter: brightness(0.4) saturate(0.6); }
   /* Connecting is only shown when it takes a moment: a fast start does not flash. */
   .live-wait { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 0 12px 14px; text-align: center; font-size: 12px; color: var(--sec); }
@@ -1041,7 +1040,7 @@
   .ms-what { display: flex; flex-direction: column; gap: 14px; } .ms-what[hidden], .ms-rows[hidden], .ms-row[hidden], .ms-none[hidden], .ms-warn[hidden], .ms-whys[hidden], .ms-pic[hidden] { display: none; }
   .ms-foot { position: sticky; bottom: -14px; z-index: 1; margin: 0 -14px -14px; padding: 8px 14px 14px; background: var(--surface); } .ms-foot > .pill { width: 100%; justify-content: center; }
   .ms .chip:not([aria-pressed='true']), .ms-more > .pill:first-child { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent); }
-  .ms-filters, .ms-rows { display: flex; flex-direction: column; gap: 12px; } .ms-filters[hidden], .ms-offer[hidden], .ms-more[hidden], .ms-more > [hidden], .ms-off[hidden] { display: none; } .ms-more { display: flex; justify-content: space-between; }
+  .ms-filters, .ms-rows { display: flex; flex-direction: column; gap: 12px; } .ms-offer { max-height: 184px; overflow: auto; padding: 1px; } .ms-offer > .ms-unseen { color: var(--sec); font-weight: 400; opacity: .6; } .ms-filters[hidden], .ms-offer[hidden], .ms-more[hidden], .ms-more > [hidden], .ms-off[hidden] { display: none; } .ms-more { display: flex; justify-content: space-between; }
   .ms-off { position: absolute; top: -5px; right: 0; } .ms-side > .ms-off { top: 2px; } .ms-row { position: relative; display: flex; flex-direction: column; gap: 7px; } .ms-row > .cap { margin: 0; font-size: 12px; color: var(--sec); }
   .ms-side { display: grid; grid-template-columns: 96px minmax(0, 1fr); padding-right: 30px; gap: 8px; align-items: center; } .ms-row ak-field { width: 100%; min-width: 0; } .ms-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; } .ms-geo { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
   .ms-colours { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; }
