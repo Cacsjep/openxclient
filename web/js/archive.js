@@ -444,7 +444,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let glide = null; // a point on its way to the middle: { from, to, t0 }
   let first = null; // where the recordings of the chosen camera begin, when known
   let rows = []; // the cameras, in the order of their cells: [{ id, name, look }]; `look`: its recordings may be looked up
-  let chosen = null; // the camera of the selected cell: jumps, the span of an export and `empty` are of it
+  let chosen = null; // the camera of the selected cell: jumps, the span of an export are of it
   let data = null; // of readRows: more than is in sight, kept until newer came
   let books = { list: [], may: new Map() }; // of readBookmarks, for the same part as `data`
   let locks = { list: [], may: new Map() }; // of readLocks: one entry per row an evidence lock holds
@@ -461,7 +461,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let drawn = { at: 0, middle: 0 }; // the last drawing: when, and the time in the middle
   let settle = null;
   let lastPress = null;
-  let empty = false;
   let span_ = { from: null, to: null }; // the span marked for an export
   const GLIDE = 220;
   const SCALE = 24; // the height of the scale beneath the rows, and of the time that stands in it
@@ -471,12 +470,13 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   const x = (t) => ((t - left) / span) * width();
   const t = (px) => left + (px / width()) * span;
   const within = (time) => Math.min(Date.now(), Math.max(first ?? 0, time));
-  /** How the rows are laid out: thinner and without names when there are many, or little room. */
+  /** How the rows are laid out: closer when there are many; thin and without names where there is no room for names. */
   const shape = () => {
     const many = rows.length > 8;
-    const bar = many ? 4 : 8;
-    const gap = many ? 2 : 5;
-    return { bar, gap, pitch: bar + gap, named: !many && rows.length > 0 && el.clientWidth >= 700, below: TOP + Math.max(1, rows.length) * (bar + gap) - gap };
+    const named = rows.length > 0 && el.clientWidth >= 700 && (!many || innerHeight >= 800);
+    const bar = many && !named ? 4 : 8;
+    const gap = !many ? 5 : named ? 4 : 2;
+    return { bar, gap, pitch: bar + gap, named, below: TOP + Math.max(1, rows.length) * (bar + gap) - gap };
   };
   /** The row at a height of the canvas, or nothing. */
   const rowAt = (y) => { const s = shape(); const i = Math.floor((y - TOP + s.gap / 2) / s.pitch); return y <= s.below + s.gap / 2 && rows[i] ? i : -1; };
@@ -508,7 +508,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     el.style.height = `${s.below + 4 + SCALE}px`;
     el.dataset.names = s.named ? 'yes' : 'no';
     names.style.paddingTop = `${TOP - s.gap / 2}px`;
-    fill(names, ...(s.named ? rows.map((r) => h('div', { class: r.id === chosen ? 'on' : '', style: `height:${s.pitch}px;line-height:${s.pitch}px` }, r.name)) : []));
+    fill(names, ...(s.named ? rows.map((r) => h('div', { class: r.id === chosen ? 'on' : '', style: `height:${s.pitch}px;line-height:${s.pitch}px`, 'data-tip': r.name }, r.name)) : []));
   }
   /** The time in the middle. */
   const centre = () => {
@@ -693,8 +693,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     // The line in the middle through all rows, with the time (`timeBtn`) under it.
     ctx.fillStyle = colour('--tl-cursor');
     ctx.fillRect(cx - 1, 0, 2, ht - 20);
-    const mine = marksOf(chosen);
-    empty = !!mine && !mine.recorded.includes('1');
     if (glide) paint();
   }
   const paint = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
@@ -768,6 +766,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let named = null;
   const sized = 'ResizeObserver' in window ? new ResizeObserver(() => { if (shape().named !== named) { named = shape().named; lay(); } loadSoon(); paint(); }) : null;
   sized?.observe(el);
+  sized?.observe(document.documentElement); // the height of the window decides about names too
   // What was recorded since: read again now and then while the present is in sight.
   const fresh = setInterval(() => { if (left + span > Date.now() - 5 * MIN) load(true); }, 30000);
   lay();
@@ -782,7 +781,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     /** The time in the middle: what the clock says, or where the rows are being dragged to. */
     centre,
     /** The cameras that have a row, in the order of their cells: [{ id, name, look }]. One whose recordings may not be looked up (`look` false) has its row, and nothing is asked about it. */
-    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; books = { list: [], may: new Map() }; locks = { list: [], may: new Map() }; showCard(null); asked = ''; empty = false; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
+    cameras(list) { rows = list.map((r) => ({ ...r })); data = null; books = { list: [], may: new Map() }; locks = { list: [], may: new Map() }; showCard(null); asked = ''; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
     /** The camera of the selected cell; `begins` is where its recordings start, when known: no further back than that. */
     choose(id, begins = null) { if (id !== chosen) { chosen = id; first = begins; lay(); } else if (begins !== null) first = begins; paint(); },
     /** After a word about the clock: the rows are drawn anew. While they are dragged they stay where the pointer holds them
@@ -790,7 +789,6 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
      *  seek back to where the drag began). */
     show() { if (!drag) held = null; paint(); },
     /** Whether the chosen camera has no recordings in the part that was read. */
-    get empty() { return empty; },
     /** Why the recordings could not be read for the timeline, or nothing. */
     get error() { return el.dataset.error || ''; },
     /** The span marked for an export: its begin and its end, each null while it is not set. */

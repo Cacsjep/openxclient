@@ -1738,7 +1738,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const playing = session.clock.playing;
     paintDial();
     line.follow();
-    const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : line.empty ? 'This camera has no recordings in this part of the timeline.' : '';
+    const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : '';
     const text = clockNote || line.error || none;
     if (said.textContent !== text && !said.dataset.own) said.textContent = text;
     // The link in the address follows the clock: once a second while it plays.

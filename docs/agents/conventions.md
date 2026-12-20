@@ -481,11 +481,11 @@ see: Visuals and System are for administrators only, and Security shows others t
   shows fewer rows (in order of importance); a cell without a picture none. Only changed texts are
   written: 16 cells cost about 7 ms of main thread a second, beside 220 ms for the pictures.
 - **Archive timeline**: one thin row per camera played, in cell order (8 px rows with names over the
-  first 160 px for up to eight cameras; else, or under 700 px width, 4 px rows without names, the row under
+  first 160 px, closer together from nine cameras on; under 700 px width, or with more than eight cameras in a window lower than 800 px, 4 px rows without names, the row under
   the pointer saying its camera, and "Motion" on a mark). A row is its track up to the present,
   recordings as a bar in a quiet blue, motion over it in red, the whole height (owner's choice, 2026-12-17: a
   recording without motion and one with motion are told apart at a glance; the two short timelines do the same). Scale beneath (a label that would be cut at the right edge, or lie under the time in the middle, is left out; its mark stays); the time in the middle under one line through all rows; an export's
-  span tinted over all rows. No legend, no counts; 37 px high with one camera, 123 px with sixteen.
+  span tinted over all rows. No legend, no counts; 37 px high with one camera, 221 px with sixteen (127 px without names).
   After a drag the middle stays where let go: a word of the service about the clock never takes the band
   out of the hand, and an answer to an earlier seek never sets the clock back. Where there is no
   recording the time stays and the cell says "No recording at this time".
@@ -518,7 +518,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   and the timeline is read again 15 s, 1 min and 3 min later.
 - **The control row of the Archive** (owner's design, 2026-12-20). One middle for the pictures, the time, Play and the Live | Archive switch, which
   always has the row below (the timeline is as wide as the pictures, the names lie over its left end). **Play is always play and pause**; the speed is an arc
-  round it (`playdial.js`): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus
+  round it (`playdial.js`), the part of 1× thicker than the others (owner): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus
   before it while it plays backwards. **One jump button a side** (`JUMPS`, `jump` of `view.js`): a press does the jump used last on either side, which it names (`oxc.jump`, 10
   minutes at first); the arrow beside it lists one picture, 10 s, 1 min, 10 min, 1 h, 1 day and the next or previous recording, on the left also "Play backwards" and the
   first recording, on the right the newest. One level, never deeper. A jump that ends where none of the cameras recorded goes on to the next recording, or back to the last 5 s of the one
