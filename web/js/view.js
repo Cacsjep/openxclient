@@ -213,7 +213,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let shown = null; // { key, title, layout, rects?, cells, view?, dirty, more }
   let mode = 'live'; // the mode of the grid shown now
   let wanted = 'live'; // the mode the user chose: a tab without a camera to play back is shown live, the next one in Archive again
-  let sel = 0;
+  let sel = 0; // the selected cell; -1: none (a press on the selected one in the Archive)
   let big = null;
   let cells = []; // what is on the screen: [{ box, cam, live, ptz, player }]
   let session = null;
@@ -343,7 +343,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
   grid.addEventListener('contextmenu', (e) => {
     const i = Number(e.target.closest('.vw-cell')?.dataset.cell);
     const dash = shown?.kind === 'xview' && Number.isInteger(i) && !shown.cells[i] && shown.dash?.[i] ? dashEntries(i) : [];
-    const items = [...dash, ...(keepable() ? [...(dash.length ? [{ sep: true }] : []), { label: 'Save as view…', run: keepShown }] : [])];
+    if (mode === 'archive') e.preventDefault(); // no menu of the browser over a recording either
+    // Not in the Archive (owner): there one looks at recordings, views are made in Live.
+    const items = [...dash, ...(keepable() && mode !== 'archive' ? [...(dash.length ? [{ sep: true }] : []), { label: 'Save as view…', run: keepShown }] : [])];
     if (!items.length) return;
     e.preventDefault();
     menuAt(e.clientX, e.clientY, items, shown.title);
@@ -1381,8 +1383,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
       if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
-      box.addEventListener('pointerdown', () => select(i));
-      box.addEventListener('focus', () => select(i));
+      let press = null; // a press on the cell that was selected already: where it began
+      box.addEventListener('pointerdown', (e) => { press = i === sel && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; select(i); });
+      // It selects nothing then; not after dragging a zoomed picture, nor as a part of a double click.
+      box.addEventListener('click', (e) => {
+        if (press && e.detail === 1 && mode === 'archive' && big === null && cells.length > 1 && !e.target.closest('button, a') && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) select(-1);
+        press = null;
+      });
+      box.addEventListener('focus', () => { if (box.matches(':focus-visible')) select(i); }); // by keyboard: a window that comes back to the front selects nothing
       box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring')) enlarge(big === i ? null : i); });
       // Cameras go into any grid that takes drops; a dashboard only into a view the user may change.
       const takes = (e) => takesDrops() && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
@@ -1466,7 +1474,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
     for (const c of withCam) if (c.own) putPlay(c, c.own);
     for (const p of plays.values()) p.destroy();
-    if (!cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
+    if (sel >= 0 && !cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
     select(sel, true);
     paintBar();
     dress();
@@ -1478,10 +1486,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (i === sel && !force) return;
     sel = i;
     for (const c of cells) c.box.classList.toggle('sel', c.index === sel && cells.length > 1);
-    const lineOf = selected()?.cam?.playback ? selected().cam.id : cells.find((c) => c.cam?.playback)?.cam.id || null;
+    // With nothing selected the timeline stays with the camera it was of, and all rows look alike.
+    const kept = sel < 0 ? cells.find((c) => c.cam?.playback && c.cam.id === lineCam) : null;
+    const lineOf = selected()?.cam?.playback ? selected().cam.id : (kept || cells.find((c) => c.cam?.playback))?.cam.id || null;
     if (lineCam !== lineOf) marks = { from: null, to: null };
     lineCam = lineOf;
     line?.choose(lineOf);
+    line?.stress(selected()?.cam?.id === lineOf);
     paintMarks();
     // Where its recordings begin is as far as the band goes to the right.
     if (!line || !lineOf || cams.get(lineOf)?.sequences === false) return;
@@ -1544,7 +1555,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const others = () => shown?.kind === 'xview' && !shown.canEdit;
   const keepShown = () => saveAs(shown.cells, shown.kind === 'cams' || shown.kind === 'temp' ? '' : shown.title);
   /** Under the tree, while a view the user may not change is shown: that it can be kept as another one.
-   *  Cameras, a group or a selection have no such line: "Save as view…" is in the menu of their row and in the one of the pictures. */
+   *  Cameras, a group or a selection have no such line: "Save as view…" is in the menu of their row and, in Live, in the one of the pictures. */
   function paintPick() {
     pickBar.hidden = !(keepable() && others());
     if (!pickBar.hidden) fill(pickBar, h('span', { class: 'grow' }, 'A view you may not change'), h('button', { class: 'pill tiny', type: 'button', onclick: keepShown }, 'Save as view…'));
@@ -2020,7 +2031,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); if (side.hidden) fold(false); if (alarms.inSight) alarms.focus(); else search.querySelector('input')?.focus(); return; }
     if (e.key === 'Escape' && selected()?.zoom?.z > 1) { selected().zoom.reset(); return; }
     if (e.key === 'Escape' && big !== null) { enlarge(null); return; }
-    if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { enlarge(big === sel ? null : sel); return; }
+    if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const i = Number(e.target.closest('.vw-cell').dataset.cell); enlarge(big === i ? null : i); return; }
     if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
     if (mode !== 'archive' || !session) return;
     const acts = {

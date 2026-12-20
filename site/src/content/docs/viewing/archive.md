@@ -21,7 +21,7 @@ present, and the scale of the time stands beneath the rows. A thin line through 
 recorded **sound** of the camera's [microphone](../live/#sound).
 
 Up to eight cameras have their names to the left of their rows. With more, the rows are thinner and have no
-names: the row under the pointer says its camera. The row of the camera you selected has a frame, as its picture has. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
+names: the row under the pointer says its camera. While a camera is selected the rows of the others are dimmed; a press on the selected picture takes the selection away. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
 enlarged, the timeline shows the row of that camera alone.
 
 | | |
@@ -105,8 +105,8 @@ the same time of day, and a time can be typed below it, in the order of your bro
 
 Under it:
 
-- **Play** / **Pause**, with the **speed** as an arc round it: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×. The thicker part is
-  normal speed. Press or drag on the arc, or turn the mouse wheel over it. The number below it, or the right mouse button, goes back to 1×.
+- **Play** / **Pause**, with the **speed** as an arc round it: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×. Press or drag on the
+  arc, or turn the mouse wheel over it. The number below it, or the right mouse button, goes back to 1×.
 - A **jump button** on each side, back and on. It does the jump you used last and names it, for example **10 min**.
   The small arrow beside it lists them all: one picture, 10 seconds, 1 minute, 10 minutes, 1 hour, 1 day and the
   previous or next recording. The one you choose is done at once, and is on both buttons from then on.

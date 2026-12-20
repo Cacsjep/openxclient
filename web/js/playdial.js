@@ -12,10 +12,10 @@ const FROM = -140; // degrees from the top, clockwise
 const STEP = 280 / SPEEDS.length;
 const point = (deg, r) => { const a = ((deg - 90) * Math.PI) / 180; return `${(28 + r * Math.cos(a)).toFixed(2)} ${(28 + r * Math.sin(a)).toFixed(2)}`; };
 const arc = (r, a, b) => `M${point(a, r)}A${r} ${r} 0 0 1 ${point(b, r)}`;
-// Each part is a thin line (the one of 1× a thicker one, so that normal speed is found), and an unseen broad one that takes the press.
+// Each part is a thin line, and an unseen broad one that takes the press.
 const ARC = `<svg viewBox="0 0 56 56" aria-hidden="true">${SPEEDS.map((_, i) => {
   const a = FROM + i * STEP;
-  return `<g${SPEEDS[i] === 1 ? ' class="one"' : ''}><path class="hit" d="${arc(27, a, a + STEP)}"/><path class="arc" d="${arc(24.5, a + 5, a + STEP - 5)}"/></g>`;
+  return `<g><path class="hit" d="${arc(27, a, a + STEP)}"/><path class="arc" d="${arc(24.5, a + 5, a + STEP - 5)}"/></g>`;
 }).join('')}</svg>`;
 
 /** `onPlay()` at a press of Play, `onSpeed(speed)` when another speed was chosen. `.paint({ playing, speed, back })` shows how it stands. */

@@ -405,7 +405,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   PTZ ring) are fixed black and white on purpose.
 - **No title above the pictures** (the tab, the tree row and the document title say it) and **no bar
   "N cameras shown"**: "Save as view…" is in the menu of a camera row (or selection), a group row, "All
-  cameras" and a cell (right button; the only place for a grid without a tree row); it saves a view at Milestone, in a folder chosen in its
+  cameras" and a cell in Live (right button; the only place for a grid without a tree row; not in the Archive, owner); it saves a view at Milestone, in a folder chosen in its
   dialog (the private group first). The line under the tree remains only for a view the user may not change. "Saving…" / "Saved" stands
   on the view's row; a cell whose camera the user may not see says so.
 - **Every camera in the Viewing tree says how it is**, as in the Configuration tree (icon green online,
@@ -485,7 +485,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   the pointer saying its camera, and "Motion" on a mark). A row is its track up to the present,
   recordings as a bar in a quiet blue, motion over it in red, the whole height (owner's choice, 2026-12-17: a
   recording without motion and one with motion are told apart at a glance; the two short timelines do the same). Scale beneath (a label that would be cut at the right edge, or lie under the time in the middle, is left out; its mark stays); the time in the middle under one line through all rows; an export's
-  span tinted over all rows. No legend, no counts; 37 px high with one camera, 127 px with sixteen. **With more than one row that of the selected cell has the accent frame of the cell** and is drawn 8 px high, the others at half strength (owner).
+  span tinted over all rows. No legend, no counts; 37 px high with one camera, 127 px with sixteen. **With more than one row that of the selected cell stands out by the others at half strength**, no frame and no other height (owner). **A press on the selected cell selects none** (owner): no frame round the picture, all rows at full strength; what is done for one camera (bookmark, lock, marks) stays with the last one.
   After a drag the middle stays where let go: a word of the service about the clock never takes the band
   out of the hand, and an answer to an earlier seek never sets the clock back. Where there is no
   recording the time stays and the cell says "No recording at this time".
@@ -518,7 +518,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   and the timeline is read again 15 s, 1 min and 3 min later.
 - **The control row of the Archive** (owner's design, 2026-12-20). One middle for the pictures, the time, Play and the Live | Archive switch, which
   always has the row below (the timeline is as wide as the pictures, the names lie over its left end). **Play is always play and pause**; the speed is an arc
-  round it (`playdial.js`), the part of 1× thicker than the others (owner): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus
+  round it (`playdial.js`): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus
   before it while it plays backwards. **One jump button a side** (`JUMPS`, `jump` of `view.js`): a press does the jump used last on either side, which it names (`oxc.jump`, 10
   minutes at first); the arrow beside it lists one picture, 10 s, 1 min, 10 min, 1 h, 1 day and the next or previous recording, on the left also "Play backwards" and the
   first recording, on the right the newest. One level, never deeper. A jump that ends where none of the cameras recorded goes on to the next recording, or back to the last 5 s of the one

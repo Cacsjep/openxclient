@@ -98,7 +98,7 @@ The views of your **Private** group, and for administrators every view, are chan
 - **New view…** (the **+** beside **Views**, or the menu of a folder) asks for a **Name** and a **Layout**.
 - **Save as view…** keeps what is shown right now as a view: a selection of cameras, a group, or a view you may
   not change. It asks for a **Name**, a **Folder** (**Private** unless you choose another) and a **Layout**. It is
-  in the menu of a camera, of a selection, of a group, of **All cameras** and of the pictures themselves (right
+  in the menu of a camera, of a selection, of a group, of **All cameras** and of the pictures themselves in Live (right
   mouse button); a view you may not change has it as a button below the tree.
 - **Drag** cameras, a selection or a group from the tree onto a cell. The first camera goes into that cell, the
   others into the cells that follow. Dropping onto a filled cell replaces its camera. The view is saved at once;

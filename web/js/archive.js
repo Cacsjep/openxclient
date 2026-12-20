@@ -444,7 +444,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let glide = null; // a point on its way to the middle: { from, to, t0 }
   let first = null; // where the recordings of the chosen camera begin, when known
   let rows = []; // the cameras, in the order of their cells: [{ id, name, look }]; `look`: its recordings may be looked up
-  let chosen = null; // the camera of the selected cell: jumps, the span of an export are of it
+  let chosen = null; // the camera of the selected cell: jumps and the span of an export are of it
+  let picked = true; // whether a cell is selected: the rows but that of `chosen` step back
   let data = null; // of readRows: more than is in sight, kept until newer came
   let books = { list: [], may: new Map() }; // of readBookmarks, for the same part as `data`
   let locks = { list: [], may: new Map() }; // of readLocks: one entry per row an evidence lock holds
@@ -507,7 +508,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     el.style.height = `${s.below + 4 + SCALE}px`;
     el.dataset.names = s.named ? 'yes' : 'no';
     names.style.paddingTop = `${TOP - s.gap / 2}px`;
-    fill(names, ...(s.named ? rows.map((r) => h('div', { class: r.id === chosen ? 'on' : '', style: `height:${s.pitch}px;line-height:${s.pitch}px`, 'data-tip': r.name }, r.name)) : []));
+    fill(names, ...(s.named ? rows.map((r) => h('div', { class: picked && r.id === chosen ? 'on' : '', style: `height:${s.pitch}px;line-height:${s.pitch}px`, 'data-tip': r.name }, r.name)) : []));
   }
   /** The time in the middle. */
   const centre = () => {
@@ -582,29 +583,23 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     // A row per camera: its track as far as the present (what has not happened yet has no track), the recordings on it, motion on those.
     const present = Math.min(w, x(Date.now()));
     const [lane, laneOn, rec, motion] = ['--tl-lane', '--tl-lane-on', '--tl-rec', '--tl-motion'].map(colour);
-    const at = rows.length > 1 ? rows.findIndex((r) => r.id === chosen) : -1;
-    const bar = (r, i) => {
+    const one = picked && rows.length > 1 && rows.some((r) => r.id === chosen);
+    rows.forEach((r, i) => {
       if (present <= 0) return;
-      // The row of the selected cell has the frame of that cell, the others step back; among thin rows it is as high as a row with a name.
-      const on = i === at;
-      const high = on ? 8 : s.bar;
-      const y = TOP + i * s.pitch - (high - s.bar) / 2;
+      const y = TOP + i * s.pitch;
       ctx.save();
-      ctx.beginPath(); ctx.roundRect(0, y, present, high, high / 2);
-      if (on) { ctx.strokeStyle = colour('--accent'); ctx.lineWidth = 3; ctx.stroke(); ctx.fillStyle = colour('--panel'); ctx.fill(); }
-      else if (at >= 0) ctx.globalAlpha = 0.5;
-      ctx.fillStyle = on ? laneOn : lane;
+      ctx.beginPath(); ctx.roundRect(0, y, present, s.bar, s.bar / 2);
+      if (one && r.id !== chosen) ctx.globalAlpha = 0.5; // the row of the selected cell stands out by the others stepping back
+      ctx.fillStyle = one && r.id === chosen && !s.named ? laneOn : lane;
       ctx.fill();
       ctx.clip();
       const mine = marksOf(r.id);
       // Two colours: recorded without motion, and with motion over it, the whole height (owner's choice, 2026-12-17).
-      drawRuns(ctx, data, mine?.bars, x, w, y, high, rec);
-      drawRuns(ctx, data, mine?.stripes, x, w, y, high, motion);
-      drawSound(ctx, data, mine, x, w, y, high, colour('--tl-sound'));
+      drawRuns(ctx, data, mine?.bars, x, w, y, s.bar, rec);
+      drawRuns(ctx, data, mine?.stripes, x, w, y, s.bar, motion);
+      drawSound(ctx, data, mine, x, w, y, s.bar, colour('--tl-sound'));
       ctx.restore();
-    };
-    rows.forEach((r, i) => { if (i !== at) bar(r, i); });
-    if (at >= 0) bar(rows[at], at); // last: its frame lies over its neighbours
+    });
     // The span marked for an export: tinted over all rows, with a bracket at each end.
     if (span_.from !== null || span_.to !== null) {
       const [a, b] = [span_.from, span_.to].map((time) => (time === null ? null : Math.round(x(time))));
@@ -789,6 +784,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     /** The cameras that have a row, in the order of their cells: [{ id, name, look }]. One whose recordings may not be looked up (`look` false) has its row, and nothing is asked about it. */
     cameras(list) { rows = list.map((r) => ({ ...r })); data = null; books = { list: [], may: new Map() }; locks = { list: [], may: new Map() }; showCard(null); asked = ''; delete el.dataset.error; named = shape().named; lay(); if (rows.length) load(); paint(); },
     /** The camera of the selected cell; `begins` is where its recordings start, when known: no further back than that. */
+    /** Whether a cell is selected, so that the row of the chosen camera stands out. */
+    stress(on) { if (on === picked) return; picked = on; lay(); paint(); },
     choose(id, begins = null) { if (id !== chosen) { chosen = id; first = begins; lay(); } else if (begins !== null) first = begins; paint(); },
     /** After a word about the clock: the rows are drawn anew. While they are dragged they stay where the pointer holds them
      *  (the answer of the service to a seek on the way must not take them out of the hand: the release would then

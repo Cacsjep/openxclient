@@ -10,7 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Changed
 
 - **Jumps and speed in the Archive**: One button on each side of Play jumps back or on by what you choose, from one picture to a day, and the speed is an arc round Play.
-- **Selected camera in the Archive**: Its row in the timeline has the same frame as its picture.
+- **Selected camera in the Archive**: The rows of the others in the timeline are dimmed, and a second press on the picture takes the selection away.
 - **Date in the Archive**: A press on the time in the middle of the timeline opens a calendar.
 
 ### Fixed
