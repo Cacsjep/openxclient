@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-20
+
 ### Added
 
 - **Metadata search**: Find people, vehicles and faces that your cameras recognised, also by clothing, age, licence plate and more, as bars on the timeline of the Archive, with bounding boxes on the pictures when you switch them on; see the docs for the limits.
