@@ -529,6 +529,34 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const key = r.dataset.key || '';
       if (key.startsWith('c:')) { const id = key.slice(2).split('@')[0]; if (cams.has(id) && (!changed || changed.has(id))) camState(r, cams.get(id)); }
     }
+    hideOffline();
+  }
+  /**
+   * The Client Setting "Hide offline cameras in the Live tree": the rows of offline cameras, and of groups in which no other is left, are
+   * there but hidden, so one that comes online is shown in its place. Not in the Archive: what it recorded is still to be found.
+   */
+  function hideOffline() {
+    const on = client.hideOffline && mode === 'live';
+    const away = (id) => states?.get(id)?.state === 'offline';
+    const some = (g, test) => g.cameras.some((id) => cams.has(id) && test(id)) || g.groups.some((inner) => some(inner, test));
+    const emptied = (g) => {
+      const found = (id) => !term || matches(cams.get(id).name, term) || matches(g.name, term); // the cameras the search left under it
+      return !!g && some(g, (id) => found(id) && away(id)) && !some(g, (id) => found(id) && !away(id));
+    };
+    const rows = [...treeBox.querySelectorAll('.tn')];
+    const at = rows.findIndex((r) => r.tabIndex === 0);
+    const held = at >= 0 && rows[at] === document.activeElement;
+    for (const r of rows) {
+      const key = r.dataset.key;
+      r.hidden = on && (key.startsWith('c:') ? away(key.slice(2).split('@')[0]) : key.startsWith('g:') && emptied(findGroup(key.slice(2))));
+    }
+    if (at < 0 || !rows[at].hidden) return;
+    // The stop of the Tab key, and the focus when it was there, go to the nearest row that is seen.
+    const next = rows.slice(at).find((r) => !r.hidden) || rows.slice(0, at).reverse().find((r) => !r.hidden);
+    if (!next) return;
+    rows[at].tabIndex = -1;
+    next.tabIndex = 0;
+    if (held) next.focus({ preventScroll: true });
   }
 
   const camRow = (id, depth, parent) => {
@@ -614,6 +642,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const stop = rowOf(had) || treeBox.querySelector('.tn.cur') || treeBox.querySelector('.tn');
     stop?.setAttribute('tabindex', '0');
     if (had) rowOf(had)?.focus({ preventScroll: true });
+    hideOffline();
   }
 
   /** A folder row takes a view dragged onto it: the view is moved there. */
@@ -627,7 +656,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   treeBox.addEventListener('keydown', (e) => {
     const r = e.target.closest?.('.tn');
     if (!r || e.target !== r) return;
-    const rows = [...treeBox.querySelectorAll('.tn')];
+    const rows = [...treeBox.querySelectorAll('.tn:not([hidden])')];
     const at = rows.indexOf(r);
     const to = (row) => { if (!row) return; for (const x of rows) x.tabIndex = -1; row.tabIndex = 0; row.focus(); };
     const folds = r.getAttribute('aria-expanded');
@@ -658,7 +687,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const id = key.slice(2).split('@')[0];
       if (e.ctrlKey || e.metaKey) picked = picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id];
       else if (e.shiftKey && anchor) {
-        const order = [...treeBox.querySelectorAll('.tn[data-key^="c:"]')].map((n) => n.dataset.key);
+        const order = [...treeBox.querySelectorAll('.tn[data-key^="c:"]:not([hidden])')].map((n) => n.dataset.key);
         const [a, b] = [order.indexOf(anchor), order.indexOf(key)].sort((x, y) => x - y);
         picked = a < 0 ? [id] : order.slice(a, b + 1).map((k) => k.slice(2).split('@')[0]).filter((x, i, list) => list.indexOf(x) === i);
       } else picked = [id];
@@ -1725,6 +1754,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     grid.classList.toggle('dots', client.dots);
     grid.classList.toggle('stats', client.stats);
     grid.classList.toggle('name-hover', client.name === 'hover');
+    hideOffline(); // also after a change between Live and Archive
     clearInterval(figuresTimer);
     for (const c of cells) {
       if (!c.zoom) continue; // a cell without a camera

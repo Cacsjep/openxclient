@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Hide offline cameras**: A Client Setting keeps offline cameras out of the tree in Live; they appear by themselves when they come online.
+
 ## [0.10.0] - 2026-12-20
 
 ### Added

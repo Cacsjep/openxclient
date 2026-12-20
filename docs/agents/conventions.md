@@ -419,6 +419,10 @@ see: Visuals and System are for administrators only, and Security shows others t
   says nothing. `view.js` asks every 15 s while the tab is in sight (stopped in `destroy()`):
   `GET status/system` and `GET status/devices?state=problem`; all from the snapshot, filtered by `Me::sees`
   (so the system status is collected while a Viewing mode is open). Rows change in place.
+- **Hide offline cameras in the Live tree** (`client.hideOffline`, off at first; owner's wish, 2026-12-20, for systems whose cameras come online
+  only for an operation): `hideOffline` of `view.js` sets `hidden` on the rows of offline cameras, and of groups in which every camera is
+  offline, after each reading of the states, so no reload is needed and no row is built anew. Offline only: not licensed and unknown stay. In the Archive all are
+  there (their recordings are still looked for). It is the tree alone (owner): a view keeps its offline cameras, so does a group opened or dragged, and the smart bar finds them.
 - **The side folds away** when dragged under half its least width (240 px) or by arrow keys on its edge;
   a 24 × 50 px tab (`.vw-unfold`) appears when the pointer is within 60 px of the left edge and restores
   the old width. While there are New alarms it stays in sight, 86 px high, with the bell and their number (as the strip,
@@ -550,7 +554,7 @@ see: Visuals and System are for administrators only, and Security shows others t
 
 **Client Settings** of this browser (`client.js`; `localStorage` `oxc.client`, theme in `oxc.theme`),
 offered in the Viewing mode only (owner's decision), every switch at once: Theme; "Install as app" while
-the browser offers it; the smart bar key; under "Viewing" Camera name (always, on hover or keyboard
+the browser offers it; the smart bar key; under "Viewing" Hide offline cameras in the Live tree (off, 4.5.5), Camera name (always, on hover or keyboard
 focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
 `::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Adaptive
 streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Bounding boxes in the Archive (off, 4.5.5), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player, but Adaptive streaming and Picture may ask for another stream once the cells rest (`sizeOf`), and

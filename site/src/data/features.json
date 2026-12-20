@@ -264,7 +264,7 @@
       "items": [
         { "name": "Smart Client profiles: make and change", "client": "mc", "status": "missing", "plan": "not planned", "effort": "medium", "text": "A role's profile is chosen in the role editor. Config REST has clientProfiles with create, change and delete.", "source": "openapi" },
         { "name": "Management Client profiles", "client": "mc", "status": "missing", "plan": "not planned", "effort": "unknown", "text": "No Config REST resource for them was found.", "source": "openapi" },
-        { "name": "Client settings of the viewer", "client": "sc", "status": "differ", "text": "Settings of this browser: theme, the smart bar key, camera names, picture shape, recording and motion dots, stream statistics. Not taken from a Smart Client profile.", "where": "client.js", "docs": "viewing/views/#client-settings" }
+        { "name": "Client settings of the viewer", "client": "sc", "status": "differ", "text": "Settings of this browser: theme, the smart bar key, offline cameras hidden in the tree of Live, camera names, picture shape, recording and motion dots, stream statistics. Not taken from a Smart Client profile.", "where": "client.js", "docs": "viewing/views/#client-settings" }
       ]
     },
     {

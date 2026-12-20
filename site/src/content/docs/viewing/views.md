@@ -170,6 +170,7 @@ are there after a reload.
 | **Theme** | **Dark** or **Light**, for the whole page |
 | **Smart bar** | The key that opens the [smart bar](../../start/smart-bar/#its-key) in both modes; **Ctrl+K** unless you choose another |
 | **Install as app** | Only while the browser offers it: [OpenXClient as an app](../../start/install-as-app/) |
+| **Hide offline cameras in the Live tree** | While Live is chosen, the tree leaves out cameras that are offline, and groups in which all are. One that comes online appears by itself, usually within a minute; nothing has to be reloaded. Archive shows all of them, and the smart bar still finds them. Views and opened groups keep their offline cameras. Off unless you switch it on |
 | **Camera name** | **Always**, or **On hover**: while the pointer is on the cell or the keyboard is in it. A cell without a picture always shows its name, in the middle above the reason. |
 | **Picture** | **Keep aspect ratio**, or **Fill the pane**: the picture is stretched to the whole cell |
 | **Recording and motion dots** | Off unless you switch them on |

@@ -177,6 +177,7 @@ function viewingSettings(cmd) {
   const set = (key, value) => () => setClient(key, value);
   const words = 'client settings viewing';
   return [
+    client.hideOffline ? cmd('Show offline cameras in the Live tree', ic('cameraoff'), set('hideOffline', false), `${words} tree online`) : cmd('Hide offline cameras in the Live tree', ic('cameraoff'), set('hideOffline', true), `${words} tree online`),
     client.stats ? cmd('Hide stream statistics', ic('pulse'), set('stats', false), `${words} fps bitrate figures`) : cmd('Show stream statistics', ic('pulse'), set('stats', true), `${words} fps bitrate figures`),
     client.boxes ? cmd('Hide bounding boxes', ic('square'), set('boxes', false), `${words} metadata archive people vehicles`) : cmd('Show bounding boxes', ic('square'), set('boxes', true), `${words} metadata archive people vehicles`),
     client.dots ? cmd('Hide recording and motion dots', ic('camera'), set('dots', false), `${words} rec`) : cmd('Show recording and motion dots', ic('camera'), set('dots', true), `${words} rec`),
