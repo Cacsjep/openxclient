@@ -799,8 +799,10 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   [M] One search for People without filters found exactly the four objects with `Type` `Human`, one of them never above 0.26: the
   likelihood is ignored, as the document says. Four objects with `HumanFace` only were not among the results, though the document
   puts that class under People ([U] why).
+  Our search (`metasearch.rs`) takes the classes and categories of that document with two differences: `Speed` alone makes no vehicle (cameras send it
+  for everything that moves), and faces are a kind of their own. [M] 24 hours of one quiet camera were searched in 0.5 s. [U] busy scenes, several cameras with metadata at once, vehicles.
   `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
-  The page of a metadata device shows it; what may follow: `docs\plans\metadata-viewer.md`.
+  What may follow: `docs\plans\metadata-search.md`.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the

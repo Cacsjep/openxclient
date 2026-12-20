@@ -11,6 +11,7 @@ import { tally } from './stats.js';
 import { paintMask, coverAgain, liftable, LIFT_FOR } from './privacy.js';
 import { readBookmarks, bookmarkCard } from './bookmarks.js';
 import { readLocks, lockCard } from './locks.js';
+import { findCard } from './metasearch.js';
 
 const HAS_CODECS = typeof window !== 'undefined' && 'VideoDecoder' in window && 'EncodedVideoChunk' in window;
 const BEHIND = 45; // pictures a decoder may be behind before it starts afresh at a key frame
@@ -449,7 +450,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let data = null; // of readRows: more than is in sight, kept until newer came
   let books = { list: [], may: new Map() }; // of readBookmarks, for the same part as `data`
   let locks = { list: [], may: new Map() }; // of readLocks: one entry per row an evidence lock holds
-  let cardOf = null; // the bookmark or evidence lock whose card shows
+  let search = null; // of a metadata search: { spans: camera → [[from, to]], finds, not: the cameras that cannot be searched }
+  let cardOf = null; // the bookmark, evidence lock or find whose card shows
   let asked = '';
   let window_ = 0;
   let loadTimer = null;
@@ -487,6 +489,8 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     const id = String(rows[i].id).toLowerCase();
     let best = null;
     for (const b of [...books.list, ...locks.list]) if (b.camera === id && Math.abs(x(b.at) - px) <= 7 && (!best || Math.abs(x(b.at) - px) < Math.abs(x(best.at) - px))) best = b;
+    // A find lies under the badges; of two at one place the shorter, as the longer one can be pressed beside it.
+    if (!best) for (const f of search?.finds || []) if (f.camera === id && x(f.from) - 3 <= px && px <= Math.max(x(f.to), x(f.from) + 4) + 3 && (!best || f.to - f.from < best.to - best.from)) best = f;
     return best;
   };
   /** Shows the card of a bookmark beside its icon, or hides it. */
@@ -495,13 +499,13 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     cardOf = b;
     if (!b) { card.hidden = true; card.replaceChildren(); card.remove(); return; }
     const row = rows.find((r) => String(r.id).toLowerCase() === b.camera);
-    card.replaceChildren((b.kind === 'lock' ? lockCard : bookmarkCard)(b, rows.length > 1 ? row?.name : ''));
+    card.replaceChildren((b.find ? findCard : b.kind === 'lock' ? lockCard : bookmarkCard)(b, rows.length > 1 ? row?.name : ''));
     card.hidden = false;
     // On the page itself, above the timeline: the timeline cuts off what sticks out of it.
     document.body.append(card);
     const box = canvas.getBoundingClientRect();
     card.style.left = `${Math.max(4, Math.min(innerWidth - card.offsetWidth - 4, box.left + x(b.at) - card.offsetWidth / 2))}px`;
-    card.style.top = `${Math.max(4, box.top - card.offsetHeight - 6)}px`;
+    card.style.bottom = `${innerHeight - box.top + 6}px`; // it grows upwards when the picture of a find comes
   };
   function lay() {
     const s = shape();
@@ -598,8 +602,36 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
       drawRuns(ctx, data, mine?.bars, x, w, y, s.bar, rec);
       drawRuns(ctx, data, mine?.stripes, x, w, y, s.bar, motion);
       drawSound(ctx, data, mine, x, w, y, s.bar, colour('--tl-sound'));
+      // Where it was searched the row is quiet, so that the finds stand out (owner's decision); hatched where it could not be.
+      const id = String(r.id).toLowerCase();
+      const alpha = ctx.globalAlpha;
+      for (const [from, to] of search?.spans.get(id) || []) {
+        const [a, b] = [Math.max(0, x(from)), Math.min(w, x(to))];
+        if (b <= a) continue;
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = colour('--tl-quiet');
+        ctx.fillRect(a, y, b - a, s.bar);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = search.not.has(id) ? lane : laneOn;
+        ctx.fillRect(a, y, b - a, s.bar);
+        if (!search.not.has(id)) continue;
+        ctx.strokeStyle = colour('--tl-tick');
+        ctx.beginPath();
+        for (let q = Math.ceil(a / 7) * 7; q + s.bar < b; q += 7) { ctx.moveTo(q, y + s.bar); ctx.lineTo(q + s.bar, y); }
+        ctx.stroke();
+      }
       ctx.restore();
     });
+    // The finds of a metadata search: a bar over the row, as long as the object was seen.
+    for (const f of search?.finds || []) {
+      const i = rows.findIndex((r) => String(r.id).toLowerCase() === f.camera);
+      const [a, z] = [x(f.from), Math.max(x(f.to), x(f.from) + 4)];
+      if (i < 0 || z < 0 || a > w) continue;
+      ctx.globalAlpha = one && rows[i].id !== chosen ? 0.5 : 1;
+      ctx.fillStyle = colour(f === cardOf ? '--tl-text' : '--tl-find');
+      ctx.beginPath(); ctx.roundRect(a, TOP + i * s.pitch - 1, z - a, s.bar + 2, 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     // The span marked for an export: tinted over all rows, with a bracket at each end.
     if (span_.from !== null || span_.to !== null) {
       const [a, b] = [span_.from, span_.to].map((time) => (time === null ? null : Math.round(x(time))));
@@ -800,6 +832,12 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     bookmarkRights(id) { return books.may.get(String(id || '').toLowerCase()) || null; },
     /** What the user may do with the evidence locks of a camera ({add, delete}), or null while it is not known. */
     lockRights(id) { return locks.may.get(String(id || '').toLowerCase()) || null; },
+    /** What a metadata search draws (metasearch.js), or null. */
+    searched(what) { search = what; if (cardOf?.find && !what?.finds.includes(cardOf)) showCard(null); paint(); },
+    /** The time in sight that can have recordings (where they begin is known of one camera only), and how long all that is in sight is. */
+    range() { const from = Math.max((rows.length === 1 && first) || 0, centre() - span / 2); return { from, to: Math.max(from, Math.min(Date.now(), centre() + span / 2)), span }; },
+    /** Where a time lies from the left edge, with `room` kept to both sides and to the names. */
+    place(time, room) { return Math.max((shape().named ? 160 : 0) + room, Math.min(width() - room, x(time))); },
     /** Reads the rows, bookmarks and evidence locks again (after a bookmark was added, changed or deleted). */
     reload() { showCard(null); books = { list: [], may: new Map() }; locks = { list: [], may: new Map() }; load(true); }, // a lifted lock or deleted bookmark never stays drawn
     destroy() { dead = true; card.remove(); clearInterval(fresh); clearTimeout(loadTimer); clearTimeout(again); seekSoon.end(); clearTimeout(settle); sized?.disconnect(); if (raf) cancelAnimationFrame(raf); },

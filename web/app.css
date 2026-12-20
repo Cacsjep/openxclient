@@ -863,7 +863,8 @@
   .vw-jump > i { display: inline-flex; } .vw-jump svg { width: auto; height: 18px; fill: currentColor; pointer-events: none; }
   .vw-jumps { position: relative; width: var(--ctl-s); } .vw-jumps svg { width: 16px; height: 16px; fill: currentColor; transform: rotate(-90deg); pointer-events: none; }
   .vw-jumps::before { content: ''; position: absolute; top: 7px; bottom: 7px; left: 0; width: 1px; background: var(--sep); } .vw-jumps:first-child::before { left: auto; right: 0; }
-  @container vw-main (max-width: 380px) { .vw-jump { width: 80px; } }
+  .vw-jump.find { width: 124px; } .vw-jump:disabled { opacity: .45; cursor: default; } .vw-row:not(.two, .stack):has(.vw-jump.find) { grid-template-columns: minmax(0, 1fr) 384px minmax(0, 1fr); }
+  @container vw-main (max-width: 380px) { .vw-jump { width: 80px; } .vw-jump.find { width: 96px; } .vw-jump.find > i { display: none; } }
   /* Play with the speed as an arc round it (playdial.js). */
   .vw-dial { position: relative; flex: none; width: 56px; height: 56px; }
   .vw-play { position: absolute; left: 10px; top: 10px; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: var(--fg, var(--text)); color: var(--on-fg); cursor: pointer; } .vw-play svg { width: 20px; height: 20px; fill: currentColor; pointer-events: none; }
@@ -1026,7 +1027,27 @@
   .tline[data-names='no'] .tl-names { display: none; }
   .tl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
   .tline.panning .tl-canvas { cursor: grabbing; }
-  .tline { --tl-book: var(--accent); --tl-lock: var(--orange); }
+  .tline { --tl-book: var(--accent); --tl-lock: var(--orange); --tl-find: var(--green); --tl-quiet: var(--panel); }
+  /* A metadata search: its button beside Play, its card, what lies over the timeline, the card of a find. */
+  .vw-ctl .ms-open svg { width: 18px; height: 18px; } .vw-ctl .ms-open > span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ms-open.on { gap: 6px; color: var(--green); background: color-mix(in srgb, var(--green) 18%, var(--surface)); }
+  .vw-line { position: relative; }
+  .ms-here { position: absolute; z-index: 2; top: -36px; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; transform: translateX(-50%); background: var(--green); color: var(--panel); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 4px 16px rgba(0, 0, 0, .4); cursor: pointer; } .ms-here[hidden] { display: none; }
+  .ms-here:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ms { box-sizing: border-box; width: min(380px, calc(100vw - 16px)); padding: 14px; overflow: auto; flex-direction: column; gap: 12px; } .ms:popover-open, .ms.ak-pop-fixed:not([hidden]) { display: flex; } .ms > * { flex: none; }
+  .ms-head { display: flex; align-items: center; } .ms-head h2 { flex: 1; margin: 0; font-size: 15px; }
+  .ms-what { display: flex; flex-direction: column; gap: 14px; } .ms-what[hidden], .ms-worn[hidden], .ms-none[hidden], .ms-warn[hidden], .ms-whys[hidden], .ms-pic[hidden] { display: none; }
+  .ms-what > .pill { align-self: stretch; justify-content: center; }
+  .ms-worn { display: flex; flex-direction: column; gap: 7px; } .ms-worn > .cap { margin: 0; font-size: 12px; color: var(--sec); } .ms-worn > .ms-colours + .cap { margin-top: 5px; }
+  .ms-colours { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; }
+  .ms-colour { aspect-ratio: 1; padding: 0; border: 1px solid color-mix(in srgb, var(--text) 35%, transparent); border-radius: 50%; background: var(--c); cursor: pointer; } .ms-colour[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; } .ms-colour:focus-visible { box-shadow: 0 0 0 2px var(--text); }
+  .ms-warn { border-radius: 10px; background: color-mix(in srgb, var(--orange) 14%, transparent); }
+  .ms-warn-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--orange); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; } .ms-warn-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; } .ms-warn-head > .grow { flex: 1; }
+  .ms-warn-head svg { display: block; width: 16px; height: 16px; fill: currentColor; } .ms-arrow svg { transform: rotate(90deg); } [aria-expanded='true'] > .ms-arrow svg { transform: rotate(-90deg); }
+  .ms-whys { display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow: auto; padding: 2px 10px 10px; font-size: 13px; }
+  .ms-why { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; } .ms-why > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ms-why > .sec { grid-row: 2; } .ms-why > .pill { grid-area: 1 / 2 / span 2; align-self: center; }
+  .ms-none { padding: 6px 4px 10px; font-size: 13px; text-align: center; }
+  .ms-find { width: 240px; } .ms-pic { position: relative; margin-bottom: 4px; border-radius: 6px; overflow: hidden; } .ms-pic img { display: block; width: 100%; } .ms-pic i { position: absolute; box-sizing: border-box; border: 2px solid #5ee08f; border-radius: 2px; }
   /* The list of evidence locks: one row each, the lock in the colour of its badge. */
   dialog.ak-dialog:has(.el-list) { width: min(520px, calc(100vw - 32px)); max-width: none; }
   .el-list { display: flex; flex-direction: column; gap: 2px; max-height: min(65vh, 600px); overflow: auto; margin-top: 8px; }

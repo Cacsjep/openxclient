@@ -59,6 +59,29 @@ changed or deleted is in Activity.
 
 ![The bookmarks of the cameras shown, with a search, the camera and the period](../../../assets/screens/bookmark-search.png)
 
+## Metadata search
+
+Cameras with analytics recognise people, vehicles or faces and send that as metadata. The button with the person and the
+magnifier, left of Play, searches it. What it finds is drawn as green bars on the rows of the timeline.
+
+1. Show the time you are interested in on the timeline: that is what is searched, 7 days at most.
+2. Press the button and choose **People**, **Vehicles** or **Faces**, and how sure the camera has to be at least. For people
+   you can also choose colours of the clothing.
+3. Press **Search**. The finds appear while it searches, the newest first. **✕** beside the button stops the search, and
+   takes it away when it is done.
+
+- Point at a bar for a small picture and what the camera said. Press it to go there.
+- **Previous find** and **Next find** beside Play go from one to the next.
+- Other kinds, colours or another sureness show at once, without a new search.
+- Where it was searched, recordings and motion are gray. Move the timeline and **Search here too** searches the rest.
+
+A camera can be searched when it has a metadata device in Milestone that is enabled and recorded, and when you may play
+it. The card says which cameras of the view cannot be searched, and why. A camera that sends objects without saying
+what they are finds nothing. For a camera with a [privacy mask](../live/#privacy-masks) there is no small picture.
+
+You can run two searches at once, each for 10 minutes at most. A search is written to Activity as "Metadata searched"
+with the cameras and the time.
+
 ## Evidence locks
 
 An **evidence lock** keeps recordings of one or more cameras from being deleted when their retention time is over, as

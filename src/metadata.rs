@@ -31,11 +31,11 @@ const NAME: usize = 40;
 /// How many of these requests one user may have under way.
 const PER_USER: usize = 2;
 
-const LOCKED: &str = "Milestone does not allow you to play recordings of this time.";
+pub(crate) const LOCKED: &str = "Milestone does not allow you to play recordings of this time.";
 
 static BUSY: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
 
-/// A request under way. Dropping it frees its place.
+/// A request or a search (metasearch.rs) under way. Dropping it frees its place.
 pub struct Seat(String);
 
 impl Seat {
@@ -131,7 +131,7 @@ fn packet(time: i64, data: &[u8]) -> Value {
     json!({ "time": time, "size": data.len(), "xml": text, "cut": cut, "event": held.event, "objects": held.objects })
 }
 
-async fn connect(live: &Live, token: &UserToken, device: &str) -> Result<Client, String> {
+pub(crate) async fn connect(live: &Live, token: &UserToken, device: &str) -> Result<Client, String> {
     let r = live.place_of("metadata", device).await.map_err(|(_, text)| text)?.recorder;
     let own = OwnToken::get(token).await?;
     let (addresses, _) = live.recorders.addresses(&r).await?;

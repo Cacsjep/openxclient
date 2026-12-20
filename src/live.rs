@@ -2349,6 +2349,8 @@ pub(crate) mod tests {
         pub heard: Vec<u64>,
         /// What the metadata device recorded: the times of the packets of every group. With none the connection is closed.
         pub packets: Vec<Vec<u64>>,
+        /// The XML of the packet of a time, when it is not the usual one.
+        pub packet_xml: Option<fn(u64) -> String>,
         pub group_pictures: u64,
         /// What was asked on connections for recordings ("goto 1000", "next"), and how many are open.
         pub asked: Vec<String>,
@@ -2392,7 +2394,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2663,7 +2665,7 @@ pub(crate) mod tests {
                     let at = script.packets.iter().rposition(|g| g[0] <= number("time")).unwrap_or(0);
                     let start = |n: usize| script.packets[n.min(script.packets.len() - 1)][0];
                     let xml = "<m><Frame><Object><Class><Type>Human</Type></Class></Object></Frame></m>";
-                    let packets: Vec<Vec<u8>> = if start(at) < script.locked_before { vec![video(0x0001, true, start(at), b"\xFF\xD8 LOCKED")] } else { script.packets[at].iter().map(|t| metadata(*t, xml)).collect() };
+                    let packets: Vec<Vec<u8>> = if start(at) < script.locked_before { vec![video(0x0001, true, start(at), b"\xFF\xD8 LOCKED")] } else { script.packets[at].iter().map(|t| metadata(*t, &script.packet_xml.map_or(xml.to_string(), |of| of(*t)))).collect() };
                     group(number("requestid") as u32, start(at.saturating_sub(1)), start(at), start(at + 1), "", &packets)
                 };
                 if socket.write_all(&out).await.is_err() {

@@ -1,7 +1,7 @@
 # Plan: metadata search in the Archive
 
 State: the look is shown in `metadata-search-draft.html` (open it in a browser, all its data is made up) and the owner said to
-start, 2026-12-20. Nothing is built. It takes the place of step 3 of `metadata-viewer.md`.
+start, 2026-12-20. Step 1 is built, step 2 is next. It takes the place of step 3 of `metadata-viewer.md`.
 
 **Goal.** Find people, vehicles and faces that the cameras recognised, drawn as bars on the timeline of the Archive: no list
 of results. Only reading, only documented protocols. Labels [M], [D], [U] as in `AGENTS.md`.

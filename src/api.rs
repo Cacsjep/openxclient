@@ -46,6 +46,7 @@ mod bookmarks;
 mod locks;
 mod dashboards;
 mod maps;
+mod metasearch;
 mod smartmap;
 pub(crate) mod terms;
 mod tileservers;
@@ -382,6 +383,7 @@ pub struct AppState {
     pub archive: Arc<crate::archive::Archive>,
     /// The microphones that are listened to.
     pub sounds: Arc<crate::sound::Sounds>,
+    pub searches: Arc<crate::metasearch::Searches>,
     /// Recordings that are written to files, and the files that wait for their download.
     pub exports: Arc<crate::export::Exports>,
     /// Moving PTZ cameras.
@@ -3546,6 +3548,9 @@ pub fn routes() -> Router<App> {
         .route("/api/locks", get(locks::list).post(locks::create))
         .route("/api/locks/{id}", delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
+        .route("/api/archive/search", get(metasearch::search))
+        .route("/api/archive/search/check", get(metasearch::check))
+        .route("/api/archive/search/picture", get(metasearch::picture))
         .route("/api/exports", get(viewing::exports).post(viewing::start_export))
         .route("/api/exports/{id}", delete(viewing::remove_export))
         .route("/api/exports/{id}/file", get(viewing::export_file))
@@ -3894,6 +3899,7 @@ mod tests {
             archive: crate::archive::Archive::new(live.clone()),
             exports: crate::export::Exports::new(live.clone(), std::env::temp_dir().join(format!("oxc-test-exports-{name}"))),
             sounds: crate::sound::Sounds::new(live.clone()),
+            searches: crate::metasearch::Searches::new(live.clone()),
             ptz: crate::ptz::Ptz::new(live.clone()),
             wall: crate::wall::Wall::new(store.clone(), conn.clone()),
             live,
@@ -8283,6 +8289,69 @@ mod tests {
         // Another site, and a camera the user may not see.
         assert_eq!(open(CAM1, "?recorded=1", "http://other.example".into()).await, 403);
         assert_eq!(open(CAM2, "?recorded=1", own).await, 403);
+    }
+
+    #[tokio::test]
+    async fn a_metadata_search_says_which_cameras_cannot_be_searched_and_is_for_who_may_play_them() {
+        use futures::StreamExt;
+        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error as WsError, Message};
+        const DEVICE: &str = "dddddddd-0000-4000-8000-000000000002";
+        // What Milestone relates to the camera, whether the device is enabled, and the rights on it.
+        let state = Arc::new(Mutex::new((true, true, 17u64)));
+        let says = state.clone();
+        let milestone = stand_in(move |head, _| {
+            let path = head.split(' ').nth(1).unwrap_or("");
+            let on = |id: &str, mask: u64| (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": id, "mask": mask }] } }).to_string());
+            let (related, enabled, mask) = *says.lock().unwrap();
+            match path.trim_start_matches("/api/rest/v1/") {
+                "/API/IDP/connect/token" => (200, TOKEN.into()),
+                "sites" => (200, json!({ "array": [{ "name": "Site" }] }).to_string()),
+                "securitynamespaces" => {
+                    let of = |kind: &str| json!({ "id": format!("ns-{kind}"), "resourceType": kind, "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "PLAYBACK", "securityMask": 16 }] });
+                    (200, json!({ "array": [of("cameras"), of("metadata")] }).to_string())
+                }
+                "effectivePermissions/ns-cameras" => on(CAM1, 17),
+                "effectivePermissions/ns-metadata" => on(DEVICE, mask),
+                p if p.starts_with(&format!("cameras/{CAM1}/clientSettings")) => (200, json!({ "array": [{ "related": if related { json!([{ "type": "microphones", "id": CAM2 }, { "type": "metadata", "id": DEVICE }]) } else { json!([]) } }] }).to_string()),
+                p if p.starts_with(&format!("metadata/{DEVICE}")) => (200, json!({ "data": { "id": DEVICE, "name": "Gate metadata", "enabled": enabled, "recordingEnabled": true } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("metadata-search", Some(&milestone), true).await;
+        sign_in(&app, "ann-tok", "ann", false, &milestone);
+        let me = [("Cookie", "oxc_session=ann-tok")];
+        let check = |cameras: String| async move { ask_json(at, "GET", &format!("/api/archive/search/check?cameras={cameras}&from=1000&to=2000"), &me, "").await };
+        let not = |why: &str, said: &str, device: Value| json!({ "not": [{ "camera": CAM1, "why": why, "said": said, "device": device }] });
+        // Where the device recorded is not known here (no recording server): the search may try.
+        assert_eq!(check(CAM1.into()).await, (200, json!({ "not": [] })));
+        for ((related, enabled, mask), answer) in [((true, true, 1), not("right", "You may not play its metadata", Value::Null)), ((true, false, 17), not("off", "Metadata device is disabled", json!(DEVICE))), ((false, true, 17), not("none", "No metadata device", Value::Null))] {
+            *state.lock().unwrap() = (related, enabled, mask);
+            app.conn.invalidate();
+            assert_eq!(check(CAM1.into()).await, (200, answer));
+        }
+        let other = check(CAM2.into()).await.1;
+        assert_eq!(other["not"][0]["why"], "right", "a camera the user may not play: {other}");
+        // Not without cameras, for a time that is none, or for longer than a timeline.
+        for bad in ["cameras=&from=1&to=2".to_string(), format!("cameras={CAM1}&from=2&to=1"), format!("cameras={CAM1}&from=1"), format!("cameras={CAM1}&from=1&to=604800002")] {
+            assert_eq!(ask(at, "GET", &format!("/api/archive/search/check?{bad}"), &me, "").await.0, 400, "{bad}");
+        }
+        assert_eq!(ask(at, "GET", &format!("/api/archive/search/picture?camera={CAM2}&time=5"), &me, "").await, (403, NO_PLAYBACK.into()));
+        // The socket: only from the page itself; it says why a camera was not searched, and that it is done.
+        let request = |origin: String| {
+            let mut request = format!("ws://{at}/api/archive/search?cameras={CAM1}&from=1000&to=2000").into_client_request().unwrap();
+            request.headers_mut().insert("Origin", origin.parse().unwrap());
+            request.headers_mut().insert("Cookie", "oxc_session=ann-tok".parse().unwrap());
+            request
+        };
+        assert!(matches!(tokio_tungstenite::connect_async(request("http://other.example".into())).await, Err(WsError::Http(r)) if r.status() == 403));
+        let (mut ws, _) = tokio_tungstenite::connect_async(request(format!("http://{at}"))).await.unwrap();
+        let mut words = vec![];
+        while let Some(Ok(message)) = ws.next().await {
+            if let Message::Text(text) = message {
+                words.extend(serde_json::from_str::<Value>(text.as_str()).ok());
+            }
+        }
+        assert_eq!(words, [json!({ "type": "done", "camera": 0, "time": 1000, "none": true, "said": "No metadata device", "found": 0, "unnamed": 0 }), json!({ "type": "session", "state": "end", "text": "" })]);
     }
 
     #[tokio::test]

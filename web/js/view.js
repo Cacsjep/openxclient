@@ -11,6 +11,7 @@ import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText } from './archive.js';
 import { bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
+import { metadataSearch } from './metasearch.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
@@ -246,12 +247,25 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const jumpIcon = (j, dir) => (j.id === 'picture' ? (dir > 0 ? I.stepOn : I.stepBack) : j.id === 'recording' ? (dir > 0 ? I.seqOn : I.seqBack) : dir > 0 ? I.jumpOn : I.jumpBack);
   const jumpKey = (j, dir) => (j.key === undefined ? '' : `${j.key}${dir > 0 ? '→' : '←'}`);
   const jumpBtns = [-1, 1].map((dir) => {
-    const goBtn = h('button', { class: 'vw-jump', type: 'button', onclick: () => jump(jumpBy, dir) });
+    const goBtn = h('button', { class: 'vw-jump', type: 'button', onclick: () => (meta.on ? meta.hop(dir, session.now(), !!session.playing) : jump(jumpBy, dir)) });
     const moreBtn = h('button', { class: 'vw-jumps', type: 'button', 'aria-haspopup': 'menu', 'aria-label': dir > 0 ? 'Other jumps on' : 'Other jumps back', 'data-tip': dir > 0 ? 'Other jumps on' : 'Other jumps back, play backwards', onclick: () => jumpMenu(dir), prop: { innerHTML: I.chevron } });
     return { dir, goBtn, el: h('div', { class: 'vw-split', role: 'group' }, dir > 0 ? [goBtn, moreBtn] : [moreBtn, goBtn]) };
   });
+  // The metadata search (metasearch.js): while one is shown these buttons go from find to find.
+  const meta = metadataSearch({ cameras: () => rowsShown(), goTo: (ids, time) => goTo(ids, time), changed: () => { const as = `${meta.on} ${meta.any}`; if (as !== jumpsAs) { jumpsAs = as; paintJumps(); } } });
+  let jumpsAs = '';
   function paintJumps() {
     for (const { dir, goBtn } of jumpBtns) {
+      goBtn.classList.toggle('find', meta.on);
+      goBtn.disabled = meta.on && !meta.any;
+      if (meta.on) {
+        const name = dir > 0 ? 'Next find' : 'Previous find';
+        const way = h('i', { prop: { innerHTML: dir > 0 ? I.seqOn : I.seqBack } });
+        goBtn.replaceChildren(...(dir > 0 ? [h('span', {}, name), way] : [way, h('span', {}, name)]));
+        goBtn.setAttribute('aria-label', name);
+        delete goBtn.dataset.tip;
+        continue;
+      }
       const key = jumpKey(jumpBy, dir);
       const label = `${jumpLabel(jumpBy, dir)}${jumpBy.id === 'recording' ? '' : dir > 0 ? ' on' : ' back'}${key ? ` (${key})` : ''}`;
       const icon = jumpIcon(jumpBy, dir);
@@ -294,7 +308,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const locksCount = h('span', {});
   const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
   // What belongs to a time is on the left, Play under the time in the middle, what is taken out of the system on the right.
-  const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn);
+  const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn, meta.button, meta.stop);
   const midCtl = h('div', { class: 'vw-ctl mid' }, jumpBtns[0].el, dial.el, jumpBtns[1].el);
   const rightCtl = h('div', { class: 'vw-ctl right' }, retrieveBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
@@ -1053,6 +1067,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     shutPick?.();
+    meta.of(null);
     line?.destroy();
     session = line = null;
     cells = [];
@@ -1444,12 +1459,13 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const first = firstOf.get(c.cam.id);
         if (first.player) { c.same = first; c.player = first.player; c.mirror = mirrorOf(c, first); c.box.prepend(c.mirror.el); } else c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), `Not played: recordings are played for ${playMost} cameras at once, and this view has ${once.length}.`));
       }
-      line = timeline({ now: () => session.now(), seek: (time, exact) => { moved(); session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => (b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks(), pick: (b) => pickTime(b) });
+      line = timeline({ now: () => session.now(), seek: (time, exact) => { moved(); session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => (b.find ? goTo([b.camera], b.at) : b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks(), pick: (b) => pickTime(b) });
       // A row per camera that is played, in the order of the cells.
       lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
       line.cameras(rowsShown());
       countLocks();
-      fill(lineBox, line.el);
+      fill(lineBox, line.el, meta.here);
+      meta.of(line);
       const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
       frame = requestAnimationFrame(tick);
     }
@@ -1750,6 +1766,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const playing = session.clock.playing;
     paintDial();
     line.follow();
+    meta.follow();
     const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : '';
     const text = clockNote || line.error || none;
     if (said.textContent !== text && !said.dataset.own) said.textContent = text;

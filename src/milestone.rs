@@ -1687,11 +1687,11 @@ impl Milestone {
         Ok(out)
     }
 
-    /// The microphones a camera is related to (its client settings, where the Management Client keeps them), in their order.
-    pub async fn related_microphones(&self, camera: &str) -> Res<Vec<String>> {
+    /// The devices of one kind ("microphones", "metadata") a camera is related to (its client settings, where the Management Client keeps them), in their order.
+    pub async fn related_devices(&self, camera: &str, kind: &str) -> Res<Vec<String>> {
         let read = self.look_up(&format!("cameras/{camera}/clientSettings")).await?;
         let related = list(&read).first().and_then(|c| c["related"].as_array()).cloned().unwrap_or_default();
-        Ok(related.iter().filter(|d| d["type"] == "microphones").filter_map(|d| uuid::Uuid::parse_str(d["id"].as_str()?).ok()).map(|id| id.to_string()).take(10).collect())
+        Ok(related.iter().filter(|d| d["type"] == kind).filter_map(|d| uuid::Uuid::parse_str(d["id"].as_str()?).ok()).map(|id| id.to_string()).take(10).collect())
     }
 
     /// The name of a microphone that is enabled and that this login may read; None for any other.
@@ -1699,6 +1699,15 @@ impl Milestone {
         match self.look_up(&format!("microphones/{id}")).await {
             Ok(v) if v["data"]["enabled"] == false => Ok(None),
             Ok(v) => Ok(Some([s(&v["data"], "displayName"), s(&v["data"], "name")].into_iter().find(|n| !n.is_empty()).unwrap_or_else(|| id.to_string()))),
+            Err(e) if matches!(e.status, Some(403 | 404)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Whether a metadata device is enabled and whether its recording is switched on; None when this login may not read it, or it is gone.
+    pub async fn metadata_device(&self, id: &str) -> Res<Option<(bool, bool)>> {
+        match self.look_up(&format!("metadata/{id}")).await {
+            Ok(v) => Ok(Some((v["data"]["enabled"] != false, v["data"]["recordingEnabled"] != false))),
             Err(e) if matches!(e.status, Some(403 | 404)) => Ok(None),
             Err(e) => Err(e),
         }
@@ -2220,8 +2229,13 @@ impl Milestone {
     /// Whether this login may play what a metadata device recorded, and with `sequences` look up where it
     /// recorded. An error is "not known".
     pub(crate) async fn may_play_metadata(&self, device: &str, sequences: bool) -> Res<bool> {
+        Ok(self.playable_metadata(sequences).await?.is_none_or(|ids| ids.contains(&device.to_lowercase())))
+    }
+
+    /// The metadata devices of which that is so (ids in small letters); None: all.
+    pub(crate) async fn playable_metadata(&self, sequences: bool) -> Res<Option<std::collections::HashSet<String>>> {
         let rights: &[&str] = if sequences { &["GENERIC_READ", "PLAYBACK", "READ_SEQUENCES"] } else { &["GENERIC_READ", "PLAYBACK"] };
-        Ok(self.allowed("metadata", rights).await?.is_none_or(|ids| ids.contains(&device.to_lowercase())))
+        self.allowed("metadata", rights).await
     }
 
     /// The devices of one kind (ids in small letters) on which this login has all of these rights now;

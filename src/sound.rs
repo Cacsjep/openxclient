@@ -45,13 +45,13 @@ const EDGE: Duration = Duration::from_secs(1);
 const NO_LONGER: &str = "The sound has ended: you are signed out, or Milestone no longer allows you to listen to this microphone.";
 
 /// What was read, when, and after how many changes of the configuration.
-type Known<T> = Mutex<HashMap<String, (T, std::time::Instant, u64)>>;
+pub(crate) type Known<T> = Mutex<HashMap<String, (T, std::time::Instant, u64)>>;
 
-fn known<T: Clone>(all: &Known<T>, key: &str, changes: u64) -> Option<T> {
+pub(crate) fn known<T: Clone>(all: &Known<T>, key: &str, changes: u64) -> Option<T> {
     all.lock().unwrap().get(key).filter(|(_, at, of)| at.elapsed() < KNOWN_FOR && *of == changes).map(|(value, ..)| value.clone())
 }
 
-fn know<T>(all: &Known<T>, key: String, value: T, changes: u64) {
+pub(crate) fn know<T>(all: &Known<T>, key: String, value: T, changes: u64) {
     let mut all = all.lock().unwrap();
     if all.len() >= KNOWN_AT_MOST {
         all.retain(|_, (_, at, of)| at.elapsed() < KNOWN_FOR && *of == changes);
@@ -101,7 +101,7 @@ impl Sounds {
         let related = match known(&self.related, camera, changes) {
             Some(related) => related,
             None => {
-                let read = self.live.conn.need()?.related_microphones(camera).await?;
+                let read = self.live.conn.need()?.related_devices(camera, "microphones").await?;
                 know(&self.related, camera.to_string(), read.clone(), changes);
                 read
             }

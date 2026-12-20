@@ -1,0 +1,749 @@
+//! Metadata search (AGENTS.md 4.5.5, 6.13): the people, vehicles and faces cameras recognised, found in what their
+//! metadata devices recorded, for the timeline of the Archive.
+//!
+//! Milestone has no search of its own for this: its recording servers only keep the packets. So the packets of the time
+//! asked for are read, newest first, as metadata.rs does, and all packets of one object become one find. The fields are
+//! those of Milestone's public document "Metadata Search integration". Nothing is kept: the finds go to the page, which
+//! filters them.
+//!
+//! To the browser, text: `{"type":"finds","camera":n,"finds":[…]}`, `{"type":"at","camera":n,"time":ms}` (searched from the
+//! end of the time down to there), `{"type":"done","camera":n,"time":ms,"none":…,"said":…,"found":n,"unnamed":n}`
+//! (`none`: there is nothing to search of it), and
+//! `{"type":"session","state":"end"|"ended"|"refused","text":…}` last. `camera` counts the cameras asked for.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use bytes::Bytes;
+use futures::future::BoxFuture;
+use futures::StreamExt;
+use roxmltree::{Document, Node};
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, Semaphore};
+use tokio::time::{timeout, Instant};
+
+use crate::imageserver::{self, Client, Event, Picture};
+use crate::live::{self, Allowed, Browser, Live, Out};
+use crate::metadata::{self, Seat};
+use crate::milestone::{Milestone, MsError};
+use crate::ptz::UserToken;
+use crate::recorders::{child, OwnToken};
+use crate::sound::{know, known, Known};
+
+/// An object that is not named for this long has gone: the same number after it is another one.
+const GAP_MS: i64 = 10_000;
+/// Cameras of one search read at once, and connections of all searches together.
+const AT_ONCE: usize = 4;
+static LINES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(16));
+/// A search ends after this, and waits this long for one answer of a recording server.
+const WITHIN: Duration = Duration::from_secs(600);
+const ANSWER_WITHIN: Duration = Duration::from_secs(20);
+/// A connection that breaks is opened again this often for one device.
+const TRIES: usize = 3;
+/// Finds of one camera, objects followed at the same time, and the length of an object's number.
+const FINDS: usize = 5000;
+const TRACKS: usize = 1000;
+const ID_LENGTH: usize = 64;
+/// A larger packet is not looked into.
+const XML_AT_MOST: usize = 512 * 1024;
+/// How often the page hears how far a camera is.
+const WORD_EVERY: Duration = Duration::from_millis(200);
+
+const NO_LONGER: &str = "The search has ended: you are signed out, or Milestone no longer allows you to play these recordings.";
+const TOO_LONG: &str = "The search took too long and was stopped. Search a shorter time.";
+const TOO_MANY: &str = "More was found than is shown. Search a shorter time.";
+
+// ---------- what a packet says
+
+/// The kinds that are searched for, in the order of `Seen::sure`.
+const KINDS: [&str; 3] = ["person", "vehicle", "face"];
+
+/// The kind a class belongs to. Milestone counts faces as people; here they are a kind of their own (owner's decision).
+fn kind_of(class: &str) -> Option<usize> {
+    Some(match class.to_ascii_lowercase().as_str() {
+        "human" | "person" | "people" => 0,
+        // "Vehical" is how ONVIF's own list spells it.
+        "vehical" | "vehicle" | "bicycle" | "bike" | "licenseplate" | "bus" | "car" | "truck" | "motorcycle" => 1,
+        "face" | "humanface" => 2,
+        _ => return None,
+    })
+}
+
+/// The colours of clothes with their values, from Milestone's document.
+const COLOURS: [(&str, [f32; 3]); 12] = [
+    ("beige", [245.0, 245.0, 220.0]), ("black", [0.0, 0.0, 0.0]), ("blue", [0.0, 0.0, 255.0]), ("brown", [153.0, 102.0, 51.0]), ("gray", [128.0, 128.0, 128.0]), ("green", [0.0, 128.0, 0.0]),
+    ("orange", [255.0, 165.0, 0.0]), ("pink", [255.0, 192.0, 203.0]), ("purple", [128.0, 0.0, 128.0]), ("red", [255.0, 0.0, 0.0]), ("white", [255.0, 255.0, 255.0]), ("yellow", [255.0, 255.0, 0.0]),
+];
+type Tally = [f32; COLOURS.len()];
+
+/// The named colour nearest to a value of red, green and blue ("Colour metric": the distance weighted by how much red there is).
+fn nearest(rgb: [f32; 3]) -> usize {
+    let far = |of: [f32; 3]| {
+        let red = (rgb[0] + of[0]) / 2.0;
+        let d: [f32; 3] = std::array::from_fn(|i| (rgb[i] - of[i]).powi(2));
+        (2.0 + red / 256.0) * d[0] + 4.0 * d[1] + (2.0 + (255.0 - red) / 256.0) * d[2]
+    };
+    (0..COLOURS.len()).min_by(|a, b| far(COLOURS[*a].1).total_cmp(&far(COLOURS[*b].1))).unwrap_or(0)
+}
+
+fn all<'a, 'i: 'a>(node: Node<'a, 'i>, name: &'static str) -> impl Iterator<Item = Node<'a, 'i>> {
+    node.children().filter(move |n| n.is_element() && n.tag_name().name() == name)
+}
+
+fn down<'a, 'i>(node: Node<'a, 'i>, path: &[&'static str]) -> Option<Node<'a, 'i>> {
+    path.iter().try_fold(node, |n, name| all(n, name).next())
+}
+
+fn number(text: Option<&str>) -> Option<f32> {
+    text?.trim().parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// A likelihood, an attribute or an element beside it, from 0 to 1.
+fn likelihood(node: Node, beside: Option<Node>) -> Option<f32> {
+    let said = number(node.attribute("Likelihood")).or_else(|| number(child(beside?, "Likelihood").as_deref()))?;
+    Some(if said > 1.0 { said / 100.0 } else { said }.clamp(0.0, 1.0))
+}
+
+/// Adds the colours of a piece of clothing, each with its likelihood.
+fn colours(of: Option<Node>, into: &mut Tally) {
+    for cluster in of.into_iter().flat_map(|n| all(n, "Color")).flat_map(|n| all(n, "ColorCluster")) {
+        for colour in all(cluster, "Color") {
+            let (Some(x), Some(y), Some(z)) = (number(colour.attribute("X")), number(colour.attribute("Y")), number(colour.attribute("Z"))) else { continue };
+            // Said on the colour or anything round it; ONVIF's default is YCbCr.
+            let rgb = colour.ancestors().find_map(|n| n.attribute("Colorspace")).is_some_and(|s| s.ends_with("RGB"));
+            let value = if rgb { [x, y, z] } else { [x + 1.402 * (z - 128.0), x - 0.344 * (y - 128.0) - 0.714 * (z - 128.0), x + 1.772 * (y - 128.0)] };
+            into[nearest(value.map(|v| v.clamp(0.0, 255.0)))] += likelihood(colour, None).unwrap_or(1.0).max(0.01);
+        }
+    }
+}
+
+/// What one packet says of one object.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Seen {
+    /// By kind: named, with the highest likelihood; `None` inside when it came without one.
+    sure: [Option<Option<f32>>; 3],
+    /// Named as something else.
+    other: bool,
+    /// Without a class: what it has says the kind.
+    hint: Option<usize>,
+    /// Left, top, right and bottom as parts of the picture.
+    spot: Option<[f32; 4]>,
+    upper: Tally,
+    lower: Tally,
+}
+
+/// `Transformation` of a frame or an appearance: how its numbers become those of the picture (-1 to 1).
+#[derive(Clone, Copy)]
+struct Shift([f32; 2], [f32; 2]);
+
+impl Shift {
+    fn of(node: Node) -> Shift {
+        let pair = |name: &'static str, none: f32| down(node, &["Transformation", name]).map_or([none; 2], |n| [number(n.attribute("x")).unwrap_or(none), number(n.attribute("y")).unwrap_or(none)]);
+        Shift(pair("Scale", 1.0), pair("Translate", 0.0))
+    }
+
+    fn put(self, p: [f32; 2]) -> [f32; 2] {
+        [p[0] * self.0[0] + self.1[0], p[1] * self.0[1] + self.1[1]]
+    }
+}
+
+fn seen(object: Node, frame: Shift) -> Seen {
+    let mut out = Seen::default();
+    let mut name = |class: &str, sure: Option<f32>| match kind_of(class.trim()) {
+        Some(kind) => {
+            let most = out.sure[kind].flatten();
+            out.sure[kind] = Some(match (most, sure) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) });
+        }
+        None if class.trim().is_empty() => {}
+        None => out.other = true,
+    };
+    let look = down(object, &["Appearance"]);
+    for class in look.into_iter().flat_map(|n| all(n, "Class")) {
+        for kind in all(class, "Type") {
+            name(kind.text().unwrap_or(""), likelihood(kind, None));
+        }
+        for candidate in all(class, "ClassCandidate") {
+            for kind in all(candidate, "Type") {
+                name(kind.text().unwrap_or(""), likelihood(kind, Some(candidate)));
+            }
+        }
+    }
+    let properties = || down(object, &["Extension", "Properties"]).into_iter().flat_map(|n| all(n, "Property"));
+    for p in properties().filter(|p| p.attribute("name") == Some("Class")) {
+        name(p.text().unwrap_or(""), None);
+    }
+    let has = |names: &[&str]| properties().any(|p| p.attribute("name").is_some_and(|n| names.contains(&n)));
+    let Some(look) = look else {
+        out.hint = if has(&["Age", "Gender", "Height"]) { Some(0) } else if has(&["LicensePlate"]) { Some(1) } else { None };
+        return out;
+    };
+    // Milestone's search also takes a speed for a vehicle. Not here: cameras send one for everything that moves.
+    out.hint = if down(look, &["HumanBody"]).is_some() || has(&["Age", "Gender", "Height"]) { Some(0) }
+        else if down(look, &["HumanFace"]).is_some() { Some(2) }
+        else if ["VehicleInfo", "LicensePlateInfo"].iter().any(|n| all(look, n).next().is_some()) || has(&["LicensePlate"]) { Some(1) }
+        else { None };
+    colours(down(look, &["HumanBody", "Clothing", "Tops"]), &mut out.upper);
+    colours(down(look, &["HumanBody", "Clothing", "Bottoms"]), &mut out.lower);
+    let side = |b: Node, name: &str| number(b.attribute(name));
+    if let Some(b) = down(look, &["Shape", "BoundingBox"]) {
+        if let (Some(left), Some(top), Some(right), Some(bottom)) = (side(b, "left"), side(b, "top"), side(b, "right"), side(b, "bottom")) {
+            let own = Shift::of(look);
+            let [a, z] = [[left, top], [right, bottom]].map(|p| frame.put(own.put(p))).map(|[x, y]| [((x + 1.0) / 2.0).clamp(0.0, 1.0), ((1.0 - y) / 2.0).clamp(0.0, 1.0)]);
+            out.spot = Some([a[0].min(z[0]), a[1].min(z[1]), a[0].max(z[0]), a[1].max(z[1])]);
+        }
+    }
+    out
+}
+
+/// Every object of a packet with its number. What cannot be read holds nothing.
+fn objects(xml: &str, mut each: impl FnMut(&str, Seen)) {
+    // Most packets of a quiet scene name nothing.
+    if !xml.contains("Object") {
+        return;
+    }
+    let Ok(doc) = Document::parse(xml.trim_start_matches('\u{feff}').trim_end_matches('\0').trim()) else { return };
+    for frame in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Frame") {
+        let shift = Shift::of(frame);
+        for object in all(frame, "Object") {
+            each(object.attribute("ObjectId").unwrap_or(""), seen(object, shift));
+        }
+    }
+}
+
+// ---------- the packets of one object become one find
+
+struct Track {
+    from: i64,
+    to: i64,
+    all: Seen,
+    /// The packet that shows it best: how sure, how large, when, where.
+    best: (f32, f32, i64, Option<[f32; 4]>),
+}
+
+/// The names of the colours that make up at least a quarter, the strongest first.
+fn named(tally: &Tally) -> Vec<&'static str> {
+    let whole: f32 = tally.iter().sum();
+    let mut list: Vec<(f32, &str)> = tally.iter().zip(COLOURS).filter(|(n, _)| **n > 0.0 && **n >= whole / 4.0).map(|(n, (name, _))| (*n, name)).collect();
+    list.sort_by(|a, b| b.0.total_cmp(&a.0));
+    list.into_iter().map(|(_, name)| name).collect()
+}
+
+impl Track {
+    fn new(time: i64) -> Track {
+        Track { from: time, to: time, all: Seen::default(), best: (-1.0, 0.0, time, None) }
+    }
+
+    fn add(&mut self, time: i64, seen: Seen) {
+        (self.from, self.to) = (self.from.min(time), self.to.max(time));
+        let mut sure = 0.0f32;
+        for (mine, its) in self.all.sure.iter_mut().zip(seen.sure) {
+            let Some(its) = its else { continue };
+            sure = sure.max(its.unwrap_or(0.0));
+            *mine = Some(match (mine.flatten(), its) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) });
+        }
+        self.all.other |= seen.other;
+        self.all.hint = self.all.hint.or(seen.hint);
+        for (mine, its) in self.all.upper.iter_mut().zip(seen.upper).chain(self.all.lower.iter_mut().zip(seen.lower)) {
+            *mine += its;
+        }
+        let size = seen.spot.map_or(0.0, |[l, t, r, b]| (r - l) * (b - t));
+        if sure > self.best.0 || (sure == self.best.0 && size > self.best.1) {
+            self.best = (sure, size, time, seen.spot);
+        }
+    }
+
+    /// The find, when it is one of the kinds. Of several classes the one named most surely counts; properties say the kind only
+    /// of an object that never had a class.
+    fn find(&self, id: &str) -> Option<Value> {
+        let most = (0..KINDS.len()).filter_map(|k| self.all.sure[k].map(|sure| (k, sure))).max_by(|a, b| a.1.unwrap_or(0.0).total_cmp(&b.1.unwrap_or(0.0)).then(b.0.cmp(&a.0)));
+        let (kind, sure) = match most {
+            Some(most) => most,
+            None if self.all.other => return None,
+            None => (self.all.hint?, None),
+        };
+        let (upper, lower) = if kind == 0 { (named(&self.all.upper), named(&self.all.lower)) } else { (vec![], vec![]) };
+        Some(json!({ "id": id, "kind": KINDS[kind], "sure": sure, "from": self.from, "to": self.to, "at": self.best.2, "box": self.best.3, "upper": upper, "lower": lower }))
+    }
+}
+
+/// The objects followed while the packets come newest first.
+#[derive(Default)]
+struct Tracks {
+    open: HashMap<String, Track>,
+    /// Objects that were never named as anything.
+    unnamed: usize,
+}
+
+impl Tracks {
+    fn packet(&mut self, time: i64, data: &[u8], out: &mut Vec<Value>) {
+        if data.len() > XML_AT_MOST {
+            return;
+        }
+        objects(&String::from_utf8_lossy(data), |id, seen| {
+            let id: String = id.chars().take(ID_LENGTH).collect();
+            if self.open.get(&id).is_some_and(|t| t.from - time > GAP_MS) {
+                let gone = self.open.remove_entry(&id);
+                self.unnamed += usize::from(Self::end(gone, out));
+            }
+            if self.open.len() < TRACKS || self.open.contains_key(&id) {
+                self.open.entry(id).or_insert_with(|| Track::new(time)).add(time, seen);
+            }
+        });
+    }
+
+    /// Whether it ended without a name.
+    fn end(gone: Option<(String, Track)>, out: &mut Vec<Value>) -> bool {
+        let Some((id, track)) = gone else { return false };
+        match track.find(&id) {
+            Some(find) => out.push(find),
+            None => return !track.all.other,
+        }
+        false
+    }
+
+    /// Ends what is not named any more, read down to `time`; everything with the earliest time there is.
+    fn settle(&mut self, time: i64, out: &mut Vec<Value>) {
+        let over: Vec<String> = self.open.iter().filter(|(_, t)| t.from.saturating_sub(time) > GAP_MS).map(|(id, _)| id.clone()).collect();
+        for id in over {
+            let gone = self.open.remove_entry(&id);
+            self.unnamed += usize::from(Self::end(gone, out));
+        }
+    }
+}
+
+// ---------- one camera
+
+/// What is searched of one camera.
+pub struct Plan {
+    /// Its number in the request.
+    pub camera: usize,
+    pub devices: Vec<String>,
+    /// Why it cannot be searched.
+    pub said: Option<String>,
+}
+
+struct Reading<'a> {
+    live: &'a Live,
+    token: &'a UserToken,
+    camera: usize,
+    from: i64,
+    out: &'a mpsc::Sender<Value>,
+    until: Instant,
+    /// The last device of the camera says how far it is.
+    last: bool,
+    found: usize,
+    tracks: Tracks,
+    /// Read down to here: the time of the last packet that counted.
+    at: i64,
+}
+
+enum Stop {
+    /// The page is gone.
+    Closed,
+    /// No use to go on.
+    Said(String),
+    /// The connection broke: tried again.
+    Broke(String),
+}
+
+impl Reading<'_> {
+    async fn give(&mut self, device: usize, mut finds: Vec<Value>) -> Result<(), Stop> {
+        if finds.is_empty() {
+            return Ok(());
+        }
+        // Numbers of two devices of one camera are not the same object.
+        for find in &mut finds {
+            find["id"] = json!(format!("{device}/{}", find["id"].as_str().unwrap_or("")));
+        }
+        finds.truncate(FINDS.saturating_sub(self.found));
+        self.found += finds.len();
+        self.out.send(json!({ "type": "finds", "camera": self.camera, "finds": finds })).await.map_err(|_| Stop::Closed)?;
+        if self.found >= FINDS { Err(Stop::Said(TOO_MANY.into())) } else { Ok(()) }
+    }
+
+    /// Reads from `self.at` back to the beginning of the time.
+    async fn run(&mut self, n: usize, device: &str) -> Result<(), Stop> {
+        let late = || Stop::Broke("The recording server did not answer in time.".into());
+        let _line = LINES.acquire().await.map_err(|_| Stop::Closed)?;
+        let mut client = timeout(ANSWER_WITHIN, metadata::connect(self.live, self.token, device)).await.map_err(|_| late())?.map_err(Stop::Broke)?;
+        let time_of = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
+        let (mut asked, mut reached, mut word) = (self.at - 1, i64::MAX, Instant::now());
+        loop {
+            if Instant::now() > self.until {
+                return Err(Stop::Said(TOO_LONG.into()));
+            }
+            let answer = async {
+                let id = client.goto(u64::try_from(asked).unwrap_or(0)).await?;
+                client.group(id).await
+            };
+            let group = timeout(ANSWER_WITHIN, answer).await.map_err(|_| late())?.map_err(Stop::Broke)?;
+            if group.locked {
+                return Err(Stop::Said(metadata::LOCKED.into()));
+            }
+            let (prev, current) = (time_of(group.prev), time_of(group.current));
+            let mut here: Vec<(i64, Bytes)> = group.pictures.into_iter().filter_map(|p| if let Event::Metadata { timestamp_ms, data } = p { Some((time_of(timestamp_ms), data)) } else { None }).collect();
+            here.sort_by_key(|(time, _)| *time);
+            let (edge, mut finds) = (self.at, vec![]);
+            for (time, data) in here.into_iter().rev().filter(|(time, _)| *time < edge && *time >= self.from) {
+                self.tracks.packet(time, &data, &mut finds);
+                self.at = time;
+            }
+            // The first recording names itself as the one before it, or none.
+            let over = prev == 0 || prev >= current || current >= reached || current <= self.from;
+            self.tracks.settle(if over { i64::MIN } else { prev }, &mut finds);
+            self.give(n, finds).await?;
+            if over {
+                return Ok(());
+            }
+            if self.last && word.elapsed() >= WORD_EVERY {
+                word = Instant::now();
+                self.out.send(json!({ "type": "at", "camera": self.camera, "time": current.clamp(self.from, edge) })).await.map_err(|_| Stop::Closed)?;
+            }
+            (asked, reached) = (prev, current);
+        }
+    }
+}
+
+/// Searches one camera and says how it ended. `Err`: the page is gone.
+async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i64), until: Instant, out: &mpsc::Sender<Value>) -> Result<(), ()> {
+    let mut said = plan.said;
+    let (mut unnamed, mut found, mut at, count) = (0, 0, from, plan.devices.len());
+    for (n, device) in plan.devices.iter().enumerate() {
+        let mut reading = Reading { live, token, camera: plan.camera, from, out, until, last: n + 1 == count, found, tracks: Tracks::default(), at: to + 1 };
+        let mut tries = 0;
+        let ended = loop {
+            let before = reading.at;
+            match reading.run(n, device).await {
+                // One that got further may go on as often as it takes.
+                Err(Stop::Broke(_)) if reading.at < before || tries + 1 < TRIES => {
+                    tries = if reading.at < before { 0 } else { tries + 1 };
+                    tokio::time::sleep(Duration::from_millis(500) * u32::try_from(tries).unwrap_or(0)).await;
+                }
+                other => break other,
+            }
+        };
+        let why = match ended {
+            Ok(()) => None,
+            Err(Stop::Closed) => return Err(()),
+            Err(Stop::Said(text) | Stop::Broke(text)) => Some(text),
+        };
+        if why.is_some() {
+            // What was followed until here is shown as far as it was seen.
+            let mut finds = vec![];
+            reading.tracks.settle(i64::MIN, &mut finds);
+            if matches!(reading.give(n, finds).await, Err(Stop::Closed)) {
+                return Err(());
+            }
+            at = at.max(reading.at);
+        }
+        (unnamed, found) = (unnamed + reading.tracks.unnamed, reading.found);
+        said = said.or(why);
+    }
+    out.send(json!({ "type": "done", "camera": plan.camera, "time": at.min(to), "none": count == 0, "said": said, "found": found, "unnamed": unnamed })).await.map_err(|_| ())
+}
+
+// ---------- which devices, and the socket
+
+/// What keeps the searches: which metadata device belongs to a camera, and what a user may see of it.
+pub struct Searches {
+    live: Arc<Live>,
+    related: Known<Vec<String>>,
+    /// User and device → enabled and recording switched on, or None when they may not read it.
+    states: Known<Option<(bool, bool)>>,
+    sockets: live::Sockets,
+}
+
+/// A metadata device of a camera: its id, and enabled and recording when the user may read it.
+pub type Device = (String, Option<(bool, bool)>);
+
+impl Searches {
+    pub fn new(live: Arc<Live>) -> Arc<Searches> {
+        Arc::new(Searches { live, related: Known::default(), states: Known::default(), sockets: live::Sockets::default() })
+    }
+
+    /// The metadata devices Milestone relates to a camera. `own` is the login of `user`.
+    pub async fn devices(&self, own: &Milestone, user: &str, camera: &str) -> Result<Vec<Device>, MsError> {
+        let changes = self.live.conn.changes();
+        let related = match known(&self.related, camera, changes) {
+            Some(related) => related,
+            None => {
+                let read = self.live.conn.need()?.related_devices(camera, "metadata").await?;
+                know(&self.related, camera.to_string(), read.clone(), changes);
+                read
+            }
+        };
+        let mut out = vec![];
+        for id in related {
+            let key = format!("{} {id}", user.to_lowercase());
+            let state = match known(&self.states, &key, changes) {
+                Some(state) => state,
+                None => {
+                    let state = own.metadata_device(&id).await?;
+                    know(&self.states, key, state, changes);
+                    state
+                }
+            };
+            out.push((id, state));
+        }
+        Ok(out)
+    }
+
+    pub async fn close_all(&self, limit: Duration) -> usize {
+        self.sockets.close_all("metadata search", limit, None).await
+    }
+}
+
+/// `plans` says what there is to search once it is asked; `allowed` is asked now and then while it runs.
+#[allow(clippy::too_many_arguments)] // what the route knows and the socket needs
+pub fn upgrade(hub: Arc<Searches>, who: String, token: UserToken, plans: BoxFuture<'static, Vec<Plan>>, span: (i64, i64), headers: &HeaderMap, secure: bool, allowed: Allowed, ws: WebSocketUpgrade) -> Response {
+    if !crate::api::same_origin(headers, None, secure) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This request did not come from the page of this service" }))).into_response();
+    }
+    let rid = crate::log::rid();
+    ws.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| crate::log::with(rid, serve(hub, socket, who, token, plans, span, allowed)))
+}
+
+async fn serve(hub: Arc<Searches>, socket: WebSocket, who: String, token: UserToken, plans: BoxFuture<'static, Vec<Plan>>, span: (i64, i64), allowed: Allowed) {
+    let (sink, mut source) = socket.split();
+    let pace = hub.live.pace.clone();
+    let mut page = Browser::new(sink, pace.send);
+    let mut door = hub.sockets.enter();
+    let word = |state: &str, text: &str| json!({ "type": "session", "state": state, "text": text }).to_string();
+    let Some(_seat) = Seat::take(&format!("search {who}")) else {
+        crate::warn!("metadata search refused: too many at once {}", crate::log::kv("user", &who));
+        page.say(word("refused", "You search in too many tabs or windows at once. Stop the search in one of them.")).await;
+        page.close(None, &mut source).await;
+        return;
+    };
+    let began = Instant::now();
+    crate::info!("metadata search begins from={} to={} {}", span.0, span.1, crate::log::kv("user", &who));
+    let (out, mut words) = mpsc::channel::<Value>(64);
+    let live = hub.live.clone();
+    let mut searching: BoxFuture<'static, ()> = Box::pin(async move {
+        let plans = plans.await;
+        let until = Instant::now() + WITHIN;
+        let (live, token, out) = (&*live, &token, &out);
+        let mut all = futures::stream::iter(plans).map(|plan| search(live, token, plan, span, until, out)).buffer_unordered(AT_ONCE);
+        while all.next().await.is_some() {}
+    });
+    let mut heard = Instant::now();
+    let mut ping = tokio::time::interval_at(Instant::now() + pace.ping, pace.ping);
+    let mut check = live::Recheck::new(allowed, pace.ping * 3);
+    let mut reason = String::from("sending to the browser failed");
+    let (mut open, mut running, mut finds) = (true, true, 0);
+    while open {
+        tokio::select! {
+            message = words.recv() => match message {
+                Some(message) => {
+                    finds += message["finds"].as_array().map_or(0, Vec::len);
+                    open = page.send(Out::Text(message.to_string())).await;
+                }
+                // The search is dropped with its end of the channel, after its last word was taken.
+                None => {
+                    page.say(word("end", "")).await;
+                    reason = "done".into();
+                    break;
+                }
+            },
+            () = &mut searching, if running => {
+                running = false;
+                searching = Box::pin(std::future::pending());
+            }
+            message = source.next() => match message {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                    reason = "closed by the browser".into();
+                    break;
+                }
+                Some(Ok(_)) => heard = Instant::now(),
+            },
+            _ = ping.tick() => {
+                if heard.elapsed() > pace.ping * 3 {
+                    reason = "the browser no longer answers".into();
+                    break;
+                }
+                check.begin();
+                open = page.ping().await;
+            }
+            still = check.answer() => if !still {
+                page.say(word("ended", NO_LONGER)).await;
+                reason = "signed out or no longer allowed".into();
+                break;
+            },
+            _ = door.stopping() => {
+                reason = live::STOPPING.into();
+                break;
+            }
+        }
+    }
+    page.close((reason == live::STOPPING).then_some(live::GOING_AWAY), &mut source).await;
+    crate::info!("metadata search ended {} ms={} finds={finds} sent={} bytes={} {}", crate::log::kv("user", &who), began.elapsed().as_millis(), page.sent, page.bytes, crate::log::kv("reason", &reason));
+}
+
+// ---------- the small picture of a find
+
+/// A recorded picture of a camera at a time as JPEG, at most this large. None where there is none, where the role may not
+/// play it, and of a camera with a privacy mask: nobody paints it on this one.
+pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64) -> Result<Option<Bytes>, String> {
+    if live.stored_mask(camera).await?.is_some() {
+        return Ok(None);
+    }
+    let r = live.place(camera).await.map_err(|(_, text)| text)?.recorder;
+    let own = OwnToken::get(token).await?;
+    let (addresses, _) = live.recorders.addresses(&r).await?;
+    let io = imageserver::dial(&addresses, &r.host, r.tls, live.recorders.trust(), live.pace.dial).await.map_err(|e| {
+        live.forget(camera);
+        crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why)
+    })?;
+    let mut client = Client::export(io, camera, Picture::Jpeg { width: 480, height: 270 });
+    let answer = async {
+        if let Err(reason) = client.connect(&own.token).await? {
+            if live::token_trouble(&reason) {
+                own.refused().await;
+            }
+            return Err(reason.replace(&own.token, "<token>"));
+        }
+        let id = client.goto(u64::try_from(time).unwrap_or(0)).await?;
+        client.group(id).await
+    };
+    let group = timeout(Duration::from_secs(10), answer).await.map_err(|_| format!("{} did not answer in time.", r.name))??;
+    if group.locked || group.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {
+        return Ok(None);
+    }
+    // `goto` gives the last picture before a time without recordings, however old.
+    Ok(group.pictures.into_iter().find_map(|p| match p {
+        Event::Jpeg { timestamp_ms, data } if i64::try_from(timestamp_ms).is_ok_and(|t| (t - time).abs() <= 5000) => Some(data),
+        _ => None,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::tests::{bench, own, METADATA};
+
+    /// A packet as an AXIS camera sends it, with made-up values.
+    fn packet(objects: &str) -> String {
+        format!("<tt:MetadataStream xmlns:tt=\"http://www.onvif.org/ver10/schema\" xmlns:bd=\"http://www.onvif.org/ver20/analytics/humanbody\"><tt:VideoAnalytics><tt:Frame UtcTime=\"2026-12-20T11:57:24Z\">{objects}</tt:Frame></tt:VideoAnalytics></tt:MetadataStream>")
+    }
+
+    fn object(id: u32, look: &str) -> String {
+        format!("<tt:Object ObjectId=\"{id}\"><tt:Appearance><tt:Shape><tt:BoundingBox bottom=\"-0.5\" left=\"-0.5\" right=\"0\" top=\"0.5\"/></tt:Shape>{look}</tt:Appearance></tt:Object>")
+    }
+
+    fn class(name: &str, sure: &str) -> String {
+        format!("<tt:Class><tt:Type Likelihood=\"{sure}\">{name}</tt:Type></tt:Class>")
+    }
+
+    /// The finds of packets given newest first.
+    fn finds(packets: &[(i64, String)]) -> (Vec<Value>, usize) {
+        let (mut tracks, mut out) = (Tracks::default(), vec![]);
+        for (time, objects) in packets {
+            tracks.packet(*time, packet(objects).as_bytes(), &mut out);
+        }
+        tracks.settle(i64::MIN, &mut out);
+        out.sort_by_key(|f| f["from"].as_i64());
+        (out, tracks.unnamed)
+    }
+
+    #[test]
+    fn the_packets_of_one_object_are_one_find_with_its_best_moment() {
+        let red = "<tt:HumanBody><bd:Clothing><bd:Tops><bd:Color><tt:ColorCluster><tt:Color Colorspace=\"RGB\" Likelihood=\"0.6\" X=\"250\" Y=\"8\" Z=\"0\"/></tt:ColorCluster><tt:ColorCluster><tt:Color Colorspace=\"RGB\" Likelihood=\"0.1\" X=\"0\" Y=\"0\" Z=\"0\"/></tt:ColorCluster></bd:Color></bd:Tops><bd:Bottoms><bd:Color><tt:ColorCluster><tt:Color X=\"0\" Y=\"128\" Z=\"128\"/></tt:ColorCluster></bd:Color></bd:Bottoms></bd:Clothing></tt:HumanBody>";
+        // Not every packet names the class; the same number much later is another object.
+        let (found, unnamed) = finds(&[(60_000, object(7, &class("Human", "0.4"))), (12_000, object(7, "")), (9_000, object(7, &format!("{}{red}", class("Human", "0.8")))), (5_000, object(7, &class("Human", "0.3")))]);
+        assert_eq!((found.len(), unnamed), (2, 0), "{found:?}");
+        let first = &found[0];
+        assert_eq!((&first["kind"], &first["from"], &first["to"], &first["at"], &first["upper"], &first["lower"]), (&json!("person"), &json!(5000), &json!(12_000), &json!(9000), &json!(["red"]), &json!(["black"])));
+        assert_eq!(first["box"], json!([0.25, 0.25, 0.5, 0.75]), "up is up in the packet, down in the picture");
+        assert!((first["sure"].as_f64().unwrap() - 0.8).abs() < 0.001);
+        assert_eq!((&found[1]["from"], &found[1]["to"]), (&json!(60_000), &json!(60_000)));
+    }
+
+    #[test]
+    fn the_kind_is_the_surest_class_and_an_unknown_one_is_no_find() {
+        let kind = |look: &str| { let (found, unnamed) = finds(&[(1000, object(1, look))]); (found.first().map(|f| f["kind"].as_str().unwrap().to_string()), unnamed) };
+        for (look, of) in [
+            (class("Vehical", "0.5"), "vehicle"), (class("Truck", "0.5"), "vehicle"), (class("HumanFace", "0.5"), "face"), (class("PEOPLE", "0.5"), "person"),
+            ("<tt:Class><tt:ClassCandidate><tt:Type>Vehicle</tt:Type><tt:Likelihood>0.2</tt:Likelihood></tt:ClassCandidate><tt:ClassCandidate><tt:Type>Human</tt:Type><tt:Likelihood>0.7</tt:Likelihood></tt:ClassCandidate></tt:Class>".into(), "person"),
+            ("<tt:HumanBody/>".into(), "person"), ("<tt:HumanFace/>".into(), "face"), ("<tt:LicensePlateInfo/>".into(), "vehicle"),
+        ] {
+            assert_eq!(kind(&look), (Some(of.into()), 0), "{look}");
+        }
+        // Something else by name is none of these, whatever it has; without any name it is counted.
+        assert_eq!(kind(&format!("{}<tt:HumanBody/>", class("Animal", "0.9"))), (None, 0));
+        assert_eq!(kind(""), (None, 1));
+        // The type of a vehicle is no class.
+        assert_eq!(kind(&format!("{}<tt:VehicleInfo><tt:Type Likelihood=\"0.99\">Car</tt:Type></tt:VehicleInfo>", class("Human", "0.3"))).0.as_deref(), Some("person"));
+    }
+
+    #[test]
+    fn the_place_goes_through_the_transformation_of_the_frame_and_broken_packets_hold_nothing() {
+        let xml = "<m><Frame><Transformation><Translate x=\"-1\" y=\"1\"/><Scale x=\"0.002\" y=\"-0.002\"/></Transformation><Object ObjectId=\"1\"><Appearance><Shape><BoundingBox left=\"100\" top=\"200\" right=\"300\" bottom=\"900\"/></Shape></Appearance></Object></Frame></m>";
+        let mut spots = vec![];
+        objects(xml, |_, seen| spots.push(seen.spot.unwrap()));
+        assert!(spots.len() == 1 && spots[0].iter().zip([0.1, 0.2, 0.3, 0.9]).all(|(a, b)| (a - b).abs() < 0.001), "{spots:?}");
+        for broken in ["", "Object", "<Frame><Object>", "<!DOCTYPE a [<!ENTITY b \"c\">]><Frame><Object/></Frame>"] {
+            objects(broken, |_, _| panic!("{broken}"));
+        }
+        // Numbers that are none, and sides the wrong way round.
+        objects("<m><Frame><Object ObjectId=\"1\"><Appearance><Shape><BoundingBox left=\"NaN\" top=\"1\" right=\"1\" bottom=\"0\"/></Shape></Appearance></Object></Frame></m>", |_, seen| assert_eq!(seen.spot, None));
+    }
+
+    #[test]
+    fn a_colour_is_the_nearest_of_the_list() {
+        for (name, value) in COLOURS {
+            assert_eq!(COLOURS[nearest(value)].0, name);
+        }
+        assert_eq!((COLOURS[nearest([60.0, 50.0, 210.0])].0, COLOURS[nearest([30.0, 30.0, 34.0])].0), ("blue", "black"));
+    }
+
+    async fn searched(b: &crate::live::tests::Bench, plan: Plan, span: (i64, i64)) -> Vec<Value> {
+        let (out, mut words) = mpsc::channel(1000);
+        search(&b.live, &own(&b.live.recorders), plan, span, Instant::now() + WITHIN, &out).await.unwrap();
+        drop(out);
+        let mut all = vec![];
+        while let Some(word) = words.recv().await {
+            all.push(word);
+        }
+        all
+    }
+
+    fn plan(devices: &[&str]) -> Plan {
+        Plan { camera: 3, devices: devices.iter().map(|d| d.to_string()).collect(), said: None }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_search_reads_the_time_asked_for_and_says_how_it_ended() {
+        let b = bench(crate::live::Limits::default()).await;
+        // A person in every packet but for a pause of twenty seconds; nothing from outside the time is told.
+        let times: Vec<Vec<u64>> = [10u64, 11, 12, 13, 33, 34, 35, 36].iter().map(|s| vec![s * 1000, s * 1000 + 500]).collect();
+        fn person(_: u64) -> String {
+            packet(&object(1, &class("Human", "0.9")))
+        }
+        b.fake.set(|s| (s.packets, s.packet_xml) = (times, Some(person as fn(u64) -> String)));
+        let all = searched(&b, plan(&[METADATA]), (11_000, 35_000)).await;
+        let found: Vec<(i64, i64)> = all.iter().flat_map(|w| w["finds"].as_array().cloned().unwrap_or_default()).map(|f| (f["from"].as_i64().unwrap(), f["to"].as_i64().unwrap())).collect();
+        assert_eq!(found, [(33_000, 35_000), (11_000, 13_500)], "newest first");
+        assert!(all.iter().all(|w| w["camera"] == 3));
+        assert_eq!(all.last().unwrap(), &json!({ "type": "done", "camera": 3, "time": 11_000, "none": false, "said": null, "found": 2, "unnamed": 0 }));
+        // What the role may not play is said with how far it came, and what was found until there is shown.
+        b.fake.set(|s| s.locked_before = 20_000);
+        let all = searched(&b, plan(&[METADATA]), (11_000, 35_000)).await;
+        let last = all.last().unwrap();
+        assert_eq!((&last["said"], &last["time"], &last["found"]), (&json!(metadata::LOCKED), &json!(33_000), &json!(1)));
+        // A camera that cannot be searched says why.
+        let none = Plan { camera: 0, devices: vec![], said: Some("No metadata device".into()) };
+        assert_eq!(searched(&b, none, (11_000, 35_000)).await, [json!({ "type": "done", "camera": 0, "time": 11_000, "none": true, "said": "No metadata device", "found": 0, "unnamed": 0 })]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_search_of_a_device_that_never_answers_ends_with_a_sentence() {
+        let b = bench(crate::live::Limits::default()).await;
+        let all = searched(&b, plan(&[METADATA]), (11_000, 35_000)).await;
+        assert_eq!((all.len(), &all[0]["said"], &all[0]["time"]), (1, &json!("Recorder gives no metadata of this device."), &json!(35_000)));
+    }
+}
