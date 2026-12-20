@@ -213,7 +213,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let shown = null; // { key, title, layout, rects?, cells, view?, dirty, more }
   let mode = 'live'; // the mode of the grid shown now
   let wanted = 'live'; // the mode the user chose: a tab without a camera to play back is shown live, the next one in Archive again
-  let sel = 0; // the selected cell; -1: none (a press on the selected one in the Archive)
+  let sel = -1; // the selected cell; -1: none, as at first in the Archive and after a press on the selected one
   let big = null;
   let cells = []; // what is on the screen: [{ box, cam, live, ptz, player }]
   let session = null;
@@ -1474,7 +1474,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
     for (const c of withCam) if (c.own) putPlay(c, c.own);
     for (const p of plays.values()) p.destroy();
-    if (sel >= 0 && !cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
+    if (cells.length === 1) sel = 0;
+    else if (sel >= 0 && !cells[sel]?.cam) sel = Math.max(0, cells.findIndex((c) => c.cam));
     select(sel, true);
     paintBar();
     dress();
@@ -1575,7 +1576,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     shown = next;
     if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard' && next.kind !== 'map') beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
-    sel = 0;
+    sel = -1;
     render();
     writeHash(); // after render, which decides Live or Archive (Live while a reason is asked)
     paintTree();
@@ -1991,6 +1992,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (next === 'archive' && !cells.some((c) => c.cam?.playback)) { modeSeg.value = mode; toast(cells.some((c) => c.cam) ? 'Milestone does not allow you to play back the recordings of these cameras.' : 'There is no camera in this view yet.', { kind: 'bad' }); return; }
     wanted = mode = next;
     const large = big;
+    if (next === 'archive') sel = -1; // nothing is selected there until a picture is pressed (owner)
     render();
     writeHash(); // after render: while the question of a reason is open the grid is Live, and so is the hash
     if (large !== null && cells[large]) enlarge(large);

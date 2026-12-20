@@ -21,7 +21,7 @@ present, and the scale of the time stands beneath the rows. A thin line through 
 recorded **sound** of the camera's [microphone](../live/#sound).
 
 Up to eight cameras have their names to the left of their rows. With more, the rows are thinner and have no
-names: the row under the pointer says its camera. While a camera is selected the rows of the others are dimmed; a press on the selected picture takes the selection away. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
+names: the row under the pointer says its camera. No camera is selected at first. Press a picture to select its camera: the rows of the others are dimmed. A second press takes the selection away. With none selected, the buttons for one camera act on the one selected last, or on the first. On a stripe the pointer says "Motion", on the thin line "Sound". While one camera is
 enlarged, the timeline shows the row of that camera alone.
 
 | | |
