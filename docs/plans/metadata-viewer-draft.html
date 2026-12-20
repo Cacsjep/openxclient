@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Recorded metadata draft</title>
+<meta name="claude:search" content="Clickable draft of a device page that shows recorded metadata where a camera has its preview picture: a timeline, a list of packets and the XML of the chosen packet, with the device's properties beside it. All data is made up.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#000;--panel:#09090a;--group:#141416;--hover:#1c1c1f;--field:#1c1c1e;--text:#fff;--sec:#a1a1a8;--accent:#ffcc33;--fill:#ffcc33;--blue:#64d2ff;--green:#5ed88a;--orange:#ff9f0a;--line:rgba(255,255,255,.1)}
+:root[data-theme=light]{color-scheme:light;--bg:#e9e9ee;--panel:#f4f4f7;--group:#fff;--hover:#f0f0f4;--field:#fff;--text:#000;--sec:#636368;--accent:#8a6500;--blue:#0058b8;--green:#1a7f4b;--orange:#a84e00;--line:rgba(0,0,0,.12)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;padding:12px;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}
+button,input{font:inherit;color:inherit}button{cursor:pointer;border:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+.mono,pre{font-family:ui-monospace,'Cascadia Mono',Consolas,monospace}
+.quiet{color:var(--sec);font-size:13px}
+.draft{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;max-width:1400px;margin:0 auto 10px;padding:0 8px}
+.pane{max-width:1400px;margin:auto;padding:16px;background:var(--panel);border-radius:22px}
+h1{margin:0 0 14px;font-size:17px;font-weight:650}
+h2{margin:0;font-size:13px;font-weight:600;color:var(--accent)}
+.cam{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,42%);gap:20px;align-items:start}
+.stage{display:grid;gap:10px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.grow{flex:1}
+.seg{display:inline-flex;padding:3px;border-radius:17px;background:color-mix(in srgb,var(--text) 9%,transparent);max-width:100%;overflow-x:auto}
+.seg button{height:28px;padding:0 12px;border-radius:14px;background:none;font-weight:600;font-size:13px;white-space:nowrap}
+.seg [aria-pressed=true]{background:var(--text);color:var(--bg)}
+.pill{height:32px;padding:0 14px;border-radius:16px;background:var(--field);font-weight:600;font-size:13px}.pill:hover{background:var(--hover)}
+.chip[aria-pressed=true]{background:var(--fill);color:#000}
+input{height:34px;width:150px;flex:1;padding:0 12px;border:0;border-radius:17px;background:var(--field);font-size:13px}
+.tl{position:relative;height:20px;cursor:pointer;touch-action:none}.tl::before{content:'';position:absolute;inset:8px 0;border-radius:2px;background:color-mix(in srgb,var(--text) 10%,transparent)}
+.tl i{position:absolute;top:8px;bottom:8px;border-radius:2px;background:color-mix(in srgb,var(--blue) 50%,var(--panel));pointer-events:none}
+.tl b{position:absolute;top:4px;bottom:4px;width:3px;margin-left:-1px;border-radius:2px;background:var(--text);pointer-events:none}
+.ticks{display:flex;justify-content:space-between;margin-top:-2px;font-size:11px;color:var(--sec)}
+.box{background:var(--group);border-radius:14px;overflow:hidden}
+.list{height:270px;overflow:auto;padding:4px}
+.pk{display:grid;grid-template-columns:104px 1fr auto;gap:10px;align-items:center;width:100%;min-height:32px;padding:4px 10px;border-radius:9px;background:none;text-align:left;font-size:13px}
+.pk:hover{background:var(--hover)}.pk[aria-current=true]{background:color-mix(in srgb,var(--accent) 22%,transparent)}
+.pk .mono,.pk .quiet{font-size:12px}
+.tag{display:inline-block;margin-right:8px;font-weight:600}.Human{color:var(--green)}.Vehicle{color:var(--blue)}.Event{color:var(--orange)}
+.more{display:block;margin:6px auto}
+.head{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;border-bottom:1px solid var(--line)}
+pre{margin:0;padding:12px 14px;height:300px;overflow:auto;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+pre .t{color:var(--blue)}pre .v{color:var(--green)}
+.none{display:grid;place-content:center;gap:6px;min-height:300px;padding:24px;text-align:center}
+.props h2{margin:18px 0 4px}.props .r{display:flex;justify-content:space-between;gap:12px;min-height:38px;align-items:center;border-bottom:1px solid var(--line);font-size:13px}.props .r span:first-child{color:var(--sec)}.props .r span:last-child{text-align:right;overflow-wrap:anywhere}
+dialog{width:min(1200px,94vw);height:88vh;padding:0;border:0;border-radius:22px;background:var(--panel);color:var(--text);overflow:hidden}dialog::backdrop{background:rgba(0,0,0,.6)}dialog pre{height:calc(88vh - 50px);font-size:13px}
+@media(max-width:900px){.cam{grid-template-columns:1fr}}
+@media(max-width:480px){.pk{grid-template-columns:92px 1fr}.pk .quiet{display:none}}
+</style></head><body>
+<div class="draft quiet"><span>Draft, all data is made up. Show:</span>
+<div class="seg" id="state"><button aria-pressed="true" data-v="data">With recordings</button><button aria-pressed="false" data-v="none">Nothing recorded</button></div></div>
+<main class="pane"><h1>Entrance North, metadata 1</h1>
+<div class="cam">
+<section class="stage" aria-label="Recorded metadata">
+<div class="bar"><h2>Recorded metadata</h2><span class="grow"></span>
+<div class="seg" id="range"><button aria-pressed="true" data-v="24">24 hours</button><button aria-pressed="false" data-v="72">3 days</button></div>
+<button class="pill" id="newest">Newest</button></div>
+<div id="has" class="stage">
+<div><div class="tl" id="tl" role="slider" tabindex="0" aria-label="Time"></div><div class="ticks" id="ticks"></div></div>
+<div class="bar"><input id="find" type="search" placeholder="Search in the XML…" aria-label="Search in the XML"><button class="pill chip" id="only" aria-pressed="false">Only with objects</button></div>
+<div class="box"><div class="list" id="list"></div></div>
+<div class="box"><div class="head"><span id="when" class="mono quiet grow"></span><button class="pill" data-copy>Copy</button><button class="pill" id="big">Enlarge</button></div><pre id="xml" tabindex="0" aria-label="XML of the packet"></pre></div>
+</div>
+<div id="hasnot" class="box none" hidden><strong id="nothing"></strong><span class="quiet">Recording has to be on for this device, and a rule has to record it.</span></div>
+</section>
+<aside class="props">
+<div class="seg" id="tabs"><button aria-pressed="true">Info</button><button aria-pressed="false">Settings</button><button aria-pressed="false">Record</button><button aria-pressed="false">Events</button><button aria-pressed="false">Client</button></div>
+<div id="props"></div></aside>
+</div></main>
+<dialog id="dlg" aria-label="XML of the packet"><div class="head"><span id="when2" class="mono quiet grow"></span><button class="pill" data-copy>Copy</button><button class="pill" id="close">Close</button></div><pre id="xml2" tabindex="0"></pre></dialog>
+<script>{
+const $=i=>document.getElementById(i),H=36e5,now=new Date(2026,11,20,15,0).getTime();
+// recorded spans, in hours before now: [from, to]
+const spans=[[70,61],[57.5,49],[46,37.2],[33,25.5],[22.5,21],[19.8,14],[9.2,8.6],[7.4,3.1],[2.2,0]].map(([a,b])=>[now-a*H,now-b*H]);
+let hours=24,at=now,count=40,only=false,chosen=null,shown=[];
+const two=(n,l=2)=>String(n).padStart(l,'0');
+const day=t=>new Date(t).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+const clock=t=>{const d=new Date(t);return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${two(d.getMilliseconds(),3)}`};
+const obj=(id,cls,extra='')=>`      <tt:Object ObjectId="${id}">
+        <tt:Appearance>
+          <tt:Shape>
+            <tt:BoundingBox left="-0.62" top="0.41" right="-0.37" bottom="-0.33"/>
+            <tt:CenterOfGravity x="-0.50" y="0.04"/>
+          </tt:Shape>
+          <tt:Class>
+            <tt:Type Likelihood="0.91">${cls}</tt:Type>
+          </tt:Class>${extra}
+        </tt:Appearance>
+      </tt:Object>`;
+const car=`
+          <tt:VehicleInfo>
+            <tt:Type Likelihood="0.84">Car</tt:Type>
+          </tt:VehicleInfo>`;
+// what a packet holds goes round; a real device decides this itself
+const kinds=[['Human',2],['Human',2],['Human',1,'Vehicle',1],[],['Human',1],['Event'],['Vehicle',1],[],['Vehicle',2],['Human',3]];
+function packet(t){
+  const what=kinds[Math.floor(t/730)%kinds.length],utc=new Date(t).toISOString(),objects=[];
+  if(what[0]!=='Event')for(let i=0;i<what.length;i+=2)for(let n=0;n<what[i+1];n++)objects.push(obj(50+objects.length+Math.floor(t/9e4)%40,what[i],what[i]==='Vehicle'?car:''));
+  const body=what[0]==='Event'?`  <tt:Event>
+    <wsnt:NotificationMessage>
+      <wsnt:Topic>tnsaxis:CameraApplicationPlatform/ALPV.AllPlates</wsnt:Topic>
+      <wsnt:Message>
+        <tt:Message UtcTime="${utc}">
+          <tt:Data>
+            <tt:SimpleItem Name="text" Value="AB12345"/>
+          </tt:Data>
+        </tt:Message>
+      </wsnt:Message>
+    </wsnt:NotificationMessage>
+  </tt:Event>`:`  <tt:VideoAnalytics>
+    <tt:Frame UtcTime="${utc}"${objects.length?`>\n${objects.join('\n')}\n    </tt:Frame>`:'/>'}
+  </tt:VideoAnalytics>`;
+  return {t,what,objects:objects.length,xml:`<?xml version="1.0" encoding="UTF-8"?>\n<tt:MetadataStream xmlns:tt="http://www.onvif.org/ver10/schema"${what[0]==='Event'?' xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"':''}>\n${body}\n</tt:MetadataStream>`};
+}
+// newest first, from the chosen time back, over the gaps
+function read(){
+  const out=[],word=$('find').value.trim().toLowerCase(),from=now-hours*H;let t=at;
+  for(let n=0;n<4000&&out.length<count;n++){
+    const s=spans.filter(([a])=>a<=t).pop();if(!s)break;
+    t=Math.min(t,s[1]);if(t<from)break;
+    const p=packet(t);if((!only||p.objects)&&(!word||p.xml.toLowerCase().includes(word)))out.push(p);
+    t-=430+(n*137)%520;
+  }
+  return out;
+}
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const paint=s=>esc(s).replace(/"([^"]*)"/g,'<span class="v">"$1"</span>').replace(/(&lt;[/?]?)([\w:]+)/g,'$1<span class="t">$2</span>');
+function choose(p){
+  chosen=p?.t;const w=p?`${day(p.t)} ${clock(p.t)}, ${p.xml.length.toLocaleString('en')} characters`:'';
+  for(const i of ['when','when2'])$(i).textContent=w;
+  for(const i of ['xml','xml2']){$(i).innerHTML=p?paint(p.xml):'';$(i).scrollTop=0}
+  for(const b of $('list').querySelectorAll('.pk'))b.setAttribute('aria-current',String(+b.dataset.t===chosen));
+}
+function line(){
+  const from=now-hours*H,pc=t=>(t-from)/(now-from)*100;
+  $('tl').innerHTML=spans.filter(s=>s[1]>from).map(([a,b])=>`<i style="left:${Math.max(0,pc(a))}%;right:${100-pc(b)}%"></i>`).join('')+`<b style="left:${Math.min(99.8,pc(at))}%"></b>`;
+  $('tl').setAttribute('aria-valuetext',`${day(at)} ${clock(at)}`);
+  $('ticks').innerHTML=[0,1,2,3,4].map(i=>{const t=from+(now-from)*i/4,d=new Date(t);return `<span>${i===4?'Now':hours>24?day(t):two(d.getHours())+':'+two(d.getMinutes())}</span>`}).join('');
+}
+function draw(keep){
+  line();shown=read();
+  $('list').innerHTML=shown.map((p,i)=>{
+    const tags=[];if(p.what[0]==='Event')tags.push('<span class="tag Event">Event</span>');else for(let k=0;k<p.what.length;k+=2)tags.push(`<span class="tag ${p.what[k]}">${p.what[k]}${p.what[k+1]>1?' ×'+p.what[k+1]:''}</span>`);
+    const d=i===0||day(p.t)!==day(shown[i-1].t)?`<div class="quiet" style="padding:6px 10px 2px">${day(p.t)}</div>`:'';
+    return `${d}<button class="pk" data-t="${p.t}"><span class="mono">${clock(p.t)}</span><span>${tags.join('')||'<span class="quiet">No objects</span>'}</span><span class="quiet">${(p.xml.length/1024).toFixed(1)} KB</span></button>`}).join('')
+    +(shown.length===count?'<button class="pill more" id="more">Load older</button>':`<p class="quiet" style="text-align:center">${shown.length?'Nothing older in this range.':'No packet matches.'}</p>`);
+  if(!keep)$('list').scrollTop=0;
+  choose((keep&&shown.find(p=>p.t===chosen))||shown.find(p=>p.objects)||shown[0]);
+}
+const press=(box,b)=>{for(const x of box.children)x.setAttribute('aria-pressed',String(x===b))};
+const jump=t=>{at=Math.max(now-hours*H,Math.min(now,t));count=40;draw()};
+$('list').onclick=e=>{if(e.target.id==='more'){count+=40;const y=$('list').scrollTop;draw(true);$('list').scrollTop=y;return}const b=e.target.closest('.pk');if(b)choose(shown.find(p=>p.t===+b.dataset.t))};
+$('tl').onclick=e=>{const r=$('tl').getBoundingClientRect();jump(now-hours*H*(1-(e.clientX-r.left)/r.width))};
+$('tl').onkeydown=e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();jump(at+d*hours*H/96)}};
+$('range').onclick=e=>{const b=e.target.closest('button');if(!b)return;press($('range'),b);hours=+b.dataset.v;$('nothing').textContent=`Nothing was recorded in the last ${hours===24?'24 hours':'3 days'}.`;jump(at)};
+$('newest').onclick=()=>jump(now);
+$('only').onclick=()=>{only=!only;$('only').setAttribute('aria-pressed',String(only));count=40;draw()};
+$('find').oninput=()=>{count=40;draw()};
+$('state').onclick=e=>{const b=e.target.closest('button');if(!b)return;press($('state'),b);const none=b.dataset.v==='none';$('has').hidden=none;$('hasnot').hidden=!none};
+$('big').onclick=()=>$('dlg').showModal();$('close').onclick=()=>$('dlg').close();
+for(const b of document.querySelectorAll('[data-copy]'))b.onclick=async()=>{const p=shown.find(x=>x.t===chosen);if(!p)return;try{await navigator.clipboard.writeText(p.xml);b.textContent='Copied'}catch{b.textContent='Not copied'}setTimeout(()=>b.textContent='Copy',1400)};
+const sheet={Info:{General:[['Name','Entrance North, metadata 1'],['Short name',''],['Enabled','Yes']],Hardware:[['Hardware','Entrance North'],['Port','1'],['Recording server','Recorder 1']]},Settings:{Settings:[['Valid time','As the driver reports it']]},Record:{'Pre-buffer':[['Pre-buffer','On'],['Seconds','3']],Recording:[['Recording','On']],Storage:[['Storage','Local default'],['Keeps','7 days']]},Events:{Events:[['Events in use','None']]},Client:{'Related cameras':[['Entrance North, camera 1','']]}};
+const props=n=>{$('props').innerHTML=Object.entries(sheet[n]).map(([g,r])=>`<h2>${g}</h2>`+r.map(([k,v])=>`<div class="r"><span>${k}</span><span>${v}</span></div>`).join('')).join('')};
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(b){press($('tabs'),b);props(b.textContent)}};
+$('nothing').textContent='Nothing was recorded in the last 24 hours.';props('Info');draw();
+}</script></body></html>

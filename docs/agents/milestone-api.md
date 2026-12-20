@@ -776,7 +776,12 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   first / last (only `goto` and `next` are used). **At the end of the recordings `Next == Current`.**
 - [D] Motion search in a part of the picture: `RecorderCommandService` has `SmartSearchStart`, `SmartSearchGetStatus`,
   `SmartSearchGetResult` and `SmartSearchCancel` (camera, period, sensitivity, interval, mask of the area; the result is a time and the
-  areas with motion). Not tried. For people, vehicles and location no search command was found.
+  areas with motion). Not tried. Milestone's forum: the mask names the area to leave out, and the areas of the result are in a grid of 64 × 64.
+- [D] For people, vehicles and location there is no search command: Smart Client reads the recorded metadata from the recording
+  servers and filters it itself (Milestone's "Metadata Search integration", which lists the fields and their categories). The
+  metadata is ONVIF `MetadataStream` XML; ImageServer gives it as GenericByteData of type 0x0030, whose header the public pages do not describe [U].
+  `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
+  Plan: `docs\plans\metadata-viewer.md`.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
   dragged only key frames are sent. A gap in the recordings is a jump in the times, not an error. A
   group is taken up to 128 MiB and 4096 pictures, then the connection is given up. A cell keeps the
