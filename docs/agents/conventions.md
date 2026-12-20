@@ -526,6 +526,9 @@ see: Visuals and System are for administrators only, and Security shows others t
   Where it was searched motion and recordings are muted, hatched where a camera could not be. Kind, sureness (50 % at first; a find without a
   likelihood always fits) and clothing colours choose among the finds without a new search. While a search is shown the jump buttons go from find to find
   and select its camera. Leaving the Archive ends it; the filters stay until somebody else signs in.
+- **Boxes in the Archive** (`metaboxes.js`): a button right of Play, off at first and kept (`oxc.view.boxes`), with or without a search. People, vehicles
+  and faces are green with their name and sureness, anything else thin and white; while a search is shown only what fits its filters is green. Drawn on a
+  canvas of their own: they follow the zoom, are in no snapshot or export, and never over a privacy mask. What a camera said last holds for 2 s.
 - **The control row of the Archive** (owner's design, 2026-12-20). One middle for the pictures, the time, Play and the Live | Archive switch, which
   always has the row below (the timeline is as wide as the pictures, the names lie over its left end). **Play is always play and pause**; the speed is an arc
   round it (`playdial.js`): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus

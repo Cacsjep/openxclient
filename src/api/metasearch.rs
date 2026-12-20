@@ -21,6 +21,9 @@ use crate::metasearch::Plan;
 const CHECKS_A_MINUTE: u32 = 60;
 const SEARCHES_A_MINUTE: u32 = 30;
 const PICTURES_A_MINUTE: u32 = 120;
+const BOXES_A_MINUTE: u32 = 120;
+/// Boxes are asked for a short while ahead of the picture.
+const BOXES_AT_MOST_MS: i64 = 60_000;
 /// As long as the timeline shows at most.
 const SPAN_AT_MOST_MS: i64 = 7 * 86_400_000;
 /// How long the check waits for where one device recorded. Not known is no reason against a search.
@@ -38,6 +41,8 @@ fn asked_for(q: &HashMap<String, String>) -> Result<(Vec<String>, (i64, i64)), A
 
 /// Why a camera cannot be searched: a word for the page, and the sentence.
 type Why = (&'static str, &'static str);
+/// The devices of a camera, or why there is none, with the device that is about.
+type Found = Result<Vec<String>, (Why, Option<String>)>;
 const NONE: Why = ("none", "No metadata device");
 const OFF: Why = ("off", "Metadata device is disabled");
 const NOT_KEPT: Why = ("unrecorded", "Metadata is not recorded");
@@ -46,7 +51,8 @@ const RIGHT: Why = ("right", "You may not play its metadata");
 
 /// The metadata devices of a camera that can be searched, or why there is none, with the device it is about.
 /// `allowed` are the devices the user may play (None: all, or Milestone did not say; then the recording server decides).
-async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<String>>, (from, to): (i64, i64)) -> Result<Vec<String>, (Why, Option<String>)> {
+/// Without a span nobody asks where they recorded.
+async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<String>>, span: Option<(i64, i64)>) -> Found {
     let unknown: Why = ("unknown", "Milestone did not say which metadata belongs to this camera");
     let devices = app.searches.devices(&me.client, &me.user, camera).await.map_err(|e| {
         crate::warn!("the metadata devices of a camera could not be read camera={camera} {}", crate::log::kv("said", &e.message));
@@ -66,6 +72,10 @@ async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<Strin
             why = (OFF, Some(id));
             continue;
         }
+        let Some((from, to)) = span else {
+            good.push(id);
+            continue;
+        };
         // What is recorded counts, not the switch: older recordings can be searched.
         let line = async {
             let place = app.live.place_of("metadata", &id).await.ok()?;
@@ -80,7 +90,7 @@ async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<Strin
 }
 
 /// What can be searched of some cameras, in their order.
-async fn look(app: &App, me: &Me, ids: Vec<String>, span: (i64, i64)) -> Vec<Result<Vec<String>, (Why, Option<String>)>> {
+async fn look(app: &App, me: &Me, ids: Vec<String>, span: Option<(i64, i64)>) -> Vec<Found> {
     let seen = me.sees(app, false).await;
     let allowed = me.client.playable_metadata(false).await.unwrap_or(None);
     let (seen, allowed) = (&seen, &allowed);
@@ -91,7 +101,7 @@ async fn look(app: &App, me: &Me, ids: Vec<String>, span: (i64, i64)) -> Vec<Res
 pub async fn check(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
     let (ids, span) = asked_for(&q)?;
     not_too_often(&me.user, "metadata search check", CHECKS_A_MINUTE)?;
-    let found = look(&app, &me, ids.clone(), span).await;
+    let found = look(&app, &me, ids.clone(), Some(span)).await;
     let out: Vec<Value> = ids.iter().zip(found).filter_map(|(camera, found)| found.err().map(|((why, said), device)| json!({ "camera": camera, "why": why, "said": said, "device": device }))).collect();
     Ok(Json(json!({ "not": out })))
 }
@@ -115,7 +125,7 @@ pub async fn search(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let own = super::presets::token_of(&me);
     let (app_of, name) = (app.clone(), who.clone());
     let plans = Box::pin(async move {
-        let found = look(&app_of, &me, ids.clone(), span).await;
+        let found = look(&app_of, &me, ids.clone(), Some(span)).await;
         let plans: Vec<Plan> = found.into_iter().enumerate().map(|(camera, found)| match found {
             Ok(devices) => Plan { camera, devices, said: None },
             Err(((_, said), _)) => Plan { camera, devices: vec![], said: Some(said.into()) },
@@ -137,6 +147,44 @@ pub async fn search(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 /// Who is to give a reason before recordings are opened gives it with each request for what was recorded.
 fn owes_reason(app: &App, me: &Me, q: &HashMap<String, String>) -> bool {
     super::reasons::asked(app, me) && super::reasons::given(q.get("reason").map(String::as_str)).is_none()
+}
+
+/// The boxes of one camera, of all its metadata devices.
+async fn boxes_of(live: &crate::live::Live, token: &crate::ptz::UserToken, found: Found, span: (i64, i64)) -> Value {
+    let devices = match found {
+        Ok(devices) => devices,
+        Err(((why, said), _)) => return json!({ "why": why, "said": said }),
+    };
+    let mut sources = vec![];
+    for device in &devices {
+        match crate::metasearch::boxes(live, token, device, span).await {
+            Ok(source) => sources.push(source),
+            Err(said) => return json!({ "why": "failed", "said": crate::log::without_os_error(&said) }),
+        }
+    }
+    json!({ "sources": sources })
+}
+
+/// `GET /api/archive/boxes?cameras=id,id&from=ms&to=ms`: what the cameras recognised in up to a minute, to be drawn over their
+/// pictures: one entry per camera in their order, `{"sources": [one per metadata device, metasearch::boxes]}`, or `{"why", "said"}`.
+pub async fn boxes(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> R {
+    let (ids, span) = asked_for(&q)?;
+    if span.1 - span.0 > BOXES_AT_MOST_MS {
+        return Err(bad("Boxes are given for a minute at most"));
+    }
+    not_too_often(&me.user, "metadata boxes", BOXES_A_MINUTE)?;
+    if owes_reason(&app, &me, &q) {
+        return Err(fail(StatusCode::FORBIDDEN, super::reasons::ARCHIVE_FIRST));
+    }
+    let _seat = crate::metadata::Seat::take(&format!("boxes {}", me.user)).ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment"))?;
+    let found = look(&app, &me, ids, None).await;
+    let token = super::presets::token_of(&me);
+    let mut asked = vec![];
+    for found in found {
+        asked.push(boxes_of(&app.live, &token, found, span));
+    }
+    let out: Vec<Value> = futures::stream::iter(asked).buffered(4).collect().await;
+    Ok(Json(json!({ "cameras": out })))
 }
 
 /// `GET /api/archive/search/picture?camera=id&time=ms`: the small picture of a find, 404 where there is none to show.

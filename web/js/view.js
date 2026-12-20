@@ -12,6 +12,7 @@ import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText }
 import { bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { metadataSearch } from './metasearch.js';
+import { metadataBoxes } from './metaboxes.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
 import { askReason, reasonOwed, openArchive, forgetReason, heldReason, closeReasonQuestions } from './reasons.js';
 import { ptzLayer, PRESET } from './ptz.js';
@@ -307,10 +308,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // lists them, and one chosen is gone to.
   const locksCount = h('span', {});
   const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
+  // What the cameras recognised, as boxes over the pictures (metaboxes.js).
+  const boxes = metadataBoxes({
+    cells: () => cells.filter((c) => c.player).map((c) => ({ id: c.cam.id, el: c.mirror?.el || c.player.el, player: c.player })),
+    clock: () => ({ time: session.now(), speed: session.clock.playing ? session.clock.speed : 0 }), searching: () => meta.on });
   // What belongs to a time is on the left, Play under the time in the middle, what is taken out of the system on the right.
   const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn, meta.button, meta.stop);
   const midCtl = h('div', { class: 'vw-ctl mid' }, jumpBtns[0].el, dial.el, jumpBtns[1].el);
-  const rightCtl = h('div', { class: 'vw-ctl right' }, retrieveBtn, exportBox, exportsOf.button);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, boxes.button, retrieveBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
   const barRow = h('div', { class: 'vw-row' }, leftCtl, midCtl, rightCtl, gap);
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, barRow);
@@ -1068,6 +1073,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     session?.close();
     shutPick?.();
     meta.of(null);
+    boxes.reset();
     line?.destroy();
     session = line = null;
     cells = [];
@@ -1767,6 +1773,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     paintDial();
     line.follow();
     meta.follow();
+    boxes.draw();
     const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : '';
     const text = clockNote || line.error || none;
     if (said.textContent !== text && !said.dataset.own) said.textContent = text;

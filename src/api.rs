@@ -3549,6 +3549,7 @@ pub fn routes() -> Router<App> {
         .route("/api/locks/{id}", delete(locks::remove))
         .route("/api/archive/timelines", get(viewing::timelines))
         .route("/api/archive/search", get(metasearch::search))
+        .route("/api/archive/boxes", get(metasearch::boxes))
         .route("/api/archive/search/check", get(metasearch::check))
         .route("/api/archive/search/picture", get(metasearch::picture))
         .route("/api/exports", get(viewing::exports).post(viewing::start_export))
@@ -8336,6 +8337,10 @@ mod tests {
             assert_eq!(ask(at, "GET", &format!("/api/archive/search/check?{bad}"), &me, "").await.0, 400, "{bad}");
         }
         assert_eq!(ask(at, "GET", &format!("/api/archive/search/picture?camera={CAM2}&time=5"), &me, "").await, (403, NO_PLAYBACK.into()));
+        // Boxes over the pictures: the same rights, a minute at most.
+        let boxes = |query: String| async move { ask_json(at, "GET", &format!("/api/archive/boxes?cameras={query}"), &me, "").await };
+        assert_eq!(boxes(format!("{CAM1},{CAM2}&from=1000&to=2000")).await, (200, json!({ "cameras": [{ "why": "none", "said": "No metadata device" }, { "why": "right", "said": "You may not play its metadata" }] })));
+        assert_eq!(boxes(format!("{CAM1}&from=1000&to=61001")).await.0, 400);
         // The socket: only from the page itself; it says why a camera was not searched, and that it is done.
         let request = |origin: String| {
             let mut request = format!("ws://{at}/api/archive/search?cameras={CAM1}&from=1000&to=2000").into_client_request().unwrap();

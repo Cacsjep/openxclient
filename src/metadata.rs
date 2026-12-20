@@ -131,7 +131,7 @@ fn packet(time: i64, data: &[u8]) -> Value {
     json!({ "time": time, "size": data.len(), "xml": text, "cut": cut, "event": held.event, "objects": held.objects })
 }
 
-pub(crate) async fn connect(live: &Live, token: &UserToken, device: &str) -> Result<Client, String> {
+async fn connect(live: &Live, token: &UserToken, device: &str) -> Result<Client, String> {
     let r = live.place_of("metadata", device).await.map_err(|(_, text)| text)?.recorder;
     let own = OwnToken::get(token).await?;
     let (addresses, _) = live.recorders.addresses(&r).await?;
@@ -153,34 +153,64 @@ pub(crate) async fn connect(live: &Live, token: &UserToken, device: &str) -> Res
     }
 }
 
+/// Reads a metadata device backwards, a group of packets at a time.
+pub(crate) struct Back {
+    client: Client,
+    asked: i64,
+    reached: i64,
+}
+
+/// One group: its packets newest first, the time of the group before it, its own time, and whether nothing older follows.
+pub(crate) struct Step {
+    pub packets: Vec<(i64, bytes::Bytes)>,
+    pub prev: i64,
+    pub current: i64,
+    pub over: bool,
+}
+
+impl Back {
+    /// Begins with the group that has what was recorded before `before`.
+    pub async fn open(live: &Live, token: &UserToken, device: &str, before: i64) -> Result<Back, String> {
+        Ok(Back { client: connect(live, token, device).await?, asked: before - 1, reached: i64::MAX })
+    }
+
+    /// The next older group, for a reading down to `oldest`. None: the user's role may not play it.
+    pub async fn step(&mut self, oldest: i64) -> Result<Option<Step>, String> {
+        let id = self.client.goto(u64::try_from(self.asked).unwrap_or(0)).await?;
+        let group = self.client.group(id).await?;
+        if group.locked {
+            return Ok(None);
+        }
+        let time_of = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
+        let mut packets: Vec<(i64, bytes::Bytes)> = group.pictures.into_iter().filter_map(|p| if let Event::Metadata { timestamp_ms, data } = p { Some((time_of(timestamp_ms), data)) } else { None }).collect();
+        packets.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        let (prev, current) = (time_of(group.prev), time_of(group.current));
+        // The first recording names itself as the one before it, or none.
+        let over = prev == 0 || prev >= current || current >= self.reached || current <= oldest;
+        (self.asked, self.reached) = (prev, current);
+        Ok(Some(Step { packets, prev, current, over }))
+    }
+}
+
 /// The packets recorded before a time (not at it) and not before `oldest`, newest first. `older` is the time to ask
 /// with for those that follow, null when there are none in this span.
 pub async fn page(live: &Live, token: &UserToken, device: &str, before: i64, oldest: i64) -> Result<Value, String> {
     let until = Instant::now() + WITHIN;
     let late = || "The recording server did not answer in time.".to_string();
-    let mut client = timeout_at(until, connect(live, token, device)).await.map_err(|_| late())??;
+    let mut back = timeout_at(until, Back::open(live, token, device, before)).await.map_err(|_| late())??;
     let mut out: Vec<Value> = vec![];
-    let (mut last, mut bytes, mut at, mut reached) = (before, 0usize, before - 1, i64::MAX);
+    let (mut last, mut bytes) = (before, 0usize);
     let given = |out: Vec<Value>, older: Option<i64>| Ok(json!({ "packets": out, "older": older }));
     loop {
-        let asked = async {
-            let id = client.goto(u64::try_from(at).unwrap_or(0)).await?;
-            client.group(id).await
-        };
-        let group = match timeout_at(until, asked).await.map_err(|_| late()).and_then(|r| r) {
-            Ok(group) => group,
+        let step = match timeout_at(until, back.step(oldest)).await.map_err(|_| late()).and_then(|r| r) {
+            Ok(step) => step,
             // What is there is worth more than why there is no more: asking on from it says so.
             Err(_) if !out.is_empty() => return given(out, Some(last)),
             Err(said) => return Err(said),
         };
-        if group.locked {
-            return if out.is_empty() { Err(LOCKED.into()) } else { given(out, Some(last)) };
-        }
-        let time_of = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
-        let mut here: Vec<(i64, bytes::Bytes)> = group.pictures.into_iter().filter_map(|p| if let Event::Metadata { timestamp_ms, data } = p { Some((time_of(timestamp_ms), data)) } else { None }).collect();
-        here.sort_by_key(|(time, _)| *time);
+        let Some(step) = step else { return if out.is_empty() { Err(LOCKED.into()) } else { given(out, Some(last)) } };
         let edge = last;
-        for (time, data) in here.into_iter().rev().filter(|(time, _)| *time < edge && *time >= oldest) {
+        for (time, data) in step.packets.into_iter().filter(|(time, _)| *time < edge && *time >= oldest) {
             // Packets of one millisecond stay together: the next answer begins before it.
             if time != last && (out.len() >= PAGE || bytes >= BYTES) {
                 return given(out, Some(last));
@@ -189,12 +219,9 @@ pub async fn page(live: &Live, token: &UserToken, device: &str, before: i64, old
             last = time;
             out.push(packet(time, &data));
         }
-        let (prev, current) = (time_of(group.prev), time_of(group.current));
-        // The first recording names itself as the one before it, or none.
-        if prev == 0 || prev >= current || current >= reached || current <= oldest {
+        if step.over {
             return given(out, None);
         }
-        (at, reached) = (prev, current);
     }
 }
 

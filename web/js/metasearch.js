@@ -10,7 +10,7 @@ import { go as goConfig } from './nav.js';
 
 /** A person with a magnifier. */
 const SEARCH = svg('M10,4A4,4 0 0,1 14,8C14,8.9 13.7,9.7 13.2,10.4C12.4,10.7 11.6,11.2 11,11.9C10.7,12 10.3,12 10,12A4,4 0 0,1 6,8A4,4 0 0,1 10,4M2,20V18C2,15.9 5.3,14.1 9.5,14C9.2,14.8 9,15.6 9,16.5C9,17.8 9.4,19 10,20H2M15.5,12C18,12 20,14 20,16.5C20,17.4 19.8,18.2 19.3,18.9L22.4,22L21,23.4L17.9,20.3C17.2,20.8 16.4,21 15.5,21C13,21 11,19 11,16.5C11,14 13,12 15.5,12M15.5,14A2.5,2.5 0 0,0 13,16.5A2.5,2.5 0 0,0 15.5,19A2.5,2.5 0 0,0 18,16.5A2.5,2.5 0 0,0 15.5,14Z');
-const KINDS = [['person', 'People', 'Person'], ['vehicle', 'Vehicles', 'Vehicle'], ['face', 'Faces', 'Face']];
+export const KINDS = [['person', 'People', 'Person'], ['vehicle', 'Vehicles', 'Vehicle'], ['face', 'Faces', 'Face']];
 // The names are those of the service, the tones are for the eye.
 const COLOURS = [['black', '#23252b'], ['gray', '#85898f'], ['white', '#eceef0'], ['beige', '#e6dcc0'], ['brown', '#84592f'], ['red', '#d8403a'], ['orange', '#f0902c'], ['yellow', '#f2d43a'], ['green', '#3d9150'], ['blue', '#2f6fd0'], ['purple', '#8446a8'], ['pink', '#efa3b8']];
 const GAP = 10000; // as in the service: the same object again within this is one find

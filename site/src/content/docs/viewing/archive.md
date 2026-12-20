@@ -79,6 +79,10 @@ A camera can be searched when it has a metadata device in Milestone that is enab
 it. The card says which cameras of the view cannot be searched, and why. A camera that sends objects without saying
 what they are finds nothing. For a camera with a [privacy mask](../live/#privacy-masks) there is no small picture.
 
+**Show what the cameras recognised**, the button with the person in a frame right of Play, draws boxes on the pictures, with
+or without a search: green with a name for people, vehicles and faces, thin and white for everything else. While a search
+is shown, only what fits it is green. Boxes are not in snapshots or exports, and not drawn over a privacy mask.
+
 You can run two searches at once, each for 10 minutes at most. A search is written to Activity as "Metadata searched"
 with the cameras and the time.
 

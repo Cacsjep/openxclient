@@ -70,6 +70,16 @@ export function paintMask(ctx, image, mask, lifted, w, h) {
   }
 }
 
+/** Takes away what is drawn over the covered cells of a picture that lies at `x`, `y` with `w` × `h`. */
+export function cutMask(ctx, mask, lifted, x, y, w, h) {
+  if (!mask?.size || !Array.isArray(mask.methods)) return;
+  const [cw, ch] = [w / mask.size, h / mask.size];
+  mask.methods.forEach((m, i) => {
+    if (lifted && m.removable) return;
+    for (const [x0, x1, row] of runs(mask, i)) ctx.clearRect(x + x0 * cw, y + row * ch, (x1 - x0) * cw, ch);
+  });
+}
+
 let copy = null;
 /** Paints the whole mask again over what a canvas shows now: a lift that ends while no new picture comes (paused). */
 export function coverAgain(canvas, ctx, mask) {

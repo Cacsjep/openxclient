@@ -6,6 +6,8 @@
 //! those of Milestone's public document "Metadata Search integration". Nothing is kept: the finds go to the page, which
 //! filters them.
 //!
+//! `boxes` gives the same objects packet by packet, to be drawn over the picture.
+//!
 //! To the browser, text: `{"type":"finds","camera":n,"finds":[…]}`, `{"type":"at","camera":n,"time":ms}` (searched from the
 //! end of the time down to there), `{"type":"done","camera":n,"time":ms,"none":…,"said":…,"found":n,"unnamed":n}`
 //! (`none`: there is nothing to search of it), and
@@ -53,6 +55,13 @@ const ID_LENGTH: usize = 64;
 const XML_AT_MOST: usize = 512 * 1024;
 /// How often the page hears how far a camera is.
 const WORD_EVERY: Duration = Duration::from_millis(200);
+
+/// Boxes for the pictures of the Archive: an answer takes at most this long, all answers together use so many connections,
+/// and one device gives so many packets with so many objects each.
+const BOXES_WITHIN: Duration = Duration::from_secs(8);
+static BOX_LINES: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(16));
+const FRAMES: usize = 3000;
+const BOXES: usize = 100;
 
 const NO_LONGER: &str = "The search has ended: you are signed out, or Milestone no longer allows you to play these recordings.";
 const TOO_LONG: &str = "The search took too long and was stopped. Search a shorter time.";
@@ -370,41 +379,28 @@ impl Reading<'_> {
     async fn run(&mut self, n: usize, device: &str) -> Result<(), Stop> {
         let late = || Stop::Broke("The recording server did not answer in time.".into());
         let _line = LINES.acquire().await.map_err(|_| Stop::Closed)?;
-        let mut client = timeout(ANSWER_WITHIN, metadata::connect(self.live, self.token, device)).await.map_err(|_| late())?.map_err(Stop::Broke)?;
-        let time_of = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
-        let (mut asked, mut reached, mut word) = (self.at - 1, i64::MAX, Instant::now());
+        let mut back = timeout(ANSWER_WITHIN, metadata::Back::open(self.live, self.token, device, self.at)).await.map_err(|_| late())?.map_err(Stop::Broke)?;
+        let mut word = Instant::now();
         loop {
             if Instant::now() > self.until {
                 return Err(Stop::Said(TOO_LONG.into()));
             }
-            let answer = async {
-                let id = client.goto(u64::try_from(asked).unwrap_or(0)).await?;
-                client.group(id).await
-            };
-            let group = timeout(ANSWER_WITHIN, answer).await.map_err(|_| late())?.map_err(Stop::Broke)?;
-            if group.locked {
-                return Err(Stop::Said(metadata::LOCKED.into()));
-            }
-            let (prev, current) = (time_of(group.prev), time_of(group.current));
-            let mut here: Vec<(i64, Bytes)> = group.pictures.into_iter().filter_map(|p| if let Event::Metadata { timestamp_ms, data } = p { Some((time_of(timestamp_ms), data)) } else { None }).collect();
-            here.sort_by_key(|(time, _)| *time);
+            let answer = timeout(ANSWER_WITHIN, back.step(self.from)).await.map_err(|_| late())?.map_err(Stop::Broke)?;
+            let Some(step) = answer else { return Err(Stop::Said(metadata::LOCKED.into())) };
             let (edge, mut finds) = (self.at, vec![]);
-            for (time, data) in here.into_iter().rev().filter(|(time, _)| *time < edge && *time >= self.from) {
+            for (time, data) in step.packets.into_iter().filter(|(time, _)| *time < edge && *time >= self.from) {
                 self.tracks.packet(time, &data, &mut finds);
                 self.at = time;
             }
-            // The first recording names itself as the one before it, or none.
-            let over = prev == 0 || prev >= current || current >= reached || current <= self.from;
-            self.tracks.settle(if over { i64::MIN } else { prev }, &mut finds);
+            self.tracks.settle(if step.over { i64::MIN } else { step.prev }, &mut finds);
             self.give(n, finds).await?;
-            if over {
+            if step.over {
                 return Ok(());
             }
             if self.last && word.elapsed() >= WORD_EVERY {
                 word = Instant::now();
-                self.out.send(json!({ "type": "at", "camera": self.camera, "time": current.clamp(self.from, edge) })).await.map_err(|_| Stop::Closed)?;
+                self.out.send(json!({ "type": "at", "camera": self.camera, "time": step.current.clamp(self.from, edge) })).await.map_err(|_| Stop::Closed)?;
             }
-            (asked, reached) = (prev, current);
         }
     }
 }
@@ -445,6 +441,65 @@ async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i6
         said = said.or(why);
     }
     out.send(json!({ "type": "done", "camera": plan.camera, "time": at.min(to), "none": count == 0, "said": said, "found": found, "unnamed": unnamed })).await.map_err(|_| ())
+}
+
+// ---------- the boxes over a picture
+
+/// The objects one device recorded from a time to another, packet by packet: `frames` [[time, [[place in `who`, left, top,
+/// right, bottom], …]], …] in order of time, `who` one entry per object, as a find has it (kind null: never named). `from` is
+/// how far back it was read.
+pub async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i64)) -> Result<Value, String> {
+    let until = Instant::now() + BOXES_WITHIN;
+    let late = |_| "The recording server did not answer in time.".to_string();
+    let _line = tokio::time::timeout_at(until, BOX_LINES.acquire()).await.map_err(late)?.map_err(|e| e.to_string())?;
+    let mut back = tokio::time::timeout_at(until, metadata::Back::open(live, token, device, to + 1)).await.map_err(late)??;
+    let (mut frames, mut who, mut places) = (Vec::<Value>::new(), Vec::<(String, Track)>::new(), HashMap::<String, usize>::new());
+    let mut down = to + 1;
+    loop {
+        let step = match tokio::time::timeout_at(until, back.step(from)).await.map_err(late).and_then(|r| r) {
+            Ok(Some(step)) => step,
+            Ok(None) if frames.is_empty() => return Err(metadata::LOCKED.into()),
+            Err(said) if frames.is_empty() => return Err(said),
+            // What was read is worth more than why there is no more.
+            _ => break,
+        };
+        let edge = down;
+        for (time, data) in step.packets.into_iter().filter(|(time, data)| *time < edge && *time >= from && data.len() <= XML_AT_MOST) {
+            down = time;
+            let xml = String::from_utf8_lossy(&data);
+            // An event is no word about what is in the picture; a frame without objects is.
+            if !xml.contains("Frame") {
+                continue;
+            }
+            let mut here: Vec<Value> = vec![];
+            objects(&xml, |id, seen| {
+                let (Some([l, t, r, b]), true) = (seen.spot, here.len() < BOXES) else { return };
+                let id: String = id.chars().take(ID_LENGTH).collect();
+                let at = match places.get(&id) {
+                    Some(at) => *at,
+                    None if who.len() >= TRACKS => return,
+                    None => {
+                        who.push((id.clone(), Track::new(time)));
+                        places.insert(id, who.len() - 1);
+                        who.len() - 1
+                    }
+                };
+                who[at].1.add(time, seen);
+                here.push(json!([at, l, t, r, b]));
+            });
+            frames.push(json!([time, here]));
+        }
+        if step.over {
+            down = from;
+            break;
+        }
+        if frames.len() >= FRAMES {
+            break;
+        }
+    }
+    frames.reverse();
+    let who: Vec<Value> = who.iter().map(|(id, track)| track.find(id).unwrap_or_else(|| json!({ "id": id, "kind": null, "sure": null, "upper": [], "lower": [] }))).collect();
+    Ok(json!({ "from": down, "frames": frames, "who": who }))
 }
 
 // ---------- which devices, and the socket
@@ -738,6 +793,29 @@ mod tests {
         // A camera that cannot be searched says why.
         let none = Plan { camera: 0, devices: vec![], said: Some("No metadata device".into()) };
         assert_eq!(searched(&b, none, (11_000, 35_000)).await, [json!({ "type": "done", "camera": 0, "time": 11_000, "none": true, "said": "No metadata device", "found": 0, "unnamed": 0 })]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_boxes_are_given_packet_by_packet_with_who_they_are() {
+        let b = bench(crate::live::Limits::default()).await;
+        fn scene(time: u64) -> String {
+            match time {
+                // Named once only; beside it something never named; then nobody; then an event.
+                12_000 => packet(&format!("{}{}", object(1, &class("Human", "0.9")), object(2, ""))),
+                13_000 => packet(""),
+                13_500 => "<tt:MetadataStream xmlns:tt=\"t\"><tt:Event/></tt:MetadataStream>".into(),
+                _ => packet(&object(1, "")),
+            }
+        }
+        b.fake.set(|s| (s.packets, s.packet_xml) = (vec![vec![10_000, 11_000], vec![12_000, 13_000], vec![13_500, 14_000]], Some(scene as fn(u64) -> String)));
+        let token = own(&b.live.recorders);
+        let said = boxes(&b.live, &token, METADATA, (11_000, 13_900)).await.unwrap();
+        let spot = |n: usize| json!([n, 0.25, 0.25, 0.5, 0.75]);
+        assert_eq!(said["frames"], json!([[11_000, [spot(0)]], [12_000, [spot(0), spot(1)]], [13_000, []]]));
+        assert_eq!((&said["from"], &said["who"][0]["id"], &said["who"][0]["kind"], &said["who"][1]["kind"]), (&json!(11_000), &json!("1"), &json!("person"), &Value::Null));
+        // What the role may not play is refused, not shown as empty.
+        b.fake.set(|s| s.locked_before = 20_000);
+        assert_eq!(boxes(&b.live, &token, METADATA, (11_000, 13_900)).await, Err(metadata::LOCKED.to_string()));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
