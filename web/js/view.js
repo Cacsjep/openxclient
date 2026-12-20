@@ -2095,17 +2095,18 @@ export function mountViewing({ tools, target = '', configure = null }) {
     readX();
     readDashes();
     readPlans();
-    listsAt = performance.now();
+    listsNext = performance.now() + LISTS_PAUSE;
     listsTimer = setInterval(readLists, LISTS_EVERY);
   })();
 
   // ---------- the lists of the tree, read again
   // Milestone announces no view or folder that is made, renamed or deleted elsewhere (6.18), so the tree asks by itself:
-  // when the window is come back to (from the Smart Client, say) and every two minutes in sight. Open tabs stay as they are.
-  const LISTS_EVERY = 120000;
+  // when the window is come back to (from the Smart Client, say) and every five minutes in sight. Open tabs stay as they are.
+  const LISTS_EVERY = 300000;
   const LISTS_PAUSE = 10000; // not more often, however often the window is come back to
+  const LISTS_REST = 20; // and after a reading at least this many times as long as it took: a big system is asked less often
   let listsTimer = null;
-  let listsAt = 0;
+  let listsNext = 0; // not before this moment; Infinity while a reading runs
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // The dashboards this user sees: their rows, and the names of their tabs.
   const readDashes = () => get('viewing/dashboards').then((r) => {
@@ -2129,14 +2130,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (renamed) { tabs.paint(); tabs.save(); }
     paintTree();
   }, () => { /* no rows of maps: their tabs read each one by itself */ });
-  function readLists() {
-    if (dead || !loaded || document.hidden || performance.now() - listsAt < LISTS_PAUSE) return;
+  async function readLists() {
+    if (dead || !loaded || document.hidden || performance.now() < listsNext) return;
     if (document.querySelector('dialog[open], body > [role="menu"]')) return; // not under an open dialog or menu
-    listsAt = performance.now();
+    const at = performance.now();
+    listsNext = Infinity;
     const begun = xreads;
-    if (xgroups) get('viewing/xprotect').then((x) => { if (dead || begun !== xreads || same(x.groups, xgroups)) return; takeX(x); paintTree(); }, () => { /* what was read stays; asked again in a while */ });
-    readDashes();
-    readPlans();
+    const views = xgroups && get('viewing/xprotect').then((x) => { if (dead || begun !== xreads || same(x.groups, xgroups)) return; takeX(x); paintTree(); }, () => { /* what was read stays; asked again in a while */ });
+    await Promise.allSettled([views, readDashes(), readPlans()]);
+    const now = performance.now();
+    listsNext = now + Math.max(LISTS_PAUSE, (now - at) * LISTS_REST);
   }
   window.addEventListener('focus', readLists);
 

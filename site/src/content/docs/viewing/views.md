@@ -84,7 +84,7 @@ of XProtect, and Smart Client shows the same ones. Their layouts are mapped to t
 that holds something besides a camera (a map, a plug-in) shows its name and keeps it.
 
 A view or folder made, renamed or deleted in Smart Client shows in the tree by itself: when you come back to the
-window, and otherwise within two minutes. Tabs that are open stay as they are.
+window, and otherwise within about five minutes. Tabs that are open stay as they are.
 
 The views of your **Private** group, and for administrators every view, are changed here:
 

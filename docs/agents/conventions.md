@@ -577,7 +577,8 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   hash names the open tab. Tabs of views are renamed when views are read again; a deleted view closes
   its tab.
 - **The tree reads views, dashboards and maps again by itself** (`readLists`; owner's decision, no command for it):
-  when the window gets the focus (10 s apart at least) and every 2 minutes in sight, not under an open dialog or menu.
+  when the window gets the focus and every 5 minutes in sight, not under an open dialog or menu; never two readings at
+  once, and after one a rest of 10 s or 20 times as long as it took, so a big system is asked less often.
   It is drawn anew only when something differs; open tabs stay as they are, also of a view deleted elsewhere. A
   reading begun before a change made here gives way to the one after it (`xreads`). Cameras and their groups are read once.
 
