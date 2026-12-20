@@ -56,6 +56,7 @@ folders of a group or view).
 | **Go to a time…** | What the Viewing mode shows, in Archive at the date and time you type |
 | **Alarms** | The list of the alarms in the Viewing mode (**Alarms (Alt+A)** there) |
 | **Alarm statistics** | The tab [Alarm statistics](../../viewing/alarms/#alarm-statistics) in the Viewing mode |
+| **Sync views** | Views, folders, dashboards and maps read again [at once](../../viewing/views/#views), in the Viewing mode |
 | **Client Settings** | The [Client Settings](../../viewing/views/#client-settings), in the Viewing mode |
 | **Show stream statistics**, **Hide stream statistics**, **Show recording and motion dots**, **Hide recording and motion dots**, **Camera name always**, **Camera name on hover**, **Keep aspect ratio**, **Fill the pane**, **Adaptive streaming on**, **Adaptive streaming off**, **Sound for a new alarm on**, **Sound for a new alarm off** | Each Viewing setting of the Client Settings changed at once, without the dialog; the command offers the other value than the one set. In the Viewing mode |
 | ***Recording server* Add hardware** | The [Add hardware](../../guide/hardware/#add-hardware) wizard of that recording server, for who may add hardware. Shown once you type or press the chip **Commands** |

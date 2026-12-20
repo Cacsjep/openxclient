@@ -148,7 +148,7 @@ Rules and alarm definitions in detail:
 - **Busy until it is really done**: a dialog stays busy until Milestone has finished the task **and**
   the tree or page shows the result (`confirmDialog({run})`, `formDialog`, `progressDialog`, `working`
   after 350 ms, `treeShows` polls up to 12 × 1.5 s).
-- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves), **no in-app help** (the one
+- **No Refresh buttons** (F5 on the tree reloads a node; pages reload themselves; the one exception is "Sync views" of the smart bar, 4.5.8), **no in-app help** (the one
   exception is the first-start tour, below and section 9), **no "Advanced" section**: rows that are not useful are hidden by a list (`LEFT.hardware`,
   `LEFT.camera`, `HIDDEN` in `sheet.js`).
 - **Settings are cards side by side** (owner's choice): camera (all tabs but Settings), hardware, the other devices, recording,
@@ -576,7 +576,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   only a 403 or 404 forgets them. When the open tab is forgotten the grid shows the new open one. The
   hash names the open tab. Tabs of views are renamed when views are read again; a deleted view closes
   its tab.
-- **The tree reads views, dashboards and maps again by itself** (`readLists`; owner's decision, no command for it):
+- **The tree reads views, dashboards and maps again by itself** (`readLists`), and at once by the smart bar's "Sync views" (`sync`; 4.5.8):
   when the window gets the focus and every 5 minutes in sight, not under an open dialog or menu; never two readings at
   once, and after one a rest of 10 s or 20 times as long as it took, so a big system is asked less often.
   It is drawn anew only when something differs; open tabs stay as they are, also of a view deleted elsewhere. A
@@ -601,7 +601,7 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   at its foot** (Move, Open, Settings, Choose, Only, Close; owner's wish, an exception to "no extra
   text"). Escape forgets the chosen, then the chip, then closes; its key again or a press beside closes.
 - Commands: the other mode, Live / Archive and "Go to a time…" (of what the hash shows), Alarms
-  (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
+  (`#viewing/alarms`; "Alarms (Alt+A)" in the Viewing mode), "Sync views" (the tree's views, dashboards and maps read again now; Viewing mode only, owner's wish), Client Settings and each of its Viewing settings as the command that turns it the other way ("Show stream statistics", "Fill the pane", …; `viewingSettings`, `setClient`; Viewing mode only, owner's wish), Light / Dark theme, Full screen,
   Documentation (when built in), Sign out, and "<recording server> Add hardware" for each (opens its wizard; who may add hardware; only once something is
   typed or with the chip Commands; owner's wish, 2026-12-19). **Nothing that deletes or changes Milestone by itself.**
 - Sources: only what the page shows the user: the Viewing mode's reads (`viewing/cameras`,

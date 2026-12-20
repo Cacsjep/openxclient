@@ -5,7 +5,7 @@
 // What it offers is what the page may show this user: the Viewing mode's lists come from the service
 // (already filtered), the pages from the tree of the Configuration (which leaves out what is not theirs).
 //
-//   smartBar({ mode, setMode, settings, signOut })   the shell says how the modes, the settings and the sign-out are reached
+//   smartBar({ mode, setMode, settings, signOut, sync })   the shell says how the modes, the settings, the sign-out and the Viewing tree are reached
 //   openSmartBar()                                   opens it (again a press of its key closes it)
 //   closeSmartBar()
 import { h, ic, icon, svg, keep, kept, byName, toast, when } from './util.js';
@@ -47,7 +47,7 @@ const CHIPS = [
   { key: 'cmd', label: 'Commands', kinds: ['cmd'] },
 ];
 
-let shell = null; // { mode, setMode, settings, signOut }
+let shell = null; // { mode, setMode, settings, signOut, sync }
 let dialog = null;
 
 /** The shell says how the modes, the Client Settings and the sign-out are reached. */
@@ -160,6 +160,17 @@ async function goToTime(now) {
   } } });
 }
 
+/** The views, dashboards and maps of the Viewing tree read again now; no dialog, the pictures stay in use meanwhile. */
+async function syncViews() {
+  const late = setTimeout(() => toast('Reading the views…'), 1000); // only where it takes a moment
+  try {
+    await shell.sync();
+    cache.xview = null; // the bar's own copies: read again when it opens
+    cache.dash = null;
+    toast('Views are up to date', { kind: 'ok' });
+  } catch (e) { toast(`The views could not be read: ${e.message}`, { kind: 'bad' }); } finally { clearTimeout(late); }
+}
+
 // Each Viewing setting of Client Settings as the one command that changes it from how it is now (owner's wish), so the
 // dialog need not be opened. In the Viewing mode only, as the dialog.
 function viewingSettings(cmd) {
@@ -187,6 +198,7 @@ function commands() {
     now ? cmd('Go to a time…', ic('clock'), () => goToTime(now), 'archive recordings playback date jump') : null,
     { ...cmd('Alarms', ic('bell'), () => view('alarms'), 'panel sheet'), title: mode === 'viewing' ? 'Alarms (Alt+A)' : 'Alarms' }, // the key works in the Viewing mode
     cmd('Alarm statistics', ic('chart'), () => view('alarmstats'), 'count time camera priority state'),
+    mode === 'viewing' ? cmd('Sync views', ic('sync'), syncViews, 'refresh reload update folders dashboards maps milestone') : null,
     mode === 'viewing' ? cmd('Client Settings', ic('tune'), () => shell.settings(), 'options preferences key') : null, // as in the corner: in the Viewing mode only (owner's decision)
     ...(mode === 'viewing' ? viewingSettings(cmd) : []),
     theme() === 'light' ? cmd('Dark theme', ic('moon'), () => setTheme('dark'), 'colours') : cmd('Light theme', ic('sun'), () => setTheme('light'), 'colours'),

@@ -52,6 +52,7 @@
 | Archives of a storage are made, changed and deleted on the Storage tab; a smaller size, a shorter retention time, a lower frame rate and a delete are asked about first; only daily schedules are offered | Owner's decision (2026-12-16); what costs recordings is never done by one press, and the numbers of weekly and monthly schedules would be a guess. |
 | No "Advanced" section: useless rows are hidden | One flat, short page per thing. |
 | No Refresh buttons, no in-app help | Pages keep themselves current; help lives in the documentation. |
+| "Sync views" in the smart bar, the one exception | Owner's wish: Milestone announces no change of a view (6.18), and on a big system the tree reads again less often (4.5.7). |
 | Hardware removal without typing the name | A clear confirm dialog is enough. |
 | A recording server is deleted from its menu, only with its name typed | Owner's decision (2026-12-19): it takes all its hardware and recordings with it, so one press is too little. |
 | "Add hardware" is shown by Read and "Manage hardware" of a recording server | That is what Milestone asks for; Edit of the recording server is another right. |

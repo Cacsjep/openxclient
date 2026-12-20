@@ -2130,17 +2130,33 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (renamed) { tabs.paint(); tabs.save(); }
     paintTree();
   }, () => { /* no rows of maps: their tabs read each one by itself */ });
-  async function readLists() {
-    if (dead || !loaded || document.hidden || performance.now() < listsNext) return;
-    if (document.querySelector('dialog[open], body > [role="menu"]')) return; // not under an open dialog or menu
+  let listsRun = null; // the reading that runs
+  /** Reads the lists now; fails when the views could not be read. */
+  function readNow(views = true) {
     const at = performance.now();
     listsNext = Infinity;
     const begun = xreads;
-    const views = xgroups && get('viewing/xprotect').then((x) => { if (dead || begun !== xreads || same(x.groups, xgroups)) return; takeX(x); paintTree(); }, () => { /* what was read stays; asked again in a while */ });
-    await Promise.allSettled([views, readDashes(), readPlans()]);
-    const now = performance.now();
-    listsNext = now + Math.max(LISTS_PAUSE, (now - at) * LISTS_REST);
+    const x = views && get('viewing/xprotect').then((r) => { if (dead || begun !== xreads || same(r.groups, xgroups)) return; takeX(r); paintTree(); });
+    listsRun = Promise.allSettled([x, readDashes(), readPlans()]).then(([read]) => {
+      const now = performance.now();
+      listsNext = now + Math.max(LISTS_PAUSE, (now - at) * LISTS_REST);
+      listsRun = null;
+      if (read.status === 'rejected') throw read.reason;
+    });
+    return listsRun;
   }
+  function readLists() {
+    if (dead || !loaded || document.hidden || performance.now() < listsNext) return;
+    if (document.querySelector('dialog[open], body > [role="menu"]')) return; // not under an open dialog or menu
+    readNow(!!xgroups).catch(() => { /* what was read stays; asked again in a while */ });
+  }
+  // "Sync views" of the smart bar: at once, whatever the rest. A reading that runs may have begun before the change looked for: after it.
+  let syncing = null;
+  const sync = () => (syncing ??= (async () => {
+    if (!loaded) throw new Error('The cameras are still being read.');
+    await listsRun?.catch(() => {});
+    if (!dead) await readNow();
+  })().finally(() => { syncing = null; }));
   window.addEventListener('focus', readLists);
 
   // ---------- how the cameras are
@@ -2190,6 +2206,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     el,
     open: (text) => { if (loaded) openTarget(text); else target = text; },
     wall: wallWord,
+    sync,
     destroy() {
       dead = true;
       lockListOpen?.close();

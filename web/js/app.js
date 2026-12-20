@@ -536,7 +536,7 @@ async function shell({ fresh = false } = {}) {
   }
   onView((target) => setMode('viewing', target));
   // The smart bar works in both modes: it switches the mode, opens the settings and signs out as the corner does.
-  smartBar({ mode: () => (viewing ? 'viewing' : 'config'), setMode, settings: () => openSettings({ install: installPrompt ? installApp : null }), signOut });
+  smartBar({ mode: () => (viewing ? 'viewing' : 'config'), setMode, settings: () => openSettings({ install: installPrompt ? installApp : null }), signOut, sync: () => viewing?.sync() });
   window.onhashchange = () => { if (!S.user) return; if (location.hash.startsWith('#viewing')) setMode('viewing', location.hash.slice(9)); else if (viewing) setMode('config'); };
 
   if (Number(kept('oxc.side'))) setWidth(Number(kept('oxc.side')), false);
