@@ -150,17 +150,21 @@ fn owes_reason(app: &App, me: &Me, q: &HashMap<String, String>) -> bool {
 }
 
 /// The boxes of one camera, of all its metadata devices.
-async fn boxes_of(live: &crate::live::Live, token: &crate::ptz::UserToken, found: Found, span: (i64, i64)) -> Value {
+async fn boxes_of(app: &App, token: &crate::ptz::UserToken, found: Found, span: (i64, i64)) -> Value {
     let devices = match found {
         Ok(devices) => devices,
         Err(((why, said), _)) => return json!({ "why": why, "said": said }),
     };
     let mut sources = vec![];
     for device in &devices {
-        match crate::metasearch::boxes(live, token, device, span).await {
-            Ok(source) => sources.push(source),
+        match app.searches.boxes(token, device, span).await {
+            Ok(Some(source)) => sources.push(source),
+            Ok(None) => {}
             Err(said) => return json!({ "why": "failed", "said": crate::log::without_os_error(&said) }),
         }
+    }
+    if sources.is_empty() {
+        return json!({ "why": EMPTY.0, "said": EMPTY.1 });
     }
     json!({ "sources": sources })
 }
@@ -181,7 +185,7 @@ pub async fn boxes(State(app): State<App>, Extension(me): Extension<Me>, Query(q
     let token = super::presets::token_of(&me);
     let mut asked = vec![];
     for found in found {
-        asked.push(boxes_of(&app.live, &token, found, span));
+        asked.push(boxes_of(&app, &token, found, span));
     }
     let out: Vec<Value> = futures::stream::iter(asked).buffered(4).collect().await;
     Ok(Json(json!({ "cameras": out })))

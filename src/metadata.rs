@@ -33,6 +33,9 @@ const PER_USER: usize = 2;
 
 pub(crate) const LOCKED: &str = "Milestone does not allow you to play recordings of this time.";
 
+/// Said of a device a recording server has nothing of, after the server's name.
+pub(crate) const NOTHING: &str = "gives no metadata of this device.";
+
 static BUSY: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
 
 /// A request or a search (metasearch.rs) under way. Dropping it frees its place.
@@ -149,7 +152,7 @@ async fn connect(live: &Live, token: &UserToken, device: &str) -> Result<Client,
             Err(format!("{} refused the metadata: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')))
         }
         // [M] 2026 R2: a recording server closes the connection, after 5 s and without a word, for a device it has no data of.
-        Err(_) => Err(format!("{} gives no metadata of this device.", r.name)),
+        Err(_) => Err(format!("{} {NOTHING}", r.name)),
     }
 }
 
@@ -183,7 +186,8 @@ impl Back {
         }
         let time_of = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
         let mut packets: Vec<(i64, bytes::Bytes)> = group.pictures.into_iter().filter_map(|p| if let Event::Metadata { timestamp_ms, data } = p { Some((time_of(timestamp_ms), data)) } else { None }).collect();
-        packets.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        packets.sort_by_key(|(time, _)| *time);
+        packets.reverse();
         let (prev, current) = (time_of(group.prev), time_of(group.current));
         // The first recording names itself as the one before it, or none.
         let over = prev == 0 || prev >= current || current >= self.reached || current <= oldest;

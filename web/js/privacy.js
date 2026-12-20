@@ -80,6 +80,20 @@ export function cutMask(ctx, mask, lifted, x, y, w, h) {
   });
 }
 
+/** Whether all of a rectangle of the picture (its sides from 0 to 1) lies in covered cells. */
+export function covered(mask, lifted, l, t, r, b) {
+  if (!mask?.size || !Array.isArray(mask.methods)) return false;
+  const n = mask.size;
+  const last = (v) => Math.min(n - 1, Math.max(0, Math.ceil(v * n) - 1));
+  for (let y = Math.min(n - 1, Math.floor(t * n)); y <= last(b); y += 1) {
+    for (let x = Math.min(n - 1, Math.floor(l * n)); x <= last(r); x += 1) {
+      const m = mask.methods[parseInt(mask.cells[y * n + x], 16) - 1];
+      if (!m || (lifted && m.removable)) return false;
+    }
+  }
+  return true;
+}
+
 let copy = null;
 /** Paints the whole mask again over what a canvas shows now: a lift that ends while no new picture comes (paused). */
 export function coverAgain(canvas, ctx, mask) {

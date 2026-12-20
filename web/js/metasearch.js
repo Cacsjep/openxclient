@@ -109,7 +109,7 @@ const NOBODY = {
 export function metadataSearch({ cameras, goTo, changed }) {
   let line = null;
   let on = false; // a search is shown
-  let job = null; // the one that runs: { ws, to, at: camera → searched down to }
+  let job = null; // the one that runs: { ws, to, at: camera → searched down to, whole: camera → every find after this came }
   let searched = new Map(); // camera → spans searched
   let finds = new Map(); // camera → its finds
   let notes = new Map(); // camera → why (a part of) it was not searched
@@ -118,6 +118,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
   let not = new Map(); // camera → { why, said, device }: what cannot be searched in the time shown, by the last check
   let checked = ''; // what that check was of
   let checkTimer = 0;
+  let hopped = null; // the find gone to last
   let card = null; // the open card: { draw, reasons, close }
   let frame = 0;
   const low = (id) => String(id).toLowerCase();
@@ -127,7 +128,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
   const word = h('span', { hidden: true });
   const button = h('button', { class: 'pill icon ms-open', type: 'button', hidden: true, 'aria-label': 'Metadata search', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-tip': 'Metadata search', onclick: () => (card ? card.close() : open()), prop: { innerHTML: SEARCH } });
   button.append(word);
-  const stop = h('button', { class: 'pill icon', type: 'button', hidden: true, onclick: () => (job ? halt() : end()), prop: { innerHTML: ic('close') } });
+  const stop = h('button', { class: 'pill icon', type: 'button', hidden: true, onclick: () => (job ? ask() : end()), prop: { innerHTML: ic('close') } });
   const here = h('button', { class: 'ms-here', type: 'button', hidden: true, onclick: () => { const gap = gapNow(); if (gap) search(...gap); } }, 'Search here too');
 
   /** What is drawn: the finds that fit, and what was searched of each camera, with what is being searched now. */
@@ -160,7 +161,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
     on = true;
     const reason = heldReason();
     const ws = new WebSocket(socketUrl(`archive/search?cameras=${ids.join(',')}&from=${Math.ceil(from)}&to=${Math.floor(to)}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`));
-    const mine = { ws, to, at: new Map(ids.map((id) => [id, to])) };
+    const mine = { ws, to, at: new Map(ids.map((id) => [id, to])), whole: new Map() };
     job = mine;
     let told = false;
     ws.onmessage = (e) => {
@@ -177,7 +178,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
       if (m.type === 'finds') {
         if (!finds.has(id)) finds.set(id, []);
         for (const f of m.finds) addFind(finds.get(id), { ...f, find: true, camera: id });
-      } else mine.at.set(id, m.time);
+      } else { mine.at.set(id, m.time); mine.whole.set(id, m.whole ?? m.time); }
       if (m.type === 'done') {
         // Nothing to search in this part, but there was in another: it is a camera that can be searched, and nothing went wrong.
         if (m.none && searched.has(id) && !barred.has(id)) { paintSoon(); return; }
@@ -197,20 +198,29 @@ export function metadataSearch({ cameras, goTo, changed }) {
     };
     paint();
   }
-  /** Ends what runs; what was searched until then stays. */
+  /** Stops the search: the service sends what it followed until then and says how far it came. */
+  function ask() {
+    const mine = job;
+    try { mine.ws.send('stop'); } catch { /* not connected yet: ended below */ }
+    setTimeout(() => { if (job === mine) halt(); }, mine.ws.readyState === 1 ? 2000 : 0);
+  }
+  /** Ends what runs; what was searched until then stays, as far as all was sent that was found there. */
   function halt(quiet = false) {
     if (!job) return;
     const was = job;
     job = null;
-    for (const [id, at] of was.at) if (at < was.to) searched.set(id, addSpan(searched.get(id) || [], at, was.to));
+    for (const [id, at] of was.whole) if (at < was.to) searched.set(id, addSpan(searched.get(id) || [], at, was.to));
     try { was.ws.close(); } catch { /* closed already */ }
-    if (!quiet) paint();
+    if (quiet) return;
+    // Nothing was searched at all: that is not "Nothing found".
+    if (searched.size) paint(); else end();
   }
   /** Takes everything of the search away. */
   function end() {
     halt(true);
     const back = document.activeElement === stop;
     on = false;
+    hopped = null;
     [searched, finds, notes, barred] = [new Map(), new Map(), new Map(), new Set()];
     pictures.clear();
     paint();
@@ -315,7 +325,10 @@ export function metadataSearch({ cameras, goTo, changed }) {
     hop(dir, time, playing) {
       const ids = new Set(playable());
       const list = seen.filter((f) => ids.has(f.camera));
-      const f = dir > 0 ? list.find((x) => x.at > time + 300) : list.findLast((x) => x.at < time - (playing ? 2000 : 300));
+      // From the find gone to last to the one beside it, however close: two cameras see one person at the same moment.
+      const i = hopped && !(playing && dir > 0) && time >= hopped.at - 300 && time - hopped.at < (playing ? 2000 : 300) ? list.indexOf(hopped) : -1;
+      const f = i >= 0 ? list[i + dir] : dir > 0 ? list.find((x) => x.at > time + 300) : list.findLast((x) => x.at < time - (playing ? 2000 : 300));
+      if (f) hopped = f;
       if (f) goTo([f.camera], f.at); else toast(dir > 0 ? 'There is no later find in the time searched.' : 'There is no earlier find in the time searched.', { kind: 'warn' });
     },
     follow() {

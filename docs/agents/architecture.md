@@ -626,7 +626,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Device licence use | server | 60 s | changes |
 | Camera places, pictures (`live.rs`) | camera | 5 min, 10 min | an unreachable recorder (places) |
 | Microphones related to a camera; whether a user may read one, and its name (`sound.rs`) | camera; user and microphone | 5 min, 4096 each | changes |
-| Metadata devices related to a camera; whether a user may play one, whether it is enabled and recorded (`metasearch.rs`) | camera; user and device | 5 min, 4096 each | changes |
+| Metadata devices related to a camera; whether a user may play one, whether it is enabled and recorded; devices a recording server has nothing of (`metasearch.rs`) | camera; user and device; device | 5 min, 4096 each | changes |
 | Privacy masks of Config REST (`privacy::Masks`, `Live::stored_mask`); the one a live or archive connection holds (`live::Stored`) | camera; connection | 5 min (a failure 15 s), 4096 cameras; 60 s (`mask_recheck`), then read anew | changes |
 | Lifts of a privacy mask approved by another user (`privacy::Approvals`) | session and camera | 31 min (`APPROVED_FOR`), 1000 at most (the oldest go first) | time (a sign-out leaves it unused: keyed by the session) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |

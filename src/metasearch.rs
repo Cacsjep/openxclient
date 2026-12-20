@@ -8,12 +8,13 @@
 //!
 //! `boxes` gives the same objects packet by packet, to be drawn over the picture.
 //!
-//! To the browser, text: `{"type":"finds","camera":n,"finds":[…]}`, `{"type":"at","camera":n,"time":ms}` (searched from the
-//! end of the time down to there), `{"type":"done","camera":n,"time":ms,"none":…,"said":…,"found":n,"unnamed":n}`
+//! To the browser, text: `{"type":"finds","camera":n,"finds":[…]}`, `{"type":"at","camera":n,"time":ms,"whole":ms}` (searched from the
+//! end of the time down to there; every find from `whole` on was sent), `{"type":"done","camera":n,"time":ms,"none":…,"said":…,"found":n,"unnamed":n}`
 //! (`none`: there is nothing to search of it), and
-//! `{"type":"session","state":"end"|"ended"|"refused","text":…}` last. `camera` counts the cameras asked for.
+//! `{"type":"session","state":"end"|"ended"|"refused","text":…}` last. From it: `stop` ends the search with what was seen until then. `camera` counts the cameras asked for.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -343,6 +344,8 @@ struct Reading<'a> {
     from: i64,
     out: &'a mpsc::Sender<Value>,
     until: Instant,
+    /// The user stopped the search.
+    stop: &'a AtomicBool,
     /// The last device of the camera says how far it is.
     last: bool,
     found: usize,
@@ -354,6 +357,8 @@ struct Reading<'a> {
 enum Stop {
     /// The page is gone.
     Closed,
+    /// The user stopped it.
+    Asked,
     /// No use to go on.
     Said(String),
     /// The connection broke: tried again.
@@ -377,11 +382,17 @@ impl Reading<'_> {
 
     /// Reads from `self.at` back to the beginning of the time.
     async fn run(&mut self, n: usize, device: &str) -> Result<(), Stop> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(Stop::Asked);
+        }
         let late = || Stop::Broke("The recording server did not answer in time.".into());
         let _line = LINES.acquire().await.map_err(|_| Stop::Closed)?;
         let mut back = timeout(ANSWER_WITHIN, metadata::Back::open(self.live, self.token, device, self.at)).await.map_err(|_| late())?.map_err(Stop::Broke)?;
         let mut word = Instant::now();
         loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return Err(Stop::Asked);
+            }
             if Instant::now() > self.until {
                 return Err(Stop::Said(TOO_LONG.into()));
             }
@@ -399,18 +410,21 @@ impl Reading<'_> {
             }
             if self.last && word.elapsed() >= WORD_EVERY {
                 word = Instant::now();
-                self.out.send(json!({ "type": "at", "camera": self.camera, "time": step.current.clamp(self.from, edge) })).await.map_err(|_| Stop::Closed)?;
+                let time = step.current.clamp(self.from, edge);
+                // An object that is followed still is sent later: what is before its end is not whole yet.
+                let whole = self.tracks.open.values().map(|t| t.to + 1).max().map_or(time, |to| to.max(time));
+                self.out.send(json!({ "type": "at", "camera": self.camera, "time": time, "whole": whole })).await.map_err(|_| Stop::Closed)?;
             }
         }
     }
 }
 
 /// Searches one camera and says how it ended. `Err`: the page is gone.
-async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i64), until: Instant, out: &mpsc::Sender<Value>) -> Result<(), ()> {
+async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i64), until: Instant, stop: &AtomicBool, out: &mpsc::Sender<Value>) -> Result<(), ()> {
     let mut said = plan.said;
     let (mut unnamed, mut found, mut at, count) = (0, 0, from, plan.devices.len());
     for (n, device) in plan.devices.iter().enumerate() {
-        let mut reading = Reading { live, token, camera: plan.camera, from, out, until, last: n + 1 == count, found, tracks: Tracks::default(), at: to + 1 };
+        let mut reading = Reading { live, token, camera: plan.camera, from, out, until, stop, last: n + 1 == count, found, tracks: Tracks::default(), at: to + 1 };
         let mut tries = 0;
         let ended = loop {
             let before = reading.at;
@@ -423,12 +437,14 @@ async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i6
                 other => break other,
             }
         };
+        let whole = ended.is_ok();
         let why = match ended {
             Ok(()) => None,
             Err(Stop::Closed) => return Err(()),
+            Err(Stop::Asked) => None,
             Err(Stop::Said(text) | Stop::Broke(text)) => Some(text),
         };
-        if why.is_some() {
+        if !whole {
             // What was followed until here is shown as far as it was seen.
             let mut finds = vec![];
             reading.tracks.settle(i64::MIN, &mut finds);
@@ -448,7 +464,7 @@ async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i6
 /// The objects one device recorded from a time to another, packet by packet: `frames` [[time, [[place in `who`, left, top,
 /// right, bottom], …]], …] in order of time, `who` one entry per object, as a find has it (kind null: never named). `from` is
 /// how far back it was read.
-pub async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i64)) -> Result<Value, String> {
+async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i64)) -> Result<Value, String> {
     let until = Instant::now() + BOXES_WITHIN;
     let late = |_| "The recording server did not answer in time.".to_string();
     let _line = tokio::time::timeout_at(until, BOX_LINES.acquire()).await.map_err(late)?.map_err(|e| e.to_string())?;
@@ -471,10 +487,11 @@ pub async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i6
             if !xml.contains("Frame") {
                 continue;
             }
-            let mut here: Vec<Value> = vec![];
+            let mut here: Vec<(usize, [f32; 4])> = vec![];
             objects(&xml, |id, seen| {
-                let (Some([l, t, r, b]), true) = (seen.spot, here.len() < BOXES) else { return };
+                let (Some(spot), true) = (seen.spot, here.len() < BOXES) else { return };
                 let id: String = id.chars().take(ID_LENGTH).collect();
+                let numbered = !id.is_empty();
                 let at = match places.get(&id) {
                     Some(at) => *at,
                     None if who.len() >= TRACKS => return,
@@ -485,8 +502,13 @@ pub async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i6
                     }
                 };
                 who[at].1.add(time, seen);
-                here.push(json!([at, l, t, r, b]));
+                // Several frames of one packet show the same objects: the last place counts.
+                match here.iter_mut().find(|(known, _)| numbered && *known == at) {
+                    Some((_, place)) => *place = spot,
+                    None => here.push((at, spot)),
+                }
             });
+            let here: Vec<Value> = here.into_iter().map(|(at, [l, t, r, b])| json!([at, l, t, r, b])).collect();
             frames.push(json!([time, here]));
         }
         if step.over {
@@ -510,6 +532,8 @@ pub struct Searches {
     related: Known<Vec<String>>,
     /// User and device → enabled and recording switched on, or None when they may not read it.
     states: Known<Option<(bool, bool)>>,
+    /// Devices a recording server has nothing of: it takes 5 s to say so, and the boxes of the other cameras would wait for it.
+    silent: Known<()>,
     sockets: live::Sockets,
 }
 
@@ -518,7 +542,7 @@ pub type Device = (String, Option<(bool, bool)>);
 
 impl Searches {
     pub fn new(live: Arc<Live>) -> Arc<Searches> {
-        Arc::new(Searches { live, related: Known::default(), states: Known::default(), sockets: live::Sockets::default() })
+        Arc::new(Searches { live, related: Known::default(), states: Known::default(), silent: Known::default(), sockets: live::Sockets::default() })
     }
 
     /// The metadata devices Milestone relates to a camera. `own` is the login of `user`.
@@ -546,6 +570,26 @@ impl Searches {
             out.push((id, state));
         }
         Ok(out)
+    }
+
+    /// The boxes of a device. `Ok(None)`: the recording server has nothing of it.
+    pub async fn boxes(&self, token: &UserToken, device: &str, span: (i64, i64)) -> Result<Option<Value>, String> {
+        let changes = self.live.conn.changes();
+        if known(&self.silent, device, changes).is_some() {
+            return Ok(None);
+        }
+        let began = Instant::now();
+        match boxes(&self.live, token, device, span).await {
+            Ok(found) => Ok(Some(found)),
+            Err(said) if said.ends_with(metadata::NOTHING) => {
+                // One that was refused at once may have had another reason: asked again next time.
+                if began.elapsed() >= Duration::from_secs(4) {
+                    know(&self.silent, device.to_string(), (), changes);
+                }
+                Ok(None)
+            }
+            Err(said) => Err(said),
+        }
     }
 
     pub async fn close_all(&self, limit: Duration) -> usize {
@@ -579,11 +623,13 @@ async fn serve(hub: Arc<Searches>, socket: WebSocket, who: String, token: UserTo
     crate::info!("metadata search begins from={} to={} {}", span.0, span.1, crate::log::kv("user", &who));
     let (out, mut words) = mpsc::channel::<Value>(64);
     let live = hub.live.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
     let mut searching: BoxFuture<'static, ()> = Box::pin(async move {
         let plans = plans.await;
         let until = Instant::now() + WITHIN;
-        let (live, token, out) = (&*live, &token, &out);
-        let mut all = futures::stream::iter(plans).map(|plan| search(live, token, plan, span, until, out)).buffer_unordered(AT_ONCE);
+        let (live, token, out, stop) = (&*live, &token, &out, &*stopped);
+        let mut all = futures::stream::iter(plans).map(|plan| search(live, token, plan, span, until, stop, out)).buffer_unordered(AT_ONCE);
         while all.next().await.is_some() {}
     });
     let mut heard = Instant::now();
@@ -614,7 +660,12 @@ async fn serve(hub: Arc<Searches>, socket: WebSocket, who: String, token: UserTo
                     reason = "closed by the browser".into();
                     break;
                 }
-                Some(Ok(_)) => heard = Instant::now(),
+                Some(Ok(message)) => {
+                    heard = Instant::now();
+                    if matches!(&message, Message::Text(text) if text.as_str() == "stop") {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                }
             },
             _ = ping.tick() => {
                 if heard.elapsed() > pace.ping * 3 {
@@ -758,7 +809,7 @@ mod tests {
 
     async fn searched(b: &crate::live::tests::Bench, plan: Plan, span: (i64, i64)) -> Vec<Value> {
         let (out, mut words) = mpsc::channel(1000);
-        search(&b.live, &own(&b.live.recorders), plan, span, Instant::now() + WITHIN, &out).await.unwrap();
+        search(&b.live, &own(&b.live.recorders), plan, span, Instant::now() + WITHIN, &AtomicBool::new(false), &out).await.unwrap();
         drop(out);
         let mut all = vec![];
         while let Some(word) = words.recv().await {
@@ -796,22 +847,66 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_search_that_is_stopped_gives_what_it_followed_until_then() {
+        let b = bench(crate::live::Limits::default()).await;
+        // A car parked the whole time: without the stop it would be sent at the very end.
+        fn car(_: u64) -> String {
+            std::thread::sleep(Duration::from_millis(2)); // the word of how far it is comes every 200 ms
+            packet(&object(1, &class("Vehicle", "0.9")))
+        }
+        let times: Vec<Vec<u64>> = (10..400u64).map(|s| vec![s * 1000]).collect();
+        b.fake.set(|s| (s.packets, s.packet_xml) = (times, Some(car as fn(u64) -> String)));
+        let (out, mut words) = mpsc::channel::<Value>(1);
+        let (stop, token) = (AtomicBool::new(false), own(&b.live.recorders));
+        let mut all = vec![];
+        let hear = async {
+            while let Some(word) = words.recv().await {
+                if word["type"] == "at" {
+                    assert!(word["whole"].as_i64().unwrap() > 399_000, "nothing is whole while the car is followed: {word}");
+                    stop.store(true, Ordering::Relaxed);
+                }
+                all.push(word);
+            }
+        };
+        let run = async {
+            search(&b.live, &token, plan(&[METADATA]), (10_000, 399_000), Instant::now() + WITHIN, &stop, &out).await.unwrap();
+            drop(out);
+        };
+        tokio::join!(run, hear);
+        let done = all.last().unwrap();
+        let find = all.iter().find(|w| w["type"] == "finds").expect("the car was sent")["finds"][0].clone();
+        assert_eq!((&find["kind"], &find["to"], &done["type"], &done["said"], &done["found"]), (&json!("vehicle"), &json!(399_000), &json!("done"), &Value::Null, &json!(1)));
+        assert_eq!(find["from"], done["time"], "searched down to where the car was seen");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_masked_camera_has_no_small_picture() {
+        let b = bench(crate::live::Limits::default()).await;
+        let token = own(&b.live.recorders);
+        b.fake.set(|s| s.stored = Some(crate::live::tests::STORED.into()));
+        assert_eq!(still(&b.live, &token, crate::live::tests::CAMERA, 11_000).await, Ok(None));
+        assert_eq!(b.fake.get(|s| s.logins), 0, "the recording server is not even asked");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_boxes_are_given_packet_by_packet_with_who_they_are() {
         let b = bench(crate::live::Limits::default()).await;
         fn scene(time: u64) -> String {
             match time {
                 // Named once only; beside it something never named; then nobody; then an event.
                 12_000 => packet(&format!("{}{}", object(1, &class("Human", "0.9")), object(2, ""))),
+                // Two frames in one packet: the object stands where the last one has it.
+                11_500 => packet(&format!("{}</tt:Frame><tt:Frame>{}", object(1, "").replace("right=\"0\"", "right=\"1\""), object(1, ""))),
                 13_000 => packet(""),
                 13_500 => "<tt:MetadataStream xmlns:tt=\"t\"><tt:Event/></tt:MetadataStream>".into(),
                 _ => packet(&object(1, "")),
             }
         }
-        b.fake.set(|s| (s.packets, s.packet_xml) = (vec![vec![10_000, 11_000], vec![12_000, 13_000], vec![13_500, 14_000]], Some(scene as fn(u64) -> String)));
+        b.fake.set(|s| (s.packets, s.packet_xml) = (vec![vec![10_000, 11_000, 11_500], vec![12_000, 13_000], vec![13_500, 14_000]], Some(scene as fn(u64) -> String)));
         let token = own(&b.live.recorders);
         let said = boxes(&b.live, &token, METADATA, (11_000, 13_900)).await.unwrap();
         let spot = |n: usize| json!([n, 0.25, 0.25, 0.5, 0.75]);
-        assert_eq!(said["frames"], json!([[11_000, [spot(0)]], [12_000, [spot(0), spot(1)]], [13_000, []]]));
+        assert_eq!(said["frames"], json!([[11_000, [spot(0)]], [11_500, [spot(0)]], [12_000, [spot(0), spot(1)]], [13_000, []]]));
         assert_eq!((&said["from"], &said["who"][0]["id"], &said["who"][0]["kind"], &said["who"][1]["kind"]), (&json!(11_000), &json!("1"), &json!("person"), &Value::Null));
         // What the role may not play is refused, not shown as empty.
         b.fake.set(|s| s.locked_before = 20_000);

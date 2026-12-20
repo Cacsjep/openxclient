@@ -5,7 +5,7 @@
 import { h, kept, keep, toast } from './util.js';
 import { get } from './api.js';
 import { heldReason } from './reasons.js';
-import { cutMask } from './privacy.js';
+import { covered, cutMask } from './privacy.js';
 import { fits, KINDS } from './metasearch.js';
 
 const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3,3H8V5H5V8H3V3M16,3H21V8H19V5H16V3M19,16H21V21H16V19H19V16M3,16H5V19H8V21H3V16M12,7A2.2,2.2 0 0,1 14.2,9.2A2.2,2.2 0 0,1 12,11.4A2.2,2.2 0 0,1 9.8,9.2A2.2,2.2 0 0,1 12,7M8,17V15.6C8,13.8 9.8,12.6 12,12.6C14.2,12.6 16,13.8 16,15.6V17H8Z"/></svg>';
@@ -72,7 +72,7 @@ export function metadataBoxes({ cells, clock, searching }) {
     const much = Math.min(CHUNK_MOST - HOLDS, CHUNK * Math.max(1, Math.abs(speed)));
     // Goes on where what is there ends, when that is the same for all that need more.
     const d = had.get(short[0]);
-    const joined = d && d.from <= time && d.to >= time;
+    const joined = d && d.from <= (back ? time : need) && d.to >= time;
     let [from, to] = back ? [time - much, joined ? d.from : time] : [joined ? d.to : time - HOLDS, time + much];
     to = Math.min(to, newest);
     if (to - from > CHUNK_MOST) { if (back) from = to - CHUNK_MOST; else to = from + CHUNK_MOST; }
@@ -94,17 +94,22 @@ export function metadataBoxes({ cells, clock, searching }) {
   function take(id, said, from, to) {
     if (!said?.sources) { if (said?.why === 'failed') had.set(id, { from, to, sources: [] }); else without.set(id, performance.now()); return; }
     const old = had.get(id);
-    const begin = Math.max(from, ...said.sources.map((s) => s.from));
-    const next = { from: begin, to, sources: said.sources.map((s) => ({ frames: s.frames.map(([time, list]) => [time, list.map(([n, ...box]) => [s.who[n], ...box])]) })) };
-    const more = old && old.sources.length === next.sources.length && begin <= old.to + 1 && to >= old.from - 1;
-    if (more && old.sources.every((s, i) => s.frames.length + next.sources[i].frames.length < FRAMES)) {
+    // What the service left out (a time the role may not play, too much at once) does not come by asking again.
+    const next = { from, to, sources: said.sources.map((s) => ({ frames: s.frames.map(([time, list]) => [time, list.map(([n, ...box]) => [s.who[n], ...box])]) })) };
+    const more = old && old.sources.length === next.sources.length && from <= old.to + 1 && to >= old.from - 1;
+    if (more) {
       next.sources = next.sources.map((s, i) => {
-        const rest = old.sources[i].frames.filter(([time]) => time < begin || time > to);
+        const rest = old.sources[i].frames.filter(([time]) => time < from || time > to);
         const frames = [...rest, ...s.frames].sort((a, b) => a[0] - b[0]);
         same(old.sources[i].frames, s.frames);
         return { frames };
       });
-      [next.from, next.to] = [Math.min(old.from, begin), Math.max(old.to, to)];
+      [next.from, next.to] = [Math.min(old.from, from), Math.max(old.to, to)];
+      // A lot was played: what is round the time shown stays.
+      if (next.sources.some((s) => s.frames.length > FRAMES)) {
+        [next.from, next.to] = [Math.max(next.from, last.time - CHUNK_MOST), Math.min(next.to, last.time + CHUNK_MOST)];
+        for (const s of next.sources) s.frames = s.frames.filter(([time]) => time >= next.from && time <= next.to);
+      }
     }
     had.set(id, next);
   }
@@ -175,7 +180,8 @@ export function metadataBoxes({ cells, clock, searching }) {
       g.strokeStyle = green ? '#5ee08f' : 'rgba(255, 255, 255, .75)';
       g.lineWidth = green ? 2 : 1;
       g.strokeRect(bx, by, bw, bh);
-      if (!green || pw < 240) continue; // no room for words in a small picture
+      // No room for words in a small picture; and no name beside a mask for what is whole behind it.
+      if (!green || pw < 240 || covered(privacy.mask, privacy.lifted, l, t, right, bottom)) continue;
       const text = `${KINDS.find(([id]) => id === who.kind)?.[2] || ''}${who.sure === null ? '' : ` ${Math.round(who.sure * 100)} %`}`;
       const wide = g.measureText(text).width + 10;
       const tx = Math.max(x, Math.min(bx - 1, x + pw - wide));

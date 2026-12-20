@@ -3039,7 +3039,7 @@ pub(crate) mod tests {
         assert!(mask_before(&seen[..first]).is_some_and(|m| m.is_some()), "{:?}", words(&seen));
     }
 
-    const STORED: &str = "<mask><methods><solid id=\"0\" removable=\"false\" /><blur id=\"1\" level=\"7\" removable=\"true\" /></methods><grid size=\"16x16\"><cells><cell x=\"0\" y=\"0\" methodId=\"1\" /></cells></grid></mask>";
+    pub(crate) const STORED: &str = "<mask><methods><solid id=\"0\" removable=\"false\" /><blur id=\"1\" level=\"7\" removable=\"true\" /></methods><grid size=\"16x16\"><cells><cell x=\"0\" y=\"0\" methodId=\"1\" /></cells></grid></mask>";
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn without_a_header_the_stored_mask_is_told_and_without_either_nothing_is_shown() {
