@@ -1,7 +1,8 @@
 # Plan: recorded metadata on the page of a metadata device
 
 State: the layout is decided by the owner and steps 0 to 2 are built, 2026-12-20; what was measured is in
-`docs/agents/milestone-api.md`, 6.12. Open: step 3, which the owner decides after seeing real data.
+`docs/agents/milestone-api.md`, 6.12. Step 3 is planned in
+`metadata-search.md`.
 
 **Goal.** See what cameras really send as metadata, as a first feeling for a later search for people and vehicles. Only
 reading, only documented protocols.

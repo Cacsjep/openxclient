@@ -772,7 +772,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   video; at the newest group `Next` equals `Current`. `next` works too.
 - A packet: GenericByteData of type 0x0030 with a header of 32 bytes, big-endian: length (at 2), 0x0003 (6), sequence (8),
   flags 0 (10), time in ms (12, u64), 12 zeros; then the ONVIF `MetadataStream` as UTF-8, 260 to 1100 bytes here. Frames without
-  objects are recorded too. This camera's objects had a box and a polygon and **no `Class`**; its events are packets of their own.
+  objects are recorded too. An object has a box and a polygon, and
+  a class only when the camera recognised it: `Class/Type` `Human` or `HumanFace` with `Likelihood` (0.1 to 0.8 here), a `Human` also
+  `HumanBody/Clothing` with the colours of `Tops` and `Bottoms`. Events are packets of their own.
 - `TimeLineInformationGet` and `SequencesGetAround` answer for its id. A device without recordings: `Count` 0 and no marks.
 - Two minutes of packets (266) were read in 0.1 s, so an hour takes a few seconds.
 - For a device whose camera the recording server does not reach and that has no recordings, `connect` is closed after 5 s without
@@ -794,6 +796,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
 - [D] For people, vehicles and location there is no search command: Smart Client reads the recorded metadata from the recording
   servers and filters it itself (Milestone's "Metadata Search integration", which lists the fields and their categories). The
   metadata is ONVIF `MetadataStream` XML; ImageServer gives it (6.12).
+  [M] One search for People without filters found exactly the four objects with `Type` `Human`, one of them never above 0.26: the
+  likelihood is ignored, as the document says. Four objects with `HumanFace` only were not among the results, though the document
+  puts that class under People ([U] why).
   `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
   The page of a metadata device shows it; what may follow: `docs\plans\metadata-viewer.md`.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is

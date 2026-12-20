@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Metadata search draft</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#000;--panel:#09090a;--surface:#1c1c1f;--ctl:#1c1c1e;--hover:#2a2a2e;--text:#fff;--sec:#a1a1a8;--fill:#ffcc33;--accent:#ffcc33;--blue:#64d2ff;--red:#ff6961;--orange:#ff9f0a;--find:#5ee08f;--sep:rgba(255,255,255,.12)}
+:root[data-theme=light]{color-scheme:light;--bg:#e9e9ee;--panel:#f4f4f7;--surface:#fff;--ctl:#fff;--hover:#e6e6ec;--text:#000;--sec:#636368;--accent:#8a6500;--blue:#0a78c8;--red:#d93a32;--orange:#a84e00;--find:#0f8a45;--sep:rgba(0,0,0,.14)}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;padding:8px 12px 12px;background:var(--bg);color:var(--text);font:14px/1.4 -apple-system,'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}
+button,input{font:inherit;color:inherit}button{border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sec{color:var(--sec);font-size:13px}
+.draft{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:0 4px 8px}
+.seg{display:inline-flex;padding:3px;border-radius:16px;background:color-mix(in srgb,var(--text) 10%,transparent)}
+.seg button{height:26px;padding:0 11px;border-radius:13px;background:none;font-size:13px;font-weight:600}
+.seg [aria-pressed=true]{background:var(--text);color:var(--bg)}
+main{position:relative;flex:1;display:flex;flex-direction:column;background:var(--panel);border-radius:20px;overflow:hidden}
+.grid{flex:1;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,minmax(130px,1fr));gap:2px;background:#000}
+.cell{position:relative;padding:0;background:#111;overflow:hidden;min-height:0}
+.cell canvas{position:absolute;inset:0;width:100%;height:100%}
+.cell span{position:absolute;left:10px;bottom:7px;color:#fff;font-size:12px;font-weight:600;text-shadow:0 1px 3px #000}
+.cell.on::after{content:'';position:absolute;inset:0;border:2px solid #ffcc33;pointer-events:none}
+.time{position:relative;margin:10px 14px 0;height:124px;user-select:none}
+#tl{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#now{position:absolute;left:50%;bottom:0;transform:translateX(-50%);height:22px;padding:0 10px;border-radius:7px;background:var(--text);color:var(--bg);font-size:12px;line-height:22px;white-space:nowrap;pointer-events:none}
+#here{position:absolute;z-index:2;top:-46px;height:30px;padding:0 13px;border-radius:15px;background:var(--find);color:var(--bg);font-size:13px;font-weight:650;box-shadow:0 4px 16px rgba(0,0,0,.45)}
+.row{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:10px 12px 14px}
+.side{flex:1;display:flex;gap:8px;align-items:center}.side:first-child{justify-content:flex-end}
+.b{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:32px;min-width:32px;padding:0 8px;border-radius:16px;background:var(--ctl);white-space:nowrap}
+#prev,#next{min-width:124px}.b:disabled{opacity:.4;cursor:default}.b:hover{background:var(--hover)}.b.w{padding:0 14px;font-weight:600;font-size:13px}.b[aria-pressed=true]{color:var(--find)}
+.b.act{background:color-mix(in srgb,var(--find) 20%,var(--ctl));color:var(--find);font-weight:600;font-size:13px;padding:0 12px}
+.b.play{width:42px;height:42px;border-radius:50%;background:var(--text);color:var(--bg)}.b.play svg{fill:currentColor}
+.card{position:absolute;z-index:5;left:50%;bottom:204px;width:min(390px,calc(100% - 24px));max-height:calc(100% - 220px);overflow:auto;transform:translateX(-70%);padding:14px;border-radius:18px;background:var(--surface);border:1px solid var(--sep);box-shadow:0 14px 44px rgba(0,0,0,.5);display:grid;gap:13px}
+.card header{display:flex;align-items:center}.card h2{flex:1;margin:0;font-size:15px}.card h3{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--sec)}
+.x{display:grid;place-items:center;width:28px;height:28px;border-radius:14px;background:none}.x:hover{background:var(--hover)}
+.warn{display:flex;width:100%;align-items:center;gap:8px;padding:8px 10px;border-radius:11px;background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--orange);font-size:13px;font-weight:600;text-align:left}.warn span{flex:1}
+.why{display:grid;gap:8px;padding:10px 10px 2px;font-size:13px}.why div{display:grid;grid-template-columns:1fr auto;column-gap:10px}.why a{color:var(--accent);text-decoration:none;align-self:center;grid-row:1/3;grid-column:2}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{height:32px;padding:0 13px;border-radius:16px;background:color-mix(in srgb,var(--text) 9%,transparent);font-weight:600;font-size:13px}.chip[aria-pressed=true]{background:var(--fill);color:#000}
+.sw{width:28px;height:28px;border-radius:50%;border:1px solid var(--sep);background:var(--c)}.sw[aria-pressed=true]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent)}
+.sure{display:flex;align-items:center;gap:12px}.sure input{flex:1;accent-color:var(--fill)}.sure b{width:42px;text-align:right;font-variant-numeric:tabular-nums}
+.go{height:38px;border-radius:19px;background:var(--fill);color:#000;font-weight:650}.go:disabled{opacity:.4;cursor:default}
+.none{text-align:center;padding:18px 10px}
+#tip{position:fixed;z-index:9;width:232px;padding:8px;border-radius:12px;background:var(--surface);border:1px solid var(--sep);box-shadow:0 8px 28px rgba(0,0,0,.45);font-size:12px;pointer-events:none}
+#tip canvas{display:block;width:100%;border-radius:7px;margin-bottom:6px}#tip b{display:block}
+@media(max-width:760px){.grid{grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,minmax(100px,1fr))}.opt{display:none}.card{transform:none;left:12px;bottom:auto;top:12px;max-height:calc(100% - 24px)}.side{flex:none}}
+</style></head><body>
+<div class="draft sec"><span>Draft, all data is made up.</span>
+<div class="seg" id="case"><button aria-pressed="false" data-v="all">All can be searched</button><button aria-pressed="true" data-v="some">Some cannot</button><button aria-pressed="false" data-v="none">None can</button></div>
+<div class="seg" id="theme"><button aria-pressed="true" data-v="dark">Dark</button><button aria-pressed="false" data-v="light">Light</button></div></div>
+<main>
+<div class="grid" id="grid"></div>
+<section class="card" id="card" aria-label="Metadata search" hidden></section>
+<div class="time"><canvas id="tl" aria-label="Timeline"></canvas><button id="here" hidden>Search here too</button><div id="now"></div></div>
+<div class="row">
+<div class="side"><button class="b opt" title="Search bookmarks"><svg viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z"/></svg></button><button class="b opt" title="Lock evidence…"><svg viewBox="0 0 16 16"><path d="M3.5 7h9v6.5h-9zM5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg></button><button class="b" id="open" title="Metadata search" aria-haspopup="dialog"></button><button class="b" id="end" title="End the search" hidden><svg viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg></button></div>
+<button class="b w" id="prev"></button><button class="b play" id="play" aria-label="Play"></button><button class="b w" id="next"></button>
+<div class="side"><button class="b" id="boxes" aria-pressed="true" title="Show what the camera recognised"><svg viewBox="0 0 16 16"><path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3"/><circle cx="8" cy="6.3" r="1.6"/><path d="M5.3 11.5c.3-3 5.1-3 5.4 0"/></svg></button><button class="b opt" title="Export…"><svg viewBox="0 0 16 16"><path d="M8 2v8m-3-3 3 3 3-3M3 13h10"/></svg></button></div>
+</div></main><div id="tip" hidden><canvas width="432" height="243"></canvas><b></b><span class="sec"></span></div>
+<script>{
+const $=i=>document.getElementById(i),MIN=6e4,at=(h,m,s=0)=>new Date(2026,11,20,h,m,s).getTime();
+const NOW=at(12,33),FIRST=at(6,0);
+const CAMS=['Entrance','Gate A','Reception','Gate B','Car park','Loading bay'],ROAD=[0,1,0,1,1,1];
+const WHY={all:{},some:{4:'No metadata device',5:'Metadata is not recorded'},none:Object.fromEntries(CAMS.map((_,i)=>[i,'No metadata device']))};
+const COLOR={black:'#23252b',white:'#eceef0',red:'#d8403a',blue:'#2f6fd0',green:'#3d9150',gray:'#85898f'},NAME={Human:'Person',Vehicle:'Vehicle',HumanFace:'Face'};
+let seed=11;const R=()=>(seed=(seed*16807)%2147483647)/2147483647,pick=a=>a[Math.floor(R()*a.length)];
+// what the cameras recognised
+const objects=[];
+CAMS.forEach((_,cam)=>{for(let t=FIRST+R()*5*MIN;t<NOW-2*MIN;t+=(1+R()*9)*MIN){
+  const cls=ROAD[cam]?(R()<.5?'Vehicle':'Human'):(R()<.28?'HumanFace':'Human'),back=R()<.5,x=[-.05,1.05];if(back)x.reverse();
+  objects.push({cam,cls,t,d:(7+R()*28)*1000,sure:Math.round(30+R()*65),top:pick(Object.keys(COLOR)),low:pick(['black','blue','gray','white']),x,y:ROAD[cam]?(cls==='Vehicle'?.78:.86):.93,h:ROAD[cam]?(cls==='Vehicle'?.2:.36):.62});
+  if(cam===0&&R()<.35)objects.push({cam,cls:'Human',plant:1,t:t+MIN,d:6000,sure:Math.round(10+R()*16),top:'green',low:'black'});
+}});
+for(let i=objects.length;i--;)if(objects[i].cam===0&&Math.abs(objects[i].t-at(12,14))<MIN)objects.splice(i,1);
+objects.push({cam:0,cls:'Human',t:at(12,13,58),d:24000,sure:86,top:'red',low:'black',x:[.15,.8],y:.93,h:.62});
+const motion=CAMS.map((_,cam)=>objects.filter(o=>o.cam===cam).map(o=>[o.t-9000,o.t+o.d+14000]));
+let time=at(12,14,5),span=50*MIN,play=false,chosen=-1,boxes=true,open=false,list=false,mode='some',on=false,job=null,done=[];
+const f={cls:new Set(['Human']),sure:50,top:new Set(),low:new Set()};
+const two=n=>String(n).padStart(2,'0'),hm=t=>{const d=new Date(t);return two(d.getHours())+':'+two(d.getMinutes())},hms=t=>hm(t)+':'+two(new Date(t).getSeconds());
+const can=c=>!(c in WHY[mode]),from=()=>Math.max(FIRST,time-span/2),to=()=>Math.min(NOW,time+span/2);
+const passed=t=>done.some(([a,b])=>t>=a&&t<=b)||(job&&t>=job.pos&&t<=job.b);
+const fits=o=>can(o.cam)&&f.cls.has(o.cls)&&o.sure>=f.sure&&(o.cls!=='Human'||((!f.top.size||f.top.has(o.top))&&(!f.low.size||f.low.has(o.low))));
+const finds=()=>on?objects.filter(o=>passed(o.t)&&fits(o)).sort((a,b)=>a.t-b.t):[];
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const words=()=>[...f.cls].map(c=>({Human:'People',Vehicle:'Vehicles',HumanFace:'Faces'})[c]).join(', ');
+const add=(a,b)=>{done.push([a,b]);done.sort((p,q)=>p[0]-q[0]);done=done.reduce((r,s)=>{const l=r.at(-1);if(l&&s[0]<=l[1]+1000)l[1]=Math.max(l[1],s[1]);else r.push([...s]);return r},[])};
+
+// the pictures
+function scene(g,W,H,cam){
+  const box=(c,x,y,w,h)=>{g.fillStyle=c;g.fillRect(x*W,y*H,w*W,h*H)};
+  if(ROAD[cam]){const night=cam===3;box(night?'#1b2536':['','#8fb6cf','','','#a9bdc6','#93a3ad'][cam],0,0,1,.45);box(night?'#26302c':'#63805c',0,.42,1,.14);box(night?'#2e3238':'#6d7175',0,.54,1,.46);
+    for(let i=0;i<6;i++)box(night?'#8a8a78':'#d9d9cf',i*.18+.03,.8,.09,.012);
+    if(cam<4){box(night?'#4a5363':'#c9cdd0',.06,.3,.1,.32);box('#d64b3f',.15,.5,.5,.02)}else if(cam===4){for(let i=0;i<5;i++)box('#dcdcd6',.1+i*.2,.56,.006,.14)}else{box('#59636b',.55,.16,.38,.4);box('#39424a',.6,.26,.12,.3);box('#39424a',.76,.26,.12,.3)}
+  }else{const r=cam===2;box(r?'#b9ab98':'#aab2b8',0,0,1,.68);box(r?'#7c6552':'#777d82',0,.68,1,.32);
+    if(r){box('#4c3d33',.5,.5,.42,.3);box('#8d7158',.48,.47,.46,.04);box('#8fa7b5',.1,.14,.24,.3)}else{box('#dfe9ee',.36,.12,.28,.56);box('#69757d',.495,.12,.01,.56);box('#6b4c38',.86,.66,.08,.16);g.fillStyle='#3e7a46';for(let i=0;i<7;i++){g.beginPath();g.ellipse((.9+Math.cos(i*.9)*.035)*W,(.52+Math.sin(i*1.9)*.1)*H,.02*W,.11*H,i,0,7);g.fill()}}}
+}
+const place=(o,t)=>{if(o.plant)return{x:.84,y:.38,w:.12,h:.44};const p=(t-o.t)/o.d,cx=o.x[0]+(o.x[1]-o.x[0])*p,w=o.cls==='Vehicle'?o.h*1.25:o.h*.24;return{x:cx-w/2,y:o.y-o.h,w,h:o.h}};
+function draw(g,W,H,cam,t,show){
+  scene(g,W,H,cam);const here=objects.filter(o=>o.cam===cam&&t>=o.t&&t<=o.t+o.d);
+  for(const o of here){if(o.plant)continue;const b=place(o,t),x=b.x*W,y=b.y*H,w=b.w*W,h=b.h*H;
+    if(o.cls==='Vehicle'){g.fillStyle=COLOR[o.top];g.beginPath();g.roundRect(x,y+h*.38,w,h*.44,h*.12);g.roundRect(x+w*.2,y,w*.56,h*.5,h*.16);g.fill();g.fillStyle='#17191c';for(const k of[.22,.78]){g.beginPath();g.arc(x+w*k,y+h*.82,h*.18,0,7);g.fill()}}
+    else{const s=Math.sin(t/170)*w*.14;g.fillStyle=COLOR[o.low];g.beginPath();g.roundRect(x+w*.2+s,y+h*.5,w*.27,h*.5,w*.1);g.roundRect(x+w*.53-s,y+h*.5,w*.27,h*.5,w*.1);g.fill();g.fillStyle=COLOR[o.top];g.beginPath();g.roundRect(x+w*.08,y+h*.19,w*.84,h*.38,w*.2);g.fill();g.fillStyle='#c99a7c';g.beginPath();g.arc(x+w/2,y+h*.1,h*.085,0,7);g.fill()}}
+  if(show&&can(cam)){const k=W/480;for(const o of here){let b=place(o,t);if(o.cls==='HumanFace')b={x:b.x+b.w*.14,y:b.y,w:b.w*.72,h:b.h*.2};
+    const hit=on?fits(o):o.sure>=50;g.strokeStyle=hit?'#5ee08f':'rgba(255,255,255,.6)';g.lineWidth=(hit?2.5:1.3)*k;g.strokeRect(b.x*W,b.y*H,b.w*W,b.h*H);
+    const s=`${NAME[o.cls]} ${o.sure} %`;g.font=`600 ${13*k}px Segoe UI,sans-serif`;const w=g.measureText(s).width+10*k,x=Math.max(0,Math.min(W-w,b.x*W)),y=Math.max(0,b.y*H-19*k);g.fillStyle=hit?'#5ee08f':'rgba(0,0,0,.6)';g.fillRect(x,y,w,18*k);g.fillStyle=hit?'#04210f':'#fff';g.fillText(s,x+5*k,y+13.5*k)}}
+  if(cam===2){g.fillStyle='#8b8d91';g.fillRect(.1*W,.14*H,.24*W,.3*H)} // a privacy mask, over everything
+}
+const cells=CAMS.map((name,i)=>{const b=document.createElement('button'),c=document.createElement('canvas'),s=document.createElement('span');b.className='cell';s.textContent=name;b.append(c,s);b.onclick=()=>{chosen=chosen===i?-1:i;paint()};$('grid').append(b);return{b,c}});
+
+// the timeline
+const LEFT=()=>innerWidth<760?0:96,TOP=5,STEP=14,BAR=9;let width=0;
+const xOf=t=>width/2+(t-time)/span*width,tOf=x=>time+(x-width/2)/width*span;
+function line(){
+  const c=$('tl'),r=c.getBoundingClientRect(),k=devicePixelRatio||1;width=r.width;c.width=width*k;c.height=r.height*k;const g=c.getContext('2d');g.scale(k,k);
+  const text=css('--text'),L=LEFT(),cut=(a,b)=>[Math.max(L,xOf(a)),Math.min(width,xOf(b))],bar=(col,al,a,b,y,h=BAR,least=0)=>{let[x,e]=cut(a,b);if(e<L||x>width)return;e=Math.max(e,x+least);if(e>x){g.globalAlpha=al;g.fillStyle=col;g.beginPath();g.roundRect(x,y,e-x,h,2);g.fill()}};
+  const spans=on?[...done,...(job?[[job.pos,job.b]]:[])]:[];
+  CAMS.forEach((name,i)=>{const y=TOP+i*STEP,dim=chosen>=0&&chosen!==i?.5:1;
+    bar(text,.08,FIRST,NOW+9e9,y);bar(css('--blue'),.5*dim,FIRST,NOW-MIN,y);for(const[a,b]of motion[i])bar(css('--red'),dim,a,b,y);
+    // where it was searched the row is quiet, so that the finds stand out
+    for(const[a,b]of spans){const[x,e]=cut(a,b);if(e<=x)continue;g.globalAlpha=1;g.fillStyle=css('--panel');g.fillRect(x,y-1,e-x,BAR+2);g.globalAlpha=can(i)?.16:.07;g.fillStyle=text;g.fillRect(x,y,e-x,BAR);
+      if(!can(i)){g.save();g.beginPath();g.rect(x,y,e-x,BAR);g.clip();g.globalAlpha=.3;g.strokeStyle=text;g.lineWidth=1;g.beginPath();for(let q=Math.floor(x/7)*7-9;q<e;q+=7){g.moveTo(q,y+BAR);g.lineTo(q+BAR,y)}g.stroke();g.restore()}}
+    if(L){g.globalAlpha=chosen===i?1:.65;g.fillStyle=text;g.font='11px Segoe UI,sans-serif';g.textAlign='right';g.fillText(name,L-8,y+BAR)}});
+  for(const o of finds())bar(css('--find'),chosen>=0&&chosen!==o.cam?.5:1,o.t,o.t+o.d,TOP+o.cam*STEP-1,BAR+2,4);
+  const foot=TOP+CAMS.length*STEP;g.globalAlpha=1;if(job){g.fillStyle=css('--find');g.fillRect(Math.max(L,xOf(job.pos)),TOP-3,2,foot-TOP+2)}
+  const every=[1,2,5,10,15,30,60,120].find(m=>m*MIN/span*width>70)*MIN;g.font='11px Segoe UI,sans-serif';g.textAlign='center';g.fillStyle=css('--sec');
+  for(let t=Math.ceil(tOf(L)/every)*every;t<tOf(width);t+=every){const x=xOf(t);g.fillRect(x,foot,1,4);if(Math.abs(x-width/2)>60&&x<width-20&&x>L+15)g.fillText(hm(t),x,foot+15)}
+  g.fillStyle=text;g.fillRect(width/2-1,0,2,foot+12);$('now').textContent='12/20/2026  '+hms(time);
+  // beside what was searched: search there too
+  const a=from(),b=to(),gaps=[];if(on&&!job){let p=a;for(const[s,e]of done){if(e<a||s>b)continue;if(s>p)gaps.push([p,s]);p=Math.max(p,e)}if(p<b)gaps.push([p,b])}
+  const gap=gaps.sort((p,q)=>q[1]-q[0]-p[1]+p[0])[0],h=$('here');h.hidden=!gap||(gap[1]-gap[0])/span<.12;if(!h.hidden){const m=(xOf(gap[0])+xOf(gap[1]))/2;h.style.left=Math.max(L,Math.min(width-h.offsetWidth,m-h.offsetWidth/2))+'px'}
+}
+const X='<svg viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg>',FIND='<svg viewBox="0 0 16 16"><circle cx="6" cy="4" r="2.2"/><path d="M2 13c0-5 5-6 7-3.6"/><circle cx="11" cy="11" r="2.3"/><path d="m12.8 12.8 1.7 1.7"/></svg>';
+function paint(){
+  cells.forEach(({b,c},i)=>{const W=c.width=Math.max(320,b.clientWidth),H=c.height=Math.max(180,b.clientHeight);draw(c.getContext('2d'),W,H,i,time,boxes);b.classList.toggle('on',chosen===i)});line();
+  const some=on&&finds().length;$('open').className=on?'b act':'b';$('open').innerHTML=FIND+(on?`<span>${job?'Searching…':some?words():'Nothing found'}</span>`:'');$('end').hidden=!on;$('end').title=job?'Stop':'End the search';
+  $('prev').textContent=on?'‹ Previous find':'◂◂ 10 min';$('next').textContent=on?'Next find ›':'10 min ▸▸';$('prev').disabled=$('next').disabled=on&&!some;
+  $('play').innerHTML=play?'<svg viewBox="0 0 16 16"><path d="M5 3v10M11 3v10" stroke-width="3"/></svg>':'<svg viewBox="0 0 16 16"><path d="M5 3v10l8-5z"/></svg>';$('boxes').setAttribute('aria-pressed',boxes);
+  if(open&&$('range'))$('range').textContent=`${hm(from())} to ${hm(to())}`;
+}
+// the card
+function card(){
+  const c=$('card');c.hidden=!open;if(!open)return;const bad=Object.entries(WHY[mode]),chip=(g,v,l)=>`<button class="chip" data-g="${g}" data-v="${v}" aria-pressed="${f[g].has(v)}">${l}</button>`;
+  const sw=g=>`<div class="chips">${Object.entries(COLOR).map(([n,x])=>`<button class="sw" style="--c:${x}" title="${n}" aria-label="${n}" data-g="${g}" data-v="${n}" aria-pressed="${f[g].has(n)}"></button>`).join('')}</div>`;
+  c.innerHTML=`<header><h2>Metadata search</h2><button class="x" data-close aria-label="Close">${X}</button></header>`+(mode==='none'?'<div class="none"><b>None of these cameras has a metadata device.</b><br><span class="sec">Metadata is what a camera recognises in its picture, such as people and vehicles.</span></div>':
+  (bad.length?`<div><button class="warn" data-list aria-expanded="${list}"><svg viewBox="0 0 16 16"><path d="M8 2 1.5 13.5h13zM8 6.5v3M8 11.6v.1"/></svg><span>${bad.length} of ${CAMS.length} cameras cannot be searched</span>${list?'▴':'▾'}</button>${list?`<div class="why">${bad.map(([i,w])=>`<div><b>${CAMS[i]}</b><span class="sec">${w}</span>${w.startsWith('No ')?'':'<a href="#" title="For administrators">Open device</a>'}</div>`).join('')}</div>`:''}</div>`:'')+
+  `<div class="chips">${chip('cls','Human','People')}${chip('cls','Vehicle','Vehicles')}${chip('cls','HumanFace','Faces')}</div>
+  <div><h3>The camera is at least this sure</h3><div class="sure"><input type="range" min="0" max="95" step="5" value="${f.sure}" aria-label="How sure"><b>${f.sure} %</b></div></div>`+
+  (f.cls.has('Human')?`<div><h3>Upper clothing</h3>${sw('top')}</div><div><h3>Lower clothing</h3>${sw('low')}</div>`:'')+
+  `<button class="go" ${f.cls.size?'':'disabled'}>Search <span id="range"></span></button>`);
+  const r=c.querySelector('input');if(r)r.oninput=()=>{f.sure=+r.value;r.nextSibling.textContent=f.sure+' %';paint()};
+}
+const refresh=()=>{card();paint()};
+$('card').onclick=e=>{const b=e.target.closest('button,a');if(!b)return;if(b.tagName==='A'){e.preventDefault();return}
+  if('close'in b.dataset)open=false;else if('list'in b.dataset)list=!list;else if(b.dataset.g){const s=f[b.dataset.g];s.has(b.dataset.v)?s.delete(b.dataset.v):s.add(b.dataset.v)}else if(b.className==='go'){open=false;done=[];search()}
+  const k=b.dataset;refresh();if(k.g)$('card').querySelector(`[data-g="${k.g}"][data-v="${k.v}"]`)?.focus()};
+function search(){on=true;job={a:from(),b:to(),pos:to()};const b0=performance.now(),j=job;const step=n=>{if(job!==j)return;const p=Math.min(1,(n-b0)/2600);j.pos=j.b-(j.b-j.a)*p;if(p===1){add(j.a,j.b);job=null}paint();if(job)requestAnimationFrame(step)};requestAnimationFrame(step)}
+$('here').onclick=()=>search();
+$('open').onclick=()=>{open=!open;$('tip').hidden=true;refresh()};
+$('end').onclick=()=>{if(job){add(job.pos,job.b);job=null}else{on=false;done=[]}paint()};
+const go=t=>{time=Math.max(FIRST,Math.min(NOW-MIN,t));paint()};
+const hop=way=>{if(!on)return go(time+way*10*MIN);const l=finds(),lead=o=>o.t+Math.min(o.d/2,7000),o=way>0?l.find(o=>lead(o)>time+50):l.findLast(o=>lead(o)<time-50);if(o){chosen=o.cam;go(lead(o))}};
+$('prev').onclick=()=>hop(-1);$('next').onclick=()=>hop(1);
+$('boxes').onclick=()=>{boxes=!boxes;paint()};
+let last=0;const run=n=>{if(!play)return;if(last)time=Math.min(NOW-MIN,time+Math.min(200,n-last));last=n;paint();requestAnimationFrame(run)};$('play').onclick=()=>{play=!play;last=0;paint();if(play)requestAnimationFrame(run)};
+const tl=$('tl');let drag=null;
+tl.onpointerdown=e=>{drag={x:e.clientX,t:time,moved:false};tl.setPointerCapture(e.pointerId);$('tip').hidden=true};
+tl.onpointermove=e=>{if(drag){const d=e.clientX-drag.x;if(Math.abs(d)>3)drag.moved=true;if(drag.moved)go(drag.t-d/width*span);return}tip(e)};
+const under=e=>{const r=tl.getBoundingClientRect(),x=e.clientX-r.left,i=Math.floor((e.clientY-r.top-TOP+3)/STEP);return finds().find(o=>o.cam===i&&x>=xOf(o.t)-4&&x<=Math.max(xOf(o.t)+4,xOf(o.t+o.d))+4)};
+tl.onpointerup=e=>{if(drag&&!drag.moved){const o=under(e);if(o){chosen=o.cam;go(o.t+Math.min(o.d/2,7000))}else go(tOf(e.clientX-tl.getBoundingClientRect().left))}drag=null};
+tl.onpointerleave=()=>$('tip').hidden=true;
+function tip(e){const o=under(e),p=$('tip');p.hidden=!o;tl.style.cursor=o?'pointer':'grab';if(!o)return;const c=p.querySelector('canvas');draw(c.getContext('2d'),c.width,c.height,o.cam,o.t+Math.min(o.d/2,7000),true);
+  p.querySelector('b').textContent=`${NAME[o.cls]}, ${o.sure} % sure`;p.querySelector('span').textContent=`${CAMS[o.cam]}, ${hms(o.t)}, ${Math.round(o.d/1000)} s`+(o.cls==='Human'?`. Top ${o.top}, trousers ${o.low}`:'');
+  p.style.left=Math.max(8,Math.min(innerWidth-240,e.clientX-116))+'px';p.style.top=tl.getBoundingClientRect().top-p.offsetHeight-6+'px'}
+tl.addEventListener('wheel',e=>{e.preventDefault();span=Math.max(2*MIN,Math.min(360*MIN,span*(e.deltaY>0?1.25:.8)));paint()},{passive:false});
+const seg=(id,fn)=>$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;for(const x of $(id).children)x.setAttribute('aria-pressed',x===b);fn(b.dataset.v)};
+seg('case',v=>{mode=v;on=false;job=null;done=[];open=true;list=false;refresh()});seg('theme',v=>{document.documentElement.dataset.theme=v;paint()});
+onkeydown=e=>{if(e.key==='Escape'&&open){open=false;refresh()}};
+new ResizeObserver(paint).observe($('grid'));refresh();
+}</script></body></html>
