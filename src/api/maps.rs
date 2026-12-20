@@ -50,12 +50,13 @@ fn earlier(value: &str) -> &str {
     }
 }
 const MAPS_AT_MOST: usize = 200;
-const CAMERAS_AT_MOST: usize = 500;
-const LINKS_AT_MOST: usize = 50;
-const AREAS_AT_MOST: usize = 100;
-const THINGS_AT_MOST: usize = 200;
+// Guards against a mistake, far above what a site needs (a large one has 1000 cameras). The page has them from here (`limits`).
+const CAMERAS_AT_MOST: usize = 5000;
+const LINKS_AT_MOST: usize = 500;
+const AREAS_AT_MOST: usize = 500;
+const THINGS_AT_MOST: usize = 2000;
 /// The saved positions of one map.
-const PLACES_AT_MOST: usize = 50;
+const PLACES_AT_MOST: usize = 500;
 /// The corners of a polygon area: 3 to this many.
 const VERTICES_AT_MOST: usize = 64;
 /// The colours of an area: a fixed palette (the page draws them), never a text of the page's choosing.
@@ -64,8 +65,8 @@ const AREA_COLOURS: [&str; 6] = ["#4aa3ff", "#2ec4b6", "#b07cff", "#ff7ab8", "#f
 const RADIUS_AT_MOST_PLAN: f64 = 1.0;
 const RADIUS_AT_MOST_GEO: f64 = 100_000.0;
 const ROLES_AT_MOST: usize = 500;
-/// What one map may take of the database.
-const BYTES_AT_MOST: usize = 512 * 1024;
+/// What one map may take of the database: 5000 cameras with their cones are about 1.2 MiB. Below the 2 MiB axum takes of a request.
+const BYTES_AT_MOST: usize = 1536 * 1024;
 /// The longest view cone of a camera: a fraction of the width of the picture on a floor plan, metres on a geographic map.
 const RANGE_AT_MOST_PLAN: f64 = 1.0;
 pub(super) const RANGE_AT_MOST_GEO: f64 = 10_000.0;
@@ -307,9 +308,14 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
         out["view"] = view;
     }
     if out.to_string().len() > BYTES_AT_MOST {
-        return Err("This map is too large.".into());
+        return Err("This map is too large. Remove items from it, or divide it into several maps.".into());
     }
     Ok(out)
+}
+
+/// The most items of each kind, for the editor.
+fn limits() -> Value {
+    json!({ "cameras": CAMERAS_AT_MOST, "links": LINKS_AT_MOST, "areas": AREAS_AT_MOST, "things": THINGS_AT_MOST, "places": PLACES_AT_MOST })
 }
 
 fn count_of(m: &Map, key: &str) -> usize {
@@ -533,7 +539,7 @@ fn write_new(store: &crate::store::Store, m: &mut Map, picture: Option<&(String,
 pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let names = role_names(&app, &me).await.unwrap_or_default();
     let items: Vec<Value> = app.store.map_heads().into_iter().map(|(id, name, kind, roles)| json!({ "id": id, "name": name, "kind": kind, "roles": roles })).collect();
-    Ok(Json(json!({ "items": items, "names": names })))
+    Ok(Json(json!({ "items": items, "names": names, "limits": limits() })))
 }
 
 /// `GET /api/viewitems/maps/{id}`: one map whole, with the names of Milestone's roles.
@@ -541,7 +547,7 @@ pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id):
     let mut m = app.store.map(id).ok_or_else(|| not_found(WHAT))?;
     let (names, ()) = tokio::join!(role_names(&app, &me), where_they_stand(&me, &mut m));
     let names = names.unwrap_or_default();
-    Ok(Json(json!({ "map": m, "names": names })))
+    Ok(Json(json!({ "map": m, "names": names, "limits": limits() })))
 }
 
 /// `POST /api/viewitems/maps`: a new map.
@@ -921,9 +927,19 @@ mod tests {
         let cams = |n: usize| json!({ "cameras": (0..n).map(|i| json!({ "camera": CAM, "x": 0.5, "y": 0.5, "id": format!("c{i}") })).collect::<Vec<_>>() });
         assert!(checked(&cams(CAMERAS_AT_MOST), "floorplan").is_ok());
         assert!(checked(&cams(CAMERAS_AT_MOST + 1), "floorplan").is_err());
-        let links = |n: usize| json!({ "links": (0..n).map(|i| json!({ "name": "A", "target": CAM, "x": 0.5, "y": 0.5, "id": format!("l{i}") })).collect::<Vec<_>>() });
-        assert!(checked(&links(LINKS_AT_MOST), "floorplan").is_ok());
-        assert!(checked(&links(LINKS_AT_MOST + 1), "floorplan").is_err());
+        // Each limit is taken and one more refused, and the page is told the same numbers.
+        for (key, most, of) in [
+            ("links", 500, json!({ "name": "A", "target": CAM, "x": 0.5, "y": 0.5 })),
+            ("areas", 500, json!({ "name": "A", "colour": "#4aa3ff", "shape": "circle", "x": 0.5, "y": 0.5, "r": 0.1 })),
+            ("things", 2000, json!({ "type": "outputs", "item": CAM, "name": "A", "x": 0.5, "y": 0.5 })),
+            ("places", 500, json!({ "name": "A", "x": 0.5, "y": 0.5, "zoom": 2 })),
+        ] {
+            let some = |n: usize| checked(&json!({ key: (0..n).map(|i| { let mut o = of.clone(); o["id"] = json!(format!("i{i}")); o }).collect::<Vec<_>>() }), "floorplan");
+            assert_eq!(some(most).unwrap()[key].as_array().unwrap().len(), most, "{key}");
+            assert!(some(most + 1).unwrap_err().contains(&most.to_string()), "{key}");
+            assert_eq!(limits()[key], most, "{key}");
+        }
+        assert_eq!(limits()["cameras"], 5000);
         let link = |o: Value| {
             let mut l = json!({ "name": "A", "target": CAM, "x": 0.5, "y": 0.5, "icon": "link" });
             l.as_object_mut().unwrap().extend(o.as_object().unwrap().clone());
@@ -944,6 +960,21 @@ mod tests {
         assert!(link(json!({ "icon": "skull" })).is_err() && link(json!({ "icon": 3 })).is_err() && link(json!({ "target": "../x" })).is_err());
         assert!(link(json!({ "start": { "x": 1, "y": 1, "zoom": 25 } })).is_err() && link(json!({ "start": { "x": 1, "y": 1, "zoom": 3 } })).is_ok());
         assert!(checked(&json!({ "cameras": "x" }), "floorplan").is_err());
+    }
+
+    #[test]
+    fn a_map_of_the_most_cameras_with_cones_is_saved_and_read_back_and_a_larger_one_is_refused() {
+        let cams = |n: usize, icon: &str| json!({ "cameras": (0..n).map(|i| json!({ "id": format!("{i:08x}"), "camera": Uuid::from_u128(i as u128), "kind": "default", "icon": icon, "label": "bottom",
+            "x": 16.123456 + i as f64 / 1e5, "y": -48.123456, "cone": { "dir": 123.4, "angle": 108.5, "range": 1234.5 } })).collect::<Vec<_>>() });
+        let items = checked(&cams(CAMERAS_AT_MOST, "camera"), "geo").unwrap();
+        assert!(items.to_string().len() < 2 * 1024 * 1024 - 64 * 1024, "a request may have 2 MiB");
+        let store = crate::store::Store::open(&std::env::temp_dir().join(format!("oxc-maps-{}.db", Uuid::new_v4().simple()))).unwrap();
+        let mut m = Map { id: Uuid::new_v4(), name: "Large".into(), kind: "geo".into(), items: items.clone(), ..Map::default() };
+        store.try_save_map(&mut m).unwrap();
+        assert_eq!(store.map(m.id).unwrap().items, items);
+        let mut full = cams(CAMERAS_AT_MOST, "microphone");
+        full["things"] = json!((0..THINGS_AT_MOST).map(|i| json!({ "id": format!("t{i}"), "type": "mipItems", "item": CAM, "name": "x".repeat(250), "x": 1, "y": 1 })).collect::<Vec<_>>());
+        assert!(checked(&full, "geo").unwrap_err().contains("too large"));
     }
 
     fn areas(list: Value, kind: &str) -> Result<Value, String> {

@@ -9,8 +9,8 @@ import { go } from './nav.js';
 import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
 import { pickDialog } from './picker.js';
 import { pageEdits } from './rules.js';
-import { pickThings, THINGS, THINGS_AT_MOST } from './mapthings.js';
-import { floorPlan, CAMERAS_AT_MOST } from './floorplan.js';
+import { pickThings, THINGS } from './mapthings.js';
+import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
 import { placesToTell } from './mapmath.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
@@ -22,6 +22,7 @@ export const PICTURE_AT_MOST = 6 * 1024 * 1024;
 
 let list = null; // [{ id, name, kind, roles }]
 let names = {}; // role id (small letters) -> name, as the service read them with the list
+let limits = {}; // the most items of each kind a map holds, as the service says with the list and with a map
 let error = '';
 let asked = 0;
 let busy = false;
@@ -39,6 +40,7 @@ export async function loadMaps() {
     if (mine !== asked) return;
     list = (r.items || []).map((m) => ({ ...m, id: String(m.id).toLowerCase() })).sort(byNameOf);
     names = r.names || {};
+    limits = r.limits || limits;
     error = '';
   } catch (e) {
     if (mine === asked) error = e.message;
@@ -100,11 +102,12 @@ const placesInMilestone = async () => new Map(((await get('viewitems/smartmap/ca
 export function newGeoMap() {
   return askName('New geographic map', '', 'Create', async (name) => {
     const all = [...(await placesInMilestone()).values()].filter((c) => c.enabled);
-    const cameras = all.slice(0, CAMERAS_AT_MOST).map((c) => ({ camera: c.id, kind: 'default', x: c.x, y: c.y, ...(c.cone ? { cone: c.cone } : {}) }));
+    if (!limits.cameras) await loadMaps();
+    const cameras = all.slice(0, limits.cameras).map((c) => ({ camera: c.id, kind: 'default', x: c.x, y: c.y, ...(c.cone ? { cone: c.cone } : {}) }));
     const made = await post('viewitems/maps', { name, kind: 'geo', ...(cameras.length ? { items: { v: 1, cameras, links: [] } } : {}) });
     await loadMaps();
     go(`map:${made.id}`);
-    if (all.length > cameras.length) toast(`${all.length} cameras have a position in Milestone. A map holds at most ${CAMERAS_AT_MOST}: the first ${CAMERAS_AT_MOST} were added.`, { kind: 'warn' });
+    if (all.length > cameras.length) toast(`${all.length} cameras have a position in Milestone. A map holds at most ${limits.cameras}: the first ${limits.cameras} were added.`, { kind: 'warn' });
     else if (cameras.length) toast(cameras.length === 1 ? 'One camera was added at its position in Milestone.' : `${cameras.length} cameras were added at their positions in Milestone.`, { kind: 'ok' });
   });
 }
@@ -219,6 +222,7 @@ export function mapPage(main, { chrome, param: id }) {
       const [r] = await Promise.all([get(`viewitems/maps/${id}`), loadCameraNames()]);
       if (over || !main.isConnected) return;
       Object.assign(names, r.names || {});
+      limits = r.limits || limits;
       item = r.map;
       paint();
     } catch (e) {
@@ -316,7 +320,7 @@ export function mapPage(main, { chrome, param: id }) {
     };
     const addOther = async (type) => {
       const have = plan.items().things;
-      const got = await pickThings(type, new Set(have.filter((t) => t.type === type).map((t) => t.item)), THINGS_AT_MOST - have.length);
+      const got = await pickThings(type, new Set(have.filter((t) => t.type === type).map((t) => t.item)), limits.things - have.length, limits.things);
       if (got && !over) plan.addThings(got);
     };
     const savePosition = () => {
@@ -338,7 +342,7 @@ export function mapPage(main, { chrome, param: id }) {
       { label: 'Save this position…', icon: 'star', run: savePosition },
     ];
     plan = floorPlan({
-      map: { ...item, items: now.items || item.items }, editing: true, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
+      map: { ...item, items: now.items || item.items }, editing: true, limits, adds, placesOf, pictureUrl: pictureOf, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid), learn: learnCamera,
       known: placesInMilestone, changed: (items) => edits.set('items', items), maps: () => (list ? list.map((m) => ({ id: m.id, name: m.name, kind: m.kind })) : null),
     });
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });

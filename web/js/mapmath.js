@@ -48,23 +48,28 @@ export function niceLength(perPixel, most = 120) {
  * as they are. Every point is in at most one cluster.
  */
 export function clusterPoints(points, cell, keep = new Set()) {
-  const grid = new Map();
   const list = points.filter((p) => !keep.has(p.id) && Number.isFinite(p.px) && Number.isFinite(p.py));
   const parent = list.map((_, i) => i);
   const root = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  // Squares whose diagonal is shorter than `cell`: what lies in one is near to all of it, however many there are. Only between
+  // two squares is each point asked, and no longer once they are one group.
+  const side = cell / 1.5;
+  const squares = new Map();
   list.forEach((p, i) => {
-    const cx = Math.floor(p.px / cell);
-    const cy = Math.floor(p.py / cell);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (const j of grid.get(`${cx + dx}:${cy + dy}`) || []) {
-          if (Math.hypot(list[j].px - p.px, list[j].py - p.py) <= cell) parent[root(i)] = root(j);
-        }
+    const key = `${Math.floor(p.px / side)}:${Math.floor(p.py / side)}`;
+    const there = squares.get(key);
+    if (there) { parent[root(i)] = root(there[0]); there.push(i); } else squares.set(key, [i]);
+  });
+  for (const [key, here] of squares) {
+    const [cx, cy] = key.split(':').map(Number);
+    for (let dx = 0; dx <= 2; dx++) {
+      for (let dy = dx ? -2 : 1; dy <= 2; dy++) {
+        const there = squares.get(`${cx + dx}:${cy + dy}`);
+        if (!there || root(here[0]) === root(there[0])) continue;
+        if (here.some((i) => there.some((j) => Math.hypot(list[j].px - list[i].px, list[j].py - list[i].py) <= cell))) parent[root(here[0])] = root(there[0]);
       }
     }
-    const key = `${cx}:${cy}`;
-    if (grid.has(key)) grid.get(key).push(i); else grid.set(key, [i]);
-  });
+  }
   const groups = new Map();
   list.forEach((p, i) => { const k = root(i); if (groups.has(k)) groups.get(k).push(p); else groups.set(k, [p]); });
   const clusters = [];
@@ -139,9 +144,8 @@ export const wrapLongitude = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180;
 
 /** The colours an area may have: a fixed palette, as the service allows them. */
 export const AREA_COLOURS = ['#4aa3ff', '#2ec4b6', '#b07cff', '#ff7ab8', '#ffb347', '#8bd450'];
-/** The most corners of a polygon, areas on a map, as the service takes them. */
+/** The most corners of a polygon, as the service takes them. */
 export const AREA_VERTICES_AT_MOST = 64;
-export const AREAS_AT_MOST = 100;
 export const RADIUS_AT_MOST_PLAN = 1;
 export const RADIUS_AT_MOST_GEO = 100000;
 /** Metres in a degree of latitude, and of longitude at the equator: the circle of a map is measured on a flat earth, which is exact enough for the sizes of an area. */

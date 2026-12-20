@@ -90,4 +90,5 @@ because Milestone has no documented API for them. To have them in both products:
 - **A building with levels:** make a floor plan for each level here and connect them with links.
 - **An overlay picture:** use it here as a floor plan. It cannot be laid over a geographic map.
 
-There may be 200 maps, each with up to 500 cameras, 200 other items, 100 areas, 50 links and 50 saved positions.
+There may be 200 maps, each with up to 5000 cameras, 2000 other items, 500 areas, 500 links and 500 saved positions. A floor
+plan with several thousand cameras in sight at once moves slowly; zoom in or divide it into several plans.

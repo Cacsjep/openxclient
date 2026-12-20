@@ -22,6 +22,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Storage of a camera**: The switch to move earlier recordings is gone, as Milestone ignores it; they stay in the old storage.
 - **Views stay current**: Views and folders changed in Smart Client show in Viewing by themselves, or at once with "Sync views" in the smart bar.
+- **Large maps**: A map holds up to 5000 cameras and stays quick with many of them; see the docs for the limits.
 - **Device permissions of a role**: The list shows once it is complete, with the progress until then.
 
 ## [0.8.0] - 2026-12-19

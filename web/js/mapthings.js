@@ -18,7 +18,6 @@ export const THINGS = [
   ['mipItems', 'Plug-in item', 'Plug-in items', 'plugin', 'shapes'],
 ];
 const of = (type) => THINGS.find(([t]) => t === type);
-export const THINGS_AT_MOST = 200;
 /** What an item is, in words: a plug-in item by its plug-in and kind. */
 export const thingWord = (t) => t.sub || of(t.type)?.[1] || 'Item';
 /** The icon of an item: its own, else that of its kind. */
@@ -56,15 +55,15 @@ function pluginTree(flat) {
   return [...folders.values()];
 }
 
-/** Picks items of a kind out of Milestone's list; answers [{ type, item, name, sub }], or null when nothing was chosen. `have`: ids on the map already. */
-export async function pickThings(type, have, room) {
+/** Picks items of a kind out of Milestone's list; answers [{ type, item, name, sub }], or null when nothing was chosen. `have`: ids on the map already, `most` how many items a map holds, `room` how many more. */
+export async function pickThings(type, have, room, most) {
   const [, , many, , glyph] = of(type);
   let list;
   try { list = (await get(`rules/things/${type}`)).items || []; } catch (e) { toast(e.message, { kind: 'bad' }); return null; }
   const flat = list.filter((x) => x.id && !have.has(String(x.id).toLowerCase())).map((x) => ({ id: String(x.id).toLowerCase(), name: x.name || x.id, sub: x.sub || '', icon: glyph, off: !!x.off }));
   if (!flat.length) { toast(list.length ? `All ${many.toLowerCase()} are on this map already.` : `Milestone has no ${many.toLowerCase()}.`, { kind: 'warn' }); return null; }
   const got = await pickDialog({ title: `Add ${many.toLowerCase()}`, primary: 'Add', need: 'Tick at least one.', placeholder: 'Search…', empty: 'Nothing matches.', label: many, many: true, items: type === 'mipItems' ? pluginTree(flat) : flat,
-    run: (chosen) => { if (chosen.length > room) throw new Error(`A map holds at most ${THINGS_AT_MOST} other items: ${room} more can be added.`); } });
+    run: (chosen) => { if (chosen.length > room) throw new Error(`A map holds at most ${most} other items: ${room} more can be added.`); } });
   const by = new Map(flat.map((x) => [x.id, x]));
   return got?.length ? got.map((x) => ({ type, item: x.id, name: by.get(x.id)?.name || x.name, sub: type === 'mipItems' ? by.get(x.id)?.sub || '' : '' })) : null;
 }

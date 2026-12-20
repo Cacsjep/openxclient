@@ -1652,6 +1652,7 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
 .mp-svg .mp-hand { pointer-events: auto; }
 .mp-markers { position: absolute; inset: 0; pointer-events: none; }
+.mp-canvas:not(.pan) .mp-markers, .mp-pm:has(> .selcam, > .sel) { will-change: transform; } /* layers of their own: with thousands of markers a step of one takes a fifth of the time; all the markers of a zoomed plan are too large for one */
 .mp-pm { position: absolute; width: 0; height: 0; pointer-events: none; }
 .mp-pm > * { pointer-events: auto; }
 .mp-panel { position: absolute; z-index: 6; background: var(--glass); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-radius: 14px; box-shadow: var(--shadow); color: var(--text); }
