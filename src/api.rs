@@ -8344,7 +8344,7 @@ mod tests {
         let entry = &app.store.audit_page("Milestone log downloaded", 0, 5).0[0];
         // With one request for the records and one for their number (and one for the names of the fields to search in).
         assert_eq!(fake.asked_by("boss", "POST /API/logs/"), 3);
-        assert!(entry.success && entry.detail.starts_with("Audit log, 2026-12-1") && entry.detail.ends_with(", search 'Many'; 1,200 entries as CSV"), "{}", entry.detail);
+        assert!(entry.success && entry.detail.starts_with(&format!("Audit log, {} to {}", crate::models::moment(1_796_860_800_000), crate::models::moment(1_796_947_200_000))) && entry.detail.ends_with(", search 'Many'; 1,200 entries as CSV"), "{}", entry.detail);
         let sub = log_in(at, "sub", "pw", false).await.2;
         let (status, said, _) = ask_cookie(at, "GET", "/api/milestone/logs/audit/csv", &[("Cookie", &sub)], "").await;
         assert!(status == 502 && said["reason"] == "forbidden", "{status} {said}");
@@ -8365,7 +8365,7 @@ mod tests {
         let line = fake.asked.lock().unwrap().iter().find(|(who, l)| who == "boss" && l.contains("/events?")).unwrap().1.clone();
         assert!(line.contains("message=contains%3A%27it%27%27s%27") && line.contains("type=equals%3A%276eb95dd6") && line.contains(&format!("source.id=equals%3A%27cameras%2F{CAM1}%27")), "{line}");
         let entry = &app.store.audit_page("Milestone log read", 0, 5).0[0];
-        assert!(entry.detail.starts_with("Event log, 2026-12-1") && entry.detail.ends_with(", search 'it's', event: Motion Started, device: Gate"), "{}", entry.detail);
+        assert!(entry.detail.starts_with(&format!("Event log, {} to {}", crate::models::moment(1_796_860_800_000), crate::models::moment(1_796_947_200_000))) && entry.detail.ends_with(", search 'it's', event: Motion Started, device: Gate"), "{}", entry.detail);
         let (_, values, _) = ask_cookie(at, "GET", "/api/milestone/events/values", &[("Cookie", &boss)], "").await;
         assert!(values["whole"] == true && values["devices"].as_array().unwrap().iter().any(|d| d["label"] == "Gate" && d["hits"] == 2), "{values}");
         let (status, _, body) = ask_whole(at, "GET", "/api/milestone/events/csv", &[("Cookie", &boss)], "").await;
