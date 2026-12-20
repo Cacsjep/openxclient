@@ -540,9 +540,10 @@ fn view_group(g: &Value) -> ViewGroup {
     fn views(g: &Value) -> usize {
         g["views"].as_array().map_or(0, Vec::len) + g["viewGroups"].as_array().map_or(0, |inner| inner.iter().map(views).sum())
     }
-    let name = s(g, "name");
+    // A name may come kept escaped as XML ("F&amp;B", `api::viewing::name_in`): read as it was typed.
+    let name = crate::recorders::xml_unescape(&s(g, "name"));
     let parent = g["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
-    let inner = g["viewGroups"].as_array().map(|a| a.iter().map(|i| (s(i, "id").to_lowercase(), s(i, "name"))).collect()).unwrap_or_default();
+    let inner = g["viewGroups"].as_array().map(|a| a.iter().map(|i| (s(i, "id").to_lowercase(), crate::recorders::xml_unescape(&s(i, "name")))).collect()).unwrap_or_default();
     ViewGroup { id: s(g, "id").to_lowercase(), top: parent.is_empty(), private: is_private_group(g, parent.is_empty()), groups: g["viewGroups"].as_array().map_or(0, Vec::len), views: views(g), name, parent, inner }
 }
 
@@ -3207,6 +3208,8 @@ mod pace_tests {
         assert_eq!((top.top, top.id.as_str(), top.empty(), top.private), (true, "aaaaaaaa-0000-4000-8000-000000000001", true, false));
         assert_eq!((inner.top, inner.views, inner.empty()), (false, 1, false));
         assert!(view_group(&json!({ "id": "x", "name": "[BASIC]\\anna" })).private);
+        let escaped = view_group(&json!({ "id": "x", "name": "F&amp;B", "viewGroups": [{ "id": "Y", "name": "Wine &amp; Beer" }] }));
+        assert_eq!((escaped.name.as_str(), escaped.inner), ("F&B", vec![("y".to_string(), "Wine & Beer".to_string())]));
         assert!(view_group(&json!({ "id": "x", "name": "CORP\\anna", "displayName": "Private" })).private);
         assert!(!view_group(&json!({ "id": "x", "name": "North\\Gates", "displayName": "North\\Gates" })).private);
         // A folder inside another named like a private group is a folder: only a group at the top is somebody's own.

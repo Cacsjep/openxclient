@@ -81,7 +81,7 @@ fn group_out(g: &Value, known: &HashSet<String>) -> Option<Value> {
     inner.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     let mut cameras: Vec<(&str, String)> = g["cameras"].as_array().map(|a| a.iter().filter_map(|c| Some((c["name"].as_str().unwrap_or(""), c["id"].as_str()?.to_lowercase()))).filter(|(_, id)| known.contains(id)).collect()).unwrap_or_default();
     cameras.sort_by(|a, b| natural(a.0, b.0));
-    (!inner.is_empty() || !cameras.is_empty()).then(|| json!({ "id": g["id"], "name": g["name"], "groups": inner, "cameras": cameras.into_iter().map(|c| c.1).collect::<Vec<_>>() }))
+    (!inner.is_empty() || !cameras.is_empty()).then(|| json!({ "id": g["id"], "name": name_in(g), "groups": inner, "cameras": cameras.into_iter().map(|c| c.1).collect::<Vec<_>>() }))
 }
 
 /// `GET /api/viewing/cameras`: the enabled cameras of enabled hardware the user may read, what the user may do
@@ -152,11 +152,11 @@ pub(crate) fn xprotect_view(v: &Value) -> Value {
         }
         let camera = item_camera(xml);
         if camera.is_none() && !matches!(item_kind(xml), "EmptyViewItem" | "" | "CameraViewItem") {
-            cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(unescape).unwrap_or_else(|| item_kind(xml).to_string()));
+            cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(crate::recorders::xml_unescape).unwrap_or_else(|| item_kind(xml).to_string()));
         }
         cell["camera"] = json!(camera);
     }
-    json!({ "id": v["id"].as_str().map(str::to_lowercase), "name": v["name"].as_str().or(v["displayName"].as_str()).unwrap_or(""), "modified": v["lastModified"], "cells": cells })
+    json!({ "id": v["id"].as_str().map(str::to_lowercase), "name": name_in(v), "modified": v["lastModified"], "cells": cells })
 }
 
 /// A view group as the page shows it, a folder of views. `top`: it is in no other group.
@@ -168,7 +168,7 @@ fn xprotect_group(g: &Value, top: bool) -> Option<Value> {
     // The user's private group is shown as Milestone's clients show it, also while it is empty: a new view goes there.
     // So is a folder inside another one: views and folders are made in it. An empty group at the top (a role's) is left out.
     let private = crate::milestone::is_private_group(g, top);
-    (private || !top || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private" } else { g["name"].as_str().or(g["displayName"].as_str()).unwrap_or("") }, "private": private, "top": top, "groups": groups, "views": views }))
+    (private || !top || !groups.is_empty() || !views.is_empty()).then(|| json!({ "id": g["id"].as_str().map(str::to_lowercase), "name": if private { "Private".to_string() } else { name_in(g) }, "private": private, "top": top, "groups": groups, "views": views }))
 }
 
 /// `GET /api/viewing/xprotect`: the view groups of XProtect the user may read, with their
@@ -209,8 +209,11 @@ const CAMERA_ITEM: &str = "VideoOS.RemoteClient.Application.Data.ContentTypes.Ca
 const EMPTY_ITEM: &str = "VideoOS.RemoteClient.Application.Data.Configuration.EmptyViewItem, VideoOS.RemoteClient.Application";
 const NO_STREAM: &str = "00000000-0000-0000-0000-000000000000";
 
-fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+/// The name of a group, view or view group as it was typed. Seen on 2026 R1 [C]: a folder of
+/// the Viewing tree came from REST as "F&amp;B", kept escaped as XML; where it was named is not
+/// measured. A name with a real "&amp;" in it is shown as "&" (the lesser harm).
+fn name_in(v: &Value) -> String {
+    crate::recorders::xml_unescape(v["name"].as_str().or(v["displayName"].as_str()).unwrap_or(""))
 }
 
 /// The item of a cell that shows a camera, as the Smart Client writes one (measured on 2026 R2).
@@ -370,7 +373,7 @@ async fn items_of(app: &App, me: &Me, cells: &[Cell], before: &[Value], client: 
 /// The names of the other views of a group, to keep two of one name out of it.
 async fn names_in(me: &Me, group: &str) -> Result<Vec<(String, String)>, ApiError> {
     let list = me.client.call(Method::GET, &format!("viewGroups/{group}/views"), None).await.map_err(super::gone("This view group"))?;
-    Ok(list["array"].as_array().map(|a| a.iter().map(|v| (v["id"].as_str().unwrap_or("").to_lowercase(), v["name"].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default())
+    Ok(list["array"].as_array().map(|a| a.iter().map(|v| (v["id"].as_str().unwrap_or("").to_lowercase(), name_in(v))).collect()).unwrap_or_default())
 }
 
 fn named_twice(names: &[(String, String)], name: &str, not: &str) -> Result<(), ApiError> {
@@ -475,7 +478,7 @@ pub async fn update_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     }
     super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
     let old = xview_now(&me, &id).await?;
-    let old_name = old["name"].as_str().unwrap_or("").to_string();
+    let old_name = name_in(&old);
     let group = old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
     let where_ = group_name(&me, &group).await;
     let refused = |e: ApiError| { super::note_refused(&app, &who, "XProtect view saved", &format!("{where_} / {old_name}"), &e); e };
@@ -581,7 +584,7 @@ pub async fn delete_xview(State(app): State<App>, Extension(me): Extension<Me>, 
     let id = super::devadmin::guid(id.trim(), "This view")?;
     super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
     let old = xview_now(&me, &id).await?;
-    let name = old["name"].as_str().unwrap_or("").to_string();
+    let name = name_in(&old);
     let where_ = group_name(&me, &old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase()).await;
     let result = drop_xview(&app, &me, &who, &id, &name).await;
     super::note(&app, &who, "XProtect view deleted", &format!("{where_} / {name}"), &result);
@@ -605,7 +608,7 @@ pub async fn move_xview(State(app): State<App>, Extension(me): Extension<Me>, Ex
     let to = super::devadmin::guid(ask.group.trim(), "This folder")?;
     super::not_too_often(&me.user, "xview changes", XVIEW_CHANGES_A_MINUTE)?;
     let old = xview_now(&me, &id).await?;
-    let name = old["name"].as_str().unwrap_or("").to_string();
+    let name = name_in(&old);
     let from = old["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
     let from_name = group_name(&me, &from).await;
     let target = me.client.view_group(&to).await.map_err(super::gone("This folder"))?;
@@ -1335,6 +1338,16 @@ mod tests {
         assert_eq!(xprotect_group(&json!({ "id": "r", "name": "Guards", "viewGroups": [], "views": [] }), true), None);
         let mine = xprotect_group(&json!({ "id": "P", "name": "[BASIC]\\anna", "displayName": "Private" }), true).unwrap();
         assert_eq!(mine, json!({ "id": "p", "name": "Private", "private": true, "top": true, "groups": [], "views": [] }));
+    }
+
+    #[test]
+    fn names_kept_escaped_as_xml_are_shown_as_they_were_typed() {
+        let view = json!({ "id": "v", "name": "Bar &amp; Grill", "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>" });
+        let tree = json!({ "id": "g", "name": "Top", "viewGroups": [{ "id": "f", "name": "F&amp;B", "views": [view] }] });
+        let out = xprotect_group(&tree, true).unwrap();
+        assert_eq!((&out["groups"][0]["name"], &out["groups"][0]["views"][0]["name"]), (&json!("F&B"), &json!("Bar & Grill")));
+        let cameras = json!({ "id": "c", "name": "Caf&#233; &lt;1&gt;", "cameras": [{ "id": CAM, "name": "Door" }] });
+        assert_eq!(group_out(&cameras, &[CAM.to_string()].into_iter().collect()).unwrap()["name"], json!("Café <1>"));
     }
 
     #[test]

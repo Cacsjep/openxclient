@@ -21,7 +21,7 @@ Look here first, and extend what is there before writing a second one:
 | this browser's storage | `keep`, `kept` (`util.js`) |
 | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
 | work beside a request, limits, repeated failures | `log::spawn`, `not_too_often`, `log::trouble` / `log::recovered` |
-| text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `report::csv_cell`, `models::moment`, `models::cut` |
+| text inside XML or a CSV cell, XML text read back, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `recorders::xml_unescape`, `report::csv_cell`, `models::moment`, `models::cut` |
 | the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
 | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
 

@@ -81,6 +81,36 @@ pub fn xml_escape(text: &str) -> String {
     out
 }
 
+/// The text of XML escaped once, read back: the five named entities and numbered ones (`&#39;`,
+/// `&#x26;`), in one pass, so `&amp;lt;` is `&lt;`. Anything else with `&` stays as it is.
+pub fn xml_unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let decoded = after.split_once(';').filter(|(name, _)| name.len() <= 8).and_then(|(name, tail)| {
+            let c = match name {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                _ => name.strip_prefix('#').and_then(|n| match n.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => n.parse().ok(),
+                }).and_then(char::from_u32).filter(|c| !c.is_control() || c.is_whitespace())?,
+            };
+            Some((c, tail))
+        });
+        match decoded {
+            Some((c, tail)) => { out.push(c); rest = tail; }
+            None => { out.push('&'); rest = after; }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The sign-in for the recording servers. `current` is empty the first time and the token in
 /// use when it is renewed; `instance_id` stays the same for this installation.
 pub fn login_envelope(instance_id: &str, current: &str) -> String {
@@ -1373,6 +1403,18 @@ pub(crate) mod tests {
 
     fn status_reply(attach: &str, connection: &str) -> String {
         STATUS_REPLY.replace("Attached", attach).replace("Connected", connection)
+    }
+
+    #[test]
+    fn a_name_kept_escaped_is_read_as_it_was_typed() {
+        assert_eq!(xml_unescape("F&amp;B"), "F&B");
+        assert_eq!(xml_unescape("&lt;Gate&gt; &quot;N&quot; &apos;1&apos; &#39;2&#39; &#x26; &#X3C;"), "<Gate> \"N\" '1' '2' & <");
+        // Once only: what was escaped twice keeps one escape.
+        assert_eq!(xml_unescape("&amp;lt;b&amp;gt;"), "&lt;b&gt;");
+        // A lone or unknown `&`, a control character, a number out of range, a missing `;`: left as they are.
+        assert_eq!(xml_unescape("A & B &nbsp; &#0; &#7; &#x110000; &amp &#; &"), "A & B &nbsp; &#0; &#7; &#x110000; &amp &#; &");
+        assert_eq!(xml_unescape("Café &#233; ok"), "Café é ok");
+        assert_eq!(xml_unescape(&xml_escape("a<b>&\"c'")), "a<b>&\"c'");
     }
 
     #[test]

@@ -32,6 +32,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Names with &**: Folders, views and camera groups whose names hold &, < or quotes show them as typed, not as "&amp;".
 - **Alarm list**: Without open alarms the list says so instead of loading for ever.
 - **Express detection**: A search the recording server breaks off is started once more by itself.
 

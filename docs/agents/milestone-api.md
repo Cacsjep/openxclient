@@ -1099,6 +1099,10 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   view group of the same name; deleting the role leaves it.** Nothing but the equal name links the two.
   A user's private group is named `[BASIC]\<user>`, of a Windows user `DOMAIN\<user>`, each with the display name
   "Private" (`is_private_group`); only a group at the top is taken for one, so a folder inside another may have such a name.
+  **A name may come escaped as XML** [C] 2026 R1: a folder of the Viewing tree came from REST as `F&amp;B`
+  (where it was named, and whether a name sent by REST is kept so, is not measured; [U]). The names of view groups,
+  views and camera groups are read with `recorders::xml_unescape` (`api::viewing::name_in`, `milestone::view_group`),
+  once, so a name that really holds `&amp;` shows `&`.
   `DELETE viewGroups/<id>` answers 200 in about 50 ms, no task record.
 - In the product: deleting a role deletes its view group too when that is empty (no views, no
   sub-groups) and has exactly the role's name; **the group is read again by its id right before the
