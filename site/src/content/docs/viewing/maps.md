@@ -67,4 +67,27 @@ On geographic maps the position of a camera is shared with Milestone, so it is t
 
 Floor plans keep positions of their own.
 
+## OpenXClient maps and Smart Client maps
+
+You can use both products side by side or change from one to the other. This is what comes along and what does not.
+Milestone's Smart Map is **one** map for the whole system, so what is shared changes for everyone who uses it.
+
+| What | Shared with Smart Client |
+| --- | --- |
+| Position of a camera on a geographic map | Yes, both ways |
+| View cone of a camera | Read from Smart Map when the camera is added; a change here stays here |
+| Tile server of a Smart Client profile | Offered as a start when you add a [tile server](../../guide/tile-servers/); later changes are not followed |
+| Microphones, speakers, inputs and outputs | No, their positions are kept in each product |
+| Saved positions here, locations in Smart Map | No, each product has its own |
+| Floor plans here, maps (not Smart Map) in Smart Client | No |
+| Buildings, levels, overlays and links of Smart Map | No |
+| Areas, icons, links and the roles a map is shared with | No, only in OpenXClient |
+
+Floor plans, Smart Client's own maps, and the buildings, levels, overlays and links of Smart Map cannot be exchanged
+because Milestone has no documented API for them. To have them in both products:
+
+- **A floor plan or a Smart Client map:** load the same picture in the other product and place the cameras again.
+- **A building with levels:** make a floor plan for each level here and connect them with links.
+- **An overlay picture:** use it here as a floor plan. It cannot be laid over a geographic map.
+
 There may be 200 maps, each with up to 500 cameras, 200 other items, 100 areas, 50 links and 50 saved positions.
