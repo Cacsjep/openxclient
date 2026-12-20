@@ -7,9 +7,14 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Changed
+
+- **Jumps and speed in the Archive**: One button on each side of Play jumps back or on by what you choose, from one picture to a day, and the speed is an arc round Play.
+- **Date in the Archive**: A press on the time in the middle of the timeline opens a calendar.
+
 ### Fixed
 
-- **Archive buttons**: The Export button is no longer cut off at some window widths.
+- **Archive buttons**: The Export button is no longer cut off at some window widths, and the time of the timeline is in the middle of the pictures.
 
 ## [0.9.0] - 2026-12-20
 

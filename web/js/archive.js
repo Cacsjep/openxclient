@@ -4,7 +4,7 @@
 // A picture on the wire: 16 bytes (kind 1 video / 2 JPEG; flags: 1 key frame, 2 only for the
 // decoder; the cell; the generation of the decoder set-up; the time in ms), then the picture.
 import { heldReason } from './reasons.js';
-import { h, fill, when } from './util.js';
+import { h, fill, ic, when } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
@@ -346,6 +346,24 @@ async function readRows(ids, from, to, count) {
   const got = await get(`archive/timelines?cameras=${ids.map(encodeURIComponent).join(',')}&from=${Math.round(from)}&to=${Math.round(to)}&count=${Math.min(4000, Math.max(200, Math.round(count)))}`);
   return { begin: got.begin, interval: got.interval, of: new Map(got.lines.filter((l) => typeof l.recorded === 'string').map((l) => [String(l.camera).toLowerCase(), { ...l, bars: runsOf(l.recorded), stripes: runsOf(l.motion || ''), sound: runsOf(l.sound || '') }])) };
 }
+/** Where a jump to `time` goes on to when none of the cameras recorded there: the next recording, or (`dir` -1) the last seconds of the one before; null when it can stay. */
+export async function pastGap(ids, time, dir) {
+  const near = await readRows(ids, time - 30000, time + 30000, 600);
+  const lines = [...near.of.values()];
+  const at = (time - near.begin) / near.interval;
+  // A camera whose recordings could not be read may have one.
+  if (lines.length < ids.length) return null;
+  for (const l of lines) for (let i = 0; i < l.bars.length; i += 2) if (l.bars[i] <= at + 1 && at - 1 <= l.bars[i + 1]) return null;
+  const ask = async (d) => { const t = (await get(`archive/sequence?cameras=${ids.map(encodeURIComponent).join(',')}&time=${Math.round(time)}&dir=${d}`))?.time; return Number.isFinite(t) ? t : null; };
+  if (dir > 0) return ask(1);
+  const begin = await ask(-1);
+  if (begin === null) return ask(1); // before the first recording
+  if (begin >= time) return null;
+  const rows = await readRows(ids, begin, time, 4000);
+  let end = begin;
+  for (const l of rows.of.values()) if (l.bars.length) end = Math.max(end, rows.begin + l.bars[l.bars.length - 1] * rows.interval);
+  return Math.max(begin, Math.min(time, end) - 5000);
+}
 /** Where the microphone of a camera recorded: a thin line through the middle of its row, over recordings and motion. */
 const drawSound = (ctx, data, mine, x, w, y, bar, colour) => { const ht = bar > 6 ? 2 : 1; drawRuns(ctx, data, mine?.sound, x, w, y + (bar - ht) / 2, ht, colour); };
 /** Draws the runs of a row: `x(time)` is where a time lies, `w` the width of the canvas. */
@@ -383,7 +401,7 @@ function seeker(seek) {
  * `jump(time, dir)` for the begin of the recording at (dir -1) or after (dir 1) a time, `latest()`
  * when the rows were dragged as far as the present.
  *
- * Up to eight cameras have rows of 8 px with their names in a column on the left; more have rows
+ * Up to eight cameras have rows of 8 px with their names over the left end; more have rows
  * of 4 px without names (the row under the pointer says its camera), so that sixteen cameras take
  * no more height than eight. All rows are read with one request (`archive/timelines`).
  */
@@ -408,11 +426,16 @@ function badge(ctx, lock, cx, cy, r, fill, ring) {
   ctx.restore();
 }
 
-export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened = () => {}, booked = () => {} }) {
+export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened = () => {}, booked = () => {}, pick = () => {} }) {
   const canvas = h('canvas', { class: 'tl-canvas' });
   const card = h('div', { class: 'tl-card-at', hidden: true });
   const names = h('div', { class: 'tl-names' });
-  const band = h('div', { class: 'tl-band' }, canvas);
+  // The time in the middle, with its day: a press opens the calendar.
+  const timeText = h('span');
+  const timeBtn = h('button', { class: 'tl-now', type: 'button', 'aria-haspopup': 'dialog', 'data-tip': 'Go to a date and time', onclick: () => pick(timeBtn), prop: { innerHTML: ic('calendar') } });
+  timeBtn.append(timeText);
+  let timeWidth = 0;
+  const band = h('div', { class: 'tl-band' }, canvas, timeBtn);
   const el = h('div', { class: 'tline', tabindex: '-1' }, names, band);
   const ctx = canvas.getContext('2d');
   let span = 60 * MIN;
@@ -441,7 +464,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   let empty = false;
   let span_ = { from: null, to: null }; // the span marked for an export
   const GLIDE = 220;
-  const SCALE = 20; // the height of the scale beneath the rows
+  const SCALE = 24; // the height of the scale beneath the rows, and of the time that stands in it
   const TOP = 5;
 
   const width = () => band.clientWidth || 1;
@@ -621,8 +644,13 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
     // The time in the middle stands over the scale: a label of the scale that would stick out
     // from under it, or past the right edge, is left out (its mark stays).
     const cx = Math.round(w / 2);
-    const text = span > 2 * 1440 * MIN ? `${when(middle, 'day')} ${clockText(middle)}` : clockText(middle);
-    const tw = ctx.measureText(text).width + 12;
+    const text = `${dayText(middle)}  ${clockText(middle)}`;
+    if (timeText.textContent !== text) {
+      if (timeText.textContent.length !== text.length) timeWidth = 0;
+      timeText.textContent = text;
+      timeBtn.setAttribute('aria-label', `${text}, go to a date and time`);
+    }
+    const tw = timeWidth ||= timeBtn.offsetWidth;
     const labelY = rowsEnd + 2 + (SCALE - 2) / 2;
     for (let wall = Math.ceil((left - zone) / step) * step; ; wall += step) {
       // A mark stands at a round time of the clock on the wall: where summer time begins or ends inside the span, the marks after it move with it.
@@ -662,12 +690,9 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
         }
       }
     }
-    // The line in the middle through all rows, with the time under it.
+    // The line in the middle through all rows, with the time (`timeBtn`) under it.
     ctx.fillStyle = colour('--tl-cursor');
-    ctx.fillRect(cx - 1, 0, 2, ht - 18);
-    ctx.beginPath(); ctx.roundRect(cx - tw / 2, ht - 18, tw, 18, 5); ctx.fill();
-    ctx.fillStyle = colour('--tl-on-cursor');
-    ctx.fillText(text, cx - tw / 2 + 6, ht - 8.5);
+    ctx.fillRect(cx - 1, 0, 2, ht - 20);
     const mine = marksOf(chosen);
     empty = !!mine && !mine.recorded.includes('1');
     if (glide) paint();
@@ -728,7 +753,7 @@ export function timeline({ now, seek, jump = () => {}, latest = () => {}, opened
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('pointerleave', () => { hover = null; showCard(null); canvas.style.cursor = ''; paint(); });
-  canvas.addEventListener('wheel', (e) => {
+  band.addEventListener('wheel', (e) => {
     e.preventDefault();
     if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       // Sideways the rows move: key frames while they do, the exact picture when they rest.

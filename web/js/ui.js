@@ -329,9 +329,10 @@ let shut = null;
  * A short list of things to do, opened at the pointer. `items`: { label, icon, danger, disabled, key, run } or null for nothing,
  * { sep: true } for a line between groups; `tone` is a class for the icon's colour; `key` is the key that does the same where the menu was opened (shown, not bound).
  * An entry with `items` instead of `run` opens them beside it (under the mouse, at a press, by → or Enter; ← goes back).
+ * With `end` its right edge lies at the point.
  * No line above the entries says what they act on (the user knows what was pressed): `title` only names the menu for a screen reader.
  */
-export function menuAt(x, y, items, title = '') {
+export function menuAt(x, y, items, title = '', { end = false } = {}) {
   shut?.();
   const anchor = h('div', { class: 'menu-anchor' });
   anchor.style.left = `${x}px`;
@@ -345,7 +346,7 @@ export function menuAt(x, y, items, title = '') {
   // Over an open dialog the menu lies in it: what is outside takes no press then.
   ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(anchor, panel);
   window.addEventListener('keydown', escape, true);
-  const close = openPopup(panel, anchor, { gap: 2, onClose: clean });
+  const close = openPopup(panel, anchor, { gap: 2, align: end ? 'end' : 'start', onClose: clean });
   shut = () => { close(); clean(); };
   setTimeout(() => { if (panel.isConnected) panel.mark(0); }, 0);
 }
@@ -834,6 +835,52 @@ export function momentField({ label, value = null, date = false }) {
   el.set = (ms) => { if (ms !== shown || el.classList.contains('bad')) show(ms); };
   if (value !== null) show(value);
   return el;
+}
+
+/**
+ * The calendar of a moment above (or below) `anchor`, with a `momentField` for what is typed. A day goes there at once at
+ * the time of day of the field, and it stays open for another; Enter in the field, Escape or a press elsewhere closes it.
+ * `foot` are further buttons `{ label, run }`. Gives what closes it. Days after today cannot be chosen.
+ */
+export function momentPopup(anchor, { label, value, onTake, foot = [], onClose = () => {} }) {
+  const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const field = momentField({ label, value });
+  // The month of the kit's date control, without the button it has elsewhere.
+  const month = h('ak-date', { class: 'gt-month', required: true, value: day(value), max: day(Date.now()) });
+  const panel = h('div', { class: 'ak-list gt', role: 'dialog', 'aria-label': label }, month, field,
+    foot.length ? h('div', { class: 'gt-foot' }, foot.map((b) => h('button', { class: 'pill tiny', type: 'button', onclick: () => { end(); b.run(); } }, b.label))) : null);
+  let over = false;
+  let last = value;
+  const from = document.activeElement;
+  const escape = (e) => { if (e.key === 'Escape') { e.preventDefault(); over = true; } }; // what is half typed is not taken, and nothing below closes
+  const clean = () => {
+    over = true;
+    window.removeEventListener('keydown', escape, true);
+    const back = panel.contains(document.activeElement) || document.activeElement === document.body;
+    panel.remove();
+    if (back) from?.focus?.();
+    onClose();
+  };
+  const show = (focus) => { month.value = day(last); month.fill(); if (focus) month.first()?.focus(); };
+  const take = (ms) => { last = ms; onTake(ms); };
+  field.addEventListener('change', () => { if (!over) { take(field.value); show(false); } });
+  month.addEventListener('change', (e) => {
+    e.stopPropagation();
+    const [y, m, d] = String(month.value).split('-').map(Number);
+    const at = new Date(last);
+    field.set(new Date(y, m - 1, d, at.getHours(), at.getMinutes(), at.getSeconds()).getTime());
+    take(field.value);
+    show(true);
+  });
+  (document.querySelector('dialog[open]') || document.body).append(panel);
+  month.panel.hidden = false;
+  show(false);
+  window.addEventListener('keydown', escape, true);
+  const close = openPopup(panel, anchor, { side: 'top', align: 'center', gap: 8, onClose: clean });
+  const end = () => { if (over) return; close(); clean(); };
+  field.addEventListener('keydown', (e) => { if (e.key === 'Enter') queueMicrotask(() => { if (!field.classList.contains('bad')) end(); }); });
+  month.first()?.focus();
+  return end;
 }
 
 /** A button that downloads a file of the service ("CSV", "PDF"): `path()` says the route with everything that is set at the press. */

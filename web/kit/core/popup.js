@@ -21,7 +21,7 @@ export function openPopup(panel, anchor, { side = 'bottom', align = 'start', mat
   const place = () => {
     const a = anchor.getBoundingClientRect();
     if (match) panel.style.minWidth = `${Math.round(a.width)}px`;
-    const p = panel.getBoundingClientRect();
+    const p = { width: panel.offsetWidth, height: panel.offsetHeight }; // not its rectangle: it is smaller while the panel grows in
     const room = { top: a.top, bottom: innerHeight - a.bottom };
     const where = side === 'bottom' ? (room.bottom < p.height + gap + 8 && room.top > room.bottom ? 'top' : 'bottom') : room.top < p.height + gap + 8 && room.bottom > room.top ? 'bottom' : 'top';
     let left = align === 'end' ? a.right - p.width : align === 'center' ? a.left + (a.width - p.width) / 2 : a.left;

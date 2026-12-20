@@ -8,7 +8,7 @@ import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
 import { liveView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
-import { archiveSession, timeline, momentTimeline, clockText, dayText } from './archive.js';
+import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText } from './archive.js';
 import { bookmarkDialog, bookmarkList } from './bookmarks.js';
 import { lockDialog, lockView, firstSpan, lockList } from './locks.js';
 import { mayRetrieve, retrieveDialog } from './retrieve.js';
@@ -19,7 +19,7 @@ import { listen } from './sound.js';
 import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
-import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentField } from './ui.js';
+import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentPopup } from './ui.js';
 import { pickDialog } from './picker.js';
 import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
@@ -28,7 +28,10 @@ import { dashboardShown } from './dashboard.js';
 import { mapShown, trailOf, GRID_AT_MOST } from './mapview.js';
 import { go as goConfig } from './nav.js';
 import { liftable } from './privacy.js';
+import { playDial, SPEEDS } from './playdial.js';
 
+// An icon whose drawing is not in the middle of its box: (`x`, `y`) is the middle of what is drawn.
+const svgAt = (d, x, y) => svg(d).replace('0 0 24 24', `${x - 12} ${y - 12} 24 24`);
 const I = {
   // A privacy mask lifted, and one that is painted (Material Design Icons "eye", "eye-off").
   unmask: svg('M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z'),
@@ -46,14 +49,14 @@ const I = {
   chevron: svg('M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z'),
   plus: svg('M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z'),
   more: svg('M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z'),
+  jumpOn: svg('M13,6V18L21.5,12L13,6M4,18L12.5,12L4,6V18Z').replace('0 0 24 24', '4 0 17.5 24'),
+  jumpBack: svg('M11.5,12L20,18V6L11.5,12M11,18V6L2.5,12L11,18Z').replace('0 0 24 24', '2.5 0 17.5 24'),
   play: svg('M8,5.14V19.14L19,12.14L8,5.14Z'),
-  back: svg('M16,18.86V4.86L5,11.86L16,18.86Z'),
   pause: svg('M14,19H18V5H14M6,19H10V5H6V19Z'),
   replay: svg('M13,3A9,9 0 0,0 4,12H1L4.89,15.89L4.96,16.03L9,12H6A7,7 0 0,1 13,5A7,7 0 0,1 20,12A7,7 0 0,1 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,20 10.5,21 13,21A9,9 0 0,0 22,12A9,9 0 0,0 13,3M12,8V13L16.28,15.54L17,14.33L13.5,12.25V8H12Z'),
   stepOn: svg('M5,5V19H8V5M10,5V19L21,12'),
   stepBack: svg('M19,5V19H16V5M14,5V19L3,12'),
   seqOn: svg('M16,18H18V6H16M6,18L14.5,12L6,6V18Z'),
-  latest: svg('M5.59,7.41L10.18,12L5.59,16.59L7,18L13,12L7,6L5.59,7.41M16,6H18V18H16V6Z'),
   seqBack: svg('M6,18V6H8V18H6M9.5,12L18,6V18L9.5,12Z'),
   snapshot: svg('M4,4H7L9,2H15L17,4H20A2,2 0 0,1 22,6V18A2,2 0 0,1 20,20H4A2,2 0 0,1 2,18V6A2,2 0 0,1 4,4M12,7A5,5 0 0,0 7,12A5,5 0 0,0 12,17A5,5 0 0,0 17,12A5,5 0 0,0 12,7M12,9A3,3 0 0,1 15,12A3,3 0 0,1 12,15A3,3 0 0,1 9,12A3,3 0 0,1 12,9Z'),
   save: svg('M15,9H5V5H15M12,19A3,3 0 0,1 9,16A3,3 0 0,1 12,13A3,3 0 0,1 15,16A3,3 0 0,1 12,19M17,3H5C3.89,3 3,3.9 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V7L17,3Z'),
@@ -62,15 +65,16 @@ const I = {
   out: svg('M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z'),
   bookmark: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,7V9H9V11H11V13H13V11H15V9H13V7H11Z'),
   bookmarks: svg('M17,3A2,2 0 0,1 19,5V21L12,18L5,21V5C5,3.89 5.9,3 7,3H17M11,6A3.5,3.5 0 0,0 11,13A3.5,3.5 0 0,0 11,6M11,7.5A2,2 0 0,1 11,11.5A2,2 0 0,1 11,7.5M13,12.6L15.2,14.8L16.2,13.8L14,11.6Z'),
-  lock: svg('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z'),
-  retrieve: svg('M2,12H4V17H20V12H22V17A2,2 0 0,1 20,19H4A2,2 0 0,1 2,17V12M12,15L17.55,9.54L16.13,8.13L13,11.25V2H11V11.25L7.88,8.13L6.46,9.55L12,15Z'),
-  markIn: svg('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z'),
+  lock: svgAt('M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z', 12, 11.5),
+  retrieve: svgAt('M2,12H4V17H20V12H22V17A2,2 0 0,1 20,19H4A2,2 0 0,1 2,17V12M12,15L17.55,9.54L16.13,8.13L13,11.25V2H11V11.25L7.88,8.13L6.46,9.55L12,15Z', 12, 10.5),
+  markIn: svgAt('M7,4H13V6H9V18H13V20H7V4M13,11H19V13H13V11Z', 13, 12),
   wall: svg('M21,17H3V5H21M21,3H3A2,2 0 0,0 1,5V17A2,2 0 0,0 3,19H8V21H16V19H21A2,2 0 0,0 23,17V5A2,2 0 0,0 21,3Z'),
-  markOut: svg('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z'),
+  markOut: svgAt('M17,4H11V6H15V18H11V20H17V4M5,11H11V13H5V11Z', 11, 12),
 };
 
-const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16, 32];
-const speedText = (s) => ({ 0.25: '¼×', 0.5: '½×' }[s] || `${s}×`);
+// The jumps of the Archive, back and on (owner's choice, 2026-12-20): `ms`, or one picture, or the neighbour recording.
+const JUMPS = [{ id: 'picture', text: 'Picture', label: 'One picture', key: '' }, { id: '10s', text: '10 s', label: '10 seconds', ms: 10000, key: 'Shift+' }, { id: '1m', text: '1 min', label: '1 minute', ms: 60000 },
+  { id: '10m', text: '10 min', label: '10 minutes', ms: 600000 }, { id: '1h', text: '1 h', label: '1 hour', ms: 3600000 }, { id: '1d', text: '1 day', label: '1 day', ms: 86400000 }, { id: 'recording', text: 'Recording', label: '', key: 'Ctrl+' }];
 const MOST = GRID_AT_MOST; // cameras a group or a selection puts into a grid
 const NO_LIVE = 'Milestone does not allow you to watch this camera live.';
 /** What was shown last is kept per user: the next one who signs in at this browser does not get it. */
@@ -214,6 +218,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let cells = []; // what is on the screen: [{ box, cam, live, ptz, player }]
   let session = null;
   let line = null;
+  let shutPick = null; // closes the calendar of the time, while it is open
   let speed = 1;
   let startAt = 0; // the time a link asked for
   let moment = null; // where the Archive stands while it is the chosen mode: { time, play }, also over a tab that has nothing to play back
@@ -234,22 +239,41 @@ export function mountViewing({ tools, target = '', configure = null }) {
   const modeSeg = h('ak-seg', { value: 'live', label: 'Live or recordings' }, h('option', { value: 'live' }, 'Live'), h('option', { value: 'archive' }, 'Archive'), configure ? h('option', { value: 'config' }, 'Configuration') : null);
   const pickBar = h('div', { class: 'vw-pick', hidden: true });
   const ctl = (icon, label, act) => h('button', { class: 'pill icon', type: 'button', 'aria-label': label, 'data-tip': label, onclick: act, prop: { innerHTML: icon } });
-  const playBtn = ctl(I.play, 'Play (Space)', () => togglePlay());
-  const backBtn = ctl(I.back, 'Play backwards (key frames)', () => session?.play(-speed));
-  const speedBtn = h('button', { class: 'pill vw-speed', type: 'button', 'data-tip': 'Speed (+ and −). Faster than 4× and backwards show key frames only.' }, '1×');
-  const when = momentField({ label: 'Date and time' });
+  const dial = playDial({ onPlay: () => togglePlay(), onSpeed: (s) => setSpeed(s) });
+  // One button a side: a press does the jump used last, which it names; the arrow beside it lists them all.
+  let jumpBy = JUMPS.find((j) => j.id === kept('oxc.jump')) || JUMPS.find((j) => j.id === '10m');
+  const jumpLabel = (j, dir) => (j.id === 'recording' ? (dir > 0 ? 'Next recording' : 'Previous recording') : j.label);
+  const jumpIcon = (j, dir) => (j.id === 'picture' ? (dir > 0 ? I.stepOn : I.stepBack) : j.id === 'recording' ? (dir > 0 ? I.seqOn : I.seqBack) : dir > 0 ? I.jumpOn : I.jumpBack);
+  const jumpKey = (j, dir) => (j.key === undefined ? '' : `${j.key}${dir > 0 ? '→' : '←'}`);
+  const jumpBtns = [-1, 1].map((dir) => {
+    const goBtn = h('button', { class: 'vw-jump', type: 'button', onclick: () => jump(jumpBy, dir) });
+    const moreBtn = h('button', { class: 'vw-jumps', type: 'button', 'aria-haspopup': 'menu', 'aria-label': dir > 0 ? 'Other jumps on' : 'Other jumps back', 'data-tip': dir > 0 ? 'Other jumps on' : 'Other jumps back, play backwards', onclick: () => jumpMenu(dir), prop: { innerHTML: I.chevron } });
+    return { dir, goBtn, el: h('div', { class: 'vw-split', role: 'group' }, dir > 0 ? [goBtn, moreBtn] : [moreBtn, goBtn]) };
+  });
+  function paintJumps() {
+    for (const { dir, goBtn } of jumpBtns) {
+      const key = jumpKey(jumpBy, dir);
+      const label = `${jumpLabel(jumpBy, dir)}${jumpBy.id === 'recording' ? '' : dir > 0 ? ' on' : ' back'}${key ? ` (${key})` : ''}`;
+      const icon = jumpIcon(jumpBy, dir);
+      const sign = h('i', { prop: { innerHTML: icon } });
+      const text = h('span', {}, jumpBy.text);
+      goBtn.replaceChildren(...(dir > 0 ? [text, sign] : [sign, text]));
+      goBtn.dataset.tip = label;
+      goBtn.setAttribute('aria-label', label);
+    }
+  }
+  paintJumps();
   const said = h('span', { class: 'vw-said', role: 'status' });
   // The switch sits in a tab that grows out of the bottom edge. Live: it comes when the pointer
   // is near the bottom (or it has the focus) and goes a moment after. Archive: it stays, with the
   // timeline above it and the controls on both sides.
   const tab = h('div', { class: 'notch bc vw-tab away' }, modeSeg);
-  const gap = h('div', { class: 'vw-gap' }); // the room of the tab in the row of the controls
+  const gap = h('div', { class: 'vw-gap' }); // the room of the tab, below the controls
   // A bookmark at the time of the clock, on the selected camera: shown where its role lets the user add one.
   const bookBtn = ctl(I.bookmark, 'Add a bookmark here (B)', () => addBookmark());
   bookBtn.hidden = true;
   const booksBtn = ctl(I.bookmarks, 'Search bookmarks…', () => findBookmarks());
   booksBtn.hidden = true;
-  const leftCtl = h('div', { class: 'vw-ctl left' }, said, when, booksBtn, bookBtn, ctl(I.seqBack, 'Previous recording (Ctrl+←)', () => sequence(-1)), ctl(I.stepBack, 'One picture back (←)', () => step(-1)), backBtn);
   // The span for an export: its begin and its end are set at the time of the clock, of the selected camera.
   const markIn = ctl(I.markIn, 'Start of the export here (I)', () => mark('from'));
   const markOut = ctl(I.markOut, 'End of the export here (O)', () => mark('to'));
@@ -269,9 +293,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // lists them, and one chosen is gone to.
   const locksCount = h('span', {});
   const locksBtn = h('button', { class: 'pill vw-locks', type: 'button', hidden: true, onclick: () => lockMenu() }, h('span', { class: 'vw-locks-ic', prop: { innerHTML: I.lock } }), locksCount);
-  const rightCtl = h('div', { class: 'vw-ctl right' }, playBtn, ctl(I.stepOn, 'One picture on (→)', () => step(1)), ctl(I.seqOn, 'Next recording (Ctrl+→)', () => sequence(1)), ctl(I.latest, 'The newest recordings (End)', () => toLatest()), speedBtn, locksBtn, lockBtn, retrieveBtn, exportBox, exportsOf.button);
+  // What belongs to a time is on the left, Play under the time in the middle, what is taken out of the system on the right.
+  const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn);
+  const midCtl = h('div', { class: 'vw-ctl mid' }, jumpBtns[0].el, dial.el, jumpBtns[1].el);
+  const rightCtl = h('div', { class: 'vw-ctl right' }, retrieveBtn, exportBox, exportsOf.button);
   const lineBox = h('div', { class: 'vw-line' });
-  const barRow = h('div', { class: 'vw-row' }, leftCtl, gap, rightCtl);
+  const barRow = h('div', { class: 'vw-row' }, leftCtl, midCtl, rightCtl, gap);
   const bar = h('div', { class: 'vw-bar', hidden: true }, lineBox, barRow);
 
   const resizer = h('div', { class: 'resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Width of the side', tabindex: '0' });
@@ -1023,6 +1050,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     mapHost = null;
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
+    shutPick?.();
     line?.destroy();
     session = line = null;
     cells = [];
@@ -1408,7 +1436,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const first = firstOf.get(c.cam.id);
         if (first.player) { c.same = first; c.player = first.player; c.mirror = mirrorOf(c, first); c.box.prepend(c.mirror.el); } else c.box.prepend(h('div', { class: 'vw-empty' }, h('strong', {}, c.cam.name), `Not played: recordings are played for ${playMost} cameras at once, and this view has ${once.length}.`));
       }
-      line = timeline({ now: () => session.now(), seek: (time, exact) => { session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => (b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks() });
+      line = timeline({ now: () => session.now(), seek: (time, exact) => { moved(); session.seek(time, exact); if (!said.dataset.own) said.textContent = ''; }, jump: (time, dir) => sequence(dir, time), latest: () => toLatest(), opened: (b) => (b.kind === 'lock' ? openLock(b) : openBookmark(b)), booked: () => paintMarks(), pick: (b) => pickTime(b) });
       // A row per camera that is played, in the order of the cells.
       lineRows = played.map((c) => ({ id: c.cam.id, name: c.cam.name, look: c.cam.sequences !== false }));
       line.cameras(rowsShown());
@@ -1682,29 +1710,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
   const undress = onClient(dress);
 
-  // The tab is centred in the pane, the room kept for it in the row of the controls; where the two differ (the groups beside it
-  // are of unequal width and one overflows its half) the tab goes to its room, so that both sides of it look alike.
-  function centreTab() {
-    if (bar.hidden) { tab.style.translate = ''; return; }
-    const g = gap.getBoundingClientRect();
-    const t = tab.getBoundingClientRect();
-    // Narrow, the tab has a row of its own (`.vw-gap` in `app.css`) and stays centred in the pane.
-    if (!g.width || Math.abs(g.top - leftCtl.getBoundingClientRect().top) > 4) { tab.style.translate = ''; return; }
-    const was = parseFloat(tab.style.translate) || 0;
-    const off = Math.round(was + (g.left + g.right) / 2 - (t.left + t.right) / 2);
-    tab.style.translate = off ? `${off}px 0` : '';
-  }
-  // The first layout of the row in which every button is seen: beside the switch, closer together, the switch in a row below, or
-  // each side in a row of its own (`.vw-row` in `app.css`). Measured, as the buttons shown change with locks, marks and rights.
+  // The first layout of the controls in which every button is seen: one row, closer together, the others below Play, or each side
+  // in a row of its own (`.vw-row` in `app.css`). Measured, as the buttons shown change with locks, marks and rights.
   function fitBar() {
-    if (!bar.hidden) {
-      const fits = () => {
-        const r = barRow.getBoundingClientRect();
-        return [...leftCtl.children, ...rightCtl.children].every((b) => { const c = b.getBoundingClientRect(); return b === said || !c.width || (c.left >= r.left - 0.5 && c.right <= r.right + 0.5); });
-      };
-      for (const how of ['', 'tight', 'two', 'two tight', 'stack']) { barRow.className = `vw-row ${how}`.trim(); if (how === 'stack' || fits()) break; }
-    }
-    centreTab();
+    if (bar.hidden) return;
+    const r = barRow.getBoundingClientRect();
+    if (!r.width) return;
+    const fits = () => [...leftCtl.children, ...midCtl.children, ...rightCtl.children].every((b) => { const c = b.getBoundingClientRect(); return b === said || !c.width || (c.left >= r.left - 0.5 && c.right <= r.right + 0.5); });
+    for (const how of ['', 'tight', 'two', 'two tight', 'stack']) { barRow.className = `vw-row ${how}`.trim(); if (how === 'stack' || fits()) break; }
   }
   // In the next frame: the row changes the height of the bar, which is watched itself.
   const centring = new ResizeObserver(() => requestAnimationFrame(fitBar));
@@ -1713,8 +1726,6 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function paintBar() {
     const archive = mode === 'archive' && !!session;
     bar.hidden = !archive;
-    // A little room beside the tab, so that with the row's gap the buttons stand 16 px off it on both sides.
-    gap.style.width = `${tab.offsetWidth + 8}px`;
     fitBar();
     tabShow(tab.matches(':hover'));
     modeSeg.toggleAttribute('disabled', !shown && !configure); // with nothing shown only the way to the Configuration is of use
@@ -1725,16 +1736,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function paintClock() {
     const now = line.centre(); // the time in the middle of the timeline: the clock, or where the band is dragged to
     const playing = session.clock.playing;
-    // Only when it changes: an icon that is built anew under a pressed pointer takes the press with it (no click follows).
-    if (playBtn.dataset.playing !== String(playing)) {
-      playBtn.dataset.playing = String(playing);
-      playBtn.innerHTML = playing ? I.pause : I.play;
-      playBtn.dataset.tip = playing ? 'Pause (Space)' : 'Play (Space)';
-      playBtn.setAttribute('aria-label', playBtn.dataset.tip);
-    }
-    backBtn.classList.toggle('primary', playing && session.clock.speed < 0);
-    playBtn.classList.toggle('primary', playing && session.clock.speed > 0);
-    if (!when.editing) when.set(Math.floor(now / 1000) * 1000);
+    paintDial();
     line.follow();
     const none = lineCam && cams.get(lineCam)?.sequences === false ? 'Milestone does not let you see where this camera has recordings: its row stays empty, the pictures are played.' : line.empty ? 'This camera has no recordings in this part of the timeline.' : '';
     const text = clockNote || line.error || none;
@@ -1747,23 +1749,64 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function onClock(c) {
     clockNote = c.note || '';
     if (c.note || !c.playing) writeHash();
-    if (Math.abs(c.speed) !== speed && c.playing) { speed = Math.abs(c.speed); speedBtn.textContent = speedText(speed); }
+    if (Math.abs(c.speed) !== speed && c.playing) { speed = Math.abs(c.speed); }
+    paintDial();
     line?.show(c.time);
     if (!c.playing) paintFigures();
   }
 
   const togglePlay = () => { if (!session) return; if (session.clock.playing) session.pause(); else session.play(speed); };
   const step = (dir) => { const c = selected()?.player ? selected() : cells.find((x) => x.player); if (session && c) session.step(dir, c.player.index); };
-  const setSpeed = (s) => { speed = s; speedBtn.textContent = speedText(s); if (session?.clock.playing) session.play(session.clock.speed < 0 ? -s : s); };
+  const paintDial = () => { const c = session?.clock; dial.paint({ playing: !!c?.playing, speed, back: !!c?.playing && c.speed < 0 }); };
+  const setSpeed = (s) => { speed = s; paintDial(); if (session?.clock.playing) session.play(session.clock.speed < 0 ? -s : s); };
+  let jumpNo = 0; // of the last time anybody asked for: the answer to an older jump moves nothing
+  let aimed = null; // { s, to }: where a jump of this session went whose answer has not come: the next press counts on from there
+  /** A jump back (-1) or on (1). One of a length that ends where none of the cameras recorded goes past the gap. */
+  async function jump(j, dir) {
+    const s = session;
+    if (!s) return;
+    if (j.id === 'picture') { moved(); step(dir); return; }
+    if (j.id === 'recording') { sequence(dir); return; }
+    const to = Math.max(0, (aimed?.s === s ? aimed.to : s.now()) + dir * j.ms);
+    if (to >= Date.now() - 10000) { toLatest(); return; }
+    moved();
+    const mine = jumpNo;
+    const ids = cells.filter((c) => c.cam?.playback && c.cam.sequences !== false).map((c) => c.cam.id);
+    aimed = { s, to };
+    s.seek(to, true);
+    line?.show(to);
+    // Asked when no further press follows at once (a key held down would ask thirty times a second).
+    await new Promise((done) => setTimeout(done, 200));
+    if (mine !== jumpNo) return;
+    let past = null;
+    try { past = ids.length ? await pastGap(ids, to, dir) : null; } catch { /* where there are recordings is not known: it stays where it went */ }
+    if (mine !== jumpNo) return;
+    aimed = null;
+    if (past === null || s !== session || dead) return;
+    s.seek(past, true);
+    line?.show(past);
+  }
+  const moved = () => { jumpNo += 1; aimed = null; };
+  function jumpMenu(dir) {
+    const [back, on] = jumpBtns;
+    const b = (dir > 0 ? on : back).el.getBoundingClientRect();
+    const items = JUMPS.map((j) => ({ label: `${jumpLabel(j, dir)}${j === jumpBy ? '  ✓' : ''}`, key: jumpKey(j, dir), run: () => { jumpBy = j; keep('oxc.jump', j.id); paintJumps(); jump(j, dir); } }));
+    if (dir > 0) items.push({ sep: true }, { label: 'The newest recordings', key: 'End', run: () => toLatest() });
+    else items.push({ sep: true }, { label: 'Play backwards (key frames)', run: () => session?.play(-speed) }, { label: 'The first recording', key: 'Home', run: () => sequence(1, 0) });
+    // Away from the middle, so that the time above Play stays in sight.
+    menuAt(dir > 0 ? b.left : b.right, b.top - 4, items, dir > 0 ? 'Jump on' : 'Jump back', { end: dir < 0 });
+  }
   async function sequence(dir, from = null) {
     const s = session;
     if (!s) return;
+    moved();
+    const mine = jumpNo;
     const ids = cells.filter((c) => c.cam?.playback && c.cam.sequences !== false).map((c) => c.cam.id);
     if (!ids.length) { toast('Milestone does not allow you to read where these cameras have recordings.', { kind: 'warn' }); return; }
     const at = from ?? s.now();
     try {
       const found = await get(`archive/sequence?cameras=${ids.join(',')}&time=${Math.round(at)}&dir=${dir}`);
-      if (s !== session) return; // another tab, or Live, meanwhile: the answer is of cameras that show no more
+      if (s !== session || mine !== jumpNo) return; // another tab, or Live, meanwhile: the answer is of cameras that show no more; or another time was asked for
       if (found.time === null || found.time === undefined || (dir > 0 ? found.time <= at : found.time >= at)) { toast(dir > 0 ? 'There is no later recording.' : 'There is no earlier recording.', { kind: 'warn' }); return; }
       s.seek(found.time, true);
       line?.show(found.time);
@@ -1894,6 +1937,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const of = new Set((ids || []).map((id) => String(id).toLowerCase()));
     const cell = cells.find((c) => c.cam && of.has(String(c.cam.id).toLowerCase()));
     if (cell) select(cell.index);
+    moved();
     session.seek(time, true);
     line?.show(time);
   }
@@ -1904,10 +1948,19 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if ((await lockView({ l, names, may })) && !dead) { line?.reload(); countLocks(); }
   }
 
-  const toLatest = () => { if (session) { session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };
+  const toLatest = () => { if (session) { moved(); session.seek(Date.now() - 10000, true); line?.show(Date.now() - 10000); } };
 
-  speedBtn.addEventListener('click', () => { const b = speedBtn.getBoundingClientRect(); menuAt(b.left, b.top - 8, SPEEDS.map((s) => ({ label: `${speedText(s)}${s > 4 ? ' (key frames)' : ''}${s === speed ? '  ✓' : ''}`, run: () => setSpeed(s) })), 'Speed'); });
-  when.addEventListener('change', () => { const at = when.value; if (session && Number.isFinite(at)) { session.seek(Math.min(at, Date.now()), true); line?.show(at); } });
+  // A press on the time in the middle of the timeline: the calendar.
+  function pickTime(anchor) {
+    if (shutPick) { shutPick(); return; }
+    shutPick = momentPopup(anchor, {
+      label: 'Go to a date and time',
+      value: Math.floor(line.centre() / 1000) * 1000,
+      onTake: (at) => { if (!session) return; if (at >= Date.now() - 10000) { toLatest(); return; } moved(); session.seek(at, true); line?.show(at); },
+      foot: [{ label: 'The newest recordings', run: () => toLatest() }],
+      onClose: () => { shutPick = null; },
+    });
+  }
   modeSeg.addEventListener('change', (e) => { if (e.target !== modeSeg) return; if (e.detail === 'config') configure(); else setMode(e.detail); });
   // The service refused the Archive for want of a reason: Live, the question, and the Archive again with the answer.
   //  When no question comes (the session says no reason is asked now) the service's sentence is said, rather than trying again.
@@ -1961,7 +2014,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (side.classList.contains('alarms') && !side.hidden) sideTo('cameras', { back: true }); else sideTo('alarms', { keys: true });
       return;
     }
-    if (e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when')) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable], [role="menu"], .vw-when, .gt')) return;
     if (tabs.key(e)) { e.preventDefault(); return; }
     if (e.key === 'Escape' && tabs.running) { tabs.stop(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); if (side.hidden) fold(false); if (alarms.inSight) alarms.focus(); else search.querySelector('input')?.focus(); return; }
@@ -1972,8 +2025,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (mode !== 'archive' || !session) return;
     const acts = {
       ' ': () => togglePlay(),
-      ArrowLeft: () => (e.ctrlKey ? sequence(-1) : e.shiftKey ? session.seek(session.now() - 10000) : step(-1)),
-      ArrowRight: () => (e.ctrlKey ? sequence(1) : e.shiftKey ? session.seek(Math.min(session.now() + 10000, Date.now())) : step(1)),
+      ArrowLeft: () => (e.ctrlKey ? sequence(-1) : e.shiftKey ? jump(JUMPS[1], -1) : step(-1)),
+      ArrowRight: () => (e.ctrlKey ? sequence(1) : e.shiftKey ? jump(JUMPS[1], 1) : step(1)),
       '+': () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + 1)]),
       '=': () => setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + 1)]),
       '-': () => setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(speed) - 1)]),

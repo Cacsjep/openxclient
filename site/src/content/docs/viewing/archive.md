@@ -100,22 +100,33 @@ for the span is for the camera to say: the recording server fetches what is ther
 
 ## The control row
 
-From left to right:
+The **date and time** shown stand in the middle of the timeline. Press them to open a calendar: a day takes you there at
+the same time of day, and a time can be typed below it, in the order of your browser's language on a 24-hour clock.
 
-- the **date and time** shown; type another one to go there. The fields have the order of your
-  browser's language, on a 24-hour clock.
-- **Previous recording**, **One picture back**, **Play backwards**,
-- the switch **Live | Archive**,
-- **Play** / **Pause**, **One picture on**, **Next recording**,
-- the **speed**: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×,
-- **Latest**: the newest recordings,
-- **Search bookmarks…**, **Add a bookmark here**, **Lock evidence…**, **Retrieve from camera…**,
-- the two marks and the export button (a save icon) for an [export](../export/), and the list of your exports.
+Under it:
+
+- **Play** / **Pause**, with the **speed** as an arc round it: ¼×, ½×, 1×, 2×, 4×, 8×, 16×, 32×. Press or drag on the
+  arc, or turn the mouse wheel over it. The number below it, or the right mouse button, goes back to 1×.
+- A **jump button** on each side, back and on. It does the jump you used last and names it, for example **10 min**.
+  The small arrow beside it lists them all: one picture, 10 seconds, 1 minute, 10 minutes, 1 hour, 1 day and the
+  previous or next recording. The one you choose is done at once, and is on both buttons from then on.
+- The list on the left also has **Play backwards** and **The first recording**, the one on the right **The newest
+  recordings**. While it plays backwards the number has a minus; a press on Play pauses.
+
+On the left:
+
+- **Search bookmarks…**, **Add a bookmark here**, the evidence locks with their number, **Lock evidence…**.
+
+On the right: **Retrieve from camera…**, the two marks and the export button (a save icon) for an
+[export](../export/), and the list of your exports.
+
+The switch **Live | Archive** is below. In a narrow window the buttons of both sides stand below Play.
 
 Faster than 4×, backwards and while you drag the timeline, only key frames are shown: the picture then moves in
 steps of about a second.
 
-A gap in the recordings is skipped. At the newest recording, **Next recording** says "There is no later
+A gap in the recordings is skipped, also by a jump: where no camera shown has a recording it goes on to the next
+one, or back to the end of the one before. At the newest recording, **Next recording** says "There is no later
 recording."
 
 ## Keyboard

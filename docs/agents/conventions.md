@@ -7,7 +7,7 @@ Look here first, and extend what is there before writing a second one:
 | For | Use |
 | --- | --- |
 | elements, icons, small drawings | `h`, `fill`, `icon`, `ic`, `svg` (`util.js`) |
-| dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField` (`ui.js`), `numberError` (`sheet.js`) |
+| dates, numbers, sorting | `when`, `dated`, `bytes`, `bitrate`, `byName`, `byNameOf`, `clock`, `minutes` (`util.js`), `momentField`, `momentPopup` (`ui.js`), `numberError` (`sheet.js`) |
 | messages, questions, forms, waiting | `toast` (`util.js`); `confirmDialog`, `formDialog`, `askName` (asks one name), `progressDialog`, `working`, `unsavedDialog`, `loading` (`ui.js`) |
 | menus, tables, filters, pages of a list | `menuAt`, `tableComfort`, `sortable`, `sortChoice`, `filterMenu`, `pager`, `downloadButton` (`ui.js`), `findToggle`, `choiceChips` (`util.js`) |
 | a figure, a row or a card of the Overview and the area pages | `figure`, `line`, `card`, `mark` (`status.js`) |
@@ -344,7 +344,7 @@ Rules and alarm definitions in detail:
 - **Dates and times only through `when()`**, which follows the browser's locale for the order of the parts and
   is **always on a 24-hour clock** (owner's decision, 2026-12-17). A date and time to
   type is `momentField`, never a native `datetime-local` (Chrome writes that by the operating system's
-  language). `momentField`: one small field per part, in the order of the browser's
+  language); with a calendar it is `momentPopup` (the time of the Archive). `momentField`: one small field per part, in the order of the browser's
   language, hours 0 to 23; a pasted whole moment is taken apart; `change` only when a moment was taken; Escape sends
   `input`; arrows clamp day and year and count through the doubled hour when clocks go back; `date: true`
   leaves the time out (a day of a time profile's calendar). (The kit's
@@ -480,8 +480,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   (WebCodecs does not tell), no delay (two clocks). No presses, clear of tools and name; a small cell
   shows fewer rows (in order of importance); a cell without a picture none. Only changed texts are
   written: 16 cells cost about 7 ms of main thread a second, beside 220 ms for the pictures.
-- **Archive timeline**: one thin row per camera played, in cell order (8 px rows with names in a 160 px
-  column for up to eight cameras; else, or under 700 px width, 4 px rows without names, the row under
+- **Archive timeline**: one thin row per camera played, in cell order (8 px rows with names over the
+  first 160 px for up to eight cameras; else, or under 700 px width, 4 px rows without names, the row under
   the pointer saying its camera, and "Motion" on a mark). A row is its track up to the present,
   recordings as a bar in a quiet blue, motion over it in red, the whole height (owner's choice, 2026-12-17: a
   recording without motion and one with motion are told apart at a glance; the two short timelines do the same). Scale beneath (a label that would be cut at the right edge, or lie under the time in the middle, is left out; its mark stays); the time in the middle under one line through all rows; an export's
@@ -496,7 +496,7 @@ see: Visuals and System are for administrators only, and Security shows others t
   colour (`--tl-book`) with a black bookmark in it (`badge` of `archive.js`; owner's choice 2026-12-18) on the camera's row at its moment, a 2 px line along its span above the row. The pointer on it
   shows a card on the page above the timeline (header, time, description, who made it; the timeline cuts off what sticks
   out of it). A press opens it where it is, the band stays (`bookmarkDialog`: header, description, From, To; Delete
-  and Save only by the rights). "Add a bookmark here" (B) at the start of the control row, before Previous recording (Latest is an icon after Next recording), for the selected camera where the role lets the
+  and Save only by the rights). "Add a bookmark here" (B) after the search in the control row, for the selected camera where the role lets the
   user add one: from 10 s before the time shown to 30 s after (as a rule sets one), changed before it is added. Read
   with the rows, for the same part; when they cannot be read the rows are drawn without them.
 - **Evidence locks on the Archive timeline** (2026-12-17): a round badge in orange (`--tl-lock`) with a black lock in it on each row of a camera the lock
@@ -516,9 +516,17 @@ see: Visuals and System are for administrators only, and Security shows others t
   for a lock (`firstSpan`), at most 24 hours, changed in the dialog; the other cameras of the grid can be ticked too, as in an export
   (owner's wish), a task each. The toast says it began; the round button of the tasks shows it,
   and the timeline is read again 15 s, 1 min and 3 min later.
-- **The control row takes the first layout in which every button is seen** (`fitBar` of `view.js`): beside the switch, closer together (`tight`),
-  the switch in a row below (`two`), each side in a row of its own (`stack`). It is measured, never a fixed width: locks, marks, exports and rights
-  change the buttons. A new button in `leftCtl` or `rightCtl` is watched by itself.
+- **The control row of the Archive** (owner's design, 2026-12-20). One middle for the pictures, the time, Play and the Live | Archive switch, which
+  always has the row below (the timeline is as wide as the pictures, the names lie over its left end). **Play is always play and pause**; the speed is an arc
+  round it (`playdial.js`): a press or a drag, the mouse wheel, + and −, Up / Down on the arc; the number, or the right button, is 1× again; a minus
+  before it while it plays backwards. **One jump button a side** (`JUMPS`, `jump` of `view.js`): a press does the jump used last on either side, which it names (`oxc.jump`, 10
+  minutes at first); the arrow beside it lists one picture, 10 s, 1 min, 10 min, 1 h, 1 day and the next or previous recording, on the left also "Play backwards" and the
+  first recording, on the right the newest. One level, never deeper. A jump that ends where none of the cameras recorded goes on to the next recording, or back to the last 5 s of the one
+  before (`pastGap` of `archive.js`, asked 200 ms after the last press); presses in a row count on from where the last one went. **The time in the middle is the date field** (`tl-now`, owner's idea): a press opens the calendar above it (`momentPopup` of `ui.js`: the month of the kit's `ak-date` and a
+  `momentField`); a day goes there at once at the same time of day, Enter, Escape or a press elsewhere closes it. Left of Play bookmarks and locks, right what is taken
+  out of the system (retrieve, export). **It takes the first layout in which every button is seen** (`fitBar`): one row, closer together (`tight`), the two sides
+  in a row below Play (`two`), each in a row of its own (`stack`). Measured, never a fixed width: locks, marks, exports and rights change the buttons. A new button
+  in `leftCtl` or `rightCtl` is watched by itself. An icon whose drawing is not in the middle of its box gets it there with `svgAt`.
 
 #### 4.5.6 Client Settings and the round button
 
