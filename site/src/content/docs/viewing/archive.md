@@ -64,6 +64,8 @@ changed or deleted is in Activity.
 Cameras with analytics recognise people, vehicles or faces and send that as metadata. The button with the person and the
 magnifier, left of Play, searches it. What it finds is drawn as green bars on the rows of the timeline.
 
+![The Archive after a search for people: green bars on the timeline and the card of one find](../../../assets/screens/metadata-search.png)
+
 1. Show the time you are interested in on the timeline: that is what is searched, 7 days at most.
 2. Press the button and choose **People**, **Vehicles** or **Faces**, and how sure the camera has to be at least. For
    vehicles there are the licence plate, type and colour; **Add filter** has [more](#more-filters), such as colours of the clothing.
@@ -88,6 +90,8 @@ says so: search a shorter time. A search is written to Activity as "Metadata sea
 with the cameras and the time.
 
 ### More filters
+
+![The card Metadata search with Vehicles chosen: licence plate, vehicle type, colour and Add filter](../../../assets/screens/metadata-search-card.png)
 
 The card shows only the filters used most. **Add filter** adds others, and **✕** beside one removes it. Cameras differ in what they
 say of what they recognise: a filter your cameras send nothing for finds nothing. After a search, the filters

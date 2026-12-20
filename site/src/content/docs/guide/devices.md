@@ -111,6 +111,8 @@ magnifier searches all tabs.
 
 ### Recorded metadata
 
+![The page of a metadata device: where something was recorded, the packets and the XML of the chosen one](../../../assets/screens/metadata-recorded.png)
+
 The page of a metadata device shows on the left what the device recorded, as the camera sent it:
 
 - The thin line shows where something was recorded in the last **24 hours** or **3 days**. Press it to go to a time; **Newest**
