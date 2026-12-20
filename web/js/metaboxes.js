@@ -18,6 +18,7 @@ const FRESH = 3000; // the recording server may not have the last moments yet
 const HOLDS = 2000; // a camera sends a quiet scene every two seconds or so: what it said last holds for this long
 const FRAMES = 6000; // kept of one camera
 const AGAIN = 60000; // a camera that has no metadata is asked for again after this
+const FAILED_AGAIN = 15000; // one whose recording server failed after this, or when the time jumps
 
 /** The last entry of a list ordered by time (`[time, …]`) that is not after `time`, or null. */
 export function lastBefore(list, time) {
@@ -34,8 +35,8 @@ export function metadataBoxes({ cells, clock, search }) {
   let on = kept(KEY) === 'on';
   let had = new Map(); // camera → { from, to, sources: [{ frames, who }] }
   let without = new Map(); // camera → when it was said to have none
-  let asking = false;
-  let asked = 0;
+  const failed = new Map(); // camera → when its recording server failed: asked for by themselves, so that the others do not wait for them
+  const lanes = [false, true].map((slow) => ({ slow, asking: false, asked: 0 }));
   let pressed = false; // an answer to a press of the button says when there is nothing
   let last = { time: 0, at: 0, moved: 0 };
   let epoch = 0; // answers for cells that are gone are dropped
@@ -45,6 +46,7 @@ export function metadataBoxes({ cells, clock, search }) {
     on = !on;
     pressed = on;
     without.clear();
+    failed.clear();
     keep(KEY, on ? 'on' : null);
     button.setAttribute('aria-pressed', String(on));
     if (!on) clear();
@@ -57,16 +59,19 @@ export function metadataBoxes({ cells, clock, search }) {
   }
 
   /** Asks for what is needed next: from the time shown on, in the direction it plays. */
-  async function ask(time, speed) {
+  function ask(time, speed) {
     const at = performance.now();
     if (Math.abs(time - last.time - (at - last.at) * speed) > 1500) last.moved = at;
     last = { time, at, moved: last.moved };
-    if (asking || at - last.moved < REST || at - asked < EVERY) return;
+    if (at - last.moved >= REST) for (const lane of lanes) if (!lane.asking && at - lane.asked >= EVERY) request(lane, at, time, speed);
+  }
+  async function request(lane, at, time, speed) {
     const newest = Date.now() - FRESH;
     const back = speed < 0;
     const ahead = speed ? 3000 * Math.abs(speed) : 0;
     const [need, till] = back ? [time - ahead - HOLDS, time] : [time - HOLDS, time + ahead];
-    const ids = [...new Set(cells().map((c) => c.id))].filter((id) => !(at - (without.get(id) ?? -AGAIN) < AGAIN));
+    const ids = [...new Set(cells().map((c) => c.id))].filter((id) => failed.has(id) === lane.slow && !(at - (without.get(id) ?? -AGAIN) < AGAIN)
+      && (!lane.slow || at - failed.get(id) >= FAILED_AGAIN || last.moved > failed.get(id)));
     const short = ids.filter((id) => { const d = had.get(id); return !d || d.from > need || d.to < Math.min(till, newest); });
     if (!short.length || need >= newest) return;
     const much = Math.min(CHUNK_MOST - HOLDS, CHUNK * Math.max(1, Math.abs(speed)));
@@ -78,21 +83,23 @@ export function metadataBoxes({ cells, clock, search }) {
     if (to - from > CHUNK_MOST) { if (back) from = to - CHUNK_MOST; else to = from + CHUNK_MOST; }
     if (to <= from) return;
     [from, to] = [Math.floor(from), Math.floor(to)];
-    asking = true;
-    asked = at;
+    lane.asking = true;
+    lane.asked = at;
     const mine = epoch;
     const reason = heldReason();
     try {
       const said = await get(`archive/boxes?cameras=${short.join(',')}&from=${from}&to=${to}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`);
       if (mine !== epoch || !on) return;
       short.forEach((id, i) => take(id, said.cameras[i], from, to));
-      if (pressed && ids.every((id) => without.has(id))) toast('None of these cameras has metadata that you can see here.', { kind: 'warn' });
+      if (pressed && cells().every((c) => without.has(c.id))) toast('None of these cameras has metadata that you can see here.', { kind: 'warn' });
       pressed = false;
-    } catch { if (mine === epoch) asked = performance.now() + 5000; // the pictures matter more: asked again after a while, without a word
-    } finally { asking = false; }
+    } catch { if (mine === epoch) lane.asked = performance.now() + 5000; // the pictures matter more: asked again after a while, without a word
+    } finally { lane.asking = false; }
   }
   function take(id, said, from, to) {
-    if (!said?.sources) { if (said?.why === 'failed') had.set(id, { from, to, sources: [] }); else without.set(id, performance.now()); return; }
+    if (said?.why === 'failed') { failed.set(id, performance.now()); return; }
+    failed.delete(id);
+    if (!said?.sources) { without.set(id, performance.now()); return; }
     const old = had.get(id);
     // What the service left out (a time the role may not play, too much at once) does not come by asking again.
     const next = { from, to, sources: said.sources.map((s) => ({ frames: s.frames.map(([time, list]) => [time, list.map(([n, ...box]) => [s.who[n], ...box])]) })) };
@@ -203,6 +210,6 @@ export function metadataBoxes({ cells, clock, search }) {
   return {
     button, draw,
     /** Other cells, or none: nothing of those before is drawn any more. */
-    reset() { epoch += 1; clear(); without = new Map(); asked = 0; pressed = false; },
+    reset() { epoch += 1; clear(); without = new Map(); for (const lane of lanes) lane.asked = 0; pressed = false; },
   };
 }

@@ -25,7 +25,7 @@ use axum::Json;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use futures::StreamExt;
-use roxmltree::{Document, Node};
+use roxmltree::Node;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, Semaphore};
 use tokio::time::{timeout, Instant};
@@ -181,7 +181,7 @@ fn objects(xml: &str, mut each: impl FnMut(&str, Seen)) {
     if !["Object", PLATES, "NavigationalData"].iter().any(|word| xml.contains(word)) {
         return;
     }
-    let Ok(doc) = Document::parse(xml.trim_start_matches('\u{feff}').trim_end_matches('\0').trim()) else { return };
+    let Some(doc) = metadata::document(xml.trim_start_matches('\u{feff}').trim_end_matches('\0').trim()) else { return };
     for frame in doc.descendants().filter(|n| n.is_element() && n.tag_name().name() == "Frame") {
         let shift = Shift::of(frame);
         for object in all(frame, "Object") {
@@ -279,6 +279,15 @@ impl Track {
     }
 }
 
+/// The number an object is followed by. Without one nobody can tell two of a kind apart, but a person is no car.
+fn numbered(id: &str, seen: &Seen) -> String {
+    if !id.is_empty() {
+        return id.chars().take(ID_LENGTH).collect();
+    }
+    let kind = (0..seen.sure.len()).find(|k| seen.sure[*k].is_some()).or(seen.hint.filter(|_| !seen.other));
+    format!("no number, {}", kind.map_or("no kind", |k| KINDS[k]))
+}
+
 /// The objects followed while the packets come newest first.
 #[derive(Default)]
 struct Tracks {
@@ -293,7 +302,7 @@ impl Tracks {
             return;
         }
         objects(&String::from_utf8_lossy(data), |id, seen| {
-            let id: String = id.chars().take(ID_LENGTH).collect();
+            let id = numbered(id, &seen);
             if self.open.get(&id).is_some_and(|t| t.from - time > GAP_MS || (id == CAMERA && t.cut(time, &seen))) {
                 let gone = self.open.remove_entry(&id);
                 self.unnamed += usize::from(Self::end(gone, out));
@@ -500,8 +509,8 @@ async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i
             let mut here: Vec<(usize, [f32; 4])> = vec![];
             objects(&xml, |id, seen| {
                 let (Some(spot), true) = (seen.spot, here.len() < BOXES) else { return };
-                let id: String = id.chars().take(ID_LENGTH).collect();
-                let numbered = !id.is_empty();
+                let own = !id.is_empty();
+                let id = numbered(id, &seen);
                 let at = match places.get(&id) {
                     Some(at) => *at,
                     None if who.len() >= TRACKS => return,
@@ -513,7 +522,7 @@ async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i
                 };
                 who[at].1.add(time, seen);
                 // Several frames of one packet show the same objects: the last place counts.
-                match here.iter_mut().find(|(known, _)| numbered && *known == at) {
+                match here.iter_mut().find(|(known, _)| own && *known == at) {
                     Some((_, place)) => *place = spot,
                     None => here.push((at, spot)),
                 }
@@ -876,6 +885,25 @@ mod tests {
         // A camera that stands still: a piece every five minutes, so that a search that is stopped has something.
         let found = run(&(0..700).rev().map(|n| (n * 1000, way(0))).collect::<Vec<_>>());
         assert_eq!(found.iter().filter(|f| f["kind"] == "place").count(), 3);
+    }
+
+    #[test]
+    fn objects_without_a_number_are_one_per_kind() {
+        let some = format!("{}{}{}", object(1, &class("Human", "0.9")), object(1, &class("Car", "0.8")), object(1, "")).replace(" ObjectId=\"1\"", "");
+        let (found, unnamed) = finds(&[(2000, some.clone()), (1000, some)]);
+        let mut kinds: Vec<_> = found.iter().map(|f| f["kind"].as_str().unwrap()).collect();
+        kinds.sort();
+        assert_eq!((kinds, unnamed), (vec!["person", "vehicle"], 1));
+    }
+
+    #[test]
+    fn a_packet_made_to_keep_the_parser_busy_is_not_read() {
+        let deep = |n: usize| format!("{}<Frame><Object ObjectId=\"1\"/></Frame>{}", (0..n).map(|i| format!("<a xmlns:p{i}=\"x\">")).collect::<String>(), "</a>".repeat(n));
+        let wide = |n: usize| format!("<a {}><Frame><Object ObjectId=\"1\"/></Frame></a>", (0..n).map(|i| format!("b{i}=\"\" ")).collect::<String>());
+        let read = |xml: String| { let mut n = 0; objects(&xml, |_, _| n += 1); n };
+        let began = std::time::Instant::now();
+        assert_eq!((read(deep(450)), read(wide(900)), read(deep(15_000)), read(wide(40_000))), (1, 1, 0, 0));
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
     }
 
     #[test]

@@ -72,11 +72,25 @@ pub struct Holds {
     pub event: bool,
 }
 
+/// Names of namespaces in one packet, and attributes in one element. The parser compares each with all others in force: a packet
+/// made for it would keep it busy for minutes.
+const NAMESPACES: usize = 500;
+const ATTRIBUTES: usize = 1000;
+
+/// The XML of a packet, or None when it cannot be read or is none a device would send.
+pub fn document(xml: &str) -> Option<roxmltree::Document<'_>> {
+    // `<` does not stand inside a value, so what follows one holds no more than its element's attributes and its text.
+    if xml.matches("xmlns").count() > NAMESPACES || xml.split('<').any(|part| part.matches('=').count() > ATTRIBUTES) {
+        return None;
+    }
+    roxmltree::Document::parse(xml).ok()
+}
+
 /// Reads a packet by the local names, whatever prefix its maker chose. The kind of an object is its most likely
 /// `Class`; "Person" and "People" are "Human" as in ONVIF, and an object without a class is "Object". Of several
 /// frames in one packet the fullest counts, as they show the same objects. What cannot be read holds nothing.
 pub fn holds(xml: &str) -> Holds {
-    let Ok(doc) = roxmltree::Document::parse(xml) else { return Holds::default() };
+    let Some(doc) = document(xml) else { return Holds::default() };
     let mut out = Holds::default();
     for node in doc.descendants().filter(|n| n.is_element()) {
         match node.tag_name().name() {

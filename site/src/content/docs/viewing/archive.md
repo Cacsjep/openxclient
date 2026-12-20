@@ -83,7 +83,8 @@ what they are finds nothing. For a camera with a [privacy mask](../live/#privacy
 or without a search: green with a name for people, vehicles and faces, thin and white for everything else. While a search
 is shown, only what fits it is green. Boxes are not in snapshots or exports, and not drawn over a privacy mask.
 
-You can run two searches at once, each for 10 minutes at most. A search is written to Activity as "Metadata searched"
+You can run two searches at once, each for 10 minutes at most. Of one camera 5000 finds are shown; when there are more, the page
+says so: search a shorter time. A search is written to Activity as "Metadata searched"
 with the cameras and the time.
 
 ### More filters

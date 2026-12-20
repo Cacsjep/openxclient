@@ -105,7 +105,7 @@ const NOBODY = {
 };
 
 /**
- * The search of the Archive. `cameras()` are the rows of the timeline (`{id, name, look}`), `goTo(ids, time)` selects a camera
+ * The search of the Archive. `cameras()` are the rows of the timeline (`{id, name}`), `goTo(ids, time)` selects a camera
  * and goes to a time, `changed()` is told when the jump buttons may mean something else. `button` and `stop` stand in the row of
  * the controls, `here` over the timeline; `of(line)` is called with the timeline of an Archive that opens, `follow()` with every frame.
  */
@@ -127,7 +127,8 @@ export function metadataSearch({ cameras, goTo, changed }) {
   let frame = 0;
   const low = (id) => String(id).toLowerCase();
   const rows = () => cameras().map((c) => ({ ...c, id: low(c.id) }));
-  const playable = () => rows().filter((c) => c.look !== false).map((c) => c.id);
+  // Also where the role may not see when the camera recorded: the metadata has rights of its own.
+  const playable = () => rows().map((c) => c.id);
 
   const word = h('span', { hidden: true });
   const button = h('button', { class: 'pill icon ms-open', type: 'button', hidden: true, 'aria-label': 'Metadata search', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-tip': 'Metadata search', onclick: () => (card ? card.close() : open()), prop: { innerHTML: SEARCH } });
@@ -353,8 +354,9 @@ export function metadataSearch({ cameras, goTo, changed }) {
       const ids = new Set(playable());
       const list = seen.filter((f) => ids.has(f.camera));
       // From the find gone to last to the one beside it, however close: two cameras see one person at the same moment.
-      const i = hopped && !(playing && dir > 0) && time >= hopped.at - 300 && time - hopped.at < (playing ? 2000 : 300) ? list.indexOf(hopped) : -1;
-      const f = i >= 0 ? list[i + dir] : dir > 0 ? list.find((x) => x.at > time + 300) : list.findLast((x) => x.at < time - (playing ? 2000 : 300));
+      const i = hopped && time >= hopped.at - 300 && time - hopped.at < (playing ? 2000 : 300) ? list.indexOf(hopped) : -1;
+      // While it plays on, what went by on the same camera was seen.
+      const f = i >= 0 ? (dir > 0 && playing ? list.find((x, n) => n > i && (x.at > time || x.camera !== hopped.camera)) : list[i + dir]) : dir > 0 ? list.find((x) => x.at > time + 300) : list.findLast((x) => x.at < time - (playing ? 2000 : 300));
       if (f) hopped = f;
       if (f) goTo([f.camera], f.at); else toast(dir > 0 ? 'There is no later find in the time searched.' : 'There is no earlier find in the time searched.', { kind: 'warn' });
     },
