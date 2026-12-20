@@ -524,10 +524,13 @@ see: Visuals and System are for administrators only, and Security shows others t
   with **no list of results**. The card over its button begins with a check: which cameras of the view cannot be searched and why; when none can, only
   that. It searches what the timeline shows, said on its button; moving the timeline searches nothing, a part not searched offers "Search here too".
   Where it was searched motion and recordings are muted, hatched where a camera could not be. Kind, sureness (50 % at first; a find without a
-  likelihood always fits) and clothing colours choose among the finds without a new search. While a search is shown the jump buttons go from find to find
+  likelihood always fits) and the filters (`metafilters.js`) choose among the finds without a new search. **The form stays lean** (owner, 2026-12-20): a kind shows three filters at most by itself (`MAIN`: people upper and lower clothing;
+  vehicles licence plate, type and colour; faces none; locations the place), every other is off until it is added with "Add filter" and has an ✕. Clothing colours
+  are always there, everything else and the kind Locations once a camera sent such a thing. Within a filter one of the values is enough, all filters have to fit; a filter counts for the kinds that
+  can have it and while its row is shown, and a find whose camera did not say it does not fit. "No helmet" is a value of its own. While a search is shown the jump buttons go from find to find
   and select its camera. Leaving the Archive ends it; the filters stay until somebody else signs in.
 - **Boxes in the Archive** (`metaboxes.js`): a button right of Play, off at first and kept (`oxc.view.boxes`), with or without a search. People, vehicles
-  and faces are green with their name and sureness, anything else thin and white; while a search is shown only what fits its filters is green. Drawn on a
+  and faces are green with their name and sureness, anything else thin and white; while a search is shown only what it shows is green (`shows`: the whole find decides and names it, as a plate is read once; where nothing was found of an object, the object itself). Drawn on a
   canvas of their own: they follow the zoom, are in no snapshot or export, and never over a privacy mask. What a camera said last holds for 2 s.
 - **The control row of the Archive** (owner's design, 2026-12-20). One middle for the pictures, the time, Play and the Live | Archive switch, which
   always has the row below (the timeline is as wide as the pictures, the names lie over its left end). **Play is always play and pause**; the speed is an arc

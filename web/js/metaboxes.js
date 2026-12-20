@@ -6,7 +6,7 @@ import { h, kept, keep, toast } from './util.js';
 import { get } from './api.js';
 import { heldReason } from './reasons.js';
 import { covered, cutMask } from './privacy.js';
-import { fits, KINDS } from './metasearch.js';
+import { KINDS } from './metasearch.js';
 
 const ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3,3H8V5H5V8H3V3M16,3H21V8H19V5H16V3M19,16H21V21H16V19H19V16M3,16H5V19H8V21H3V16M12,7A2.2,2.2 0 0,1 14.2,9.2A2.2,2.2 0 0,1 12,11.4A2.2,2.2 0 0,1 9.8,9.2A2.2,2.2 0 0,1 12,7M8,17V15.6C8,13.8 9.8,12.6 12,12.6C14.2,12.6 16,13.8 16,15.6V17H8Z"/></svg>';
 const KEY = 'oxc.view.boxes';
@@ -28,9 +28,9 @@ export function lastBefore(list, time) {
 
 /**
  * `cells()` are the cells that play recordings (`{ id, el, player }`, `el` its `.live`), `clock()` is the time of the session
- * and its speed (0: it stands), `searching()` whether a metadata search is shown. `draw()` is called with every frame.
+ * and its speed (0: it stands), `search` the metadata search (metasearch.js: `on`, `shows`). `draw()` is called with every frame.
  */
-export function metadataBoxes({ cells, clock, searching }) {
+export function metadataBoxes({ cells, clock, search }) {
   let on = kept(KEY) === 'on';
   let had = new Map(); // camera → { from, to, sources: [{ frames, who }] }
   let without = new Map(); // camera → when it was said to have none
@@ -96,6 +96,7 @@ export function metadataBoxes({ cells, clock, searching }) {
     const old = had.get(id);
     // What the service left out (a time the role may not play, too much at once) does not come by asking again.
     const next = { from, to, sources: said.sources.map((s) => ({ frames: s.frames.map(([time, list]) => [time, list.map(([n, ...box]) => [s.who[n], ...box])]) })) };
+    for (const s of said.sources) for (const who of s.who) who.device = s.device;
     const more = old && old.sources.length === next.sources.length && from <= old.to + 1 && to >= old.from - 1;
     if (more) {
       next.sources = next.sources.map((s, i) => {
@@ -116,10 +117,10 @@ export function metadataBoxes({ cells, clock, searching }) {
   /** The same object in two answers keeps the name it has, so that it does not change where they meet. */
   function same(old, now) {
     const known = new Map();
-    for (const [, list] of old) for (const [who] of list) if (who.kind) known.set(who.id, who);
+    for (const [, list] of old) for (const [who] of list) if (who.kind && who.kind !== 'place') known.set(who.id, who);
     for (const [, list] of now) for (const [who] of list) {
       const was = known.get(who.id);
-      if (was && (!who.kind || (was.sure ?? 0) > (who.sure ?? 0))) Object.assign(who, { kind: was.kind, sure: was.sure, upper: was.upper, lower: was.lower });
+      if (was && (!who.kind || who.kind === 'place' || (was.sure ?? 0) > (who.sure ?? 0))) Object.assign(who, { kind: was.kind, sure: was.sure, has: was.has });
     }
   }
 
@@ -145,13 +146,14 @@ export function metadataBoxes({ cells, clock, searching }) {
         pic.after(layer.canvas);
         layers.set(c.el, layer);
       }
-      paint(layer, pic, boxes, c.player.privacy);
+      paint(layer, pic, boxes, c);
     }
     for (const [el, layer] of layers) if (!seen.has(el)) { layer.canvas.remove(); layers.delete(el); }
   }
 
-  function paint(layer, pic, boxes, privacy) {
+  function paint(layer, pic, boxes, cell) {
     const { canvas } = layer;
+    const { privacy, shownAt } = cell.player;
     if (!boxes.length && !layer.drawn) return;
     const dpr = window.devicePixelRatio || 1;
     const [w, ht] = [canvas.clientWidth, canvas.clientHeight];
@@ -170,13 +172,13 @@ export function metadataBoxes({ cells, clock, searching }) {
     const [x, y] = [r.left - own.left + (r.width - pw) / 2, r.top - own.top + (r.height - ph) / 2];
     g.font = '600 12px system-ui, sans-serif';
     g.textBaseline = 'middle';
-    const search = searching();
     const words = []; // where names stand already
-    const named = ([who]) => !!who.kind && (!search || fits(who));
-    for (const b of [...boxes].sort((p, q) => Number(named(p)) - Number(named(q)))) {
-      const [who, l, t, right, bottom] = b;
+    // What is named of it, or null. A position alone says nothing of what it is.
+    const named = ([who]) => (search.on ? search.shows(cell.id, who, shownAt) : who.kind && who.kind !== 'place' ? who : null);
+    for (const [who, b] of boxes.map((b) => [named(b), b]).sort((p, q) => Number(!!p[0]) - Number(!!q[0]))) {
+      const green = !!who;
+      const [, l, t, right, bottom] = b;
       const [bx, by, bw, bh] = [x + l * pw, y + t * ph, (right - l) * pw, (bottom - t) * ph];
-      const green = named(b);
       g.strokeStyle = green ? '#5ee08f' : 'rgba(255, 255, 255, .75)';
       g.lineWidth = green ? 2 : 1;
       g.strokeRect(bx, by, bw, bh);

@@ -1,7 +1,7 @@
 # Plan: metadata search in the Archive
 
 State: the look is shown in `metadata-search-draft.html` (open it in a browser, all its data is made up) and the owner said to
-start, 2026-12-20. Steps 1 and 2 are built, step 3 is next. It takes the place of step 3 of `metadata-viewer.md`.
+start, 2026-12-20. Steps 1 to 3 are built (2026-12-20), which is all of the search; step 4 is open, step 5 a question for the owner. It takes the place of step 3 of `metadata-viewer.md`.
 
 **Goal.** Find people, vehicles and faces that the cameras recognised, drawn as bars on the timeline of the Archive: no list
 of results. Only reading, only documented protocols. Labels [M], [D], [U] as in `AGENTS.md`.
@@ -22,7 +22,7 @@ of results. Only reading, only documented protocols. Labels [M], [D], [U] as in 
 - **The pointer on a find** shows a small picture, class, sureness, camera, time, length.
 - **Boxes** have a button of their own right of Play and work without a search: finds green, the rest thin white. A privacy
   mask stays over them.
-- **Filters**: only those the cameras really sent.
+- **Filters**: only those the cameras really sent. The owner had all of the document built, though no camera here sends most of it; the form stays lean, what is needed seldom is added by hand.
 
 ## The check
 

@@ -41,8 +41,9 @@ fn asked_for(q: &HashMap<String, String>) -> Result<(Vec<String>, (i64, i64)), A
 
 /// Why a camera cannot be searched: a word for the page, and the sentence.
 type Why = (&'static str, &'static str);
-/// The devices of a camera, or why there is none, with the device that is about.
-type Found = Result<Vec<String>, (Why, Option<String>)>;
+/// The devices of a camera with their place among all it has, or why there is none, with the device that is about. The place is
+/// part of the number of an object: it has to be the same for every time asked for.
+type Found = Result<Vec<(usize, String)>, (Why, Option<String>)>;
 const NONE: Why = ("none", "No metadata device");
 const OFF: Why = ("off", "Metadata device is disabled");
 const NOT_KEPT: Why = ("unrecorded", "Metadata is not recorded");
@@ -60,7 +61,7 @@ async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<Strin
     })?;
     let mut why = (NONE, None);
     let mut good = vec![];
-    for (id, state) in devices {
+    for (n, (id, state)) in devices.into_iter().enumerate() {
         let (enabled, recording) = match state {
             Some(state) if allowed.as_ref().is_none_or(|ids| ids.contains(&id)) => state,
             _ => {
@@ -73,7 +74,7 @@ async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<Strin
             continue;
         }
         let Some((from, to)) = span else {
-            good.push(id);
+            good.push((n, id));
             continue;
         };
         // What is recorded counts, not the switch: older recordings can be searched.
@@ -83,7 +84,7 @@ async fn usable(app: &App, me: &Me, camera: &str, allowed: &Option<HashSet<Strin
         };
         match tokio::time::timeout(LINE_WITHIN, line).await.ok().flatten() {
             Some(line) if !line.recorded.contains('1') => why = (if recording { EMPTY } else { NOT_KEPT }, Some(id)),
-            _ => good.push(id),
+            _ => good.push((n, id)),
         }
     }
     if good.is_empty() { Err(why) } else { Ok(good) }
@@ -156,9 +157,12 @@ async fn boxes_of(app: &App, token: &crate::ptz::UserToken, found: Found, span: 
         Err(((why, said), _)) => return json!({ "why": why, "said": said }),
     };
     let mut sources = vec![];
-    for device in &devices {
+    for (n, device) in &devices {
         match app.searches.boxes(token, device, span).await {
-            Ok(Some(source)) => sources.push(source),
+            Ok(Some(mut source)) => {
+                source["device"] = json!(n);
+                sources.push(source);
+            }
             Ok(None) => {}
             Err(said) => return json!({ "why": "failed", "said": crate::log::without_os_error(&said) }),
         }

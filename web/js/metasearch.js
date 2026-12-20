@@ -1,23 +1,22 @@
 // Metadata search in the Archive (src/metasearch.rs; AGENTS.md 4.5.5): people, vehicles and faces the cameras recognised,
 // drawn as bars on the timeline, with no list of results (owner's decision). The service sends every find of the time
-// searched; kind, sureness and colours choose among them here, so a change of those shows at once.
+// searched; kind, sureness and the filters (metafilters.js) choose among them here, so a change of those shows at once.
 import { h, fill, svg, ic, toast, when, plural } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { openPopup } from '../kit/kit.js';
 import { onReset, can } from './state.js';
 import { heldReason } from './reasons.js';
 import { go as goConfig } from './nav.js';
+import { facts, filterRows, learn, passes, sent, together } from './metafilters.js';
 
 /** A person with a magnifier. */
 const SEARCH = svg('M10,4A4,4 0 0,1 14,8C14,8.9 13.7,9.7 13.2,10.4C12.4,10.7 11.6,11.2 11,11.9C10.7,12 10.3,12 10,12A4,4 0 0,1 6,8A4,4 0 0,1 10,4M2,20V18C2,15.9 5.3,14.1 9.5,14C9.2,14.8 9,15.6 9,16.5C9,17.8 9.4,19 10,20H2M15.5,12C18,12 20,14 20,16.5C20,17.4 19.8,18.2 19.3,18.9L22.4,22L21,23.4L17.9,20.3C17.2,20.8 16.4,21 15.5,21C13,21 11,19 11,16.5C11,14 13,12 15.5,12M15.5,14A2.5,2.5 0 0,0 13,16.5A2.5,2.5 0 0,0 15.5,19A2.5,2.5 0 0,0 18,16.5A2.5,2.5 0 0,0 15.5,14Z');
-export const KINDS = [['person', 'People', 'Person'], ['vehicle', 'Vehicles', 'Vehicle'], ['face', 'Faces', 'Face']];
-// The names are those of the service, the tones are for the eye.
-const COLOURS = [['black', '#23252b'], ['gray', '#85898f'], ['white', '#eceef0'], ['beige', '#e6dcc0'], ['brown', '#84592f'], ['red', '#d8403a'], ['orange', '#f0902c'], ['yellow', '#f2d43a'], ['green', '#3d9150'], ['blue', '#2f6fd0'], ['purple', '#8446a8'], ['pink', '#efa3b8']];
+export const KINDS = [['person', 'People', 'Person'], ['vehicle', 'Vehicles', 'Vehicle'], ['face', 'Faces', 'Face'], ['place', 'Locations', 'Location']];
 const GAP = 10000; // as in the service: the same object again within this is one find
 const PICTURES = 40; // small pictures kept
 
 // What was chosen last, until somebody else signs in.
-const fresh = () => ({ kinds: new Set(['person']), sure: 50, upper: new Set(), lower: new Set() });
+const fresh = () => ({ kinds: new Set(['person']), sure: 50, by: new Map(), added: new Set() }); // `by`: as `passes` has it; `added`: the filters added to the form
 let chosen = fresh();
 const pictures = new Map(); // address → <img>
 onReset(() => { chosen = fresh(); pictures.clear(); });
@@ -51,23 +50,27 @@ export function longestGap(lists, from, to) {
 export function addFind(list, find) {
   const i = list.findIndex((f) => f.id === find.id && f.from <= find.to + GAP && find.from <= f.to + GAP);
   if (i < 0) { list.push(find); return; }
-  const [a, b] = (find.sure ?? 0) > (list[i].sure ?? 0) ? [find, list[i]] : [list[i], find];
-  const both = (key) => [...new Set([...a[key], ...b[key]])];
-  list[i] = { ...a, from: Math.min(a.from, b.from), to: Math.max(a.to, b.to), upper: both('upper'), lower: both('lower') };
+  const [old] = list.splice(i, 1);
+  // The surer part says what it is, as in the service: but a position is the last word, and a person with a face is a person.
+  const [a, b] = find.kind !== 'place' && (old.kind === 'place' || (find.sure ?? 0) > (old.sure ?? 0)) ? [find, old] : [old, find];
+  const face = [a, b].some((f) => f.kind === 'person') && [a, b].some((f) => f.kind === 'face');
+  const has = { ...together(a.has, b.has), ...(face ? { face: ['yes'] } : null) };
+  // Once more: it may have closed the gap to another part.
+  addFind(list, { ...a, kind: face ? 'person' : a.kind, from: Math.min(a.from, b.from), to: Math.max(a.to, b.to), has });
 }
 
 /** Whether a find is one of those chosen. One whose camera does not say how sure it is is not left out for that. */
 export function fits(f, c = chosen) {
-  const worn = (want, has) => !want.size || has.some((name) => want.has(name));
-  return c.kinds.has(f.kind) && (f.sure === null || Math.round(f.sure * 100) >= c.sure) && (f.kind !== 'person' || (worn(c.upper, f.upper) && worn(c.lower, f.lower)));
+  // A person whose face was seen is a face too.
+  return (c.kinds.has(f.kind) || (!!f.has.face && c.kinds.has('face'))) && (f.sure === null || Math.round(f.sure * 100) >= c.sure) && passes(f, c.by, c.kinds);
 }
 
 const lengthOf = (ms) => { const s = Math.max(1, Math.round(ms / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
 
-/** The card of a find under the pointer: its picture with the place of the object, what it is, when, what it wears. */
+/** The card of a find under the pointer: its picture with the place of the object, what it is, when, what it has. */
 export function findCard(f, camera) {
   const one = KINDS.find(([id]) => id === f.kind)?.[2] || '';
-  const worn = [f.upper.length ? `Upper clothing ${f.upper.join(', ')}` : '', f.lower.length ? `Lower clothing ${f.lower.join(', ')}` : ''].filter(Boolean).join(' · ');
+  const has = facts(f, chosen.by);
   const box = h('div', { class: 'ms-pic', hidden: true });
   const reason = heldReason();
   const url = `/api/archive/search/picture?camera=${encodeURIComponent(f.camera)}&time=${Math.round(f.at)}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`;
@@ -89,7 +92,7 @@ export function findCard(f, camera) {
   return h('div', { class: 'tl-card ms-find', role: 'tooltip' }, box,
     h('b', {}, f.sure === null ? one : `${one}, ${Math.round(f.sure * 100)} % sure`),
     h('div', { class: 'sec' }, [camera, when(f.from), lengthOf(f.to - f.from)].filter(Boolean).join(' · ')),
-    worn ? h('div', { class: 'sec' }, worn) : null);
+    has ? h('div', { class: 'sec' }, has) : null);
 }
 
 /** What a check found when no camera can be searched, all for one reason. */
@@ -115,6 +118,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
   let notes = new Map(); // camera → why (a part of) it was not searched
   let barred = new Set(); // the cameras of which there was nothing to search
   let seen = []; // the finds that fit, by time
+  let objects = null; // camera and number of an object → its finds, made when the boxes ask
   let not = new Map(); // camera → { why, said, device }: what cannot be searched in the time shown, by the last check
   let checked = ''; // what that check was of
   let checkTimer = 0;
@@ -133,6 +137,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
 
   /** What is drawn: the finds that fit, and what was searched of each camera, with what is being searched now. */
   function paint() {
+    objects = null;
     seen = on ? [...finds.values()].flat().filter((f) => fits(f)).sort((a, b) => a.at - b.at) : [];
     const spans = new Map(searched);
     if (job) for (const [id, at] of job.at) if (at < job.to) spans.set(id, addSpan(spans.get(id) || [], at, job.to));
@@ -177,7 +182,9 @@ export function metadataSearch({ cameras, goTo, changed }) {
       if (!id) return;
       if (m.type === 'finds') {
         if (!finds.has(id)) finds.set(id, []);
-        for (const f of m.finds) addFind(finds.get(id), { ...f, find: true, camera: id });
+        let fresh = false;
+        for (const f of m.finds) { addFind(finds.get(id), { ...f, find: true, camera: id }); fresh = learn(f) || fresh; }
+        if (fresh) card?.learned();
       } else { mine.at.set(id, m.time); mine.whole.set(id, m.whole ?? m.time); }
       if (m.type === 'done') {
         // Nothing to search in this part, but there was in another: it is a camera that can be searched, and nothing went wrong.
@@ -209,7 +216,13 @@ export function metadataSearch({ cameras, goTo, changed }) {
     if (!job) return;
     const was = job;
     job = null;
-    for (const [id, at] of was.whole) if (at < was.to) searched.set(id, addSpan(searched.get(id) || [], at, was.to));
+    for (const id of was.at.keys()) {
+      const at = was.whole.get(id) ?? Infinity; // the connection broke before a word of how far it is
+      const spans = searched.get(id) || [];
+      // The way of a camera is cut elsewhere the next time: its pieces from a part that counts as not searched would stand twice.
+      if (finds.has(id)) finds.set(id, finds.get(id).filter((f) => f.kind !== 'place' || f.to >= at || spans.some(([a, z]) => f.to >= a && f.from <= z)));
+      if (at < was.to) searched.set(id, addSpan(spans, at, was.to));
+    }
     try { was.ws.close(); } catch { /* closed already */ }
     if (quiet) return;
     // Nothing was searched at all: that is not "Nothing found".
@@ -238,22 +251,22 @@ export function metadataSearch({ cameras, goTo, changed }) {
   // ---------- the card
 
   function open() {
-    const flip = (set, value, b) => { if (!set.delete(value)) set.add(value); b.setAttribute('aria-pressed', String(set.has(value))); card?.draw(); paint(); };
-    const swatches = (key) => COLOURS.map(([name, tone]) => h('button', { class: 'ms-colour', type: 'button', style: `--c:${tone}`, 'aria-label': name, 'data-tip': name, 'aria-pressed': String(chosen[key].has(name)), onclick: (e) => flip(chosen[key], name, e.currentTarget) }));
+    const flip = (id, b) => { if (!chosen.kinds.delete(id)) chosen.kinds.add(id); b.setAttribute('aria-pressed', String(chosen.kinds.has(id))); learned(); card?.draw(); paint(); };
     const start = h('button', { class: 'pill primary', type: 'button', onclick: () => { const { from, to } = line.range(); card.close(); end(); search(from, to); } });
-    const worn = h('div', { class: 'ms-worn' }, h('span', { class: 'cap' }, 'Upper clothing'), h('div', { class: 'ms-colours', role: 'group', 'aria-label': 'Upper clothing' }, swatches('upper')), h('span', { class: 'cap' }, 'Lower clothing'), h('div', { class: 'ms-colours', role: 'group', 'aria-label': 'Lower clothing' }, swatches('lower')));
+    const filters = filterRows({ by: chosen.by, added: chosen.added, kinds: () => chosen.kinds, changed: () => { if (el.isConnected) stand(); paintSoon(); } });
+    const chips = h('div', { class: 'chips' }, KINDS.map(([id, many]) => h('button', { class: 'pill small chip', type: 'button', 'data-kind': id, 'aria-pressed': String(chosen.kinds.has(id)), onclick: (e) => flip(id, e.currentTarget) }, many)));
+    // What the cameras sent by now: its filters, and locations only where there are any.
+    const learned = () => { filters.draw(); chips.querySelector('[data-kind="place"]').hidden = !sent('place') && !chosen.kinds.has('place'); stand(); };
     const sure = h('ak-slider', { label: 'The camera is at least this sure', min: '0', max: '95', step: '5', unit: '%', value: String(chosen.sure) });
     sure.addEventListener('input', (e) => { chosen.sure = Number(e.target.value); paintSoon(); }); // while it is dragged too
     const what = h('div', { class: 'ms-what' },
-      h('div', { class: 'chips' }, KINDS.map(([id, many]) => h('button', { class: 'pill small chip', type: 'button', 'aria-pressed': String(chosen.kinds.has(id)), onclick: (e) => flip(chosen.kinds, id, e.currentTarget) }, many))),
-      sure, worn, start);
+      chips, sure, filters.el, h('div', { class: 'ms-foot' }, start));
     const none = h('div', { class: 'ms-none', hidden: true });
     const warn = h('div', { class: 'ms-warn', hidden: true });
     const el = h('div', { class: 'ak-list ms', role: 'dialog', 'aria-label': 'Metadata search' },
       h('div', { class: 'ms-head' }, h('h2', {}, 'Metadata search'), h('button', { class: 'pill icon tiny', type: 'button', 'aria-label': 'Close', onclick: () => card.close(), prop: { innerHTML: ic('close') } })), warn, none, what);
     let unfolded = false;
     const draw = () => {
-      worn.hidden = !chosen.kinds.has('person');
       start.disabled = !chosen.kinds.size;
       const { from, to } = line.range();
       const how = when(from, 'date') === when(to, 'date') ? 'minute' : 'short';
@@ -293,9 +306,13 @@ export function metadataSearch({ cameras, goTo, changed }) {
       if (back) button.focus();
     };
     document.body.append(el);
+    learned();
     draw();
     const hide = openPopup(el, button, { side: 'top', align: 'center', gap: 10, onClose: gone });
-    card = { draw, reasons, close: () => { hide(); gone(); } };
+    // So does its button, when its words or the others of the row change.
+    let stood = '';
+    const follow = () => { const r = button.getBoundingClientRect(); const at = `${r.left} ${r.top}`; if (at === stood) return; stood = at; stand(); };
+    card = { draw, learned, reasons, follow, close: () => { hide(); gone(); } };
     button.setAttribute('aria-expanded', 'true');
     reasons();
     (el.querySelector('.chip') || el).focus();
@@ -321,6 +338,16 @@ export function metadataSearch({ cameras, goTo, changed }) {
     button, stop, here,
     get on() { return on; },
     get any() { return seen.length > 0; },
+    /** What an object in a picture (metaboxes.js) is for the search: its find, or the object where nothing was found of it, when that fits. */
+    shows(camera, who, time) {
+      if (!objects) {
+        objects = new Map();
+        for (const f of [...finds.values()].flat()) { const key = `${f.camera} ${f.id}`; if (!objects.has(key)) objects.set(key, []); objects.get(key).push(f); }
+      }
+      // The whole find knows more than the few seconds round the picture: a plate is read once.
+      const f = objects.get(`${low(camera)} ${who.device}/${who.id}`)?.find((x) => time >= x.from - 2000 && time <= x.to + 2000);
+      return fits(f || who) ? f || who : null;
+    },
     /** To the next find (1) or the one before (-1); its camera is selected. `playing`: the time went on since the last jump. */
     hop(dir, time, playing) {
       const ids = new Set(playable());
@@ -333,6 +360,7 @@ export function metadataSearch({ cameras, goTo, changed }) {
     },
     follow() {
       if (!line) return;
+      card?.follow();
       const gap = gapNow();
       here.hidden = !gap;
       if (gap) here.style.left = `${line.place((gap[0] + gap[1]) / 2, here.offsetWidth / 2)}px`;

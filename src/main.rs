@@ -19,6 +19,7 @@ mod log;
 mod migrate;
 mod metadata;
 mod metasearch;
+mod metatraits;
 mod milestone;
 mod models;
 mod mslog_names;

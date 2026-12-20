@@ -2,15 +2,15 @@
 //! metadata devices recorded, for the timeline of the Archive.
 //!
 //! Milestone has no search of its own for this: its recording servers only keep the packets. So the packets of the time
-//! asked for are read, newest first, as metadata.rs does, and all packets of one object become one find. The fields are
-//! those of Milestone's public document "Metadata Search integration". Nothing is kept: the finds go to the page, which
+//! asked for are read, newest first, as metadata.rs does, and all packets of one object become one find. The fields
+//! (metatraits.rs) are those of Milestone's public document "Metadata Search integration". Nothing is kept: the finds go to the page, which
 //! filters them.
 //!
 //! `boxes` gives the same objects packet by packet, to be drawn over the picture.
 //!
 //! To the browser, text: `{"type":"finds","camera":n,"finds":[…]}`, `{"type":"at","camera":n,"time":ms,"whole":ms}` (searched from the
 //! end of the time down to there; every find from `whole` on was sent), `{"type":"done","camera":n,"time":ms,"none":…,"said":…,"found":n,"unnamed":n}`
-//! (`none`: there is nothing to search of it), and
+//! (`none`: there is nothing to search of it; `found` is without positions), and
 //! `{"type":"session","state":"end"|"ended"|"refused","text":…}` last. From it: `stop` ends the search with what was seen until then. `camera` counts the cameras asked for.
 
 use std::collections::HashMap;
@@ -33,6 +33,7 @@ use tokio::time::{timeout, Instant};
 use crate::imageserver::{self, Client, Event, Picture};
 use crate::live::{self, Allowed, Browser, Live, Out};
 use crate::metadata::{self, Seat};
+use crate::metatraits::{all, down, likelihood, metres, number, properties, traits, Traits, FACE, KINDS, PERSON, PLACE, VEHICLE};
 use crate::milestone::{Milestone, MsError};
 use crate::ptz::UserToken;
 use crate::recorders::{child, OwnToken};
@@ -52,6 +53,12 @@ const TRIES: usize = 3;
 const FINDS: usize = 5000;
 const TRACKS: usize = 1000;
 const ID_LENGTH: usize = 64;
+/// The position of a camera ends after so many metres, and the next begins.
+const PIECE_M: f64 = 100.0;
+/// So does one that stays the same: what came before it can be shown while the search goes on.
+const PIECE_MS: i64 = 300_000;
+/// The camera itself, as an object.
+const CAMERA: &str = "the camera";
 /// A larger packet is not looked into.
 const XML_AT_MOST: usize = 512 * 1024;
 /// How often the page hears how far a camera is.
@@ -70,66 +77,15 @@ const TOO_MANY: &str = "More was found than is shown. Search a shorter time.";
 
 // ---------- what a packet says
 
-/// The kinds that are searched for, in the order of `Seen::sure`.
-const KINDS: [&str; 3] = ["person", "vehicle", "face"];
-
 /// The kind a class belongs to. Milestone counts faces as people; here they are a kind of their own (owner's decision).
 fn kind_of(class: &str) -> Option<usize> {
     Some(match class.to_ascii_lowercase().as_str() {
-        "human" | "person" | "people" => 0,
+        "human" | "person" | "people" => PERSON,
         // "Vehical" is how ONVIF's own list spells it.
-        "vehical" | "vehicle" | "bicycle" | "bike" | "licenseplate" | "bus" | "car" | "truck" | "motorcycle" => 1,
-        "face" | "humanface" => 2,
+        "vehical" | "vehicle" | "bicycle" | "bike" | "licenseplate" | "bus" | "car" | "truck" | "motorcycle" => VEHICLE,
+        "face" | "humanface" => FACE,
         _ => return None,
     })
-}
-
-/// The colours of clothes with their values, from Milestone's document.
-const COLOURS: [(&str, [f32; 3]); 12] = [
-    ("beige", [245.0, 245.0, 220.0]), ("black", [0.0, 0.0, 0.0]), ("blue", [0.0, 0.0, 255.0]), ("brown", [153.0, 102.0, 51.0]), ("gray", [128.0, 128.0, 128.0]), ("green", [0.0, 128.0, 0.0]),
-    ("orange", [255.0, 165.0, 0.0]), ("pink", [255.0, 192.0, 203.0]), ("purple", [128.0, 0.0, 128.0]), ("red", [255.0, 0.0, 0.0]), ("white", [255.0, 255.0, 255.0]), ("yellow", [255.0, 255.0, 0.0]),
-];
-type Tally = [f32; COLOURS.len()];
-
-/// The named colour nearest to a value of red, green and blue ("Colour metric": the distance weighted by how much red there is).
-fn nearest(rgb: [f32; 3]) -> usize {
-    let far = |of: [f32; 3]| {
-        let red = (rgb[0] + of[0]) / 2.0;
-        let d: [f32; 3] = std::array::from_fn(|i| (rgb[i] - of[i]).powi(2));
-        (2.0 + red / 256.0) * d[0] + 4.0 * d[1] + (2.0 + (255.0 - red) / 256.0) * d[2]
-    };
-    (0..COLOURS.len()).min_by(|a, b| far(COLOURS[*a].1).total_cmp(&far(COLOURS[*b].1))).unwrap_or(0)
-}
-
-fn all<'a, 'i: 'a>(node: Node<'a, 'i>, name: &'static str) -> impl Iterator<Item = Node<'a, 'i>> {
-    node.children().filter(move |n| n.is_element() && n.tag_name().name() == name)
-}
-
-fn down<'a, 'i>(node: Node<'a, 'i>, path: &[&'static str]) -> Option<Node<'a, 'i>> {
-    path.iter().try_fold(node, |n, name| all(n, name).next())
-}
-
-fn number(text: Option<&str>) -> Option<f32> {
-    text?.trim().parse::<f32>().ok().filter(|v| v.is_finite())
-}
-
-/// A likelihood, an attribute or an element beside it, from 0 to 1.
-fn likelihood(node: Node, beside: Option<Node>) -> Option<f32> {
-    let said = number(node.attribute("Likelihood")).or_else(|| number(child(beside?, "Likelihood").as_deref()))?;
-    Some(if said > 1.0 { said / 100.0 } else { said }.clamp(0.0, 1.0))
-}
-
-/// Adds the colours of a piece of clothing, each with its likelihood.
-fn colours(of: Option<Node>, into: &mut Tally) {
-    for cluster in of.into_iter().flat_map(|n| all(n, "Color")).flat_map(|n| all(n, "ColorCluster")) {
-        for colour in all(cluster, "Color") {
-            let (Some(x), Some(y), Some(z)) = (number(colour.attribute("X")), number(colour.attribute("Y")), number(colour.attribute("Z"))) else { continue };
-            // Said on the colour or anything round it; ONVIF's default is YCbCr.
-            let rgb = colour.ancestors().find_map(|n| n.attribute("Colorspace")).is_some_and(|s| s.ends_with("RGB"));
-            let value = if rgb { [x, y, z] } else { [x + 1.402 * (z - 128.0), x - 0.344 * (y - 128.0) - 0.714 * (z - 128.0), x + 1.772 * (y - 128.0)] };
-            into[nearest(value.map(|v| v.clamp(0.0, 255.0)))] += likelihood(colour, None).unwrap_or(1.0).max(0.01);
-        }
-    }
 }
 
 /// What one packet says of one object.
@@ -143,8 +99,8 @@ struct Seen {
     hint: Option<usize>,
     /// Left, top, right and bottom as parts of the picture.
     spot: Option<[f32; 4]>,
-    upper: Tally,
-    lower: Tally,
+    /// Everything else that is said of it.
+    has: Traits,
 }
 
 /// `Transformation` of a frame or an appearance: how its numbers become those of the picture (-1 to 1).
@@ -164,8 +120,13 @@ impl Shift {
 
 fn seen(object: Node, frame: Shift) -> Seen {
     let mut out = Seen::default();
+    let mut types = vec![];
     let mut name = |class: &str, sure: Option<f32>| match kind_of(class.trim()) {
         Some(kind) => {
+            // A class that says which vehicle it is.
+            if ["bicycle", "bike", "bus", "car", "truck", "motorcycle"].contains(&class.trim().to_ascii_lowercase().as_str()) {
+                types.push((class.trim().to_string(), sure.unwrap_or(1.0).max(0.01)));
+            }
             let most = out.sure[kind].flatten();
             out.sure[kind] = Some(match (most, sure) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) });
         }
@@ -183,22 +144,22 @@ fn seen(object: Node, frame: Shift) -> Seen {
             }
         }
     }
-    let properties = || down(object, &["Extension", "Properties"]).into_iter().flat_map(|n| all(n, "Property"));
-    for p in properties().filter(|p| p.attribute("name") == Some("Class")) {
+    for p in properties(object).filter(|p| p.attribute("name") == Some("Class")) {
         name(p.text().unwrap_or(""), None);
     }
-    let has = |names: &[&str]| properties().any(|p| p.attribute("name").is_some_and(|n| names.contains(&n)));
-    let Some(look) = look else {
-        out.hint = if has(&["Age", "Gender", "Height"]) { Some(0) } else if has(&["LicensePlate"]) { Some(1) } else { None };
-        return out;
-    };
-    // Milestone's search also takes a speed for a vehicle. Not here: cameras send one for everything that moves.
-    out.hint = if down(look, &["HumanBody"]).is_some() || has(&["Age", "Gender", "Height"]) { Some(0) }
-        else if down(look, &["HumanFace"]).is_some() { Some(2) }
-        else if ["VehicleInfo", "LicensePlateInfo"].iter().any(|n| all(look, n).next().is_some()) || has(&["LicensePlate"]) { Some(1) }
+    out.has = traits(object, look);
+    for (class, sure) in types {
+        out.has.word("type", &class, sure);
+    }
+    let has = |names: &[&str]| properties(object).any(|p| p.attribute("name").is_some_and(|n| names.contains(&n)));
+    let shows = |names: &[&'static str]| look.is_some_and(|n| names.iter().any(|name| all(n, name).next().is_some()));
+    // Milestone's search also takes a speed or a colour alone for a vehicle. Not here: cameras send them for everything that moves.
+    out.hint = if shows(&["HumanBody"]) || has(&["Age", "Gender", "Height"]) { Some(PERSON) }
+        else if shows(&["HumanFace"]) { Some(FACE) }
+        else if shows(&["VehicleInfo", "LicensePlateInfo"]) || has(&["LicensePlate"]) { Some(VEHICLE) }
+        else if !out.has.places.is_empty() { Some(PLACE) }
         else { None };
-    colours(down(look, &["HumanBody", "Clothing", "Tops"]), &mut out.upper);
-    colours(down(look, &["HumanBody", "Clothing", "Bottoms"]), &mut out.lower);
+    let Some(look) = look else { return out };
     let side = |b: Node, name: &str| number(b.attribute(name));
     if let Some(b) = down(look, &["Shape", "BoundingBox"]) {
         if let (Some(left), Some(top), Some(right), Some(bottom)) = (side(b, "left"), side(b, "top"), side(b, "right"), side(b, "bottom")) {
@@ -210,10 +171,14 @@ fn seen(object: Node, frame: Shift) -> Seen {
     out
 }
 
-/// Every object of a packet with its number. What cannot be read holds nothing.
+/// The event of AXIS licence plate readers that Milestone's document names.
+const PLATES: &str = "CameraApplicationPlatform/ALPV.AllPlates";
+
+/// Every object of a packet with its number; as objects of their own a plate that came as an event, and where the camera itself
+/// was. What cannot be read holds nothing.
 fn objects(xml: &str, mut each: impl FnMut(&str, Seen)) {
     // Most packets of a quiet scene name nothing.
-    if !xml.contains("Object") {
+    if !["Object", PLATES, "NavigationalData"].iter().any(|word| xml.contains(word)) {
         return;
     }
     let Ok(doc) = Document::parse(xml.trim_start_matches('\u{feff}').trim_end_matches('\0').trim()) else { return };
@@ -221,6 +186,30 @@ fn objects(xml: &str, mut each: impl FnMut(&str, Seen)) {
         let shift = Shift::of(frame);
         for object in all(frame, "Object") {
             each(object.attribute("ObjectId").unwrap_or(""), seen(object, shift));
+        }
+    }
+    let root = doc.root_element();
+    for event in all(root, "Event").flat_map(|n| all(n, "NotificationMessage")) {
+        if !child(event, "Topic").is_some_and(|topic| topic.trim().ends_with(PLATES)) {
+            continue;
+        }
+        let data = down(event, &["Message", "Message", "Data"]);
+        for item in data.into_iter().flat_map(|n| all(n, "SimpleItem")).filter(|n| n.attribute("Name") == Some("text")) {
+            let plate = item.attribute("Value").unwrap_or("").trim();
+            if plate.is_empty() {
+                continue;
+            }
+            let mut seen = Seen::default();
+            seen.sure[VEHICLE] = Some(None);
+            seen.has.word("plate", plate, 1.0);
+            each(&format!("plate {plate}"), seen);
+        }
+    }
+    for at in all(root, "Extension").flat_map(|n| all(n, "NavigationalData")) {
+        let mut seen = Seen { hint: Some(PLACE), ..Seen::default() };
+        seen.has.place(child(at, "Latitude").as_deref(), child(at, "Longitude").as_deref());
+        if !seen.has.places.is_empty() {
+            each(CAMERA, seen);
         }
     }
 }
@@ -233,14 +222,6 @@ struct Track {
     all: Seen,
     /// The packet that shows it best: how sure, how large, when, where.
     best: (f32, f32, i64, Option<[f32; 4]>),
-}
-
-/// The names of the colours that make up at least a quarter, the strongest first.
-fn named(tally: &Tally) -> Vec<&'static str> {
-    let whole: f32 = tally.iter().sum();
-    let mut list: Vec<(f32, &str)> = tally.iter().zip(COLOURS).filter(|(n, _)| **n > 0.0 && **n >= whole / 4.0).map(|(n, (name, _))| (*n, name)).collect();
-    list.sort_by(|a, b| b.0.total_cmp(&a.0));
-    list.into_iter().map(|(_, name)| name).collect()
 }
 
 impl Track {
@@ -257,27 +238,44 @@ impl Track {
             *mine = Some(match (mine.flatten(), its) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) });
         }
         self.all.other |= seen.other;
-        self.all.hint = self.all.hint.or(seen.hint);
-        for (mine, its) in self.all.upper.iter_mut().zip(seen.upper).chain(self.all.lower.iter_mut().zip(seen.lower)) {
-            *mine += its;
-        }
+        // A packet with more in it says more: a position is the last word, and a face may belong to a body.
+        self.all.hint = [self.all.hint, seen.hint].into_iter().flatten().min();
+        self.all.has.join(seen.has);
         let size = seen.spot.map_or(0.0, |[l, t, r, b]| (r - l) * (b - t));
         if sure > self.best.0 || (sure == self.best.0 && size > self.best.1) {
             self.best = (sure, size, time, seen.spot);
         }
     }
 
+    /// Whether the way of a camera is cut here: each piece is a find of its own, so that a search round a place finds when it was passed.
+    fn cut(&self, time: i64, seen: &Seen) -> bool {
+        self.to - time > PIECE_MS || matches!((self.all.has.places.first(), seen.has.places.first()), (Some(a), Some(b)) if metres(*a, *b) > PIECE_M)
+    }
+
     /// The find, when it is one of the kinds. Of several classes the one named most surely counts; properties say the kind only
-    /// of an object that never had a class.
+    /// of an object that never had a class. One named as a person and as a face is a person whose face was seen.
     fn find(&self, id: &str) -> Option<Value> {
-        let most = (0..KINDS.len()).filter_map(|k| self.all.sure[k].map(|sure| (k, sure))).max_by(|a, b| a.1.unwrap_or(0.0).total_cmp(&b.1.unwrap_or(0.0)).then(b.0.cmp(&a.0)));
+        let mut sure = self.all.sure;
+        let face = sure[PERSON].is_some() && sure[FACE].is_some();
+        if face {
+            sure[PERSON] = Some(match (sure[PERSON].flatten(), sure[FACE].take().flatten()) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) });
+        }
+        let most = (0..sure.len()).filter_map(|k| sure[k].map(|sure| (k, sure))).max_by(|a, b| a.1.unwrap_or(0.0).total_cmp(&b.1.unwrap_or(0.0)).then(b.0.cmp(&a.0)));
         let (kind, sure) = match most {
             Some(most) => most,
             None if self.all.other => return None,
             None => (self.all.hint?, None),
         };
-        let (upper, lower) = if kind == 0 { (named(&self.all.upper), named(&self.all.lower)) } else { (vec![], vec![]) };
-        Some(json!({ "id": id, "kind": KINDS[kind], "sure": sure, "from": self.from, "to": self.to, "at": self.best.2, "box": self.best.3, "upper": upper, "lower": lower }))
+        let mut has = self.all.has.said(kind);
+        if face && kind == PERSON {
+            has.insert("face".into(), json!(["yes"]));
+        }
+        // The pieces of a way are told apart by where they are.
+        let id = match self.all.has.places.first() {
+            Some([lat, lon]) if id == CAMERA => format!("{id} {lat:.4} {lon:.4}"),
+            _ => id.to_string(),
+        };
+        Some(json!({ "id": id, "kind": KINDS[kind], "sure": sure, "from": self.from, "to": self.to, "at": self.best.2, "box": self.best.3, "has": has }))
     }
 }
 
@@ -296,7 +294,7 @@ impl Tracks {
         }
         objects(&String::from_utf8_lossy(data), |id, seen| {
             let id: String = id.chars().take(ID_LENGTH).collect();
-            if self.open.get(&id).is_some_and(|t| t.from - time > GAP_MS) {
+            if self.open.get(&id).is_some_and(|t| t.from - time > GAP_MS || (id == CAMERA && t.cut(time, &seen))) {
                 let gone = self.open.remove_entry(&id);
                 self.unnamed += usize::from(Self::end(gone, out));
             }
@@ -332,7 +330,8 @@ impl Tracks {
 pub struct Plan {
     /// Its number in the request.
     pub camera: usize,
-    pub devices: Vec<String>,
+    /// Its metadata devices, each with its place among all the camera has.
+    pub devices: Vec<(usize, String)>,
     /// Why it cannot be searched.
     pub said: Option<String>,
 }
@@ -349,6 +348,8 @@ struct Reading<'a> {
     /// The last device of the camera says how far it is.
     last: bool,
     found: usize,
+    /// Positions of the camera, counted by themselves: a long way is no reason to leave people out.
+    places: usize,
     tracks: Tracks,
     /// Read down to here: the time of the last packet that counted.
     at: i64,
@@ -374,8 +375,13 @@ impl Reading<'_> {
         for find in &mut finds {
             find["id"] = json!(format!("{device}/{}", find["id"].as_str().unwrap_or("")));
         }
-        finds.truncate(FINDS.saturating_sub(self.found));
-        self.found += finds.len();
+        let (mut found, mut places) = (self.found, self.places);
+        finds.retain(|find| {
+            let n = if find["kind"] == KINDS[PLACE] { &mut places } else { &mut found };
+            *n += 1;
+            *n <= FINDS
+        });
+        (self.found, self.places) = (found.min(FINDS), places);
         self.out.send(json!({ "type": "finds", "camera": self.camera, "finds": finds })).await.map_err(|_| Stop::Closed)?;
         if self.found >= FINDS { Err(Stop::Said(TOO_MANY.into())) } else { Ok(()) }
     }
@@ -422,9 +428,10 @@ impl Reading<'_> {
 /// Searches one camera and says how it ended. `Err`: the page is gone.
 async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i64), until: Instant, stop: &AtomicBool, out: &mpsc::Sender<Value>) -> Result<(), ()> {
     let mut said = plan.said;
-    let (mut unnamed, mut found, mut at, count) = (0, 0, from, plan.devices.len());
-    for (n, device) in plan.devices.iter().enumerate() {
-        let mut reading = Reading { live, token, camera: plan.camera, from, out, until, stop, last: n + 1 == count, found, tracks: Tracks::default(), at: to + 1 };
+    let (mut unnamed, mut found, mut places, mut at, count) = (0, 0, 0, from, plan.devices.len());
+    for (nth, (n, device)) in plan.devices.iter().enumerate() {
+        let n = *n;
+        let mut reading = Reading { live, token, camera: plan.camera, from, out, until, stop, last: nth + 1 == count, found, places, tracks: Tracks::default(), at: to + 1 };
         let mut tries = 0;
         let ended = loop {
             let before = reading.at;
@@ -453,8 +460,11 @@ async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i6
             }
             at = at.max(reading.at);
         }
-        (unnamed, found) = (unnamed + reading.tracks.unnamed, reading.found);
+        (unnamed, found, places) = (unnamed + reading.tracks.unnamed, reading.found, reading.places);
         said = said.or(why);
+    }
+    if places > FINDS {
+        said = said.or(Some(TOO_MANY.into()));
     }
     out.send(json!({ "type": "done", "camera": plan.camera, "time": at.min(to), "none": count == 0, "said": said, "found": found, "unnamed": unnamed })).await.map_err(|_| ())
 }
@@ -520,7 +530,7 @@ async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i
         }
     }
     frames.reverse();
-    let who: Vec<Value> = who.iter().map(|(id, track)| track.find(id).unwrap_or_else(|| json!({ "id": id, "kind": null, "sure": null, "upper": [], "lower": [] }))).collect();
+    let who: Vec<Value> = who.iter().map(|(id, track)| track.find(id).unwrap_or_else(|| json!({ "id": id, "kind": null, "sure": null, "has": {} }))).collect();
     Ok(json!({ "from": down, "frames": frames, "who": who }))
 }
 
@@ -763,7 +773,7 @@ mod tests {
         let (found, unnamed) = finds(&[(60_000, object(7, &class("Human", "0.4"))), (12_000, object(7, "")), (9_000, object(7, &format!("{}{red}", class("Human", "0.8")))), (5_000, object(7, &class("Human", "0.3")))]);
         assert_eq!((found.len(), unnamed), (2, 0), "{found:?}");
         let first = &found[0];
-        assert_eq!((&first["kind"], &first["from"], &first["to"], &first["at"], &first["upper"], &first["lower"]), (&json!("person"), &json!(5000), &json!(12_000), &json!(9000), &json!(["red"]), &json!(["black"])));
+        assert_eq!((&first["kind"], &first["from"], &first["to"], &first["at"], &first["has"]["upper"], &first["has"]["lower"]), (&json!("person"), &json!(5000), &json!(12_000), &json!(9000), &json!(["red"]), &json!(["black"])));
         assert_eq!(first["box"], json!([0.25, 0.25, 0.5, 0.75]), "up is up in the packet, down in the picture");
         assert!((first["sure"].as_f64().unwrap() - 0.8).abs() < 0.001);
         assert_eq!((&found[1]["from"], &found[1]["to"]), (&json!(60_000), &json!(60_000)));
@@ -786,6 +796,122 @@ mod tests {
         assert_eq!(kind(&format!("{}<tt:VehicleInfo><tt:Type Likelihood=\"0.99\">Car</tt:Type></tt:VehicleInfo>", class("Human", "0.3"))).0.as_deref(), Some("person"));
     }
 
+    /// Every field of the tables of Milestone's document, by its path there.
+    #[test]
+    fn everything_the_document_lists_is_read() {
+        let red = "<tt:ColorCluster><tt:Color Colorspace=\"RGB\" X=\"250\" Y=\"0\" Z=\"0\"/></tt:ColorCluster>";
+        let part = |name: &str, inner: &str| format!("<bd:{name}>{inner}<bd:Color>{red}</bd:Color></bd:{name}>");
+        let worn = "<bd:Wear>true</bd:Wear>";
+        let body = format!("<tt:HumanBody><bd:BodyMetric><bd:Height>181</bd:Height></bd:BodyMetric><bd:Clothing>{}{}{}{}{}</bd:Clothing><bd:Belonging>{}</bd:Belonging></tt:HumanBody>",
+            part("Tops", "<bd:Category>LongSleeve</bd:Category><bd:Grain>Plaid</bd:Grain><bd:Style>Jacket</bd:Style>"), part("Bottoms", "<bd:Category>Trousers</bd:Category><bd:Grain>Stria</bd:Grain><bd:Style>Jeans</bd:Style>"),
+            part("Gloves", worn), part("Scarf", "<bd:Wear>0</bd:Wear>"), part("Shoes", "<bd:Category>Sneakers</bd:Category>"), part("Bag", "<bd:Category>Backpack</bd:Category>"));
+        let face = format!("<tt:HumanFace><bd:Age><bd:Min>30</bd:Min><bd:Max>40</bd:Max></bd:Age><bd:Gender>Female</bd:Gender><bd:Hair><bd:Color>{red}</bd:Color><bd:Length>Long</bd:Length></bd:Hair>\
+            <bd:FacialHair><bd:Mustache>false</bd:Mustache><bd:Sideburn>true</bd:Sideburn><bd:Beard>1</bd:Beard></bd:FacialHair><bd:Accessory>{}{}{}<bd:Opticals>{worn}</bd:Opticals></bd:Accessory></tt:HumanFace>",
+            part("Hat", worn), part("Helmet", "<bd:Wear>false</bd:Wear>"), part("Mask", worn));
+        let has = |look: &str| finds(&[(1000, object(1, look))]).0.remove(0)["has"].take();
+        let of_face = json!({ "age": [30.0, 40.0], "gender": ["Female"], "hair": ["red"], "hairLength": ["Long"], "mustache": ["no"], "sideburns": ["yes"], "beard": ["yes"], "glasses": ["yes"],
+            "hat": ["yes"], "hatColor": ["red"], "helmet": ["no"], "helmetColor": ["red"], "mask": ["yes"], "maskColor": ["red"] });
+        let mut of_person = json!({ "height": [181.0, 181.0], "upper": ["red"], "upperType": ["LongSleeve"], "upperGrain": ["Plaid"], "upperStyle": ["Jacket"],
+            "lower": ["red"], "lowerType": ["Trousers"], "lowerGrain": ["Stria"], "lowerStyle": ["Jeans"], "gloves": ["yes"], "glovesColor": ["red"], "scarf": ["no"], "scarfColor": ["red"],
+            "shoes": ["Sneakers"], "shoesColor": ["red"], "bag": ["yes"], "bagType": ["Backpack"], "bagColor": ["red"] });
+        of_person.as_object_mut().unwrap().extend(of_face.as_object().unwrap().clone());
+        assert_eq!(has(&format!("{}{body}{face}", class("Human", "0.9"))), of_person);
+        assert_eq!(has(&format!("{}{body}{face}", class("Face", "0.9"))), of_face);
+        // A vehicle has nothing of a person, and the other way round.
+        let vehicle = format!("<tt:Color>{red}</tt:Color><tt:VehicleInfo><tt:Type>Car</tt:Type><tt:Brand>Brand A</tt:Brand><tt:Model>Model B</tt:Model></tt:VehicleInfo>\
+            <tt:LicensePlateInfo><tt:PlateNumber>AB12345</tt:PlateNumber><tt:PlateType>Police</tt:PlateType><tt:CountryCode>DK</tt:CountryCode><tt:IssuingEntity>Somebody</tt:IssuingEntity></tt:LicensePlateInfo><tt:GeoLocation lat=\"16.5\" lon=\"-27.25\"/>");
+        let of_vehicle = json!({ "color": ["red"], "type": ["Car"], "brand": ["Brand A"], "model": ["Model B"], "plate": ["AB12345"], "plateType": ["Police"], "country": ["DK"], "issuer": ["Somebody"], "geo": [[16.5, -27.25]] });
+        assert_eq!(has(&format!("{}{vehicle}{body}{face}", class("Vehicle", "0.9"))), of_vehicle);
+        assert_eq!(has(&format!("{}{vehicle}", class("Human", "0.9"))), json!({ "geo": [[16.5, -27.25]] }));
+        // What is no value is none.
+        assert_eq!(has(&format!("{}<tt:HumanFace><bd:Age><bd:Min>x</bd:Min></bd:Age><bd:Gender> </bd:Gender></tt:HumanFace><tt:GeoLocation lat=\"91\" lon=\"NaN\"/>", class("Human", "1"))), json!({}));
+    }
+
+    #[test]
+    fn the_additions_of_milestone_are_read_without_an_appearance_too() {
+        let own = |object: &str| finds(&[(1000, format!("<tt:Object ObjectId=\"1\">{object}</tt:Object>"))]).0.remove(0);
+        let find = own("<tt:Extension><Properties><Property name=\"Gender\">Male</Property><Property name=\"Height\">1.81</Property><Property name=\"Age\">48</Property></Properties></tt:Extension>");
+        assert_eq!((&find["kind"], &find["has"]), (&json!("person"), &json!({ "gender": ["Male"], "height": [181.0, 181.0], "age": [48.0, 48.0] })));
+        // A class that says which vehicle it is, and metres a second.
+        let find = own("<tt:Behaviour><tt:Speed>10</tt:Speed></tt:Behaviour><tt:Extension><Properties><Property name=\"Class\">Bike</Property><Property name=\"Color\">#f00</Property><Property name=\"LicensePlate\">X 1</Property></Properties></tt:Extension>");
+        assert_eq!((&find["kind"], &find["has"]), (&json!("vehicle"), &json!({ "type": ["Bike"], "color": ["red"], "plate": ["X 1"], "speed": [36.0, 36.0] })));
+        // One object that is a person and a face, as in the document's example.
+        let both = finds(&[(1000, object(1, &format!("{}{}", class("Human", "0.3"), class("Face", "0.9"))))]).0.remove(0);
+        assert_eq!((&both["kind"], &both["has"]), (&json!("person"), &json!({ "face": ["yes"] })));
+        assert!((both["sure"].as_f64().unwrap() - 0.9).abs() < 0.001);
+        // Something that moves is no vehicle for that, and has no name.
+        assert_eq!(finds(&[(1000, "<tt:Object ObjectId=\"1\"><tt:Behaviour><tt:Speed>10</tt:Speed></tt:Behaviour></tt:Object>".into())]), (vec![], 1));
+    }
+
+    #[test]
+    fn of_several_packets_what_was_said_most_counts_and_every_plate_read() {
+        let car = |plate: &str, kind: &str, speed: u32| format!("<tt:Object ObjectId=\"1\"><tt:Appearance>{}<tt:VehicleInfo><tt:Type>{kind}</tt:Type></tt:VehicleInfo><tt:LicensePlateInfo><tt:PlateNumber>{plate}</tt:PlateNumber></tt:LicensePlateInfo></tt:Appearance><tt:Behaviour><tt:Speed>{speed}</tt:Speed></tt:Behaviour></tt:Object>", class("Vehicle", "0.9"));
+        let (found, _) = finds(&[(4000, car("AB1", "Car", 5)), (3000, car("A81", "Truck", 20)), (2000, car("AB1", "Car", 10))]);
+        assert_eq!((found.len(), &found[0]["has"]), (1, &json!({ "type": ["Car"], "plate": ["AB1", "A81"], "speed": [72.0, 72.0] })));
+        // However many different ones come, only so many are kept.
+        let many: Vec<_> = (0..100).map(|n| (9000 - n, car(&format!("P{n}"), "Car", 1))).collect();
+        assert_eq!(finds(&many).0[0]["has"]["plate"].as_array().unwrap().len(), 16);
+    }
+
+    #[test]
+    fn a_plate_sent_as_an_event_and_the_way_of_a_camera_are_finds() {
+        let run = |packets: &[(i64, String)]| {
+            let (mut tracks, mut out) = (Tracks::default(), vec![]);
+            packets.iter().for_each(|(time, xml)| tracks.packet(*time, xml.as_bytes(), &mut out));
+            tracks.settle(i64::MIN, &mut out);
+            out.sort_by_key(|f| f["from"].as_i64());
+            out
+        };
+        let event = |topic: &str, plate: &str| format!("<tt:MetadataStream xmlns:tt=\"t\" xmlns:wsnt=\"w\"><tt:Event><wsnt:NotificationMessage><wsnt:Topic>tnsaxis:CameraApplicationPlatform/{topic}</wsnt:Topic><wsnt:Message><tt:Message><tt:Data><tt:SimpleItem Name=\"country\" Value=\"X\"/><tt:SimpleItem Name=\"text\" Value=\"{plate}\"/></tt:Data></tt:Message></wsnt:Message></wsnt:NotificationMessage></tt:Event></tt:MetadataStream>");
+        let found = run(&[(3000, event("ALPV.AllPlates", "CD2")), (2000, event("ALPV.AllPlates", "AB1")), (1000, event("ALPV.AllPlates", "AB1")), (500, event("ALPV.Other", "NO"))]);
+        let plates: Vec<_> = found.iter().map(|f| (f["kind"].as_str().unwrap(), f["has"]["plate"][0].as_str().unwrap(), f["from"].as_i64().unwrap(), f["to"].as_i64().unwrap())).collect();
+        assert_eq!(plates, [("vehicle", "AB1", 1000, 2000), ("vehicle", "CD2", 3000, 3000)]);
+        // 0.0005 degrees of latitude are 55 m: a piece ends where it is more than 100 m from its begin. A person in the same packets is one find.
+        let way = |n: i64| format!("<tt:MetadataStream xmlns:tt=\"t\"><tt:VideoAnalytics><tt:Frame>{}</tt:Frame></tt:VideoAnalytics><tt:Extension><NavigationalData><Latitude>{}</Latitude><Longitude>16.4</Longitude></NavigationalData></tt:Extension></tt:MetadataStream>", object(1, &class("Human", "0.9")), 48.0 + 0.0005 * n as f64);
+        let found = run(&(0..4).rev().map(|n| (n * 1000, way(n))).collect::<Vec<_>>());
+        let places: Vec<_> = found.iter().filter(|f| f["kind"] == "place").collect();
+        assert_eq!(places.iter().map(|f| (f["from"].as_i64().unwrap(), f["to"].as_i64().unwrap(), f["has"]["geo"].as_array().unwrap().len())).collect::<Vec<_>>(), [(0, 1000, 2), (2000, 3000, 2)]);
+        assert_ne!(places[0]["id"], places[1]["id"]);
+        assert_eq!(found.iter().filter(|f| f["kind"] == "person").count(), 1);
+        // A camera that stands still: a piece every five minutes, so that a search that is stopped has something.
+        let found = run(&(0..700).rev().map(|n| (n * 1000, way(0))).collect::<Vec<_>>());
+        assert_eq!(found.iter().filter(|f| f["kind"] == "place").count(), 3);
+    }
+
+    #[test]
+    fn a_position_is_the_last_word_on_what_an_object_is() {
+        let at = |lat: f64, more: &str| object(1, &format!("<tt:GeoLocation lat=\"{lat}\" lon=\"16\"/>{more}"));
+        // The newest packets have the position only, and it moves.
+        let (found, _) = finds(&[(3000, at(48.01, "")), (2000, at(48.005, "")), (1000, at(48.0, "<tt:HumanBody/>"))]);
+        assert_eq!((found.len(), &found[0]["kind"], &found[0]["id"], found[0]["has"]["geo"].as_array().unwrap().len()), (1, &json!("person"), &json!("1"), 3));
+        assert_eq!(finds(&[(2000, at(48.01, "")), (1000, at(48.0, &class("Animal", "0.9")))]), (vec![], 0));
+        assert_eq!(finds(&[(2000, at(48.01, "")), (1000, at(48.0, ""))]).0[0]["kind"], "place");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_way_of_a_camera_does_not_use_up_the_finds() {
+        let b = bench(crate::live::Limits::default()).await;
+        // Every packet a kilometre on, one more than is shown, and a person in the oldest: found, and it is said that places are missing.
+        fn far(time: u64) -> String {
+            let who = if time == 1000 { object(1, &class("Human", "0.9")) } else { String::new() };
+            format!("<m><VideoAnalytics><Frame>{}</Frame></VideoAnalytics><Extension><NavigationalData><Latitude>{}</Latitude><Longitude>1</Longitude></NavigationalData></Extension></m>", who.replace("tt:", ""), time as f64 / 1e5)
+        }
+        let times: Vec<Vec<u64>> = (1..=FINDS as u64 + 1).map(|n| n * 1000).collect::<Vec<_>>().chunks(200).map(<[u64]>::to_vec).collect();
+        b.fake.set(|s| (s.packets, s.packet_xml) = (times, Some(far as fn(u64) -> String)));
+        let all = searched(&b, plan(&[METADATA]), (1000, 6_000_000)).await;
+        let last = all.last().unwrap();
+        assert_eq!((&last["time"], &last["found"], &last["said"]), (&json!(1000), &json!(1), &json!(TOO_MANY)));
+
+        let (out, mut words) = mpsc::channel::<Value>(10);
+        let (stop, token) = (AtomicBool::new(false), own(&b.live.recorders));
+        let mut reading = Reading { live: &b.live, token: &token, camera: 0, from: 0, out: &out, until: Instant::now(), stop: &stop, last: true, found: 0, places: 0, tracks: Tracks::default(), at: 0 };
+        let many = |kind: &str, n: usize| vec![json!({ "id": "1", "kind": kind }); n];
+        assert!(reading.give(1, [many("place", FINDS + 10), many("person", 1)].concat()).await.is_ok());
+        assert_eq!((words.recv().await.unwrap()["finds"].as_array().unwrap().len(), reading.found), (FINDS + 1, 1));
+        assert!(matches!(reading.give(1, many("person", FINDS)).await, Err(Stop::Said(_))));
+        assert_eq!(reading.found, FINDS);
+    }
+
     #[test]
     fn the_place_goes_through_the_transformation_of_the_frame_and_broken_packets_hold_nothing() {
         let xml = "<m><Frame><Transformation><Translate x=\"-1\" y=\"1\"/><Scale x=\"0.002\" y=\"-0.002\"/></Transformation><Object ObjectId=\"1\"><Appearance><Shape><BoundingBox left=\"100\" top=\"200\" right=\"300\" bottom=\"900\"/></Shape></Appearance></Object></Frame></m>";
@@ -797,14 +923,6 @@ mod tests {
         }
         // Numbers that are none, and sides the wrong way round.
         objects("<m><Frame><Object ObjectId=\"1\"><Appearance><Shape><BoundingBox left=\"NaN\" top=\"1\" right=\"1\" bottom=\"0\"/></Shape></Appearance></Object></Frame></m>", |_, seen| assert_eq!(seen.spot, None));
-    }
-
-    #[test]
-    fn a_colour_is_the_nearest_of_the_list() {
-        for (name, value) in COLOURS {
-            assert_eq!(COLOURS[nearest(value)].0, name);
-        }
-        assert_eq!((COLOURS[nearest([60.0, 50.0, 210.0])].0, COLOURS[nearest([30.0, 30.0, 34.0])].0), ("blue", "black"));
     }
 
     async fn searched(b: &crate::live::tests::Bench, plan: Plan, span: (i64, i64)) -> Vec<Value> {
@@ -819,7 +937,7 @@ mod tests {
     }
 
     fn plan(devices: &[&str]) -> Plan {
-        Plan { camera: 3, devices: devices.iter().map(|d| d.to_string()).collect(), said: None }
+        Plan { camera: 3, devices: devices.iter().map(|d| d.to_string()).enumerate().collect(), said: None }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -836,6 +954,9 @@ mod tests {
         assert_eq!(found, [(33_000, 35_000), (11_000, 13_500)], "newest first");
         assert!(all.iter().all(|w| w["camera"] == 3));
         assert_eq!(all.last().unwrap(), &json!({ "type": "done", "camera": 3, "time": 11_000, "none": false, "said": null, "found": 2, "unnamed": 0 }));
+        // The number of an object says which of the camera's devices sent it, whichever of them are searched.
+        let second = searched(&b, Plan { camera: 3, devices: vec![(1, METADATA.into())], said: None }, (11_000, 13_900)).await;
+        assert_eq!(second[0]["finds"][0]["id"], "1/1");
         // What the role may not play is said with how far it came, and what was found until there is shown.
         b.fake.set(|s| s.locked_before = 20_000);
         let all = searched(&b, plan(&[METADATA]), (11_000, 35_000)).await;

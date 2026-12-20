@@ -311,7 +311,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   // What the cameras recognised, as boxes over the pictures (metaboxes.js).
   const boxes = metadataBoxes({
     cells: () => cells.filter((c) => c.player).map((c) => ({ id: c.cam.id, el: c.mirror?.el || c.player.el, player: c.player })),
-    clock: () => ({ time: session.now(), speed: session.clock.playing ? session.clock.speed : 0 }), searching: () => meta.on });
+    clock: () => ({ time: session.now(), speed: session.clock.playing ? session.clock.speed : 0 }), search: meta });
   // What belongs to a time is on the left, Play under the time in the middle, what is taken out of the system on the right.
   const leftCtl = h('div', { class: 'vw-ctl left' }, said, booksBtn, bookBtn, locksBtn, lockBtn, meta.button, meta.stop);
   const midCtl = h('div', { class: 'vw-ctl mid' }, jumpBtns[0].el, dial.el, jumpBtns[1].el);

@@ -66,7 +66,7 @@ magnifier, left of Play, searches it. What it finds is drawn as green bars on th
 
 1. Show the time you are interested in on the timeline: that is what is searched, 7 days at most.
 2. Press the button and choose **People**, **Vehicles** or **Faces**, and how sure the camera has to be at least. For people
-   you can also choose colours of the clothing.
+   you can also choose colours of the clothing; [more filters](#more-filters) come with what your cameras send.
 3. Press **Search**. The finds appear while it searches, the newest first. **✕** beside the button stops the search, and
    takes it away when it is done.
 
@@ -85,6 +85,29 @@ is shown, only what fits it is green. Boxes are not in snapshots or exports, and
 
 You can run two searches at once, each for 10 minutes at most. A search is written to Activity as "Metadata searched"
 with the cameras and the time.
+
+### More filters
+
+The card shows only the filters used most. **Add filter** adds others, and **✕** beside one removes it. Cameras differ in what they
+say of what they recognise: a filter is offered once a search found something with that information, until you sign out or
+load the page again.
+
+| | At first | With **Add filter** |
+| --- | --- | --- |
+| People | Colours of the upper and lower clothing | Age, height, gender, face seen, hair, beard, mustache, sideburns, glasses, hat, helmet, mask, clothing (sleeves, style, pattern), shoes, gloves, scarf, bag, and the colours of these |
+| Faces | | Age, gender, hair, beard, mustache, sideburns, glasses, hat, helmet, mask |
+| Vehicles | Licence plate, vehicle type, colour | Brand, model, speed in km/h, country, issuer and kind of the plate |
+| Locations | A latitude and longitude, and how far round it | |
+
+People, faces and vehicles can be filtered by location too, where a camera sends their position.
+
+- A find has to fit every filter you set; of several values in one filter, one is enough. What a camera did not say of a
+  find, it has not: with **Gender** set, people without a gender are left out.
+- A licence plate, brand or model is found by a part of it; spaces and dashes do not matter. All readings of a plate count.
+- **Locations** beside the kinds is where a camera itself was, for cameras that move and send it, or something with a
+  position and no kind.
+
+These are the fields of Milestone's own metadata search. How well they work is up to the camera that sends them.
 
 ## Evidence locks
 

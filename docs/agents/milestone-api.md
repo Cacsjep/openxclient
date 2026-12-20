@@ -799,8 +799,13 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   [M] One search for People without filters found exactly the four objects with `Type` `Human`, one of them never above 0.26: the
   likelihood is ignored, as the document says. Four objects with `HumanFace` only were not among the results, though the document
   puts that class under People ([U] why).
-  Our search (`metasearch.rs`) takes the classes and categories of that document with two differences: `Speed` alone makes no vehicle (cameras send it
-  for everything that moves), and faces are a kind of their own. [M] 24 hours of one quiet camera were searched in 0.5 s. [U] busy scenes, several cameras with metadata at once, vehicles.
+  Our search (`metasearch.rs`, `metatraits.rs`) takes every class, category and field of that document, with these differences: `Speed` or a colour alone makes
+  no vehicle (cameras send them for everything that moves); faces are a kind of their own, and an object named as person and face is a person whose face was seen;
+  an object counts for one kind, the surest, not for several; the position of an object with a class can be searched too. [U] Of the fields only class, sureness
+  and clothing colours were seen from a camera; the rest is built from the document and tested with made-up packets.
+  [D] Its traps: the height of `Property` is centimetres in its table and metres in its example (up to 3 is taken for metres); `Speed` is metres a second; the
+  style of trousers is spelt `FornalPants`; clothes, vehicles and hair have each their own list of colours; a licence plate comes in three ways (`LicensePlateInfo`,
+  `Property`, the AXIS event `ALPV.AllPlates`); `NavigationalData` is where the camera itself was. [M] 24 hours of one quiet camera were searched in 0.5 s. [U] busy scenes, several cameras with metadata at once, vehicles.
   `saveSearches` of Config REST (with `FindSaveSearches`, `GetSaveSearch`, `UpdateSaveSearch`) only keeps Smart Client's saved searches and runs none.
   What may follow: `docs\plans\metadata-search.md`.
 - [M] The recorder does not pace: the relay does. Above 4×, in reverse and while the timeline is
