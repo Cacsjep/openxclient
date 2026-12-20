@@ -978,7 +978,7 @@
   .vw-said { flex: 1; min-width: 0; font-size: 12px; color: var(--sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vw-line { min-height: 37px; }
   /* The span for an export: its two marks and the button, and the list of the exports. */
-  .vw-export { display: flex; align-items: center; gap: 4px; flex: none; margin-left: 8px; padding-left: 12px; border-left: 1px solid var(--sep); }
+  .vw-export { display: flex; align-items: center; gap: 4px; flex: none; }
   .vw-export .pill.icon.on { color: var(--blue); }
   .vw-exp { position: relative; flex: none; }
   .vw-exp.busy::after { display: none; }

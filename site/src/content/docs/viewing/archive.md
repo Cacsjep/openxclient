@@ -94,8 +94,8 @@ The recording server fetches them while you go on: the round button of the tasks
 Milestone works on it, and the timeline shows the recordings when they are there. A camera that was refused is named with why; how each ended is in
 Activity, for administrators.
 
-The button is there where your role has **Retrieve remote recordings** on the camera, and greyed while the camera is
-offline: nothing can be fetched from it then. Whether the camera has recordings
+The button is there where your role has **Retrieve remote recordings** on the camera, and greyed while every camera
+shown is offline. A camera that is offline is greyed in the dialog: nothing can be fetched from it then. Whether the camera has recordings
 for the span is for the camera to say: the recording server fetches what is there.
 
 ## The control row

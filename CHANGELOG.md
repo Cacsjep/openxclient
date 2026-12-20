@@ -15,6 +15,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Fixed
 
+- **Retrieve from camera**: A camera that is offline no longer keeps you from retrieving from the others shown.
+- **View cones on geographic maps**: The dots of a cone show only when you are near enough to use them.
 - **Lock evidence**: The cameras are a list with one a line, as in an export.
 - **Archive buttons**: The Export button is no longer cut off at some window widths, and the time of the timeline is in the middle of the pictures.
 

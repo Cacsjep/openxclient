@@ -15,10 +15,10 @@ export function faces(names, most = 7) {
 
 /**
  * The cameras of an export, an evidence lock or a retrieval: one a line with a small tick, the first one ticked, in a list of its
- * own height that scrolls; a name too long for the line is cut, whole in the tip. `.el` is null with one camera only, `.ids()` the ticked ones.
+ * own height that scrolls; a name too long for the line is cut, whole in the tip. One with `off` (a word why) is greyed and cannot be ticked. `.el` is null with one camera only, `.ids()` the ticked ones.
  */
 export function cameraTicks(cameras) {
-  const picks = cameras.length > 1 ? cameras.map((c, i) => h('ak-check', { class: 'small', checked: i === 0 || null, dataset: { id: c.id }, 'data-tip': c.name }, h('span', { class: 'nm' }, c.name))) : [];
+  const picks = cameras.length > 1 ? cameras.map((c, i) => h('ak-check', { class: 'small', checked: (i === 0 && !c.off) || null, disabled: !!c.off, dataset: { id: c.id }, 'data-tip': c.name }, h('span', { class: 'nm' }, c.name), c.off ? h('span', { class: 'sec' }, c.off) : null)) : [];
   return {
     el: picks.length ? h('div', { class: 'cam-ticks' }, h('span', { class: 'cap' }, 'Cameras'), h('div', { class: 'cam-ticks-in', role: 'group', 'aria-label': 'Cameras' }, picks)) : null,
     ids: () => (picks.length ? picks.filter((p) => p.checked).map((p) => p.dataset.id) : cameras.map((c) => c.id)),

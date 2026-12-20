@@ -272,6 +272,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const at = (c) => (geo ? surface.project(c.x, c.y) : [c.x * SIDE, (c.y * SIDE) / aspect]);
   /** How far a view cone reaches, in the units of the overlay (pixels on a map). */
   const reach = (c) => (geo ? c.cone.range / surface.metresPerPixel(c.y) : c.cone.range * SIDE);
+  /** Whether the cone of a camera reaches out of its marker, so that its handles can be taken: on a geographic map only from near. */
+  const coneInReach = (c) => !geo || (surface.isReady() && reach(c) >= 24);
   /** The pixel a pointer is at, in the units of the overlay. */
   const toUnits = (m) => {
     const box = overlay.getBoundingClientRect();
@@ -309,7 +311,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
         if (ev.button !== 0) return;
         ev.preventDefault();
         ev.stopPropagation();
-        dragging = true;
+        dragging = coneHeld = true;
         // The handles are drawn again at every move, so the listeners are the window's, not the handle's.
         const move = (m) => {
           const [px, py] = toUnits(m);
@@ -325,7 +327,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
           }
           drawCones();
         };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); dragging = false; lastDrag = performance.now(); ending.delete(up); if (!dead) tell(); };
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); dragging = coneHeld = false; lastDrag = performance.now(); ending.delete(up); if (!dead) { drawCones(); tell(); } };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
         window.addEventListener('pointercancel', up);
@@ -344,6 +346,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     return g;
   }
 
+  let coneHeld = false; // a handle is being dragged: it stays while the cone is made short
+  let coneNear = false; // whether the handles of the chosen cone can be taken: the hint goes by it
   function drawCones() {
     drawAreas();
     handleLayer.replaceChildren();
@@ -367,7 +371,9 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       cones.set(c.id, { sig, g });
     }
     for (const [id, { g }] of cones) if (!still.has(id)) { g.remove(); cones.delete(id); }
-    if (editing && chosen?.cone && ready) handleLayer.append(handlesEl(chosen));
+    const near = !!chosen?.cone && ready && coneInReach(chosen);
+    if (editing && chosen?.cone && ready && (near || coneHeld)) handleLayer.append(handlesEl(chosen));
+    if (near !== coneNear) { coneNear = near; setHint(); }
     const area = selArea();
     if (editing && area && !drawTool && ready) handleLayer.append(areaHandles(area));
   }
@@ -862,7 +868,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
 
   function cameraPanel(c) {
     const kind = h('ak-select', { label: 'Kind', value: c.kind }, CAMERA_KINDS.map(([v, t]) => h('option', { value: v }, t)));
-    const showCone = h('ak-check', { checked: c.cone ? true : null }, 'Show the view cone');
+    const showCone = h('ak-check', { checked: c.cone ? true : null }, geo ? 'Show the view cone (zoom in to see it)' : 'Show the view cone'); // metres on a map: too small to see from far
     kind.addEventListener('change', () => {
       const was = defaultAngle(c.kind);
       c.kind = kind.value;
@@ -1155,7 +1161,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       : drawTool === 'rect' ? 'Drag from one corner to the opposite one. Esc cancels.'
         : drawTool === 'circle' ? 'Drag from the middle to the edge. Esc cancels.'
           : selected?.type === 'area' && editing ? 'Drag the shape to move it, the dots to change it. The arrow keys move it, Delete removes it.'
-            : selCamera()?.cone ? 'The middle of the arc lengthens, its end widens, the dot beyond turns.'
+            : selCamera()?.cone && !coneInReach(selCamera()) ? 'Zoom in on the camera to see and change its view cone.'
+              : selCamera()?.cone ? 'The middle of the arc lengthens, its end widens, the dot beyond turns.'
               : editing && !selected && !ITEM_LISTS.some((k) => items[k].length) ? `Drag cameras from the tree onto the ${geo ? 'map' : 'plan'}, or add something with the plus on the left.` : '';
     hint.hidden = !text;
     hint.replaceChildren(...(text ? [icon('info'), text] : []));

@@ -53,7 +53,7 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 6. The plus also adds links, inputs, outputs, events and other items, and saves the position in sight under a
    name. **Draw an area** draws a polygon, a rectangle or a circle.
 7. A press on an item opens its settings on the right: the icon, the side its name stands on, the map or saved position a link opens, the name and
-   colour of an area. The view cone of a camera is dragged by its dots: length, width and direction. The arrow keys move the chosen item, **Delete** removes it.
+   colour of an area. The view cone of a camera is dragged by its dots: length, width and direction. On a geographic map zoom in until you see it. The arrow keys move the chosen item, **Delete** removes it.
 8. A floor plan opens as a whole. To open it closer, zoom and move it, press **Default view** on the left and choose
    **Use what is in sight as the default**.
 9. Press **Save**.

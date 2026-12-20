@@ -1834,8 +1834,10 @@ export function mountViewing({ tools, target = '', configure = null }) {
     booksBtn.hidden = !bookCams().length;
     lockBtn.hidden = !(mode === 'archive' && session && lineCam && line?.lockRights(lineCam)?.add);
     retrieveBtn.hidden = !(mode === 'archive' && session && lineCam && retrievable.get(lineCam) === true);
-    retrieveBtn.disabled = isOffline(lineCam);
-    retrieveBtn.dataset.tip = retrieveBtn.disabled ? 'Retrieve from camera: the camera is offline' : 'Retrieve from camera…';
+    // One camera that is offline keeps nobody from retrieving from the others: only all of them do.
+    const shownCams = cells.map((c) => c.cam?.id).filter(Boolean);
+    retrieveBtn.disabled = shownCams.length > 0 && shownCams.every(isOffline);
+    retrieveBtn.dataset.tip = retrieveBtn.disabled ? `Retrieve from camera: ${shownCams.length > 1 ? 'all cameras shown are' : 'the camera is'} offline` : 'Retrieve from camera…';
     if (mode === 'archive' && session && lineCam && !retrievable.has(lineCam)) askRetrievable(lineCam);
     paintLocks();
     line?.marks(cam ? marks.from : null, cam ? marks.to : null);
@@ -1903,11 +1905,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
     mayRetrieve(id).then((may) => { if (dead) return; if (may === null) retrievable.delete(id); else { retrievable.set(id, may); paintMarks(); } });
   }
   async function addRetrieve() {
-    if (!session || !lineCam || retrievable.get(lineCam) !== true || isOffline(lineCam)) return;
+    if (!session || !lineCam || retrievable.get(lineCam) !== true) return;
     const span = firstSpan(marks, Math.round(line ? line.centre() : session.now()));
-    // The cameras shown beside it may be ticked too, as in an export; one Milestone said no to or that is offline is left out, the service asks each.
-    const others = cells.map((c) => c.cam).filter((c) => c && c.id !== lineCam && retrievable.get(c.id) !== false && !isOffline(c.id));
-    if ((await retrieveDialog({ camera: camOf(lineCam), others, ...span })) !== 'saved' || dead) return;
+    // The cameras shown beside it may be ticked too, as in an export; one Milestone said no to is left out, one that is offline stands greyed; the service asks each.
+    const others = cells.map((c) => c.cam).filter((c) => c && c.id !== lineCam && retrievable.get(c.id) !== false);
+    const named = (c) => ({ id: c.id, name: c.name, off: isOffline(c.id) ? 'offline' : '' });
+    if ((await retrieveDialog({ camera: named(camOf(lineCam)), others: others.map(named), ...span })) !== 'saved' || dead) return;
     // The recording server fetches them meanwhile: the timeline is read again a few times while it may.
     retrieveTimers.forEach(clearTimeout);
     retrieveTimers = [15000, 60000, 180000].map((wait) => setTimeout(() => { if (!dead) line?.reload(); }, wait));
