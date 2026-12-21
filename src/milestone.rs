@@ -1022,7 +1022,68 @@ struct How {
     draft: bool,
     /// A 404 is an answer the caller expects ("not known"): detail in the log, not a warning.
     missing_ok: bool,
+    /// A list is wanted whole: where the answer of a GET says that more follows, the further pages are
+    /// read too (`further_pages`). Not for a caller that pages by itself (`page_of`, `poll`).
+    whole: bool,
 }
+
+/// Where the answer of a list says that more of it follows (`_links.next`; [M] for alarms and events,
+/// 6.16, 6.14: null on the last page), as it stands there. An error: it says so in a form nobody has seen.
+fn next_of(answer: &Value) -> Result<Option<&str>, MsError> {
+    match &answer["_links"]["next"] {
+        Value::Null => Ok(None),
+        Value::String(next) if next.is_empty() => Ok(None),
+        Value::String(next) => Ok(Some(next)),
+        _ => Err(MsError::new("Milestone gave a part of a list and named the rest in a way OpenXClient does not know, so the list was not read.")),
+    }
+}
+
+/// The path of the further page `next` names, for a list asked as `asked` at `base`: only when it leads to
+/// the same server and the same list with nothing changed but `page` and `size`. Anything else is not followed.
+fn next_path(base: &str, asked: &str, next: &str) -> Option<String> {
+    const REST: &str = "/api/rest/v1/";
+    // The whole address of this server, or the path at it.
+    let at_server = match next.get(..base.len()) {
+        Some(server) if server.eq_ignore_ascii_case(base) => next.get(base.len()..)?,
+        _ if next.starts_with('/') && !next.starts_with("//") => next,
+        _ => return None,
+    };
+    let rest = at_server.get(..REST.len()).filter(|rest| rest.eq_ignore_ascii_case(REST)).and_then(|_| at_server.get(REST.len()..))?;
+    let parts = |path: &str| -> (String, Vec<(String, String)>) {
+        let (resource, query) = path.split_once('?').unwrap_or((path, ""));
+        let decoded = |text: &str| percent_decoded(text).to_lowercase();
+        let mut pairs: Vec<(String, String)> = query.split('&').filter(|pair| !pair.is_empty()).map(|pair| pair.split_once('=').unwrap_or((pair, ""))).map(|(key, value)| (decoded(key), decoded(value))).collect();
+        pairs.sort();
+        (resource.trim_matches('/').to_lowercase(), pairs)
+    };
+    let ((list, wanted), (named, mut got)) = (parts(asked), parts(rest));
+    got.retain(|(key, _)| key != "page" && key != "size");
+    (list == named && wanted == got && path_ok(rest)).then(|| rest.to_string())
+}
+
+/// `%41` as `A`; what is no such pair of digits stays as it is.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while at < bytes.len() {
+        let pair = bytes.get(at + 1..at + 3).and_then(|pair| std::str::from_utf8(pair).ok()).and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[at], pair) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The upper end of a list read in pages: generous for a system of 20,000 cameras, and an end all the same.
+const PAGES_AT_MOST: usize = 500;
+const LISTED_AT_MOST: usize = 500_000;
 
 fn ensure_success(result: &Value, what: &str) -> Res<()> {
     match result["result"]["state"].as_str() {
@@ -1445,10 +1506,57 @@ impl Milestone {
     /// how often it was tried again, under the id of the request of the page that caused it.
     async fn send(&self, method: Method, path: &str, body: Option<Value>, accept_params: bool) -> Res<Value> {
         let again = may_repeat(&method, path);
-        self.go(method, path, body, How { params: accept_params, again, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, body, How { params: accept_params, again, quiet: false, silent: false, draft: false, missing_ok: false, whole: true }, "").await
     }
 
+    /// One request, and for a list that is wanted whole the further pages Milestone names.
     async fn go(&self, method: Method, path: &str, body: Option<Value>, how: How, note: &str) -> Res<Value> {
+        let whole = how.whole && method == Method::GET;
+        let first = self.go_once(method, path, body, how, note).await?;
+        if whole && first["array"].is_array() { self.further_pages(path, first, how, note).await } else { Ok(first) }
+    }
+
+    /// The pages after the first one of the list `path`, each a request like any other (the same login, slots,
+    /// breaker, time limit and tries), until Milestone names no further one: the caller gets the whole `array`.
+    /// A page that fails, a further page that is not of this list at this server, one named twice, or more
+    /// than `PAGES_AT_MOST` pages or `LISTED_AT_MOST` items: an error, never a part of the list as the whole.
+    /// [U] whether Config REST pages a configuration list at all (6.2): the first list that needed it says so in the log.
+    async fn further_pages(&self, path: &str, mut first: Value, how: How, note: &str) -> Res<Value> {
+        let Some(mut next) = next_of(&first)?.map(str::to_string) else { return Ok(first) };
+        let list = path.split('?').next().unwrap_or(path).to_string();
+        let mut items = first["array"].as_array_mut().map(std::mem::take).unwrap_or_default();
+        let mut pages = 1;
+        let failed = |pages: usize, why: &str| {
+            crate::error!("a list of Milestone was not read to its end and is not used {} pages={pages} {} {}", crate::log::kv("list", &list), crate::log::kv("why", why), self.tag());
+            MsError::new(format!("Milestone gave only a part of the list ({list}), and the rest could not be read: {why}."))
+        };
+        loop {
+            let Some(follow) = next_path(&self.base, path, &next) else { return Err(failed(pages, "the further page it names is not of this list at this server")) };
+            if pages >= PAGES_AT_MOST || items.len() >= LISTED_AT_MOST {
+                return Err(failed(pages, "it has more pages or items than OpenXClient reads of one list"));
+            }
+            let mut page = self.go_once(Method::GET, &follow, None, how, note).await?;
+            let mut got = page["array"].as_array_mut().map(std::mem::take).unwrap_or_default();
+            pages += 1;
+            let more = next_of(&page)?.map(str::to_string);
+            // An empty page ends the list, whatever it names.
+            if got.is_empty() {
+                break;
+            }
+            items.append(&mut got);
+            match more {
+                Some(again) if again == next => return Err(failed(pages, "the same further page was named twice")),
+                Some(further) => next = further,
+                None => break,
+            }
+        }
+        crate::info!("a list of Milestone came in pages {} pages={pages} items={} {}", crate::log::kv("list", &list), items.len(), self.tag());
+        first["array"] = Value::Array(items);
+        first["_links"]["next"] = Value::Null;
+        Ok(first)
+    }
+
+    async fn go_once(&self, method: Method, path: &str, body: Option<Value>, how: How, note: &str) -> Res<Value> {
         if !path_ok(path) {
             crate::error!("{method} {} not sent: not an address this service builds {}", crate::log::kv("path", &cut(path)), self.tag());
             return Err(MsError::new("The address of this request is not one OpenXClient sends, so it was not sent."));
@@ -1645,7 +1753,7 @@ impl Milestone {
     /// As `call`, for a request that does no harm when it goes out twice (a device into a group,
     /// or out of it): tried again after a fault of Milestone, like reading is.
     pub(crate) async fn call_again(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
-        self.go(method, path, body, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, body, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// A request that must not go out twice (adding a hardware): sent once, and again only when the
@@ -1653,33 +1761,39 @@ impl Milestone {
     /// Milestone said about it only as far as it is its own sentence, and the error it gives (and
     /// the line in the log) has every secret of the body taken out, should Milestone have repeated one.
     pub(crate) async fn call_once(&self, method: Method, path: &str, body: Value) -> Res<Value> {
-        self.go(method, path, Some(body), How { params: false, again: false, quiet: true, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, Some(body), How { params: false, again: false, quiet: true, silent: false, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// A change that must not go out twice (a comment on an alarm would stand twice in its
     /// history), and that carries no login: sent once, and again only when the token had run out.
     pub(crate) async fn change_once(&self, method: Method, path: &str, body: Value) -> Res<Value> {
-        self.go(method, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// A request to Milestone's template of a rule or an alarm definition (`POST rules?definitions`):
     /// its 400 with `params` (what it still asks for, with `definitions` and an `error`) is the
     /// answer, as is a 201 when the body was complete. Sent once: it may create.
     pub(crate) async fn template(&self, path: &str, body: Value) -> Res<Value> {
-        self.go(Method::POST, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: true, missing_ok: false }, "").await
+        self.go(Method::POST, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: true, missing_ok: false, whole: false }, "").await
     }
 
     /// Reads how far a task is while it is followed, several times a second, or what changed of the
     /// alarms, every few seconds: detail in the log. Whoever asks says what went wrong. Not sent
     /// again after a fault of Milestone: the next reading comes anyway.
+    /// One page of a list whose caller pages by itself (`page`, `size` in `path`; alarms, the event log):
+    /// what Milestone answers, with its `_links`, and nothing read beyond it.
+    pub(crate) async fn page_of(&self, path: &str) -> Res<Value> {
+        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, "").await
+    }
+
     pub(crate) async fn poll(&self, path: &str) -> Res<Value> {
-        self.go(Method::GET, path, None, How { params: false, again: false, quiet: true, silent: true, draft: false, missing_ok: false }, "").await
+        self.go(Method::GET, path, None, How { params: false, again: false, quiet: true, silent: true, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// Reads something that may well not exist (the name of an event type a rule names): a 404
     /// is detail in the log, as the caller takes it for "not known".
     pub(crate) async fn look_up(&self, path: &str) -> Res<Value> {
-        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: true }, "").await
+        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: true, whole: false }, "").await
     }
 
     async fn get(&self, path: &str) -> Res<Value> {
@@ -2209,7 +2323,7 @@ impl Milestone {
     /// are detail, and what went wrong comes back whole (a 403 is not the same as no answer).
     /// None: Milestone answered without values (no overall security for this role or area).
     pub async fn overall_quietly(&self, role_id: &str, namespace: &str) -> Res<Option<BTreeMap<String, String>>> {
-        let how = How { params: true, again: true, quiet: false, silent: true, draft: false, missing_ok: false };
+        let how = How { params: true, again: true, quiet: false, silent: true, draft: false, missing_ok: false, whole: false };
         let node = self.go(Method::POST, &format!("roles/{role_id}?task=ChangeOverallSecurityPermissions"), Some(json!({ "securityNamespace": namespace })), how, "").await?;
         Ok(node["params"].as_object().map(|p| p.iter().filter(|(k, _)| *k != "securityNamespace").map(|(k, v)| (k.clone(), v.as_str().unwrap_or("None").to_string())).collect()))
     }
@@ -2278,7 +2392,7 @@ impl Milestone {
             body["confirm"] = true.into();
         }
         let path = format!("{group_resource}/{group_id}?task={task}");
-        let answer = self.go(Method::POST, &path, Some(body), How { params: true, again: false, quiet: false, silent: false, draft: false, missing_ok: false }, if counts.is_some() { " clear=confirmed" } else { " clear=preview" }).await;
+        let answer = self.go(Method::POST, &path, Some(body), How { params: true, again: false, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, if counts.is_some() { " clear=confirmed" } else { " clear=preview" }).await;
         let answer = answer?;
         let number = |key: &str| answer["params"][key].as_u64().or_else(|| answer["params"][key].as_str().and_then(|n| n.parse().ok())).unwrap_or(0);
         Ok(Cleared { done: !answer["params"].is_object(), devices: number("clearedDeviceCount"), groups: number("clearedGroupCount") })
@@ -2308,7 +2422,7 @@ impl Milestone {
     /// The records of tasks Milestone lists to this login: (id, type, state, cleaned up already).
     /// Measured on 2026 R2: `GET tasks` answers them all in one list, the id under `relations.self`.
     pub async fn task_records(&self) -> Res<Vec<(String, String, String, bool)>> {
-        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
+        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false, whole: true }, "").await?;
         Ok(list(&all).iter().map(|t| (t["relations"]["self"]["id"].as_str().unwrap_or("").to_string(), s(t, "taskType"), s(t, "state"), t["alreadyCleaned"].as_bool().unwrap_or(false))).filter(|t| !t.0.is_empty()).collect())
     }
 
@@ -2316,7 +2430,7 @@ impl Milestone {
     /// type, state and progress, nothing else (a record repeats what it was started with, passwords included).
     /// A record not cleaned up whose state says it ended (`Success`, `Completed`, `Error`, …) is not working any more.
     pub async fn running_tasks(&self) -> Res<Vec<Value>> {
-        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
+        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false, whole: true }, "").await?;
         const ENDED: &[&str] = &["success", "completed", "error", "failed", "stopped", "cancelled", "canceled"];
         Ok(list(&all).iter().filter(|t| !t["alreadyCleaned"].as_bool().unwrap_or(false) && !ENDED.contains(&s(t, "state").to_lowercase().as_str()))
             .map(|t| json!({ "id": crate::models::cut(t["relations"]["self"]["id"].as_str().unwrap_or(""), 64), "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
@@ -2366,7 +2480,7 @@ impl Milestone {
         ids.sort_unstable();
         ids.dedup();
         let read = futures::future::join_all(ids.into_iter().map(|id| async move {
-            let masks = self.go(Method::GET, &format!("effectivePermissions/{id}"), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false }, "").await;
+            let masks = self.go(Method::GET, &format!("effectivePermissions/{id}"), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false, whole: false }, "").await;
             (id, masks.map(|said| masks_of(&said)).map_err(|e| crate::debug!("what {} may edit in the namespace {id} is not known: {}", self.username, e.message)).ok())
         }))
         .await;
@@ -2684,6 +2798,107 @@ impl PlaybackLimit {
 #[cfg(test)]
 mod pace_tests {
     use super::*;
+
+    /// A stand-in whose lists come in pages: `page(path, host)` answers one request for a list.
+    fn paged(page: impl Fn(&str, &str) -> (u16, Value) + Send + 'static) -> (Milestone, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            let host = head.lines().find_map(|l| l.to_lowercase().strip_prefix("host:").map(|h| h.trim().to_string())).unwrap_or_default();
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            seen.lock().unwrap().push(path.clone());
+            let (status, answer) = page(&path, &host);
+            (status, answer.to_string())
+        });
+        (Milestone::new(&ConnectionSettings { server_url: base, username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap(), asked)
+    }
+
+    fn number_of(path: &str) -> usize {
+        path.split(['?', '&']).find_map(|pair| pair.strip_prefix("page=")).and_then(|n| n.parse().ok()).unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn a_list_that_comes_in_pages_is_read_whole_and_in_order() {
+        // Three pages, the further ones named once as a whole address and once as a path.
+        let (client, asked) = paged(|path, host| {
+            let n = number_of(path);
+            let next = match n {
+                0 => json!(format!("http://{host}/api/rest/v1/cameras?disabled&page=1&size=2")),
+                1 => json!("/api/rest/v1/cameras?page=2&size=2&disabled"),
+                _ => Value::Null,
+            };
+            (200, json!({ "array": [{ "id": format!("c{}", n * 2) }, { "id": format!("c{}", n * 2 + 1) }], "_links": { "next": next } }))
+        });
+        let read = client.call(Method::GET, "cameras?disabled", None).await.unwrap();
+        assert_eq!(list(&read).iter().map(|c| c["id"].as_str().unwrap()).collect::<Vec<_>>(), ["c0", "c1", "c2", "c3", "c4", "c5"]);
+        assert!(read["_links"]["next"].is_null());
+        assert_eq!(*asked.lock().unwrap(), ["cameras?disabled", "cameras?disabled&page=1&size=2", "cameras?page=2&size=2&disabled"]);
+        assert!(crate::log::seen().iter().any(|l| l.contains("a list of Milestone came in pages list=cameras pages=3 items=6")), "one line says that a list needed pages");
+        // A reader of the client itself gets the whole list too.
+        asked.lock().unwrap().clear();
+        assert_eq!(client.cameras_all().await.unwrap().len(), 6);
+        assert_eq!(asked.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_list_in_one_page_is_one_request_and_a_caller_that_pages_gets_its_page() {
+        let (client, asked) = paged(|path, _| {
+            let more = path.starts_with("alarms");
+            (200, json!({ "array": [{ "id": "a" }], "_links": { "next": if more { json!("/api/rest/v1/alarms?size=1&page=1") } else { Value::Null } } }))
+        });
+        assert_eq!(list(&client.call(Method::GET, "cameras?disabled", None).await.unwrap()).len(), 1);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Who pages by itself gets the one page it asked for, with what Milestone says of the next.
+        let page = client.page_of("alarms?size=1").await.unwrap();
+        assert_eq!((list(&page).len(), page["_links"]["next"].as_str()), (1, Some("/api/rest/v1/alarms?size=1&page=1")));
+        // So does a poll, and a write is never followed.
+        client.poll("alarms?size=1").await.unwrap();
+        client.call(Method::POST, "alarms?size=1", Some(json!({}))).await.unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["cameras?disabled", "alarms?size=1", "alarms?size=1", "alarms?size=1"]);
+    }
+
+    #[tokio::test]
+    async fn a_further_page_elsewhere_is_not_followed_and_the_list_is_not_used() {
+        for elsewhere in ["http://vms.example/api/rest/v1/cameras?disabled&page=1", "//vms.example/api/rest/v1/cameras?disabled&page=1", "/api/rest/v1/hardware?disabled&page=1", "/api/rest/v1/cameras?page=1", "/api/rest/v1/cameras?disabled&page=1&task=x", "/api/rest/v1/cameras/../roles?disabled&page=1", "cameras?disabled&page=1", "/other/cameras?disabled&page=1"] {
+            let named = elsewhere.to_string();
+            let (client, asked) = paged(move |_, _| (200, json!({ "array": [{ "id": "c0" }], "_links": { "next": named } })));
+            let refused = client.call(Method::GET, "cameras?disabled", None).await.unwrap_err();
+            assert_eq!(refused.message, "Milestone gave only a part of the list (cameras), and the rest could not be read: the further page it names is not of this list at this server.", "{elsewhere}");
+            assert_eq!(asked.lock().unwrap().len(), 1, "{elsewhere}");
+        }
+        assert!(crate::log::seen().iter().any(|l| l.contains(" ERROR ") && l.contains("a list of Milestone was not read to its end and is not used list=cameras")));
+        // A form of the marker nobody has seen: the same.
+        let (client, _) = paged(|_, _| (200, json!({ "array": [{ "id": "c0" }], "_links": { "next": { "href": "/api/rest/v1/cameras?page=1" } } })));
+        assert!(client.call(Method::GET, "cameras", None).await.unwrap_err().message.contains("named the rest in a way OpenXClient does not know"));
+        // The address of this server in another case, and a value written with percent signs, are the same list.
+        assert_eq!(next_path("http://VMS.example", "cameras?name=contains:a%20b&disabled", "http://vms.EXAMPLE/API/REST/v1/Cameras?disabled&name=contains%3Aa%20b&page=3").as_deref(), Some("Cameras?disabled&name=contains%3Aa%20b&page=3"));
+        assert_eq!(next_path("http://vms.example", "cameras", "http://vms.example.evil.example/api/rest/v1/cameras?page=1"), None);
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_and_a_page_that_fails_are_errors_not_a_part_of_the_list() {
+        // The same further page named again and again.
+        let (client, asked) = paged(|_, _| (200, json!({ "array": [{ "id": "c" }], "_links": { "next": "/api/rest/v1/cameras?page=1" } })));
+        assert!(client.call(Method::GET, "cameras", None).await.unwrap_err().message.ends_with("the same further page was named twice."));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        // Always a new one: it ends at the upper end.
+        let (client, asked) = paged(|path, _| (200, json!({ "array": [{ "id": "c" }], "_links": { "next": format!("/api/rest/v1/cameras?page={}", number_of(path) + 1) } })));
+        assert!(client.call(Method::GET, "cameras", None).await.unwrap_err().message.ends_with("it has more pages or items than OpenXClient reads of one list."));
+        assert_eq!(asked.lock().unwrap().len(), PAGES_AT_MOST);
+        // An empty page ends a list, whatever it names.
+        let (client, asked) = paged(|path, _| (200, json!({ "array": if number_of(path) == 0 { json!([{ "id": "c" }]) } else { json!([]) }, "_links": { "next": format!("/api/rest/v1/cameras?page={}", number_of(path) + 1) } })));
+        assert_eq!(list(&client.call(Method::GET, "cameras", None).await.unwrap()).len(), 1);
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        // The second page fails: the caller gets the error, not the first page.
+        let (client, asked) = paged(|path, _| if number_of(path) == 0 { (200, json!({ "array": [{ "id": "c" }], "_links": { "next": "/api/rest/v1/cameras?page=1" } })) } else { (403, json!({ "error": "no" })) });
+        assert_eq!(client.call(Method::GET, "cameras", None).await.unwrap_err().status, Some(403));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        assert!(client.cameras_all().await.is_err());
+    }
 
     #[test]
     fn the_user_name_of_my_milestone_is_a_secret_of_an_online_activation_only() {

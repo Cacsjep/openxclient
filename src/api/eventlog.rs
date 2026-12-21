@@ -143,7 +143,7 @@ fn row(e: &Value, names: &Map<String, Value>) -> Value {
 
 /// One page of Milestone, and whether there is a next one.
 async fn read_page(me: &Me, address: &str) -> Result<(Vec<Value>, bool), MsError> {
-    let v = me.client.call(Method::GET, address, None).await?;
+    let v = me.client.page_of(address).await?;
     Ok((v["array"].as_array().cloned().unwrap_or_default(), v["_links"]["next"].as_str().is_some_and(|n| !n.is_empty())))
 }
 

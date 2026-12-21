@@ -110,6 +110,21 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - Paging, ordering, filters (`page`, `size`, `orderBy`, `name=contains:…`): [U] not used by the code
   for configuration lists and not measured with kept results (alarms use them, 6.16). [M] The full
   camera list of a small system (66 items, 76 KB) took 55 ms without paging.
+- **A list is read whole, in one place** (`Milestone::further_pages`, behind every GET of `call`, `get`, `call_again`
+  and the task list). [U] whether Config REST ever cuts a configuration list into pages, at which size, and that it
+  would name the rest as alarms and events do; the only form the client knows is theirs ([M] 6.14, 6.16):
+  `_links.next`, null on the last page, [C] else a text; [U] whether that text is a whole address or a path (both are
+  taken). So where an answer has an `array` and a `_links.next` that is not null, the client reads on: the next address
+  is followed only when it is this server's `/api/rest/v1/` with the same list and the same query, `page` and `size`
+  aside (compared decoded, without matter of case or order); each page is a request like any other (login, slots,
+  breaker, time limit, tries). It ends at a null or an empty page. A page that fails, a next address elsewhere or in
+  an unknown form, the same one named twice, more than 500 pages or 500,000 items (`PAGES_AT_MOST`, `LISTED_AT_MOST`):
+  the caller gets an error ("Milestone gave only a part of the list (cameras), and the rest could not be read: …."),
+  never a part as the whole, and the log an ERROR line with the list; a list that needed more than one page writes one
+  INFO line (`a list of Milestone came in pages list= pages= items=`). **Who pages by itself** asks with
+  `Milestone::page_of` (the alarm list, the alarm statistics, the event log) or `poll` (changes of alarms, the lookups
+  of alarms): one page as Milestone gave it, with its `_links`. `look_up`, the reads of tasks with values and
+  `effectivePermissions` are no lists and are not followed either.
 - [C] **Load: at most 6 parallel calls** (`MAX_PARALLEL`), one limit for the whole service and every
   user together, served in the order of asking. A burst of hundreds emptied the management server's SQL
   pool. **No login holds more than 4 of the 6** (`PER_LOGIN`; the sessions of one user are one login),

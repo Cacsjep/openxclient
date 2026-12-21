@@ -322,7 +322,7 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     let filter = state_filter(q.get("state").map(String::as_str).unwrap_or("open"))?;
     not_too_often(&me.user, "alarm lists", LISTS_A_MINUTE)?;
     let path = format!("alarms?{filter}&orderBy=desc:time&size={LIST_AT_MOST}");
-    let (read, book, seen) = tokio::join!(me.client.call(Method::GET, &path, None), book(&app, &me), me.sees(&app, false));
+    let (read, book, seen) = tokio::join!(me.client.page_of(&path), book(&app, &me), me.sees(&app, false));
     let read = read.map_err(unreadable)?;
     let all = listed(&read);
     // Nothing changed yet: from a minute ago, by the clock of the service.
