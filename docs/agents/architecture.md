@@ -85,7 +85,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `models.rs` | Shared data types; `moment` (how a moment is written in a sentence, 4.4). |
 | `store.rs` | SQLite (`openxclient.db`, WAL): schema, settings, groups, views, audit, work schedules, open tasks. Writers named `try_…` report a failed write (routes answer 500); every failed write is an ERROR line. |
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
-| `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`; a series that counts, `COUNTED`, has the total of a point as its Count). A chosen camera is answered with its curves alone, without the table of all. |
+| `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times; the points of 30 s at once, the running 5-minute and hourly point of a series kept in memory, `Acc`, and written when its five minutes are over, when statistics are no longer kept and at the stop, `write_running`; `read_rows`, the one place that reads points, adds the running one), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`; a series that counts, `COUNTED`, has the total of a point as its Count). A chosen camera is answered with its curves alone, without the table of all. |
 | `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
 | `recorders.rs` | Recorder side: SOAP login for the recorder token, `server_command` (another call of the management server's `ServerCommandService` with a user's token: bookmarks), recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
@@ -311,7 +311,8 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
 - `statistics.db` (+ WAL files): the statistics (`statistics.rs`), a SQLite file of its own so that its size is its
   own: series, points at 30 s (7 days), 5 minutes (30 days) and an hour (until the size), states of recording servers
   and cameras when they change. At most the size of the setting `statistics` (`{keep, maxMb}`, default on and 1024 MB,
-  100 MB to 100 GB); the oldest days go first. Deleted by "Delete all statistics…".
+  100 MB to 100 GB); the oldest days go first. Deleted by "Delete all statistics…". The 5-minute and hourly point that
+  runs is in memory until its five minutes are over (2.9): a service that is ended hard loses at most those.
 - `openxclient.log` and rotated `openxclient-<day>-<time>.log` (section 2.7).
 - `support\`: a server report waiting for its one download (deleted when read, after 10 minutes, and
   anything left from an earlier run at the first tidy after the start).
@@ -508,7 +509,9 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
-  thread for blocking work; the failover servers are read every 5 minutes (service account) to tell "on failover";
+  thread for blocking work: the points of 30 s with each sample, the 5-minute point of a series and its hour so far
+  once, in one transaction, with the first sample after its five minutes (2.9). When statistics are switched off, and
+  at the stop of the service (the task is dropped with the runtime: `AtTheEnd`), the running points are written; the failover servers are read every 5 minutes (service account) to tell "on failover";
   pruned every 10 minutes. Nothing is asked of Milestone only for statistics but those failover reads.
 - Background work logs with `rid=-`. What repeats is written with `log::trouble(part, key, text)`: WARN
   the first time, DEBUG while it lasts, and `log::recovered` writes one INFO line when it works again
@@ -630,8 +633,9 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Recording servers (`Conn::recorders`) | one | 5 min | changes |
 | Inputs and outputs with their recording servers; what a recording server said of each (`iostatus.rs`) | one; recording server and device | 5 min (a failure: tried again after 30 s); 10 s, 5000 at most | changes, time; dropped at the next request after 10 s |
 | System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched (never while statistics are kept) |
-| Statistics: the window of calls, the running averages of the coarse points, the failover hosts | one; series | 30 s; until their 5-minute or hour is over (`retain` after each sample); 5 min | the sample, time |
-| Statistics: ids of the series, the last state of each recording server and camera | key | 20,000 ids (`SERIES_KEPT`, then started again); states of things there | "Delete all statistics", a state of a thing gone |
+| Statistics: the window of calls, the failover hosts | one | 30 s; 5 min | the sample, time |
+| Statistics: the running 5-minute and hourly point of each series (`Acc`), the whole point with what the file held of it (samples added up, lowest and highest of both, answer times added), not in the file until its five minutes are over; who reads gets it from memory (`read_rows`) | series and fineness | until its five minutes or hour is over: at most two for each series a sample of this hour named | written and forgotten with the first sample of other five minutes (later, or earlier after the clock was set back: each point is written once and read again from the file when it goes on), when statistics are switched off and at the stop; dropped unwritten by "Delete all statistics" and by a hard end |
+| Statistics: ids of the series, the last state of each recording server and camera | key | the ids a sample named within the last hour (`SERIES_FOR`, looked at when the five minutes change; an id forgotten is asked of the file); states of things there | time, "Delete all statistics", a state of a thing gone |
 | Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
 | Archives of every storage for the rule picker (`rules.rs` `ARCHIVES`, in `KEPT`) | login | 1 min | `forget_kept` (below) |
 | Alarm book | login | 5 min, a failure 15 s | `forget_kept` |
