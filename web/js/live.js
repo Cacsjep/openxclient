@@ -908,7 +908,10 @@ export function openLive(row, { onClose = null, log = null, poster = null } = {}
   let live = true;
   let timer = null;
   const view = liveView({ cameraId: row.id, name: row.name, size: 'full', state: row, log, poster });
-  const toViewing = h('button', { class: 'live-go', type: 'button', 'data-tip': 'Recordings, the timeline, snapshots and PTZ of this camera', onclick: () => { const id = row.id; shut?.(); openViewing(`cam/${id}`); } }, icon('cctv'), 'Open as live view tab');
+  const tabOf = (glyph, text, tip, mode = '') => h('button', { class: 'live-go', type: 'button', 'data-tip': tip, onclick: () => { const id = row.id; shut?.(); openViewing(`cam/${id}${mode}`); } }, icon(glyph), text);
+  const toViewing = h('div', { class: 'live-gos' },
+    tabOf('history', 'Open as archive tab', 'The recordings of this camera with the timeline', '/archive'),
+    tabOf('cctv', 'Open as live tab', 'Snapshots, PTZ and views of this camera'));
   const d = h('ak-dialog', { label: row.name || 'Camera', class: 'live-dialog' }, h('div', { class: 'live-large' }, view.el, toViewing));
   const done = () => {
     if (!live) return;

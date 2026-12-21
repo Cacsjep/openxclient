@@ -9,9 +9,9 @@ The Configuration shows cameras live wherever it shows cameras, so you see what 
 - on the page of a **hardware**: all its cameras,
 - on the page of a **camera**: that camera, large.
 
-Press a tile, or a camera in a list, to open it large; **Esc** closes it. The large picture has the button
-**Open as live view tab**: recordings, the timeline, snapshots, PTZ and views are in the
-[Viewing mode](../../viewing/views/).
+Press a tile, or a camera in a list, to open it large; **Esc** closes it. The large picture has two buttons
+that open the camera in a tab of the [Viewing mode](../../viewing/views/): **Open as archive tab** for its recordings with the timeline,
+**Open as live tab** for snapshots, PTZ and views. Without the right to play back, both open it live.
 
 The pictures work as in the Viewing mode: the same way through the service, the same decoding, the same
 messages when there is no picture, the same permission (*View live*) and the same limits. See
