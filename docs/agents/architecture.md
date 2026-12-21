@@ -632,7 +632,7 @@ downloaded" with the options and the size.
   **the password of the service account always, whatever its length**: a long one wherever it stands,
   a shorter one where it stands as a whole word and is not the key of a field; a word ends only where
   a letter, digit or `_` would go on, so "Pw7!x" holds "Pw7!"; also as JSON and as an address write it,
-  `%21`, `+`); **never a user's password**, which is not registered at all; private keys and anything
+  `%21`, `+`, and as the own log writes it inside a quoted value, `log::in_quotes`); **never a user's password**, which is not registered at all; private keys and anything
   shaped like a licence code. CSV cells a spreadsheet would take for a formula (`= + - @`, tab, CR
   first) get a leading apostrophe; the CSV reports of `report.rs` do the same.
 - Anonymised: users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views,

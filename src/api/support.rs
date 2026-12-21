@@ -434,8 +434,9 @@ impl Cleaner {
             };
             value.bytes().map(one).collect()
         };
+        // And as a line of the own log has it inside a quoted value (`said="…"`).
         let mut forms = vec![value.to_string()];
-        for form in [in_json, in_address(true, false), in_address(false, false), in_address(true, true), in_address(false, true)] {
+        for form in [in_json, crate::log::in_quotes(value), in_address(true, false), in_address(false, false), in_address(true, true), in_address(false, true)] {
             if !form.is_empty() && !forms.contains(&form) {
                 forms.push(form);
             }
@@ -1639,6 +1640,12 @@ pub(crate) mod tests {
         let mut c = Cleaner::new(false);
         c.service_password("a\"b\\c d!");
         assert_eq!(c.clean("{\"said\":\"typed a\\\"b\\\\c d! here\"} plain a\"b\\c d! and ?p=a%22b%5Cc%20d%21&q=a%22b%5cc+d%21"), "{\"said\":\"typed *** here\"} plain *** and ?p=***&q=***");
+        // As a line of the own log writes it inside a quoted value: made by the log itself.
+        let line = format!("WARN sync connecting failed {}", crate::log::kv("said", "refused: a\"b\\c d! is wrong"));
+        assert_eq!(c.clean(&line), "WARN sync connecting failed said=\"refused: *** is wrong\"");
+        let mut c = Cleaner::new(false);
+        c.service_password("Pw\"7");
+        assert_eq!(c.clean(&crate::log::kv("said", "typed Pw\"7 here")), "said=\"typed *** here\"");
         // One that is a word: the key of a field stays the key.
         let mut c = Cleaner::new(false);
         c.service_password("admin");

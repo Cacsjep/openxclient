@@ -276,7 +276,12 @@ pub fn kv(key: &str, value: &str) -> String {
     if !value.is_empty() && !value.contains([' ', '"', '=', '\t']) {
         return format!("{key}={value}");
     }
-    format!("{key}=\"{}\"", value.replace('"', "'"))
+    format!("{key}=\"{}\"", in_quotes(value))
+}
+
+/// A value as `kv` writes it between its quotes. Whoever looks for a value in a log line looks for this too.
+pub fn in_quotes(value: &str) -> String {
+    value.replace('"', "'")
 }
 
 /// One line: no line breaks, no control characters.
