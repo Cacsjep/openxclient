@@ -417,6 +417,47 @@ impl Breaker {
     }
 }
 
+/// How long the login of the service is not tried again after Milestone refused it: longer with
+/// every further refusal, the last step again and again.
+const LOGIN_HOLD: [u64; 4] = [60, 120, 300, 600];
+
+/// The login of the service after Milestone refused it (wrong name or password, a new password
+/// first, no role for the Windows account): until when it is not sent again, the step of the next
+/// wait, and what the refusal said. Every try is an entry in Milestone's audit log and enough of
+/// them lock the account, as with the mobile servers (`mobilestatus::Held`). Owned by `Conn`, so
+/// it holds for each client the service makes of its stored login; a session has `gave_up`.
+#[derive(Default)]
+pub(crate) struct LoginHold {
+    refused: std::sync::Mutex<Option<(tokio::time::Instant, usize, MsError)>>,
+}
+
+impl LoginHold {
+    /// Before the login is sent: the refusal again, while it is held.
+    fn enter(&self) -> Res<()> {
+        match self.refused.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some((until, _, why)) if tokio::time::Instant::now() < *until => Err(why.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Milestone refused the login. `server`: for the log.
+    fn refuse(&self, server: &str, why: &MsError) {
+        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        let step = refused.as_ref().map_or(0, |(_, step, _)| (step + 1).min(LOGIN_HOLD.len() - 1));
+        let hold = LOGIN_HOLD[step];
+        *refused = Some((tokio::time::Instant::now() + Duration::from_secs(hold), step, why.clone()));
+        drop(refused);
+        crate::log::trouble("milestone", &format!("login {server}"), &format!("the login of the service was refused by {server}: not sent again for hold_s={hold} {}", crate::log::kv("said", &why.message)));
+    }
+
+    /// The login was taken, or the connection is set anew: the next one goes out at once.
+    pub(crate) fn clear(&self, server: &str) {
+        if self.refused.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+            crate::log::recovered("milestone", &format!("login {server}"), &format!("the login of the service at {server}"));
+        }
+    }
+}
+
 /// Whether what Milestone said is no answer at all: a fault of the server, or its database gave
 /// it no connection (which it says with any status).
 fn no_answer(status: u16, text: &str) -> bool {
@@ -783,6 +824,8 @@ pub struct Milestone {
     /// Milestone refused the login of this session: it is not sent again, so a password that was
     /// changed meanwhile cannot lock the account.
     gave_up: std::sync::atomic::AtomicBool,
+    /// The client of the service's stored login: a refused login is not sent again for a while.
+    hold: Option<std::sync::Arc<LoginHold>>,
     /// Shared with every other client of the same server.
     breaker: std::sync::Arc<Breaker>,
     /// The token, until when it is used, and when it runs out.
@@ -998,6 +1041,12 @@ impl Milestone {
         Ok(client)
     }
 
+    /// The client the service keeps for its stored login (`Conn`): see `LoginHold`.
+    pub(crate) fn held_by(mut self, hold: std::sync::Arc<LoginHold>) -> Milestone {
+        self.hold = Some(hold);
+        self
+    }
+
     /// Why a session whose login was refused is over, for its user.
     pub fn over_because(&self) -> &'static str {
         if self.refresh.is_some() { EXTERNAL_LOGIN_OVER } else { LOGIN_OVER }
@@ -1062,6 +1111,7 @@ impl Milestone {
             share: share_of("service"),
             session: false,
             gave_up: std::sync::atomic::AtomicBool::new(false),
+            hold: None,
             breaker: breaker(settings.server_url.trim().trim_end_matches('/')),
             token: Mutex::new(None),
             namespaces: tokio::sync::OnceCell::new(),
@@ -1130,6 +1180,9 @@ impl Milestone {
                 }
             }
         }
+        if let Some(hold) = &self.hold {
+            hold.enter()?;
+        }
         let ours = if entered { None } else { Some(self.breaker.enter()?) };
         let started = Instant::now();
         let asked = if self.windows { crate::windows_login::TOKEN_PATH } else if self.refresh.is_some() { TOKEN_ENDPOINT } else { "/API/IDP/connect/token" };
@@ -1145,6 +1198,9 @@ impl Milestone {
                 if self.session && (e.bad_login || e.message == crate::windows_login::NO_ROLE) {
                     *kept = None;
                     self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let Some(hold) = self.hold.as_ref().filter(|_| e.bad_login || e.message == crate::windows_login::NO_ROLE) {
+                    hold.refuse(&self.base, &e);
                 }
                 crate::warn!("token {} {} ms={} {}", if refused { "refused" } else { "not renewed" }, self.tag(), started.elapsed().as_millis(), crate::log::kv("said", &e.message));
                 return Err(e);
@@ -1174,7 +1230,11 @@ impl Milestone {
                 }
             }
             crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if new_one { "a new password has to be set first" } else if bad_login && self.is_external() { "the refresh token is no longer taken" } else if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
-            return Err(MsError { message, status: Some(status), bad_login });
+            let e = MsError { message, status: Some(status), bad_login };
+            if let Some(hold) = self.hold.as_ref().filter(|_| bad_login) {
+                hold.refuse(&self.base, &e);
+            }
+            return Err(e);
         }
         let json: Value = serde_json::from_str(&body).map_err(|_| MsError::new("The identity server gave an answer that is not JSON. Is this a Milestone management server?"))?;
         let TokenAnswer { access, refresh } = TokenAnswer::read(&json)?;
@@ -1185,6 +1245,9 @@ impl Milestone {
         let now = access.kept();
         let answer = (now.0.clone(), now.2);
         *kept = Some(now);
+        if let Some(hold) = &self.hold {
+            hold.clear(&self.base);
+        }
         crate::debug!("token renewed {} ms={} expires_in_s={expires}", self.tag(), started.elapsed().as_millis());
         Ok(answer)
     }
@@ -2617,6 +2680,90 @@ mod pace_tests {
             answer(count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, &line)
         });
         (Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap(), asked)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_login_of_the_service_is_held_longer_each_time_up_to_ten_minutes() {
+        let hold = LoginHold::default();
+        let refusal = MsError { message: "Wrong user name or password".into(), status: Some(400), bad_login: true };
+        assert!(hold.enter().is_ok());
+        for wait in [60, 120, 300, 600, 600] {
+            hold.refuse("https://vms.example", &refusal);
+            tokio::time::advance(Duration::from_secs(wait - 1)).await;
+            let said = hold.enter().unwrap_err();
+            assert!(said.message == refusal.message && said.bad_login && said.status == Some(400), "after {wait} s less one: {said:?}");
+            tokio::time::advance(Duration::from_secs(1)).await;
+            assert!(hold.enter().is_ok(), "after {wait} s");
+        }
+        // A login that was taken starts from the first step.
+        hold.clear("https://vms.example");
+        hold.refuse("https://vms.example", &refusal);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(hold.enter().is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_service_does_not_send_a_refused_login_again_until_its_hold_is_over() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        // What the identity server says to the login: 0 refuses it, 1 has a fault, 2 takes it.
+        let (says, logins) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicUsize::new(0)));
+        let (s, l) = (says.clone(), logins.clone());
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            if !head.lines().next().unwrap_or("").contains("/API/IDP/connect/token") {
+                return (200, "{\"array\":[]}".into());
+            }
+            l.fetch_add(1, SeqCst);
+            match s.load(SeqCst) {
+                0 => (400, "{\"error\":\"invalid_grant\"}".into()),
+                1 => (500, "{}".into()),
+                _ => (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into()),
+            }
+        });
+        let settings = ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() };
+        let hold = std::sync::Arc::new(LoginHold::default());
+        let client = Milestone::new(&settings).unwrap().held_by(hold.clone());
+        // Refused once: every further call says the same, also of another client of the service, and asks nobody.
+        let first = client.get("sites").await.unwrap_err();
+        assert!(first.bad_login && first.message == "Wrong user name or password", "{first:?}");
+        let other = Milestone::new(&settings).unwrap().held_by(hold.clone());
+        for _ in 0..3 {
+            assert_eq!(client.get("sites").await.unwrap_err().message, first.message);
+            assert_eq!(other.token(true).await.unwrap_err().message, first.message);
+        }
+        assert_eq!(logins.load(SeqCst), 1);
+        // After a minute one try goes out; refused again, the next comes after two.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        assert!(client.get("sites").await.is_err() && client.get("sites").await.is_err());
+        assert_eq!(logins.load(SeqCst), 2);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        assert!(client.get("sites").await.is_err());
+        assert_eq!(logins.load(SeqCst), 2);
+        // The password was put right at Milestone: the first try after the hold is taken, and nothing is held any more.
+        says.store(2, SeqCst);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::time::resume();
+        assert!(client.get("sites").await.is_ok());
+        assert_eq!(logins.load(SeqCst), 3);
+        assert!(hold.enter().is_ok() && hold.refused.lock().unwrap().is_none());
+        // A fault of the identity server is no refusal: the breaker counts it, the login is asked again.
+        says.store(1, SeqCst);
+        assert!(client.token(true).await.is_err() && client.token(true).await.is_err());
+        assert_eq!(logins.load(SeqCst), 5);
+        assert!(hold.refused.lock().unwrap().is_none());
+        // Nor is a server that does not answer at all.
+        let nowhere = Milestone::new(&ConnectionSettings { server_url: "http://127.0.0.1:1".into(), ..settings.clone() }).unwrap().held_by(hold.clone());
+        assert!(nowhere.token(true).await.unwrap_err().status.is_none());
+        assert!(hold.refused.lock().unwrap().is_none());
+        // A client that is not the service's own (a check of typed settings) asks each time.
+        says.store(0, SeqCst);
+        let typed = Milestone::new(&settings).unwrap();
+        assert!(typed.token(true).await.is_err() && typed.token(true).await.is_err());
+        assert_eq!(logins.load(SeqCst), 7);
     }
 
     #[tokio::test]

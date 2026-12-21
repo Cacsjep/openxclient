@@ -123,6 +123,8 @@ pub struct Conn {
     /// The settings in use: the login of the service.
     settings: RwLock<Option<ConnectionSettings>>,
     state: RwLock<ConnState>,
+    /// A login Milestone refused is not sent again for a while, whichever client of the service asks.
+    login_hold: Arc<crate::milestone::LoginHold>,
     directory: Directory,
     /// The recording servers with their addresses. Not part of `cache`: that is read again on
     /// every reload of the page, and these only when something asks for them.
@@ -136,7 +138,7 @@ pub struct Conn {
 
 impl Conn {
     pub fn new(store: Arc<Store>) -> Conn {
-        Conn { store, client: RwLock::new(None), settings: RwLock::new(None), state: RwLock::new(ConnState::default()), directory: Directory::default(), recorders: Mutex::new(None), recorders_stale: AtomicBool::new(true), changes: std::sync::atomic::AtomicU64::new(0), refused_shifts: Default::default() }
+        Conn { store, client: RwLock::new(None), settings: RwLock::new(None), state: RwLock::new(ConnState::default()), login_hold: Default::default(), directory: Directory::default(), recorders: Mutex::new(None), recorders_stale: AtomicBool::new(true), changes: std::sync::atomic::AtomicU64::new(0), refused_shifts: Default::default() }
     }
 
     pub fn client(&self) -> Option<Arc<Milestone>> {
@@ -181,7 +183,7 @@ impl Conn {
     /// Connects with the stored settings, if there are any.
     pub async fn connect_stored(&self) -> bool {
         match self.store.connection() {
-            Some(settings) => self.connect(settings).await.is_ok(),
+            Some(settings) => self.try_connect(settings).await.is_ok(),
             None => {
                 if self.settings().is_none() {
                     self.report_error(Some("No connection configured.".into()));
@@ -191,10 +193,16 @@ impl Conn {
         }
     }
 
-    /// Tries these settings and, when the server answers, uses them from now on.
+    /// Tries these settings and, when the server answers, uses them from now on. Somebody set
+    /// them just now: a login that was refused before is no reason to wait.
     pub async fn connect(&self, settings: ConnectionSettings) -> Result<(), MsError> {
+        self.login_hold.clear(settings.server_url.trim().trim_end_matches('/'));
+        self.try_connect(settings).await
+    }
+
+    async fn try_connect(&self, settings: ConnectionSettings) -> Result<(), MsError> {
         let attempt = async {
-            let client = Milestone::new(&settings)?;
+            let client = Milestone::new(&settings)?.held_by(self.login_hold.clone());
             let (name, version) = client.site().await?;
             Ok::<_, MsError>((client, name, version))
         };
@@ -364,6 +372,27 @@ mod tests {
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         directory.roles(&client, 3).await.unwrap();
         assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn the_stored_login_milestone_refused_is_not_sent_at_every_try_to_connect_but_new_settings_are() {
+        let logins = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = logins.clone();
+        let base = crate::recorders::tests::stand_in(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            (400, "{\"error\":\"invalid_grant\"}".into())
+        });
+        let settings = ConnectionSettings { server_url: base, username: "service".into(), password: Some("old".into()), ..Default::default() };
+        let store = crate::recorders::tests::temp_store("loginhold");
+        store.save_connection(&settings).unwrap();
+        let conn = Conn::new(store);
+        for _ in 0..3 {
+            assert!(!conn.connect_stored().await);
+        }
+        assert_eq!((logins.load(Ordering::SeqCst), conn.state().last_error.as_deref()), (1, Some("Wrong user name or password")));
+        // Somebody set the connection: that goes out at once.
+        assert!(conn.connect(settings).await.is_err());
+        assert_eq!(logins.load(Ordering::SeqCst), 2);
     }
 
     #[test]

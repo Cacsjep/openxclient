@@ -125,6 +125,14 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   503 with `retryIn` at once and `GET /api/status` has `milestoneWait`. Its state and the client's
   figures (calls, failures, longest wait for a slot) are in the server report. Do not add retry loops
   around it.
+- **A refused login of the service is held** (`LoginHold` in `milestone.rs`, owned by `Conn`, so it holds for every client the
+  service makes of its stored login): after the identity server refused it (`invalid_grant`: wrong name or password, an
+  account that is locked, `ChangePassword`; a Windows account that is refused or has no role) it is not sent again for 1
+  minute, then 2, 5 and at most 10; meanwhile every call that needs a token fails at once with the sentence of the refusal,
+  and nothing is asked. After the hold one login goes out; one that is taken ends it. A fault of the server and no answer
+  start no hold (the breaker's). Setting the connection (first setup, the Connection page: `Conn::connect`) starts without
+  a hold; the tries of the worker with the stored settings (`connect_stored`) keep it. Said once when it starts and once
+  when it works again (`log::trouble`, key `login <server>`). A user's session is over at its first refusal instead (`gave_up`).
 - [M] A management server out of breath (its database connections used up) answers nothing for a minute
   per request and then HTTP 500 with an HTML page; `error_text` turns such a page into "the server
   answered with an error page: <its title>".
