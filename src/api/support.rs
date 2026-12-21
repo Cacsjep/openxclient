@@ -1165,7 +1165,13 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     });
 
     // ---- what OpenXClient keeps itself
-    let audit = app.store.audit_since(&since.with_timezone(&chrono::Utc).to_rfc3339());
+    // The long readings of the own database (the activity, the check of the file), not in the thread of the requests.
+    let long = |read: Box<dyn FnOnce(&crate::store::Store) -> (Vec<crate::models::AuditEntry>, String) + Send>| {
+        let store = app.store.clone();
+        async move { tokio::task::spawn_blocking(move || read(&store)).await.unwrap_or_else(|e| (vec![], format!("not read: {e}"))) }
+    };
+    let from = since.with_timezone(&chrono::Utc).to_rfc3339();
+    let (audit, described) = long(Box::new(move |store| (store.audit_since(&from), store.describe()))).await;
     let mut activity = vec![vec!["time".to_string(), "user".into(), "action".into(), "ok".into(), "request".into(), "detail".into()]];
     for a in &audit {
         cleaner.name("user", &a.user);
@@ -1214,7 +1220,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         // What Milestone no longer has (a camera that was removed, a role that was deleted) is still
         // named by Activity and the log: those names are learned from Activity of the last year.
         let year = (now - chrono::Duration::days(365)).with_timezone(&chrono::Utc).to_rfc3339();
-        for a in app.store.audit_since(&year) {
+        for a in long(Box::new(move |store| (store.audit_since(&year), String::new()))).await.0 {
             cleaner.name("user", &a.user);
             // Why a write failed is no part of what it was about.
             for name in named_in(&a.action, if a.success { &a.detail } else { super::without_why(&a.detail) }) {
@@ -1222,7 +1228,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
             }
         }
     }
-    let db = format!("{}\nFile: {} bytes (with its write-ahead log: {} bytes)\n\n{}", data.join("openxclient.db").display(), std::fs::metadata(data.join("openxclient.db")).map(|m| m.len()).unwrap_or(0), std::fs::metadata(data.join("openxclient.db-wal")).map(|m| m.len()).unwrap_or(0), app.store.describe());
+    let db = format!("{}\nFile: {} bytes (with its write-ahead log: {} bytes)\n\n{}", data.join("openxclient.db").display(), std::fs::metadata(data.join("openxclient.db")).map(|m| m.len()).unwrap_or(0), std::fs::metadata(data.join("openxclient.db-wal")).map(|m| m.len()).unwrap_or(0), described);
 
     let files = vec![
         ("system.json".to_string(), pretty(&system)),

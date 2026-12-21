@@ -3153,7 +3153,12 @@ async fn client_log(request: Request) -> R {
 async fn audit(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
     let take = q.get("take").and_then(|t| t.parse().ok()).unwrap_or(100u32).clamp(1, 500);
     let page = q.get("page").and_then(|t| t.parse().ok()).unwrap_or(0u32);
-    let (rows, total) = app.store.audit_page(q.get("q").map(String::as_str).unwrap_or(""), page.saturating_mul(take), take);
+    let (store, search) = (app.store.clone(), q.get("q").cloned().unwrap_or_default());
+    // A search looks through the whole table: not in the thread of the requests.
+    let (rows, total) = tokio::task::spawn_blocking(move || store.audit_page(&search, page.saturating_mul(take), take)).await.unwrap_or_else(|e| {
+        crate::error!("the activity could not be read {}", crate::log::kv("said", &e.to_string()));
+        (vec![], 0)
+    });
     Json(json!({ "rows": rows, "total": total, "page": page, "take": take }))
 }
 

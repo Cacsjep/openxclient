@@ -16,6 +16,13 @@ use crate::win;
 
 pub struct Store {
     db: Mutex<Connection>,
+    /// A second connection to the same file that cannot write, behind a lock of its own: the long
+    /// readings (the activity, `describe`, the measuring of `trim_audit`) go through it, so that no
+    /// write and no short reading waits for them. The file is in WAL mode: it sees what is committed.
+    long: Mutex<Connection>,
+    /// How many entries the activity has: counted once when the file is opened, then kept with every
+    /// entry written and every trimming (the numbers of the entries may have gaps, so they do not say it).
+    audit_rows: std::sync::atomic::AtomicU64,
     /// Held by `editing`.
     edit: Mutex<()>,
     /// Counts the writes of user groups and work schedules, for the pages that show them.
@@ -104,11 +111,18 @@ impl Store {
                 db.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"), []).map_err(|e| format!("Cannot set up the database: {e}"))?;
             }
         }
-        Ok(Store { db: Mutex::new(db), edit: Mutex::new(()), changes: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
+        let long = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
+        let audit_rows = db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
+        Ok(Store { db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The connection of the long readings. It takes time: called from `spawn_blocking`, never in a request's own thread.
+    fn long(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.long.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// A database that broke, for the tests of who reads it.
@@ -233,13 +247,14 @@ impl Store {
         let rid = crate::log::rid();
         // An entry the database does not take is an ERROR line, and the line of the entry follows as ever.
         // The page shows the entry: without the numbers of the operating system, which the log line below keeps.
-        let _ = wrote("an entry of the activity", self.db().execute("INSERT INTO audit(time, action, detail, success, user, rid) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![Utc::now().to_rfc3339(), action, crate::log::without_os_error(detail).as_ref(), success as i32, user, rid]));
+        // Counted under the lock of the write, as the trimming counts under it.
+        let _ = wrote("an entry of the activity", { let db = self.db(); db.execute("INSERT INTO audit(time, action, detail, success, user, rid) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![Utc::now().to_rfc3339(), action, crate::log::without_os_error(detail).as_ref(), success as i32, user, rid]).inspect(|_| { self.audit_rows.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }) });
         crate::log::emit(if success { crate::log::Level::Info } else { crate::log::Level::Warn }, "audit", &format!("{} {} ok={success} {}", crate::log::kv("action", action), crate::log::kv("user", if user.is_empty() { "service" } else { user }), crate::log::kv("detail", detail)));
     }
 
     /// The activity since `since` (RFC 3339), oldest first, for the server report.
     pub fn audit_since(&self, since: &str) -> Vec<AuditEntry> {
-        let db = self.db();
+        let db = self.long();
         let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit WHERE time >= ?1 ORDER BY id")) else { return vec![] };
         q.query_map(params![since], audit_entry).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
@@ -247,7 +262,7 @@ impl Store {
     /// The database as it is, for the server report: its tables with their columns and how many
     /// rows each has, the size of its pages, and what SQLite says about its integrity.
     pub fn describe(&self) -> String {
-        let db = self.db();
+        let db = self.long();
         let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, rusqlite::types::Value>(0)).map(|v| match v { rusqlite::types::Value::Integer(n) => n.to_string(), rusqlite::types::Value::Text(t) => t, other => format!("{other:?}") }).unwrap_or_else(|e| format!("({e})"));
         let mut out = format!("SQLite {}\npage_count {}  page_size {}  freelist_count {}  journal_mode {}\nintegrity_check: {}\n\n", rusqlite::version(), one("PRAGMA page_count"), one("PRAGMA page_size"), one("PRAGMA freelist_count"), one("PRAGMA journal_mode"), one("PRAGMA integrity_check"));
         let tables: Vec<(String, String)> = db.prepare("SELECT name, coalesce(sql, '') FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect())).unwrap_or_default();
@@ -260,11 +275,12 @@ impl Store {
     }
 
     /// One page of the activity, newest first, and how many entries match in all. Every word of
-    /// `search` must be in the action, the detail or the user.
+    /// `search` must be in the action, the detail or the user. Without a search the number is the one
+    /// that is kept; with one the table is looked through.
     pub fn audit_page(&self, search: &str, offset: u32, take: u32) -> (Vec<AuditEntry>, u64) {
         let (filter, words) = audit_filter(search);
-        let db = self.db();
-        let total: u64 = db.query_row(&format!("SELECT count(*) FROM audit {filter}"), rusqlite::params_from_iter(words.iter()), |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
+        let db = self.long();
+        let total: u64 = if filter.is_empty() { self.audit_rows.load(std::sync::atomic::Ordering::Relaxed) } else { db.query_row(&format!("SELECT count(*) FROM audit {filter}"), rusqlite::params_from_iter(words.iter()), |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64) };
         let Ok(mut q) = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit {filter} ORDER BY id DESC LIMIT {take} OFFSET {offset}")) else { return (vec![], total) };
         let rows = q
             .query_map(rusqlite::params_from_iter(words.iter()), audit_entry)
@@ -277,7 +293,7 @@ impl Store {
     /// file written piece by piece, which new entries must not shift.
     pub fn audit_below(&self, search: &str, below: i64, take: u32) -> rusqlite::Result<Vec<AuditEntry>> {
         let (filter, words) = audit_filter(search);
-        let db = self.db();
+        let db = self.long();
         let mut q = db.prepare(&format!("SELECT {AUDIT_COLUMNS} FROM audit {filter} {} id < {below} ORDER BY id DESC LIMIT {take}", if filter.is_empty() { "WHERE" } else { "AND" }))?;
         let rows = q.query_map(rusqlite::params_from_iter(words.iter()), audit_entry)?.collect();
         rows
@@ -293,10 +309,18 @@ impl Store {
             return;
         }
         LAST.store(now, std::sync::atomic::Ordering::Relaxed);
-        let db = self.db();
-        let bytes: i64 = db.query_row("SELECT coalesce(sum(length(time) + length(action) + length(detail) + length(user) + 16), 0) FROM audit", [], |r| r.get(0)).unwrap_or(0);
+        let bytes: i64 = self.long().query_row("SELECT coalesce(sum(length(time) + length(action) + length(detail) + length(user) + 16), 0) FROM audit", [], |r| r.get(0)).unwrap_or(0);
         if bytes > MAX_BYTES {
-            let _ = wrote("the trimming of the activity", db.execute("DELETE FROM audit WHERE id IN (SELECT id FROM audit ORDER BY id LIMIT (SELECT count(*) / 10 FROM audit))", []));
+            self.trim_audit_now();
+        }
+    }
+
+    /// The oldest tenth of the activity goes, and what is left is counted anew.
+    fn trim_audit_now(&self) {
+        let db = self.db();
+        let _ = wrote("the trimming of the activity", db.execute("DELETE FROM audit WHERE id IN (SELECT id FROM audit ORDER BY id LIMIT (SELECT count(*) / 10 FROM audit))", []));
+        if let Ok(rows) = db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)) {
+            self.audit_rows.store(rows.max(0) as u64, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -662,6 +686,43 @@ mod tests {
 
     fn temp(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("oxc-store-{name}-{}.db", Uuid::new_v4().simple()))
+    }
+
+    #[test]
+    fn the_long_readings_have_a_connection_of_their_own_that_cannot_write_and_sees_what_was_written() {
+        let path = temp("long");
+        let store = Store::open(&path).unwrap();
+        // The file is in WAL mode, which is what lets a second connection read beside the writer.
+        assert_eq!(store.db().query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0)).unwrap(), "wal");
+        for n in 0..30 {
+            store.audit("anna", if n % 3 == 0 { "Camera changed" } else { "Role updated" }, &format!("entry {n}"), true);
+        }
+        // An entry that was not taken leaves a gap in the numbers; the oldest tenth goes; the numbers alone would say 29.
+        store.db().execute_batch("INSERT INTO audit(time, action, detail, success, user, rid) VALUES('t', 'a', 'd', 1, 'u', '-'); DELETE FROM audit WHERE id = (SELECT max(id) FROM audit)").unwrap();
+        store.audit("anna", "Role updated", "after the gap", true);
+        store.trim_audit_now();
+        let count = |filter: &str| store.db().query_row(&format!("SELECT count(*) FROM audit {filter}"), [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        // The totals are those a count gives, with a search and without, and a fresh entry is there at once.
+        assert_eq!((store.audit_page("", 0, 5).1, count("")), (28, 28));
+        assert_eq!((store.audit_page("camera", 0, 5).1, store.audit_page("camera", 0, 50).0.len() as u64), (count("WHERE action = 'Camera changed'"), count("WHERE action = 'Camera changed'")));
+        store.audit("anna", "Role updated", "fresh", true);
+        let (page, total) = store.audit_page("", 0, 1);
+        assert_eq!((page[0].detail.as_str(), total, store.audit_since("2000").len(), store.audit_below("", page[0].id, 100).unwrap().len()), ("fresh", 29, 29, 28));
+        assert!(store.describe().contains("audit: 29 row(s)") && store.describe().contains("integrity_check: ok"));
+        // A long reading holds the lock of its own connection, not the one a write needs: a write goes through meanwhile.
+        {
+            let _reading = store.long();
+            assert!(store.db.try_lock().is_ok(), "the connection of the writes is free");
+            store.audit("anna", "Role updated", "while a long reading runs", true);
+            assert_eq!(store.setting("none"), None);
+        }
+        assert_eq!(store.audit_page("", 0, 1).0[0].detail, "while a long reading runs");
+        // It never writes.
+        let refused = store.long().execute("INSERT INTO settings(key, value) VALUES('k', 'v')", []).unwrap_err();
+        assert!(refused.to_string().contains("readonly"), "{refused}");
+        // Opened again, the entries are counted anew.
+        drop(store);
+        assert_eq!(Store::open(&path).unwrap().audit_page("", 0, 1).1, 30);
     }
 
     #[test]

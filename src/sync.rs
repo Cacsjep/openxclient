@@ -323,7 +323,11 @@ impl Worker {
                 }
             }
 
-            store.trim_audit();
+            // Measuring the activity reads all of it: not in a thread that requests run on.
+            let activity = store.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || activity.trim_audit()).await {
+                crate::error!("the activity was not measured {}", crate::log::kv("said", &e.to_string()));
+            }
 
             let next = crate::shifts::duty(&store.work_schedules(), &store.groups(), now).next_change;
             *self.next_change.write().unwrap_or_else(|e| e.into_inner()) = next;
