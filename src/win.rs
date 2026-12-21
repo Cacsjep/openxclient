@@ -779,8 +779,7 @@ fn restricted(flags: &str, own: &str, installed: Option<&str>) -> String {
 
 /// Leaves a file (or a folder with what is in it) to SYSTEM, the Administrators and the account
 /// this process runs as, and to nobody else: nothing is inherited from the folder above any more.
-/// Run by hand on a computer that has the service installed (`--reset-connection`, a key made
-/// anew), the account of that service is named too: it must still read what it finds at its start.
+/// Run by hand on a computer that has the service installed (a key made anew), the account of that service is named too: it must still read what it finds at its start.
 pub fn restrict_to_service(path: &Path) -> Result<(), String> {
     let flags = if path.is_dir() { "OICI" } else { "" };
     let Some((own, _)) = process_user() else { return Err("Windows does not say which account the service runs as".into()) };

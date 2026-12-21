@@ -153,8 +153,8 @@ fn main() {
         println!("  --listen            address and port of the page (also OXC_LISTEN)");
         println!("  --data              folder of the database, the certificate and the log (also OXC_DATA; default %ProgramData%\\OpenXClient)");
         println!("  --http              serve without encryption, for development; the default is HTTPS with tls\\cert.pem and tls\\key.pem of the data folder");
-        println!("  --reset-connection  forget the stored service account, then start: the first setup is asked for again");
-        println!("  --reset-port        forget the port set in the page, then start: the port of --listen is used again");
+        println!("  --reset-connection  forget the stored service account and end: the first setup is asked for again at the next start");
+        println!("  --reset-port        forget the port set in the page and end: the port of --listen is used again at the next start");
         println!("  --open              open the page (or, with docs, the documentation) of the installed service in the browser; for its shortcuts");
         println!("  --service           run as the Windows service {SERVICE_NAME} (set by the installer)");
         return;
@@ -207,6 +207,15 @@ fn run_to_the_end<T>(work: impl std::future::Future<Output = T>) -> T {
     let result = runtime.block_on(work);
     runtime.shutdown_timeout(LEFT_BEHIND_AFTER);
     result
+}
+
+/// Whether a run ends after what `--reset-connection` and `--reset-port` did. By hand it does: gone on,
+/// it would serve the page of the service's data folder as whoever ran it (a first setup there seals
+/// the password for that Windows account, which the service cannot read) beside a service that may
+/// run. Under the service manager the start goes on.
+fn ends_after_reset(args: &[String]) -> bool {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    (has("--reset-connection") || has("--reset-port")) && !has("--service")
 }
 
 /// Serves until `stop` is done. An error is a sentence about why it could not start. `serving` is
@@ -279,17 +288,31 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             crate::error!("{said}");
         }
     }
-    if args.iter().any(|a| a == "--reset-connection") {
+    let (reset_connection, reset_port) = (args.iter().any(|a| a == "--reset-connection"), args.iter().any(|a| a == "--reset-port"));
+    if reset_connection {
         store.forget_connection();
         // Not to be brought back by the data of an installation under the earlier name.
         store.set_setting(migrate::DONE, "the stored connection was removed from the command line");
         store.audit("", "Settings", "Stored connection removed from the command line", true);
         println!("The stored service account was removed.");
     }
-    if args.iter().any(|a| a == "--reset-port") {
+    if reset_port {
         store.try_forget_setting(port::KEY).map_err(&fail)?;
         store.audit("", "Port changed", "The port set in the page was removed from the command line", true);
         println!("The port set in the page was removed.");
+    }
+    if ends_after_reset(&args) {
+        // The database is closed here, with what was removed written into its file.
+        drop(store);
+        crate::info!("ended after the reset from the command line connection={reset_connection} port={reset_port}");
+        println!("Now start the service OpenXClient, or restart it if it is running: until then it goes on with what it had when it started.");
+        if reset_connection {
+            println!("Then open the page on this computer: it asks for the first setup.");
+        }
+        if reset_port {
+            println!("The service then listens on the port it was installed with.");
+        }
+        return Ok(());
     }
     store.note_left_role_members();
     let address: std::net::SocketAddr = listen.parse().map_err(|_| fail(format!("'{listen}' is not an address like 0.0.0.0:5290")))?;
@@ -632,6 +655,14 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reset_by_hand_ends_the_program_and_one_under_the_service_manager_goes_on() {
+        let ends = |args: &[&str]| ends_after_reset(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(ends(&["--reset-connection"]) && ends(&["--reset-port", "--data", "x"]) && ends(&["--reset-connection", "--reset-port"]));
+        assert!(!ends(&["--reset-connection", "--service"]) && !ends(&["--service", "--reset-port"]));
+        assert!(!ends(&[]) && !ends(&["--service"]) && !ends(&["--listen", "127.0.0.1:1"]));
+    }
 
     #[test]
     fn the_end_of_the_service_does_not_wait_for_blocking_work_that_hangs() {

@@ -218,7 +218,8 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
   program folder is gone.
 - Uninstall: service, firewall rule (`netsh advfirewall firewall show rule name=OpenXClient` finds none),
   program folder, Start menu entries and the entry on the desktop are gone; the data folder stays.
-- `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: afterwards
-  `icacls %ProgramData%\OpenXClient\tls\key.pem` still names `NT SERVICE\OpenXClient`, and the service starts.
+- `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: it says what it removed and
+  what to do next and ends by itself (exit code 0, nothing served); the service then starts and its page asks for the first setup.
+  The same with the service running: its page asks for the first setup at once, and it goes on with the account it had until it is restarted.
 - With a folder `%ProgramData%\MilestoneCommander` of a pre-release build on the computer: the first start
   says in the log whether its data was taken over, and why not (section 2.4, `docs/agents/architecture.md`).

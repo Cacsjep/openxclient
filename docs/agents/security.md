@@ -148,7 +148,7 @@ as text. The service downloads and runs nothing.
   writes a second "Task ended".
 - Passwords and tokens in memory are overwritten when their client is dropped (`zeroize`);
   `ConnectionSettings` prints its password as `***`.
-- A key written by a run by hand (`--reset-connection`, a renewed certificate) is also readable by
+- A key written by a run by hand (a renewed certificate; a run with `--reset-connection` or `--reset-port` ends before the certificate) is also readable by
   `NT SERVICE\OpenXClient` when that account exists (`restrict_to_service`), so the installed service
   still starts.
 - The data of the earlier name is taken over only from trusted folders and files, never a PFX or its

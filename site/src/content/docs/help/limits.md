@@ -213,8 +213,8 @@ hand.
 | `--listen <address:port>` | `OXC_LISTEN` | Where the page is served. `127.0.0.1:5290` at first; the installed service uses `0.0.0.0:<port>`. A [port set in the page](../../start/installation/#change-the-port) takes the place of this one. |
 | `--data <folder>` | `OXC_DATA` | The data folder. `%ProgramData%\OpenXClient` at first. |
 | `--http` | | Serve without encryption. For development only. |
-| `--reset-connection` | | Forget the stored service account, then start: the first setup is asked again. See [Troubleshooting](../troubleshooting/#the-service-account-no-longer-works). |
-| `--reset-port` | | Forget the port set in the page, then start on the port of `--listen`. |
+| `--reset-connection` | | Forget the stored service account and end: the first setup is asked again once the service is started. See [Troubleshooting](../troubleshooting/#the-service-account-no-longer-works). |
+| `--reset-port` | | Forget the port set in the page and end: once the service is started it listens on the port of `--listen`. |
 | `--open`, `--open docs` | | Open the page, or the documentation, of the installed service in the browser. The entries in the Start menu and on the desktop do this. |
 | `--service` | | Run under the Windows service manager. Set by the installer. |
 | `--help` | | Print these |
