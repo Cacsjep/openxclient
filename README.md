@@ -100,6 +100,7 @@ cargo test --locked
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The UI kit in `web/kit/` has its own MIT licence file.
+The installer also contains parts of Milestone's MIP SDK, which are not open source ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
 
 OpenXClient is not affiliated with, sponsored by or endorsed by Milestone Systems A/S. Milestone and XProtect are
 trademarks of Milestone Systems A/S. OpenXClient comes without warranty and without commercial support from any company: help comes from the community

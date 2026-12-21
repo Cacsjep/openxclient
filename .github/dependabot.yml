@@ -1,7 +1,7 @@
 version: 2
 
-# Weekly version updates for the three things OpenXClient depends on: the crates of the service (Cargo.toml and
-# Cargo.lock), the packages of the website (site/package.json and site/package-lock.json) and the actions of the
+# Weekly version updates for the four things OpenXClient depends on: the crates of the service (Cargo.toml and
+# Cargo.lock), the packages of the website (site/package.json and site/package-lock.json), those of the sub services (services/) and the actions of the
 # workflows (pinned to a commit; Dependabot moves the pin and its version comment together).
 # Minor and patch updates of one ecosystem come as one grouped pull request. Major updates are left out: they are
 # taken deliberately, by hand. Security updates (Dependabot alerts, switched on in the repository's settings) are
@@ -42,6 +42,26 @@ updates:
       prefix: "chore(deps)"
     groups:
       site-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The sub service for Milestone's .NET library. A new version of it may need other files: services/mip/files.txt.
+  - package-ecosystem: nuget
+    directory: /services/mip
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00" # UTC
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      mip-minor-and-patch:
         applies-to: version-updates
         update-types: [minor, patch]
     ignore:

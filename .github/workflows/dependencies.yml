@@ -15,6 +15,7 @@ on:
       - 'Cargo.lock'
       - 'site/package.json'
       - 'site/package-lock.json'
+      - 'services/**'
       - '.github/workflows/dependencies.yml'
   pull_request:
     branches: [main]
@@ -23,6 +24,7 @@ on:
       - 'Cargo.lock'
       - 'site/package.json'
       - 'site/package-lock.json'
+      - 'services/**'
       - '.github/workflows/dependencies.yml'
   workflow_dispatch:
 
@@ -68,3 +70,18 @@ jobs:
       # npm audit reads package-lock.json only; nothing is installed.
       - name: npm audit (site)
         run: npm audit --audit-level=low
+
+  nuget:
+    name: packages of the sub services (dotnet list package)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Milestone's package brings many others: a finding counts when its library is one of those shipped (files.txt).
+      - name: Known holes in what is shipped
+        shell: pwsh
+        run: ./tools/build-services.ps1 -Audit

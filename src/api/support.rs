@@ -1090,7 +1090,10 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     // Who uses the mobile app: counts only, and their names are taken out wherever else they stand.
     let (mobile, mobile_users) = app.mobile.figures();
     milestone["mobileStatus"] = mobile;
-    for name in &mobile_users {
+    // Who is connected to the Event Server: the same.
+    let (online, connected) = app.mip.figures();
+    milestone["online"] = online;
+    for name in mobile_users.iter().chain(&connected) {
         cleaner.name("user", name);
     }
 

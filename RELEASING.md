@@ -17,6 +17,12 @@ GitHub release. The website's download button then offers the new installer by i
   (`AllowSameVersionUpgrades` in `installer/Package.wxs`), as long as it is another build (another product
   code). The very same MSI run once more is a repair and changes no setting.
 
+- The **sub services** (`services/`) have no version of their own: the build gives them that of `Cargo.toml`. A change in one of them
+  alone is a release of OpenXClient like any other.
+- **Milestone's MIP SDK** in `services/mip/openxclient-mip.csproj` is raised on purpose, in a pull request of its own: the version there and in
+  `THIRD-PARTY-NOTICES.md`, `tools/build-services.ps1 -Restore` for the lock file, `files.txt` when the build names a missing file, then
+  the card **Connected** against a test system.
+
 ## The changelog
 
 `CHANGELOG.md` in the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every change a user
@@ -69,9 +75,9 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
 1. **tests**: the tag is the version of `Cargo.toml`, the changelog has its section, `cargo test`.
 2. **docs**: `npm ci --ignore-scripts` and `npm run build:offline` in `site/`: the offline copy of the docs,
    checked (nothing from another host, no inline script, no broken link).
-3. **installer**: puts the offline docs into `web/docs/`, builds the release program (which carries `web/`
+3. **installer**: puts the offline docs into `web/docs/`, builds the sub services (`tools/build-services.ps1`, with the version of `Cargo.toml`) and the release program (which carries `web/`
    inside), builds the MSI with WiX 5 from `installer/Package.wxs`, installs it on the runner, asks the page and
-   `/docs/index.html` once and looks at the firewall rule; builds the MSI a second time (same version, another
+   `/docs/index.html` once and the installed sub service for its version and looks at the firewall rule; builds the MSI a second time (same version, another
    product code) and installs it over the first with another port, folder and the Public profile and without the
    desktop entry: one product, the new port, one rule (for the program, on any port); a third one without any property keeps all of that; the
    installed one run again with another port is a repair and changes nothing; `PORT=http` is refused; then removes it and checks that service, product

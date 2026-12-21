@@ -315,6 +315,7 @@
   .ov-row { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: var(--r); background: none; color: var(--text); font: inherit; text-align: left; }
   .ov-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .ov-val { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .ov-many { max-height: 420px; overflow-y: auto; }
   .ov-plain .ov-val { font-weight: 400; color: var(--sec); } /* a version, not a figure */
   .ov-row.quiet .ov-what { color: var(--sec); }
   button.ov-row, .ov-fig, .ov-key { cursor: pointer; }

@@ -127,6 +127,10 @@ jobs:
           key: cargo-release-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-release-${{ runner.os }}-
       - run: cargo build --release --locked
+      # With the version of Cargo.toml; started once from the files that are shipped (its lock file decides the packages).
+      - name: The sub services
+        shell: pwsh
+        run: ./tools/build-services.ps1
       - name: WiX 5
         shell: pwsh
         run: |
@@ -145,7 +149,7 @@ jobs:
           if (-not (Test-Path $exe)) { throw "$exe missing: is the package named openxclient in Cargo.toml?" }
           New-Item -ItemType Directory -Force installer\out | Out-Null
           $msi = "installer\out\OpenXClient-$version-win-x64.msi"
-          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$msiVersion" -d "Exe=$exe" -d "Docs=1" -o $msi
+          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$msiVersion" -d "Exe=$exe" -d "Docs=1" -d "Mip=$PWD\services\mip\dist" -o $msi
           if ($LASTEXITCODE -ne 0) { throw 'The installer did not build.' }
           Get-Item $msi | Format-List Name, Length
       # Installed for real on the runner, asked once, removed again: the service starts, the page and the docs
@@ -194,6 +198,14 @@ jobs:
               if ($link.TargetPath -ne $exe -or $link.Arguments -ne $arguments) { throw "$file is not as expected: $($link.TargetPath) $($link.Arguments)" }
             }
           }
+          # The sub service lies beside the program, runs from there and says the same version; the licences lie with it.
+          function SubServiceIn($folder) {
+            $at = Join-Path $env:ProgramFiles "$folder\services\mip"
+            $want = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+            $said = '{"jsonrpc":"2.0","id":1,"method":"hello"}' | & (Join-Path $at 'openxclient-mip.exe') | ConvertFrom-Json
+            if ($said.result.version -ne $want) { throw "The sub service in $at says version '$($said.result.version)', not $want" }
+            foreach ($file in 'MIPSDK_EULA.txt', '3rd_party_software_terms_and_conditions.txt') { if (-not (Test-Path (Join-Path $at $file))) { throw "$file is missing in $at" } }
+          }
           function Products { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'OpenXClient' }) }
 
           # What a link of the planted folder leads to: a folder with a file, and who owns them and may what.
@@ -227,13 +239,14 @@ jobs:
           if (-not (Test-Path (Join-Path (Aside)[0].FullName 'tls\file.txt'))) { throw 'The folder that was set aside is not the planted one' }
           Set-Content (Join-Path $data 'kept.txt') 'kept'
           ShortcutsOpen 'OpenXClient'
+          SubServiceIn 'OpenXClient'
           $rule = Rule
           if ($LASTEXITCODE -ne 0 -or -not (RuleIsFor $rule 'OpenXClient') -or $rule -notmatch 'Profiles:\s+Domain,Private\s') { throw "The firewall rule is not as expected: $rule" }
 
           # The same version once more, as another product, with another port, the Public profile and another folder.
           $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
           $again = Join-Path $PWD 'again.msi'
-          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $again
+          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -d "Mip=$PWD\services\mip\dist" -o $again
           if ($LASTEXITCODE -ne 0) { throw 'The second installer did not build.' }
           Install $again @('PORT=5391', 'FIREWALLPUBLIC=1', 'DESKTOPSHORTCUT=0', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient elsewhere`"") 'again.log'
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the same version was installed again" }
@@ -242,7 +255,7 @@ jobs:
           if (Test-Path $desktop) { throw "$desktop is there after an installation with DESKTOPSHORTCUT=0" }
           # Once more as a third product without the properties: they are remembered, and the entry comes back when asked for.
           $third = Join-Path $PWD 'third.msi'
-          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -o $third
+          wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$(($version -split '-')[0])" -d "Exe=$(Join-Path $PWD 'target\release\openxclient.exe')" -d "Docs=1" -d "Mip=$PWD\services\mip\dist" -o $third
           if ($LASTEXITCODE -ne 0) { throw 'The third installer did not build.' }
           Install $third @() 'third.log'
           if (Test-Path $desktop) { throw "$desktop came back with an upgrade although DESKTOPSHORTCUT=0 was given before" }
@@ -250,6 +263,8 @@ jobs:
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the upgrades" }
           Answers 5391
           ShortcutsOpen 'OpenXClient elsewhere'
+          SubServiceIn 'OpenXClient elsewhere'
+          if (Test-Path (Join-Path $env:ProgramFiles 'OpenXClient\services')) { throw 'The sub services stayed in the folder the program moved from' }
           # The upgrades kept the data folder and what is in it.
           DataIsSafe 1
           if (-not (Test-Path (Join-Path $data 'kept.txt'))) { throw 'An upgrade did not keep the data folder' }
@@ -270,6 +285,8 @@ jobs:
           if (Get-Service OpenXClient -ErrorAction SilentlyContinue) { throw 'The service is still there after the uninstall' }
           $rule = Rule
           if ($rule -match 'Rule Name:') { throw "The firewall rule is still there after the uninstall: $rule" }
+          if (Test-Path (Join-Path $env:ProgramFiles 'OpenXClient elsewhere\services')) { throw 'The sub services are still there after the uninstall' }
+          if (Get-Process openxclient-mip -ErrorAction SilentlyContinue) { throw 'A sub service still runs after the uninstall' }
           if ((Products).Count -ne 0) { throw 'The product is still listed after the uninstall' }
           foreach ($file in Shortcuts) { if (Test-Path $file) { throw "$file is still there after the uninstall" } }
           if (Test-Path (Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'OpenXClient')) { throw 'The Start menu folder is still there after the uninstall' }

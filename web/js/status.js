@@ -437,6 +437,20 @@ export function mobileUsersCard() {
     h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
 }
 
+/** Who is connected to the Event Server, for administrators: people first, then services and integrations, what has the same
+ * name, kind and address in one row. Read with the Overview (`status/online`); nothing read: no card. */
+let onlineNow = null;
+onReset(() => { onlineNow = null; });
+export function connectedCard() {
+  if (!onlineNow) return null;
+  const { ready, error, clients, more } = onlineNow;
+  const title = h('span', { 'data-tip': 'Who is connected to the Event Server now. Milestone may list somebody who left for some more minutes.' }, 'Connected');
+  if (error || !ready || !clients.length) return card(title, null, h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking who is connected…')));
+  return card(title, null, h('div', { class: 'ov-rows ov-many' }, clients.map((c) => line(null, null,
+    h('span', { class: 'ov-two' }, h('strong', {}, c.name || (c.person ? 'Unknown user' : c.kind)), h('small', {}, [c.name || c.person ? c.kind : 'Milestone knows no name', c.address].filter(Boolean).join(' · '))),
+    c.count > 1 ? `${n(c.count)} connections` : null, 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null));
+}
+
 /** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */
 export function camerasCard(c) {
   const parts = [['online', 'Online', 'ok', 'check'], ['offline', 'Offline', 'bad', 'cameraoff'], ['unlicensed', 'Not licensed', 'warn', 'lock'], ['disabled', 'Disabled', 'off', 'pause'], ['unknown', 'Unknown', 'off', 'info']]
@@ -518,6 +532,7 @@ export function statusPage(main, { chrome, options }) {
               h('tbody', { role: 'rowgroup' }, recorders.map(recorderRows))) : h('div', { class: 'ov-calm' }, mark('info', 'idle'), 'Milestone lists no recording servers.')),
           otherServersCard(),
           camerasCard(c),
+          connectedCard(),
           mobileUsersCard()),
         people ? h('div', { class: 'ov-stack ov-side' },
           card('Users and roles', null, h('div', { class: 'ov-rows' },
@@ -551,6 +566,11 @@ export function statusPage(main, { chrome, options }) {
         try { mobileNow = await get('status/mobile'); } catch { mobileNow = null; }
         if (!main.isConnected) return EVERY;
       } else mobileNow = null;
+      // Who is connected to the Event Server: administrators only too. The service reads it once a minute, for everybody.
+      if (S.admin) {
+        try { onlineNow = await get('status/online'); } catch { onlineNow = null; }
+        if (!main.isConnected) return EVERY;
+      }
       tell(failed, '');
       return show(s);
     } catch (e) {

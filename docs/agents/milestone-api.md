@@ -1651,4 +1651,21 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   beyond one turn is taken as degrees (`degrees`), as no such value was seen. [U] what a negative field of view means: its size is taken.
 - [M] No plug-in kind of a map (`mipKinds`) holds items: [U] where custom overlays (images, shapefiles, CAD) are kept.
 
+### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
+
+- Measured with MIP SDK 26.2.1 (`MilestoneSystems.VideoOS.Platform.SDK`) against 2026 R2, in a process of its own (2.10).
+- [M] Login with an access token of the identity server that somebody else asked for: `ManualMipTokenCache`, `Environment.AddServerOAuth`,
+  `Login`. [D] It cannot renew the token: `UpdateAccessToken` before it ends. [U] what the message channel does when that is late.
+- [M] `Login(uri, masterOnly)` is marked obsolete; the newer one names an integration, which we do not want to register.
+- [M] The Event Server answers `WhoAreOnlineRequest` in 9 to 14 ms with every client that uses MIP messaging: name with address in
+  brackets (`name  (address)`, two spaces), the endpoint, and `ServerId.ServerType`: `SmartClient`, `Administration` (Management Client),
+  `Standalone` (programs with the MIP SDK, Milestone's own services too), `Service` (the Event Server itself), `ManagementServer` [D].
+- [M] Smart Client and Management Client are in it. [U] whether a Smart Client without any plug-in that uses messaging is
+  (Milestone's forum, 2017: only once a plug-in does).
+- [M] Who signed in with such a token has the name "Unknown OAuth user", ourselves too.
+- [M] `EndPointTableChangedIndication` comes at once when somebody connects. Who leaves **stays in the list**, after a clean end as after a
+  crash, for more than 110 s; [U] for how long.
+- [D] The WebSocket Messages API (`/api/ws/messages/v1`) carries topics of one's own only and has no such list.
+- [M] Of the 180 files of the library 21 are used (10 MB); `services\mip\files.txt`. [U] the library under the service's virtual account.
+
 End of the guide.

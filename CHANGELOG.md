@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Who is connected**: The Overview shows administrators who and what is connected to Milestone now, see the docs for the limits.
+
 ## [1.0.0] - 2026-12-21
 
 ### Changed

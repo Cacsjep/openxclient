@@ -5,7 +5,7 @@ name: ci
 #   service    cargo check, clippy and test, on Windows (it is a Windows service)
 #   web        the syntax of every script of the UI
 #   site       both builds of the website
-#   installer  the release program and the MSI (without the docs), when the installer or the build changes; the
+#   installer  the sub services (services/), the release program and the MSI (without the docs), when one of them or the build changes; the
 #              MSI is kept one day for a look. release.yml builds and installs it for every release anyway.
 #   ci-success one stable check that says whether all of the above that had to run passed: the one to require in
 #              branch protection, as the set of jobs that run differs from change to change.
@@ -66,7 +66,7 @@ jobs:
             echo "web=$(want "^(web/$ci)")" >> "$GITHUB_OUTPUT"
             # The website builds its Changelog page from CHANGELOG.md.
             echo "site=$(want "^(site/|CHANGELOG\.md\$$ci)")" >> "$GITHUB_OUTPUT"
-            echo "installer=$(want "^(installer/|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
+            echo "installer=$(want "^(installer/|services/|tools/build-services\.ps1$|build\.rs$|Cargo\.(toml|lock)\$$ci)")" >> "$GITHUB_OUTPUT"
           else
             echo 'The base of this change cannot be told: everything runs.'
             for part in service web site installer; do echo "$part=true" >> "$GITHUB_OUTPUT"; done
@@ -214,7 +214,7 @@ jobs:
           dotnet tool install --global wix --version 5.0.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           wix extension add -g WixToolset.Util.wixext/5.0.2; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           wix --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # The same script as on a developer's computer: cargo build --release --locked, then wix build.
+      # The same script as on a developer's computer: the sub services, cargo build --release --locked, then wix build.
       - name: Build the MSI
         shell: pwsh
         run: ./installer/build.ps1 -NoDocs

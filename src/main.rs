@@ -13,6 +13,7 @@ mod export;
 mod h26x;
 mod imageserver;
 mod iostatus;
+mod mip;
 mod mobilestatus;
 mod live;
 mod log;
@@ -35,6 +36,7 @@ mod sync;
 mod sound;
 mod soundtrack;
 mod statistics;
+mod subservice;
 mod sysstatus;
 mod tls;
 mod wall;
@@ -339,6 +341,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         sysstatus: sysstatus::SysStatus::default(),
         io: iostatus::IoStatus::default(),
         mobile: mobilestatus::MobileStatus::default(),
+        mip: mip::Mip::default(),
         sessions: Mutex::new(HashMap::new()),
         signins: Default::default(),
         external: Default::default(),
@@ -389,6 +392,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
     tokio::spawn(state.wall.clone().run());
     tokio::spawn(changes::run(state.conn.clone()));
     tokio::spawn(mobilestatus::run(state.clone()));
+    tokio::spawn(mip::run(state.clone()));
 
     let app = api::guarded(api::routes().fallback(page), &state).with_state(state);
     let (close, closing) = tokio::sync::oneshot::channel::<()>();
@@ -401,7 +405,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         // The sockets end by themselves now, each through its own closing (a moving camera is told
         // to stop, a view gets its entry in Activity), while the listener lets its connections go.
         let asked = std::time::Instant::now();
-        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.searches.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT));
+        tokio::join!(running.ptz.close_all(SOCKETS_WAIT), running.archive.close_all(SOCKETS_WAIT), running.sounds.close_all(SOCKETS_WAIT), running.searches.close_all(SOCKETS_WAIT), running.live.close_all(SOCKETS_WAIT), running.wall.close_all(SOCKETS_WAIT), running.mobile.close_all(SOCKETS_WAIT), running.mip.close_all(SOCKETS_WAIT));
         let _ = sockets_ended.send(asked);
     });
     crate::info!("listening {} encrypted={}", log::kv("address", &format!("{}://{address}", if plain { "http" } else { "https" })), !plain);

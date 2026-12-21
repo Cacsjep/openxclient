@@ -1,0 +1,27 @@
+# What is shipped, a file a line (tools\build-services.ps1 copies them to dist\): the program, the parts of
+# Milestone's library it uses, and the licences that go with them.
+openxclient-mip.exe
+openxclient-mip.exe.config
+Autofac.dll
+Microsoft.Extensions.Logging.Abstractions.dll
+Microsoft.IdentityModel.Abstractions.dll
+Microsoft.IdentityModel.JsonWebTokens.dll
+Microsoft.IdentityModel.Logging.dll
+Microsoft.IdentityModel.Tokens.dll
+Newtonsoft.Json.dll
+System.Buffers.dll
+System.IdentityModel.Tokens.Jwt.dll
+System.Memory.dll
+System.Numerics.Vectors.dll
+System.Runtime.CompilerServices.Unsafe.dll
+System.Text.Json.dll
+VideoOS.Common.EnvironmentServices.dll
+VideoOS.IdentityServer.Common.Abstractions.dll
+VideoOS.IdentityServer.Common.dll
+VideoOS.Platform.Common.dll
+VideoOS.Platform.SDK.dll
+VideoOS.Platform.dll
+VideoOS.Telemetry.dll
+VideoOS.Utilities.Xml.dll
+MIPSDK_EULA.txt
+3rd_party_software_terms_and_conditions.txt

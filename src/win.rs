@@ -1,6 +1,6 @@
 //! What is asked of Windows itself: keeping the service password (DPAPI, for the account the
 //! service runs as), finding the SID of a Windows account, who may read a file or folder, and the
-//! client's side of a sign-in with a Windows account (SSPI).
+//! client's side of a sign-in with a Windows account (SSPI); and the job that ends child processes with this one.
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -98,6 +98,62 @@ extern "system" {
     fn GetDriveTypeW(root: *const u16) -> u32;
     fn GetSystemWindowsDirectoryW(buffer: *mut u16, len: u32) -> u32;
     fn CreateDirectoryW(name: *const u16, security: *const SecurityAttributes) -> i32;
+    fn CreateJobObjectW(security: *const SecurityAttributes, name: *const u16) -> *mut c_void;
+    fn SetInformationJobObject(job: *mut c_void, class: i32, info: *const c_void, len: u32) -> i32;
+    fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+}
+
+/// JOBOBJECT_EXTENDED_LIMIT_INFORMATION for 64 bits; only the flags are set.
+#[repr(C)]
+#[derive(Default)]
+struct JobLimits {
+    times: [i64; 2],
+    flags: u32,
+    working_set: [usize; 2],
+    processes: u32,
+    affinity: usize,
+    priority: [u32; 2],
+    io: [u64; 6],
+    memory: [usize; 4],
+}
+
+/// Holds child processes: Windows ends them when this is dropped, and also when this process is killed, as its handles
+/// close with it. So none stays behind that keeps a file of the program from being replaced.
+pub struct Job(*mut c_void);
+
+// SAFETY: a handle of the kernel may be used and closed from any thread.
+unsafe impl Send for Job {}
+// SAFETY: as above; nothing is changed through a shared reference but by the kernel.
+unsafe impl Sync for Job {}
+
+impl Job {
+    pub fn new() -> std::io::Result<Job> {
+        const EXTENDED_LIMITS: i32 = 9;
+        const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+        // SAFETY: no name and no attributes are allowed; a handle that is null is an error.
+        let handle = unsafe { CreateJobObjectW(null(), null()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = Job(handle);
+        let limits = JobLimits { flags: KILL_ON_JOB_CLOSE, ..Default::default() };
+        // SAFETY: `limits` has the layout and the size of the class it is given for.
+        let ok = unsafe { SetInformationJobObject(job.0, EXTENDED_LIMITS, (&raw const limits).cast(), std::mem::size_of::<JobLimits>() as u32) } != 0;
+        if ok { Ok(job) } else { Err(std::io::Error::last_os_error()) }
+    }
+
+    /// `process`: the handle of a child that is still held.
+    pub fn take(&self, process: std::os::windows::io::RawHandle) -> std::io::Result<()> {
+        // SAFETY: both handles are open for the length of the call.
+        if unsafe { AssignProcessToJobObject(self.0, process.cast()) } != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the handle is the own one and closed once.
+        unsafe { CloseHandle(self.0) };
+    }
 }
 
 #[repr(C)]

@@ -46,3 +46,8 @@ cookies.txt
 /.cursor/
 /.vscode/
 .mcp.json
+
+# Sub services: what tools\build-services.ps1 makes
+/services/*/bin/
+/services/*/obj/
+/services/*/dist/

@@ -108,7 +108,7 @@ Decided by path in `admin_only(method, path)`, whatever the method: `settings` (
 certificate included), `statistics`, `log`, `folders`, `milestone/recorders`, `windows`, `audit`, `reports`,
 `groups`, `workschedules`, `loginproviders` (Milestone's, but whom it lets in concerns administrators only), `milestone/events` (Milestone's event log; owner's decision), `warnings` (dismissing them), `viewitems` (dashboards, maps and tile servers made, changed, copied, deleted and read whole with their roles; a tile-server entry is never read with its key), `walls` (XVideo-Wall entries and Show now; the page socket `/api/wall` is
 open to every signed-in user), `viewing/viewgroups` (Milestone's top-level view groups and deleting an
-empty one), `status/mobile` (who uses the mobile app is personal), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
+empty one), `status/mobile` (who uses the mobile app is personal), `status/online` (who is connected: the same), and `rules/<id>/remove-unreadable` (goes past Milestone's checks; takes only an id in
 `rules.unreadable`, 409 otherwise; the one exception, undoing a look-ahead Milestone took as a rule, is
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
@@ -180,7 +180,7 @@ self-signed certificate taken over from the earlier name still names the old pro
 organisation field until it is renewed. Outbound calls verify Milestone's certificate, unless
 the connection says "Accept untrusted certificates" (off by default, set by administrators; it holds for the
 management server, its events socket, the recording servers and the sign-in at a mobile server, which sends the
-service account's login and so goes over https only, `communication_url`). The mobile-server reachability probe accepts any
+service account's login and so goes over https only, `communication_url`; and for Milestone's .NET library in the sub service, 2.10, which gets the access token of the service account, never its login). The mobile-server reachability probe accepts any
 certificate (it sends nothing and follows no redirect).
 
 ### 5.7 A reason before playback and export

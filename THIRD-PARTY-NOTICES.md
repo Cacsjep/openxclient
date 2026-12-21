@@ -3,6 +3,17 @@
 OpenXClient itself is MIT-licensed (`LICENSE`). It ships the following third-party software. This file takes every
 library, font or other work that is bundled later too.
 
+## Milestone MIP SDK (not open source)
+
+- Where: only in the installer and the folder `services\mip` it makes, not in this repository: the parts of the NuGet
+  packages `MilestoneSystems.VideoOS.Platform` and `MilestoneSystems.VideoOS.Platform.SDK` 26.2.1 that `openxclient-mip.exe`
+  uses (`services/mip/files.txt`), unchanged, with the libraries of others they need: Autofac, Newtonsoft.Json (MIT), and
+  libraries of Microsoft (`System.*`, `Microsoft.*`, MIT).
+- Copyright Milestone Systems A/S. **These files are not under the MIT licence of OpenXClient.** Their terms are in
+  `MIPSDK_EULA.txt`, those of third parties in `3rd_party_software_terms_and_conditions.txt`, both in the same folder. They may be
+  used with Milestone XProtect only.
+- Used for: who is connected to the Event Server. Without the folder everything else of OpenXClient works.
+
 ## MapLibre GL JS 5.24.1
 
 - Where: `web/vendor/maplibre/` (`maplibre-gl-csp.js`, `maplibre-gl-csp-worker.js`, `maplibre-gl.css`, `LICENSE`), the

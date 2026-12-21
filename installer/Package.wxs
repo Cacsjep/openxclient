@@ -110,8 +110,17 @@
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="DesktopShortcut" Type="string" Value="[DESKTOPSHORTCUT]" />
           <RegistryValue Root="HKLM" Key="SOFTWARE\OpenXClient" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" />
         </Component>
+        <Directory Id="ServicesFolder" Name="services">
+          <Directory Id="MipFolder" Name="mip" />
+        </Directory>
       </Directory>
     </StandardDirectory>
+
+    <!-- The sub service openxclient-mip.exe with the parts of Milestone's library it uses and their licences: everything
+         tools\build-services.ps1 put into services\mip\dist. The program starts and ends it: no service, no rule, no entry. -->
+    <ComponentGroup Id="Mip" Directory="MipFolder">
+      <Files Include="$(var.Mip)\**" />
+    </ComponentGroup>
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="MenuFolder" Name="OpenXClient">
@@ -167,6 +176,7 @@
 
     <Feature Id="Main" Title="OpenXClient">
       <ComponentRef Id="Program" />
+      <ComponentGroupRef Id="Mip" />
       <ComponentRef Id="Menu" />
       <ComponentRef Id="Desktop" />
     </Feature>

@@ -46,6 +46,20 @@ open the server. In a narrow window the bit rates and the version are left out.
 Shown when Milestone has failover or mobile servers: one row per server with its group or kind and how it is:
 **Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**; a mobile server also with its version. Press a row to open the server.
 
+## Connected
+
+For administrators only: everybody and everything connected to Milestone's Event Server, read every minute and when somebody
+connects. People first (**Smart Client**, **Management Client**), then integrations and services, each with the address
+it comes from. Several connections of the same name from the same address are one row with their number.
+
+Limits:
+
+- Somebody who left stays in Milestone's list for some more minutes.
+- An integration that signs in with a token has no name in Milestone.
+- Milestone lists clients that use its messaging. A Smart Client may be missing when none of its plug-ins does.
+- In a federated system only the site OpenXClient is connected to.
+- The computer of OpenXClient needs .NET Framework 4.7.2 or newer (part of Windows Server 2019 and newer).
+
 ## Mobile users
 
 For administrators only, while somebody uses the mobile app or the Web Client: one row per user with the

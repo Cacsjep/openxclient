@@ -18,7 +18,7 @@ Labels used for facts in the guide:
 | Section | File |
 | --- | --- |
 | 0 Rules, 1 Product, 3 Build, run, test, 7 Safety rules, 10 Release, 11 Keeping the guide current | this file (the table of 0.6 is in `docs\agents\conventions.md`) |
-| 2 Repository map and architecture (2.1 to 2.9), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
+| 2 Repository map and architecture (2.1 to 2.10), 3.1 CI, 3.2 Documentation in the product | `docs\agents\architecture.md` |
 | 4 Conventions (4.1 code, 4.2 sentences, 4.3 errors, 4.4 Activity, 4.5 the page, 4.6 tests), 0.6 the table | `docs\agents\conventions.md` |
 | 5 Security model (5.1 to 5.8) | `docs\agents\security.md` |
 | 6 Milestone API knowledge base (6.1 to 6.18) | `docs\agents\milestone-api.md` |
@@ -42,6 +42,7 @@ They hold for people and for coding agents alike. An agent that cannot keep one 
   | `web\` | the rows of the modules you touch (2.3); 4.5.1, 4.5.2 and the part of 4.5 of that page; 2.9 when something is kept |
   | what is sent to Milestone, `tools\` | 6 (the part of that kind of item), 7 |
   | data folder, installer, release | 2.4, 10, `RELEASING.md` |
+| `services\` (what is done in .NET) | 2.10, 6.20, 5.6 |
   | `site\` | 2.1 (its row), 8 |
 
 - Search before you write: the code, the table of 0.6, the decisions of section 9. A decision is not reopened by a change; ask.
@@ -70,7 +71,7 @@ Installing or building a package runs its code with your rights.
 - **Check the package is real and the right one** (suggested names may not exist, or be a registered mistake): follow the link from the project's repository to the registry, not a search; age, downloads, owner (`cargo info`, `npm view`).
 - Licences of what ships: MIT, BSD, ISC, Apache-2.0, Zlib, Unicode; anything else: ask; no GPL. Copied code needs a compatible licence and its notice.
 - **A version is taken when it has been out for 7 days**: `.cargo\config.toml` (cargo 1.100 or newer), `min-release-age` in `site\.npmrc` (npm 11.10 or newer), `cooldown` of Dependabot. An urgent security fix goes past it on purpose, for one command, and the pull request says so.
-- Lock files are committed with the change and never edited by hand. Only crates.io and registry.npmjs.org: no git, path or URL dependency. npm versions are exact. GitHub actions are pinned to a commit with the version as a comment. (All checked.)
+- Lock files are committed with the change and never edited by hand. Only crates.io and registry.npmjs.org: no git, path or URL dependency. npm versions are exact. The packages of `services\` (NuGet) are the owner's exception for Milestone's .NET library: exact versions, `packages.lock.json`, nuget.org only (`nuget.config`), only the files of `files.txt` shipped. GitHub actions are pinned to a commit with the version as a comment. (All checked.)
 - A change of either lock file: `cargo audit` in the root, `npm audit` and `npm audit signatures` in `site\`. An advisory is fixed by an update, or the pull request says why it does not reach us; never switched off.
 
 ### 0.5 Secrets and private data
@@ -141,7 +142,7 @@ Installing or building a package runs its code with your rights.
 
 ## 3. Build, run, test
 
-Prerequisites: Windows, Rust (stable, MSVC toolchain, with the Windows SDK for `rc.exe`), Node.js 22.23.4 or newer (only for syntax checks and the site), the .NET SDK (only for the installer). Where Windows refuses to run a `.ps1`, start it as `powershell -ExecutionPolicy Bypass -File <script>`.
+Prerequisites: Windows, Rust (stable, MSVC toolchain, with the Windows SDK for `rc.exe`), Node.js 22.23.4 or newer (only for syntax checks and the site), the .NET SDK (for the sub services and the installer). Where Windows refuses to run a `.ps1`, start it as `powershell -ExecutionPolicy Bypass -File <script>`.
 
 ```powershell
 # service
@@ -150,6 +151,9 @@ cargo clippy --locked --all-targets         # no warning
 cargo test --locked
 cargo run -- --listen 127.0.0.1:5291 --data "$env:TEMP\oxc-dev"   # dev instance (recommended form)
 cargo build --release                       # web\ is embedded
+
+# sub services (.NET SDK; 2.10): into services\<name>\dist, where a debug build finds them; -Audit asks for known holes
+powershell -ExecutionPolicy Bypass -File tools\build-services.ps1
 
 # page: syntax check of every own module (no build step exists)
 Get-ChildItem web\js\*.js | ForEach-Object { node --check $_.FullName }

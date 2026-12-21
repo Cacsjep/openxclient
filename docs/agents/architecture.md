@@ -17,6 +17,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `src\` | The service (Rust, edition per `Cargo.toml`). |
 | `web\` | The page: `index.html`, `app.css`, `theme.js`, `js\*.js` (own code), `kit\` and `vendor\maplibre\` (vendored, **never edit**; MapLibre GL JS, CSP build, see `THIRD-PARTY-NOTICES.md`). Embedded in the release binary (rust-embed); a debug build reads it from disk. |
 | `installer\` | WiX 5 sources (`Package.wxs`) and `build.ps1`; `openxclient.ico` (icon of the program and its shortcuts) and `icon.ps1`, which draws it. |
+| `services\` | Sub services (2.10), a folder each: `mip\` is `openxclient-mip.exe` (.NET Framework 4.7.2, C#; `Program.cs` the messages, `Milestone.cs` login and message channel, `Online.cs` who is connected), its lock file, `files.txt` (what is shipped). Built by `tools\build-services.ps1` into `services\<name>\dist\` (ignored). |
 | `build.rs` | Puts the icon and the version details (product name, description, version of `Cargo.toml`) into `openxclient.exe` through `winresource` (needs `rc.exe` of the Windows SDK). |
 | `tools\` | PowerShell probes and load tests against a Milestone system: read section 7 before running any. `*-result.txt` are outputs and are ignored. `check-agents.ps1` checks the tree against the rules a script can check (0.11, section 11). `guide.ps1` prints single sections of the guide and rows of modules (0.1). |
 | `site\` | Website and documentation (Astro Starlight; own `package.json`, `.npmrc` with `ignore-scripts=true`). Its look is the community look of the owner's other Starlight sites (MS Community Plugins, oadm.app), taken over in `site\src\community\` (header with three notches, start page, strips, footer; `community.css` with OpenXClient's yellow as primary colour; what it shows in `site\src\community.config.mjs`), the Inter font served from the site itself (`@fontsource-variable/inter`). Pages: the start page (`index.mdx`, `Landing.astro`), Docs overview (`docs.mdx`), Download (`download.mdx`: the latest MSI of the GitHub releases, unsigned, said plainly), the Changelog written from `CHANGELOG.md` with `CHANGELOG.md` itself to download (`scripts\changelog.mjs`), 404. Offline (`src\offline.mjs`) there is no start page, Download, 404, search, GitHub or edit link. `site\src\data\features.json` is the feature completeness sheet (`areas` compared with Milestone's clients, `extras` (only in OpenXClient), `service`, `limitations`; drawn by `site\src\components\FeatureStatus.astro` (two bars, Overall and What we plan to build, each built / built differently / missing with its percentage; above the table a short list "Coming next" of the planned rows, with a link to the issues on GitHub (the plan is open); then one table of all rows, searched, filtered, grouped and sorted in the page, the choice kept in the address, each row with an anchor) and `StatusMark.astro`, the figures reckoned at build time in `site\src\lib\features.ts`, section 8); docs in `start\`, `guide\`, `viewing\`, `help\` (`limits.md`: every limit in one place) and `project\`. Sentences of the product quoted there must be those of the code. Screenshots: `site\src\assets\screens\*.png` (1600 × 1000, from a running instance), described in `site\src\data\screens.json`, taken again before every release (`RELEASING.md`); how they are anonymised is a row of section 9. A press on a picture opens it large in a dialog (`site\src\components\ImageZoom.astro`, on every page through `PageFrame.astro`; pictures inside a link, a button or an element marked `data-no-zoom` are left alone), on a phone at a size to read and pan. Under the head of the start page every picture of `screens.json` whose file is there stands in a carousel (`site\src\components\Gallery.astro`; no section "A look inside" and no single screenshot any more), in its order (the Overview first), the title and "3 / 37" as caption: one large picture with previous / next (no wrapping, no autoplay), dots (on a narrow screen nine around the current one), swipe and ← → Home End while it has the focus; a press on the picture or Enter opens the same carousel over the whole screen in a dialog (× and Escape close), where the picture zooms from 1x to 4x (pinch, two taps, double click, wheel) and pans, a swipe changes the picture only at 1x, and the zoom goes when the picture changes or the dialog closes; the one in the page then shows where the dialog ended. One markup and one script for both; only the picture shown and its neighbours are loaded, a zoomed one in a larger file. |
@@ -91,6 +92,8 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
 | `iostatus.rs` | How inputs and outputs are, for the Inputs and outputs widget of a dashboard (`GET /api/status/io?ids=`, `get_io`; at most `IDS_AT_MOST` 40, GUIDs): the lists of inputs, outputs, hardware and recording servers with the service account (`listed`), `GetCurrentDeviceStatus` of each recording server with the service's recorder token (`said`, `said_of`), what the user may read (`Visible.inputs`, `.outputs`) only; `answer`. |
 | `mobilestatus.rs` | How the mobile servers are and who uses the mobile app (`GET /api/status/mobile`, `admin_only`; 6.10): the sign-in of the communication channel ported from `tools\probe-mobile.ps1` (`public_key`, `shared_key`, `encrypt` with ISO 10126 padding, `chap`; `sign_in`, `Session::send`, `sign_out`), the reading every 15 s while watched (`run`, `round`, `read_one`, `ends`), `parse_status` (lenient: attribute or child element), `without_own` (the service's own session is no user), `communication_url` (https only), `name_cameras`, `close_all` at the stop, `figures` for the server report. |
+| `subservice.rs` | A child process that does what cannot be done here (2.10), whichever it is: `program` (where it lies), `Sub::start` (with `hello`), `ask`, `next` (what it says by itself), `stop`. |
+| `mip.rs` | What Milestone offers only through its .NET library, through `openxclient-mip.exe`: who is connected to the Event Server (`GET /api/status/online`, `admin_only`; 6.20). `run` (start, token, reading, end), `clients_of` (people first, the same in one row, not ourselves), `sentence`, `figures` for the server report. |
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
@@ -147,7 +150,7 @@ random numbers come from ring).
 | `servers.js` | Recording servers (tabs), storages and their archives (`storageDialog`, `archiveDialog`; `askedFirst`: sends, and sends again with `confirm` after the question of a 409 `needsConfirm`; `storageTab` draws each storage as what happens to a recording, Record → Archive → Deleted, with the time and the schedule at each arrow), failover, mobile server (`mobilePage`; for administrators its tab Status, `mobileStatus`: facts, the users and their connections as two sortable tables, each shown also when empty, no camera column (Milestone names none, 6.10), `status/mobile` every 15 s while the tab shows, stopped in `stop()`), own certificate.; the folder Recording servers is a strip per server (`recorderStrip`: state, cameras by state, every storage with how full and how long it keeps, version, why not connected), the folder Failover servers a lane per failover group with its servers in their order and a lane Not in a group (`failoverLanes`; up and down ask first and use `failover/servers/{id}/move`) |
 | `idp.js` | The page External identity provider (Security, administrators; `mount`, so that it can become a tab): the settings with a save bar (`pageEdits`), Claims, Redirect addresses. Claims of a role are the tab Claims of `role.js`. |
 | `licenses.js` | The page Licence and system (`licensePage`, key `licenses`): one page of cards (owner's decision, 2026-12-18), `pane` of `device.js` with one tab and so without a tab row or search: the cards Licence and Management server side by side (the site's name to change, version, computer, time zone), then the tables of the licence as cards (`licences`); `deviceLicences()` for the Overview figure; for administrators "Activate online…" and a menu with the request file, the activated file, another licence file and stopping automatic activation (`activation`). |
-| `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). The pieces of the Overview that the area pages share: `figure`, `line`, `card`, `mark`, `n`, `cameraFigure`, `recorderFigure`, `storageFigure`, `licenceFigure`, `camerasCard`, `otherServersCard`, `mobileUsersCard` (administrators: a row per user of the mobile app, read with the Overview from `status/mobile` while there is a mobile server), `remember` (a reading of `status/system` the tree follows). |
+| `status.js` | Overview (`statusPage`), recording server page (`recorderPage`, `cameraWall`), states in the tree (`watchTree`). The pieces of the Overview that the area pages share: `figure`, `line`, `card`, `mark`, `n`, `cameraFigure`, `recorderFigure`, `storageFigure`, `licenceFigure`, `camerasCard`, `otherServersCard`, `connectedCard` (administrators: who is connected to the Event Server, `status/online`, 6.20), `mobileUsersCard` (administrators: a row per user of the mobile app, read with the Overview from `status/mobile` while there is a mobile server), `remember` (a reading of `status/system` the tree follows). |
 | `areas.js` | The page of each area of the Configuration (`areaOf(key)`: `servers`, `rx`, `viewitems`, `devices`, `security`, `system`; 4.5): `serversArea`, `rulesArea`, `visualsArea`, `devicesArea`, `securityArea`, `systemArea`, each in the frame `areaPage` (a band of figures, cards; one listener of `data-act`, `morph`); `followStatus` reads `status/system` while one shows. |
 | `live.js` | Live view: WebCodecs with JPEG fallback, tiles, reconnect; `stateWord(row)` (a camera's state with icon and word), `stats`, `sharpen(z)` (more canvas pixels while zoomed); `liveTiles`, a grid of tiles that follows its rows. |
 | `zoom.js` | Digital zoom of a cell (`zoomer`), a CSS transform kept as scale and middle (4.5). |
@@ -494,6 +497,10 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   sockets). A sign-in that failed is not tried again for 60 s, doubling to 10 minutes (`Held`: each try is an entry
   of Milestone's audit log, and enough refused ones may lock the account). 8 s for each command, answers up to 1 MiB,
   500 users and 2000 connections a server (`cut`).
+- **Who is connected** (`mip::run`, 6.20): the sub service (2.10) is started when `status/online` is asked and ended when nobody asked for
+  10 minutes, when the connection changes and at the stop (`close_all`). While it was asked in the last 90 s the list is read every
+  minute, and at most every 2 s after `online.changed`; the token of the service account is handed over anew when there is a new one.
+  Whatever fails ends the sub service; the next try comes after 5 s, doubling to 5 minutes.
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
@@ -633,6 +640,7 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Lifts of a privacy mask approved by another user (`privacy::Approvals`) | session and camera | 31 min (`APPROVED_FOR`), 1000 at most (the oldest go first) | time (a sign-out leaves it unused: keyed by the session) |
 | Reach of failover and mobile servers | address | 60 s, dropped after 10 min | time |
 | Mobile servers: the list, the sessions, the last reading of each, camera names (`mobilestatus.rs`) | one; server | list 5 min (a failure 30 s); a session while watched; a reading until the next; camera names 5 min | changes (list), 90 s unwatched (sessions), another connection (all), the stop |
+| Who is connected to the Event Server (`mip.rs`): the last list; the endpoints of our own sub service, 64 at most | connection; one | until the next; as long as the service runs | another connection, 10 min unwatched |
 | Names of recording servers looked up (`RESOLVED`, `recorders.rs`), failed lookups too | name and port | 5 min, 256 names | time |
 | Factory logins of a scan; server report waiting | task; id | 30 min; 10 min | time, its use |
 | External sign-ins on their way | state | 10 min, 20 an address, 500 in all; good once | its use, time, another server |
@@ -670,6 +678,29 @@ the one it read, and a save over somebody else's newer state is 409 "… was cha
 calendars (6.17) go by the last save.
 
 
+### 2.10 Sub services
+
+What cannot be done in Rust (a library Milestone has only for .NET) is done by a **child process** of the service. It is no Windows
+service, listens on no port and is never seen: it comes with the installer and has no version, page or setting of its own.
+
+- **Where**: `services\<name>\` beside `openxclient.exe`, nowhere else; a debug build also takes `services\<name>\dist\` of the
+  repository. Never a path from a setting or a request, and nothing is uploaded or downloaded (5.4). Not there (`cargo run` without
+  `tools\build-services.ps1`): only the function that needs it says so.
+- **Messages**: JSON-RPC 2.0 over stdin and stdout, UTF-8, one message a line. Requests have an `id`; a message of the child without
+  one is something it says by itself. First `hello` → `{protocol, version}`: another `protocol` (`PROTOCOL`, raised when the messages
+  change) or version than ours is not used. At most 4 MiB a line and 64 open requests, a time limit for each. A line that is
+  no message, or too long, gives the child up. Large binary data does not fit this: such a one gets a pipe of its own.
+- **Methods are fixed**, never "send any message to Milestone": one that acts gets a method, a check of rights and an Activity entry.
+- **Log**: the message `log` (`level`, `text`) and every line on stderr (the first 20 of a run as WARN) go through our log under the
+  child's name. Only messages go to stdout: a library that prints is turned to stderr.
+- **Secrets** over stdin only, never on a command line or in the environment.
+- **End**: its stdin closes, 3 s later it is killed. A job of Windows (`win::Job`) ends it, and what it started, with our process,
+  also when that is killed: nothing stays behind that keeps a file from being replaced at an upgrade.
+- **One program for all of Milestone's library**: each costs about 65 MB of memory [M] and a login. Another one only for another runtime,
+  large libraries (video: 288 MB instead of 10 MB [M]) or code that may crash.
+- **`mip`**: `connect` (`server`, `token`, `untrusted`) → `{me}`, `token`, `online.list`; says `online.changed` and `log`.
+- **A new one**: a folder in `services\`, its build in `tools\build-services.ps1`, a `Files` line in `Package.wxs`, a module like `mip.rs`.
+
 ### 3.1 CI
 
 **CI** (`.github\workflows\ci.yml`, pull requests and pushes to `main`): job `changes` tells from
@@ -677,15 +708,16 @@ calendars (6.17) go by the last save.
 told, everything runs), then only those run: `service` (check, clippy with `-D warnings` and test on
 Windows; for `src/`, `web/`, `installer/`, `build.rs`, `Cargo.*`, `.cargo/`), `web` (copies each `web/**/*.js` except `web/docs` to `.mjs` and runs
 `node --check`), `site` (`npm audit signatures`, both builds; for `site/` and `CHANGELOG.md`), `installer`
-(`installer\build.ps1 -NoDocs` on Windows, the MSI kept one day; for `installer/`, `build.rs`,
-`Cargo.*`). `standards` (`tools\check-agents.ps1`) runs for every change. A change of `ci.yml` runs all. **`ci-success`** always runs and fails when a part that had to
+(`installer\build.ps1 -NoDocs` on Windows, the sub services with it, the MSI kept one day; for `installer/`, `services/`,
+`tools/build-services.ps1`, `build.rs`, `Cargo.*`). `standards` (`tools\check-agents.ps1`) runs for every change. A change of `ci.yml` runs all. **`ci-success`** always runs and fails when a part that had to
 run did not pass: it is the one check to require in branch protection. **Dependencies**
 (`dependencies.yml`, daily, and for pull requests and pushes that change `Cargo.*` or
-`site/package*.json`): `cargo audit` of `Cargo.lock` and `npm audit --audit-level=low` of `site/`, lock
-files only, nothing built. `cargo audit` is clean but for one warning without a fix (chrono marked
+`site/package*.json` or `services/`): `cargo audit` of `Cargo.lock` and `npm audit --audit-level=low` of `site/`, lock
+files only, nothing built; and `tools\build-services.ps1 -Audit`, where a finding counts when the library is shipped (Milestone's
+package brings some with known holes that are not). `cargo audit` is clean but for one warning without a fix (chrono marked
 unmaintained, RUSTSEC-2026-0543); rusqlite is 0.44 because the SQLite bundled before 0.39 has
 RUSTSEC-2026-0459. **Dependabot** (`.github\dependabot.yml`): weekly version updates of cargo, npm
-(`site/`) and the actions, minor and patch grouped in one pull request per ecosystem, at most five open,
+(`site/`), NuGet (`services/mip`) and the actions, minor and patch grouped in one pull request per ecosystem, at most five open,
 majors left out (taken by hand); security updates come with Dependabot alerts. `.github\CODEOWNERS`
 names the owner for everything. Every action is pinned to a commit with its version as a comment, every
 workflow starts from `permissions: {}` and each job names what it needs, checkouts keep no credentials.

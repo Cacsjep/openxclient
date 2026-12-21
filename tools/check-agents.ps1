@@ -98,6 +98,17 @@ foreach ($hit in Find-In $texts['site/package.json'] '"(pre|post)?(install|prepa
 foreach ($hit in Find-In $texts['site/package-lock.json'] '"resolved": "(?!https://registry\.npmjs\.org/)[^"]*"') { Add-Finding 'site/package-lock.json' $hit.Line "comes from elsewhere than registry.npmjs.org: $($hit.Text)" }
 foreach ($hit in Find-In $texts['Cargo.lock'] 'source = "(?!registry\+https://github\.com/rust-lang/crates\.io-index")[^"]*"') { Add-Finding 'Cargo.lock' $hit.Line "comes from elsewhere than crates.io: $($hit.Text)" }
 
+# The packages of the sub services: exact versions, a lock file, and nuget.org as the only source.
+foreach ($f in @($files | Where-Object { $_ -match '^services/.*\.csproj$' })) {
+  foreach ($hit in Find-In $texts[$f] '<PackageReference (?![^>]*Version="\[\d+(\.\d+){2,3}\]")[^>]*>') { Add-Finding $f $hit.Line "an exact version ([1.2.3]) is missing: $($hit.Text)" }
+  $folder = $f -replace '[^/]+$', ''
+  foreach ($want in 'packages.lock.json', 'nuget.config') { if ($files -notcontains "$folder$want") { Add-Finding $f 1 "has no $want beside it" } }
+}
+foreach ($f in @($files | Where-Object { $_ -match '(^|/)nuget\.config$' })) {
+  if ($texts[$f] -notmatch '<clear />') { Add-Finding $f 1 'must clear the sources of the computer' }
+  foreach ($hit in Find-In $texts[$f] '<add key="[^"]*" value="(?!https://api\.nuget\.org/v3/index\.json")[^"]*"') { Add-Finding $f $hit.Line 'names another source than nuget.org' }
+}
+
 # ---------- workflows
 
 foreach ($f in @($files | Where-Object { $_ -match '^\.github/(workflows|actions)/.*\.ya?ml$' })) {

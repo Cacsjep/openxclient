@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The sub service for what Milestone offers only through its .NET library (docs\agents\architecture.md, 2.10).
+       Built by tools\build-services.ps1, which gives it the version of Cargo.toml: it has none of its own. -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>openxclient-mip</AssemblyName>
+    <RootNamespace>OpenXClient.Mip</RootNamespace>
+    <Product>OpenXClient</Product>
+    <Company>OpenXClient contributors</Company>
+    <LangVersion>latest</LangVersion>
+    <DebugType>none</DebugType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Milestone's package brings libraries that ask for several versions of the same one: the newest is taken. -->
+    <MSBuildWarningsAsMessages>MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Without its build part, which would copy 270 MB of video libraries nothing here uses. -->
+    <PackageReference Include="MilestoneSystems.VideoOS.Platform.SDK" Version="[26.2.1]" ExcludeAssets="build" GeneratePathProperty="true" />
+    <!-- Milestone's package asks for 9.0.0 and, through another one, for 10.0.0. -->
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" Version="[10.0.0]" />
+  </ItemGroup>
+  <!-- The parts of the package that build leaves out: the library in lib needs some of them. files.txt says which are shipped. -->
+  <Target Name="MipParts" AfterTargets="Build">
+    <ItemGroup>
+      <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\dependencies\VideoOS.*.dll" />
+      <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\MIPSDK_EULA.txt" />
+      <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\content\3rd_party_software_terms_and_conditions.txt" />
+    </ItemGroup>
+    <Copy SourceFiles="@(MipPart)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
