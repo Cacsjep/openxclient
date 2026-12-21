@@ -102,6 +102,18 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   - [M] `roles?includeChildren=users` gives every role with its members in one request (109 roles, 514
     members, 0.1 to 0.35 s). Do not go back to `roles/<id>/users` per role (110 requests per reading of
     the page's data).
+  - [M] 2026 R2 (2026-12-21; 18 hardware, 207 cameras, 32 microphones, 14 speakers, 35 metadata):
+    `hardware?disabled&includeChildren=cameras(id,name,enabled),microphones(id,name,enabled),speakers(id,name,enabled),metadata(id,name,enabled)`
+    answers 200 with every hardware, the disabled ones too, each with the keys `cameras`, `microphones`, `speakers`,
+    `metadata` holding those fields, its `enabled` and its `relations` (the parent recording server); the counts are
+    those of the four full lists, 46 KB against 316 KB, about 280 ms against about 480 ms. The devices of a recording
+    server are read so (`Milestone::hardware_with_recording_devices`, `api\servers.rs` `recording_devices`), with
+    `failoverSetting` and `recordingStorage` asked as fields too: [U] that a field list gives those two, and
+    `recordingStorage` in the shape of the full list (`{type, id}`); the form was measured with `id,name,enabled` only.
+  - **Trap** [M] 2026 R2: `recordingServers/<id>/hardware?disabled&includeChildren=…` answers 200 and **ignores
+    `includeChildren`**: byte for byte the answer without it, with or without field lists.
+  - **Trap** [M] 2026 R2: `recordingServers/<id>?includeChildren=hardware` gives the hardware **without the disabled
+    ones** (16 of 18) and without devices.
   - **Trap** [C]: `recordingServers?includeChildren=hardware,cameras&disabled` answers 400 with a SQL
     error. Do not nest two levels from recorders.
   - **Trap** [M]: `failoverGroups?includeChildren=failoverRecorders` on the list gives empty children;

@@ -180,24 +180,28 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> Json<
 
 // ---------- one recording server
 
-/// The devices of a recording server that record: (kind, device) for cameras, microphones, speakers
-/// and metadata, also the ones that are switched off. One request for its hardware and one per kind.
+/// The devices that record: (kind, device) for cameras, microphones, speakers and metadata, also the ones
+/// that are switched off. Of one recording server: one request, every hardware with its devices in it, of
+/// which those of this recording server are kept (`hardware_with_recording_devices`). Of all (what a storage
+/// is removed by): one request per kind, the lists as Milestone gives them whole.
 async fn recording_devices(client: &Milestone, recorder: Option<&str>) -> Result<Vec<Value>, MsError> {
-    let hardware = async {
-        match recorder {
-            Some(id) => get(client, format!("recordingServers/{id}/hardware?disabled")).await.map(|h| Some(rows(&h).iter().filter_map(|x| x["id"].as_str().map(str::to_lowercase)).collect::<std::collections::HashSet<_>>())),
-            None => Ok(None),
-        }
-    };
-    let lists = join_all(RECORDING.map(|(kind, _)| async move { get(client, format!("{kind}?disabled")).await }));
-    let (hardware, lists) = tokio::join!(hardware, lists);
-    let hardware = hardware?;
+    let device = |kind: &str, d: &Value, hardware: String| json!({ "kind": kind, "id": d["id"], "name": d["name"], "enabled": d["enabled"], "hardware": hardware, "failoverSetting": d["failoverSetting"], "storage": d["recordingStorage"]["id"].as_str().map(str::to_lowercase) });
     let mut out = vec![];
-    for ((kind, _), list) in RECORDING.iter().zip(lists) {
-        for d in rows(&list?) {
-            let parent = d["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
-            if hardware.as_ref().is_none_or(|own| own.contains(&parent)) {
-                out.push(json!({ "kind": kind, "id": d["id"], "name": d["name"], "enabled": d["enabled"], "hardware": parent, "failoverSetting": d["failoverSetting"], "storage": d["recordingStorage"]["id"].as_str().map(str::to_lowercase) }));
+    let Some(recorder) = recorder else {
+        let lists = join_all(RECORDING.map(|(kind, _)| async move { get(client, format!("{kind}?disabled")).await })).await;
+        for ((kind, _), list) in RECORDING.iter().zip(lists) {
+            for d in rows(&list?) {
+                out.push(device(kind, d, d["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase()));
+            }
+        }
+        return Ok(out);
+    };
+    let hardware = client.hardware_with_recording_devices().await?;
+    let own: Vec<&Value> = hardware.iter().filter(|h| h["relations"]["parent"]["id"].as_str().is_some_and(|of| same(of, recorder))).collect();
+    for (kind, _) in RECORDING {
+        for h in &own {
+            for d in h[kind].as_array().map(Vec::as_slice).unwrap_or_default() {
+                out.push(device(kind, d, h["id"].as_str().unwrap_or("").to_lowercase()));
             }
         }
     }

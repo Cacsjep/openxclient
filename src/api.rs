@@ -6705,6 +6705,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_devices_of_a_recording_server_come_with_its_hardware_in_one_request() {
+        const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        const OTHER: &str = "6f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c34";
+        const STORE: &str = "7f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c35";
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a = asked.clone();
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            a.lock().unwrap().push(path.clone());
+            let of = |rec: &str| json!({ "parent": { "type": "recordingServers", "id": rec } });
+            let device = |id: &str, name: &str, enabled: bool| json!({ "id": id, "name": name, "enabled": enabled, "failoverSetting": "FullSupport", "recordingStorage": { "type": "storages", "id": STORE.to_uppercase() } });
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                p if p.starts_with("hardware?disabled&includeChildren=") => (200, json!({ "array": [
+                    { "id": "HW-1", "name": "Gate", "enabled": true, "relations": of(&REC.to_uppercase()), "cameras": [device("c1", "Gate left", true), device("c2", "Gate right", false)], "microphones": [device("m1", "Gate sound", true)], "speakers": [], "metadata": [device("d1", "Gate data", true)] },
+                    { "id": "hw-2", "name": "Off", "enabled": false, "relations": of(REC), "cameras": [device("c3", "Yard", true)], "microphones": [], "speakers": [device("s1", "Yard horn", false)], "metadata": [] },
+                    { "id": "hw-3", "name": "Bare", "enabled": true, "relations": of(REC) },
+                    { "id": "hw-4", "name": "Elsewhere", "enabled": true, "relations": of(OTHER), "cameras": [device("c9", "Other", true)], "microphones": [device("m9", "Other sound", true)], "speakers": [], "metadata": [] },
+                    { "id": "hw-5", "name": "Nowhere", "enabled": true, "cameras": [device("c8", "Lost", true)] }] }).to_string()),
+                p if p.starts_with(&format!("recordingServers/{REC}/storages")) => (200, json!({ "array": [{ "id": STORE, "name": "Main", "isDefault": true }] }).to_string()),
+                p if p.starts_with(&format!("recordingServers/{REC}?")) => (200, json!({ "data": { "id": REC, "name": "Recorder North" } }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (_app, at) = served("recorder-devices", Some(&milestone), true).await;
+        let (status, read) = ask_json(at, "GET", &format!("/api/recorders/{REC}"), &[("Cookie", "oxc_session=tok")], "").await;
+        assert_eq!(status, 200, "{read}");
+        // By kind, each with its hardware; the disabled ones and those of a disabled hardware too; nothing of another recording server.
+        let device = |kind: &str, id: &str, name: &str, enabled: bool, hardware: &str| json!({ "kind": kind, "id": id, "name": name, "enabled": enabled, "hardware": hardware, "failoverSetting": "FullSupport", "storage": STORE });
+        assert_eq!(read["devices"], json!([
+            device("cameras", "c1", "Gate left", true, "hw-1"), device("cameras", "c2", "Gate right", false, "hw-1"), device("cameras", "c3", "Yard", true, "hw-2"),
+            device("microphones", "m1", "Gate sound", true, "hw-1"), device("speakers", "s1", "Yard horn", false, "hw-2"), device("metadata", "d1", "Gate data", true, "hw-1")]));
+        assert_eq!(read["storages"][0]["devices"], json!(6));
+        // One request for all of them: not a list per kind, and not the hardware of the recording server, which comes without devices.
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.iter().filter(|p| p.starts_with("hardware")).collect::<Vec<_>>(), ["hardware?disabled&includeChildren=cameras(id,name,enabled,failoverSetting,recordingStorage),microphones(id,name,enabled,failoverSetting,recordingStorage),speakers(id,name,enabled,failoverSetting,recordingStorage),metadata(id,name,enabled,failoverSetting,recordingStorage)"]);
+        assert!(!asked.iter().any(|p| ["cameras?", "microphones?", "speakers?", "metadata?"].iter().any(|list| p.starts_with(list)) || p.contains("/hardware")), "{asked:?}");
+    }
+
+    #[tokio::test]
     async fn a_recording_server_is_deleted_only_with_its_name_typed() {
         const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         let writes = Arc::new(Mutex::new(Vec::<String>::new()));

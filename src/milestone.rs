@@ -1841,6 +1841,15 @@ impl Milestone {
         Ok(list(&self.get("hardware?disabled").await?).to_vec())
     }
 
+    /// Every hardware, the disabled ones too, each with its devices that record under `cameras`, `microphones`,
+    /// `speakers` and `metadata`, in one request (6.2: [M] with `id,name,enabled`; [U] with the two further
+    /// fields asked here). Each hardware names its recording server in `relations.parent`. Asked of the
+    /// recording server (`recordingServers/<id>/hardware`) Milestone leaves the devices out without a word.
+    pub async fn hardware_with_recording_devices(&self) -> Res<Vec<Value>> {
+        const OF: &str = "(id,name,enabled,failoverSetting,recordingStorage)";
+        Ok(list(&self.get(&format!("hardware?disabled&includeChildren=cameras{OF},microphones{OF},speakers{OF},metadata{OF}")).await?).to_vec())
+    }
+
     /// One item ("cameras", "hardware") as Milestone gives it, without anything named like a password.
     pub async fn item(&self, resource: &str, id: &str) -> Res<Value> {
         let got = self.get(&format!("{resource}/{id}")).await?;
