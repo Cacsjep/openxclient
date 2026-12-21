@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::devadmin::{follow, guid, is_guid, lost};
-use super::{archives, storagetasks, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
+use super::{archives, storagetasks, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, note_refused, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
 use crate::milestone::{without_secrets, Milestone, MsError};
 
 const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
@@ -389,6 +389,12 @@ pub struct DeleteAsked {
     name: String,
 }
 
+/// Whether the body of a DELETE names the thing as it is called in Milestone at this moment (`{"name": …}`):
+/// what a removal that cannot be undone is taken with, as `remove_recorder` is. No body or no name is no.
+pub(super) fn named(body: &[u8], name: &str) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|v| v["name"].as_str().is_some_and(|said| !said.trim().is_empty() && said.trim() == name.trim()))
+}
+
 /// `DELETE /api/recorders/{id}` with `{ "name" }`: deletes a recording server with its hardware and
 /// settings. Taken only with the name it has in Milestone at this moment, so that neither a slip
 /// nor an old page deletes another one. [U] not tried: the test system has one recording server.
@@ -539,6 +545,11 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
     let using = recording_to(&recording_devices(client, None).await?, &id);
     if using > 0 {
         return Err(conflict(format!("{using} {} to “{name}”. Let {} record to another storage first.", if using == 1 { "device records" } else { "devices record" }, if using == 1 { "it" } else { "them" })));
+    }
+    if !named(&body, &name) {
+        let refused = bad("This is not the name of the storage. Nothing was removed.");
+        note_refused(&app, &who, "Storage removed", &format!("{name} at {}", text(&storage, "diskPath")), &refused);
+        return Err(refused);
     }
     let lost_too = archives::go_along(client, &storage).await;
     if let Some((what, _)) = lost_too.as_ref().filter(|_| !archives::sure(&body)) {

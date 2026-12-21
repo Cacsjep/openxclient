@@ -6455,13 +6455,13 @@ mod tests {
             ("PUT", format!("/api/cameras/{X}"), json!({ "name": "Yard" }), "Camera changed"),
             ("PUT", format!("/api/cameras/{X}/storage"), json!({ "to": { "storage": Y } }), "Camera changed"),
             ("PUT", format!("/api/hardware/{X}"), json!({ "name": "Yard" }), "Hardware changed"),
-            ("DELETE", format!("/api/hardware/{X}"), Value::Null, "Hardware removed"),
+            ("DELETE", format!("/api/hardware/{X}"), json!({ "name": "Gate" }), "Hardware removed"),
             ("POST", format!("/api/hardware/{X}/update"), json!({}), "Hardware updated"),
             ("POST", format!("/api/hardware/{X}/move"), json!({ "recorder": Y }), "Hardware moved"),
             ("PUT", format!("/api/hardware/{X}/password"), json!({ "password": "pw" }), "Hardware password changed"),
             ("DELETE", format!("/api/recorders/{Y}"), json!({ "name": "Guards" }), "Recording server deleted"),
             ("POST", format!("/api/recorders/{Y}/storages"), json!({ "name": "Third", "diskPath": "D:\\Video", "maxSize": 1024, "retainMinutes": 1440 }), "Storage added"),
-            ("DELETE", format!("/api/storages/{X}"), Value::Null, "Storage removed"),
+            ("DELETE", format!("/api/storages/{X}"), json!({ "name": "Gate" }), "Storage removed"),
             ("POST", format!("/api/storages/{X}/default"), json!({}), "Storage made default"),
             ("POST", format!("/api/storages/{Y}/archives"), json!({ "name": "Long", "diskPath": "D:\\Archive", "maxSize": 1024, "retainMinutes": 4320, "schedule": { "at": 0 } }), "Archive added"),
             ("PUT", format!("/api/archives/{X}"), json!({ "name": "Long" }), "Archive changed"),
@@ -6486,6 +6486,38 @@ mod tests {
             assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
             assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
         }
+    }
+
+    #[tokio::test]
+    async fn a_hardware_is_removed_only_with_the_name_it_has_now() {
+        const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
+        let deleted = Arc::new(Mutex::new(0));
+        let d = deleted.clone();
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            if line.starts_with("DELETE ") {
+                *d.lock().unwrap() += 1;
+                return (200, json!({ "state": "Success" }).to_string());
+            }
+            if line.contains(&format!("/hardware/{HW}")) {
+                return (200, json!({ "data": { "id": HW, "name": "Gate \"north\"", "address": "http://192.0.2.9/" } }).to_string());
+            }
+            (200, json!({ "array": [] }).to_string())
+        });
+        let (app, at) = served("hardware-named", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let last = |app: &App| { let a = app.store.audit_page("", 0, 1).0.remove(0); (a.action, a.detail, a.success) };
+        let path = format!("/api/hardware/{HW}");
+        for unnamed in [String::new(), "{}".into(), json!({ "name": "" }).to_string(), json!({ "name": "Gate" }).to_string(), json!({ "confirm": true }).to_string(), json!({ "name": HW }).to_string()] {
+            assert_eq!(ask(at, "DELETE", &path, &me, &unnamed).await, (400, "This is not the name of the hardware. Nothing was removed.".into()), "{unnamed}");
+            assert_eq!(last(&app), ("Hardware removed".into(), "Gate \"north\" (http://192.0.2.9/) (This is not the name of the hardware. Nothing was removed)".into(), false));
+        }
+        assert_eq!(*deleted.lock().unwrap(), 0, "nothing was sent to be removed");
+        assert_eq!(ask(at, "DELETE", &path, &me, &json!({ "name": "Gate \"north\"" }).to_string()).await.0, 200);
+        assert_eq!((*deleted.lock().unwrap(), last(&app)), (1, ("Hardware removed".into(), "Gate \"north\" (http://192.0.2.9/)".into(), true)));
     }
 
     #[tokio::test]
@@ -6591,7 +6623,7 @@ mod tests {
         let before = sent.lock().unwrap().len();
         disk.lock().unwrap().0["name"] = json!("Renamed"); // known by its id, whatever it is called meanwhile
         for (method, path, body) in [("POST", format!("/api/storages/{MAIN}/default"), json!({})), ("PUT", format!("/api/cameras/{CAM1}/storage"), json!({ "to": { "storage": MAIN } })), ("POST", moved.clone(), json!({ "diskPath": "G:\\Video", "confirm": true })), ("POST", coded.clone(), json!({ "do": "remove", "password": "x", "confirm": true })), ("POST", format!("/api/archives/{LONG}/move"), json!({ "diskPath": "G:\\Long", "confirm": true })),
-            ("PUT", format!("/api/storages/{MAIN}"), json!({ "name": "Other" })), ("DELETE", format!("/api/storages/{MAIN}"), json!({ "confirm": true }))] {
+            ("PUT", format!("/api/storages/{MAIN}"), json!({ "name": "Other" })), ("DELETE", format!("/api/storages/{MAIN}"), json!({ "name": "Renamed", "confirm": true }))] {
             let (status, said) = ask_json(at, method, &path, &me, &body.to_string()).await;
             assert_eq!((status, said["error"].as_str().unwrap_or("")), (409, "Milestone is at work on this storage (being moved). Wait until that has ended."), "{method} {path}");
         }
@@ -7216,9 +7248,14 @@ mod tests {
         // A storage takes its archives with it: said before.
         let storage = format!("/api/storages/{ARCHIVED}");
         let sent = writes.lock().unwrap().len();
-        assert_eq!(ask(at, "DELETE", &storage, &me, "").await, (409, "The archives of “Main” are deleted with it: “Week”. The recordings in all of them cannot be brought back.".into()));
+        // Only with the name it has now, whatever else is said: refused, written down, nothing sent.
+        for unnamed in ["", "{\"confirm\":true}", "{\"name\":\"Mian\",\"confirm\":true}", "{\"name\":\"\"}"] {
+            assert_eq!(ask(at, "DELETE", &storage, &me, unnamed).await, (400, "This is not the name of the storage. Nothing was removed.".into()), "{unnamed}");
+            assert_eq!(last(&app), ("Storage removed".into(), "Main at D:\\Main (This is not the name of the storage. Nothing was removed)".into(), false));
+        }
+        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"name\":\"Main\"}").await, (409, "The archives of “Main” are deleted with it: “Week”. The recordings in all of them cannot be brought back.".into()));
         assert_eq!(writes.lock().unwrap().len(), sent);
-        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"confirm\":true}").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"name\":\"Main\",\"confirm\":true}").await.0, 200);
         assert_eq!(last(&app).1, "Main at D:\\Main; with its archives “Week”");
     }
 

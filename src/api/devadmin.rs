@@ -1323,17 +1323,24 @@ pub async fn update_device_part(State(app): State<App>, Extension(me): Extension
 
 /// Removes a hardware with all its devices. Their recordings can no longer be reached. The page
 /// asks before it sends this, naming the hardware and what goes with it.
-pub async fn remove_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+pub async fn remove_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, body: axum::body::Bytes) -> R {
     let id = guid(&id, "This hardware")?;
     let client = me.client.clone();
     let before = client.call(Method::GET, &format!("hardware/{id}"), None).await.map_err(|e| if e.status == Some(404) { not_found("This hardware") } else { e.into() })?;
     let name = before["data"]["name"].as_str().unwrap_or(&id).to_string();
+    let detail = format!("{name} ({})", before["data"]["address"].as_str().unwrap_or(""));
+    // Taken only with the name it has now (`{"name": …}`), as a recording server is: no slip and no script removes one.
+    if !super::servers::named(&body, &name) {
+        let refused = bad("This is not the name of the hardware. Nothing was removed.");
+        note_refused(&app, &who, "Hardware removed", &detail, &refused);
+        return Err(refused);
+    }
     // A removal is sent once: a second one would find nothing and call the first a failure.
     let result = match client.call(Method::DELETE, &format!("hardware/{id}"), None).await {
         Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Removing the hardware", (&who, &name)).await.map(|_| ()),
         Err(e) => Err(lost("This hardware")(e)),
     };
-    note(&app, &who, "Hardware removed", &format!("{name} ({})", before["data"]["address"].as_str().unwrap_or("")), &result);
+    note(&app, &who, "Hardware removed", &detail, &result);
     app.conn.invalidate();
     result?;
     done()

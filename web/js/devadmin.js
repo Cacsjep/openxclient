@@ -763,7 +763,7 @@ export async function removeHardware(ids, { done = () => {} } = {}) {
   if (one) {
     const removed = await confirmDialog(`${one.name} is removed from Milestone, with all its devices.`, { title: `Remove “${one.name}”?`, ok: 'Remove', danger: true, wide: true, body, async run({ say }) {
       say('Milestone removes the hardware…');
-      await del(`hardware/${encodeURIComponent(one.id)}`);
+      await del(`hardware/${encodeURIComponent(one.id)}`, { name: one.name });
       notStarting(one.parts.flatMap(([, list]) => list.map((d) => d.id)));
       leave(one);
       say('Reading the tree…');
@@ -774,7 +774,7 @@ export async function removeHardware(ids, { done = () => {} } = {}) {
   }
   if (!(await confirmDialog(`${all.length} hardware are removed from Milestone, with all their devices.`, { title: `Remove ${all.length} hardware?`, ok: `Remove ${all.length} hardware`, danger: true, wide: true, body }))) return undefined;
   const { failed } = await progressDialog({ title: `Removing ${all.length} hardware`, items: all, name: (x) => x.name, doing: 'removing',
-    job: async (x) => { await del(`hardware/${encodeURIComponent(x.id)}`); leave(x); },
+    job: async (x) => { await del(`hardware/${encodeURIComponent(x.id)}`, { name: x.name }); leave(x); },
     after: ({ done: removed }) => hardwareChanged(() => removed.every((x) => !hardwareById(x.id))) });
   if (!failed.length) toast(`Removed ${all.length} hardware from Milestone`, { kind: 'ok' });
   return done();

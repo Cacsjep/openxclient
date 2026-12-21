@@ -281,7 +281,7 @@ function storageTab(cfg, x, id) {
       } },
       !s.isDefault && !s.devices && { label: 'Remove…', icon: 'trash', danger: true, run: async () => {
         const how = { title: `Remove storage “${s.name}”?`, ok: 'Remove storage' };
-        const gone = async (yes) => { await del(`storages/${s.id}`, yes); await x.reload(); };
+        const gone = async (yes) => { await del(`storages/${s.id}`, { name: s.name, ...yes }); await x.reload(); };
         // With archives the service names what goes with it: that is the question then.
         const sure = s.archives?.length === 0
           ? await confirmDialog(`Nothing records to it. Milestone deletes its folder in ${s.diskPath} with the recordings still in it, and they cannot be brought back.`, { ...how, danger: true, run: () => askedFirst(gone, how) })
