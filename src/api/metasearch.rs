@@ -14,7 +14,7 @@ use axum::{Extension, Json};
 use futures::StreamExt;
 use serde_json::{json, Value};
 
-use super::viewing::{camera_id, cameras_asked, may};
+use super::viewing::{camera_id, cameras_asked, may, still_played};
 use super::{bad, cookie, fail, not_found, not_too_often, ApiError, App, Me, Who, NO_PLAYBACK, R};
 use crate::metasearch::Plan;
 
@@ -121,7 +121,7 @@ pub async fn search(State(app): State<App>, Extension(Who(who)): Extension<Who>,
     let (app_of, me_of, all) = (app.clone(), me.clone(), ids.clone());
     let allowed: crate::live::Allowed = Arc::new(move || {
         let (app, me, ids, token, seen) = (app_of.clone(), me_of.clone(), all.clone(), token.clone(), seen.clone());
-        Box::pin(async move { me.still_signed_in(&app, token.as_deref()) && me.sees(&app, false).await.is_none_or(|now| ids.iter().all(|id| !may(&seen, id, |s| &s.playback) || now.playback.contains(id))) })
+        Box::pin(async move { me.still_signed_in(&app, token.as_deref()) && still_played(&seen, &me.sees(&app, false).await, &ids) })
     });
     let own = super::presets::token_of(&me);
     let (app_of, name) = (app.clone(), who.clone());

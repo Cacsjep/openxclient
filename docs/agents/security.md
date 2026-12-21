@@ -61,7 +61,9 @@
   "no administrator".** Only no answer (timeout, 5xx, no connection) keeps the last answer, for 15
   minutes at most (`ADMIN_KEPT_FOR`). A refusal of an administrators-only route asks again at once. A
   live, archive or PTZ socket asks at each rights check (`Me::still_signed_in`, every 20 s) and ends
-  when its session is over or signed out.
+  when its session is over or signed out. A socket with recordings (archive, metadata search) ends when a camera that
+  could be played back at its start no longer can (`still_played` of `api\viewing.rs`): for who was an administrator
+  at the start and is none any more that is every camera of it.
 
 - **Through an external identity provider**: 5.8.
 

@@ -45,6 +45,13 @@ pub(super) fn may(seen: &Option<Arc<Visible>>, id: &str, of: fn(&Visible) -> &Ha
     seen.as_ref().is_none_or(|s| of(s).contains(&id.to_lowercase()))
 }
 
+/// For a socket with recordings, asked again while it is open: whether every camera that could be played back when it
+/// was opened (`then`: all of them for an administrator) still can (`now`). Who was an administrator then and is none
+/// any more is asked about every camera.
+pub(super) fn still_played(then: &Option<Arc<Visible>>, now: &Option<Arc<Visible>>, ids: &[String]) -> bool {
+    now.as_ref().is_none_or(|now| ids.iter().all(|id| !may(then, id, |s| &s.playback) || now.playback.contains(id)))
+}
+
 /// Whose recordings a user may look up on the timeline and search for: Playback and Read
 /// sequences, as Milestone asks for both.
 fn may_look_up(seen: &Option<Arc<Visible>>, id: &str) -> bool {
@@ -884,7 +891,7 @@ pub async fn archive(State(app): State<App>, Extension(Who(who)): Extension<Who>
         Box::pin(async move {
             let signed_in = me.still_signed_in(&app, token.as_deref());
             // The view ends when a camera that was shown may no longer be played back.
-            signed_in && me.sees(&app, false).await.is_none_or(|now| ids.iter().all(|id| !seen.as_ref().is_some_and(|then| then.playback.contains(id)) || now.playback.contains(id)))
+            signed_in && still_played(&seen, &me.sees(&app, false).await, &ids)
         })
     });
     crate::archive::upgrade(app.archive.clone(), who, own, cameras, time, reason, &headers, app.secure, allowed, lift, ws)
@@ -1276,6 +1283,23 @@ mod tests {
     use super::*;
 
     const CAM: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn a_view_of_recordings_ends_for_who_may_no_longer_play_a_camera_back_also_for_who_was_an_administrator() {
+        const OTHER: &str = "11111111-2222-4333-8444-666666666666";
+        let sees = |ids: &[&str]| Some(Arc::new(Visible { playback: ids.iter().map(|s| s.to_string()).collect(), ..Default::default() }));
+        let both = [CAM.to_string(), OTHER.to_string()];
+        // An administrator who stays one; one who is none any more and may still play both; and one who may not play one of them.
+        assert!(still_played(&None, &None, &both));
+        assert!(still_played(&None, &sees(&[CAM, OTHER]), &both));
+        assert!(!still_played(&None, &sees(&[CAM]), &both));
+        assert!(!still_played(&None, &sees(&[]), &both));
+        // Who is none: what was refused at the start does not end the view, what was shown and is taken away does.
+        assert!(still_played(&sees(&[CAM]), &sees(&[CAM]), &both));
+        assert!(still_played(&sees(&[CAM]), &sees(&[CAM, OTHER]), &both));
+        assert!(!still_played(&sees(&[CAM, OTHER]), &sees(&[CAM]), &both));
+        assert!(still_played(&sees(&[CAM]), &None, &both), "who became an administrator");
+    }
 
     #[test]
     fn a_layout_of_ones_own_is_whole_or_refused() {
