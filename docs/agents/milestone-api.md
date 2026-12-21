@@ -741,8 +741,8 @@ devices of an own simulated hardware, each read back):
   3 recording, 5 connection lost, 6 database failed, 7 disk low.
 - **The amount of motion is not to be had**: Config REST has the settings only, the live status says motion yes or no. [D] The protocol
   names a header `MotionLevel` "if requested" without saying how; [M] 2026 R2: seven likely spellings in `connect` and `live` did not bring it.
-- Relay (`live.rs`): one upstream per camera, mode and size; limits `liveMaxStreams` (64) and
-  `liveMaxViewers` (8, counted in people: one person with the same camera in several cells or tabs
+- Relay (`live.rs`): one upstream per camera, mode and size; limits `liveMaxStreams` (512) and
+  `liveMaxViewers` (64, counted in people: one person with the same camera in several cells or tabs
   counts once); browser protocol is JSON `state` / `config` / `status` plus binary frames with a 16-byte
   header; the browser may send `{"type":"mode","want":"jpeg"|"video"}`. The page decodes with WebCodecs
   and falls back to JPEG. A codec changed while somebody watches is a new `config` with the next generation. A view on JPEG

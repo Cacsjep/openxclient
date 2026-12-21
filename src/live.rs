@@ -41,9 +41,12 @@ use crate::sync::Conn;
 /// How much is held and served at once.
 #[derive(Debug, Clone)]
 pub struct Limits {
-    /// Connections to recording servers at once (settings key `liveMaxStreams`).
+    /// Connections to recording servers at once, for everybody (settings key `liveMaxStreams`): a stream is one
+    /// camera in one mode and size, shared by all who watch it. A safety net against a page or a user that runs
+    /// away, not what a control room meets; it bounds the memory (`gop_bytes` and `QUEUE` pictures a stream).
     pub max_upstreams: usize,
-    /// People watching the same stream at once (settings key `liveMaxViewers`).
+    /// People watching the same stream at once (settings key `liveMaxViewers`): a person with it in several
+    /// windows counts once.
     pub max_viewers: usize,
     /// The pictures since the last key frame are kept for whoever joins, up to this much.
     pub gop_bytes: usize,
@@ -52,9 +55,12 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { max_upstreams: 64, max_viewers: 8, gop_bytes: 8 * 1024 * 1024, gop_frames: 300 }
+        Limits { max_upstreams: 512, max_viewers: 64, gop_bytes: 8 * 1024 * 1024, gop_frames: 300 }
     }
 }
+
+/// The most a setting may make of `max_upstreams` or `max_viewers`; a value beyond it is not taken.
+pub const SETTING_MOST: usize = 4096;
 
 /// How long things wait. One place, so the tests can hurry.
 #[derive(Debug, Clone)]
@@ -1014,7 +1020,7 @@ async fn abandoned(viewers: &watch::Sender<usize>, linger: Duration) {
 
 impl Live {
     pub fn new(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>) -> Arc<Live> {
-        let number = |key: &str, default: usize| store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=256).contains(n)).unwrap_or(default);
+        let number = |key: &str, default: usize| store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=SETTING_MOST).contains(n)).unwrap_or(default);
         let most = Limits::default();
         let limits = Limits { max_upstreams: number("liveMaxStreams", most.max_upstreams), max_viewers: number("liveMaxViewers", most.max_viewers), ..most };
         Live::with(conn, recorders, store, limits, Pace::default())
@@ -1920,7 +1926,7 @@ pub(crate) mod tests {
         let pace = Pace::default();
         assert_eq!((pace.linger.as_secs(), pace.recheck.as_secs(), pace.dial.as_secs(), pace.watchdog.as_secs(), pace.healthy.as_secs(), pace.ping.as_secs()), (5, 15, 5, 10, 30, 20));
         let limits = Limits::default();
-        assert_eq!((limits.max_upstreams, limits.max_viewers, limits.gop_bytes, limits.gop_frames), (64, 8, 8 * 1024 * 1024, 300));
+        assert_eq!((limits.max_upstreams, limits.max_viewers, limits.gop_bytes, limits.gop_frames), (512, 64, 8 * 1024 * 1024, 300));
     }
 
     #[test]
@@ -3239,7 +3245,14 @@ pub(crate) mod tests {
         b.store.set_setting("liveMaxStreams", "3");
         b.store.set_setting("liveMaxViewers", "nonsense");
         let other = Live::new(b.live.conn.clone(), b.recorders.clone(), b.store.clone());
-        assert_eq!((other.limits.max_upstreams, other.limits.max_viewers), (3, 8));
+        assert_eq!((other.limits.max_upstreams, other.limits.max_viewers), (3, 64));
+        // Up to `SETTING_MOST`; beyond it the default stays.
+        for (streams, viewers, taken) in [("512", "64", (512, 64)), ("4096", "600", (4096, 600)), ("4097", "0", (512, 64))] {
+            b.store.set_setting("liveMaxStreams", streams);
+            b.store.set_setting("liveMaxViewers", viewers);
+            let other = Live::new(b.live.conn.clone(), b.recorders.clone(), b.store.clone());
+            assert_eq!((other.limits.max_upstreams, other.limits.max_viewers), taken);
+        }
     }
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;

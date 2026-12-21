@@ -303,7 +303,9 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   - `warningsDismissed`: per user (SID) the roles whose warning an administrator dismissed (`api\warnings.rs`).
   - `rules.unreadable`: ids of rules this service wrote that Milestone then could not read back; only
     these may be removed through SOAP (6.17).
-  - Limits, read at the start: `liveMaxStreams` (64), `liveMaxViewers` (8, people per stream),
+  - Limits, read at the start: `liveMaxStreams` (512: streams of all users together, a stream being one camera in one mode and
+    size shared by its viewers; a safety net that bounds the memory, 8 MiB of pictures since the last key frame and the last 128
+    messages a stream), `liveMaxViewers` (64, people per stream; both 1 to 4096, `live::SETTING_MOST`),
     `archiveMaxSessions` (16), `archiveMaxPerUser` (4), `archiveMaxCells` (16, 1 to 64: cameras one
     archive session plays), `exportsMaxTotalGb` (20, 1 to 10000: all exports together).
   - `logLevel` (`{level, parts}`; Detailed and parts are never stored) and `logLimits`

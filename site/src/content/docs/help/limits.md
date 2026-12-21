@@ -26,8 +26,8 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 
 | | At first | Can be set |
 | --- | --- | --- |
-| Cameras relayed live at once, for everybody | 64 | yes |
-| People watching one camera live | 8 | yes |
+| Live streams at once, for everybody | 512 | yes, 1 to 4096 |
+| People watching one stream live | 64 | yes, 1 to 4096 |
 | Archive sessions at once, for everybody | 16 | yes |
 | Archive sessions of one person | 4 | yes |
 | Cameras one archive session plays | 16 | yes, 1 to 64 |
@@ -42,6 +42,11 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | A PTZ move without a sign of life from the page | stops after 2 seconds | no |
 | A viewer's permission is checked | every 20 seconds | no |
 | A lift of a [privacy mask](../../viewing/live/#privacy-masks) | 30 minutes | no |
+
+A live stream is one camera in one size; everybody who watches it shares it, and all users share the number. It protects
+the memory of the service: a stream keeps a few seconds of video, about 2.5 MB at 4 Mbit/s and never more than 8 MB and
+128 pictures, so 512 such streams take about 1.3 GB. Lower it on a computer with little memory. A person with the same
+stream in several windows counts once among its viewers, with up to 16 connections to it and four streams of one camera.
 
 The limits that can be set are read at the start of the service. This release has no page for them; they are
 settings in the database of the service, and the defaults suit a system of a few hundred cameras.

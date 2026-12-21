@@ -793,7 +793,8 @@ impl Drop for Seat {
 impl Archive {
     pub fn new(live: Arc<Live>) -> Arc<Archive> {
         let number = |key: &str, default: usize| live.store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=64).contains(n)).unwrap_or(default);
-        let limits = Limits { max_sessions: number("archiveMaxSessions", 16), max_per_user: number("archiveMaxPerUser", 4), max_cells: number("archiveMaxCells", 16) };
+        let most = Limits::default();
+        let limits = Limits { max_sessions: number("archiveMaxSessions", most.max_sessions), max_per_user: number("archiveMaxPerUser", most.max_per_user), max_cells: number("archiveMaxCells", most.max_cells) };
         Archive::with(live, limits, Pace::default())
     }
 
