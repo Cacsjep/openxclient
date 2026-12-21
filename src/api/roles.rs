@@ -41,6 +41,12 @@ pub(super) async fn remove_role_member(State(app): State<App>, Extension(Who(who
     let client = me.client.clone();
     let role = find_role(&app, &me, &role_id).await?;
     if let Some(member) = client.role_members(&role_id).await.map_err(gone("The role"))?.into_iter().find(|m| m.sid.eq_ignore_ascii_case(&sid)) {
+        // Without the rights of an administrator the service reads and writes only a part, and says nothing about the rest.
+        if role.role_type != "UserDefined" && service_login(&app).await.is(&member.account, &member.sid) {
+            let e = bad(format!("This is the login of the service itself. Outside the role '{}', OpenXClient could no longer work. Give the service another login under Connection first.", role.name));
+            note_refused(&app, &who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), &e);
+            return Err(e);
+        }
         let result = client.remove_role_member(&role_id, &member.id).await.map_err(gone("The role or the user"));
         note(&app, &who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), &result);
         result?;

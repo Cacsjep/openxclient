@@ -1574,7 +1574,7 @@ fn new_password_first(mut e: ApiError) -> ApiError {
 async fn set_own_password(app: App, name: String, password: zeroize::Zeroizing<String>) -> Result<(), ApiError> {
     let service = app.conn.client().ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "The service is not connected to Milestone, so the new password cannot be set here now"))?;
     // The service would go on with the old one and stand still.
-    if app.conn.settings().is_some_and(|s| s.username.eq_ignore_ascii_case(&name)) {
+    if service_login(&app).await.is(&name, "") {
         return Err(bad("This is the login of the service itself. Set its new password in a client of Milestone, then under Connection."));
     }
     let (sid, enabled) = service.basic_user_named(&name).await?.ok_or_else(|| fail(StatusCode::NOT_FOUND, "This user is gone"))?;
@@ -1909,9 +1909,38 @@ pub(crate) fn name_of(asked: Option<&str>, what: &str, most: usize) -> Result<St
     Ok(name.to_string())
 }
 
+/// The login of the service, as it is found again among the users of Milestone: by the name the
+/// connection keeps and by the SID the service's own token names (empty while it has none).
+pub(crate) struct ServiceLogin {
+    name: String,
+    sid: String,
+}
+
+impl ServiceLogin {
+    /// `name`: of a basic user, or as a role lists its member (`[BASIC]\name`, `DOMAIN\name`). Either
+    /// one that fits says yes: a Windows account is kept under a name Milestone may write differently.
+    pub(crate) fn is(&self, name: &str, sid: &str) -> bool {
+        const BASIC: &str = "[basic]\\";
+        let name = name.trim();
+        let name = name.get(..BASIC.len()).filter(|start| start.eq_ignore_ascii_case(BASIC)).and_then(|_| name.get(BASIC.len()..)).unwrap_or(name);
+        (!name.is_empty() && self.name.eq_ignore_ascii_case(name)) || (!sid.trim().is_empty() && self.sid.eq_ignore_ascii_case(sid.trim()))
+    }
+}
+
+/// Who the service itself is at Milestone. The one way to recognise its login before a write that
+/// would lock it out.
+pub(crate) async fn service_login(app: &AppState) -> ServiceLogin {
+    let name = app.conn.settings().map(|s| s.username.trim().to_string()).unwrap_or_default();
+    let sid = match app.conn.client() {
+        Some(service) => service.token(false).await.ok().and_then(|token| crate::milestone::claims_of(&token)["sub"].as_str().map(str::to_string)).unwrap_or_default(),
+        None => String::new(),
+    };
+    ServiceLogin { name, sid }
+}
+
 /// The name of a basic user for Activity, where the id says nothing to who reads it later.
 async fn basic_user_name(me: &Me, sid: &str) -> String {
-    me.client.item("basicUsers", sid).await.ok().and_then(|u| u["name"].as_str().map(str::to_string)).unwrap_or_else(|| sid.to_string())
+    me.client.item("basicUsers", &sid.to_lowercase()).await.ok().and_then(|u| u["name"].as_str().map(str::to_string)).unwrap_or_else(|| sid.to_string())
 }
 
 async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
@@ -1942,19 +1971,26 @@ async fn get_basic_user(Extension(me): Extension<Me>, Path(sid): Path<String>) -
 async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>, Json(req): Json<BasicUser>) -> R {
     let sid = user_id(&sid)?;
     let client = me.client.clone();
+    let password = req.password.filter(|p| !p.is_empty());
     let (name, must_before) = match client.basic_user(&sid).await {
         Ok((name, _, must)) if !name.is_empty() => (name, must),
-        // Without the name nobody can say whether it is the login of the service: the flag is not set then.
-        Err(e) if req.must_change == Some(true) => return Err(gone("This user")(e)),
-        _ if req.must_change == Some(true) => return Err(bad("Milestone did not say who this user is, so nothing was changed.")),
+        // Without the name nobody can say whether it is the login of the service: neither the flag nor a password is set then.
+        Err(e) if req.must_change == Some(true) || password.is_some() => return Err(gone("This user")(e)),
+        _ if req.must_change == Some(true) || password.is_some() => return Err(bad("Milestone did not say who this user is, so nothing was changed.")),
         _ => (sid.clone(), false),
     };
+    let service = service_login(&app).await;
+    // The service would go on with the old password and stand still.
+    if password.is_some() && service.is(&name, &sid) {
+        let e = bad("This is the login of the service itself. Change its password in Management Client, then enter it under Connection.");
+        note_refused(&app, &who, "Basic user updated", &name, &e);
+        return Err(e);
+    }
     let mut changes = json!({ "description": req.description });
     let mut flag = String::new();
     if let Some(must) = req.must_change {
         // With the flag on Milestone gives no token: the service would stand still, and whoever asks would be out.
-        let own = app.conn.settings().map(|s| s.username).unwrap_or_default();
-        if must && name.eq_ignore_ascii_case(&own) {
+        if must && service.is(&name, &sid) {
             return Err(bad("This is the login of the service itself. If it had to set a new password, OpenXClient could no longer work."));
         }
         if must && name.eq_ignore_ascii_case(&who) {
@@ -1968,7 +2004,6 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
     }
     // Two requests: Activity says how far it got, also when the second one failed.
     let described = client.update_basic_user(&sid, &changes).await;
-    let password = req.password.filter(|p| !p.is_empty());
     let changed = match (&described, &password) {
         (Ok(()), Some(p)) => Some(client.set_basic_user_password(&sid, p).await),
         _ => None,
@@ -2003,8 +2038,7 @@ async fn set_basic_user_enabled(State(app): State<App>, Extension(Who(who)): Ext
         return Err(conflict(format!("{name} is on a work schedule: its shifts decide when it can log in. Take it off the work schedule first.")));
     }
     if !req.enabled {
-        let own = app.conn.settings().map(|s| s.username.to_lowercase()).unwrap_or_default();
-        if name.to_lowercase() == own {
+        if service_login(&app).await.is(name, &sid) {
             return Err(bad("This is the login of the service itself. Deactivated, OpenXClient could no longer work."));
         }
         if name.eq_ignore_ascii_case(&who) {
@@ -2491,6 +2525,18 @@ async fn hardware_password(State(app): State<App>, Extension(Who(who)): Extensio
 async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>) -> R {
     let sid = user_id(&sid)?;
     let name = basic_user_name(&me, &sid).await;
+    let refused = if service_login(&app).await.is(&name, &sid) {
+        Some("This is the login of the service itself. Deleted, OpenXClient could no longer work. Give the service another login under Connection first.")
+    } else if name.eq_ignore_ascii_case(&who) || sid.eq_ignore_ascii_case(me.sid()) {
+        Some("You cannot delete the user you are signed in with.")
+    } else {
+        None
+    };
+    if let Some(why) = refused {
+        let e = bad(why);
+        note_refused(&app, &who, "Basic user deleted", &name, &e);
+        return Err(e);
+    }
     let started = match me.client.delete_basic_user(&sid).await {
         Ok(started) => started,
         Err(e) => {
@@ -4968,6 +5014,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_login_of_the_service_is_not_deleted_given_a_password_or_taken_out_of_the_administrators() {
+        let fake = fake_milestone();
+        let (app, at) = served("ownlogin", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let me = [("Cookie", cookie.as_str()), ("Content-Type", "application/json")];
+        // The last digit chooses the user of the stand-in: 0 the service, 1 who asks, 2 another one, 9 one that cannot be read.
+        let user = |n: u8| format!("/api/basicusers/S-1-5-21-1-2-3-{n}");
+        let (status, said) = ask(at, "PUT", &user(0), &me, "{\"description\":\"x\",\"password\":\"Other-Secret-8831\"}").await;
+        assert_eq!((status, said.as_str()), (400, "This is the login of the service itself. Change its password in Management Client, then enter it under Connection."));
+        // Who it is cannot be read: it may be the login of the service.
+        assert_eq!(ask(at, "PUT", &user(9), &me, "{\"description\":\"x\",\"password\":\"Other-Secret-8831\"}").await.0, 403);
+        for (n, why) in [(0, "This is the login of the service itself. Deleted, OpenXClient could no longer work."), (1, "You cannot delete the user you are signed in with.")] {
+            let (status, said) = ask(at, "DELETE", &user(n), &me, "").await;
+            assert!(status == 400 && said.starts_with(why), "{status} {said}");
+        }
+        let (status, said) = ask(at, "DELETE", &format!("/api/roles/{ADMINS}/members/S-service"), &me, "").await;
+        assert!(status == 400 && said.starts_with("This is the login of the service itself. Outside the role 'Administrators', OpenXClient could no longer work."), "{status} {said}");
+        // Nothing of it reached Milestone, and Activity has each refusal with why.
+        assert!(fake.written.lock().unwrap().is_empty());
+        assert_eq!((fake.asked_by("boss", "DELETE "), fake.asked_by("boss", "POST "), fake.asked_by("boss", "PATCH ")), (0, 0, 0));
+        let entries: Vec<(String, String, bool)> = app.store.audit_page("", 0, 4).0.into_iter().map(|e| (e.action, e.detail, e.success)).collect();
+        let told = |n: usize, action: &str, start: &str| entries[n].0 == action && entries[n].1.starts_with(start) && !entries[n].2;
+        assert!(told(0, "Removed from role", "service ← 'Administrators' (This is the login of the service itself") && told(1, "Basic user deleted", "boss (You cannot delete") && told(2, "Basic user deleted", "service (This is the login of the service itself") && told(3, "Basic user updated", "service (This is the login of the service itself"), "{entries:?}");
+        assert!(!format!("{entries:?}").contains("Secret-8831"));
+        // Its description may be changed, another administrator leaves the role, and another user is deleted.
+        assert_eq!(ask(at, "PUT", &user(0), &me, "{\"description\":\"y\"}").await.0, 200);
+        assert_eq!(*fake.written.lock().unwrap(), [json!({ "description": "y" })]);
+        ask(at, "DELETE", &format!("/api/roles/{ADMINS}/members/S-boss"), &me, "").await;
+        assert_eq!(fake.asked_by("boss", &format!("POST /api/rest/v1/roles/{ADMINS}/users?task=RemoveRoleMember")), 1);
+        ask(at, "DELETE", &user(2), &me, "").await;
+        assert_eq!(fake.asked_by("boss", "DELETE /api/rest/v1/basicUsers/"), 1);
+    }
+
+    #[test]
+    fn the_login_of_the_service_is_known_by_its_name_or_by_its_sid() {
+        let windows = ServiceLogin { name: "DOMAIN\\svc".into(), sid: "S-1-5-21-1-2-3-77".into() };
+        // A role may list a Windows account under another spelling: the SID says it.
+        assert!(windows.is("svc@domain.example", "s-1-5-21-1-2-3-77") && windows.is("domain\\SVC", "") && !windows.is("svc", "S-1-5-21-1-2-3-78"));
+        let basic = ServiceLogin { name: "svc".into(), sid: String::new() };
+        assert!(basic.is("[BASIC]\\Svc", "S-1") && basic.is(" svc ", "") && !basic.is("DOMAIN\\svc", "") && !basic.is("", ""));
+        assert!(!ServiceLogin { name: String::new(), sid: String::new() }.is("", ""));
+    }
+
+    #[tokio::test]
     async fn the_first_start_tour_is_shown_once_per_installation_to_the_first_who_signs_in() {
         let fake = fake_milestone();
         let (app, at) = served("tour", Some(&fake.base), true).await;
@@ -5938,6 +6028,8 @@ mod tests {
                 p if p.starts_with("effectivePermissions/") => (200, "{\"data\":{\"isAdministrator\":true,\"objectPermissions\":[]}}".into()),
                 p if p.starts_with("licenseInformations") => (200, json!({ "array": [{ "slc": "M01-C01-262-01-AB12CD", "displayName": "XProtect", "relations": { "self": { "type": "licenseInformations", "id": "11111111-2222-4333-8444-555555555555" } } }] }).to_string()),
                 p if p.starts_with("hardware/") => (200, "{\"data\":{\"name\":\"Gate hardware\",\"password\":\"Kept-Secret-8801\"}}".into()),
+                // Who a basic user is: without the name no password is set for it.
+                p if p.starts_with("basicUsers/") => (200, "{\"data\":{\"name\":\"anna\"}}".into()),
                 // A notification profile with a value named like a secret (none has one on 2026 R2; a later version may).
                 p if p.starts_with("storages/") && !p.contains("archiveStorages") => (200, json!({ "data": { "id": NOTIFY, "name": "Main", "encryptionMethod": "None", "diskPath": "D:\\Main", "relations": { "parent": { "type": "recordingServers", "id": NOTIFY } } } }).to_string()),
                 "loginProviders?disabled" => (200, json!({ "array": [{ "id": UNREADABLE_RULE, "name": "Entra ID", "clientId": "oxc", "clientSecret": "Provider-Kept-8821", "clientSecretHasValue": true }] }).to_string()),
