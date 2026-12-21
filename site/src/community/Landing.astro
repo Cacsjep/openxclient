@@ -1,9 +1,10 @@
 ---
 // The body of the start page in the community look (the Catalog of the MS Community Plugins site): every
-// screenshot in a carousel under the head, the sections with their entries as strips, the call to contribute, the
-// three steps of the installation, then the closing band with the requirements and the one row of buttons. Only what
-// is built stands here; what is missing is on the feature completeness page.
+// screenshot in a carousel under the head, what OpenXClient has on top (Compare.astro), the
+// call to contribute, then the closing band with the requirements and the one row of buttons. Only what is built
+// stands here; what is missing is on the feature completeness page.
 import Actions from './Actions.astro';
+import Compare from './Compare.astro';
 import Rows from './Rows.astro';
 import Gallery from '../components/Gallery.astro';
 import site from '../community.config.mjs';
@@ -12,52 +13,6 @@ import { icon } from './icons.mjs';
 import { repoUrl } from '../site.mjs';
 
 const done = completeness();
-const sections = [
-	{
-		name: 'Viewing',
-		icon: 'video',
-		text: 'For operators: what the Smart Client and the Web Client do, in the same page.',
-		items: [
-			{ name: 'Viewing mode and views', href: '/viewing/views/', text: 'Cameras, camera groups and the views of XProtect in their folders, in tabs, with a layout editor.' },
-			{ name: 'Live', href: '/viewing/live/', text: 'H.264 and H.265 decoded in the browser, JPEG where it cannot; digital zoom and stream statistics.' },
-			{ name: 'Archive', href: '/viewing/archive/', text: 'Recordings of up to 16 cameras on one clock, with a timeline of recordings and motion.' },
-			{ name: 'Snapshot and export', href: '/viewing/export/', text: 'Up to 16 cameras and 24 hours as MP4, Matroska or still images, the video as it was recorded.' },
-			{ name: 'PTZ', href: '/viewing/ptz/', text: 'Move, zoom, click to centre, presets and home, with your own PTZ priority.' },
-			{ name: 'Alarms', href: '/viewing/alarms/', text: 'The alarms you may see, their cameras live or from the moment of the alarm; acknowledge, hold, close.' },
-		],
-	},
-	{
-		name: 'Administration',
-		icon: 'shield',
-		text: 'For administrators and sub-administrators: what the Management Client does, sent to Milestone with your own login.',
-		items: [
-			{ name: 'Roles and permissions', href: '/guide/roles/', text: 'Every role in one matrix; overall security and the effective permissions of a role on every device.' },
-			{ name: 'Users', href: '/guide/users/', text: 'Basic users with their roles, new passwords, activate and deactivate, warnings.' },
-			{ name: 'User groups and work schedules', href: '/guide/work-schedules/', text: 'Users who can sign in to XProtect during their shift, and only then.' },
-			{ name: 'Devices and device groups', href: '/guide/devices/', text: 'Groups of all six kinds of devices; tick many at once or drag hardware onto a group.' },
-			{ name: 'Hardware', href: '/guide/hardware/', text: 'Express scan, a range or addresses: add what was found, name it, enable it, group it.' },
-			{ name: 'Camera settings', href: '/guide/camera-settings/', text: 'Streams, recording, motion with exclude regions, privacy masks, events; one search, one save bar.' },
-		],
-	},
-	{
-		name: 'System',
-		icon: 'server',
-		text: 'Servers, rules and the state of the whole system, and a record of who did what.',
-		items: [
-			{ name: 'Overview and system status', href: '/guide/overview/', text: 'Recording servers, storage, licences and cameras by state, with what is wrong shown where it belongs.' },
-			{ name: 'Servers', href: '/guide/servers/', text: 'Recording servers with storages, failover and multicast; failover servers and groups; the mobile server.' },
-			{ name: 'Rules and events', href: '/guide/rules-events/', text: 'Rules with a wizard, alarm definitions, user-defined events, time profiles and notification profiles.' },
-			{ name: 'Reports', href: '/guide/reports/', text: 'Every role with its users as PDF and Excel, every day by itself; camera permissions.' },
-			{ name: 'Activity and log', href: '/guide/activity-log/', text: 'Everything done through OpenXClient with who did it, a log with a reference per request, a server report.' },
-			{ name: 'Milestone logs', href: '/guide/milestone-logs/', text: 'The audit log and the system log of XProtect, searched and filtered in the browser.' },
-		],
-	},
-];
-const anywhere = [
-	{ name: 'The people: any system with a browser', href: '/start/signing-in/', icon: 'monitor', text: "Windows, Linux, macOS or another device with a current browser. Milestone's Management Client and Smart Client are Windows programs; OpenXClient is a page." },
-	{ name: 'The service: Windows, next to XProtect', href: '/start/installation/', icon: 'server', text: 'One Windows service, often on the management server itself, talks to Milestone and serves the page.' },
-	{ name: 'Browsers', href: '/viewing/live/', icon: 'video', text: 'Tried with current Chrome and Edge; Firefox and Safari are not tried yet. Video is decoded with WebCodecs, with JPEG pictures where that is missing.' },
-];
 const contribute = [
 	{ name: 'The repository on GitHub', href: repoUrl, icon: 'git', text: 'The service in Rust, the page in plain JavaScript, the installer and these pages.' },
 	{ name: 'How to contribute', href: `${repoUrl}/blob/main/CONTRIBUTING.md`, icon: 'book', text: 'Build it, run it next to an XProtect 2026 system, and send a pull request.' },
@@ -71,11 +26,6 @@ const contribute = [
 	},
 	{ name: 'Issues', href: `${repoUrl}/issues`, icon: 'bug', text: 'Report a bug, ask for a feature, or pick something to work on.' },
 ];
-const steps = [
-	{ name: '1  Run the installer', href: '/download/', icon: 'download', text: 'On a Windows computer that reaches the management server. It installs the service on port 5290 and opens the firewall for it.' },
-	{ name: '2  Store the service account', href: '/start/installation/', icon: 'lock', text: 'On that computer open https://localhost:5290 and enter the management server and a basic user of the Administrators role.' },
-	{ name: '3  Sign in', href: '/start/signing-in/', icon: 'users', text: 'From any computer open https://<computer>:5290 and sign in with your own Milestone user.' },
-];
 ---
 
 <div class="cl-landing not-content">
@@ -86,24 +36,12 @@ const steps = [
 		<div class="cl-container">
 			<div class="cl-section-head">
 				<span class="cl-go" set:html={icon('monitor')} />
-				<h2>From Windows, Linux and macOS</h2>
+				<h2>What you get on top</h2>
 			</div>
-			<p class="cl-section-text">Because OpenXClient is used in a browser, XProtect can be administered and watched from any system that has one.</p>
-			<Rows items={anywhere} />
+			<p class="cl-section-text">Almost every action you can do in the classical clients, you can do in OpenXClient. And there is a lot on top of it, in one unified, streamlined interface that makes XProtect easier for everyone.</p>
+			<Compare />
 		</div>
 	</section>
-	{sections.map((s) => (
-		<section class="cl-section">
-			<div class="cl-container">
-				<div class="cl-section-head">
-					<span class="cl-go" set:html={icon(s.icon)} />
-					<h2>{s.name}</h2>
-				</div>
-				<p class="cl-section-text">{s.text}</p>
-				<Rows items={s.items} />
-			</div>
-		</section>
-	))}
 	<section class="cl-section" id="contribute">
 		<div class="cl-container">
 			<div class="cl-section-head">
@@ -112,16 +50,6 @@ const steps = [
 			</div>
 			<p class="cl-section-text">OpenXClient is open source under the MIT licence, and everyone is warmly invited to contribute. The goal is to build it together until it is feature complete.</p>
 			<Rows items={contribute} />
-		</div>
-	</section>
-	<section class="cl-section">
-		<div class="cl-container">
-			<div class="cl-section-head">
-				<span class="cl-go" set:html={icon('download')} />
-				<h2>Installed in three steps</h2>
-			</div>
-			<p class="cl-section-text">One Windows service, often on the management server itself. The installation guide has the details: certificate, port, update and removal.</p>
-			<Rows items={steps} two={false} />
 		</div>
 	</section>
 	<section class="cl-closing">

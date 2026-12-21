@@ -1,9 +1,9 @@
 ---
 // The one row of buttons of the start page, in its head and in its closing band (as on the MS Community Plugins
-// site): Download in the primary colour, then the documentation, the project on GitHub (which is also where
-// questions and bug reports go) and the feature completeness sheet.
+// site): Download in the primary colour, then the documentation and the feature completeness sheet.
+// The project on GitHub is linked in the header and the footer.
 import site from '../community.config.mjs';
-import { github, icon } from './icons.mjs';
+import { icon } from './icons.mjs';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const href = (h) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, ''));
@@ -20,12 +20,6 @@ const href = (h) => (/^[a-z]+:/i.test(h) ? h : base + h.replace(/^\//, ''));
 		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z" /><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z" /></svg>
 		Get started
 	</a>
-	{site.github && (
-		<a class="pill" href={site.github}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={github} /></svg>
-			Source on GitHub
-		</a>
-	)}
 	<a class="pill" href={href('/project/feature-status/')}>
 		<Fragment set:html={icon('list')} />
 		Feature completeness

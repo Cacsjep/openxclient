@@ -27,7 +27,7 @@ Node.js 22.23.4 or newer. Direct dependencies, exact versions: `astro`, `@astroj
   `src/community.config.mjs`. Inter comes from `@fontsource-variable/inter`, served by this site: nothing is
   loaded from another host but the GitHub API (below).
 - The start page: `src/content/docs/index.mdx` (title and lead in its `hero`) with `src/community/Landing.astro`
-  (sections, screenshots, Contribute, the three steps). Docs overview: `docs.mdx`. Download: `download.mdx` with
+  (screenshots, what you get on top, Contribute). Docs overview: `docs.mdx`. Download: `download.mdx` with
   `src/components/Download.astro`. 404: `404.mdx`.
 - The brand: `src/components/Mark.astro` (the X of boxes), the wordmark and OpenXClient's own styles in
   `src/styles/openxclient.css`.

@@ -1,0 +1,103 @@
+---
+// The comparison of the start page: what is different in OpenXClient and what it has on top, a row per thing. What
+// the classical clients do is not said: people know them (owner's decision, and the owner chose the rows). The whole
+// list, with what is missing, is the feature completeness page. The name of a row leads to its page.
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const groups = [
+	{
+		name: 'One unified interface',
+		rows: [
+			{ name: 'One streamlined interface', href: 'start/introduction/', text: 'The same lists, dialogs, search and wording, whether you watch cameras, change a role or write a rule. Made to make XProtect easier for everyone.' },
+			{ name: 'Administration and viewing in one page', href: 'start/introduction/', text: 'One page with two modes, Configuration and Viewing, and one sign-in, instead of two programs.' },
+		],
+	},
+	{
+		name: 'From any computer',
+		rows: [
+			{ name: 'Administration in a browser', href: 'guide/overview/', text: 'Users, roles, devices, servers, rules and events from any computer with a browser.' },
+			{ name: 'Nothing to install for the user', href: 'start/installation/', text: 'Installed once, as one Windows service. Everybody else opens an address, and one update is the update for all.' },
+			{ name: 'Linux and macOS', href: 'start/signing-in/', text: 'Any system with a current browser. Tried with Chrome and Edge; Firefox and Safari not yet.' },
+		],
+	},
+	{
+		name: 'Finding things',
+		rows: [
+			{ name: 'Smart bar', href: 'start/smart-bar/', text: 'Ctrl+K anywhere: one field finds cameras, groups, views, open alarms, pages and commands, and goes there.' },
+			{ name: 'Search over all settings of a camera', href: 'guide/camera-settings/', text: 'A word finds the matching settings of every tab.' },
+		],
+	},
+	{
+		name: 'Viewing',
+		rows: [
+			{ name: 'Maps', href: 'viewing/maps/', text: 'Classic maps and Smart Map in one: floor plans and geographic maps, linked with each other, with cameras, inputs, outputs, events and areas that open as a live grid.' },
+			{ name: 'Dashboards', href: 'viewing/dashboards/', text: 'Buttons for events and outputs, a clock, open alarms, states and pictures, shared with roles, in a tab or in a cell of a view.' },
+			{ name: 'Layout editor for views', href: 'viewing/views/#the-layout-editor', text: 'Draw your own: up to 8 columns and rows, with cells merged to any size you need.' },
+			{ name: 'Tabs and sequences', href: 'viewing/views/#tabs', text: 'Everything you pick opens in a tab. Pin tabs, find them again at the next sign-in, or let them run through as a sequence.' },
+			{ name: 'XVideo-Wall', href: 'guide/video-wall/', text: 'Video on an event goes to people, not to monitors: chosen users and groups get cameras or a view in their own Viewing mode, with their own rights.' },
+			{ name: 'Hide offline cameras', href: 'viewing/views/#client-settings', text: 'A setting keeps offline cameras out of the tree in Live. They come back by themselves when they are online.' },
+		],
+	},
+	{
+		name: 'Users and roles',
+		rows: [
+			{ name: 'Roles as one matrix', href: 'guide/roles/#the-list', text: 'Every role in one table, with its members or with its overall security for every area.' },
+			{ name: 'Role templates', href: 'guide/roles/', text: 'Live only, Live & Archive, Live & Archive & Export: a new role with fitting permissions in one step.' },
+			{ name: 'Warnings for users in several roles', href: 'guide/users/', text: 'The permissions of all roles of a user add up. OpenXClient points at the users this applies to.' },
+			{ name: 'Groups for basic users', href: 'guide/user-groups/', text: 'Named lists of basic users, for work schedules and for the reason before playback.' },
+			{ name: 'Work schedules', href: 'guide/work-schedules/', text: 'A month calendar of shifts: basic users can sign in during their shift, and only then.' },
+			{ name: 'A reason before playback and export', href: 'guide/user-groups/#ask-for-a-reason', text: 'A user group is asked why it opens recordings, and the answer is kept in Activity.' },
+		],
+	},
+	{
+		name: 'Rules and events',
+		rows: [
+			{ name: 'Rules you can read at a glance', href: 'guide/rules-events/#rules', text: 'Each rule as When, If, Then, Until, grouped by event, source, action or condition. Events of devices, ONVIF ones too, have readable names and stand under their topic.' },
+			{ name: 'Event log', href: 'guide/milestone-logs/#event-log', text: 'The events Milestone keeps, read, searched, filtered by event and device, and saved as CSV.' },
+		],
+	},
+	{
+		name: 'Knowing what goes on',
+		rows: [
+			{ name: 'A page for each area', href: 'guide/overview/#the-page-of-an-area', text: 'Servers, rules, visuals, devices, security and system each open with figures and cards: what is down, what is in use.' },
+			{ name: 'Statistics over time', href: 'guide/statistics/', text: 'Answer times, connected cameras, bit rates and frames a second, kept over time and shown as charts.' },
+			{ name: 'Recorded metadata', href: 'guide/devices/#recorded-metadata', text: 'What a metadata device recorded, packet by packet, with the kinds of objects and the XML.' },
+			{ name: 'Daily report of roles and users', href: 'guide/reports/', text: 'PDF and Excel every day by itself, with who is activated, deactivated or off shift.' },
+			{ name: 'Report of camera permissions', href: 'guide/reports/#camera-permissions', text: 'Which role may do what on which camera, in one PDF or CSV.' },
+		],
+	},
+];
+---
+
+<table class="cl-compare">
+	<colgroup><col style="width: 30%" /><col /></colgroup>
+	{groups.map((g) => (
+		<tbody>
+			<tr class="group"><th scope="colgroup" colspan="2">{g.name}</th></tr>
+			{g.rows.map((r) => (
+				<tr class="face">
+					<th scope="row"><a href={base + r.href}>{r.name}</a></th>
+					<td>{r.text}</td>
+				</tr>
+			))}
+		</tbody>
+	))}
+</table>
+
+<style>
+	.cl-compare { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0 3px; font-size: 0.82rem; line-height: 1.45; text-align: left; }
+	th, td { padding: 10px 16px; border: 0; vertical-align: top; font-weight: 400; }
+	.group th { padding: 20px 16px 4px; font-size: 0.92rem; font-weight: 650; color: var(--accent); }
+	.face > * { background: var(--face); color: var(--text); }
+	.face > :first-child { border-radius: 14px 0 0 14px; }
+	.face > :last-child { border-radius: 0 14px 14px 0; }
+	.face th { font-size: 0.86rem; font-weight: 600; }
+	a { color: inherit; text-decoration: none; }
+	a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+	/* A narrow page: a row is a card, the text under its name. */
+	@media (max-width: 760px) {
+		table, tbody, tr, .face > *, .group th { display: block; }
+		.face { margin-bottom: 6px; padding: 13px 16px; border-radius: 14px; background: var(--face); }
+		.face > *, .face > :first-child, .face > :last-child { padding: 0; border-radius: 0; background: none; }
+		.face td { margin-top: 4px; }
+	}
+</style>
