@@ -2,7 +2,7 @@
 // The pages of one camera and of one hardware are in device.js.
 // The service collects these figures only while somebody asks, so both pages ask every 5 seconds
 // while they are on screen and stop when the tab is hidden or the page is left.
-import { h, fill, icon, bytes, bitrate, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle } from './util.js';
+import { h, fill, icon, bytes, bitrate, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle, moreWords } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
 import { pager, menuAt, shareBar, sortable } from './ui.js';
@@ -39,12 +39,15 @@ let hardware = new Map(); // recording server id -> its hardware (id, name, enab
 let byCamera = new Map(); // camera id -> its row, over all recording servers
 let byHardware = new Map();
 let camSign = '';
+let camerasMore = 0; // cameras Milestone has beyond those read for the tree
 /** The cameras of a recording server as the tree last read them (name, state, reason). */
 export const camerasIn = (recorderId) => cameras.get(recorderId) || [];
 /** The hardware of a recording server as the tree last read it, each with the ids of its cameras. */
 export const hardwareIn = (recorderId) => hardware.get(recorderId) || [];
 /** One camera as the tree last read it, or nothing. */
 export const cameraById = (id) => byCamera.get(id);
+/** What the tree and the Cameras page say at their end when Milestone has more cameras than were read; nothing when all were. */
+export const camerasLeftOut = () => (camerasMore ? moreWords(camerasMore, `Only ${(25 * 200).toLocaleString()} cameras are read.`) : '');
 /** One hardware as the tree last read it, or nothing. */
 export const hardwareById = (id) => byHardware.get(id);
 /** Reads the tree's recording servers, hardware and cameras again now, after something was renamed or switched. */
@@ -75,16 +78,19 @@ async function readTree() {
   remember(s);
   if (!s.ready) return 2000;
   const rows = [];
+  let total = 0;
   for (let page = 0; page < 25; page++) { // 5000 cameras: more are not put into a tree
     const r = await get(`status/devices?page=${page}&take=200&sort=name`);
     rows.push(...r.rows);
+    total = r.total || 0;
     if (rows.length >= r.total || !r.rows.length) break;
   }
   const hw = (await get('status/hardware')).rows || []; // out of the same snapshot: no request to Milestone
   if (mine !== treeAsked) return 30000;
-  const now = JSON.stringify([rows.map((c) => [c.id, c.name, c.recorderId, c.state, c.recording]), hw.map((x) => [x.id, x.name, x.recorderId, x.enabled, x.address, x.cameraIds])]);
+  const now = JSON.stringify([rows.map((c) => [c.id, c.name, c.recorderId, c.state, c.recording]), hw.map((x) => [x.id, x.name, x.recorderId, x.enabled, x.address, x.cameraIds]), total]);
   if (now !== camSign) {
     camSign = now;
+    camerasMore = Math.max(0, total - rows.length);
     const group = (list) => { const by = new Map(); for (const x of list) { if (!by.has(x.recorderId)) by.set(x.recorderId, []); by.get(x.recorderId).push(x); } return by; };
     cameras = group(rows);
     hardware = group(hw);
@@ -198,7 +204,7 @@ export function stopTree() {
 }
 onReset(() => {
   stopTree();
-  last = null; sign = ''; camSign = '';
+  last = null; sign = ''; camSign = ''; camerasMore = 0;
   cameras = new Map(); hardware = new Map(); byCamera = new Map(); byHardware = new Map();
   for (const id of coming.keys()) setStarting(id, false);
   coming.clear();

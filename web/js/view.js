@@ -423,7 +423,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
    */
   function paintCount(c = alarmsNew) {
     alarmsNew = c;
-    const { count, newest, top } = c;
+    const { newest, top } = c;
+    // More open alarms than the service gives: the number is what the page holds of them, and says there are more.
+    const count = c.count ? `${c.count.toLocaleString()}${c.more ? '+' : ''}` : 0;
     const words = count ? `Alarms, ${count} new${top?.name ? `, the highest ${top.name}` : ''}` : 'Alarms';
     const tone = count ? top?.level || 'low' : '';
     for (const b of [stripCount, sheetCount, unfoldCount]) {

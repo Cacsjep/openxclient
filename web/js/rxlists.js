@@ -3,7 +3,7 @@
 // profiles as envelope cards, and user-defined, analytics and generic events as rows with the rules and alarm definitions that
 // use them. Who uses a thing comes from the list answer (`usedBy`) or, where the lists of rules and alarm definitions carry
 // whole items, from those; where neither says it, nothing is said.
-import { h, fill, icon, svg, matches, byName, byNameOf, debounce, when, wall } from './util.js';
+import { h, fill, icon, svg, matches, byName, byNameOf, debounce, when, wall, moreLine } from './util.js';
 import { get } from './api.js';
 import { can } from './state.js';
 import { go } from './nav.js';
@@ -138,16 +138,17 @@ function eventList(key) {
       show(items) {
         if (!sameAs(was, items)) {
           was = [items, itemsOf('rules'), itemsOf('alarmdefs')];
-          rows = items.slice(0, 500).map(row);
+          rows = items.map(row);
           shows = { rules: rows.some((r) => r.u.rules !== null), defs: rows.some((r) => r.u.defs !== null) };
         }
-        const shown = rows.filter((r) => matches(r.text, term()));
-        if (!shown.length) return null;
+        const hits = rows.filter((r) => matches(r.text, term()));
+        if (!hits.length) return null;
+        const shown = hits.slice(0, 500);
         const head = h('div', { class: 'ev-row head', 'aria-hidden': 'true' }, h('span', {}, key === 'genericevents' ? 'Generic event and expression' : 'Event'),
           h('span', {}, shows.rules ? 'Rules' : ''), h('span', {}, shows.defs ? 'Alarm definitions' : ''), h('span', {}));
         const others = shown.filter((r) => !r.own);
-        return h('div', { class: `ev-rows${shows.rules || shows.defs ? '' : ' bare'}` }, head, shown.filter((r) => r.own).map((r) => r.el),
-          others.length ? [h('div', { class: 'cap' }, 'Built in'), others.map((r) => r.el)] : null);
+        return [h('div', { class: `ev-rows${shows.rules || shows.defs ? '' : ' bare'}` }, head, shown.filter((r) => r.own).map((r) => r.el),
+          others.length ? [h('div', { class: 'cap' }, 'Built in'), others.map((r) => r.el)] : null), moreLine(hits.length - shown.length)];
       },
     };
   };
@@ -180,9 +181,9 @@ hooks.list.notificationprofiles = ({ search, term }) => {
   return {
     bar: h('div', { class: 'bar' }, h('span', { class: 'bar-gap' }), search),
     show(items) {
-      if (!sameAs(was, items)) { was = [items, itemsOf('rules'), itemsOf('alarmdefs')]; cards = items.slice(0, 500).map(card); }
-      const shown = cards.filter((c) => matches(c.text, term()));
-      return shown.length ? h('div', { class: 'np-cards' }, shown.map((c) => c.el)) : null;
+      if (!sameAs(was, items)) { was = [items, itemsOf('rules'), itemsOf('alarmdefs')]; cards = items.map(card); }
+      const hits = cards.filter((c) => matches(c.text, term()));
+      return hits.length ? [h('div', { class: 'np-cards' }, hits.slice(0, 500).map((c) => c.el)), moreLine(hits.length - 500)] : null;
     },
   };
 };
@@ -254,17 +255,18 @@ hooks.list.timeprofiles = ({ search, term }) => {
       if (!sameAs(was, items)) {
         side.reset(items);
         was = [items, itemsOf('rules'), itemsOf('alarmdefs')];
-        rows = items.slice(0, 500).map((x) => {
+        rows = items.map((x) => {
           const row = side.row(x, { oncontextmenu: rowMenu(key, x) }, h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'), h('span', { class: 'sub' }, subOf(x))));
           row.text = `${x.name} ${x.description || ''} ${subOf(x)}`;
           return row;
         });
       }
-      const shown = rows.filter((y) => matches(y.text, term()));
-      if (!shown.length) return null;
+      const hits = rows.filter((y) => matches(y.text, term()));
+      if (!hits.length) return null;
+      const shown = hits.slice(0, 500);
       const kinds = [...TP_KINDS.map(([t]) => t), ...new Set(shown.map((y) => y.x.timeProfileType).filter((t) => !TP_KINDS.some(([k]) => k === t)))];
       const groups = kinds.map((t) => [tpKind({ timeProfileType: t }), shown.filter((y) => (y.x.timeProfileType || '') === t)]).filter(([, l]) => l.length);
-      return side.show(groups.map(([[, word, iconName], l]) => [h('div', { class: 'cap tp-cap' }, icon(iconName), word), l]));
+      return side.show([...groups.map(([[, word, iconName], l]) => [h('div', { class: 'cap tp-cap' }, icon(iconName), word), l]), [moreLine(hits.length - shown.length), []]]);
     },
   };
 };

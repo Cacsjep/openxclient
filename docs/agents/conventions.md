@@ -14,6 +14,7 @@ Look here first, and extend what is there before writing a second one:
 | a state with icon and word, chips, a fill bar | `said`, `enabledWord`, `tag` / `tags`, `shareBar` (`ui.js`), `stateWord` (a camera's, `live.js`), `CAM_TONE` (`state.js`) |
 | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
 | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
+| the line at the end of a list that is cut | `moreLine`, `moreWords` (`util.js`) |
 | choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`); `cameraTicks` (`ui.js`: the cameras of an export, a lock, a retrieval) |
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
@@ -316,6 +317,14 @@ Rules and alarm definitions in detail:
 
 #### 4.5.3 Search, logs, dates
 
+- **A list that is cut searches everything and says that it is cut** (owner's decision, 2026-12-21, his one exception here to
+  "no extra lines"): the search and the chips look through everything the page has, then at most the list's limit is drawn
+  (500 rules, events, profiles and alarm definitions; 300 in a picker) and one line ends it, `moreLine` of `util.js`: "N more.
+  Narrow the search to see them." Nothing is said while the list is whole, and no count stands anywhere else. Where a narrower
+  search would not bring the rest, the line says what is so instead: the alarm panel has the newest 1,000 of a state from the
+  service ("Only the newest alarms are here."; the number on the strip ends with "+"; the questions of "Acknowledge all" and
+  "Close all…" then name "the N alarms listed here", not all), and the tree and the Cameras page read 5,000 cameras
+  ("N more. Only 5,000 cameras are read.", a note row at the end of the recording servers and a line under the table).
 - **A search of a page is an icon at the end of its row** (`findToggle(field, label)`): a press shows
   the field with the focus, another press or Escape empties and hides it; a field with text stays open.
   Where the row holds nothing else the icon goes into the page actions (lists of users). Not for the

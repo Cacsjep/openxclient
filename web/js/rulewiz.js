@@ -2,7 +2,7 @@
 // delete, and removing a rule that Milestone cannot read back. What a step asks is what Milestone asks: the service sends the start
 // part so far as a look-ahead (never with a stop, so Milestone never takes it for a whole rule) and the step shows what came back.
 // A rule is written whole by the service, after it checked it (AGENTS.md section 6.17).
-import { h, fill, toast, icon, plural, byName, byNameOf, matches, choiceChips, keep, kept } from './util.js';
+import { h, fill, toast, icon, plural, byName, byNameOf, matches, choiceChips, keep, kept, moreLine } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can, onReset } from './state.js';
 import { go } from './nav.js';
@@ -1039,18 +1039,21 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
         under.clear();
         // The service hands over the whole stored rule (event, conditions, actions, stop) or only its kind.
         const whole = items.some((x) => 'startActions' in x || 'stopRuleType' in x);
-        made = items.slice(0, 500).map((x) => { const el = ruleStrip(x, whole); el.oncontextmenu = rowMenu(KIND, x); return { x, el, text: `${x.name} ${x.description || ''} ${el.textContent}` }; });
+        made = items.map((x) => { const el = ruleStrip(x, whole); el.oncontextmenu = rowMenu(KIND, x); return { x, el, text: `${x.name} ${x.description || ''} ${el.textContent}` }; });
         const kinds = TYPES.filter(([t]) => items.some((x) => x.startRuleType === t));
         if (!kinds.some(([t]) => t === only) && !(only === 'off' && items.some((x) => x.enabled === false))) only = 'all';
         fill(box, choiceChips([['all', 'All'], ...kinds, ...(items.some((x) => x.enabled === false) ? [['off', 'Off', 'minuscircle']] : [])], only, (to) => { only = to; repaint(); }, 'Rules'));
         made.whole = whole;
       }
-      const shown = made.filter(({ x, text }) => (only === 'all' || (only === 'off' ? x.enabled === false : x.startRuleType === only)) && matches(text, term()));
-      if (!shown.length) return null;
+      const hits = made.filter(({ x, text }) => (only === 'all' || (only === 'off' ? x.enabled === false : x.startRuleType === only)) && matches(text, term()));
+      if (!hits.length) return null;
+      // The search and the chips look through every rule; what is drawn has an upper end, and says so.
+      const shown = hits.slice(0, 500);
+      const more = moreLine(hits.length - shown.length);
       const head = made.whole ? h('div', { class: 'rx-flowhead', 'aria-hidden': 'true' }, h('span', {}, 'Rule'), h('span', {}, 'When'), h('span', {}, 'If'), h('span', {}, 'Then'), h('span', {}, 'Until')) : null;
       const cls = `rx-flows${made.whole ? '' : ' thin'}`;
       // Grouping needs the whole rule; a list of kinds only is shown as it is.
-      if (by === 'none' || !made.whole) return h('div', { class: cls }, head, shown.map((s) => s.el));
+      if (by === 'none' || !made.whole) return [h('div', { class: cls }, head, shown.map((s) => s.el)), more];
       const ctx = { why: whyOf(KIND), events: eventsOf(KIND), unreadable: new Set((unreadableOf(KIND) || []).map((u) => String(u.id))) };
       const groups = new Map();
       for (const s of shown) {
@@ -1061,8 +1064,8 @@ hooks.list[KIND] = ({ repaint, search, term }) => {
         }
       }
       const sorted = [...groups.values()].sort((a, b) => a.rank - b.rank || byName(a.words, b.words));
-      return h('div', { class: `${cls} rx-grouped` }, head, sorted.map((g) => h('details', { class: 'cam-fold rx-group', open: !folded.has(g.key), ontoggle: (e) => { if (e.currentTarget.open) folded.delete(g.key); else folded.add(g.key); } },
-        h('summary', { title: g.tip || null }, icon('chevron', 'tw'), h('span', {}, g.words)), h('div', { class: 'rx-group-in' }, g.rules.map((s) => stripOf(g.key, s))))));
+      return [h('div', { class: `${cls} rx-grouped` }, head, sorted.map((g) => h('details', { class: 'cam-fold rx-group', open: !folded.has(g.key), ontoggle: (e) => { if (e.currentTarget.open) folded.delete(g.key); else folded.add(g.key); } },
+        h('summary', { title: g.tip || null }, icon('chevron', 'tw'), h('span', {}, g.words)), h('div', { class: 'rx-group-in' }, g.rules.map((s) => stripOf(g.key, s)))))), more];
     },
   };
 };

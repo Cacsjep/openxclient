@@ -1109,7 +1109,7 @@
   .al-toast { cursor: pointer; }
   .al-all { flex: none; display: flex; flex-wrap: wrap; gap: 6px; } .al-all[hidden], .al-given[hidden] { display: none; } :is(.al-all, .al-given) svg { width: 14px; height: 14px; }
   .al-given { flex: none; align-self: flex-start; max-width: 100%; gap: 6px; }
-  .al-rest { margin: 8px; font-size: 12px; color: var(--sec); } .al-head > .pill.icon { flex: none; }
+  .al-head > .pill.icon { flex: none; }
   /* The alarm statistics: thin columns over the time, below them three lists of bars; one hue, the numbers in the text colour. */
   .as { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; overflow: auto; container: as / inline-size; font-size: 13px; }
   .as-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .as-range { width: 150px; }

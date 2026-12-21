@@ -1,7 +1,7 @@
 // The one picker of the page: a search, a list of things to tick (or to choose one of), and the keys of the trees. Users of a
 // group or role, cameras and devices of a group, events of a device, what a link of a rule names, the event of a rule or an alarm
 // definition (a folder per event group), drivers, groups and owners are all chosen in it, so they look and behave the same.
-import { h, fill, icon, matches, byName, byNameOf } from './util.js';
+import { h, fill, icon, matches, byName, byNameOf, moreLine } from './util.js';
 import { formDialog, chip } from './ui.js';
 import { sortedUsers } from './state.js';
 
@@ -196,7 +196,7 @@ export function picker({ items, kinds = null, many = true, picked = new Set(), o
     }
     const nothing = !rows.length && !(term && reading.size);
     fill(list, kids, notes,
-      more ? h('p', { class: 'pk-note' }, `${more} more. Narrow the search to see them.`) : null,
+      moreLine(more),
       nothing ? h('p', { class: 'pk-note' }, all.length || head.length || term ? empty : none) : null);
     cur = was ? rows.findIndex((r) => r.item.id === was) : -1;
     if (cur < 0 && !many) cur = rows.findIndex((r) => picked.has(r.item.id));

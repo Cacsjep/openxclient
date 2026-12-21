@@ -243,6 +243,11 @@ export function bitrate(perSecond) {
   return `${Math.round(bits / 1e3)} kbit/s`;
 }
 
+/** How a list that is cut says how many it leaves out; `then` where a narrower search would not bring them. */
+export const moreWords = (more, then = 'Narrow the search to see them.') => `${more.toLocaleString()} more. ${then}`;
+/** The one line at the end of a list that is cut. Nothing when it leaves out none. */
+export const moreLine = (more, then) => (more > 0 ? h('p', { class: 'pk-note' }, moreWords(more, then)) : null);
+
 /** Calls `fn` once things have been quiet for `ms`. */
 export function debounce(fn, ms = 200) {
   let timer = null;

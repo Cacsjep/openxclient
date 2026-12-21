@@ -10,7 +10,7 @@ import { picker, pickDialog } from './picker.js';
 import { go } from './nav.js';
 import { licenceNote } from './licenses.js';
 import { S, CAM_TONE, can, reloadAll, refreshStatus, onReset } from './state.js';
-import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting } from './status.js';
+import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting, camerasLeftOut } from './status.js';
 import { unsavedOn, forgetChanges, changeHardwarePassword, NAME_AT_MOST } from './device.js';
 import { manyKey } from './many.js';
 
@@ -592,7 +592,7 @@ export function deviceKindPage(main, { chrome, param }) {
       const some = cams.paint(find);
       fill(box, failed ? h('ak-banner', { kind: 'bad' }, failed.error || 'The list of cameras could not be read from Milestone.') : null,
         !s ? h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' })
-          : recs.length ? [bar, some ? cams.el : h('ak-empty', { heading: find ? 'Nothing matches' : 'Milestone lists no cameras' })] : h('ak-empty', { heading: 'Milestone lists no cameras' }));
+          : recs.length ? [bar, some ? cams.el : h('ak-empty', { heading: find ? 'Nothing matches' : 'Milestone lists no cameras' }), camerasLeftOut() ? h('p', { class: 'pk-note' }, camerasLeftOut()) : null] : h('ak-empty', { heading: 'Milestone lists no cameras' }));
     };
     fill(main, box);
     show();

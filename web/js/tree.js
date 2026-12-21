@@ -7,7 +7,7 @@ import { post, del } from './api.js';
 import { S, CAM_TONE, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
 import { menuAt, isMenuKey, confirmDialog, working, progressDialog } from './ui.js';
 import * as dialogs from './dialogs.js';
-import { lastStatus, trouble, camerasIn, hardwareIn, cameraById, hardwareStarting } from './status.js';
+import { lastStatus, trouble, camerasIn, hardwareIn, cameraById, hardwareStarting, camerasLeftOut } from './status.js';
 import { isStarting } from './live.js';
 import * as devadmin from './devadmin.js';
 import { rulesNode, rxActions, needKind, reloadKinds, exportRules, hooks as rxHooks, EVENT_KINDS, EVENTS_KEY } from './rules.js';
@@ -123,7 +123,7 @@ function serversNode() {
   const wait = (key) => (s ? [] : [note(`${key}/wait`, 'Reading…')]);
   return { key: 'servers', kind: 'category', title: 'Servers', icon: 'server', kids: [
     // Right under each recording server its hardware, each with its own cameras. The colour of an icon says how it is, the tip says why.
-    { key: 'recorders', kind: 'serverfolder', title: 'Recording servers', icon: 'folder', kids: recorders.map(recorderNode) },
+    { key: 'recorders', kind: 'serverfolder', title: 'Recording servers', icon: 'folder', kids: [...recorders.map(recorderNode), ...(camerasLeftOut() ? [note('recorders/more', camerasLeftOut())] : [])] },
     { key: 'failover', kind: 'serverfolder', title: 'Failover servers', icon: 'folder', kids: [
       ...groups.map((g) => ({ key: `fo:group:${g.id}`, kind: 'fogroup', foGroup: g, title: g.name, icon: 'folder', tip: [g.name, g.description].filter(Boolean).join('\n'), kids: g.servers.map((x) => one(x, `fo:server:${x.id}`)) })),
       ...(loose.length ? [{ key: 'fo:none', kind: 'category', title: 'Not in a group', icon: 'folder', kids: loose.map((x) => one(x, `fo:server:${x.id}`)) }] : []), ...wait('failover')] },

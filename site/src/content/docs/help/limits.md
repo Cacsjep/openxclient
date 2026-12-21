@@ -150,7 +150,9 @@ More than this is refused, not cut:
 | Name of a thing | 256 characters; a device group 200; a view 80 |
 | Devices in a device group | A warning from 400 (Milestone's advice) |
 | Alarms in the statistics | The newest 20,000 of a range of at most 366 days |
-| Alarms in the list | The newest 1000 of a state |
+| Alarms in the list | The newest 1000 of a state; the list says when there are more |
+| Rules, events, profiles or alarm definitions drawn in a list | 500; the search looks through all, and the list says how many it leaves out |
+| Cameras in the tree and on the Cameras page | 5000; a line says how many are left out |
 | Comment on an alarm | 1000 characters |
 | XVideo-Wall | 200 entries; in one entry 64 sources, 500 users and user groups, 16 cameras; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
