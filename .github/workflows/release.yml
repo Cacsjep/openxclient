@@ -275,6 +275,22 @@ jobs:
           Answers 5391
           $rule = Rule
           if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public') { throw "A repair changed the firewall rule: $rule" }
+          # An upgrade that fails after the version before was removed: that one is back, with its own firewall rule and not the
+          # one that was asked for now. It fails as the data folder belongs to the users and cannot be renamed: a file in it is open.
+          icacls $data /setowner '*S-1-5-32-545' /Q | Out-Null
+          $open = [IO.File]::Open((Join-Path $data 'kept.txt'), 'Open', 'Read', 'None')
+          try {
+            $p = Start-Process msiexec -ArgumentList '/i', "`"$third`"", '/qn', '/norestart', '/l*v', 'failed.log', 'FIREWALLPUBLIC=0', "INSTALLFOLDER=`"$env:ProgramFiles\OpenXClient failed`"" -Wait -PassThru
+          } finally {
+            $open.Dispose()
+            icacls $data /setowner '*S-1-5-32-544' /Q | Out-Null
+          }
+          if ($p.ExitCode -ne 1603 -or -not (Select-String -Path failed.log -Pattern 'PrepareData' -Quiet)) { Get-Content failed.log -Tail 60; throw "The upgrade that had to fail ended with $($p.ExitCode)" }
+          $rule = Rule
+          if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { Get-Content failed.log -Tail 60; throw "The firewall rule is not that of the version before after a failed upgrade: $rule" }
+          if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after a failed upgrade" }
+          Restart-Service OpenXClient
+          Answers 5391
           # A port that is none is refused before anything is changed.
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'PORT=http' -Wait -PassThru
           if ($p.ExitCode -eq 0) { throw 'An installation with PORT=http was taken' }

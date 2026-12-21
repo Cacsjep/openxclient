@@ -12,6 +12,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Who is connected**: The Overview shows administrators who uses the Smart Client or the Management Client now, see the docs for the limits.
 - **Open as archive tab**: The large live picture of a camera opens its recordings too, beside the live tab.
 
+### Fixed
+
+- **Firewall rule after a failed upgrade**: An upgrade that fails leaves the version before with its firewall rule.
+
 ## [1.0.0] - 2026-12-21
 
 ### Changed

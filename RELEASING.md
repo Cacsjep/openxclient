@@ -80,7 +80,7 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
    `/docs/index.html` once and the installed sub service for its version and looks at the firewall rule; builds the MSI a second time (same version, another
    product code) and installs it over the first with another port, folder and the Public profile and without the
    desktop entry: one product, the new port, one rule (for the program, on any port); a third one without any property keeps all of that; the
-   installed one run again with another port is a repair and changes nothing; `PORT=http` is refused; then removes it and checks that service, product
+   installed one run again with another port is a repair and changes nothing; an upgrade that is made to fail leaves the version before with its own rule; `PORT=http` is refused; then removes it and checks that service, product
    and firewall rule are gone. The first installation finds a planted data folder (owned by the users, with a
    junction in it), one more at the end a junction in its place: both must be set aside, what the junctions lead
    to must keep owner and rights, and the upgrades must keep the data folder the installer made.
