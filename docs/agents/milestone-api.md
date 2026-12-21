@@ -1655,7 +1655,8 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 
 - Measured with MIP SDK 26.2.1 (`MilestoneSystems.VideoOS.Platform.SDK`) against 2026 R2, in a process of its own (2.10).
 - [M] Login with an access token of the identity server that somebody else asked for: `ManualMipTokenCache`, `Environment.AddServerOAuth`,
-  `Login`. [D] It cannot renew the token: `UpdateAccessToken` before it ends. [U] what the message channel does when that is late.
+  `Login`. [D] It cannot renew the token: `UpdateAccessToken` before it ends. [M] With tokens handed over in time the list was read every
+  minute for 75 minutes, past the end of the first one, without a fault, by one process whose memory stayed at 62 to 78 MB. [U] what the message channel does when a new one is late.
 - [M] `Login(uri, masterOnly)` is marked obsolete; the newer one names an integration, which we do not want to register.
 - [M] The Event Server answers `WhoAreOnlineRequest` in 9 to 14 ms with every client that uses MIP messaging: name with address in
   brackets (`name  (address)`, two spaces), the endpoint (not used), and `ServerId.ServerType`: `SmartClient`, `Administration` (Management Client),
@@ -1669,6 +1670,7 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   program of ours for more than 110 s, after a clean end as after a crash ([U] for how long). [M] Closed by hand (to 5 s), a
   Smart Client was gone after about 4 s, a Management Client after about 80 s; the list was read ahead of its minute then, so the
   indication comes for who leaves too.
+- Our own program is always in the list: an answer without any entry is a fault, not "nobody".
 - [D] The WebSocket Messages API (`/api/ws/messages/v1`) carries topics of one's own only and has no such list.
 - [M] Of the 180 files of the library 21 are used (10 MB); `services\mip\files.txt`. [U] the library under the service's virtual account.
 

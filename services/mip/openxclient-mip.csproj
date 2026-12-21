@@ -12,6 +12,8 @@
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Known holes are asked for by build-services.ps1 -Audit: a list that cannot be reached must not stop a build. -->
+    <WarningsNotAsErrors>NU1900;NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -30,6 +32,7 @@
     <ItemGroup>
       <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\dependencies\VideoOS.*.dll" />
       <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\MIPSDK_EULA.txt" />
+      <MipPart Include="$(MSBuildProjectDirectory)\microsoft-libraries-license.txt" />
       <MipPart Include="$(PkgMilestoneSystems_VideoOS_Platform_SDK)\content\3rd_party_software_terms_and_conditions.txt" />
     </ItemGroup>
     <Copy SourceFiles="@(MipPart)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />

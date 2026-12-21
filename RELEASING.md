@@ -195,6 +195,11 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
   the next start and it is not in the list any more; it has to be started again after the upgrade. Exports
   that were finished stay (for their 24 hours). Check once that `msiexec` does not end with 1921
   ("service could not be stopped") while a recording is played in a browser.
+- **The same with a sub service running** (the workflow has no Milestone, so it never runs there): the Overview shows names in "Smart and
+  Management Client users", and Task Manager has `openxclient-mip.exe` in session 0. Then, each with that program running anew: an upgrade by
+  double-click (no message about files in use), one with `/qn /norestart /l*v upgrade.log` (ends with 0, not 3010), a repair, and the
+  uninstall. After each `openxclient-mip.exe` of before is gone; after an upgrade the card shows names again, after the uninstall the
+  program folder is gone.
 - Uninstall: service, firewall rule (`netsh advfirewall firewall show rule name=OpenXClient` finds none),
   program folder, Start menu entries and the entry on the desktop are gone; the data folder stays.
 - `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: afterwards

@@ -34,6 +34,13 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 const ASK_WITHIN: Duration = Duration::from_secs(10);
 const END_WITHIN: Duration = Duration::from_secs(3);
 const ROWS_AT_MOST: usize = 500;
+/// One that ran this long was well: when it fails after that, the waits begin anew.
+const WELL_AFTER: Duration = Duration::from_secs(30);
+/// An older list is not shown as the one of now (it is read every minute), and an error not after the longest wait.
+const LIST_HOLDS: Duration = Duration::from_secs(150);
+const ERROR_HOLDS: Duration = Duration::from_secs(390);
+/// The `Release` of .NET Framework 4.7.2 in the registry.
+const FRAMEWORK: u32 = 461_808;
 
 /// One line of the list: what has the same name, kind and address is one with a count.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -94,6 +101,40 @@ fn rest_after(failures: u32) -> Duration {
     (RETRY_FIRST * 2u32.pow(failures.saturating_sub(1).min(8))).min(RETRY_MOST)
 }
 
+/// When the next try is, and which connection it counts for.
+struct Pace {
+    key: Option<String>,
+    failures: u32,
+    due: Instant,
+    /// Since when the sub service runs.
+    since: Option<Instant>,
+}
+
+impl Pace {
+    fn new(key: Option<String>, now: Instant) -> Pace {
+        Pace { key, failures: 0, due: now, since: None }
+    }
+
+    /// The failures of another connection say nothing about this one: it is tried at once.
+    fn of(&mut self, key: &Option<String>, now: Instant) {
+        if self.key != *key {
+            *self = Pace::new(key.clone(), now);
+        }
+    }
+
+    fn well(&self, now: Instant) -> bool {
+        self.since.is_some_and(|at| now.saturating_duration_since(at) >= WELL_AFTER)
+    }
+
+    /// It failed or ended. One good list right after the start is no reason to begin the waits anew: one that ends after each
+    /// list would be started every few seconds for ever.
+    fn failed(&mut self, now: Instant) {
+        self.failures = if self.well(now) { 1 } else { self.failures.saturating_add(1) };
+        self.since = None;
+        self.due = now + rest_after(self.failures);
+    }
+}
+
 #[derive(Default)]
 struct Reading {
     /// The connection it is of.
@@ -101,13 +142,23 @@ struct Reading {
     ready: bool,
     error: Option<String>,
     at: Option<String>,
+    /// The same moment, to tell how old it is; none: nothing is kept.
+    since: Option<Instant>,
     clients: Vec<Client>,
+}
+
+impl Reading {
+    fn holds(&self, now: Instant) -> bool {
+        let long = if self.error.is_some() { ERROR_HOLDS } else { LIST_HOLDS };
+        self.since.is_some_and(|at| now.saturating_duration_since(at) <= long)
+    }
 }
 
 #[derive(Default)]
 pub struct Mip {
     asked: Mutex<Option<Instant>>,
     wake: Notify,
+    changed: Notify,
     reading: Mutex<Reading>,
     stopping: AtomicBool,
     stop: Notify,
@@ -125,6 +176,11 @@ impl Mip {
         }
     }
 
+    /// Another connection was set: whatever is under way is of the old one.
+    pub fn connection_changed(&self) {
+        self.changed.notify_one();
+    }
+
     fn looked_at_within(&self, time: Duration) -> bool {
         self.asked.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() <= time)
     }
@@ -134,12 +190,16 @@ impl Mip {
     }
 
     /// What `GET /api/status/online` answers for the connection `key`.
-    fn answer(&self, key: Option<&str>) -> Value {
+    fn answer(&self, key: Option<&str>, now: Instant) -> Value {
         let r = self.reading.lock().unwrap_or_else(|e| e.into_inner());
-        if key != Some(r.key.as_str()) {
+        if key != Some(r.key.as_str()) || !r.holds(now) {
             return json!({ "ready": false, "error": null, "at": null, "clients": [], "more": 0 });
         }
         json!({ "ready": r.ready, "error": r.error, "at": r.at, "clients": &r.clients[..r.clients.len().min(ROWS_AT_MOST)], "more": r.clients.len().saturating_sub(ROWS_AT_MOST) })
+    }
+
+    fn keeps_a_reading(&self) -> bool {
+        self.reading.lock().unwrap_or_else(|e| e.into_inner()).since.is_some()
     }
 
     /// For the server report: how it is, in numbers; and the names, so that the report can take them out.
@@ -190,6 +250,10 @@ struct Held {
 /// Started, signed in and registered for the messages it needs.
 async fn start(app: &AppState, key: &str) -> Result<Held, String> {
     let program = program("mip", "openxclient-mip.exe").ok_or("The part of OpenXClient that asks for it is missing: run the installer again to repair the installation.")?;
+    // Without it Windows would show a message nobody sees, and the program would hang.
+    if crate::win::dotnet_framework().is_none_or(|release| release < FRAMEWORK) {
+        return Err("The computer of OpenXClient needs .NET Framework 4.7.2 or newer to tell who is connected. Everything else works without it.".into());
+    }
     let settings = app.conn.settings().ok_or("OpenXClient is not connected to Milestone.")?;
     let token = app.conn.need().map_err(|e| e.message)?.token(false).await.map_err(|e| e.message)?;
     let mut sub = Sub::start(&program, PART, env!("CARGO_PKG_VERSION")).await.map_err(|e| format!("The part of OpenXClient that asks for it does not run. {e}"))?;
@@ -199,9 +263,11 @@ async fn start(app: &AppState, key: &str) -> Result<Held, String> {
     Ok(Held { sub, key: key.to_string(), token })
 }
 
-/// The library cannot renew its token: it gets ours whenever we have a new one.
+/// The library cannot renew its token: it gets ours whenever we have a new one. No new one just now is no reason to end what
+/// works: the old one holds for another while, and when it does not the list says so.
 async fn renew(app: &AppState, held: &mut Held) -> Result<(), String> {
-    let token = app.conn.need().map_err(|e| e.message)?.token(false).await.map_err(|e| e.message)?;
+    let Ok(client) = app.conn.need() else { return Ok(()) };
+    let Ok(token) = client.token(false).await else { return Ok(()) };
     if token != held.token {
         held.sub.ask("token", json!({ "token": token }), ASK_WITHIN).await.map_err(|e| sentence(&e))?;
         held.token = token;
@@ -232,11 +298,11 @@ async fn work(app: &AppState, held: &mut Option<Held>, key: &str, look: bool) ->
 pub async fn run(app: std::sync::Arc<AppState>) {
     let mip = &app.mip;
     let mut held: Option<Held> = None;
-    let mut failures = 0;
+    let mut pace = Pace::new(None, Instant::now());
     let mut read_at: Option<Instant> = None; // the last list
-    let mut due = Instant::now(); // the next one
     loop {
         let key = key_of(&app);
+        pace.of(&key, Instant::now());
         let ends = if mip.stopping.load(Ordering::SeqCst) {
             Some("the service is stopping")
         } else if held.as_ref().is_some_and(|h| Some(&h.key) != key.as_ref()) {
@@ -252,26 +318,38 @@ pub async fn run(app: std::sync::Arc<AppState>) {
             }
             mip.set_running(false);
             mip.set(Reading::default());
-            (failures, due) = (0, Instant::now());
+            pace = Pace::new(key.clone(), Instant::now());
             if mip.stopping.load(Ordering::SeqCst) {
                 return;
             }
         }
         let now = Instant::now();
-        let look = mip.looked_at_within(WATCHED_FOR) && now >= due;
+        let look = mip.looked_at_within(WATCHED_FOR) && now >= pace.due;
         if let Some(key) = key.as_ref().filter(|_| look || held.is_some()) {
             let done = tokio::select! {
                 done = work(&app, &mut held, key, look) => done,
                 _ = mip.stop.notified() => continue,
+                _ = mip.changed.notified() => {
+                    // Dropped, it is killed: what it was asked is half done.
+                    held = None;
+                    pace.since = None;
+                    mip.set_running(false);
+                    continue;
+                }
             };
+            let now = Instant::now();
+            if held.is_some() {
+                pace.since.get_or_insert(now);
+            }
             match done {
                 Ok(None) => {}
                 Ok(Some(clients)) => {
-                    crate::log::recovered(PART, "online", "who is connected");
-                    mip.set(Reading { key: key.clone(), ready: true, error: None, at: Some(chrono::Utc::now().to_rfc3339()), clients });
-                    failures = 0;
-                    read_at = Some(Instant::now());
-                    due = Instant::now() + EVERY;
+                    if pace.well(now) {
+                        crate::log::recovered(PART, "online", "who is connected");
+                    }
+                    mip.set(Reading { key: key.clone(), ready: true, error: None, at: Some(chrono::Utc::now().to_rfc3339()), since: Some(now), clients });
+                    read_at = Some(now);
+                    pace.due = now + EVERY;
                 }
                 Err(e) => {
                     // Whatever went wrong, the next try starts from nothing.
@@ -279,16 +357,16 @@ pub async fn run(app: std::sync::Arc<AppState>) {
                         h.sub.stop(END_WITHIN, "it failed").await;
                     }
                     mip.set_running(false);
-                    failures += 1;
-                    due = Instant::now() + rest_after(failures);
+                    pace.failed(now);
                     crate::log::trouble(PART, "online", &format!("who is connected could not be read {}", crate::log::kv("said", &e)));
-                    mip.set(Reading { key: key.clone(), ready: true, error: Some(e), ..Default::default() });
+                    mip.set(Reading { key: key.clone(), ready: true, error: Some(e), since: Some(now), ..Default::default() });
                 }
             }
         }
-        // Not looked at: with a sub service its token is seen to every minute, without one there is nothing to do.
+        // Not looked at: with a sub service its token is seen to every minute, without one there is nothing to do, but
+        // to forget the last list in time.
         let now = Instant::now();
-        let next = if mip.looked_at_within(WATCHED_FOR) { Some(due.max(now)) } else if held.is_some() { Some(now + EVERY) } else { None };
+        let next = if mip.looked_at_within(WATCHED_FOR) { Some(if key.is_some() { pace.due.max(now) } else { now + Duration::from_secs(1) }) } else if held.is_some() || mip.keeps_a_reading() { Some(now + EVERY) } else { None };
         let rest = async {
             match next {
                 Some(at) => tokio::time::sleep_until(at.min(now + EVERY)).await,
@@ -304,17 +382,20 @@ pub async fn run(app: std::sync::Arc<AppState>) {
         tokio::select! {
             _ = mip.wake.notified() => {}
             _ = mip.stop.notified() => {}
+            _ = mip.changed.notified() => {}
             _ = rest => {}
             said = said => match said {
-                Some(what) if what == "online.changed" => due = due.min(read_at.map_or(now, |at| at + CHANGED_EVERY)),
+                Some(what) if what == "online.changed" => pace.due = pace.due.min(read_at.map_or(now, |at| at + CHANGED_EVERY)),
                 Some(_) => {}
                 None => {
                     // It ended by itself: started again when somebody looks, soon at first.
-                    held = None;
+                    let how = match held.take() {
+                        Some(h) => h.sub.gone().await,
+                        None => String::new(),
+                    };
                     mip.set_running(false);
-                    failures += 1;
-                    due = Instant::now() + rest_after(failures);
-                    crate::log::trouble(PART, "online", "the sub service ended by itself");
+                    pace.failed(Instant::now());
+                    crate::log::trouble(PART, "online", &format!("the sub service ended by itself {how}"));
                 }
             },
         }
@@ -324,7 +405,7 @@ pub async fn run(app: std::sync::Arc<AppState>) {
 /// `GET /api/status/online`: who is connected; asking counts as looking for 90 seconds.
 pub async fn get_online(State(app): State<std::sync::Arc<AppState>>, Extension(_me): Extension<Me>) -> Json<Value> {
     app.mip.touch();
-    Json(app.mip.answer(key_of(&app).as_deref()))
+    Json(app.mip.answer(key_of(&app).as_deref(), Instant::now()))
 }
 
 #[cfg(test)]
@@ -361,10 +442,51 @@ mod tests {
     }
 
     #[test]
+    fn one_good_list_does_not_begin_the_waits_anew_but_a_good_while_and_another_connection_do() {
+        let at = Instant::now();
+        let after = |s: u64| at + Duration::from_secs(s);
+        let mut pace = Pace::new(Some("one".into()), at);
+        let mut waits = vec![];
+        for _ in 0..4 {
+            pace.since = Some(at); // started, one list, and it ended after 3 s
+            pace.failed(after(3));
+            waits.push((pace.due - after(3)).as_secs());
+        }
+        assert_eq!(waits, [5, 10, 20, 40]);
+        pace.since = Some(at);
+        pace.failed(after(31));
+        assert_eq!(((pace.due - after(31)).as_secs(), pace.failures), (5, 1));
+        pace.failed(after(32));
+        pace.of(&Some("one".into()), after(33));
+        assert_eq!((pace.failures, pace.due), (2, after(42)));
+        pace.of(&Some("two".into()), after(33));
+        assert_eq!((pace.failures, pace.due), (0, after(33)));
+    }
+
+    #[test]
+    fn this_computer_has_the_framework_the_sub_service_needs() {
+        assert!(crate::win::dotnet_framework().is_some_and(|release| release >= FRAMEWORK));
+    }
+
+    #[test]
+    fn an_old_list_is_not_the_one_of_now() {
+        let mip = Mip::default();
+        let at = Instant::now();
+        let ready = |s: u64| mip.answer(Some("one"), at + Duration::from_secs(s))["ready"].clone();
+        let clients = clients_of(&json!({ "clients": [entry("anna", "SmartClient", "a")] }));
+        mip.set(Reading { key: "one".into(), ready: true, since: Some(at), clients, ..Default::default() });
+        assert_eq!((ready(100), ready(151)), (json!(true), json!(false)));
+        assert_eq!(mip.answer(Some("one"), at + Duration::from_secs(151))["clients"], json!([]));
+        mip.set(Reading { key: "one".into(), ready: true, error: Some("no".into()), since: Some(at), ..Default::default() });
+        assert_eq!((ready(300), ready(400)), (json!(true), json!(false))); // an error is there until the next try
+    }
+
+    #[test]
     fn the_list_of_another_connection_is_not_shown() {
         let mip = Mip::default();
         let clients = clients_of(&json!({ "clients": [entry("anna", "SmartClient", "a")] }));
-        mip.set(Reading { key: "one".into(), ready: true, error: None, at: None, clients });
-        assert_eq!((mip.answer(Some("one"))["clients"][0]["name"].clone(), mip.answer(Some("two"))["ready"].clone(), mip.answer(None)["clients"].clone()), (json!("anna"), json!(false), json!([])));
+        mip.set(Reading { key: "one".into(), ready: true, error: None, at: None, since: Some(Instant::now()), clients });
+        let now = Instant::now();
+        assert_eq!((mip.answer(Some("one"), now)["clients"][0]["name"].clone(), mip.answer(Some("two"), now)["ready"].clone(), mip.answer(None, now)["clients"].clone()), (json!("anna"), json!(false), json!([])));
     }
 }

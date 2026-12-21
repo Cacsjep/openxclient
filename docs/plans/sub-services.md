@@ -2,7 +2,7 @@
 
 State: decided by the owner and built, 2026-12-21; what it does is in the guide (2.10, 6.20). Different from this plan: the helper ends
 after 10 minutes in which nobody looked, `hello` and `connect` are two messages, and its log lines carry no `rid`. Open: a Smart
-Client without plug-ins, the library under the service's virtual account, the end of a token while the helper runs.
+Client without plug-ins, the library under the service's virtual account, an upgrade while the helper runs (`RELEASING.md`).
 
 **Goal.** What Milestone offers only through its .NET library (MIP SDK) becomes usable in OpenXClient, without the
 administrator installing, updating or even seeing a second thing. First use: **who is connected** (`WhoAreOnlineRequest`).

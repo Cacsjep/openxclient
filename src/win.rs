@@ -41,6 +41,7 @@ extern "system" {
     fn GetSecurityDescriptorDacl(descriptor: *mut c_void, present: *mut i32, dacl: *mut *mut c_void, defaulted: *mut i32) -> i32;
     fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
     fn GetTokenInformation(token: *mut c_void, class: u32, info: *mut c_void, len: u32, needed: *mut u32) -> i32;
+    fn RegGetValueW(key: isize, path: *const u16, name: *const u16, flags: u32, kind: *mut u32, data: *mut u32, size: *mut u32) -> i32;
 }
 
 const SE_FILE_OBJECT: i32 = 1;
@@ -828,6 +829,17 @@ pub fn create_folder(path: &Path, sddl: &str) -> std::io::Result<()> {
         // SAFETY: the name ends with a zero; name, structure and descriptor live for the call.
         if unsafe { CreateDirectoryW(name.as_ptr(), &security) } == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
     })
+}
+
+/// Which .NET Framework 4 the computer has: the number `Release` of its setup (461808 is 4.7.2); none where there is none.
+pub fn dotnet_framework() -> Option<u32> {
+    const LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize; // as winreg.h makes it: a sign goes along
+    const DWORD_ONLY: u32 = 0x10;
+    let (path, name) = (wide("SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full"), wide("Release"));
+    let (mut release, mut size) = (0u32, size_of::<u32>() as u32);
+    // SAFETY: the texts end with a zero, and the buffer is as long as it says.
+    let answer = unsafe { RegGetValueW(LOCAL_MACHINE, path.as_ptr(), name.as_ptr(), DWORD_ONLY, null_mut(), &mut release, &mut size) };
+    (answer == 0).then_some(release)
 }
 
 /// `%ProgramData%` as Windows has it, not as the environment says: an installer may hand on the

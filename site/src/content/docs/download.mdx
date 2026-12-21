@@ -36,7 +36,8 @@ The value must be the one in `SHA256SUMS.txt`.
   versions are not supported.
 - **A Windows computer for the service**: Windows 10 or Windows Server 2016 or newer, 64-bit, often the
   management server itself. It needs a network path to the management server and to every recording server
-  (port 7563).
+  (port 7563). To show who uses the Smart Client and the Management Client it needs .NET Framework 4.7.2 or newer, which Windows Server
+  2019 and newer have; everything else works without it.
 - **A service account**: one Milestone basic user in the Administrators role, for what runs by itself.
 - **A browser** on any system, Windows, Linux or macOS: tried with current Chrome and Edge; Firefox and Safari are
   not tried yet. Video in H.264, H.265 and AV1 is decoded with WebCodecs; without it OpenXClient shows JPEG pictures.

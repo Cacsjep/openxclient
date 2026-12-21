@@ -25,6 +25,13 @@ namespace OpenXClient.Mip
             _out = new StreamWriter(Console.OpenStandardOutput(), Utf8) { NewLine = "\n" };
             Console.SetOut(Console.Error); // what a library prints is no message
             AppDomain.CurrentDomain.AssemblyResolve += SayWhatIsMissing;
+            // Without this Windows Error Reporting holds the process for seconds. The message of the exception may name somebody: its kind and place do.
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+            {
+                var what = e.ExceptionObject as Exception;
+                Console.Error.WriteLine("unhandled " + what?.GetType().Name + " " + what?.StackTrace?.Replace("\r", "").Replace("\n", " | "));
+                Environment.Exit(3);
+            };
             var input = new StreamReader(Console.OpenStandardInput(), Utf8);
             string line;
             while ((line = input.ReadLine()) != null) Answer(line);

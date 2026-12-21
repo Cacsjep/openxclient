@@ -921,9 +921,10 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_move_is_started_and_stopped_in_that_order_and_stopped_when_the_page_goes() {
+    async fn a_move_is_started_and_stopped_in_that_order() {
         let b = bench(crate::live::Limits::default()).await;
-        let ptz = Ptz::with(b.live.clone(), Pace { deadman: Duration::from_millis(400), burst: Duration::from_millis(300), ..Pace::default() });
+        // Nothing here is about time: the page is waited for, however busy the computer is.
+        let ptz = Ptz::with(b.live.clone(), Pace { deadman: Duration::from_secs(60), ..Pace::default() });
         let (at, tokens) = served(ptz.clone(), b.recorders.clone()).await;
         let mut ws = page(at, "").await;
 
@@ -936,6 +937,14 @@ mod tests {
         assert_eq!(calls(&b), [format!("PTZMoveStart pan={} | speed pan=0.3 | normalized false", if direction { 1 } else { -1 }), "PTZMoveStop".to_string()]);
         assert!(b.fake.get(|s| s.commands.iter().all(|c| c.contains(" by TOKEN#"))));
         assert_eq!(*tokens.lock().unwrap(), [false], "one token for all calls of the socket");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_move_is_stopped_when_the_page_is_quiet_or_goes() {
+        let b = bench(crate::live::Limits::default()).await;
+        let ptz = Ptz::with(b.live.clone(), Pace { deadman: Duration::from_secs(1), burst: Duration::from_millis(300), ..Pace::default() });
+        let (at, _) = served(ptz.clone(), b.recorders.clone()).await;
+        let mut ws = page(at, "").await;
 
         // A move the page stops confirming is stopped from here.
         say(&mut ws, "{\"type\":\"move\",\"pan\":0,\"tilt\":0,\"zoom\":1}").await;
@@ -944,21 +953,21 @@ mod tests {
         let stopped = heard(&mut ws).await;
         assert_eq!((&stopped["type"], stopped["text"].as_str().unwrap().starts_with("Stopped:")), (&json!("stopped"), true));
         assert!(began.elapsed() >= Duration::from_millis(350) && began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
-        assert_eq!(calls(&b)[2..], ["PTZMoveStart zoom=1 | speed zoom=1 | normalized false", "PTZMoveStop"]);
+        assert_eq!(calls(&b), ["PTZMoveStart zoom=1 | speed zoom=1 | normalized false", "PTZMoveStop"]);
 
-        // Confirmed in time it goes on past the two seconds, and nothing is sent again for the same move.
+        // Confirmed in time it goes on past the time of a quiet page, and nothing is sent again for the same move.
         say(&mut ws, "{\"type\":\"move\",\"pan\":0,\"tilt\":0,\"zoom\":-0.5}").await;
         assert_eq!(heard(&mut ws).await, json!({ "type": "moving" }));
         for _ in 0..4 {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
             say(&mut ws, "{\"type\":\"move\",\"pan\":0,\"tilt\":0,\"zoom\":-0.5}").await;
         }
-        assert_eq!(calls(&b).len(), 5, "{:?}", calls(&b));
+        assert_eq!(calls(&b).len(), 3, "{:?}", calls(&b));
 
         // The page goes while the camera moves: the stop is sent for it.
         drop(ws);
-        b.fake.until("the camera is stopped after the page left", |s| s.commands.len() == 6).await;
-        assert_eq!(calls(&b)[4..], ["PTZMoveStart zoom=-1 | speed zoom=0.5 | normalized false", "PTZMoveStop"]);
+        b.fake.until("the camera is stopped after the page left", |s| s.commands.len() == 4).await;
+        assert_eq!(calls(&b)[2..], ["PTZMoveStart zoom=-1 | speed zoom=0.5 | normalized false", "PTZMoveStop"]);
         // All of it is one entry in Activity.
         let started = std::time::Instant::now();
         while b.store.audit_page("PTZ moved", 0, 10).0.is_empty() {

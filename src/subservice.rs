@@ -34,6 +34,8 @@ const LOUD_AT_MOST: usize = 20;
 const LOG_TEXT_AT_MOST: usize = 2000;
 const NO_WINDOW: u32 = 0x0800_0000;
 const ENDED: &str = "It ended.";
+/// How long a killed one may take to be gone: while it is there Windows keeps its files, and an upgrade could not replace them.
+const GONE_WITHIN: Duration = Duration::from_secs(1);
 
 type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>>;
 
@@ -105,7 +107,7 @@ impl Sub {
             }
             waiting.insert(id, answer);
         }
-        // Overwritten when done: it may carry a token.
+        // It may carry a token: this copy is overwritten when done (tokio's buffer and the message itself are not).
         let line = Zeroizing::new(format!("{}\n", json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })));
         let stdin = self.stdin.as_mut().ok_or(ENDED)?;
         let asked = tokio::time::timeout(within, async {
@@ -125,6 +127,22 @@ impl Sub {
         self.said.recv().await
     }
 
+    /// After `next` said `None`: how it ended, for the log. One that only broke the rules still runs and is ended now.
+    pub async fn gone(mut self) -> String {
+        match tokio::time::timeout(GONE_WITHIN, self.child.wait()).await {
+            Ok(Ok(status)) => format!("pid={} exit={}", self.pid, status.code().map_or("unknown".into(), |c| c.to_string())),
+            _ => {
+                self.kill().await;
+                format!("pid={} exit=killed", self.pid)
+            }
+        }
+    }
+
+    async fn kill(&mut self) {
+        let _ = self.child.start_kill();
+        let _ = tokio::time::timeout(GONE_WITHIN, self.child.wait()).await;
+    }
+
     /// Lets it end by itself for as long as `wait`, then ends it.
     pub async fn stop(mut self, wait: Duration, why: &str) {
         drop(self.stdin.take());
@@ -132,7 +150,7 @@ impl Sub {
         let how = match ended {
             Ok(_) => "by itself",
             Err(_) => {
-                let _ = self.child.start_kill(); // the job ends it too, in a moment
+                self.kill().await;
                 "killed"
             }
         };
@@ -291,6 +309,8 @@ mod tests {
             assert_eq!(sub.ask("two", json!({}), SOON).await, Err(ENDED.into()), "{part}");
             assert_eq!(sub.next().await, None, "{part}");
             assert_eq!(sub.ask("three", json!({}), SOON).await, Err(ENDED.into()), "{part}");
+            let pid = sub.pid;
+            assert_eq!(sub.gone().await, format!("pid={pid} exit={}", if part == "subends" { "3" } else { "killed" }));
         }
     }
 

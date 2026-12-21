@@ -23,8 +23,10 @@ try {
         $found = (dotnet list package --vulnerable --include-transitive --format json | Out-String | ConvertFrom-Json).projects.frameworks
         if ($LASTEXITCODE -ne 0) { throw 'The packages could not be checked.' }
         $bad = @(@($found.topLevelPackages) + @($found.transitivePackages) | Where-Object { $_ })
-        foreach ($b in $bad) { Write-Host ('{0} {1}: {2} {3}' -f $b.id, $b.resolvedVersion, ($b.vulnerabilities.advisoryurl -join ' '), $(if ($files -contains "$($b.id).dll") { 'SHIPPED' } else { 'not shipped' })) }
-        if ($bad | Where-Object { $files -contains "$($_.id).dll" }) { throw 'A library that is shipped has a known hole.' }
+        # Milestone's packages are not named like their files.
+        $ships = { param($id) $files -contains "$id.dll" -or $id -like 'MilestoneSystems.*' }
+        foreach ($b in $bad) { Write-Host ('{0} {1}: {2} {3}' -f $b.id, $b.resolvedVersion, ($b.vulnerabilities.advisoryurl -join ' '), $(if (& $ships $b.id) { 'SHIPPED' } else { 'not shipped' })) }
+        if ($bad | Where-Object { & $ships $_.id }) { throw 'A library that is shipped has a known hole.' }
         Write-Host 'No library that is shipped has a known hole.'
         return
     }

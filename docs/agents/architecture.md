@@ -500,7 +500,9 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 - **Who is connected** (`mip::run`, 6.20): the sub service (2.10) is started when `status/online` is asked and ended when nobody asked for
   10 minutes, when the connection changes and at the stop (`close_all`). While it was asked in the last 90 s the list is read every
   minute, and at most every 2 s after `online.changed`; the token of the service account is handed over anew when there is a new one.
-  Whatever fails ends the sub service; the next try comes after 5 s, doubling to 5 minutes.
+  Whatever fails ends the sub service; the next try comes after 5 s, doubling to 5 minutes, and anew from 5 s only when it had run
+  for 30 s or the connection is another one (`connection_changed` ends what is under way). A token that cannot be had just then ends
+  nothing. A list older than 150 s is not shown.
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
@@ -694,10 +696,18 @@ service, listens on no port and is never seen: it comes with the installer and h
 - **Log**: the message `log` (`level`, `text`) and every line on stderr (the first 20 of a run as WARN) go through our log under the
   child's name. Only messages go to stdout: a library that prints is turned to stderr.
 - **Secrets** over stdin only, never on a command line or in the environment.
-- **End**: its stdin closes, 3 s later it is killed. A job of Windows (`win::Job`) ends it, and what it started, with our process,
-  also when that is killed: nothing stays behind that keeps a file from being replaced at an upgrade.
+- **End**: its stdin closes, 3 s later it is killed, and waited for (1 s), so that its files are free. A job of Windows (`win::Job`) ends it, and what it started, with our process,
+  also when that is killed: nothing stays behind that keeps a file from being replaced at an upgrade. One that ends by itself is
+  logged with its exit code (3: an exception nobody caught, its kind and place on stderr).
 - **One program for all of Milestone's library**: each costs about 65 MB of memory [M] and a login. Another one only for another runtime,
   large libraries (video: 288 MB instead of 10 MB [M]) or code that may crash.
+- **.NET Framework 4.7.2** is looked for in the registry before the start (`win::dotnet_framework`): without it Windows would show a
+  message nobody sees, and the program would hang.
+- **Installer** (`Package.wxs`): `REINSTALLMODE=amus`, or a library whose version goes down is gone after an upgrade [D];
+  `MSIRESTARTMANAGERCONTROL=Disable`, as the Restart Manager looks for files in use before the service is stopped [D]. [U] an upgrade while a
+  sub service runs: by hand, `RELEASING.md`.
+- **Left behind**: Milestone's library writes `%ProgramData%\Milestone\MIPSDK\MIP<day>.log` (a failed login with the server's address) [M]; it is shared
+  with other Milestone programs and stays at a removal.
 - **`mip`**: `connect` (`server`, `token`, `untrusted`), `token`, `online.list`; says `online.changed` and `log`.
 - **A new one**: a folder in `services\`, its build in `tools\build-services.ps1`, a `Files` line in `Package.wxs`, a module like `mip.rs`.
 

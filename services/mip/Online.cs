@@ -29,6 +29,7 @@ namespace OpenXClient.Mip
             while (Answers.TryTake(out _)) { } // the late answer to an earlier question
             Milestone.Messages.TransmitMessage(new Message(MessageCommunication.WhoAreOnlineRequest), null, null, null);
             if (!Answers.TryTake(out var clients, AnswerWithin)) throw new TimeoutException("The Event Server did not answer.");
+            if (clients.Count == 0) throw new InvalidOperationException("The Event Server named nobody, not even this program."); // we are in it ourselves
             var people = clients.Where(c => (string)c["type"] == "SmartClient" || (string)c["type"] == "Administration").ToList();
             var ipv4 = Addresses.InIPv4(people.Select(c => AddressIn((string)c["name"])).Where(a => a != null));
             foreach (var one in people)

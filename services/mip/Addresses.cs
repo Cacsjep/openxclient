@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace OpenXClient.Mip
@@ -17,6 +18,7 @@ namespace OpenXClient.Mip
         private static readonly TimeSpan AllWithin = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan KeptFor = TimeSpan.FromMinutes(10);
         private const int AtMost = 1000;
+        private static readonly SemaphoreSlim FourAtOnce = new SemaphoreSlim(4); // a lookup without an answer holds a thread for seconds
         private static readonly ConcurrentDictionary<string, KeyValuePair<DateTime, Task<string>>> Known = new ConcurrentDictionary<string, KeyValuePair<DateTime, Task<string>>>();
 
         /// <summary>By the address as Milestone wrote it; one that is not found in time is left out, and there the next time.</summary>
@@ -41,12 +43,14 @@ namespace OpenXClient.Mip
         {
             if (address.IsIPv4MappedToIPv6) return address.MapToIPv4().ToString();
             if (IPAddress.IsLoopback(address)) return IPAddress.Loopback.ToString();
+            await FourAtOnce.WaitAsync().ConfigureAwait(false);
             try
             {
                 var host = await Dns.GetHostEntryAsync(address).ConfigureAwait(false);
                 return host.AddressList.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.ToString().StartsWith("169.254."))?.ToString();
             }
             catch (Exception e) when (e is SocketException || e is ArgumentException) { return null; } // it has no name
+            finally { FourAtOnce.Release(); }
         }
     }
 }

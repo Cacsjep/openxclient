@@ -25,3 +25,4 @@ VideoOS.Telemetry.dll
 VideoOS.Utilities.Xml.dll
 MIPSDK_EULA.txt
 3rd_party_software_terms_and_conditions.txt
+microsoft-libraries-license.txt

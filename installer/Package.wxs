@@ -33,6 +33,13 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of OpenXClient is already installed." Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" />
 
+    <!-- Every file is written, whatever version is there: with the order above a library whose version goes down would
+         be left out (a newer one is there) and then removed with the old version. The folder is ours alone. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <!-- The sub services are ended with the service, which the installer stops. The Restart Manager looks before that, sees them
+         use their files and could ask for a restart that is not needed. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
     <!-- Windows 10, Windows Server 2016 or newer. Windows Installer itself does not say which
          Windows it runs on (VersionNT stays at 603 from 8.1 on); the registry does, since Windows 10. -->
     <Property Id="WINDOWSTEN" Secure="yes">

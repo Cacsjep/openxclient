@@ -1825,6 +1825,7 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     }
     let moved = known_server(&app).is_some_and(|k| !k.server_url.eq_ignore_ascii_case(&cs.server_url));
     app.conn.connect(cs.clone()).await.map_err(why_not(&cs.server_url))?;
+    app.mip.connection_changed();
     // The service is at the new server from here on, also when the settings cannot be kept.
     if moved {
         app.external.forget();
@@ -6191,6 +6192,7 @@ mod tests {
         const MAIN: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
         const LONG: &str = "6f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c34";
         const NORTH: &str = "7f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c35";
+        // The task has a number no other test has: which tasks are followed is known once for the whole program, and the tests run side by side.
         // What the storage is like; whether a task does what it was asked for; whether it has ended.
         let disk = Arc::new(Mutex::new((json!({ "id": MAIN, "name": "Main", "diskPath": "D:\\Main", "encryptionMethod": "None", "maxSize": 1024, "retainMinutes": 1440, "isDefault": false, "relations": { "parent": { "type": "recordingServers", "id": NORTH } } }), true, true)));
         let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
@@ -6222,15 +6224,15 @@ mod tests {
                         _ => {}
                     }
                 }
-                return (200, json!({ "result": { "state": "InProgress", "path": { "type": "tasks", "id": "41" }, "password": asked["password"] } }).to_string());
+                return (200, json!({ "result": { "state": "InProgress", "path": { "type": "tasks", "id": "4141" }, "password": asked["password"] } }).to_string());
             }
             match path.as_str() {
                 "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
-                "tasks/41" if disk.0["refuses"] == true => (403, "{}".into()),
+                "tasks/4141" if disk.0["refuses"] == true => (403, "{}".into()),
                 "tasks" => (200, json!({ "array": if disk.0["others"] == true { vec![json!({ "taskType": "MoveRecordingStorage", "state": "InProgress", "relations": { "self": { "type": "tasks", "id": "77" } } })] } else { vec![] } }).to_string()),
                 p if p == format!("storages/{MAIN}") && disk.0["away"] == true => (503, "{}".into()),
-                "tasks/41" => (200, json!({ "data": { "id": "41", "taskType": "Unheard", "displayName": "A task", "state": if disk.2 { "Completed" } else { "InProgress" } } }).to_string()),
-                p if p.starts_with("tasks/41?task=") => (200, json!({ "state": "Success" }).to_string()),
+                "tasks/4141" => (200, json!({ "data": { "id": "4141", "taskType": "Unheard", "displayName": "A task", "state": if disk.2 { "Completed" } else { "InProgress" } } }).to_string()),
+                p if p.starts_with("tasks/4141?task=") => (200, json!({ "state": "Success" }).to_string()),
                 p if p == format!("storages/{MAIN}") => (200, json!({ "data": disk.0 }).to_string()),
                 p if p == format!("archiveStorages/{LONG}") => (200, json!({ "data": { "id": LONG, "name": "Long", "diskPath": "D:\\Long", "relations": { "parent": { "type": "storages", "id": MAIN } } } }).to_string()),
                 p if p == format!("recordingServers/{NORTH}") => (200, json!({ "data": { "id": NORTH, "name": "North" } }).to_string()),
@@ -6294,7 +6296,7 @@ mod tests {
         }
         let (status, said) = ask_json(at, "DELETE", &format!("/api/recorders/{NORTH}"), &me, "{\"name\":\"North\"}").await;
         assert!(status == 409 && said["error"].as_str().unwrap().starts_with("Milestone is at work on a storage of this recording server"), "{said}");
-        assert_eq!(ask(at, "POST", "/api/tasks/41/stop", &me, "").await.0, 409);
+        assert_eq!(ask(at, "POST", "/api/tasks/4141/stop", &me, "").await.0, 409);
         assert_eq!(sent.lock().unwrap().len(), before);
         disk.lock().unwrap().2 = true;
         for _ in 0..100 {
@@ -6307,8 +6309,8 @@ mod tests {
         // After a restart the timer follows it: not given up after a week while Milestone is at it, read back when it ended.
         let client = app.conn.client().unwrap();
         let left = || {
-            app.store.task_opened("41", "Moving the storage", client.base(), "boss", "North: Main");
-            app.store.task_subject("41", &json!({ "recorder": NORTH, "storage": MAIN, "archive": null, "said": "Being moved", "then": ["diskPath", "H:\\Video"] }).to_string());
+            app.store.task_opened("4141", "Moving the storage", client.base(), "boss", "North: Main");
+            app.store.task_subject("4141", &json!({ "recorder": NORTH, "storage": MAIN, "archive": null, "said": "Being moved", "then": ["diskPath", "H:\\Video"] }).to_string());
         };
         left();
         disk.lock().unwrap().2 = false;
