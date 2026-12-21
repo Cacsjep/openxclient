@@ -5067,6 +5067,22 @@ mod tests {
         assert_eq!(app.conn.settings().map(|s| s.username), Some("service".into()));
     }
 
+    #[tokio::test]
+    async fn a_role_saved_without_a_change_sends_nothing_and_a_change_is_named_in_activity() {
+        let fake = fake_milestone();
+        let (app, at) = served("rolesave", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let me = [("Cookie", cookie.as_str()), ("Content-Type", "application/json")];
+        let role = format!("/api/roleeditor/roles/{GUARDS}");
+        let read = json!({ "id": GUARDS, "name": "Guards", "description": "", "allowSmartClientLogOn": false });
+        let (status, said) = ask_json(at, "PUT", &role, &me, &json!({ "name": "Guards", "description": "", "read": read }).to_string()).await;
+        assert_eq!((status, &said["name"], fake.asked_by("boss", "PATCH ") + fake.asked_by("boss", "POST "), app.store.audit_page("Role updated", 0, 5).1), (200, &json!("Guards"), 0, 0), "{said}");
+        // Two things changed here: those two are written, and Activity names them.
+        assert_eq!(ask(at, "PUT", &role, &me, &json!({ "name": "Guards", "description": "night", "allowSmartClientLogOn": true, "read": read }).to_string()).await.0, 200);
+        assert_eq!((fake.asked_by("boss", "PATCH "), fake.asked_by("boss", "POST ")), (1, 0));
+        assert_eq!(app.store.audit_page("Role updated", 0, 5).0[0].detail, "Guards: description: \"\" -> \"night\", sign-in with Smart Client: off -> on");
+    }
+
     #[test]
     fn the_login_of_the_service_is_known_by_its_name_or_by_its_sid() {
         let windows = ServiceLogin { name: "DOMAIN\\svc".into(), sid: "S-1-5-21-1-2-3-77".into() };
@@ -5651,8 +5667,14 @@ mod tests {
         assert_eq!(status, 200, "{answer}");
         assert!(app.conn.changes() > read_at, "saved overall security makes the shared reading stale");
         let wrote = written_overall.lock().unwrap().clone();
-        assert_eq!(wrote, vec![json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Allow" })], "once, in Milestone's spelling");
+        // The area as it is at that moment, with what was changed laid over it.
+        assert_eq!(wrote, vec![json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Allow", "VIEW_LIVE": "None" })], "once, in Milestone's spelling");
         assert!(audits().iter().any(|a| a == "Overall security changed: Guards: Cameras"), "{:?}", audits());
+        // The page had read View live as Deny and did not change it; somebody else set it to None meanwhile: only what
+        // was changed here is written, the stale value is not carried back.
+        let (status, answer) = overall(json!([{ "namespaceId": CAMERA_NS, "namespaceName": "Cameras", "values": { "GENERIC_READ": "Deny", "VIEW_LIVE": "Deny" }, "before": { "GENERIC_READ": "None", "VIEW_LIVE": "Deny" } }])).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(written_overall.lock().unwrap().last(), Some(&json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Deny", "VIEW_LIVE": "None" })));
     }
 
     #[tokio::test]
@@ -5757,7 +5779,7 @@ mod tests {
         // The overall security knows the areas of the plug-ins too, after those of XProtect, named with the plug-in.
         let (status, said) = ask(at, "PUT", &format!("/api/roleeditor/roles/{ROLE}/overall"), &head, &json!([{ "namespaceId": KIND, "namespaceName": "Forged", "values": { "GENERIC_READ": "Deny" } }]).to_string()).await;
         assert_eq!(status, 200, "{said}");
-        assert_eq!(sent.lock().unwrap()[1].1, json!({ "securityNamespace": KIND, "GENERIC_READ": "Deny" }));
+        assert_eq!(sent.lock().unwrap()[1].1, json!({ "securityNamespace": KIND, "GENERIC_READ": "Deny", "OPERATE": "None" }), "the area as it is, with the change");
         assert_eq!(app.store.audit_page("Overall security changed", 0, 1).0[0].detail, "Guards: Intercom: Relays");
     }
 

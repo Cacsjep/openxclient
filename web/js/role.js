@@ -126,7 +126,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const row = (text, control) => h('div', { class: 'row' }, h('span', { class: 'grow' }, text), control);
     const save = async () => {
       if (await working('Saving the role…', async () => {
-        details = await put(`roleeditor/roles/${d.id}`, { ...d, name: name.value.trim(), description: about.value, allowSmartClientLogOn: smart.checked, allowWebClientLogOn: web.checked, allowMobileClientLogOn: mobile.checked, dualAuthorizationRequired: dual.checked, makeUsersAnonymousDuringPtzSession: anon.checked, logOnTimeProfileId: login.value, defaultTimeProfileId: deflt.value, clientProfileId: profile.value });
+        details = await put(`roleeditor/roles/${d.id}`, { ...d, name: name.value.trim(), description: about.value, allowSmartClientLogOn: smart.checked, allowWebClientLogOn: web.checked, allowMobileClientLogOn: mobile.checked, dualAuthorizationRequired: dual.checked, makeUsersAnonymousDuringPtzSession: anon.checked, logOnTimeProfileId: login.value, defaultTimeProfileId: deflt.value, clientProfileId: profile.value, read: d }); // with what this page had read: only what differs from it is written
         dirty = false;
         await reloadAll(true);
         go(`role:${d.id}`);
@@ -173,7 +173,8 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const named = (a, k) => a.labels?.[k.toUpperCase()] || labelOf(k); // a plug-in names its permissions itself
     const isChanged = (a) => Object.keys(a.values).some((k) => a.values[k] !== a.before[k]);
     const save = async () => {
-      const send = areas.filter(isChanged).map(({ namespaceId, namespaceName, values }) => ({ namespaceId, namespaceName, values }));
+      // With what this page had read of the area: the service writes only the permissions that differ from it.
+      const send = areas.filter(isChanged).map(({ namespaceId, namespaceName, values, before }) => ({ namespaceId, namespaceName, values, before }));
       // Milestone takes them one at a time: the dialog says how far it is, and what failed stays listed.
       const { done, failed, left } = await progressDialog({ title: `Saving ${plural(send.length, 'area')}${send.length > 3 ? ` · ${about(send.length * per)}` : ''}`, items: send, name: (a) => a.namespaceName, doing: 'saving', job: one(`roleeditor/roles/${listed.id}/overall`) });
       if (away()) return;

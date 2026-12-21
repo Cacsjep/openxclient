@@ -288,6 +288,10 @@ pub struct OverallPermissions {
     pub namespace_name: String,
     /// Allow, Deny or None per permission key.
     pub values: std::collections::BTreeMap<String, String>,
+    /// A save: what the page had read of the area. Only the permissions that differ from it are
+    /// written (without it: all that are given).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

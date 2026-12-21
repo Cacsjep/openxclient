@@ -472,6 +472,58 @@ impl LoginHold {
     }
 }
 
+/// The login time profile of a role as one word: "always" is no profile to Milestone.
+fn log_on_time(id: &str) -> String {
+    if id.is_empty() || id == ALWAYS_TIME_PROFILE { NO_TIME_PROFILE.to_string() } else { id.to_string() }
+}
+
+/// What a save of a role sends: only what was changed where it was edited.
+#[derive(Debug, Default, PartialEq)]
+pub struct RoleWrite {
+    /// The properties of the PATCH, as Milestone names them.
+    pub patch: Map<String, Value>,
+    /// The Smart Client profile is set by its task.
+    pub client_profile: bool,
+    /// And the time profile of the log-on by its own.
+    pub log_on_time: bool,
+}
+
+impl RoleWrite {
+    /// `wanted`: the role as it is to be; `read`: as whoever edited it had read it (None: all of it
+    /// is wanted, a role that was just made); `now`: as Milestone has it. A property is written when
+    /// it differs from what was read: what somebody else changed meanwhile is not written over by a
+    /// value that was only shown. A profile is set by its task when it was changed and is not what
+    /// Milestone has already.
+    pub fn of(wanted: &RoleDetails, read: Option<&RoleDetails>, now: &RoleDetails) -> RoleWrite {
+        let default_time = |r: &RoleDetails| if r.default_time_profile_id.is_empty() { ALWAYS_TIME_PROFILE.to_string() } else { r.default_time_profile_id.clone() };
+        let mut patch = Map::new();
+        let mut put = |key: &str, new: Value, was: Option<Value>| {
+            if was.as_ref() != Some(&new) {
+                patch.insert(key.to_string(), new);
+            }
+        };
+        put("name", json!(wanted.name), read.map(|r| json!(r.name)));
+        put("description", json!(wanted.description), read.map(|r| json!(r.description)));
+        put("allowSmartClientLogOn", json!(wanted.allow_smart_client_log_on), read.map(|r| json!(r.allow_smart_client_log_on)));
+        put("allowWebClientLogOn", json!(wanted.allow_web_client_log_on), read.map(|r| json!(r.allow_web_client_log_on)));
+        put("allowMobileClientLogOn", json!(wanted.allow_mobile_client_log_on), read.map(|r| json!(r.allow_mobile_client_log_on)));
+        put("dualAuthorizationRequired", json!(wanted.dual_authorization_required), read.map(|r| json!(r.dual_authorization_required)));
+        put("makeUsersAnonymousDuringPTZSession", json!(wanted.make_users_anonymous_during_ptz_session), read.map(|r| json!(r.make_users_anonymous_during_ptz_session)));
+        // An id is the same in capitals and small letters: what a control gives back is not a change by its spelling.
+        if read.is_none_or(|r| !default_time(r).eq_ignore_ascii_case(&default_time(wanted))) {
+            put("roleDefaultTimeProfile", json!({ "type": "timeProfiles", "id": default_time(wanted) }), None);
+        }
+        let client_profile = !wanted.client_profile_id.is_empty() && read.is_none_or(|r| !r.client_profile_id.eq_ignore_ascii_case(&wanted.client_profile_id)) && !now.client_profile_id.eq_ignore_ascii_case(&wanted.client_profile_id);
+        let time = log_on_time(&wanted.log_on_time_profile_id);
+        let log_on_time = read.is_none_or(|r| !log_on_time(&r.log_on_time_profile_id).eq_ignore_ascii_case(&time)) && !log_on_time(&now.log_on_time_profile_id).eq_ignore_ascii_case(&time);
+        RoleWrite { patch, client_profile, log_on_time }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.patch.is_empty() && !self.client_profile && !self.log_on_time
+    }
+}
+
 /// Whether what Milestone said is no answer at all: a fault of the server, or its database gave
 /// it no connection (which it says with any status).
 fn no_answer(status: u16, text: &str) -> bool {
@@ -2120,25 +2172,19 @@ impl Milestone {
         })
     }
 
-    /// Writes the properties, then the client profile and the login time profile (those two are tasks).
-    pub async fn update_role(&self, r: &RoleDetails, before: Option<&RoleDetails>) -> Res<()> {
-        let default_profile = if r.default_time_profile_id.is_empty() { ALWAYS_TIME_PROFILE } else { &r.default_time_profile_id };
-        let body = json!({
-            "name": r.name, "description": r.description,
-            "allowSmartClientLogOn": r.allow_smart_client_log_on, "allowWebClientLogOn": r.allow_web_client_log_on,
-            "allowMobileClientLogOn": r.allow_mobile_client_log_on, "dualAuthorizationRequired": r.dual_authorization_required,
-            "makeUsersAnonymousDuringPTZSession": r.make_users_anonymous_during_ptz_session,
-            "roleDefaultTimeProfile": { "type": "timeProfiles", "id": default_profile },
-        });
-        self.send(Method::PATCH, &format!("roles/{}", r.id), Some(body), false).await?;
-        if !r.client_profile_id.is_empty() && Some(&r.client_profile_id) != before.map(|b| &b.client_profile_id) {
+    /// Writes of a role what `write` names (`RoleWrite::of`): the properties in one PATCH, then the
+    /// client profile and the login time profile (those two are tasks). Nothing named, nothing sent.
+    pub async fn update_role(&self, r: &RoleDetails, write: &RoleWrite) -> Res<()> {
+        if !write.patch.is_empty() {
+            self.send(Method::PATCH, &format!("roles/{}", r.id), Some(Value::Object(write.patch.clone())), false).await?;
+        }
+        if write.client_profile {
             ensure_success(&self.post(&format!("roles/{}?task=SetClientProfile", r.id), json!({ "itemSelection": format!("clientProfiles/{}", r.client_profile_id) })).await?, "SetClientProfile")?;
         }
         // For the login time Milestone keeps "always" as no profile; the task takes the word "Always"
         // and the plain id of a profile, not "timeProfiles/<id>".
-        let norm = |id: &str| if id.is_empty() || id == ALWAYS_TIME_PROFILE { NO_TIME_PROFILE.to_string() } else { id.to_string() };
-        let wanted = norm(&r.log_on_time_profile_id);
-        if wanted != norm(before.map(|b| b.log_on_time_profile_id.as_str()).unwrap_or("")) {
+        if write.log_on_time {
+            let wanted = log_on_time(&r.log_on_time_profile_id);
             let selection = if wanted == NO_TIME_PROFILE { "Always".to_string() } else { wanted };
             ensure_success(&self.post(&format!("roles/{}?task=SetClientTimeProfile", r.id), json!({ "itemSelection": selection })).await?, "SetClientTimeProfile")?;
         }
@@ -2176,12 +2222,14 @@ impl Milestone {
     /// The names an overall-security write may carry for one area: what the task itself named
     /// when it was read, and the actions Milestone lists for the namespace. Nothing when neither
     /// could be read: then nothing is written.
-    pub async fn overall_keys(&self, role_id: &str, namespace: &str) -> Vec<String> {
-        let mut keys: Vec<String> = self.overall(role_id, namespace).await.map(|now| now.into_keys().collect()).unwrap_or_default();
+    /// With them, what the area has now (None: it could not be read), from the same reading.
+    pub async fn overall_keys(&self, role_id: &str, namespace: &str) -> (Vec<String>, Option<BTreeMap<String, String>>) {
+        let now = self.overall(role_id, namespace).await;
+        let mut keys: Vec<String> = now.iter().flat_map(|now| now.keys().cloned()).collect();
         if let Ok(all) = self.security_namespaces().await {
             keys.extend(all.iter().filter(|n| n.id.eq_ignore_ascii_case(namespace)).flat_map(|n| n.actions.iter().map(|a| a.0.clone())));
         }
-        keys
+        (keys, now)
     }
 
     pub async fn set_overall(&self, role_id: &str, namespace: &str, values: &BTreeMap<String, String>) -> Res<()> {
@@ -3146,6 +3194,50 @@ mod pace_tests {
         let held = client.poll("alarms").await.unwrap_err();
         assert!(held.message.starts_with(NOT_ANSWERING) && held.retry_in().is_some(), "{held:?}");
         assert_eq!(sent(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_save_of_a_role_sends_only_what_was_changed_where_it_was_edited() {
+        const DAY: &str = "aaaaaaaa-0000-4000-8000-0000000000d1";
+        const PROFILE: &str = "aaaaaaaa-0000-4000-8000-0000000000c1";
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+        let seen = sent.clone();
+        let base = crate::recorders::tests::stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            seen.lock().unwrap().push((line.split(' ').take(2).collect::<Vec<_>>().join(" ").replace("/api/rest/v1/", ""), serde_json::from_str(body).unwrap_or(Value::Null)));
+            (200, "{\"result\":{\"state\":\"Success\"}}".into())
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        // What the page read; meanwhile somebody else switched dual authorization on and chose a client profile.
+        let read = RoleDetails { id: "r1".into(), name: "Guards".into(), description: "night".into(), allow_smart_client_log_on: true, ..Default::default() };
+        let now = RoleDetails { dual_authorization_required: true, client_profile_id: PROFILE.into(), ..read.clone() };
+        // One switch changed in the page: that key and no other, and no task.
+        let wanted = RoleDetails { allow_web_client_log_on: true, ..read.clone() };
+        let write = RoleWrite::of(&wanted, Some(&read), &now);
+        assert_eq!(write, RoleWrite { patch: json!({ "allowWebClientLogOn": true }).as_object().unwrap().clone(), client_profile: false, log_on_time: false });
+        client.update_role(&wanted, &write).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), [("PATCH roles/r1".to_string(), json!({ "allowWebClientLogOn": true }))]);
+        // Nothing changed: nothing is sent, whatever Milestone has by now.
+        sent.lock().unwrap().clear();
+        let write = RoleWrite::of(&read, Some(&read), &now);
+        assert!(write.is_empty());
+        client.update_role(&read, &write).await.unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        // The client profile changed here: only its task. The login time profile: only that one. "Always" in its three spellings is no change.
+        let wanted = RoleDetails { client_profile_id: "aaaaaaaa-0000-4000-8000-0000000000c2".into(), log_on_time_profile_id: ALWAYS_TIME_PROFILE.into(), default_time_profile_id: ALWAYS_TIME_PROFILE.to_uppercase(), ..read.clone() };
+        let write = RoleWrite::of(&wanted, Some(&read), &now);
+        client.update_role(&wanted, &write).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), [("POST roles/r1?task=SetClientProfile".to_string(), json!({ "itemSelection": "clientProfiles/aaaaaaaa-0000-4000-8000-0000000000c2" }))]);
+        sent.lock().unwrap().clear();
+        let wanted = RoleDetails { log_on_time_profile_id: DAY.into(), ..read.clone() };
+        client.update_role(&wanted, &RoleWrite::of(&wanted, Some(&read), &now)).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), [("POST roles/r1?task=SetClientTimeProfile".to_string(), json!({ "itemSelection": DAY }))]);
+        // A role that was just made is written whole, its profiles only where they differ from what it has.
+        let all = RoleWrite::of(&read, None, &read);
+        assert!(all.patch.len() == 8 && !all.client_profile && !all.log_on_time, "{all:?}");
     }
 
     #[tokio::test]
