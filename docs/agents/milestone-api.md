@@ -191,7 +191,11 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   camera that had been `Idle` for a day): ended at once, `progress` 0, `taskEndTime` set, and **`state` is `Completed`**, as for one
   that went well; the record stays until `TaskCleanup`. So the service remembers what it stopped (`devadmin::STOPPED`) and says "was stopped";
   one stopped in the Management Client cannot be told from one that went well. [U] a task in the middle of its work, and what of
-  it stays. A task whose type names firmware is not stopped (`may_be_stopped`).
+  it stays. **So the service stops only the types of `devadmin::STOPPABLE`, an allow-list** with the measurement beside each entry:
+  `StorageRetrieval` (this one; 6.8). Every other type, one the service does not know and one started in the Management Client
+  included, is refused by `POST /api/tasks/{id}/stop` with "This kind of task is not stopped from here…" (409, Activity "Task stopped"
+  as refused) and has `stop: false` in `GET /api/tasks`, so the page offers no Stop (`may_not_be_stopped` decides both; a type that
+  names firmware, a move or an encryption of a storage has its own sentence). A type is added only with its measurement here.
 - In the code: poll every 400 ms for 10 s, then every second; remember open ids; clean by timer with
   the service account (2.6).
 - [M] Durations: scan starts in about 0.3 s; `AddHardware` about 1 s; hardware removal about 6.6 s.

@@ -751,14 +751,26 @@ fn task_id(id: &str) -> Result<&str, ApiError> {
     Ok(id)
 }
 
-/// A device whose firmware is written must not be left in the middle of it, nor recordings that are moved or
-/// encrypted: what a stop leaves of them is not known.
+/// The types of task a stop is known to end cleanly, each with where that was measured. The one place
+/// that says so, for the list (`stop`) and for the route. A type is added only with its measurement in
+/// the guide (6.4): what a stop leaves of any other task in the middle of its work is not known [U].
+const STOPPABLE: &[&str] = &[
+    // [M] 2026 R2, 2026-12-19 (6.4 "Stop", 6.8): a retrieval from a camera's own storage that waited `Idle` ended at once.
+    "StorageRetrieval",
+];
+const NOT_STOPPED_HERE: &str = "This kind of task is not stopped from here: what a stop would leave of it is not known. The Management Client can stop it.";
+
+/// Why a task of this type is not stopped here, or None for one that is. A device whose firmware is written
+/// must not be left in the middle of it, nor recordings that are moved or encrypted; of the others only
+/// the types of `STOPPABLE` are stopped, and a type nobody knows is none of them.
 fn may_not_be_stopped(kind: &str) -> Option<&'static str> {
-    let kind = kind.to_lowercase();
-    if kind.contains("firmware") {
+    let lower = kind.to_lowercase();
+    if lower.contains("firmware") {
         Some("A firmware update is not stopped: the device could be left without a working firmware.")
-    } else if works_on_storage(&kind) {
+    } else if works_on_storage(&lower) {
         Some(STORAGE_NOT_STOPPED)
+    } else if !STOPPABLE.iter().any(|known| known.eq_ignore_ascii_case(kind)) {
+        Some(NOT_STOPPED_HERE)
     } else {
         None
     }

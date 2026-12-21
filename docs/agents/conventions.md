@@ -582,7 +582,7 @@ its word as tooltip. Opened by hover it closes 350 ms after the mouse leaves and
 keeps it open. New corner things go into this menu; what shows a state or progress does not. The tasks Milestone is
 working on (owner's wish, 2026-12-18; `tasks.js`) have a round button of their own left of it, in the same cut-out, there
 only while there is one: a turning arrow with their number; hover or press shows a card of them below it (name, progress
-or state, and under it what it is about when this user started it here; an icon button "Stop…" with a question, for every task but a firmware update, `POST /api/tasks/{id}/stop`: Milestone decides who may). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
+or state, and under it what it is about when this user started it here; an icon button "Stop…" with a question, only on a task whose `stop` the service says true: one of a type known to stop cleanly (6.4), `POST /api/tasks/{id}/stop`, which refuses the others too: Milestone decides who may). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
 until the next sign-in. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
 

@@ -7573,6 +7573,9 @@ mod tests {
                 }
                 ("GET", "tasks/12") => (200, json!({ "data": record("12", "DeleteIdpUser", if all.stopped.iter().any(|id| id == "12") { "Completed" } else { "InProgress" }, false) }).to_string()),
                 ("GET", "tasks/18") => (200, json!({ "data": record("18", "UpdateFirmwareHardware", "InProgress", false) }).to_string()),
+                ("GET", "tasks/19") => (200, json!({ "data": record("19", "StorageRetrieval", if all.stopped.iter().any(|id| id == "19") { "Completed" } else { "Idle" }, false) }).to_string()),
+                ("GET", "tasks/20") => (200, json!({ "data": record("20", "ReplaceHardware", "InProgress", false) }).to_string()),
+                ("GET", "tasks/21") => (200, json!({ "data": record("21", "SomethingNew", "InProgress", false) }).to_string()),
                 ("GET", "tasks/7") => (200, json!({ "data": record("7", "DeleteIdpUser", "Success", false) }).to_string()),
                 ("GET", "tasks") if all.tasks_hidden => (403, json!({ "error": { "httpCode": 403, "details": [{ "errorText": "You do not have sufficient permissions to complete the operation." }] } }).to_string()),
                 ("GET", "tasks") => (200, json!({ "array": [record("11", "DeleteIdpUser", "Success", false), record("12", "DeleteIdpUser", "InProgress", false), record("13", "AddHardware", "Success", false),
@@ -8408,7 +8411,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("cleaned up the record of task 16 (DeleteIdpUser) that a deleted user left")));
         // The current tasks: only the one still working, and of it only its name, type, state and progress.
         let (status, body) = ask(at, "GET", "/api/tasks", &tester, "").await;
-        assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "id": "12", "stop": true, "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
+        assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "id": "12", "stop": false, "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
         // One this service started for this user says what it is about; for anybody else, or of another server, nothing more.
         app.store.task_opened("12", "Retrieving the recordings", &base, "tester", "Gate: 2026-12-18T17:00:00+01:00 to 2026-12-18T17:01:00+01:00");
         let about = |body: String| serde_json::from_str::<Value>(&body).unwrap()["tasks"][0]["about"].clone();
@@ -8428,23 +8431,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_task_is_stopped_once_while_it_runs_and_a_firmware_update_never() {
+    async fn only_a_task_known_to_stop_cleanly_is_stopped_and_once_while_it_runs() {
         let (base, milestone) = tidy_milestone();
         let (app, at) = served("task-stop", Some(&base), true).await;
         let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
-        app.store.task_opened("12", "Retrieving the recordings", &base, "tester", "Gate");
+        app.store.task_opened("19", "Retrieving the recordings", &base, "tester", "Gate");
         let stop = |id: &'static str| async move { ask(at, "POST", &format!("/api/tasks/{id}/stop"), &tester, "").await };
         assert_eq!(stop("18").await.0, 409);
         assert_eq!(stop("7").await, (409, "This task has ended already.".into()));
         assert_eq!((stop("99").await.0, stop("12_x").await.0), (404, 404));
-        assert!(milestone.lock().unwrap().sent.is_empty());
-        let (status, body) = stop("12").await;
+        // A replacement of hardware, a deletion, a type nobody knows: not stopped from here, said, and written as refused.
+        let not_here = "This kind of task is not stopped from here: what a stop would leave of it is not known. The Management Client can stop it.";
+        for id in ["20", "12", "21"] {
+            assert_eq!(stop(id).await, (409, not_here.into()), "{id}");
+        }
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing was sent to Milestone");
+        let refused: Vec<_> = app.store.audit_page("Task stopped", 0, 10).0.into_iter().filter(|e| !e.success && e.detail.contains("not stopped from here")).collect();
+        assert_eq!(refused.len(), 3);
+        // The type whose stop was measured.
+        let (status, body) = stop("19").await;
         assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "ok": true, "stopped": true })));
-        assert_eq!(stop("12").await.0, 409);
-        assert_eq!(milestone.lock().unwrap().sent, ["POST tasks/12?task=TaskStop"]);
+        assert_eq!(stop("19").await.0, 409);
+        assert_eq!(milestone.lock().unwrap().sent, ["POST tasks/19?task=TaskStop"]);
         assert!(app.store.open_tasks()[0].told, "its end is not told a second time");
         let entries: Vec<_> = app.store.audit_page("Task stopped", 0, 10).0.into_iter().filter(|e| e.success).map(|e| e.detail).collect();
-        assert_eq!(entries, ["Delete user in Identity Provider (Gate)"]);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert!(entries[0].ends_with("(Gate)"), "{entries:?}");
     }
 
     #[tokio::test]
