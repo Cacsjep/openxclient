@@ -181,16 +181,35 @@ export function dashboardPage(main, { chrome, param: id }) {
       fill(body, h('ak-empty', { heading: e.message }));
     }
   };
-  renamed = (changed) => { if (changed === id && main.isConnected && !edits.dirty()) read(); };
+  let over = false;
+  let asked = 0;
+  let nameField = null;
+  renamed = async (changed) => {
+    if (changed !== id || !main.isConnected) return;
+    if (!edits.dirty()) { read(); return; }
+    // The changes stay (as on a map, maps.js). `modified` is the new one, so that Save does not meet a conflict, but only when
+    // what a save writes over is as it was: what somebody else changed of the dashboard meanwhile meets the conflict.
+    const mine = ++asked;
+    try {
+      const r = await get(`viewitems/dashboards/${id}`);
+      if (over || mine !== asked || !main.isConnected || !item) return;
+      const rest = ({ name, modified, ...others }) => JSON.stringify(others);
+      item = { ...item, name: r.dashboard.name, ...(rest(item) === rest(r.dashboard) ? { modified: r.dashboard.modified } : {}) };
+      head();
+      if (nameField && !('name' in edits.changes)) nameField.value = item.name;
+    } catch { /* the dashboard is read again at the next save or open */ }
+  };
+  const head = () => chrome({ title: item.name, icon: 'widgets', actions: [
+    h('button', { class: 'pill', type: 'button', onclick: () => copyDashboard(item) }, 'Copy'),
+    h('button', { class: 'pill', type: 'button', onclick: () => deleteDashboard(item) }, 'Delete'),
+  ] });
 
   function paint() {
     if (gone || !item) return;
     const now = { ...item, ...edits.changes };
-    chrome({ title: item.name, icon: 'widgets', actions: [
-      h('button', { class: 'pill', type: 'button', onclick: () => copyDashboard(item) }, 'Copy'),
-      h('button', { class: 'pill', type: 'button', onclick: () => deleteDashboard(item) }, 'Delete'),
-    ] });
+    head();
     const name = h('ak-field', { label: 'Name', value: now.name, maxlength: '256' });
+    nameField = name;
     name.addEventListener('input', () => edits.set('name', String(name.value || '').trim(), !!String(name.value || '').trim()));
     const who = h('div', { class: 'dash-who' });
     const drawWho = (roles) => fill(who, roles.length ? tags(...roles.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
@@ -214,5 +233,5 @@ export function dashboardPage(main, { chrome, param: id }) {
   fill(main, body);
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading' }));
   read();
-  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { if (shownId === id) shownId = null; renamed = () => {}; editor?.stop(); } };
+  return { dirty: edits.dirty, save: edits.save, update: () => true, stop: () => { over = true; if (shownId === id) shownId = null; renamed = () => {}; editor?.stop(); } };
 }

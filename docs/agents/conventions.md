@@ -696,7 +696,9 @@ closes the menu, then stops a running sequence, then the zoom, then the enlarged
   else a toast "There is no free space for … Make some room first."; drag moves, the corner sizes, arrows and Shift +
   arrows do the same, Delete removes; no two widgets lie over each other; settings of the chosen widget beside it), and the
   save bar (Save checks every widget first). New (page action and the node's menu), Rename (F2), Copy, Delete (Delete key,
-  a question that names it and says that cells of views that show it then say it is gone).
+  a question that names it and says that cells of views that show it then say it is gone). A rename from the tree while the
+  page has unsaved changes keeps them: the page reads the dashboard and takes over its name, and its `modified` when the
+  rest of what is stored is as the page has it, so that Save meets no conflict (as a map does, `maps.js`).
 - **Viewing mode**: the heading Dashboards under Views lists the ones the user sees (only when there is one). A press
   opens it in a tab of its own (kind `dashboard`, always Live, takes no drops; kept with the tabs; `#viewing/dashboard/<id>`);
   the smart bar lists them with the views. A row dragged onto a cell of a view of XProtect the user may change puts it
