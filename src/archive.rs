@@ -100,11 +100,13 @@ pub struct Clock {
     pub exact: bool,
     /// Counts every change: what was fetched for an earlier one is of no use any more.
     pub epoch: u64,
+    /// Counts what the user asked for (another time, play, pause, a step): a cell that waits to dial again does so now.
+    pub asked: u64,
 }
 
 impl Clock {
     pub fn at(media_ms: i64, now: Instant) -> Clock {
-        Clock { media_ms, at: now, speed: 1.0, playing: false, exact: true, epoch: 1 }
+        Clock { media_ms, at: now, speed: 1.0, playing: false, exact: true, epoch: 1, asked: 0 }
     }
 
     pub fn now(&self, at: Instant) -> i64 {
@@ -404,6 +406,9 @@ struct Cell {
     mask: Option<Option<Mask>>,
     /// Who looks may lift the liftable areas of a mask.
     may_lift: bool,
+    /// Connections that failed one after the other, for the pause before the next (`live::back_off`): none again
+    /// once a picture was shown, and when the user asks for something.
+    failures: u32,
 }
 
 /// How one connection of a cell ended.
@@ -416,6 +421,8 @@ enum Ended {
     Fallback(String),
     /// Nothing to show: a word and a sentence, and when to look again.
     Problem(&'static str, String, Duration),
+    /// The connection failed: a word and a sentence. Dialled again after a pause that grows with each failure.
+    Failed(&'static str, String),
 }
 
 impl Cell {
@@ -459,7 +466,15 @@ impl Cell {
                     crate::warn!("archive: {}: {why}", self.camera);
                     only_pictures = Some(why);
                 }
-                Ended::Problem(state, text, wait) => {
+                ended @ (Ended::Problem(..) | Ended::Failed(..)) => {
+                    let (state, text, wait) = match ended {
+                        Ended::Failed(state, text) => {
+                            self.failures = self.failures.saturating_add(1);
+                            (state, text, live::back_off(&self.archive.live.pace.steps, self.failures))
+                        }
+                        Ended::Problem(state, text, wait) => (state, text, wait),
+                        _ => continue,
+                    };
                     self.report(Report { out: true, ..Report::default() });
                     // Looked at again every few seconds: written down when it changes, or after it had worked.
                     let plain = crate::log::without_numbers(&text);
@@ -471,10 +486,19 @@ impl Cell {
                         return;
                     }
                     let (wanted, bit) = (self.wants_pictures(), 1u64 << self.index);
+                    // What the user asks for ends the wait and the count of failures, but not before the first step is
+                    // over: dragging along the timeline dials a camera that fails once a second, not at every move.
+                    let (asked, soonest) = (self.clock.borrow().asked, Instant::now() + self.archive.live.pace.steps[0]);
                     tokio::select! {
                         _ = tokio::time::sleep(wait) => {}
                         _ = self.out.closed() => return,
                         _ = async { let _ = self.pictures.wait_for(|bits| (*bits & bit != 0) != wanted).await; } => {}
+                        _ = async {
+                            if self.clock.wait_for(|c| c.asked != asked).await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                            tokio::time::sleep_until(soonest).await;
+                        } => self.failures = 0,
                     }
                 }
             }
@@ -556,7 +580,7 @@ impl Cell {
                 stale = false;
                 let id = match client.goto(time.max(0) as u64).await {
                     Ok(id) => id,
-                    Err(why) => return Ended::Problem("error", why, live.pace.steps[0]),
+                    Err(why) => return Ended::Failed("error", why),
                 };
                 let answer = tokio::select! {
                     answer = tokio::time::timeout(pace.answer, client.group(id)) => answer,
@@ -566,7 +590,9 @@ impl Cell {
                 };
                 let answer = match answer {
                     Ok(Ok(answer)) => answer,
-                    Ok(Err(why)) => return Ended::Problem("error", why, live.pace.steps[0]),
+                    // Asking again brings the same group: looked at again as seldom as what changes slowly.
+                    Ok(Err(why)) if why == imageserver::too_large() => return Ended::Problem("error", why, recheck),
+                    Ok(Err(why)) => return Ended::Failed("error", why),
                     Err(_) => return Ended::Problem("empty", "This camera has no recordings.".into(), recheck),
                 };
                 // Before any picture of the group: its mask. A group without the header keeps the
@@ -621,7 +647,7 @@ impl Cell {
                         _ = async { let _ = self.pictures.wait_for(|bits| (*bits & bit != 0) != wanted).await; } => return Ended::Mode,
                         _ = tokio::time::sleep_until(own.due(recheck).into()) => if let Some(fresh) = own.renewed().await {
                             if let Err(why) = client.update_token(&fresh).await {
-                                return Ended::Problem("error", why, live.pace.steps[0]);
+                                return Ended::Failed("error", why);
                             }
                         },
                     }
@@ -687,6 +713,7 @@ impl Cell {
                         }
                     } else {
                         sent = Some(last);
+                        self.failures = 0;
                         shown_at = Instant::now();
                         let at = g.shots[last].time;
                         {
@@ -716,17 +743,17 @@ impl Cell {
                 _ = self.out.closed() => return Ended::Closed,
                 _ = async { let _ = self.pictures.wait_for(|bits| (*bits & bit != 0) != wanted).await; } => return Ended::Mode,
                 event = client.next() => match event {
-                    Event::Closed(why) => return Ended::Problem("connecting", format!("{}. Connecting again…", why.trim_end_matches('.')), live.pace.steps[0]),
+                    Event::Closed(why) => return Ended::Failed("connecting", format!("{}. Connecting again…", why.trim_end_matches('.'))),
                     Event::Reply { connected: Some(false), reason, .. } => {
                         own.refused().await;
-                        return Ended::Problem("error", format!("{} did not take the renewed token: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')), live.pace.steps[0]);
+                        return Ended::Failed("error", format!("{} did not take the renewed token: {}.", r.name, reason.replace(&own.token, "<token>").trim_end_matches('.')));
                     }
                     _ => {}
                 },
                 // Looked for here and not beside the pictures: each of them would break the question off.
                 _ = tokio::time::sleep_until(own.due(recheck).into()) => if let Some(fresh) = own.renewed().await {
                     if let Err(why) = client.update_token(&fresh).await {
-                        return Ended::Problem("error", why, live.pace.steps[0]);
+                        return Ended::Failed("error", why);
                     }
                 },
             }
@@ -910,7 +937,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
             continue;
         }
         // What a cell writes to the log carries the id of the request that opened the view.
-        cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), token: token.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new(), mask: None, may_lift: asked.lift }.run()));
+        cells.spawn(crate::log::with(rid.clone(), Cell { archive: archive.clone(), token: token.clone(), index, camera: asked.camera.clone(), clock: clock_rx.clone(), pictures: pictures_rx.clone(), out: out_tx.clone(), shared: shared.clone(), generation: 0, configs: vec![], told: 0, state: String::new(), mask: None, may_lift: asked.lift, failures: 0 }.run()));
     }
     drop((out_tx, clock_rx, pictures_rx));
     let clock = clock_tx.borrow().json(Instant::now(), None);
@@ -975,7 +1002,7 @@ async fn serve(archive: Arc<Archive>, socket: WebSocket, who: String, token: Use
                     let now = Instant::now();
                     let next = { let reports = shared.reports.lock().unwrap(); apply(&clock_tx.borrow(), cmd, &reports, now) };
                     if let Some(next) = next {
-                        clock_tx.send_replace(next);
+                        clock_tx.send_replace(Clock { asked: next.asked + 1, ..next });
                         told = now;
                         open = page.say(next.json(now, None)).await;
                     }
@@ -1603,6 +1630,54 @@ mod tests {
         until(&mut ws, |v| v["picture"].is_u64() && v["hidden"] == false).await;
         let connects = b.fake.get(|s| s.connects.clone());
         assert!(!connects.is_empty() && connects.iter().all(|c| c.contains("connectiontoken=TOKEN#of-ann#")), "{connects:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cell_that_fails_dials_again_after_a_pause_that_grows_and_from_the_first_step_once_a_picture_was_shown() {
+        let b = bench(crate::live::Limits::default()).await;
+        let ms = Duration::from_millis;
+        let steps = [ms(50), ms(300), ms(600), ms(600), ms(600)];
+        let live = crate::live::Live::with(b.live.conn.clone(), b.recorders.clone(), b.store.clone(), crate::live::Limits::default(), crate::live::Pace { steps, ..fast() });
+        let archive = Archive::with(live, Limits::default(), Pace::default());
+        let at = served(archive.clone(), true).await;
+        // The recording server closes the connection at the first three requests.
+        b.fake.set(|s| (s.recorded, s.breaks) = (RECORDED.to_vec(), 3));
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        until(&mut ws, |v| v["picture"].is_u64() && v["hidden"] == false).await;
+        let dialled = b.fake.get(|s| s.connected_at.clone());
+        assert_eq!(dialled.len(), 4);
+        for (i, step) in steps[..3].iter().enumerate() {
+            assert!(dialled[i + 1] - dialled[i] >= *step, "pause {i}: {:?}", dialled[i + 1] - dialled[i]);
+        }
+        // A picture was shown: the next failure waits the first step again, not the fourth.
+        b.fake.set(|s| s.breaks = 1);
+        let asked = std::time::Instant::now();
+        say(&mut ws, &json!({ "type": "seek", "time": 60_000 }).to_string()).await;
+        until(&mut ws, |v| v["picture"].as_u64().is_some_and(|t| t >= 60_000)).await;
+        let again = b.fake.get(|s| s.connected_at.clone());
+        assert_eq!(again.len(), 5);
+        assert!(again[4] - asked < steps[1], "{:?}", again[4] - asked);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_over_the_limit_is_not_asked_for_again_at_the_short_steps_but_at_once_when_the_user_asks_for_another_time() {
+        let b = bench(crate::live::Limits::default()).await;
+        let live = crate::live::Live::with(b.live.conn.clone(), b.recorders.clone(), b.store.clone(), crate::live::Limits::default(), crate::live::Pace { recheck: Duration::from_secs(4), ..fast() });
+        let archive = Archive::with(live, Limits::default(), Pace::default());
+        let at = served(archive.clone(), true).await;
+        b.fake.set(|s| (s.recorded, s.group_pictures) = (RECORDED.to_vec(), imageserver::MAX_GROUP_PICTURES as u64 + 4));
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] == "error").await;
+        assert_eq!(seen.last().unwrap()["text"], imageserver::too_large());
+        // All five short steps would be over by now.
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(b.fake.get(|s| s.connects.len()), 1, "the same group is not fetched again and again");
+        // Another time, where the group is one that is taken: dialled at once, not after the long wait.
+        b.fake.set(|s| s.group_pictures = 5);
+        let asked = Instant::now();
+        say(&mut ws, &json!({ "type": "seek", "time": 60_000 }).to_string()).await;
+        until(&mut ws, |v| v["picture"].as_u64().is_some_and(|t| t >= 60_000)).await;
+        assert!(asked.elapsed() < Duration::from_secs(2), "{:?}", asked.elapsed());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

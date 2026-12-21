@@ -42,6 +42,11 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// of the largest pictures taken, or a minute of 16 Mbit/s between two key frames.
 pub const MAX_GROUP: usize = 128 * 1024 * 1024;
 pub const MAX_GROUP_PICTURES: usize = 4096;
+
+/// What `Client::group` says of a group over these: asking again brings the same.
+pub fn too_large() -> String {
+    format!("The recording server sent a group of pictures of more than {} MB or {MAX_GROUP_PICTURES} pictures; it is not taken.", MAX_GROUP / (1024 * 1024))
+}
 /// The header of a GenericByteData video packet.
 const VIDEO_HEADER: usize = 32;
 /// The header of a GenericByteData audio stream packet ([D], Milestone's "Audio sub-formats").
@@ -583,7 +588,7 @@ impl Client {
                         };
                         if held > MAX_GROUP || g.pictures.len() >= MAX_GROUP_PICTURES {
                             // What follows on this connection belongs to the answer that was given up: it is of no use any more.
-                            let why = format!("The recording server sent a group of pictures of more than {} MB or {MAX_GROUP_PICTURES} pictures; it is not taken.", MAX_GROUP / (1024 * 1024));
+                            let why = too_large();
                             self.closed = Some(why.clone());
                             return Err(why);
                         }

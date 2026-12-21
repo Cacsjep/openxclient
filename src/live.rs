@@ -2338,6 +2338,10 @@ pub(crate) mod tests {
         pub logins: usize,
         checks: usize,
         pub connects: Vec<String>,
+        /// When each `connect` came.
+        pub connected_at: Vec<Instant>,
+        /// This many requests for recordings are answered by closing the connection.
+        pub breaks: usize,
         lives: Vec<String>,
         pub updates: Vec<String>,
         /// Sockets that are streaming or waiting after `live`.
@@ -2394,7 +2398,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2573,6 +2577,10 @@ pub(crate) mod tests {
                         reply("connectupdate", !script.refuse_update, "")
                     } else {
                         script.asked.push(format!("{method} {}", text("time")).trim().to_string());
+                        if script.breaks > 0 {
+                            script.breaks -= 1;
+                            return;
+                        }
                         let last = script.recorded.len().saturating_sub(1);
                         at = match method.as_str() {
                             "goto" => script.recorded.iter().rposition(|start| *start <= text("time").parse::<u64>().unwrap_or(0)).unwrap_or(0),
@@ -2614,6 +2622,7 @@ pub(crate) mod tests {
             let refused = {
                 let mut script = script.lock().unwrap();
                 script.connects.push(connect.clone());
+                script.connected_at.push(Instant::now());
                 script.refuse.as_ref().is_some_and(|token| connect.contains(&format!("connectiontoken={token}<")))
             };
             if refused {

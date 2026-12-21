@@ -96,7 +96,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `mip.rs` | What Milestone offers only through its .NET library, through `openxclient-mip.exe`: who is connected to the Event Server (`GET /api/status/online`, `admin_only`; 6.20). `run` (start, token, reading, end), `clients_of` (Smart Client and Management Client only, the same in one row), `sentence`, `figures` for the server report. |
 | `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
-| `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
+| `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; when a cell that failed dials again (`Ended::Failed`, 2.6); `refuse_without_reason`. |
 | `sound.rs` | The sound of the microphone Milestone relates to a camera, live and recorded: which one it is for a user (`Sounds::microphone`), one socket and one recorder connection per listener (4 a user), G.711 made into PCM (`playable`), AAC passed on (6.12). |
 | `soundtrack.rs` | The sound of an exported file (6.13): packets of a microphone as one track without holes (`Track`), AAC as it is, all else as FLAC; the set-up of both for Matroska and MP4. |
 | `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. |
@@ -506,6 +506,13 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   Whatever fails ends the sub service; the next try comes after 5 s, doubling to 5 minutes, and anew from 5 s only when it had run
   for 30 s or the connection is another one (`connection_changed` ends what is under way). A token that cannot be had just then ends
   nothing. A list older than 150 s is not shown.
+- **A cell of an archive view** (`archive.rs`, `Cell::run`): a connection for recordings that fails is dialled again after
+  1, 2, 5, 10 and then 15 s (`live::back_off`, counted per cell, from 1 s again once a picture was shown). What changes
+  slowly (no recordings, a camera not found or refused, a mask) and a group over the limits of `imageserver.rs`
+  (`too_large`: asking again brings the same) are looked at again after 15 s (`recheck`; a mask 60 s). The wait ends when
+  the browser is gone, when pictures instead of video are asked for or no longer, and when the user asks for something
+  (another time, play, pause, a step: `Clock::asked`), then not sooner than 1 s after the failure and with the count at
+  none. The line "archive camera not shown … again_in_s=" says the wait.
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
