@@ -751,14 +751,26 @@ fn task_id(id: &str) -> Result<&str, ApiError> {
     Ok(id)
 }
 
-/// A device whose firmware is written must not be left in the middle of it, nor recordings that are moved or
-/// encrypted: what a stop leaves of them is not known.
+/// The types of task a stop is known to end cleanly, each with where that was measured. The one place
+/// that says so, for the list (`stop`) and for the route. A type is added only with its measurement in
+/// the guide (6.4): what a stop leaves of any other task in the middle of its work is not known [U].
+const STOPPABLE: &[&str] = &[
+    // [M] 2026 R2, 2026-12-19 (6.4 "Stop", 6.8): a retrieval from a camera's own storage that waited `Idle` ended at once.
+    "StorageRetrieval",
+];
+const NOT_STOPPED_HERE: &str = "This kind of task is not stopped from here: what a stop would leave of it is not known. The Management Client can stop it.";
+
+/// Why a task of this type is not stopped here, or None for one that is. A device whose firmware is written
+/// must not be left in the middle of it, nor recordings that are moved or encrypted; of the others only
+/// the types of `STOPPABLE` are stopped, and a type nobody knows is none of them.
 fn may_not_be_stopped(kind: &str) -> Option<&'static str> {
-    let kind = kind.to_lowercase();
-    if kind.contains("firmware") {
+    let lower = kind.to_lowercase();
+    if lower.contains("firmware") {
         Some("A firmware update is not stopped: the device could be left without a working firmware.")
-    } else if works_on_storage(&kind) {
+    } else if works_on_storage(&lower) {
         Some(STORAGE_NOT_STOPPED)
+    } else if !STOPPABLE.iter().any(|known| known.eq_ignore_ascii_case(kind)) {
+        Some(NOT_STOPPED_HERE)
     } else {
         None
     }
@@ -1311,17 +1323,24 @@ pub async fn update_device_part(State(app): State<App>, Extension(me): Extension
 
 /// Removes a hardware with all its devices. Their recordings can no longer be reached. The page
 /// asks before it sends this, naming the hardware and what goes with it.
-pub async fn remove_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>) -> R {
+pub async fn remove_hardware(State(app): State<App>, Extension(me): Extension<Me>, Extension(Who(who)): Extension<Who>, Path(id): Path<String>, body: axum::body::Bytes) -> R {
     let id = guid(&id, "This hardware")?;
     let client = me.client.clone();
     let before = client.call(Method::GET, &format!("hardware/{id}"), None).await.map_err(|e| if e.status == Some(404) { not_found("This hardware") } else { e.into() })?;
     let name = before["data"]["name"].as_str().unwrap_or(&id).to_string();
+    let detail = format!("{name} ({})", before["data"]["address"].as_str().unwrap_or(""));
+    // Taken only with the name it has now (`{"name": …}`), as a recording server is: no slip and no script removes one.
+    if !super::servers::named(&body, &name) {
+        let refused = bad("This is not the name of the hardware. Nothing was removed.");
+        note_refused(&app, &who, "Hardware removed", &detail, &refused);
+        return Err(refused);
+    }
     // A removal is sent once: a second one would find nothing and call the first a failure.
     let result = match client.call(Method::DELETE, &format!("hardware/{id}"), None).await {
         Ok(started) => follow(&app.store, &client, app.conn.client().as_deref(), &started, Duration::from_secs(300), "Removing the hardware", (&who, &name)).await.map(|_| ()),
         Err(e) => Err(lost("This hardware")(e)),
     };
-    note(&app, &who, "Hardware removed", &format!("{name} ({})", before["data"]["address"].as_str().unwrap_or("")), &result);
+    note(&app, &who, "Hardware removed", &detail, &result);
     app.conn.invalidate();
     result?;
     done()

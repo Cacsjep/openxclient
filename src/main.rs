@@ -160,8 +160,8 @@ fn main() {
         println!("  --listen            address and port of the page (also OXC_LISTEN)");
         println!("  --data              folder of the database, the certificate and the log (also OXC_DATA; default %ProgramData%\\OpenXClient)");
         println!("  --http              serve without encryption, for development; the default is HTTPS with tls\\cert.pem and tls\\key.pem of the data folder");
-        println!("  --reset-connection  forget the stored service account, then start: the first setup is asked for again");
-        println!("  --reset-port        forget the port set in the page, then start: the port of --listen is used again");
+        println!("  --reset-connection  forget the stored service account and end: the first setup is asked for again at the next start");
+        println!("  --reset-port        forget the port set in the page and end: the port of --listen is used again at the next start");
         println!("  --open              open the page (or, with docs, the documentation) of the installed service in the browser; for its shortcuts");
         println!("  --service           run as the Windows service {SERVICE_NAME} (set by the installer)");
         return;
@@ -193,7 +193,7 @@ fn main() {
     let stop = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    if let Err(e) = run_to_the_end(run(args, stop)) {
+    if let Err(e) = run_to_the_end(run(args, stop, || {})) {
         eprintln!("{e}");
         std::process::exit(1);
     }
@@ -216,8 +216,18 @@ fn run_to_the_end<T>(work: impl std::future::Future<Output = T>) -> T {
     result
 }
 
-/// Serves until `stop` is done. An error is a sentence about why it could not start.
-async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Send + 'static) -> Result<(), String> {
+/// Whether a run ends after what `--reset-connection` and `--reset-port` did. By hand it does: gone on,
+/// it would serve the page of the service's data folder as whoever ran it (a first setup there seals
+/// the password for that Windows account, which the service cannot read) beside a service that may
+/// run. Under the service manager the start goes on.
+fn ends_after_reset(args: &[String]) -> bool {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    (has("--reset-connection") || has("--reset-port")) && !has("--service")
+}
+
+/// Serves until `stop` is done. An error is a sentence about why it could not start. `serving` is
+/// called once, when the port is bound and everything the page needs is there.
+async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Send + 'static, serving: impl FnOnce()) -> Result<(), String> {
     let started = std::time::Instant::now();
     let env = |name: &str| std::env::var(name).ok();
     let (listen, listen_from) = setting(&args, "--listen", "LISTEN", "127.0.0.1:5290", env);
@@ -285,17 +295,31 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             crate::error!("{said}");
         }
     }
-    if args.iter().any(|a| a == "--reset-connection") {
+    let (reset_connection, reset_port) = (args.iter().any(|a| a == "--reset-connection"), args.iter().any(|a| a == "--reset-port"));
+    if reset_connection {
         store.forget_connection();
         // Not to be brought back by the data of an installation under the earlier name.
         store.set_setting(migrate::DONE, "the stored connection was removed from the command line");
         store.audit("", "Settings", "Stored connection removed from the command line", true);
         println!("The stored service account was removed.");
     }
-    if args.iter().any(|a| a == "--reset-port") {
+    if reset_port {
         store.try_forget_setting(port::KEY).map_err(&fail)?;
         store.audit("", "Port changed", "The port set in the page was removed from the command line", true);
         println!("The port set in the page was removed.");
+    }
+    if ends_after_reset(&args) {
+        // The database is closed here, with what was removed written into its file.
+        drop(store);
+        crate::info!("ended after the reset from the command line connection={reset_connection} port={reset_port}");
+        println!("Now start the service OpenXClient, or restart it if it is running: until then it goes on with what it had when it started.");
+        if reset_connection {
+            println!("Then open the page on this computer: it asks for the first setup.");
+        }
+        if reset_port {
+            println!("The service then listens on the port it was installed with.");
+        }
+        return Ok(());
     }
     store.note_left_role_members();
     let address: std::net::SocketAddr = listen.parse().map_err(|_| fail(format!("'{listen}' is not an address like 0.0.0.0:5290")))?;
@@ -391,15 +415,24 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             std::process::exit(1);
         }
     });
-    tokio::spawn(reports.run());
-    tokio::spawn(sysstatus::run(state.clone()));
-    tokio::spawn(statistics::run(state.clone()));
-    tokio::spawn(api::keep_tidy(state.clone()));
-    tokio::spawn(api::updates::run(state.clone()));
-    tokio::spawn(state.wall.clone().run());
-    tokio::spawn(changes::run(state.conn.clone()));
-    tokio::spawn(mobilestatus::run(state.clone()));
-    tokio::spawn(mip::run(state.clone()));
+    // Everything else that runs beside the requests is started again should it ever die (`log::background`).
+    log::background("daily report", move || reports.clone().run());
+    let app = state.clone();
+    log::background("system status", move || sysstatus::run(app.clone()));
+    let app = state.clone();
+    log::background("statistics", move || statistics::run(app.clone()));
+    let app = state.clone();
+    log::background("tidying", move || api::keep_tidy(app.clone()));
+    let app = state.clone();
+    log::background("check for a new release", move || api::updates::run(app.clone()));
+    let wall = state.wall.clone();
+    log::background("XVideo-Wall", move || wall.clone().run());
+    let conn = state.conn.clone();
+    log::background("configuration changes", move || changes::run(conn.clone()));
+    let app = state.clone();
+    log::background("mobile servers", move || mobilestatus::run(app.clone()));
+    let app = state.clone();
+    log::background("sub service", move || mip::run(app.clone()));
 
     let app = api::guarded(api::routes().fallback(page), &state).with_state(state);
     let (close, closing) = tokio::sync::oneshot::channel::<()>();
@@ -416,6 +449,7 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
         let _ = sockets_ended.send(asked);
     });
     crate::info!("listening {} encrypted={}", log::kv("address", &format!("{}://{address}", if plain { "http" } else { "https" })), !plain);
+    serving();
     let closing = async move {
         let _ = closing.await; // dropped only when the service ends
     };
@@ -432,14 +466,16 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
 
 /// How long the service takes to stop at most, from the moment it is asked: the sockets first,
 /// then the requests that are still changing something get what is left of it. Windows Installer
-/// waits 30 seconds for a service to stop and gives up an upgrade or a removal after that, and
-/// Windows itself gives services about 20 seconds when the computer shuts down.
+/// waits 30 seconds for a service to stop and gives up an upgrade or a removal after that. How
+/// long Windows waits for a service when the computer shuts down is not measured, and nothing here counts on it.
 const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(25);
 /// How long it waits for the live, archive and PTZ sockets to end: a stop of a camera that times
 /// out once (4 s) is tried again within it.
 const SOCKETS_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// What the service manager is told while the service stops: it is done within this.
 const STOP_HINT: std::time::Duration = std::time::Duration::from_secs(30);
+/// And while it starts: the next checkpoint comes within this (one is told every second).
+const START_HINT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long requests that are still changing something are waited for, when the sockets took
 /// `passed` of the stop (None: they did not say that they ended).
@@ -484,6 +520,58 @@ mod service {
         service_dispatcher::start(SERVICE_NAME, ffi_main)
     }
 
+    /// Where the service is, as the service manager is told it.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(super) enum Phase {
+        /// Until the port is bound: "start pending", so whoever waits for the start (the installer) waits for the page.
+        Starting,
+        Running,
+        /// A stop was asked.
+        Stopping,
+        Ended,
+    }
+
+    impl Phase {
+        pub(super) fn told(self) -> ServiceState {
+            match self {
+                Phase::Starting => ServiceState::StartPending,
+                Phase::Running => ServiceState::Running,
+                Phase::Stopping => ServiceState::StopPending,
+                Phase::Ended => ServiceState::Stopped,
+            }
+        }
+
+        /// The page is served: running, unless a stop was asked meanwhile ("running" is never told after "stopping").
+        pub(super) fn serves(self) -> Phase {
+            if self == Phase::Starting { Phase::Running } else { self }
+        }
+
+        /// A stop was asked, at whatever moment before the end.
+        pub(super) fn stops(self) -> Phase {
+            if self == Phase::Ended { self } else { Phase::Stopping }
+        }
+    }
+
+    /// How the process of the service ends.
+    #[derive(Debug, PartialEq)]
+    pub(super) enum End {
+        /// "Stopped" is told, with this exit code.
+        Stopped(u32),
+        /// The process ends without telling "stopped": Windows takes that for a failure and runs the
+        /// recovery actions of the installer (a restart after 30 s, twice a day).
+        Died,
+    }
+
+    /// `ok`: how `run` ended; `at`: where the service was then. Whatever ends with an error without
+    /// a stop having been asked is a death: a start that failed, and a page that stopped being served.
+    pub(super) fn end(ok: bool, at: Phase) -> End {
+        match (ok, at) {
+            (true, _) => End::Stopped(0),
+            (false, Phase::Stopping) => End::Stopped(1),
+            (false, _) => End::Died,
+        }
+    }
+
     fn status(state: ServiceState, exit: u32, checkpoint: u32) -> ServiceStatus {
         ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
@@ -492,7 +580,11 @@ mod service {
             exit_code: ServiceExitCode::Win32(exit),
             checkpoint,
             // Stopping waits for open connections and for changes that are half way (see `STOP_WITHIN`).
-            wait_hint: if state == ServiceState::StopPending { super::STOP_HINT } else { Duration::from_secs(10) },
+            wait_hint: match state {
+                ServiceState::StopPending => super::STOP_HINT,
+                ServiceState::StartPending => super::START_HINT,
+                _ => Duration::from_secs(10),
+            },
             process_id: None,
         }
     }
@@ -511,32 +603,59 @@ mod service {
             _ => ServiceControlHandlerResult::NotImplemented,
         };
         let Ok(handle) = service_control_handler::register(SERVICE_NAME, handler) else { return };
-        let _ = handle.set_service_status(status(ServiceState::Running, 0, 0));
-        // Whether the service has stopped: held while a state is told, so that "stopping" is never told after "stopped".
-        let stopped = std::sync::Arc::new(std::sync::Mutex::new(false));
-        let stopping = stopped.clone();
-        // The arguments of the process (not those of the start request) carry --listen and --data.
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        let stop = async move {
-            let _ = rx.await;
-            // The service manager (and an installer that waits for it) is told every second that the stop goes on.
+        // Where the service is: held while a state is told, so that none is told after one that follows it.
+        let phase = std::sync::Arc::new(std::sync::Mutex::new(Phase::Starting));
+        // The service manager (and an installer that waits for it) is told every second that the start, and later
+        // the stop, goes on: taking over an earlier data folder or making a certificate may take a while.
+        let pending = move |phase: std::sync::Arc<std::sync::Mutex<Phase>>, during: Phase| {
             std::thread::spawn(move || {
                 for checkpoint in 1.. {
                     {
-                        let stopped = stopping.lock().unwrap_or_else(|e| e.into_inner());
-                        if *stopped {
+                        let phase = phase.lock().unwrap_or_else(|e| e.into_inner());
+                        if *phase != during {
                             return;
                         }
-                        let _ = handle.set_service_status(status(ServiceState::StopPending, 0, checkpoint));
+                        let _ = handle.set_service_status(status(during.told(), 0, checkpoint));
                     }
                     std::thread::sleep(Duration::from_secs(1));
                 }
             });
         };
-        let result = super::run_to_the_end(super::run(args, stop));
-        let mut stopped = stopped.lock().unwrap_or_else(|e| e.into_inner());
-        *stopped = true;
-        let _ = handle.set_service_status(status(ServiceState::Stopped, if result.is_ok() { 0 } else { 1 }, 0));
+        pending(phase.clone(), Phase::Starting);
+        // The arguments of the process (not those of the start request) carry --listen and --data.
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let stopping = phase.clone();
+        let stop = async move {
+            let _ = rx.await;
+            let asked = {
+                let mut phase = stopping.lock().unwrap_or_else(|e| e.into_inner());
+                *phase = phase.stops();
+                *phase == Phase::Stopping
+            };
+            if asked {
+                pending(stopping, Phase::Stopping);
+            }
+        };
+        let served = phase.clone();
+        let serving = move || {
+            let mut phase = served.lock().unwrap_or_else(|e| e.into_inner());
+            *phase = phase.serves();
+            if *phase == Phase::Running {
+                let _ = handle.set_service_status(status(ServiceState::Running, 0, 0));
+            }
+        };
+        let result = super::run_to_the_end(super::run(args, stop, serving));
+        let mut phase = phase.lock().unwrap_or_else(|e| e.into_inner());
+        let ended = end(result.is_ok(), *phase);
+        *phase = Phase::Ended;
+        match ended {
+            End::Stopped(exit) => {
+                let _ = handle.set_service_status(status(ServiceState::Stopped, exit, 0));
+            }
+            // The reason is in the log already (`run` writes it, each line straight to the file). The helper
+            // process of the sub service ends with this one: its job object closes with the process.
+            End::Died => std::process::exit(1),
+        }
     }
 }
 
@@ -578,6 +697,14 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_by_hand_ends_the_program_and_one_under_the_service_manager_goes_on() {
+        let ends = |args: &[&str]| ends_after_reset(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(ends(&["--reset-connection"]) && ends(&["--reset-port", "--data", "x"]) && ends(&["--reset-connection", "--reset-port"]));
+        assert!(!ends(&["--reset-connection", "--service"]) && !ends(&["--service", "--reset-port"]));
+        assert!(!ends(&[]) && !ends(&["--service"]) && !ends(&["--listen", "127.0.0.1:1"]));
+    }
+
+    #[test]
     fn the_end_of_the_service_does_not_wait_for_blocking_work_that_hangs() {
         let began = std::time::Instant::now();
         let answer = run_to_the_end(async {
@@ -597,6 +724,20 @@ mod tests {
         assert_eq!(setting(&args, "--data", "DATA", "d", both), ("OXC_DATA".to_string(), From::Environment));
         assert_eq!(setting(&args, "--data", "DATA", "d", old), ("MC_DATA".to_string(), From::OldEnvironment));
         assert_eq!(setting(&args, "--data", "DATA", "d", |_| None), ("d".to_string(), From::Default));
+    }
+
+    #[test]
+    fn the_service_is_running_only_once_it_serves_and_a_start_that_fails_is_a_death() {
+        use service::{end, End, Phase};
+        use windows_service::service::ServiceState;
+        // Told until the port is bound: start pending, then running; a stop that came first stays one.
+        assert_eq!((Phase::Starting.told(), Phase::Starting.serves().told()), (ServiceState::StartPending, ServiceState::Running));
+        assert_eq!((Phase::Starting.stops().serves().told(), Phase::Running.stops().told(), Phase::Ended.stops().told(), Phase::Ended.serves().told()), (ServiceState::StopPending, ServiceState::StopPending, ServiceState::Stopped, ServiceState::Stopped));
+        // An error without a stop having been asked ends the process without "stopped", so that Windows starts it again.
+        assert_eq!((end(false, Phase::Starting), end(false, Phase::Running)), (End::Died, End::Died));
+        // A stop that was asked is told as stopped, however it went; so is an end without an error.
+        assert_eq!((end(true, Phase::Stopping), end(false, Phase::Stopping), end(true, Phase::Running)), (End::Stopped(0), End::Stopped(1), End::Stopped(0)));
+        assert!(START_HINT > std::time::Duration::from_secs(1));
     }
 
     #[test]

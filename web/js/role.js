@@ -126,7 +126,7 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const row = (text, control) => h('div', { class: 'row' }, h('span', { class: 'grow' }, text), control);
     const save = async () => {
       if (await working('Saving the role…', async () => {
-        details = await put(`roleeditor/roles/${d.id}`, { ...d, name: name.value.trim(), description: about.value, allowSmartClientLogOn: smart.checked, allowWebClientLogOn: web.checked, allowMobileClientLogOn: mobile.checked, dualAuthorizationRequired: dual.checked, makeUsersAnonymousDuringPtzSession: anon.checked, logOnTimeProfileId: login.value, defaultTimeProfileId: deflt.value, clientProfileId: profile.value });
+        details = await put(`roleeditor/roles/${d.id}`, { ...d, name: name.value.trim(), description: about.value, allowSmartClientLogOn: smart.checked, allowWebClientLogOn: web.checked, allowMobileClientLogOn: mobile.checked, dualAuthorizationRequired: dual.checked, makeUsersAnonymousDuringPtzSession: anon.checked, logOnTimeProfileId: login.value, defaultTimeProfileId: deflt.value, clientProfileId: profile.value, read: d }); // with what this page had read: only what differs from it is written
         dirty = false;
         await reloadAll(true);
         go(`role:${d.id}`);
@@ -173,7 +173,8 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
     const named = (a, k) => a.labels?.[k.toUpperCase()] || labelOf(k); // a plug-in names its permissions itself
     const isChanged = (a) => Object.keys(a.values).some((k) => a.values[k] !== a.before[k]);
     const save = async () => {
-      const send = areas.filter(isChanged).map(({ namespaceId, namespaceName, values }) => ({ namespaceId, namespaceName, values }));
+      // With what this page had read of the area: the service writes only the permissions that differ from it.
+      const send = areas.filter(isChanged).map(({ namespaceId, namespaceName, values, before }) => ({ namespaceId, namespaceName, values, before }));
       // Milestone takes them one at a time: the dialog says how far it is, and what failed stays listed.
       const { done, failed, left } = await progressDialog({ title: `Saving ${plural(send.length, 'area')}${send.length > 3 ? ` · ${about(send.length * per)}` : ''}`, items: send, name: (a) => a.namespaceName, doing: 'saving', job: one(`roleeditor/roles/${listed.id}/overall`) });
       if (away()) return;
@@ -393,10 +394,21 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       d.before = { ...d.own };
       more(d.own);
     }, (e) => { d.reading = null; throw e; }));
+    // Of all of `list`, before a whole column is ticked: one paced request each (one a second for the whole
+    // service, 6.5), so more than a few are asked about first and read behind a dialog that can be stopped.
+    // It ends when the tab or the page is left. True when every one of them is read; what was read stays read.
+    const ASK_ABOVE = 10; // so many are read without a question: about ten seconds
     const ownAll = async (list) => {
       const todo = list.filter((d) => !d.own);
-      if (todo.length > 3) toast(`Reading what is set on ${plural(todo.length, thing)} takes ${about(todo.length * per)}: Milestone takes them one at a time.`);
-      await pool(todo, 6, own);
+      if (todo.length > ASK_ABOVE) {
+        const takes = about(todo.length * per);
+        if (!(await confirmDialog(`It takes ${takes}: Milestone takes them one at a time.`, { title: `Read what is set on ${plural(todo.length, thing)}?`, ok: 'Read' })) || away()) return false;
+        await progressDialog({ title: `Reading what is set on ${plural(todo.length, thing)} · ${takes}`, items: todo, name: (d) => d.deviceName, doing: 'reading', job: own, stop: away });
+      } else {
+        if (todo.length > 3) toast(`Reading what is set on ${plural(todo.length, thing)} takes ${about(todo.length * per)}: Milestone takes them one at a time.`);
+        await pool(todo, 6, own, undefined, away);
+      }
+      return list.every((d) => d.own);
     };
     let term = '';
     let groupName = '';
@@ -576,9 +588,12 @@ export function rolePage(main, { chrome, param, options: opened = {} }) {
       } else {
         const reading = ownAll(list); // a save pressed meanwhile waits for it, as for a single tick
         ticking.add(reading);
-        try { await reading; } catch (err) { ticking.delete(reading); if (!away()) { toast(err.message, { kind: 'bad' }); paint(); mark(); } return; }
+        let read = false;
+        try { read = await reading; } catch (err) { ticking.delete(reading); if (!away()) { toast(err.message, { kind: 'bad' }); paint(); mark(); } return; }
         ticking.delete(reading);
         if (away()) return;
+        // Not read to the end (declined, stopped, or some failed): what was read is kept, and nothing is ticked.
+        if (!read) { paint(); mark(); return; }
         // On for every shown row that does not have it from anywhere, unless all have it: then
         // off, where it is set on the device itself. What comes from elsewhere stays.
         const on = !list.every((d) => !(key in d.own) || shows(d, key));

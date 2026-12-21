@@ -171,6 +171,47 @@ where
     }
 }
 
+/// The pause before background work that died starts again: doubled each time it dies again,
+/// and the first one again once it had run for `BACKGROUND_SOUND`.
+const BACKGROUND_FIRST: Duration = Duration::from_secs(1);
+const BACKGROUND_MOST: Duration = Duration::from_secs(300);
+const BACKGROUND_SOUND: Duration = Duration::from_secs(600);
+
+/// The pause after a death, when the work had run for `ran` and the pause before was `last`.
+fn background_pause(last: Option<Duration>, ran: Duration) -> Duration {
+    match last {
+        Some(last) if ran < BACKGROUND_SOUND => (last * 2).min(BACKGROUND_MOST),
+        _ => BACKGROUND_FIRST,
+    }
+}
+
+/// Background work of the service that runs for as long as it does (`main.rs` starts it): `start`
+/// makes it, from nothing. Nothing in it is meant to panic; should it anyway, one ERROR line says
+/// which work and what the panic said, and after a pause it is started again. Work that returns
+/// (the service is stopping) is not started again.
+pub fn background<F, W>(name: &'static str, start: F) -> tokio::task::JoinHandle<()>
+where
+    F: Fn() -> W + Send + 'static,
+    W: std::future::Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut pause = None;
+        loop {
+            let began = tokio::time::Instant::now();
+            let died = match tokio::spawn(start()).await {
+                Err(e) if e.is_panic() => e.into_panic(),
+                // It returned, or the runtime is going.
+                _ => return,
+            };
+            let said = died.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| died.downcast_ref::<String>().cloned()).unwrap_or_default();
+            let wait = background_pause(pause, began.elapsed());
+            pause = Some(wait);
+            emit(Level::Error, "background", &format!("background work stopped unexpectedly and starts again {} pause_s={} {}", kv("work", name), wait.as_secs(), kv("said", &said)));
+            tokio::time::sleep(wait).await;
+        }
+    })
+}
+
 // ---------- levels
 
 /// The level, the parts that write their detail anyway, and the seconds until it is INFO again.
@@ -235,7 +276,12 @@ pub fn kv(key: &str, value: &str) -> String {
     if !value.is_empty() && !value.contains([' ', '"', '=', '\t']) {
         return format!("{key}={value}");
     }
-    format!("{key}=\"{}\"", value.replace('"', "'"))
+    format!("{key}=\"{}\"", in_quotes(value))
+}
+
+/// A value as `kv` writes it between its quotes. Whoever looks for a value in a log line looks for this too.
+pub fn in_quotes(value: &str) -> String {
+    value.replace('"', "'")
 }
 
 /// One line: no line breaks, no control characters.
@@ -794,6 +840,55 @@ macro_rules! error { ($($arg:tt)*) => { $crate::log::write($crate::log::Level::E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn background_work_that_dies_is_started_again_after_a_pause_and_work_that_returns_is_not() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let starts = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = starts.clone();
+        // Dies at its first two starts, then runs until it is told to end.
+        let end = std::sync::Arc::new(tokio::sync::Notify::new());
+        let ending = end.clone();
+        let job = background("test work", move || {
+            let (n, ending) = (counted.fetch_add(1, SeqCst) + 1, ending.clone());
+            async move {
+                assert!(n > 2, "start {n} of the test work fails");
+                ending.notified().await;
+            }
+        });
+        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_eq!(starts.load(SeqCst), 1);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(starts.load(SeqCst), 2);
+        // The second pause is twice the first.
+        tokio::time::sleep(Duration::from_millis(1900)).await;
+        assert_eq!(starts.load(SeqCst), 2);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(starts.load(SeqCst), 3);
+        // It runs now; when it returns it is not started again, and the one who started it is told.
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert!(!job.is_finished());
+        end.notify_one();
+        job.await.unwrap();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert_eq!(starts.load(SeqCst), 3);
+        let told: Vec<String> = seen().into_iter().filter(|l| l.contains("work=\"test work\"")).collect();
+        assert!(told.len() == 2 && told[0].contains("ERROR") && told[0].contains("pause_s=1") && told[1].contains("pause_s=2") && told[1].contains("start 2 of the test work fails"), "{told:?}");
+    }
+
+    #[test]
+    fn the_pause_of_background_work_that_keeps_dying_grows_to_five_minutes_and_starts_anew_after_a_good_run() {
+        let s = Duration::from_secs;
+        let mut pause = None;
+        let mut all = vec![];
+        for _ in 0..11 {
+            pause = Some(background_pause(pause, s(0)));
+            all.push(pause.unwrap().as_secs());
+        }
+        assert_eq!(all, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
+        assert_eq!((background_pause(pause, s(599)), background_pause(pause, s(600))), (s(300), s(1)));
+    }
 
     #[test]
     fn a_line_has_its_fields_in_one_order_and_is_read_back() {

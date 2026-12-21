@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::devadmin::{follow, guid, is_guid, lost};
-use super::{archives, storagetasks, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
+use super::{archives, storagetasks, bad, change_item, change_part, changed_values, conflict, done, fail, gone, name_of, not_found, note, note_refused, refused, ApiError, App, Me, Who, FAILOVER, FAILOVER_GROUP, NAME_AT_MOST, R, RECORDER, SITE, STORAGE};
 use crate::milestone::{without_secrets, Milestone, MsError};
 
 const MOBILE_KIND: &str = "9947f340-397c-483b-9e03-f27253f7f403";
@@ -180,24 +180,28 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>) -> Json<
 
 // ---------- one recording server
 
-/// The devices of a recording server that record: (kind, device) for cameras, microphones, speakers
-/// and metadata, also the ones that are switched off. One request for its hardware and one per kind.
+/// The devices that record: (kind, device) for cameras, microphones, speakers and metadata, also the ones
+/// that are switched off. Of one recording server: one request, every hardware with its devices in it, of
+/// which those of this recording server are kept (`hardware_with_recording_devices`). Of all (what a storage
+/// is removed by): one request per kind, the lists as Milestone gives them whole.
 async fn recording_devices(client: &Milestone, recorder: Option<&str>) -> Result<Vec<Value>, MsError> {
-    let hardware = async {
-        match recorder {
-            Some(id) => get(client, format!("recordingServers/{id}/hardware?disabled")).await.map(|h| Some(rows(&h).iter().filter_map(|x| x["id"].as_str().map(str::to_lowercase)).collect::<std::collections::HashSet<_>>())),
-            None => Ok(None),
-        }
-    };
-    let lists = join_all(RECORDING.map(|(kind, _)| async move { get(client, format!("{kind}?disabled")).await }));
-    let (hardware, lists) = tokio::join!(hardware, lists);
-    let hardware = hardware?;
+    let device = |kind: &str, d: &Value, hardware: String| json!({ "kind": kind, "id": d["id"], "name": d["name"], "enabled": d["enabled"], "hardware": hardware, "failoverSetting": d["failoverSetting"], "storage": d["recordingStorage"]["id"].as_str().map(str::to_lowercase) });
     let mut out = vec![];
-    for ((kind, _), list) in RECORDING.iter().zip(lists) {
-        for d in rows(&list?) {
-            let parent = d["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase();
-            if hardware.as_ref().is_none_or(|own| own.contains(&parent)) {
-                out.push(json!({ "kind": kind, "id": d["id"], "name": d["name"], "enabled": d["enabled"], "hardware": parent, "failoverSetting": d["failoverSetting"], "storage": d["recordingStorage"]["id"].as_str().map(str::to_lowercase) }));
+    let Some(recorder) = recorder else {
+        let lists = join_all(RECORDING.map(|(kind, _)| async move { get(client, format!("{kind}?disabled")).await })).await;
+        for ((kind, _), list) in RECORDING.iter().zip(lists) {
+            for d in rows(&list?) {
+                out.push(device(kind, d, d["relations"]["parent"]["id"].as_str().unwrap_or("").to_lowercase()));
+            }
+        }
+        return Ok(out);
+    };
+    let hardware = client.hardware_with_recording_devices().await?;
+    let own: Vec<&Value> = hardware.iter().filter(|h| h["relations"]["parent"]["id"].as_str().is_some_and(|of| same(of, recorder))).collect();
+    for (kind, _) in RECORDING {
+        for h in &own {
+            for d in h[kind].as_array().map(Vec::as_slice).unwrap_or_default() {
+                out.push(device(kind, d, h["id"].as_str().unwrap_or("").to_lowercase()));
             }
         }
     }
@@ -389,6 +393,12 @@ pub struct DeleteAsked {
     name: String,
 }
 
+/// Whether the body of a DELETE names the thing as it is called in Milestone at this moment (`{"name": …}`):
+/// what a removal that cannot be undone is taken with, as `remove_recorder` is. No body or no name is no.
+pub(super) fn named(body: &[u8], name: &str) -> bool {
+    serde_json::from_slice::<Value>(body).is_ok_and(|v| v["name"].as_str().is_some_and(|said| !said.trim().is_empty() && said.trim() == name.trim()))
+}
+
 /// `DELETE /api/recorders/{id}` with `{ "name" }`: deletes a recording server with its hardware and
 /// settings. Taken only with the name it has in Milestone at this moment, so that neither a slip
 /// nor an old page deletes another one. [U] not tried: the test system has one recording server.
@@ -539,6 +549,11 @@ pub async fn remove_storage(State(app): State<App>, Extension(me): Extension<Me>
     let using = recording_to(&recording_devices(client, None).await?, &id);
     if using > 0 {
         return Err(conflict(format!("{using} {} to “{name}”. Let {} record to another storage first.", if using == 1 { "device records" } else { "devices record" }, if using == 1 { "it" } else { "them" })));
+    }
+    if !named(&body, &name) {
+        let refused = bad("This is not the name of the storage. Nothing was removed.");
+        note_refused(&app, &who, "Storage removed", &format!("{name} at {}", text(&storage, "diskPath")), &refused);
+        return Err(refused);
     }
     let lost_too = archives::go_along(client, &storage).await;
     if let Some((what, _)) = lost_too.as_ref().filter(|_| !archives::sure(&body)) {

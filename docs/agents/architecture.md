@@ -29,9 +29,9 @@ Before writing to a kind of Milestone item, read its part of section 6.
 
 | Module | Role |
 | --- | --- |
-| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start, `--reset-port`, `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
-| `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
-| `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
+| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), the start of the background work (`log::background`, section 2.6), console or Windows-service start (what the service manager is told and how a failed start ends: `service::Phase`, `service::end`, section 2.6), `--reset-connection` and `--reset-port` (by hand the run ends after them, `ends_after_reset`, 2.4), `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
+| `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; who the service itself is at Milestone (`service_login`, 5.2); the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
+| `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change: only what was changed in the page, `RoleChange`, `role_changes`; delete), overall security (the area as it is now with the changed permissions laid over it), what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\storagetasks.rs` | Moving a storage or an archive and the encryption of a storage (6.10): the question, the task sent once, followed in the background, read back; what is left alone meanwhile (`at_work`; every change of a storage or its archives holds it with `changing`, so that no task begins during it either): by ids, held from before the task is sent (after a sending without an answer until Milestone's list of tasks names no such task), kept with the open task (`subject` in `open_tasks`) so that after a restart the timer of the left tasks reads it back too and does not give it up. `GET /api/recorders/{id}/busy` is the small question the page asks while one runs. |
 | `api\roleitems.rs` | What a role may do on single things that are no devices (tab Items, 6.5): the kinds with what there is of each (`kinds`; `catalog::ITEM_KINDS` and the kinds of plug-ins whose items take permissions), read and saved with the code of the devices (`effective_on`, `save_on` of `api\roles.rs`). Only id and name of a plug-in's item leave the service, never its payload. |
 | `api\port.rs` | `settings/port` (administrators only): `get` (`port`, `direct`: the page is opened at the service itself, no proxy between, `external`: an identity provider is set up), `put` (the change; `follow` says whether the page goes along). |
@@ -65,10 +65,10 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `api\walls.rs` | XVideo-Wall entries (`admin_only`, path `walls`): list with `names` (`names_for`), new, change, delete, each checked against Milestone and the own data (`checked`: the event, users, user groups, view, cameras) and audited (`words`: the entry in words); "Show now" (`show_now`); the page socket `/api/wall` (`socket`) with what one user is told (`shaped`: a camera the user may not see is `null`; an own view of an earlier version, `view`, is gone and has no id). |
 | `api\timeprofiles.rs` | The calendar of a time profile of the kind Calendar (6.17): `calendar` adds an appointment (`appointment`) or a series (`series`), whole and checked, removes the one the page showed (`selection`: found by its values in a reading right before, with the selection the remove task's template offers), or does both for a change (add first); `appointment_words` / `series_words` for Activity. |
 | `api\archives.rs` | Archives of a recording storage (6.10): list with fill level and schedule (`of_storage`, `view`), new (`add`: POST, then the schedule with a PATCH), change (`update`), delete (`remove`, the last one only); the chain by retention time (`fits`, `neighbours`), the two forms of a schedule (`Schedule`), the read-back (`write`), the questions (`shrinks` of `servers.rs`, `fewer_pictures`, `costs_to_delete`) and the one before a storage with archives is removed (`go_along`). |
-| `api\servers.rs` | Recording server settings and parts, deleting one (`remove_recorder`: the typed name must be the one Milestone has), storages, failover servers and groups, mobile server; the site (`site`, `update_site`: its name, 6.10). |
+| `api\servers.rs` | Recording server settings and parts (its devices that record come in one request with every hardware, `recording_devices`, 6.2), deleting one (`remove_recorder`: the typed name must be the one Milestone has), storages (removing one, like removing a hardware in `api\devadmin.rs`, is taken only with `{"name"}` as it is called in Milestone at this moment, sent by the page from the question it asked: `named`; else 400 "This is not the name of the storage. Nothing was removed." and a refused Activity entry, and nothing is sent), failover servers and groups, mobile server; the site (`site`, `update_site`: its name, 6.10). |
 | `api\streams.rs` | The streams of a camera as one list (`PUT cameras/{id}/streams`: `{use: {streams, was}}`): checked as a whole (`checked`, `clash`), written (`write`: add, one `PATCH`, remove; a refused change takes the added ones out again), read back; one Activity entry (`words`). |
 | `api\reasons.rs` | A reason before playback and export (section 5.7): `asked`, `given`, `because`, the refusals `ARCHIVE_FIRST` / `EXPORT_FIRST`. |
-| `api\statistics.rs` | The routes of the statistics, administrators only: a tab (`read`), its CSV (`csv`), the settings (`settings`, `put_settings`; setting `statistics`), `delete_all`. |
+| `api\statistics.rs` | The routes of the statistics, administrators only: a tab (`read`), its CSV (`csv`), the settings (`settings`, `put_settings`; setting `statistics`; a size below what the statistics take at that moment deletes the oldest of them, so it is taken only with `confirm: true`, which the page sends after its question, and refused without storing anything otherwise), `delete_all`. |
 | `api\support.rs` | Server report (section 2.8): own ZIP writer (deflate and CRC from `flate2`; `stored_layout`, the headers of a stored ZIP with ZIP64 around files sent as they lie on disk, is also used by exports), `Cleaner`, `gather` / `pack`, routes `settings/report`. |
 | `api\terms.rs` | The terms of use (`TERMS.md` and `LICENSE`, built in; `VERSION` is raised with a change that has to be accepted anew), the setting `terms` (version, user, time): accepted with `POST setup` (field `terms`), or by `settings/terms` (administrators only: `GET` the text while it is owed, `POST {version}`). |
 | `api\updates.rs` | Whether there is a newer release: `run` (the daily check, started by `main.rs`), `settings/updates` (administrators only: `GET` what is known, `PUT {daily}`), `settings/updates/check`. Settings `updates.off` and `updates.found`. Offers a link, installs nothing (5.4). |
@@ -78,15 +78,15 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `metadata.rs` | What a metadata device recorded: `page` (50 packets before a time, newest first, over a connection of its own with `goto` and the user's token; at most 4 MB, 10 s and 512 KB of a packet), `holds` (classes of the objects, event), `Seat` (2 requests at once a user). Routes `devices/metadata/{id}/packets` and `/recorded` in `api\devadmin.rs` (6.12). |
 | `metasearch.rs` | Metadata search (4.5.5, 6.13): what the packets of a metadata device hold (`objects`, `kind_of`; what an object has: `metatraits.rs`), the packets of one object joined to one find (`Tracks`: the same `ObjectId` within 10 s), the search of up to 4 cameras at once, newest first, over a WebSocket (`Searches`, `upgrade`, `close_all`), the small picture of a find (`still`), the objects of a minute packet by packet (`boxes`: 8 s, 3000 packets, 100 objects each, 16 connections of all, 2 requests at once per user). Limits of a search: 7 days, 10 min a search, 20 s an answer, a packet of 512 KB with 500 namespaces and 1000 attributes an element (`metadata::document`: the parser takes minutes for one made for it), 5000 finds (and 5000 pieces of the camera's own way, cut every 100 m or 5 min) and 1000 objects at once per camera, 2 searches and 2 pictures at once per user, 16 connections of all |
 | `metatraits.rs` | What the metadata of an object says besides its class (6.13): every field of Milestone's document by the name the page filters by (`traits`), joined over its packets (`Traits::join`) and said for a kind (`Traits::said`); the colours clothes, vehicles and hair can have (`nearest`), colours written as on the web (`written`). Limits: 16 values of one trait, 32 positions, 64 characters a value |
-| `milestone.rs` | The Milestone client: token, Config REST calls, retry, pacing, the breaker, error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
+| `milestone.rs` | The Milestone client: token, the hold of a refused login of the service (`LoginHold`), Config REST calls, a list read to its end (`further_pages`, `page_of` for who pages by itself, 6.2), retry, pacing, the breaker and that of alarms and events (`alarms_or_events`, 6.2), error text (`error_text`, `validation`), permissions, cameras, streams, roles, users, `look_up`. |
 | `events.rs` | Milestone's events socket (6.18), the one way to it for `wall.rs` and `changes.rs`: `connect` (token, a slot, the breaker, when it is due anew; TLS as the connection says, token in the header only, 10 s, 4 MiB), `BackOff`, `start_session`, `subscribe`, `unsubscribe`, `next` (pings after 30 s of quiet); `events_of`, `address_of`; `stream_to`, the TCP and TLS connection of its own that `windows_login.rs` uses too. |
 | `changes.rs` | Configuration changes Milestone announces on its events socket (6.18): `run` (one socket with the service account, subscribed to "System configuration changed", `CONFIGURATION_CHANGED`, open while something is kept and ten minutes after), `forget` (everything kept of that management server, and `invalidate`). |
 | `catalog.rs` | Constants of the Milestone product: security namespace ids, device kinds, essential permissions, labels, role templates. |
 | `models.rs` | Shared data types; `moment` (how a moment is written in a sentence, 4.4). |
-| `store.rs` | SQLite (`openxclient.db`, WAL): schema, settings, groups, views, audit, work schedules, open tasks. Writers named `try_…` report a failed write (routes answer 500); every failed write is an ERROR line. |
+| `store.rs` | SQLite (`openxclient.db`, WAL): schema, settings, groups, views, audit, work schedules, open tasks. Writers named `try_…` report a failed write (routes answer 500); every failed write is an ERROR line. **Two connections** to the file: the one of the writes and short readings (`db`), and a read-only one behind a lock of its own (`long`) for what reads much: `audit_page`, `audit_below`, `audit_since`, `describe` (with the integrity check) and the measuring of `trim_audit`; their callers (`GET /api/audit`, the CSV's first reading, the server report, the worker) run them in `spawn_blocking`, the pieces of the CSV file are read as its stream asks. The number of entries of the activity is kept (`audit_rows`: counted at the opening, with every entry written and after a trimming, under the lock of the writes): the total without a search reads it, the one with a search counts. |
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
 | `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times; the points of 30 s at once, the running 5-minute and hourly point of a series kept in memory, `Acc`, and written when its five minutes are over, when statistics are no longer kept and at the stop, `write_running`; `read_rows`, the one place that reads points, adds the running one), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`; a series that counts, `COUNTED`, has the total of a point as its Count). A chosen camera is answered with its curves alone, without the table of all. |
-| `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
+| `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge), and the pass that locks and unlocks (`apply`; a round whose own database cannot be read changes nobody, section 2.6). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
 | `recorders.rs` | Recorder side: SOAP login for the recorder token, `server_command` (another call of the management server's `ServerCommandService` with a user's token: bookmarks), recorder address rule, `RecorderStatusService2` calls, how long each gets (`Patience`, 2.6), back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
@@ -99,7 +99,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; when a cell that failed dials again (`Ended::Failed`, 2.6); `refuse_without_reason`. |
 | `sound.rs` | The sound of the microphone Milestone relates to a camera, live and recorded: which one it is for a user (`Sounds::microphone`), one socket and one recorder connection per listener (4 a user), G.711 made into PCM (`playable`), AAC passed on (6.12). |
 | `soundtrack.rs` | The sound of an exported file (6.13): packets of a microphone as one track without holes (`Track`), AAC as it is, all else as FLAC; the set-up of both for Matroska and MP4. |
-| `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. |
+| `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. Every listener is made by `bind`, with its address for itself alone (2.4). |
 | `privacy.rs` | Privacy masks (6.12): the `PrivacyMask` header of a recording server (`from_header`, `stored_level`) and the mask of Config REST (`from_rest`), which one holds (`settle`), the words for the page (`word`, `lift_word`), the masks of Config REST kept (`Masks`), `LIFT_FOR`, `MayLift`, lifts approved by another user (`Approvals`, `APPROVED_FOR`). |
 | `ptz.rs` | PTZ socket per viewer and camera: `Steering` state machine, dead-man stop, rate limit, refusal hold. |
 | `export.rs` | Export of recordings: own muxers for Matroska (`Mkv`) and fragmented MP4 (`Mp4`), still images, jobs of up to 16 cameras (`Order`, `Format`), files in `exports\`, download as a stored ZIP (`package`, `Reading`), tidy-up (`Exports::forget`). |
@@ -111,7 +111,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `log.rs` | Own log (`openxclient.log`): line format, request id carried through tasks (`with`, `spawn`, `rid`; `with_now` where nothing can be awaited, a `Drop`), levels at run time, rotation and retention (`Limits`), `scrub`, `trouble` / `recovered` / `forget`, panics, tail for the Log page (section 2.7). |
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |
 | `windows_login.rs` | The token for a Windows account (6.1): the handshake with the management server (`ask`) on one connection of its own, closed after it; the sentence of each refusal (`why_refused`, `NO_ROLE`, `NOT_OFFERED`, `NOT_CARRIED`). |
-| `win.rs` | Windows calls: the handshake of a Windows account through SSPI (`Handshake`, package Negotiate, bound to the certificate of the connection), DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type, the TCP ports a process listens on (`listening_ports`), opening an address in the browser and a sentence in a window (`open_address`, `message`). |
+| `win.rs` | Windows calls: a listening socket that has its address for itself alone (`exclusive_address`, 2.4), the handshake of a Windows account through SSPI (`Handshake`, package Negotiate, bound to the certificate of the connection), DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type, the TCP ports a process listens on (`listening_ports`), opening an address in the browser and a sentence in a window (`open_address`, `message`). |
 | `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`: each group once, 32 levels deep and 10,000 groups at most (`devices_below`), with one WARN and what was found when a tree goes on beyond that or leads back into itself), the page socket (`upgrade`, `serve`: pinged every 20 s, its session asked about beside it with each ping (`live::Recheck`) and never awaited in its loop, let go after 60 s without anything from the page). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
@@ -276,8 +276,8 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
 
 **Contents:**
 
-- `openxclient.db` (+ WAL files): SQLite. Tables `groups`, `audit`, `settings`,
-  `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries, one JSON value a row), `dashboards` (dashboards, one JSON value a row, 4.5), `maps` and `tile_servers` (one JSON value a row each; the key of an entry is a row of `settings`, `tilekey:<id>`, sealed like the service account's password, 5.5) (a database of an early version may also hold `managed_members`, read
+- `openxclient.db` (+ WAL files): SQLite, in WAL mode, opened twice by the service (one connection writes, one cannot and is for the long readings: row of `store.rs`). Tables `groups`, `audit`, `settings`,
+  `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries, one JSON value a row), `dashboards` (dashboards, one JSON value a row, 4.5), `maps` and `tile_servers` (one JSON value a row each; the picture of a floor plan is a row of `map_pictures`, by the id of its map; the key of an entry is a row of `settings`, `tilekey:<id>`, sealed like the service account's password, 5.5) (a database of an early version may also hold `managed_members`, read
   once). `views` held the own views of an earlier version: it is still made, and never read or written (owner's decision,
   2026-12-18: they were not moved to Milestone). No schema version table: `CREATE TABLE IF NOT EXISTS` plus `pragma_table_info` checks and
   `ALTER TABLE ADD COLUMN`; add columns the same way. A row of `groups`, `walls` and `work_schedules`
@@ -287,10 +287,19 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   - `port`: `{port, instead}`, the port set in the page and the port of `--listen` it stands in for. It counts only
     while `--listen` still names that one, so a new `PORT=` at an upgrade wins; it never changes the address. The port
     of `--listen` itself is not stored: choosing it removes the key, as `--reset-port` does.
+    **Every listener of the page has its address for itself alone** (`port::bind`: `SO_EXCLUSIVEADDRUSE` before the bind,
+    `win::exclusive_address`; the first listener, the one of a port set in the page, with `--http` too). [M] Windows 10 1809,
+    2026-12-21, the same account, in the test of `port.rs`: beside the service's `0.0.0.0:<port>` an ordinary bind of
+    `127.0.0.1:<port>` is refused (access denied), where without the option it was taken; the service's own bind beside
+    somebody's `127.0.0.1:<port>` fails as "address in use" (the sentence of a taken port); a bind right after the listener
+    was dropped works. [U] a program of another, unprivileged account. `bind_free` still looks at both loopback addresses
+    first for a port set in the page: a listener of the other address family (`[::1]` beside `0.0.0.0`) is not in the way of the bind.
   - `connection`: management server and service account; the password is sealed with DPAPI **for the
     account the service runs as** (prefix `u1:`). An older machine-scope value is read and sealed anew
     at the first read; one that cannot be unsealed gives one ERROR line and the first setup again,
-    never a crash.
+    never a crash. Whether there is one, asked with every `/api/status` and `/api/session`, is answered by
+    `Store::has_connection`: the password is unsealed once for the row as it is stored, and again only when the row is
+    another one, so a save, a removal and `--reset-connection` by hand in another program are seen at the next look.
   - `shiftLocked` (our own locks), `shiftMissed` (our locks a reading did not name, each with the time
     of the first such reading; section 2.6).
   - `takenOver` (data of the earlier name taken over, or not wanted; below), `leftRoleMembersNoted`
@@ -348,7 +357,7 @@ installation has something of its own:
   `openxclient.db` is the last step**. A copy that fails removes what it copied, writes one ERROR line,
   and the service starts into first setup with a database of its own; **the next start tries again**.
 - **When not.** `settled`: the new database holds `takenOver`, a `connection`, or a user group, work
-  schedule or view. `--reset-connection` writes `takenOver` too. So a refused old folder beside a fresh
+  schedule or view. `--reset-connection` writes `takenOver` too. **A reset from the command line ends the run** (`--reset-connection`, `--reset-port`, both; `ends_after_reset` in `main.rs`): it removes what it names, closes the database, prints what it did and what to do next, and ends with 0 before a port is bound or a certificate touched; a reset that fails ends with 1 and the reason. Only with `--service` the start goes on. A service that runs meanwhile reads the stored connection at every sign-in and `/api/session`: its page asks for the first setup at once, while the worker goes on with the connection it holds until a restart; the port it listens on changes at its restart. So a refused old folder beside a fresh
   installation gives one WARN line per start until the first setup is done.
 - **What is trusted** (`Checks`): the old folder, the database, its write-ahead log (it is replayed),
   `tls\` and every file taken, `reports\` and everything in it must each belong to SYSTEM, the
@@ -439,8 +448,23 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   did not name it (`shiftMissed`; a list without times from an earlier build counts from the reading
   that finds it). After a failed lock call the states are read once more; a lock or
   unlock Milestone keeps refusing is tried every pass and written down once (`shifts::Refused`). Pass and next edge are
-  reckoned from one `now`; no daylight-saving special case. **It does not turn user groups into role
+  reckoned from one `now`; no daylight-saving special case. **A round that cannot read the own database changes nobody**: when the
+  work schedules, the user groups or `shiftLocked` cannot be read (`Store::try_work_schedules`, `try_groups`, `try_setting`; a
+  `shiftLocked` that is no list too), nothing is locked, unlocked or forgotten and `shiftLocked` is not written; the round ends
+  as one in which Milestone did not answer (one line through `log::trouble`, tried again at the next pass). **It does not turn user groups into role
   memberships**: a user group is a named list of users that a day of a work schedule names.
+- **What runs beside the requests is started by `log::background`** (`main.rs`: daily report, system status, statistics,
+  `keep_tidy`, check for a new release, XVideo-Wall, configuration changes, mobile servers, sub service): work that ends by a
+  panic gets one ERROR line (`background work stopped unexpectedly and starts again work=… pause_s=… said=…`) and is started
+  again from nothing after 1 s, doubled each time it dies again up to 5 minutes, and 1 s again once it had run for ten
+  minutes; work that returns (the service is stopping) is not started again. Each `run` therefore starts from nothing: the
+  system status forgets what it kept when its lock was left poisoned, the daily report lets go of a run of its own that was
+  under way, the sub service's helper process ends when what held it is dropped. The worker is not among them: its death ends
+  the process (below). A std lock whose data each operation leaves whole (the sessions, the connection of `Conn`, the kept
+  privacy masks, `pictures` and `places` of `live.rs`) is taken with `unwrap_or_else(|e| e.into_inner())`, so a panic under
+  it does not end every request after it; the streams and viewers of `live.rs` are changed in several steps and keep `unwrap`.
+- **The login of the service after a refusal**: not sent again for 1, 2, 5, then 10 minutes at a time, whoever asks
+  (`LoginHold`, 6.2).
 - **Daily report (`Reports::run`)**: 06:00 by default, kept at most 365 days. A failure is one Activity
   entry per day and reason, tried again every 10 minutes through `log::trouble`. `Reports::check_folder`
   (at the start and every hour) tries to write into the report folder; when it cannot: one WARN line,
@@ -470,11 +494,20 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   `portMissed` in `/api/status` (administrators), which Configuration shows as a banner.
 - **Close of a socket with a code** (`Browser::close`): what the browser still sends is read until it has closed too, 2 s at
   most. Windows resets a connection that is dropped with something unread, and the page never sees the code.
+- **Start of the service** (`main.rs`, `service`): the service manager is told "start pending" with a checkpoint every second
+  (wait hint 30 s) until the port is bound and the page is served (`run` calls `serving`), and only then "running": whoever
+  waits for the start (`StartServices` of the installer) waits for the page. No control is accepted while it starts. **A start
+  that fails, and a page that stops being served without a stop having been asked, end the process with exit code 1 without
+  telling "stopped"** (`service::end`), after the ERROR line with the reason: Windows then runs the recovery actions of
+  `Package.wxs` (a restart after 30 s, twice; the count starts anew after a day), so with a lasting cause the service is
+  tried three times within about a minute and stays down. An installation or upgrade whose service cannot start (the port of
+  `--listen` is taken) fails in `StartServices` and is rolled back. A stop that was asked is told as "stopped" (exit code 1
+  when it ended with an error). The death of the worker ends the process the same way.
 - **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Sounds`, `Searches`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left
-  of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service, Windows
-  about 20 s at shutdown). Meanwhile the service reports a checkpoint every second (wait hint 30 s). A
+  of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service; [U] how long Windows waits for
+  one when the computer shuts down). Meanwhile the service reports a checkpoint every second (wait hint 30 s). A
   running export is ended; its files are removed at the next start. An import of rules starts no further rule once the stop is
   asked (`api::stopping`) and answers with what it did.
 - **Overall security of all roles** (`api\overall.rs`): read while somebody asks for it, one reading per login, 4 a
@@ -567,9 +600,13 @@ to it.
   sentence). 5xx is ERROR, 4xx and anything of 5 s or more WARN, the rest INFO; what the page polls
   (`polled()`) is DEBUG while it succeeds within 2 s, and so is a tile or a part of a map style
   (`of_a_map()`) that succeeds or is a 404, however long it took. The address is cut to 200 characters; in its
-  query a value named like a secret is `***` and a reason is `reason=(given)` (`shown_query`). Refusals
-  of who is not signed in are written at most 10 a minute per address; the next written line carries
-  `refused_before_and_not_written=N`. The Log page's user filter matches the field `user=` / `as=` as a
+  query a value named like a secret is `***` and a reason is `reason=(given)` (`shown_query`). **The lines of
+  requests without somebody signed in** (the guard knows nobody: a refusal, a 5xx, and what is answered to anybody,
+  `signin/providers`, `login`, `logout`, `setup`, `session`; whatever the status, loopback and first setup included)
+  are written at most 10 a minute per address; the next written line of that address carries
+  `unsigned_before_and_not_written=N`, and an address that never asks again has its count said in a WARN line when it
+  is forgotten. A line its level leaves out is not counted. Count is kept of 10,000 addresses at once; the ones beyond share one.
+  Files of the page and the documentation have no request line. The Log page's user filter matches the field `user=` / `as=` as a
   whole.
 - **Milestone calls**: one line each (`METHOD path status ms wait_ms retries as`; `as` is the user or
   `service`; `said` on failure). Never a body. Background reads are DEBUG. SOAP and ImageServer
@@ -631,7 +668,7 @@ downloaded" with the options and the size.
   **the password of the service account always, whatever its length**: a long one wherever it stands,
   a shorter one where it stands as a whole word and is not the key of a field; a word ends only where
   a letter, digit or `_` would go on, so "Pw7!x" holds "Pw7!"; also as JSON and as an address write it,
-  `%21`, `+`); **never a user's password**, which is not registered at all; private keys and anything
+  `%21`, `+`, and as the own log writes it inside a quoted value, `log::in_quotes`); **never a user's password**, which is not registered at all; private keys and anything
   shaped like a licence code. CSV cells a spreadsheet would take for a formula (`= + - @`, tab, CR
   first) get a leading apostrophe; the CSV reports of `report.rs` do the same.
 - Anonymised: users, computers, IP addresses, cameras, hardware, other devices, roles, groups, views,
@@ -654,11 +691,14 @@ downloaded" with the options and the size.
 Everything that holds an older state, in the service and in the page. **Whatever keeps something new gets a row.**
 "changes" is `Conn::changes`: every `invalidate()` counts it up (a write to Milestone through the service, a
 configuration change Milestone announces, a new connection), and a copy read at a lower count is read again.
+One counter for all of them: a notice of Milestone is taken as "something changed" (what a notice of a storage
+names is not measured, 6.18), so every copy is read again after any of them. A write that changes nothing any
+copy holds does not call it: a user's own new password at the sign-in (`set_own_password`).
 
 | Service | Key | Kept | Forgotten by |
 | --- | --- | --- | --- |
 | Sessions | token | 12 h sliding (5.1), 10 a user | sign-out, login refused, timer, another server |
-| `admin`, `may` | session | 5 min (silence 15 min), 60 s | a refusal as no administrator asks again |
+| `admin`, `may` | session | 5 min (silence 15 min); `may` 60 s after its reading ended (given up after 120 s: "not known" for 15 s) | a refusal as no administrator asks again; `may` also when `admin` changed, and with the session. Not by changes. **`may` is read in the background** (`Me::may_read`, `log::spawn`): one reading per session at a time, twelve `effectivePermissions` requests (each namespace once, `Milestone::may_edit`); who asks waits 5 s and gets "not known" (null per kind: the page then hides nothing), the reading runs to its end, and a session that is over by then gets nothing stored (the task holds it weakly). The page has it at its next `/api/session` (once a minute) |
 | Roles, users, members (`Directory`) | login | 5 min | changes |
 | What a user sees (`Me::sees`) | session | 5 min | changes |
 | Recording servers (`Conn::recorders`) | one | 5 min | changes |
@@ -768,6 +808,7 @@ RUSTSEC-2026-0459. **Dependabot** (`.github\dependabot.yml`): weekly version upd
 majors left out (taken by hand); security updates come with Dependabot alerts. `.github\CODEOWNERS`
 names the owner for everything. Every action is pinned to a commit with its version as a comment, every
 workflow starts from `permissions: {}` and each job names what it needs, checkouts keep no credentials.
+**`release.yml`** (a tag `v*.*.*`; by hand a dry run without the job `release`; `RELEASING.md`): for a tag the job `tests` first asks that the tagged commit is on `main` and that `ci.yml` has a completed, successful run for exactly that commit there (`actions: read`, the sha through `env:`; a run still under way fails with "wait and run again"); the job `installer` installs the MSI of the latest release (checked against its `SHA256SUMS.txt`; none: said and passed over) and the new one over it before the other install tests, and its upgrade that is made to fail must leave the service running by itself; the job `release` never replaces an installer: a release of the tag that has an MSI fails the job, one without is completed, and nothing is uploaded with `--clobber`.
 `pages.yml` builds and publishes the website
 on every push to `main` that changes `site/` or `CHANGELOG.md`, after every successful release, and by hand.
 

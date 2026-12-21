@@ -102,6 +102,18 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   - [M] `roles?includeChildren=users` gives every role with its members in one request (109 roles, 514
     members, 0.1 to 0.35 s). Do not go back to `roles/<id>/users` per role (110 requests per reading of
     the page's data).
+  - [M] 2026 R2 (2026-12-21; 18 hardware, 207 cameras, 32 microphones, 14 speakers, 35 metadata):
+    `hardware?disabled&includeChildren=cameras(id,name,enabled),microphones(id,name,enabled),speakers(id,name,enabled),metadata(id,name,enabled)`
+    answers 200 with every hardware, the disabled ones too, each with the keys `cameras`, `microphones`, `speakers`,
+    `metadata` holding those fields, its `enabled` and its `relations` (the parent recording server); the counts are
+    those of the four full lists, 46 KB against 316 KB, about 280 ms against about 480 ms. The devices of a recording
+    server are read so (`Milestone::hardware_with_recording_devices`, `api\servers.rs` `recording_devices`), with
+    `failoverSetting` and `recordingStorage` asked as fields too: [U] that a field list gives those two, and
+    `recordingStorage` in the shape of the full list (`{type, id}`); the form was measured with `id,name,enabled` only.
+  - **Trap** [M] 2026 R2: `recordingServers/<id>/hardware?disabled&includeChildren=…` answers 200 and **ignores
+    `includeChildren`**: byte for byte the answer without it, with or without field lists.
+  - **Trap** [M] 2026 R2: `recordingServers/<id>?includeChildren=hardware` gives the hardware **without the disabled
+    ones** (16 of 18) and without devices.
   - **Trap** [C]: `recordingServers?includeChildren=hardware,cameras&disabled` answers 400 with a SQL
     error. Do not nest two levels from recorders.
   - **Trap** [M]: `failoverGroups?includeChildren=failoverRecorders` on the list gives empty children;
@@ -110,6 +122,21 @@ GenericByteData, ServerCommandService, recorder SOAP) at
 - Paging, ordering, filters (`page`, `size`, `orderBy`, `name=contains:…`): [U] not used by the code
   for configuration lists and not measured with kept results (alarms use them, 6.16). [M] The full
   camera list of a small system (66 items, 76 KB) took 55 ms without paging.
+- **A list is read whole, in one place** (`Milestone::further_pages`, behind every GET of `call`, `get`, `call_again`
+  and the task list). [U] whether Config REST ever cuts a configuration list into pages, at which size, and that it
+  would name the rest as alarms and events do; the only form the client knows is theirs ([M] 6.14, 6.16):
+  `_links.next`, null on the last page, [C] else a text; [U] whether that text is a whole address or a path (both are
+  taken). So where an answer has an `array` and a `_links.next` that is not null, the client reads on: the next address
+  is followed only when it is this server's `/api/rest/v1/` with the same list and the same query, `page` and `size`
+  aside (compared decoded, without matter of case or order); each page is a request like any other (login, slots,
+  breaker, time limit, tries). It ends at a null or an empty page. A page that fails, a next address elsewhere or in
+  an unknown form, the same one named twice, more than 500 pages or 500,000 items (`PAGES_AT_MOST`, `LISTED_AT_MOST`):
+  the caller gets an error ("Milestone gave only a part of the list (cameras), and the rest could not be read: …."),
+  never a part as the whole, and the log an ERROR line with the list; a list that needed more than one page writes one
+  INFO line (`a list of Milestone came in pages list= pages= items=`). **Who pages by itself** asks with
+  `Milestone::page_of` (the alarm list, the alarm statistics, the event log) or `poll` (changes of alarms, the lookups
+  of alarms): one page as Milestone gave it, with its `_links`. `look_up`, the reads of tasks with values and
+  `effectivePermissions` are no lists and are not followed either.
 - [C] **Load: at most 6 parallel calls** (`MAX_PARALLEL`), one limit for the whole service and every
   user together, served in the order of asking. A burst of hundreds emptied the management server's SQL
   pool. **No login holds more than 4 of the 6** (`PER_LOGIN`; the sessions of one user are one login),
@@ -125,6 +152,26 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   503 with `retryIn` at once and `GET /api/status` has `milestoneWait`. Its state and the client's
   figures (calls, failures, longest wait for a slot) are in the server report. Do not add retry loops
   around it.
+- **Alarms and events have a breaker of their own** (the same rule, per management server): the requests whose path begins
+  with `alarms` or `events` (`alarms_or_events` in `milestone.rs`, the one place that decides it; 6.16, 6.14) are counted by
+  it, so five of them without an answer stop only them, and the faults of everything else do not count against them. While
+  it holds they are answered at once with "Milestone is not answering requests for alarms and events, trying again in N s."
+  (502 for the page, no `retryIn`: nothing else is held back); `milestoneWait` and the banner are the server's own breaker
+  only. While the server's own breaker holds, nothing is sent for alarms and events either. The token is counted by the
+  server's breaker whatever it is for. `alarmStates`, `alarmPriorities`, `alarmDefinitions`, `alarmCloseReasons`,
+  `eventTypes` and the events socket are counted by the server's breaker: nothing measured says which service answers them.
+  The server report lists both (`breakers`; that of alarms and events is named `<address> (alarms and events)`).
+  [U] Whether the gateway answers 5xx for `alarms` and `events` while the Event Server is stopped or restarts.
+- **What is polled is not sent again after a fault** (`Milestone::poll`: the changes of alarms and their shared lists, the
+  state of a task that is followed or stopped): the next poll comes anyway. A token that ran out is renewed once as everywhere.
+- **A refused login of the service is held** (`LoginHold` in `milestone.rs`, owned by `Conn`, so it holds for every client the
+  service makes of its stored login): after the identity server refused it (`invalid_grant`: wrong name or password, an
+  account that is locked, `ChangePassword`; a Windows account that is refused or has no role) it is not sent again for 1
+  minute, then 2, 5 and at most 10; meanwhile every call that needs a token fails at once with the sentence of the refusal,
+  and nothing is asked. After the hold one login goes out; one that is taken ends it. A fault of the server and no answer
+  start no hold (the breaker's). Setting the connection (first setup, the Connection page: `Conn::connect`) starts without
+  a hold; the tries of the worker with the stored settings (`connect_stored`) keep it. Said once when it starts and once
+  when it works again (`log::trouble`, key `login <server>`). A user's session is over at its first refusal instead (`gave_up`).
 - [M] A management server out of breath (its database connections used up) answers nothing for a minute
   per request and then HTTP 500 with an HTML page; `error_text` turns such a page into "the server
   answered with an error page: <its title>".
@@ -171,7 +218,11 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   camera that had been `Idle` for a day): ended at once, `progress` 0, `taskEndTime` set, and **`state` is `Completed`**, as for one
   that went well; the record stays until `TaskCleanup`. So the service remembers what it stopped (`devadmin::STOPPED`) and says "was stopped";
   one stopped in the Management Client cannot be told from one that went well. [U] a task in the middle of its work, and what of
-  it stays. A task whose type names firmware is not stopped (`may_be_stopped`).
+  it stays. **So the service stops only the types of `devadmin::STOPPABLE`, an allow-list** with the measurement beside each entry:
+  `StorageRetrieval` (this one; 6.8). Every other type, one the service does not know and one started in the Management Client
+  included, is refused by `POST /api/tasks/{id}/stop` with "This kind of task is not stopped from here…" (409, Activity "Task stopped"
+  as refused) and has `stop: false` in `GET /api/tasks`, so the page offers no Stop (`may_not_be_stopped` decides both; a type that
+  names firmware, a move or an encryption of a storage has its own sentence). A type is added only with its measurement here.
 - In the code: poll every 400 ms for 10 s, then every second; remember open ids; clean by timer with
   the service account (2.6).
 - [M] Durations: scan starts in about 0.3 s; `AddHardware` about 1 s; hardware removal about 6.6 s.

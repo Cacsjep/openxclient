@@ -293,6 +293,18 @@ const TRIP_AFTER: u32 = 5;
 const HOLD: [u64; 5] = [5, 10, 20, 40, 60];
 /// What everyone is told meanwhile. The page shows it with the seconds counting down.
 pub const NOT_ANSWERING: &str = "Milestone is not answering, trying again in ";
+/// And what the requests for alarms and events are told while only those are left alone: another
+/// sentence, so that the page holds nothing else back for it (`MsError::retry_in`).
+pub const ALARMS_NOT_ANSWERING: &str = "Milestone is not answering requests for alarms and events, trying again in ";
+/// The name of the breaker of alarms and events after the address of its server.
+const ALARMS_AND_EVENTS: &str = " (alarms and events)";
+
+/// Whether a request of the configuration API is one for alarms or stored events: `alarms…` (6.16:
+/// "the alarm service") and `events…` (the Events REST API, 6.14). They have a breaker of their own,
+/// so that their faults stop only them. Decided here for every request, by its first word.
+fn alarms_or_events(path: &str) -> bool {
+    matches!(path.trim_start_matches('/').split(['/', '?']).next(), Some("alarms" | "events"))
+}
 
 #[derive(Default)]
 struct Trip {
@@ -311,6 +323,7 @@ struct Trip {
 /// them again and again (each request would wait a minute and be tried three more times), but by
 /// one request after 5, 10, 20, 40 and then every 60 seconds, until it answers.
 pub struct Breaker {
+    /// The address of the server; that of alarms and events ends with `ALARMS_AND_EVENTS`.
     base: String,
     trip: std::sync::Mutex<Trip>,
 }
@@ -352,8 +365,9 @@ impl Drop for Entered<'_> {
 }
 
 impl Breaker {
-    fn held(seconds: u64) -> MsError {
-        MsError { message: format!("{NOT_ANSWERING}{} s.", seconds.max(1)), status: Some(503), bad_login: false }
+    fn held(&self, seconds: u64) -> MsError {
+        let sentence = if self.base.ends_with(ALARMS_AND_EVENTS) { ALARMS_NOT_ANSWERING } else { NOT_ANSWERING };
+        MsError { message: format!("{sentence}{} s.", seconds.max(1)), status: Some(503), bad_login: false }
     }
 
     /// The seconds until the next request goes out, while nothing is sent.
@@ -371,12 +385,12 @@ impl Breaker {
         let now = Instant::now();
         if now < until {
             STATS.held_back.fetch_add(1, Relaxed);
-            return Err(Breaker::held(until.saturating_duration_since(now).as_secs_f64().ceil() as u64));
+            return Err(self.held(until.saturating_duration_since(now).as_secs_f64().ceil() as u64));
         }
         // One that takes longer than any request may is not waited for.
         if trip.probing.is_some_and(|since| since.elapsed() < Duration::from_secs(90)) {
             STATS.held_back.fetch_add(1, Relaxed);
-            return Err(Breaker::held(2));
+            return Err(self.held(2));
         }
         trip.probing = Some(now);
         Ok(Entered { breaker: self, probe: Some(now) })
@@ -414,6 +428,99 @@ impl Breaker {
     pub fn state(&self) -> Value {
         let trip = self.trip.lock().unwrap_or_else(|e| e.into_inner());
         json!({ "server": self.base, "open": trip.open_until.is_some(), "retryInSeconds": trip.open_until.map(|u| u.saturating_duration_since(Instant::now()).as_secs()), "failuresInARow": trip.fails, "lastReason": trip.why, "timesOpened": trip.opened, "lastOpened": trip.last_opened })
+    }
+}
+
+/// How long the login of the service is not tried again after Milestone refused it: longer with
+/// every further refusal, the last step again and again.
+const LOGIN_HOLD: [u64; 4] = [60, 120, 300, 600];
+
+/// The login of the service after Milestone refused it (wrong name or password, a new password
+/// first, no role for the Windows account): until when it is not sent again, the step of the next
+/// wait, and what the refusal said. Every try is an entry in Milestone's audit log and enough of
+/// them lock the account, as with the mobile servers (`mobilestatus::Held`). Owned by `Conn`, so
+/// it holds for each client the service makes of its stored login; a session has `gave_up`.
+#[derive(Default)]
+pub(crate) struct LoginHold {
+    refused: std::sync::Mutex<Option<(tokio::time::Instant, usize, MsError)>>,
+}
+
+impl LoginHold {
+    /// Before the login is sent: the refusal again, while it is held.
+    fn enter(&self) -> Res<()> {
+        match self.refused.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some((until, _, why)) if tokio::time::Instant::now() < *until => Err(why.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Milestone refused the login. `server`: for the log.
+    fn refuse(&self, server: &str, why: &MsError) {
+        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
+        let step = refused.as_ref().map_or(0, |(_, step, _)| (step + 1).min(LOGIN_HOLD.len() - 1));
+        let hold = LOGIN_HOLD[step];
+        *refused = Some((tokio::time::Instant::now() + Duration::from_secs(hold), step, why.clone()));
+        drop(refused);
+        crate::log::trouble("milestone", &format!("login {server}"), &format!("the login of the service was refused by {server}: not sent again for hold_s={hold} {}", crate::log::kv("said", &why.message)));
+    }
+
+    /// The login was taken, or the connection is set anew: the next one goes out at once.
+    pub(crate) fn clear(&self, server: &str) {
+        if self.refused.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+            crate::log::recovered("milestone", &format!("login {server}"), &format!("the login of the service at {server}"));
+        }
+    }
+}
+
+/// The login time profile of a role as one word: "always" is no profile to Milestone.
+fn log_on_time(id: &str) -> String {
+    if id.is_empty() || id == ALWAYS_TIME_PROFILE { NO_TIME_PROFILE.to_string() } else { id.to_string() }
+}
+
+/// What a save of a role sends: only what was changed where it was edited.
+#[derive(Debug, Default, PartialEq)]
+pub struct RoleWrite {
+    /// The properties of the PATCH, as Milestone names them.
+    pub patch: Map<String, Value>,
+    /// The Smart Client profile is set by its task.
+    pub client_profile: bool,
+    /// And the time profile of the log-on by its own.
+    pub log_on_time: bool,
+}
+
+impl RoleWrite {
+    /// `wanted`: the role as it is to be; `read`: as whoever edited it had read it (None: all of it
+    /// is wanted, a role that was just made); `now`: as Milestone has it. A property is written when
+    /// it differs from what was read: what somebody else changed meanwhile is not written over by a
+    /// value that was only shown. A profile is set by its task when it was changed and is not what
+    /// Milestone has already.
+    pub fn of(wanted: &RoleDetails, read: Option<&RoleDetails>, now: &RoleDetails) -> RoleWrite {
+        let default_time = |r: &RoleDetails| if r.default_time_profile_id.is_empty() { ALWAYS_TIME_PROFILE.to_string() } else { r.default_time_profile_id.clone() };
+        let mut patch = Map::new();
+        let mut put = |key: &str, new: Value, was: Option<Value>| {
+            if was.as_ref() != Some(&new) {
+                patch.insert(key.to_string(), new);
+            }
+        };
+        put("name", json!(wanted.name), read.map(|r| json!(r.name)));
+        put("description", json!(wanted.description), read.map(|r| json!(r.description)));
+        put("allowSmartClientLogOn", json!(wanted.allow_smart_client_log_on), read.map(|r| json!(r.allow_smart_client_log_on)));
+        put("allowWebClientLogOn", json!(wanted.allow_web_client_log_on), read.map(|r| json!(r.allow_web_client_log_on)));
+        put("allowMobileClientLogOn", json!(wanted.allow_mobile_client_log_on), read.map(|r| json!(r.allow_mobile_client_log_on)));
+        put("dualAuthorizationRequired", json!(wanted.dual_authorization_required), read.map(|r| json!(r.dual_authorization_required)));
+        put("makeUsersAnonymousDuringPTZSession", json!(wanted.make_users_anonymous_during_ptz_session), read.map(|r| json!(r.make_users_anonymous_during_ptz_session)));
+        // An id is the same in capitals and small letters: what a control gives back is not a change by its spelling.
+        if read.is_none_or(|r| !default_time(r).eq_ignore_ascii_case(&default_time(wanted))) {
+            put("roleDefaultTimeProfile", json!({ "type": "timeProfiles", "id": default_time(wanted) }), None);
+        }
+        let client_profile = !wanted.client_profile_id.is_empty() && read.is_none_or(|r| !r.client_profile_id.eq_ignore_ascii_case(&wanted.client_profile_id)) && !now.client_profile_id.eq_ignore_ascii_case(&wanted.client_profile_id);
+        let time = log_on_time(&wanted.log_on_time_profile_id);
+        let log_on_time = read.is_none_or(|r| !log_on_time(&r.log_on_time_profile_id).eq_ignore_ascii_case(&time)) && !log_on_time(&now.log_on_time_profile_id).eq_ignore_ascii_case(&time);
+        RoleWrite { patch, client_profile, log_on_time }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.patch.is_empty() && !self.client_profile && !self.log_on_time
     }
 }
 
@@ -783,8 +890,12 @@ pub struct Milestone {
     /// Milestone refused the login of this session: it is not sent again, so a password that was
     /// changed meanwhile cannot lock the account.
     gave_up: std::sync::atomic::AtomicBool,
+    /// The client of the service's stored login: a refused login is not sent again for a while.
+    hold: Option<std::sync::Arc<LoginHold>>,
     /// Shared with every other client of the same server.
     breaker: std::sync::Arc<Breaker>,
+    /// The same for its requests for alarms and events (`alarms_or_events`).
+    alarms: std::sync::Arc<Breaker>,
     /// The token, until when it is used, and when it runs out.
     token: Mutex<Option<(String, Instant, Instant)>>,
     /// Read once per connection: they change with a new version of Milestone, if at all.
@@ -911,7 +1022,68 @@ struct How {
     draft: bool,
     /// A 404 is an answer the caller expects ("not known"): detail in the log, not a warning.
     missing_ok: bool,
+    /// A list is wanted whole: where the answer of a GET says that more follows, the further pages are
+    /// read too (`further_pages`). Not for a caller that pages by itself (`page_of`, `poll`).
+    whole: bool,
 }
+
+/// Where the answer of a list says that more of it follows (`_links.next`; [M] for alarms and events,
+/// 6.16, 6.14: null on the last page), as it stands there. An error: it says so in a form nobody has seen.
+fn next_of(answer: &Value) -> Result<Option<&str>, MsError> {
+    match &answer["_links"]["next"] {
+        Value::Null => Ok(None),
+        Value::String(next) if next.is_empty() => Ok(None),
+        Value::String(next) => Ok(Some(next)),
+        _ => Err(MsError::new("Milestone gave a part of a list and named the rest in a way OpenXClient does not know, so the list was not read.")),
+    }
+}
+
+/// The path of the further page `next` names, for a list asked as `asked` at `base`: only when it leads to
+/// the same server and the same list with nothing changed but `page` and `size`. Anything else is not followed.
+fn next_path(base: &str, asked: &str, next: &str) -> Option<String> {
+    const REST: &str = "/api/rest/v1/";
+    // The whole address of this server, or the path at it.
+    let at_server = match next.get(..base.len()) {
+        Some(server) if server.eq_ignore_ascii_case(base) => next.get(base.len()..)?,
+        _ if next.starts_with('/') && !next.starts_with("//") => next,
+        _ => return None,
+    };
+    let rest = at_server.get(..REST.len()).filter(|rest| rest.eq_ignore_ascii_case(REST)).and_then(|_| at_server.get(REST.len()..))?;
+    let parts = |path: &str| -> (String, Vec<(String, String)>) {
+        let (resource, query) = path.split_once('?').unwrap_or((path, ""));
+        let decoded = |text: &str| percent_decoded(text).to_lowercase();
+        let mut pairs: Vec<(String, String)> = query.split('&').filter(|pair| !pair.is_empty()).map(|pair| pair.split_once('=').unwrap_or((pair, ""))).map(|(key, value)| (decoded(key), decoded(value))).collect();
+        pairs.sort();
+        (resource.trim_matches('/').to_lowercase(), pairs)
+    };
+    let ((list, wanted), (named, mut got)) = (parts(asked), parts(rest));
+    got.retain(|(key, _)| key != "page" && key != "size");
+    (list == named && wanted == got && path_ok(rest)).then(|| rest.to_string())
+}
+
+/// `%41` as `A`; what is no such pair of digits stays as it is.
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while at < bytes.len() {
+        let pair = bytes.get(at + 1..at + 3).and_then(|pair| std::str::from_utf8(pair).ok()).and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[at], pair) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The upper end of a list read in pages: generous for a system of 20,000 cameras, and an end all the same.
+const PAGES_AT_MOST: usize = 500;
+const LISTED_AT_MOST: usize = 500_000;
 
 fn ensure_success(result: &Value, what: &str) -> Res<()> {
     match result["result"]["state"].as_str() {
@@ -998,6 +1170,12 @@ impl Milestone {
         Ok(client)
     }
 
+    /// The client the service keeps for its stored login (`Conn`): see `LoginHold`.
+    pub(crate) fn held_by(mut self, hold: std::sync::Arc<LoginHold>) -> Milestone {
+        self.hold = Some(hold);
+        self
+    }
+
     /// Why a session whose login was refused is over, for its user.
     pub fn over_because(&self) -> &'static str {
         if self.refresh.is_some() { EXTERNAL_LOGIN_OVER } else { LOGIN_OVER }
@@ -1044,6 +1222,11 @@ impl Milestone {
         &self.breaker
     }
 
+    /// The breaker a request of the configuration API is counted by: the one place that decides it.
+    fn breaker_of(&self, path: &str) -> &Breaker {
+        if alarms_or_events(path) { &self.alarms } else { &self.breaker }
+    }
+
     pub fn new(settings: &ConnectionSettings) -> Res<Milestone> {
         let base = settings.server_url.trim().trim_end_matches('/').to_string();
         if !base.starts_with("https://") && !base.starts_with("http://") {
@@ -1062,7 +1245,9 @@ impl Milestone {
             share: share_of("service"),
             session: false,
             gave_up: std::sync::atomic::AtomicBool::new(false),
+            hold: None,
             breaker: breaker(settings.server_url.trim().trim_end_matches('/')),
+            alarms: breaker(&format!("{}{ALARMS_AND_EVENTS}", settings.server_url.trim().trim_end_matches('/'))),
             token: Mutex::new(None),
             namespaces: tokio::sync::OnceCell::new(),
             mip_kinds: tokio::sync::OnceCell::new(),
@@ -1130,6 +1315,9 @@ impl Milestone {
                 }
             }
         }
+        if let Some(hold) = &self.hold {
+            hold.enter()?;
+        }
         let ours = if entered { None } else { Some(self.breaker.enter()?) };
         let started = Instant::now();
         let asked = if self.windows { crate::windows_login::TOKEN_PATH } else if self.refresh.is_some() { TOKEN_ENDPOINT } else { "/API/IDP/connect/token" };
@@ -1145,6 +1333,9 @@ impl Milestone {
                 if self.session && (e.bad_login || e.message == crate::windows_login::NO_ROLE) {
                     *kept = None;
                     self.gave_up.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let Some(hold) = self.hold.as_ref().filter(|_| e.bad_login || e.message == crate::windows_login::NO_ROLE) {
+                    hold.refuse(&self.base, &e);
                 }
                 crate::warn!("token {} {} ms={} {}", if refused { "refused" } else { "not renewed" }, self.tag(), started.elapsed().as_millis(), crate::log::kv("said", &e.message));
                 return Err(e);
@@ -1174,7 +1365,11 @@ impl Milestone {
                 }
             }
             crate::warn!("token refused {} status={status} ms={} {}", self.tag(), started.elapsed().as_millis(), crate::log::kv("said", if new_one { "a new password has to be set first" } else if bad_login && self.is_external() { "the refresh token is no longer taken" } else if bad_login { "the user name or the password is wrong, or the account is locked" } else { &message }));
-            return Err(MsError { message, status: Some(status), bad_login });
+            let e = MsError { message, status: Some(status), bad_login };
+            if let Some(hold) = self.hold.as_ref().filter(|_| bad_login) {
+                hold.refuse(&self.base, &e);
+            }
+            return Err(e);
         }
         let json: Value = serde_json::from_str(&body).map_err(|_| MsError::new("The identity server gave an answer that is not JSON. Is this a Milestone management server?"))?;
         let TokenAnswer { access, refresh } = TokenAnswer::read(&json)?;
@@ -1185,6 +1380,9 @@ impl Milestone {
         let now = access.kept();
         let answer = (now.0.clone(), now.2);
         *kept = Some(now);
+        if let Some(hold) = &self.hold {
+            hold.clear(&self.base);
+        }
         crate::debug!("token renewed {} ms={} expires_in_s={expires}", self.tag(), started.elapsed().as_millis());
         Ok(answer)
     }
@@ -1308,19 +1506,68 @@ impl Milestone {
     /// how often it was tried again, under the id of the request of the page that caused it.
     async fn send(&self, method: Method, path: &str, body: Option<Value>, accept_params: bool) -> Res<Value> {
         let again = may_repeat(&method, path);
-        self.go(method, path, body, How { params: accept_params, again, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, body, How { params: accept_params, again, quiet: false, silent: false, draft: false, missing_ok: false, whole: true }, "").await
     }
 
+    /// One request, and for a list that is wanted whole the further pages Milestone names.
     async fn go(&self, method: Method, path: &str, body: Option<Value>, how: How, note: &str) -> Res<Value> {
+        let whole = how.whole && method == Method::GET;
+        let first = self.go_once(method, path, body, how, note).await?;
+        if whole && first["array"].is_array() { self.further_pages(path, first, how, note).await } else { Ok(first) }
+    }
+
+    /// The pages after the first one of the list `path`, each a request like any other (the same login, slots,
+    /// breaker, time limit and tries), until Milestone names no further one: the caller gets the whole `array`.
+    /// A page that fails, a further page that is not of this list at this server, one named twice, or more
+    /// than `PAGES_AT_MOST` pages or `LISTED_AT_MOST` items: an error, never a part of the list as the whole.
+    /// [U] whether Config REST pages a configuration list at all (6.2): the first list that needed it says so in the log.
+    async fn further_pages(&self, path: &str, mut first: Value, how: How, note: &str) -> Res<Value> {
+        let Some(mut next) = next_of(&first)?.map(str::to_string) else { return Ok(first) };
+        let list = path.split('?').next().unwrap_or(path).to_string();
+        let mut items = first["array"].as_array_mut().map(std::mem::take).unwrap_or_default();
+        let mut pages = 1;
+        let failed = |pages: usize, why: &str| {
+            crate::error!("a list of Milestone was not read to its end and is not used {} pages={pages} {} {}", crate::log::kv("list", &list), crate::log::kv("why", why), self.tag());
+            MsError::new(format!("Milestone gave only a part of the list ({list}), and the rest could not be read: {why}."))
+        };
+        loop {
+            let Some(follow) = next_path(&self.base, path, &next) else { return Err(failed(pages, "the further page it names is not of this list at this server")) };
+            if pages >= PAGES_AT_MOST || items.len() >= LISTED_AT_MOST {
+                return Err(failed(pages, "it has more pages or items than OpenXClient reads of one list"));
+            }
+            let mut page = self.go_once(Method::GET, &follow, None, how, note).await?;
+            let mut got = page["array"].as_array_mut().map(std::mem::take).unwrap_or_default();
+            pages += 1;
+            let more = next_of(&page)?.map(str::to_string);
+            // An empty page ends the list, whatever it names.
+            if got.is_empty() {
+                break;
+            }
+            items.append(&mut got);
+            match more {
+                Some(again) if again == next => return Err(failed(pages, "the same further page was named twice")),
+                Some(further) => next = further,
+                None => break,
+            }
+        }
+        crate::info!("a list of Milestone came in pages {} pages={pages} items={} {}", crate::log::kv("list", &list), items.len(), self.tag());
+        first["array"] = Value::Array(items);
+        first["_links"]["next"] = Value::Null;
+        Ok(first)
+    }
+
+    async fn go_once(&self, method: Method, path: &str, body: Option<Value>, how: How, note: &str) -> Res<Value> {
         if !path_ok(path) {
             crate::error!("{method} {} not sent: not an address this service builds {}", crate::log::kv("path", &cut(path)), self.tag());
             return Err(MsError::new("The address of this request is not one OpenXClient sends, so it was not sent."));
         }
         // A Milestone that does not answer is not asked by everyone at once: said before any waiting.
-        if let Some(seconds) = self.breaker.wait() {
+        // The server itself first, whatever the request is for: while it is left alone, so are its alarms.
+        let counted = self.breaker_of(path);
+        if let Some((held, seconds)) = [&*self.breaker, counted].into_iter().find_map(|b| b.wait().map(|seconds| (b, seconds))) {
             STATS.held_back.fetch_add(1, Relaxed);
             crate::debug!("{method} {path} not sent: Milestone is not answering retry_in_s={seconds} {}", self.tag());
-            return Err(Breaker::held(seconds));
+            return Err(held.held(seconds));
         }
         // Waited for before a slot is taken, so that a line of these does not hold up everything else.
         let asked = Instant::now();
@@ -1357,7 +1604,7 @@ impl Milestone {
         let (mut tries, mut status) = (0u32, None);
         let result = {
             let _flying = InLine::new(&STATS.in_flight, &STATS.in_flight_most);
-            match self.breaker.enter() {
+            match counted.enter() {
                 Ok(entered) => self.send_now(entered, method.clone(), path, body, how, &mut tries, &mut status, (&mut own, &mut slot)).await,
                 Err(e) => Err(e),
             }
@@ -1415,13 +1662,17 @@ impl Milestone {
         let mut fresh_token = false;
         let mut attempt = 0u32;
         loop {
-            let token = match self.token_for(fresh_token, true).await {
+            // The token is the server's own business: for a request for alarms or events it is counted there, not here.
+            let of_server = !alarms_or_events(path);
+            let token = match self.token_for(fresh_token, of_server).await {
                 Ok((token, _)) => token,
                 Err(e) => {
                     // No answer of the identity server, or a fault of it (5xx, no SQL connection), counts like
                     // no answer of the server; a refused login does not. Else a server that is out of
                     // breath while the token has run out would close the breaker with every request.
-                    entered.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                    if of_server {
+                        entered.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                    }
                     return Err(e);
                 }
             };
@@ -1470,7 +1721,7 @@ impl Milestone {
                 *own = Some(self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
                 *slot = Some(SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
                 // Not once more when Milestone was given up on meanwhile.
-                entered = self.breaker.enter()?;
+                entered = self.breaker_of(path).enter()?;
                 continue;
             }
             if how.draft && status == 400 {
@@ -1502,7 +1753,7 @@ impl Milestone {
     /// As `call`, for a request that does no harm when it goes out twice (a device into a group,
     /// or out of it): tried again after a fault of Milestone, like reading is.
     pub(crate) async fn call_again(&self, method: Method, path: &str, body: Option<Value>) -> Res<Value> {
-        self.go(method, path, body, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, body, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// A request that must not go out twice (adding a hardware): sent once, and again only when the
@@ -1510,32 +1761,39 @@ impl Milestone {
     /// Milestone said about it only as far as it is its own sentence, and the error it gives (and
     /// the line in the log) has every secret of the body taken out, should Milestone have repeated one.
     pub(crate) async fn call_once(&self, method: Method, path: &str, body: Value) -> Res<Value> {
-        self.go(method, path, Some(body), How { params: false, again: false, quiet: true, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, Some(body), How { params: false, again: false, quiet: true, silent: false, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// A change that must not go out twice (a comment on an alarm would stand twice in its
     /// history), and that carries no login: sent once, and again only when the token had run out.
     pub(crate) async fn change_once(&self, method: Method, path: &str, body: Value) -> Res<Value> {
-        self.go(method, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: false, missing_ok: false }, "").await
+        self.go(method, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// A request to Milestone's template of a rule or an alarm definition (`POST rules?definitions`):
     /// its 400 with `params` (what it still asks for, with `definitions` and an `error`) is the
     /// answer, as is a 201 when the body was complete. Sent once: it may create.
     pub(crate) async fn template(&self, path: &str, body: Value) -> Res<Value> {
-        self.go(Method::POST, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: true, missing_ok: false }, "").await
+        self.go(Method::POST, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: true, missing_ok: false, whole: false }, "").await
     }
 
-    /// Reads how far a task is while it is followed, several times a second: detail in the log.
-    /// Whoever follows the task says what went wrong.
+    /// Reads how far a task is while it is followed, several times a second, or what changed of the
+    /// alarms, every few seconds: detail in the log. Whoever asks says what went wrong. Not sent
+    /// again after a fault of Milestone: the next reading comes anyway.
+    /// One page of a list whose caller pages by itself (`page`, `size` in `path`; alarms, the event log):
+    /// what Milestone answers, with its `_links`, and nothing read beyond it.
+    pub(crate) async fn page_of(&self, path: &str) -> Res<Value> {
+        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, "").await
+    }
+
     pub(crate) async fn poll(&self, path: &str) -> Res<Value> {
-        self.go(Method::GET, path, None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await
+        self.go(Method::GET, path, None, How { params: false, again: false, quiet: true, silent: true, draft: false, missing_ok: false, whole: false }, "").await
     }
 
     /// Reads something that may well not exist (the name of an event type a rule names): a 404
     /// is detail in the log, as the caller takes it for "not known".
     pub(crate) async fn look_up(&self, path: &str) -> Res<Value> {
-        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: true }, "").await
+        self.go(Method::GET, path, None, How { params: false, again: true, quiet: false, silent: false, draft: false, missing_ok: true, whole: false }, "").await
     }
 
     async fn get(&self, path: &str) -> Res<Value> {
@@ -1581,6 +1839,15 @@ impl Milestone {
     /// Every hardware (the device a camera belongs to), one request.
     pub async fn hardware_all(&self) -> Res<Vec<Value>> {
         Ok(list(&self.get("hardware?disabled").await?).to_vec())
+    }
+
+    /// Every hardware, the disabled ones too, each with its devices that record under `cameras`, `microphones`,
+    /// `speakers` and `metadata`, in one request (6.2: [M] with `id,name,enabled`; [U] with the two further
+    /// fields asked here). Each hardware names its recording server in `relations.parent`. Asked of the
+    /// recording server (`recordingServers/<id>/hardware`) Milestone leaves the devices out without a word.
+    pub async fn hardware_with_recording_devices(&self) -> Res<Vec<Value>> {
+        const OF: &str = "(id,name,enabled,failoverSetting,recordingStorage)";
+        Ok(list(&self.get(&format!("hardware?disabled&includeChildren=cameras{OF},microphones{OF},speakers{OF},metadata{OF}")).await?).to_vec())
     }
 
     /// One item ("cameras", "hardware") as Milestone gives it, without anything named like a password.
@@ -2028,25 +2295,19 @@ impl Milestone {
         })
     }
 
-    /// Writes the properties, then the client profile and the login time profile (those two are tasks).
-    pub async fn update_role(&self, r: &RoleDetails, before: Option<&RoleDetails>) -> Res<()> {
-        let default_profile = if r.default_time_profile_id.is_empty() { ALWAYS_TIME_PROFILE } else { &r.default_time_profile_id };
-        let body = json!({
-            "name": r.name, "description": r.description,
-            "allowSmartClientLogOn": r.allow_smart_client_log_on, "allowWebClientLogOn": r.allow_web_client_log_on,
-            "allowMobileClientLogOn": r.allow_mobile_client_log_on, "dualAuthorizationRequired": r.dual_authorization_required,
-            "makeUsersAnonymousDuringPTZSession": r.make_users_anonymous_during_ptz_session,
-            "roleDefaultTimeProfile": { "type": "timeProfiles", "id": default_profile },
-        });
-        self.send(Method::PATCH, &format!("roles/{}", r.id), Some(body), false).await?;
-        if !r.client_profile_id.is_empty() && Some(&r.client_profile_id) != before.map(|b| &b.client_profile_id) {
+    /// Writes of a role what `write` names (`RoleWrite::of`): the properties in one PATCH, then the
+    /// client profile and the login time profile (those two are tasks). Nothing named, nothing sent.
+    pub async fn update_role(&self, r: &RoleDetails, write: &RoleWrite) -> Res<()> {
+        if !write.patch.is_empty() {
+            self.send(Method::PATCH, &format!("roles/{}", r.id), Some(Value::Object(write.patch.clone())), false).await?;
+        }
+        if write.client_profile {
             ensure_success(&self.post(&format!("roles/{}?task=SetClientProfile", r.id), json!({ "itemSelection": format!("clientProfiles/{}", r.client_profile_id) })).await?, "SetClientProfile")?;
         }
         // For the login time Milestone keeps "always" as no profile; the task takes the word "Always"
         // and the plain id of a profile, not "timeProfiles/<id>".
-        let norm = |id: &str| if id.is_empty() || id == ALWAYS_TIME_PROFILE { NO_TIME_PROFILE.to_string() } else { id.to_string() };
-        let wanted = norm(&r.log_on_time_profile_id);
-        if wanted != norm(before.map(|b| b.log_on_time_profile_id.as_str()).unwrap_or("")) {
+        if write.log_on_time {
+            let wanted = log_on_time(&r.log_on_time_profile_id);
             let selection = if wanted == NO_TIME_PROFILE { "Always".to_string() } else { wanted };
             ensure_success(&self.post(&format!("roles/{}?task=SetClientTimeProfile", r.id), json!({ "itemSelection": selection })).await?, "SetClientTimeProfile")?;
         }
@@ -2071,7 +2332,7 @@ impl Milestone {
     /// are detail, and what went wrong comes back whole (a 403 is not the same as no answer).
     /// None: Milestone answered without values (no overall security for this role or area).
     pub async fn overall_quietly(&self, role_id: &str, namespace: &str) -> Res<Option<BTreeMap<String, String>>> {
-        let how = How { params: true, again: true, quiet: false, silent: true, draft: false, missing_ok: false };
+        let how = How { params: true, again: true, quiet: false, silent: true, draft: false, missing_ok: false, whole: false };
         let node = self.go(Method::POST, &format!("roles/{role_id}?task=ChangeOverallSecurityPermissions"), Some(json!({ "securityNamespace": namespace })), how, "").await?;
         Ok(node["params"].as_object().map(|p| p.iter().filter(|(k, _)| *k != "securityNamespace").map(|(k, v)| (k.clone(), v.as_str().unwrap_or("None").to_string())).collect()))
     }
@@ -2084,12 +2345,14 @@ impl Milestone {
     /// The names an overall-security write may carry for one area: what the task itself named
     /// when it was read, and the actions Milestone lists for the namespace. Nothing when neither
     /// could be read: then nothing is written.
-    pub async fn overall_keys(&self, role_id: &str, namespace: &str) -> Vec<String> {
-        let mut keys: Vec<String> = self.overall(role_id, namespace).await.map(|now| now.into_keys().collect()).unwrap_or_default();
+    /// With them, what the area has now (None: it could not be read), from the same reading.
+    pub async fn overall_keys(&self, role_id: &str, namespace: &str) -> (Vec<String>, Option<BTreeMap<String, String>>) {
+        let now = self.overall(role_id, namespace).await;
+        let mut keys: Vec<String> = now.iter().flat_map(|now| now.keys().cloned()).collect();
         if let Ok(all) = self.security_namespaces().await {
             keys.extend(all.iter().filter(|n| n.id.eq_ignore_ascii_case(namespace)).flat_map(|n| n.actions.iter().map(|a| a.0.clone())));
         }
-        keys
+        (keys, now)
     }
 
     pub async fn set_overall(&self, role_id: &str, namespace: &str, values: &BTreeMap<String, String>) -> Res<()> {
@@ -2138,7 +2401,7 @@ impl Milestone {
             body["confirm"] = true.into();
         }
         let path = format!("{group_resource}/{group_id}?task={task}");
-        let answer = self.go(Method::POST, &path, Some(body), How { params: true, again: false, quiet: false, silent: false, draft: false, missing_ok: false }, if counts.is_some() { " clear=confirmed" } else { " clear=preview" }).await;
+        let answer = self.go(Method::POST, &path, Some(body), How { params: true, again: false, quiet: false, silent: false, draft: false, missing_ok: false, whole: false }, if counts.is_some() { " clear=confirmed" } else { " clear=preview" }).await;
         let answer = answer?;
         let number = |key: &str| answer["params"][key].as_u64().or_else(|| answer["params"][key].as_str().and_then(|n| n.parse().ok())).unwrap_or(0);
         Ok(Cleared { done: !answer["params"].is_object(), devices: number("clearedDeviceCount"), groups: number("clearedGroupCount") })
@@ -2168,7 +2431,7 @@ impl Milestone {
     /// The records of tasks Milestone lists to this login: (id, type, state, cleaned up already).
     /// Measured on 2026 R2: `GET tasks` answers them all in one list, the id under `relations.self`.
     pub async fn task_records(&self) -> Res<Vec<(String, String, String, bool)>> {
-        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
+        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false, whole: true }, "").await?;
         Ok(list(&all).iter().map(|t| (t["relations"]["self"]["id"].as_str().unwrap_or("").to_string(), s(t, "taskType"), s(t, "state"), t["alreadyCleaned"].as_bool().unwrap_or(false))).filter(|t| !t.0.is_empty()).collect())
     }
 
@@ -2176,7 +2439,7 @@ impl Milestone {
     /// type, state and progress, nothing else (a record repeats what it was started with, passwords included).
     /// A record not cleaned up whose state says it ended (`Success`, `Completed`, `Error`, …) is not working any more.
     pub async fn running_tasks(&self) -> Res<Vec<Value>> {
-        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await?;
+        let all = self.go(Method::GET, "tasks", None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false, whole: true }, "").await?;
         const ENDED: &[&str] = &["success", "completed", "error", "failed", "stopped", "cancelled", "canceled"];
         Ok(list(&all).iter().filter(|t| !t["alreadyCleaned"].as_bool().unwrap_or(false) && !ENDED.contains(&s(t, "state").to_lowercase().as_str()))
             .map(|t| json!({ "id": crate::models::cut(t["relations"]["self"]["id"].as_str().unwrap_or(""), 64), "name": crate::models::cut(&s(t, "displayName"), 200), "kind": crate::models::cut(&s(t, "taskType"), 100), "state": crate::models::cut(&s(t, "state"), 40), "progress": t["progress"].as_f64().filter(|p| (0.0..=100.0).contains(p)) }))
@@ -2192,21 +2455,52 @@ impl Milestone {
     /// `addHardware` is what Milestone asks of who adds hardware to a recording server: Read and
     /// "Manage hardware" (`ADMIN_HARDWARE`, measured on 2026 R2: mask 8 of the namespace of the
     /// recording servers) of at least one of them. Edit of the recording server is not needed.
+    /// Each namespace is asked once, whatever is asked of it (the recording servers, the user-defined
+    /// events and the outputs answer two questions each): twelve requests.
     pub async fn may_edit(&self) -> [(&'static str, Option<bool>); MAY.len()] {
-        let all = self.security_namespaces().await.ok();
-        let one = |name: &'static str, resource: &'static str, id: &'static str, actions: &'static [&'static str]| async move {
-            let ns = all?.iter().find(|n| if id.is_empty() { n.resource_type == resource } else { n.id.eq_ignore_ascii_case(id) })?;
-            let bits = actions.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits))?;
-            let masks = masks_of(&self.go(Method::GET, &format!("effectivePermissions/{}", ns.id), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false }, "").await.map_err(|e| crate::debug!("what {} may edit of the {name} is not known: {}", self.username, e.message)).ok()?);
-            (!masks.is_empty()).then(|| masks.values().any(|mask| mask & bits == bits))
-        };
+        use crate::catalog::{ALARM_DEFINITIONS_NS, MANAGEMENT_SERVER, RULES_NS, USER_EVENTS_NS};
         const EDIT: &[&str] = &["GENERIC_WRITE"];
-        let (cameras, hardware, recorders, management, add) = tokio::join!(one("cameras", "cameras", "", EDIT), one("hardware", "hardware", "", EDIT), one("recorders", "recordingServers", "", EDIT), one("management", "", crate::catalog::MANAGEMENT_SERVER, EDIT), one("recorders for adding hardware", "recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]));
-        use crate::catalog::{ALARM_DEFINITIONS_NS, RULES_NS, USER_EVENTS_NS};
-        let (rules, alarm_definitions, user_events, trigger) = tokio::join!(one("rules", "", RULES_NS, EDIT), one("alarm definitions", "", ALARM_DEFINITIONS_NS, EDIT), one("user-defined events", "", USER_EVENTS_NS, EDIT), one("user-defined events to trigger", "", USER_EVENTS_NS, &["TRIGGER"]));
-        let (microphones, speakers, metadata, inputs, outputs, switch) = tokio::join!(one("microphones", "microphones", "", EDIT), one("speakers", "speakers", "", EDIT), one("metadata", "metadata", "", EDIT), one("inputs", "inputEvents", "", EDIT), one("outputs", "outputs", "", EDIT), one("outputs to switch", "outputs", "", SWITCH_OUTPUT));
-        let known = [cameras, hardware, recorders, management, add, rules, alarm_definitions, user_events, trigger, microphones, speakers, metadata, inputs, outputs, switch];
-        std::array::from_fn(|at| (MAY[at], known[at]))
+        // In the order of `MAY`: the resource type of the namespace or its id, and the actions that make the right.
+        const ASKED: [(&str, &str, &[&str]); MAY.len()] = [
+            ("cameras", "", EDIT),
+            ("hardware", "", EDIT),
+            ("recordingServers", "", EDIT),
+            ("", MANAGEMENT_SERVER, EDIT),
+            ("recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]),
+            ("", RULES_NS, EDIT),
+            ("", ALARM_DEFINITIONS_NS, EDIT),
+            ("", USER_EVENTS_NS, EDIT),
+            ("", USER_EVENTS_NS, &["TRIGGER"]),
+            ("microphones", "", EDIT),
+            ("speakers", "", EDIT),
+            ("metadata", "", EDIT),
+            ("inputEvents", "", EDIT),
+            ("outputs", "", EDIT),
+            ("outputs", "", SWITCH_OUTPUT),
+        ];
+        let all = self.security_namespaces().await.ok();
+        // The namespace of what is asked and the bits of its actions; none when the namespace does not name them.
+        let asked = |(resource, id, actions): (&str, &str, &[&str])| {
+            let ns = all.as_ref()?.iter().find(|n| if id.is_empty() { n.resource_type == resource } else { n.id.eq_ignore_ascii_case(id) })?;
+            let bits = actions.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits))?;
+            Some((ns.id.as_str(), bits))
+        };
+        let mut ids: Vec<&str> = ASKED.iter().filter_map(|what| asked(*what)).map(|(id, _)| id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let read = futures::future::join_all(ids.into_iter().map(|id| async move {
+            let masks = self.go(Method::GET, &format!("effectivePermissions/{id}"), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false, whole: false }, "").await;
+            (id, masks.map(|said| masks_of(&said)).map_err(|e| crate::debug!("what {} may edit in the namespace {id} is not known: {}", self.username, e.message)).ok())
+        }))
+        .await;
+        std::array::from_fn(|at| {
+            let known = || {
+                let (ns, bits) = asked(ASKED[at])?;
+                let masks = read.iter().find(|(id, _)| *id == ns)?.1.as_ref()?;
+                (!masks.is_empty()).then(|| masks.values().any(|mask| mask & bits == bits))
+            };
+            (MAY[at], known())
+        })
     }
 
     /// Whether this login may switch this output now, as Milestone says: the same two rights as `may_edit` asks
@@ -2274,7 +2568,7 @@ impl Milestone {
             async move {
                 if let Some(seconds) = self.breaker.wait() {
                     STATS.held_back.fetch_add(1, Relaxed);
-                    return Err(Breaker::held(seconds));
+                    return Err(self.breaker.held(seconds));
                 }
                 let lined_up = Instant::now();
                 let (_own, _slot) = {
@@ -2514,6 +2808,107 @@ impl PlaybackLimit {
 mod pace_tests {
     use super::*;
 
+    /// A stand-in whose lists come in pages: `page(path, host)` answers one request for a list.
+    fn paged(page: impl Fn(&str, &str) -> (u16, Value) + Send + 'static) -> (Milestone, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            let host = head.lines().find_map(|l| l.to_lowercase().strip_prefix("host:").map(|h| h.trim().to_string())).unwrap_or_default();
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            seen.lock().unwrap().push(path.clone());
+            let (status, answer) = page(&path, &host);
+            (status, answer.to_string())
+        });
+        (Milestone::new(&ConnectionSettings { server_url: base, username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap(), asked)
+    }
+
+    fn number_of(path: &str) -> usize {
+        path.split(['?', '&']).find_map(|pair| pair.strip_prefix("page=")).and_then(|n| n.parse().ok()).unwrap_or(0)
+    }
+
+    #[tokio::test]
+    async fn a_list_that_comes_in_pages_is_read_whole_and_in_order() {
+        // Three pages, the further ones named once as a whole address and once as a path.
+        let (client, asked) = paged(|path, host| {
+            let n = number_of(path);
+            let next = match n {
+                0 => json!(format!("http://{host}/api/rest/v1/cameras?disabled&page=1&size=2")),
+                1 => json!("/api/rest/v1/cameras?page=2&size=2&disabled"),
+                _ => Value::Null,
+            };
+            (200, json!({ "array": [{ "id": format!("c{}", n * 2) }, { "id": format!("c{}", n * 2 + 1) }], "_links": { "next": next } }))
+        });
+        let read = client.call(Method::GET, "cameras?disabled", None).await.unwrap();
+        assert_eq!(list(&read).iter().map(|c| c["id"].as_str().unwrap()).collect::<Vec<_>>(), ["c0", "c1", "c2", "c3", "c4", "c5"]);
+        assert!(read["_links"]["next"].is_null());
+        assert_eq!(*asked.lock().unwrap(), ["cameras?disabled", "cameras?disabled&page=1&size=2", "cameras?page=2&size=2&disabled"]);
+        assert!(crate::log::seen().iter().any(|l| l.contains("a list of Milestone came in pages list=cameras pages=3 items=6")), "one line says that a list needed pages");
+        // A reader of the client itself gets the whole list too.
+        asked.lock().unwrap().clear();
+        assert_eq!(client.cameras_all().await.unwrap().len(), 6);
+        assert_eq!(asked.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_list_in_one_page_is_one_request_and_a_caller_that_pages_gets_its_page() {
+        let (client, asked) = paged(|path, _| {
+            let more = path.starts_with("alarms");
+            (200, json!({ "array": [{ "id": "a" }], "_links": { "next": if more { json!("/api/rest/v1/alarms?size=1&page=1") } else { Value::Null } } }))
+        });
+        assert_eq!(list(&client.call(Method::GET, "cameras?disabled", None).await.unwrap()).len(), 1);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Who pages by itself gets the one page it asked for, with what Milestone says of the next.
+        let page = client.page_of("alarms?size=1").await.unwrap();
+        assert_eq!((list(&page).len(), page["_links"]["next"].as_str()), (1, Some("/api/rest/v1/alarms?size=1&page=1")));
+        // So does a poll, and a write is never followed.
+        client.poll("alarms?size=1").await.unwrap();
+        client.call(Method::POST, "alarms?size=1", Some(json!({}))).await.unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["cameras?disabled", "alarms?size=1", "alarms?size=1", "alarms?size=1"]);
+    }
+
+    #[tokio::test]
+    async fn a_further_page_elsewhere_is_not_followed_and_the_list_is_not_used() {
+        for elsewhere in ["http://vms.example/api/rest/v1/cameras?disabled&page=1", "//vms.example/api/rest/v1/cameras?disabled&page=1", "/api/rest/v1/hardware?disabled&page=1", "/api/rest/v1/cameras?page=1", "/api/rest/v1/cameras?disabled&page=1&task=x", "/api/rest/v1/cameras/../roles?disabled&page=1", "cameras?disabled&page=1", "/other/cameras?disabled&page=1"] {
+            let named = elsewhere.to_string();
+            let (client, asked) = paged(move |_, _| (200, json!({ "array": [{ "id": "c0" }], "_links": { "next": named } })));
+            let refused = client.call(Method::GET, "cameras?disabled", None).await.unwrap_err();
+            assert_eq!(refused.message, "Milestone gave only a part of the list (cameras), and the rest could not be read: the further page it names is not of this list at this server.", "{elsewhere}");
+            assert_eq!(asked.lock().unwrap().len(), 1, "{elsewhere}");
+        }
+        assert!(crate::log::seen().iter().any(|l| l.contains(" ERROR ") && l.contains("a list of Milestone was not read to its end and is not used list=cameras")));
+        // A form of the marker nobody has seen: the same.
+        let (client, _) = paged(|_, _| (200, json!({ "array": [{ "id": "c0" }], "_links": { "next": { "href": "/api/rest/v1/cameras?page=1" } } })));
+        assert!(client.call(Method::GET, "cameras", None).await.unwrap_err().message.contains("named the rest in a way OpenXClient does not know"));
+        // The address of this server in another case, and a value written with percent signs, are the same list.
+        assert_eq!(next_path("http://VMS.example", "cameras?name=contains:a%20b&disabled", "http://vms.EXAMPLE/API/REST/v1/Cameras?disabled&name=contains%3Aa%20b&page=3").as_deref(), Some("Cameras?disabled&name=contains%3Aa%20b&page=3"));
+        assert_eq!(next_path("http://vms.example", "cameras", "http://vms.example.evil.example/api/rest/v1/cameras?page=1"), None);
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_and_a_page_that_fails_are_errors_not_a_part_of_the_list() {
+        // The same further page named again and again.
+        let (client, asked) = paged(|_, _| (200, json!({ "array": [{ "id": "c" }], "_links": { "next": "/api/rest/v1/cameras?page=1" } })));
+        assert!(client.call(Method::GET, "cameras", None).await.unwrap_err().message.ends_with("the same further page was named twice."));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        // Always a new one: it ends at the upper end.
+        let (client, asked) = paged(|path, _| (200, json!({ "array": [{ "id": "c" }], "_links": { "next": format!("/api/rest/v1/cameras?page={}", number_of(path) + 1) } })));
+        assert!(client.call(Method::GET, "cameras", None).await.unwrap_err().message.ends_with("it has more pages or items than OpenXClient reads of one list."));
+        assert_eq!(asked.lock().unwrap().len(), PAGES_AT_MOST);
+        // An empty page ends a list, whatever it names.
+        let (client, asked) = paged(|path, _| (200, json!({ "array": if number_of(path) == 0 { json!([{ "id": "c" }]) } else { json!([]) }, "_links": { "next": format!("/api/rest/v1/cameras?page={}", number_of(path) + 1) } })));
+        assert_eq!(list(&client.call(Method::GET, "cameras", None).await.unwrap()).len(), 1);
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        // The second page fails: the caller gets the error, not the first page.
+        let (client, asked) = paged(|path, _| if number_of(path) == 0 { (200, json!({ "array": [{ "id": "c" }], "_links": { "next": "/api/rest/v1/cameras?page=1" } })) } else { (403, json!({ "error": "no" })) });
+        assert_eq!(client.call(Method::GET, "cameras", None).await.unwrap_err().status, Some(403));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        assert!(client.cameras_all().await.is_err());
+    }
+
     #[test]
     fn the_user_name_of_my_milestone_is_a_secret_of_an_online_activation_only() {
         let body = json!({ "activationAutomatic": true, "userName": "licence.keeper", "password": "Pw7!x-long-enough" });
@@ -2617,6 +3012,90 @@ mod pace_tests {
             answer(count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1, &line)
         });
         (Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap(), asked)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_login_of_the_service_is_held_longer_each_time_up_to_ten_minutes() {
+        let hold = LoginHold::default();
+        let refusal = MsError { message: "Wrong user name or password".into(), status: Some(400), bad_login: true };
+        assert!(hold.enter().is_ok());
+        for wait in [60, 120, 300, 600, 600] {
+            hold.refuse("https://vms.example", &refusal);
+            tokio::time::advance(Duration::from_secs(wait - 1)).await;
+            let said = hold.enter().unwrap_err();
+            assert!(said.message == refusal.message && said.bad_login && said.status == Some(400), "after {wait} s less one: {said:?}");
+            tokio::time::advance(Duration::from_secs(1)).await;
+            assert!(hold.enter().is_ok(), "after {wait} s");
+        }
+        // A login that was taken starts from the first step.
+        hold.clear("https://vms.example");
+        hold.refuse("https://vms.example", &refusal);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(hold.enter().is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_service_does_not_send_a_refused_login_again_until_its_hold_is_over() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        // What the identity server says to the login: 0 refuses it, 1 has a fault, 2 takes it.
+        let (says, logins) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicUsize::new(0)));
+        let (s, l) = (says.clone(), logins.clone());
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            if !head.lines().next().unwrap_or("").contains("/API/IDP/connect/token") {
+                return (200, "{\"array\":[]}".into());
+            }
+            l.fetch_add(1, SeqCst);
+            match s.load(SeqCst) {
+                0 => (400, "{\"error\":\"invalid_grant\"}".into()),
+                1 => (500, "{}".into()),
+                _ => (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into()),
+            }
+        });
+        let settings = ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() };
+        let hold = std::sync::Arc::new(LoginHold::default());
+        let client = Milestone::new(&settings).unwrap().held_by(hold.clone());
+        // Refused once: every further call says the same, also of another client of the service, and asks nobody.
+        let first = client.get("sites").await.unwrap_err();
+        assert!(first.bad_login && first.message == "Wrong user name or password", "{first:?}");
+        let other = Milestone::new(&settings).unwrap().held_by(hold.clone());
+        for _ in 0..3 {
+            assert_eq!(client.get("sites").await.unwrap_err().message, first.message);
+            assert_eq!(other.token(true).await.unwrap_err().message, first.message);
+        }
+        assert_eq!(logins.load(SeqCst), 1);
+        // After a minute one try goes out; refused again, the next comes after two.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        assert!(client.get("sites").await.is_err() && client.get("sites").await.is_err());
+        assert_eq!(logins.load(SeqCst), 2);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        assert!(client.get("sites").await.is_err());
+        assert_eq!(logins.load(SeqCst), 2);
+        // The password was put right at Milestone: the first try after the hold is taken, and nothing is held any more.
+        says.store(2, SeqCst);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::time::resume();
+        assert!(client.get("sites").await.is_ok());
+        assert_eq!(logins.load(SeqCst), 3);
+        assert!(hold.enter().is_ok() && hold.refused.lock().unwrap().is_none());
+        // A fault of the identity server is no refusal: the breaker counts it, the login is asked again.
+        says.store(1, SeqCst);
+        assert!(client.token(true).await.is_err() && client.token(true).await.is_err());
+        assert_eq!(logins.load(SeqCst), 5);
+        assert!(hold.refused.lock().unwrap().is_none());
+        // Nor is a server that does not answer at all.
+        let nowhere = Milestone::new(&ConnectionSettings { server_url: "http://127.0.0.1:1".into(), ..settings.clone() }).unwrap().held_by(hold.clone());
+        assert!(nowhere.token(true).await.unwrap_err().status.is_none());
+        assert!(hold.refused.lock().unwrap().is_none());
+        // A client that is not the service's own (a check of typed settings) asks each time.
+        says.store(0, SeqCst);
+        let typed = Milestone::new(&settings).unwrap();
+        assert!(typed.token(true).await.is_err() && typed.token(true).await.is_err());
+        assert_eq!(logins.load(SeqCst), 7);
     }
 
     #[tokio::test]
@@ -2938,6 +3417,116 @@ mod pace_tests {
         assert!(client.call(Method::GET, "sites", None).await.is_ok());
         assert_eq!((sent(), client.breaker().wait(), other.breaker().state()["open"].clone()), (6, None, json!(false)));
         assert!(other.call(Method::GET, "roles", None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn alarms_that_do_not_answer_stop_only_the_requests_for_alarms_and_events() {
+        let (client, asked) = stand_in_milestone(|_, line| if line.contains("/alarms") || line.contains("/events") { (500, POOL.into()) } else { (200, "{\"array\":[]}".into()) });
+        let sent = || asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(alarms_or_events("alarms?state.level=lt:11") && alarms_or_events("alarms/1/history") && alarms_or_events("events?time=x") && alarms_or_events("alarms"));
+        assert!(!alarms_or_events("alarmDefinitions?size=2000") && !alarms_or_events("alarmStates") && !alarms_or_events("eventTypes") && !alarms_or_events("userDefinedEvents/1") && !alarms_or_events("cameras/alarms"));
+        // What is polled is sent once: the next poll comes anyway.
+        let e = client.poll("alarms?lastUpdatedTime=gt:x").await.unwrap_err();
+        assert_eq!((e.status, sent()), (Some(500), 1));
+        for _ in 0..4 {
+            assert_eq!(client.poll("alarms?lastUpdatedTime=gt:x").await.unwrap_err().status, Some(500));
+        }
+        // Five in a row: alarms and events are left alone, with a sentence of their own that holds nothing else back.
+        let held = client.poll("events?time=x").await.unwrap_err();
+        assert!(held.status == Some(503) && held.message.starts_with(ALARMS_NOT_ANSWERING) && held.retry_in().is_none(), "{held:?}");
+        assert_eq!((sent(), client.breaker().wait()), (5, None));
+        // Everything else goes out as before, also with another login, and says nothing about the alarms.
+        assert!(client.call(Method::GET, "sites", None).await.is_ok() && client.token(true).await.is_ok());
+        let other = Milestone::new(&ConnectionSettings { server_url: client.base.clone(), username: "boss".into(), password: Some("y".into()), ..Default::default() }).unwrap();
+        assert!(other.call(Method::GET, "alarmDefinitions?size=2000", None).await.is_ok());
+        assert_eq!(other.poll("alarms").await.unwrap_err().status, Some(503));
+        assert_eq!(sent(), 7);
+        let named: Vec<String> = stats()["breakers"].as_array().unwrap().iter().filter(|b| b["server"].as_str().is_some_and(|s| s.starts_with(&client.base))).map(|b| format!("{} {}", &b["server"].as_str().unwrap()[client.base.len()..], b["open"])).collect();
+        assert!(named.len() == 2 && named.contains(&" false".to_string()) && named.contains(&" (alarms and events) true".to_string()), "{named:?}");
+        // A server that is left alone itself is not asked for its alarms either, and says so as for everything.
+        client.alarms.trip.lock().unwrap().open_until = Some(Instant::now());
+        (0..5).for_each(|_| client.breaker().enter().unwrap().leave(Some("no answer")));
+        let held = client.poll("alarms").await.unwrap_err();
+        assert!(held.message.starts_with(NOT_ANSWERING) && held.retry_in().is_some(), "{held:?}");
+        assert_eq!(sent(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_save_of_a_role_sends_only_what_was_changed_where_it_was_edited() {
+        const DAY: &str = "aaaaaaaa-0000-4000-8000-0000000000d1";
+        const PROFILE: &str = "aaaaaaaa-0000-4000-8000-0000000000c1";
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Value)>::new()));
+        let seen = sent.clone();
+        let base = crate::recorders::tests::stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            seen.lock().unwrap().push((line.split(' ').take(2).collect::<Vec<_>>().join(" ").replace("/api/rest/v1/", ""), serde_json::from_str(body).unwrap_or(Value::Null)));
+            (200, "{\"result\":{\"state\":\"Success\"}}".into())
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "service".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        // What the page read; meanwhile somebody else switched dual authorization on and chose a client profile.
+        let read = RoleDetails { id: "r1".into(), name: "Guards".into(), description: "night".into(), allow_smart_client_log_on: true, ..Default::default() };
+        let now = RoleDetails { dual_authorization_required: true, client_profile_id: PROFILE.into(), ..read.clone() };
+        // One switch changed in the page: that key and no other, and no task.
+        let wanted = RoleDetails { allow_web_client_log_on: true, ..read.clone() };
+        let write = RoleWrite::of(&wanted, Some(&read), &now);
+        assert_eq!(write, RoleWrite { patch: json!({ "allowWebClientLogOn": true }).as_object().unwrap().clone(), client_profile: false, log_on_time: false });
+        client.update_role(&wanted, &write).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), [("PATCH roles/r1".to_string(), json!({ "allowWebClientLogOn": true }))]);
+        // Nothing changed: nothing is sent, whatever Milestone has by now.
+        sent.lock().unwrap().clear();
+        let write = RoleWrite::of(&read, Some(&read), &now);
+        assert!(write.is_empty());
+        client.update_role(&read, &write).await.unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        // The client profile changed here: only its task. The login time profile: only that one. "Always" in its three spellings is no change.
+        let wanted = RoleDetails { client_profile_id: "aaaaaaaa-0000-4000-8000-0000000000c2".into(), log_on_time_profile_id: ALWAYS_TIME_PROFILE.into(), default_time_profile_id: ALWAYS_TIME_PROFILE.to_uppercase(), ..read.clone() };
+        let write = RoleWrite::of(&wanted, Some(&read), &now);
+        client.update_role(&wanted, &write).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), [("POST roles/r1?task=SetClientProfile".to_string(), json!({ "itemSelection": "clientProfiles/aaaaaaaa-0000-4000-8000-0000000000c2" }))]);
+        sent.lock().unwrap().clear();
+        let wanted = RoleDetails { log_on_time_profile_id: DAY.into(), ..read.clone() };
+        client.update_role(&wanted, &RoleWrite::of(&wanted, Some(&read), &now)).await.unwrap();
+        assert_eq!(*sent.lock().unwrap(), [("POST roles/r1?task=SetClientTimeProfile".to_string(), json!({ "itemSelection": DAY }))]);
+        // A role that was just made is written whole, its profiles only where they differ from what it has.
+        let all = RoleWrite::of(&read, None, &read);
+        assert!(all.patch.len() == 8 && !all.client_profile && !all.log_on_time, "{all:?}");
+    }
+
+    #[tokio::test]
+    async fn what_a_login_may_edit_asks_each_namespace_once() {
+        use crate::catalog::{ALARM_DEFINITIONS_NS, MANAGEMENT_SERVER, RULES_NS, USER_EVENTS_NS};
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if path.eq_ignore_ascii_case("securityNamespaces") {
+                let ns = |id: &str, resource: &str| json!({ "id": id, "resourceType": resource, "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2 }, { "name": "ADMIN_HARDWARE", "securityMask": 8 }, { "name": "TRIGGER", "securityMask": 16 }, { "name": "ACTIVATE", "securityMask": 32 }] });
+                let mut all: Vec<Value> = ["cameras", "hardware", "recordingServers", "microphones", "speakers", "metadata", "inputEvents", "outputs"].iter().map(|r| ns(&format!("ns-{r}"), r)).collect();
+                all.extend([MANAGEMENT_SERVER, RULES_NS, ALARM_DEFINITIONS_NS, USER_EVENTS_NS].iter().map(|id| ns(id, "")));
+                return (200, json!({ "array": all }).to_string());
+            }
+            seen.lock().unwrap().push(path.clone());
+            // Edit everywhere; on the recording servers and outputs nothing more, on the user-defined events Trigger too.
+            let mask = if path.ends_with(USER_EVENTS_NS) { 2 + 16 } else { 1 + 2 };
+            (200, json!({ "data": { "objectPermissions": [{ "id": "x", "mask": mask }] } }).to_string())
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let may = client.may_edit().await;
+        let mut asked = asked.lock().unwrap().clone();
+        asked.sort();
+        let twelve = asked.len();
+        asked.dedup();
+        assert_eq!((twelve, asked.len()), (12, 12), "{asked:?}");
+        // Two questions of one namespace are answered from its one reading, each by its own bits.
+        let no = ["addHardware", "switchOutputs"];
+        assert_eq!(may.map(|(what, may)| (what, may)).to_vec(), MAY.iter().map(|what| (*what, Some(!no.contains(what)))).collect::<Vec<_>>());
     }
 
     #[tokio::test]

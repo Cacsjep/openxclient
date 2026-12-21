@@ -47,8 +47,10 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
    - `CHANGELOG.md`: the section of the version with today's date (the section becomes the text of the GitHub release);
    - `site/src/data/features.json`: `basedOn` and `updated`, and every item that changed;
    - `site/src/assets/screens/*.png`: taken again from a running instance of this build, made anonymous as section 9 (`docs/agents/decisions.md`) says, and `site/src/data/screens.json` with them.
-3. Commit (`chore: release X.Y.Z`), push to `main`, wait for **ci**.
-4. Tag that commit and push the tag:
+3. Commit (`chore: release X.Y.Z`), push to `main`, **wait until ci has passed for that commit**.
+4. Tag that commit and push the tag. The workflow refuses a tag whose commit is not on `main`, and one for which
+   **ci** has not passed on `main` (still running: wait, then run the workflow again; **ci** runs for the last
+   commit of a push, so tag that one):
 
    ```powershell
    git tag vX.Y.Z
@@ -59,7 +61,9 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
    - the release `vX.Y.Z` exists with `OpenXClient-X.Y.Z-win-x64.msi` and `SHA256SUMS.txt`;
    - the workflow **pages** runs by itself afterwards, and the Download page and the start page name the new
      version.
-6. Install the MSI from the release on a test computer over the previous version and sign in once.
+6. Install the MSI from the release on a test computer over the previous version and sign in once (the workflow
+   installed it over the previous release on a runner, without a Milestone system: the stored connection, the sign-in
+   and a sub service that runs are seen only here).
 
 ## What the workflows do
 
@@ -72,19 +76,27 @@ artifact `installer-win-x64` for 7 days. Do it before the first tag and after ev
 
 `release.yml`:
 
-1. **tests**: the tag is the version of `Cargo.toml`, the changelog has its section, `cargo test`.
+1. **tests**: for a tag, its commit is on `main` and `ci.yml` has a successful run for exactly that commit there (a dry run by hand
+   is not asked: it is told apart by `github.event_name`, `push` for a tag, and publishes nothing); the tag is the version of
+   `Cargo.toml`, the changelog has its section, `cargo test`.
 2. **docs**: `npm ci --ignore-scripts` and `npm run build:offline` in `site/`: the offline copy of the docs,
    checked (nothing from another host, no inline script, no broken link).
 3. **installer**: puts the offline docs into `web/docs/`, builds the sub services (`tools/build-services.ps1`, with the version of `Cargo.toml`) and the release program (which carries `web/`
-   inside), builds the MSI with WiX 5 from `installer/Package.wxs`, installs it on the runner, asks the page and
+   inside), builds the MSI with WiX 5 from `installer/Package.wxs`; **installs the installer of the latest release** (downloaded and
+   checked against its `SHA256SUMS.txt`; with another port and the Public profile) **and the new one over it**: one product of the new
+   version, the page and the docs answer on the port of before, one firewall rule for the program with the Public profile, the data
+   folder with its file and the same database, the sub service there; removed again, data folder too (without an earlier release
+   this part says so and is passed over); then installs the new MSI on the runner by itself, asks the page and
    `/docs/index.html` once and the installed sub service for its version and looks at the firewall rule; builds the MSI a second time (same version, another
    product code) and installs it over the first with another port, folder and the Public profile and without the
    desktop entry: one product, the new port, one rule (for the program, on any port); a third one without any property keeps all of that; the
-   installed one run again with another port is a repair and changes nothing; an upgrade that is made to fail leaves the version before with its own rule; `PORT=http` is refused; then removes it and checks that service, product
+   installed one run again with another port is a repair and changes nothing; an upgrade that is made to fail leaves the version before with its own rule, running by itself (nothing restarts it); `PORT=http` is refused; then removes it and checks that service, product
    and firewall rule are gone. The first installation finds a planted data folder (owned by the users, with a
    junction in it), one more at the end a junction in its place: both must be set aside, what the junctions lead
    to must keep owner and rights, and the upgrades must keep the data folder the installer made.
-4. **release**: `SHA256SUMS.txt`, then the GitHub release with the section of `CHANGELOG.md` as its text.
+4. **release**: `SHA256SUMS.txt`, then the GitHub release with the section of `CHANGELOG.md` as its text. **A published installer is
+   never replaced**: run again for a tag whose release has an MSI, the job fails and uploads nothing (a new build needs a new
+   version). A release without an MSI (a run that ended half-way) is completed: what it holds is deleted first, nothing is uploaded over a file.
 
 Every action is pinned to a commit, every job has only the permissions it needs (only the job **release** may
 write, and only releases), and npm never runs the install scripts of packages. Dependabot (`.github/dependabot.yml`)
@@ -128,7 +140,7 @@ in the owner's other project.
 ## If something goes wrong
 
 - **A job failed for a reason outside the code** (a runner, the network): run the failed jobs again from the
-  workflow's page.
+  workflow's page. Once the release has its installer, the job **release** refuses to run again for that tag.
 - **The code was wrong:** fix it on `main` and release the next patch version. Do not move a tag that people
   may have downloaded from.
 - **The tag was wrong and nothing was published yet:** delete the tag (`git push origin :refs/tags/vX.Y.Z`,
@@ -186,6 +198,10 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
 - Change the port under *System > OpenXClient > Connection*: the page moves there, also from another computer, the
   three entries open the new port, signed in as an ordinary Windows user too, and an upgrade without `PORT=` keeps it.
   An upgrade from 0.6.0 leaves one firewall rule, the new one, and no `.url` entries.
+- An installation with a port another program listens on fails with the message that the service could not be started and
+  leaves nothing installed; the log has the ERROR line "the service cannot start". With the service installed and its port
+  taken by another program before a start: *Services* shows it stopped after about a minute, and the System event log three
+  starts.
 - `PORT=0`, `PORT=70000` and `PORT=http` are refused with a sentence; so is a Windows before 10 / Server 2016.
 - An upgrade while the service is busy: the service stops within 25 s of being asked (10 s for live, archive
   and PTZ connections, the rest for requests that are changing something at Milestone; it reports progress
@@ -202,7 +218,8 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
   program folder is gone.
 - Uninstall: service, firewall rule (`netsh advfirewall firewall show rule name=OpenXClient` finds none),
   program folder, Start menu entries and the entry on the desktop are gone; the data folder stays.
-- `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: afterwards
-  `icacls %ProgramData%\OpenXClient\tls\key.pem` still names `NT SERVICE\OpenXClient`, and the service starts.
+- `openxclient.exe --reset-connection` run by hand, elevated, with the service stopped: it says what it removed and
+  what to do next and ends by itself (exit code 0, nothing served); the service then starts and its page asks for the first setup.
+  The same with the service running: its page asks for the first setup at once, and it goes on with the account it had until it is restarted.
 - With a folder `%ProgramData%\MilestoneCommander` of a pre-release build on the computer: the first start
   says in the log whether its data was taken over, and why not (section 2.4, `docs/agents/architecture.md`).

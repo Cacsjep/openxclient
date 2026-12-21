@@ -434,8 +434,9 @@ impl Cleaner {
             };
             value.bytes().map(one).collect()
         };
+        // And as a line of the own log has it inside a quoted value (`said="…"`).
         let mut forms = vec![value.to_string()];
-        for form in [in_json, in_address(true, false), in_address(false, false), in_address(true, true), in_address(false, true)] {
+        for form in [in_json, crate::log::in_quotes(value), in_address(true, false), in_address(false, false), in_address(true, true), in_address(false, true)] {
             if !form.is_empty() && !forms.contains(&form) {
                 forms.push(form);
             }
@@ -936,7 +937,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         cleaner.service_password(password);
     }
     let sessions: Vec<(String, bool, Vec<String>, u64, bool)> = {
-        let sessions = app.sessions.lock().unwrap();
+        let sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.iter().map(|(token, s)| (s.me.user.clone(), s.me.is_admin(), [vec![token.clone()], s.me.client.secrets().into_iter().filter(|secret| secret.len() >= TOKEN_AT_LEAST).collect()].concat(), s.born.elapsed().as_secs(), s.remember)).collect()
     };
     for secret in sessions.iter().flat_map(|s| s.2.iter()) {
@@ -1165,7 +1166,13 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     });
 
     // ---- what OpenXClient keeps itself
-    let audit = app.store.audit_since(&since.with_timezone(&chrono::Utc).to_rfc3339());
+    // The long readings of the own database (the activity, the check of the file), not in the thread of the requests.
+    let long = |read: Box<dyn FnOnce(&crate::store::Store) -> (Vec<crate::models::AuditEntry>, String) + Send>| {
+        let store = app.store.clone();
+        async move { tokio::task::spawn_blocking(move || read(&store)).await.unwrap_or_else(|e| (vec![], format!("not read: {e}"))) }
+    };
+    let from = since.with_timezone(&chrono::Utc).to_rfc3339();
+    let (audit, described) = long(Box::new(move |store| (store.audit_since(&from), store.describe()))).await;
     let mut activity = vec![vec!["time".to_string(), "user".into(), "action".into(), "ok".into(), "request".into(), "detail".into()]];
     for a in &audit {
         cleaner.name("user", &a.user);
@@ -1214,7 +1221,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         // What Milestone no longer has (a camera that was removed, a role that was deleted) is still
         // named by Activity and the log: those names are learned from Activity of the last year.
         let year = (now - chrono::Duration::days(365)).with_timezone(&chrono::Utc).to_rfc3339();
-        for a in app.store.audit_since(&year) {
+        for a in long(Box::new(move |store| (store.audit_since(&year), String::new()))).await.0 {
             cleaner.name("user", &a.user);
             // Why a write failed is no part of what it was about.
             for name in named_in(&a.action, if a.success { &a.detail } else { super::without_why(&a.detail) }) {
@@ -1222,7 +1229,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
             }
         }
     }
-    let db = format!("{}\nFile: {} bytes (with its write-ahead log: {} bytes)\n\n{}", data.join("openxclient.db").display(), std::fs::metadata(data.join("openxclient.db")).map(|m| m.len()).unwrap_or(0), std::fs::metadata(data.join("openxclient.db-wal")).map(|m| m.len()).unwrap_or(0), app.store.describe());
+    let db = format!("{}\nFile: {} bytes (with its write-ahead log: {} bytes)\n\n{}", data.join("openxclient.db").display(), std::fs::metadata(data.join("openxclient.db")).map(|m| m.len()).unwrap_or(0), std::fs::metadata(data.join("openxclient.db-wal")).map(|m| m.len()).unwrap_or(0), described);
 
     let files = vec![
         ("system.json".to_string(), pretty(&system)),
@@ -1633,6 +1640,12 @@ pub(crate) mod tests {
         let mut c = Cleaner::new(false);
         c.service_password("a\"b\\c d!");
         assert_eq!(c.clean("{\"said\":\"typed a\\\"b\\\\c d! here\"} plain a\"b\\c d! and ?p=a%22b%5Cc%20d%21&q=a%22b%5cc+d%21"), "{\"said\":\"typed *** here\"} plain *** and ?p=***&q=***");
+        // As a line of the own log writes it inside a quoted value: made by the log itself.
+        let line = format!("WARN sync connecting failed {}", crate::log::kv("said", "refused: a\"b\\c d! is wrong"));
+        assert_eq!(c.clean(&line), "WARN sync connecting failed said=\"refused: *** is wrong\"");
+        let mut c = Cleaner::new(false);
+        c.service_password("Pw\"7");
+        assert_eq!(c.clean(&crate::log::kv("said", "typed Pw\"7 here")), "said=\"typed *** here\"");
         // One that is a word: the key of a field stays the key.
         let mut c = Cleaner::new(false);
         c.service_password("admin");

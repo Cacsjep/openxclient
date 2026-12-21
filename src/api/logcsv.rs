@@ -68,7 +68,8 @@ fn activity_row(a: crate::models::AuditEntry) -> Vec<String> {
 pub(super) async fn activity(State(app): State<App>, Extension(Who(who)): Extension<Who>, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
     not_too_often(&who, "logs as CSV", A_MINUTE)?;
     let search = q.get("q").map(|t| t.trim().to_string()).unwrap_or_default();
-    let (newest, total) = app.store.audit_page(&search, 0, 1);
+    let (store, term) = (app.store.clone(), search.clone());
+    let (newest, total) = tokio::task::spawn_blocking(move || store.audit_page(&term, 0, 1)).await.map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The activity could not be read: {e}")))?;
     let rows = total.min(ROWS_AT_MOST);
     let mut detail = format!("{} entries as CSV", thousands(rows));
     if !search.is_empty() {

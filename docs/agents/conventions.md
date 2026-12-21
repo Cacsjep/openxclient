@@ -24,6 +24,7 @@ Look here first, and extend what is there before writing a second one:
 | this browser's storage | `keep`, `kept` (`util.js`) |
 | errors of a route | `bad`, `conflict`, `gone`, `kept` … (4.3) |
 | work beside a request, limits, repeated failures | `log::spawn`, `not_too_often`, `log::trouble` / `log::recovered` |
+| work that runs as long as the service does | `log::background` (2.6): started again when it dies |
 | text inside XML or a CSV cell, a moment in a sentence, a text cut to a length | `recorders::xml_escape`, `report::csv_cell`, `models::moment`, `models::cut` |
 | the check of a name, the Activity entry of a write | `name_of` (`NAME_AT_MOST`), `note`, `note_refused` (`api.rs`) |
 | a page socket with a time limit, its end at the stop | `live::Browser`, `live::Sockets` |
@@ -96,8 +97,8 @@ some failed; the page must show them.
 | Area | Entry names and details |
 | --- | --- |
 | Licence | "Licence activated online" (`automatic activation: on`), "Automatic licence activation stopped", "Licence request file made", "Activated licence file taken" / "Licence file changed" (`N bytes`); never the login of My Milestone. |
-| Own | "Statistics downloaded" (`<tab>, <from> to <to>; N rows as CSV`), "Statistics settings changed" (`kept: on -> off; at most: 1024 MB -> 2048 MB`), "Statistics deleted" (`N MB`), "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Port changed" (`5290 -> 5391`, refused: with the reason in brackets), "Report folder", "Request stopped unexpectedly". |
-| Users and roles | "Item permissions changed" (`<role>: Commend: Relay (Gate: Manage off → on)`, the permissions as Milestone names them). "Playback limit changed" (`<role>: camera “x”: always → time profile “Day shift”, the last 4 hours`). "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
+| Own | "Statistics downloaded" (`<tab>, <from> to <to>; N rows as CSV`), "Statistics settings changed" (`kept: on -> off; at most: 1024 MB -> 2048 MB`; refused, `at most: 100 MB`, for a size out of bounds and for one below what the statistics take that came without `confirm`), "Statistics deleted" (`N MB`), "Signed out", "Rights changed" (Milestone's answer about the Administrators role changed in a session), "Log settings changed", "Server report downloaded", "Activity downloaded" ("1,100 entries as CSV, search 'x'"), "Log downloaded" ("12 lines as CSV, level 'warn', user 'x'"), "Milestone log downloaded" (log, range, search and filters as "Milestone log read" says them, "; 222 entries as CSV"), "Certificate replaced", "Certificate renewed", "Port changed" (`5290 -> 5391`, refused: with the reason in brackets), "Report folder", "Request stopped unexpectedly". |
+| Users and roles | "Item permissions changed" (`<role>: Commend: Relay (Gate: Manage off → on)`, the permissions as Milestone names them). "Playback limit changed" (`<role>: camera “x”: always → time profile “Day shift”, the last 4 hours`). "Role updated" (`<role>: name: "old" -> "new", sign-in with Web Client: off -> on, Smart Client profile: "A" -> "B"`: what was written, the profiles by their names; `; not all of it was saved` before the reason when a part failed). "Basic user updated" (`; new password at the next sign-in: off -> on`, by the user at the sign-in `on -> off (password changed)`; a new user with it: `…: on`) and "Basic user deleted" name the user, not its id (a deleted one leaves the user groups and the days of the work schedules); "View group deleted" for the view group of a deleted role (same request id as "Role deleted") or deleted by itself; "Warning dismissed" / "Warnings dismissed" (the users' names); "Group updated" for a user group, with `; ask for a reason: off -> on` (or `on -> off`; a new group that asks: `; ask for a reason: on`). |
 | Devices | "Camera changed" and "Device changed"; the latter names the kind: `Gate (microphone): name: "old" -> "new"`, `Gate (output), settings: generalSettings 1.outputTriggerTime: 500 -> 750`. "Output activated", "Output deactivated", "Output triggered": the output's name, one per press and outcome (also when Milestone did not say whether it happened, `ok=false`). |
 | Identity provider | "Identity provider created" / "changed" (`<name>; clientId: "old" -> "new", clientSecret: (changed)`) / "deleted", "Claim registered", "Registered claim removed" (`<provider>: <claim>`), "Claim added to role" (`<claim> = <value> → '<role>'`), "Claim removed from role" (`←`). "Signed in" says "Through an external identity provider". |
 | Site | "Site changed" (`<name>: name: "old" -> "new"`). |
@@ -252,7 +253,7 @@ Rules and alarm definitions in detail:
   classes with their number, "Object" where the device names none, "Event", size) with "Load older", and the XML of the
   chosen one with Copy and Enlarge. "Only with objects" and the search look through the loaded packets only, and the list says so.
 - An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
-  it, with the focus on Cancel. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
+  it, with the focus on Cancel. **Not on a map in the Viewing mode** (owner's decision, 2026-12-21): there Activate, Deactivate and Trigger of an output and Trigger of a user-defined event act at once from the marker's menu (`thingActions`, `mapthings.js`): a map is the operator's tool, and marker plus menu entry are two deliberate presses. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;
   hardware folded, recording servers open); live pictures are on the page of a recording server. The recording
   servers are strips and the failover servers lanes per group in their order (up and down after a question); which
@@ -309,6 +310,7 @@ Rules and alarm definitions in detail:
 - **No hint paragraphs.** A consequence belongs in the confirm or form dialog of the action
   (`.ak-ask`); how to use a page belongs in `site\`. An empty state is one heading; a section header
   and a search placeholder carry no count.
+- **Switching off several at once asks first**: "Disable N…" of chosen rows (hardware, cameras, other devices; `bulkEnable`, `devadmin.js`) says how many of which kind and what it means, names the first ten and has the focus on Cancel; one row is switched off without a question, as its switch on the page is.
 - **Every delete asks first** (also by the Delete key and for an export) and **says so in a toast that
   names kind and thing**: "Deleted role “x”", "Deleted user group “x”", "Deleted work schedule “x”",
   "Deleted view “x”", "Deleted report “x”", "Deleted the export of x". Remove dialogs name the thing and
@@ -320,6 +322,20 @@ Rules and alarm definitions in detail:
 - Role editor: while a save of device permissions runs, a tick made is put back and Save does nothing a
   second time. A save that did not get through everything says how many changes were not saved and
   keeps them marked; nothing is said to be saved when nothing was sent.
+- Role editor, **ticking a whole column** (a press on a column head of Devices or Items) first reads what is set on every shown
+  device that is not read yet, one paced request each (one a second for the whole service, 6.5; `ownAll`). Up to 10 are read at
+  once (a toast says how long above 3); more are asked about first ("Read what is set on 3,000 cameras?" with the time, button
+  Read) and read behind `progressDialog`, which can be stopped. The reading ends when the tab or the page is left. Read to the
+  end, the column is ticked; otherwise (declined, stopped, a failure) what was read stays read, nothing is ticked or marked
+  changed, and Save does not wait for it.
+- Role editor, **a save writes only what was changed in the page that saves**. General: the page sends the role as it is to be
+  and, as `read`, the role as it had read it (`PUT roleeditor/roles/{id}`); the service (`RoleWrite::of`, `milestone.rs`) PATCHes
+  only the properties that differ between the two and runs `SetClientProfile` / `SetClientTimeProfile` only for a profile that
+  was changed there and is not what Milestone has; nothing differs, nothing is sent and no entry is written. Without `read`
+  the role is compared with what Milestone has. Overall security: the page sends each changed area with `values` and `before`
+  (as it had read it); the service reads the area at that moment, lays over it only the permissions whose value differs from
+  `before` (without `before`: all that are given) and writes the area with that, one task per area. What somebody else
+  changed meanwhile in another field or permission stays; the same field changed by two, the later save wins.
 
 #### 4.5.3 Search, logs, dates
 
@@ -593,7 +609,7 @@ its word as tooltip. Opened by hover it closes 350 ms after the mouse leaves and
 keeps it open. New corner things go into this menu; what shows a state or progress does not. The tasks Milestone is
 working on (owner's wish, 2026-12-18; `tasks.js`) have a round button of their own left of it, in the same cut-out, there
 only while there is one: a turning arrow with their number; hover or press shows a card of them below it (name, progress
-or state, and under it what it is about when this user started it here; an icon button "Stop…" with a question, for every task but a firmware update, `POST /api/tasks/{id}/stop`: Milestone decides who may). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
+or state, and under it what it is about when this user started it here; an icon button "Stop…" with a question, only on a task whose `stop` the service says true: one of a type known to stop cleanly (6.4), `POST /api/tasks/{id}/stop`, which refuses the others too: Milestone decides who may). Read every 10 s while the tab is in sight (`GET /api/tasks`, the user's own login); after a 403 not again
 until the next sign-in. Escape
 closes the menu, then stops a running sequence, then the zoom, then the enlarged camera.
 

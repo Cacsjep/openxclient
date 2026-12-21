@@ -632,12 +632,23 @@ impl Inner {
         self.cameras.iter().filter(|c| seen.is_none_or(|s| s.cameras.contains(&c.id.to_lowercase()))).map(|c| self.row(c)).collect()
     }
 
-    fn recorder_out(&self, r: &Recorder, rows: &[DeviceRow]) -> RecorderOut {
+    /// `of`: the rows by their recording server (`by_recorder`), made once for all recording servers.
+    /// The rows of each recording server, in their order, under its id in small letters.
+    fn by_recorder(rows: &[DeviceRow]) -> HashMap<String, Vec<&DeviceRow>> {
+        let mut of: HashMap<String, Vec<&DeviceRow>> = HashMap::new();
+        for row in rows {
+            of.entry(row.recorder_id.to_ascii_lowercase()).or_default().push(row);
+        }
+        of
+    }
+
+    fn recorder_out(&self, r: &Recorder, of: &HashMap<String, Vec<&DeviceRow>>) -> RecorderOut {
         let live = self.rec.get(&r.id.to_lowercase());
         let state = live.and_then(|l| l.checked.as_ref()).and_then(|c| c.state.as_ref());
         let down = live.and_then(|l| l.shown_down().cloned());
         let known = r.enabled && self.token_error.is_none() && down.is_none();
-        let own = || rows.iter().filter(|row| row.recorder_id.eq_ignore_ascii_case(&r.id));
+        let mine = of.get(&r.id.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or_default();
+        let own = || mine.iter().copied();
         let streams = || own().filter_map(|row| self.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter());
         let bytes = || streams().map(|s| s.bps).sum::<u64>();
         // `RecordingStream` names the stream set up for recording, also while the camera records nothing (on motion,
@@ -670,7 +681,8 @@ impl Inner {
     /// read, and the figures and problems of those.
     fn system(&self, seen: Option<&Visible>) -> Value {
         let rows = self.rows(seen);
-        let recorders: Vec<RecorderOut> = self.recorders.iter().filter(|r| seen.is_none_or(|s| s.recorders.contains(&r.id.to_lowercase()))).map(|r| self.recorder_out(r, &rows)).collect();
+        let of = Self::by_recorder(&rows);
+        let recorders: Vec<RecorderOut> = self.recorders.iter().filter(|r| seen.is_none_or(|s| s.recorders.contains(&r.id.to_lowercase()))).map(|r| self.recorder_out(r, &of)).collect();
         let count = |state: CamState| rows.iter().filter(|r| r.state == state).count();
         json!({
             "at": self.at.unwrap_or_else(Utc::now).to_rfc3339(),
@@ -745,7 +757,8 @@ impl SysStatus {
             return None;
         }
         let rows = inner.rows(None);
-        let recorders = inner.recorders.iter().map(|r| inner.recorder_out(r, &rows)).collect();
+        let of = Inner::by_recorder(&rows);
+        let recorders = inner.recorders.iter().map(|r| inner.recorder_out(r, &of)).collect();
         let cameras = rows.into_iter().map(|row| {
             let streams = if row.bytes_per_second.is_some() { inner.dev.get(&row.id.to_lowercase()).and_then(|d| d.statistics.as_ref()).map(|s| s.streams.clone()).unwrap_or_default() } else { vec![] };
             (row, streams)
@@ -1062,16 +1075,14 @@ impl SysStatus {
 }
 
 /// Runs for as long as the service does. Nothing in a round is meant to panic; should one
-/// anyway, it is written down and the polling starts again, with nothing kept.
+/// anyway, the polling is started again (`log::background`), with nothing kept: what a round
+/// left half written under the lock is not read again.
 pub async fn run(app: Arc<AppState>) {
-    loop {
-        let of = app.clone();
-        let ended = tokio::spawn(async move { of.sysstatus.supervise(&of.conn, &of.recorders).await }).await;
-        crate::error!("the system status stopped unexpectedly and starts again {}", crate::log::kv("said", &ended.err().map(|e| e.to_string()).unwrap_or_default()));
+    if app.sysstatus.inner.is_poisoned() {
         *app.sysstatus.inner.lock().unwrap_or_else(|e| e.into_inner()) = Inner::default();
         app.sysstatus.inner.clear_poison();
-        tokio::time::sleep(Duration::from_secs(5)).await;
     }
+    app.sysstatus.supervise(&app.conn, &app.recorders).await
 }
 
 // ---------- the routes
@@ -1488,6 +1499,62 @@ mod tests {
         assert!(names(&status.devices(&ask(&[]).unwrap(), Some(&Visible::default()))).is_empty() && names(&status.hardware(None, Some(&Visible::default()))).is_empty());
         // An administrator: all of it.
         assert_eq!((&status.system(None)["counts"]["cameras"], names(&status.hardware(None, None)).len()), (&json!(7), 3));
+    }
+
+    /// How a recording server was summed up by going through every row for each figure: what `recorder_out` must still say.
+    fn by_scan(inner: &Inner, r: &Recorder, rows: &[DeviceRow]) -> RecorderOut {
+        let live = inner.rec.get(&r.id.to_lowercase());
+        let state = live.and_then(|l| l.checked.as_ref()).and_then(|c| c.state.as_ref());
+        let down = live.and_then(|l| l.shown_down().cloned());
+        let known = r.enabled && inner.token_error.is_none() && down.is_none();
+        let own = || rows.iter().filter(|row| row.recorder_id.eq_ignore_ascii_case(&r.id));
+        let streams = || own().filter_map(|row| inner.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter());
+        let bytes = || streams().map(|s| s.bps).sum::<u64>();
+        // `RecordingStream` names the stream set up for recording, also while the camera records nothing (on motion,
+        // say): only the cameras recording now count, else Recorded was Incoming wherever one stream serves both.
+        let recorded = || own().filter(|row| row.recording).filter_map(|row| inner.dev.get(&row.id.to_lowercase())?.statistics.as_ref()).flat_map(|s| s.streams.iter()).filter(|s| s.recording).map(|s| s.bps).sum::<u64>();
+        RecorderOut {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            host: r.host.clone(),
+            uri: r.uri.clone(),
+            version: r.version.clone(),
+            enabled: r.enabled,
+            ok: known && state.is_some_and(|s| s.ok()),
+            attach: state.map(|s| s.attach.clone()),
+            connection: state.map(|s| s.connection.clone()),
+            error: if !r.enabled { Some("Disabled in Milestone.".into()) } else { down.clone().or_else(|| inner.token_error.clone()) },
+            at: live.and_then(|l| l.checked.as_ref()).map(|c| c.at.to_rfc3339()),
+            cameras: own().count(),
+            cameras_online: own().filter(|row| row.state == CamState::Online).count(),
+            cameras_offline: own().filter(|row| row.state == CamState::Offline).count(),
+            bytes_per_second: known.then(bytes),
+            recorded_bytes_per_second: known.then(recorded),
+            storages: live.map(|l| l.storages.iter().map(|(s, archive)| storage_out(s, *archive, l.config.get(&s.id))).collect()).unwrap_or_default(),
+            storages_at: live.and_then(|l| l.storages_at).map(|t| t.to_rfc3339()),
+            unreachable: r.enabled && down.is_some(),
+        }
+    }
+
+    #[test]
+    fn a_recording_server_is_summed_up_from_its_own_rows_as_by_going_through_all() {
+        let status = filled();
+        let mut inner = status.inner.lock().unwrap();
+        // More recording servers, one written in capitals by its cameras, one that has none, and cameras of one nobody knows.
+        inner.recorders.push(recorder("r-two", "Rec two"));
+        inner.recorders.push(recorder("r-none", "Rec none"));
+        let mut rows = inner.rows(None);
+        let (door, gate) = (rows[0].clone(), rows[1].clone());
+        rows.push(DeviceRow { recorder_id: R1.to_uppercase(), ..door.clone() });
+        rows.push(DeviceRow { recorder_id: "R-Two".into(), ..door.clone() });
+        rows.push(DeviceRow { recorder_id: "r-two".into(), ..gate.clone() });
+        rows.push(DeviceRow { recorder_id: "nobody".into(), ..door });
+        rows.push(DeviceRow { recorder_id: String::new(), ..gate });
+        let of = Inner::by_recorder(&rows);
+        let (now, before): (Vec<String>, Vec<String>) = inner.recorders.iter().map(|r| (json!(inner.recorder_out(r, &of)).to_string(), json!(by_scan(&inner, r, &rows)).to_string())).unzip();
+        assert_eq!(now, before);
+        let cameras: Vec<u64> = now.iter().map(|one| serde_json::from_str::<Value>(one).unwrap()["cameras"].as_u64().unwrap()).collect();
+        assert_eq!(cameras, [0, 5, 2, 0], "{now:?}");
     }
 
     #[test]

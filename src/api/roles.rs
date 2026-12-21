@@ -41,6 +41,12 @@ pub(super) async fn remove_role_member(State(app): State<App>, Extension(Who(who
     let client = me.client.clone();
     let role = find_role(&app, &me, &role_id).await?;
     if let Some(member) = client.role_members(&role_id).await.map_err(gone("The role"))?.into_iter().find(|m| m.sid.eq_ignore_ascii_case(&sid)) {
+        // Without the rights of an administrator the service reads and writes only a part, and says nothing about the rest.
+        if role.role_type != "UserDefined" && service_login(&app).await.is(&member.account, &member.sid) {
+            let e = bad(format!("This is the login of the service itself. Outside the role '{}', OpenXClient could no longer work. Give the service another login under Connection first.", role.name));
+            note_refused(&app, &who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), &e);
+            return Err(e);
+        }
         let result = client.remove_role_member(&role_id, &member.id).await.map_err(gone("The role or the user"));
         note(&app, &who, "Removed from role", &format!("{} ← '{}'", member.display_name, role.name), &result);
         result?;
@@ -93,7 +99,48 @@ pub(super) async fn get_role(Extension(me): Extension<Me>, Path(id): Path<String
     Ok(Json(json!(me.client.role(&id).await.map_err(gone("The role"))?)))
 }
 
-pub(super) async fn update_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(mut r): Json<RoleDetails>) -> R {
+/// A save of the tab General: the role as it is to be, and beside it as the page had read it.
+#[derive(Deserialize)]
+pub(super) struct RoleChange {
+    #[serde(flatten)]
+    wanted: RoleDetails,
+    /// Without it (a page of before) the role is compared with what Milestone has now.
+    read: Option<RoleDetails>,
+}
+
+/// What Activity says of a save of a role: each thing that is written, old to new; the profiles by their names.
+async fn role_changes(client: &Milestone, write: &crate::milestone::RoleWrite, wanted: &RoleDetails, now: &RoleDetails) -> String {
+    let word = |on: bool| if on { "on" } else { "off" };
+    let mut said = vec![];
+    for (key, label, was, is) in [("name", "name", &now.name, &wanted.name), ("description", "description", &now.description, &wanted.description)] {
+        if write.patch.contains_key(key) {
+            said.push(format!("{label}: {} -> {}", json!(crate::models::cut(was, 200)), json!(crate::models::cut(is, 200))));
+        }
+    }
+    for (key, label, was, is) in [
+        ("allowSmartClientLogOn", "sign-in with Smart Client", now.allow_smart_client_log_on, wanted.allow_smart_client_log_on),
+        ("allowWebClientLogOn", "sign-in with Web Client", now.allow_web_client_log_on, wanted.allow_web_client_log_on),
+        ("allowMobileClientLogOn", "sign-in with Mobile", now.allow_mobile_client_log_on, wanted.allow_mobile_client_log_on),
+        ("dualAuthorizationRequired", "dual authorization", now.dual_authorization_required, wanted.dual_authorization_required),
+        ("makeUsersAnonymousDuringPTZSession", "anonymous during PTZ sessions", now.make_users_anonymous_during_ptz_session, wanted.make_users_anonymous_during_ptz_session),
+    ] {
+        if write.patch.contains_key(key) {
+            said.push(format!("{label}: {} -> {}", word(was), word(is)));
+        }
+    }
+    let profiles = [(write.patch.contains_key("roleDefaultTimeProfile"), "default time profile", "timeProfiles", &now.default_time_profile_id, &wanted.default_time_profile_id), (write.log_on_time, "sign-in allowed during", "timeProfiles", &now.log_on_time_profile_id, &wanted.log_on_time_profile_id), (write.client_profile, "Smart Client profile", "clientProfiles", &now.client_profile_id, &wanted.client_profile_id)];
+    for (_, label, resource, was, is) in profiles.into_iter().filter(|p| p.0) {
+        let names = client.named(resource).await.unwrap_or_default();
+        let name = |id: &str| if resource == "timeProfiles" && (id.is_empty() || [catalog::ALWAYS_TIME_PROFILE, catalog::NO_TIME_PROFILE].iter().any(|x| x.eq_ignore_ascii_case(id))) { Some("Always".to_string()) } else { names.iter().find(|n| n.id.eq_ignore_ascii_case(id)).map(|n| n.name.clone()) };
+        said.push(match (name(was), name(is)) {
+            (Some(was), Some(is)) => format!("{label}: {} -> {}", json!(was), json!(is)),
+            _ => format!("{label}: (changed)"),
+        });
+    }
+    said.join(", ")
+}
+
+pub(super) async fn update_role(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<String>, Json(RoleChange { wanted: mut r, read }): Json<RoleChange>) -> R {
     let id = role_id(&id)?;
     r.name = name_of(Some(&r.name), "A role", NAME_AT_MOST)?;
     let client = me.client.clone();
@@ -102,9 +149,15 @@ pub(super) async fn update_role(State(app): State<App>, Extension(Who(who)): Ext
         return Err(bad("The Administrators role cannot be edited."));
     }
     r.id = id.clone();
+    // Only what was changed in the page that saves: what somebody else set meanwhile stays.
+    let write = crate::milestone::RoleWrite::of(&r, Some(read.as_ref().unwrap_or(&before)), &before);
+    if write.is_empty() {
+        return Ok(Json(json!(before)));
+    }
+    let changes = role_changes(&client, &write, &r, &before).await;
     // Several requests (the role, its profiles): one that fails leaves the ones before it done.
-    let result = client.update_role(&r, Some(&before)).await.map_err(gone("The role"));
-    note(&app, &who, "Role updated", &format!("{}{}", if before.name == r.name { r.name.clone() } else { format!("{} → {}", before.name, r.name) }, if result.is_ok() { "" } else { ": not all of it was saved" }), &result);
+    let result = client.update_role(&r, &write).await.map_err(gone("The role"));
+    note(&app, &who, "Role updated", &format!("{}: {changes}{}", before.name, if result.is_ok() { "" } else { "; not all of it was saved" }), &result);
     app.conn.invalidate();
     result?;
     Ok(Json(json!(client.role(&id).await.map_err(gone("The role"))?)))
@@ -155,7 +208,7 @@ pub(super) async fn create_role(State(app): State<App>, Extension(Who(who)): Ext
         }
         let mut details = client.role(&id).await?;
         details.allow_smart_client_log_on = true;
-        client.update_role(&details, Some(&details)).await
+        client.update_role(&details, &crate::milestone::RoleWrite::of(&details, None, &details)).await
     }
     .await;
     let with = template.map(|t| format!(" (template: {}{})", t.name, if filled.is_ok() { "" } else { ", not applied completely: look at the role" })).unwrap_or_default();
@@ -203,7 +256,7 @@ pub(super) async fn get_overall(Extension(me): Extension<Me>, Path((id, ns)): Pa
         overall::READINGS.turn().await;
     }
     let Some(values) = me.client.overall(&id, &ns).await else { return Ok(Json(Value::Null)) };
-    let mut area = json!(OverallPermissions { namespace_id: ns.clone(), namespace_name: name, values });
+    let mut area = json!(OverallPermissions { namespace_id: ns.clone(), namespace_name: name, values, before: None });
     if plugin {
         // A plug-in names its permissions itself ("Manage" where a camera has "Edit").
         let shown = me.client.security_namespaces().await?.iter().find(|n| n.id.eq_ignore_ascii_case(&ns)).map(|n| n.shown.clone()).unwrap_or_default();
@@ -223,17 +276,22 @@ pub(super) async fn put_overall(State(app): State<App>, Extension(Who(who)): Ext
     let mut checked: Vec<(String, &str, BTreeMap<String, String>)> = vec![];
     for o in &changes {
         let name = area_name(&client, &o.namespace_id).await?.ok_or_else(|| bad("This security area is not known."))?;
-        let keys = client.overall_keys(&id, &o.namespace_id).await;
+        let (keys, now) = client.overall_keys(&id, &o.namespace_id).await;
         if keys.is_empty() {
             return Err(fail(StatusCode::BAD_GATEWAY, NO_KEYS));
         }
-        let mut values = BTreeMap::new();
+        // The task takes an area with its permissions: what the area has at this moment, with only what was changed
+        // in the page laid over it, so that what somebody else set meanwhile is not written back to what was shown.
+        let mut values = now.unwrap_or_default();
+        let was = |key: &str| o.before.as_ref().and_then(|b| b.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))).map(|(_, v)| v.as_str());
         for (key, value) in &o.values {
             let key = keys.iter().find(|k| k.eq_ignore_ascii_case(key)).ok_or_else(|| bad(format!("Milestone has no permission \"{}\" under {name}.", key.chars().take(64).collect::<String>())))?;
             if !matches!(value.as_str(), "Allow" | "Deny" | "None") {
                 return Err(bad("A permission is Allow, Deny or None."));
             }
-            values.insert(key.clone(), value.clone());
+            if was(key) != Some(value.as_str()) {
+                values.insert(key.clone(), value.clone());
+            }
         }
         checked.push((name, &o.namespace_id, values));
     }

@@ -776,7 +776,7 @@ export async function removeHardware(ids, { done = () => {} } = {}) {
   if (one) {
     const removed = await confirmDialog(`${one.name} is removed from Milestone, with all its devices.`, { title: `Remove “${one.name}”?`, ok: 'Remove', danger: true, wide: true, body, async run({ say }) {
       say('Milestone removes the hardware…');
-      await del(`hardware/${encodeURIComponent(one.id)}`);
+      await del(`hardware/${encodeURIComponent(one.id)}`, { name: one.name });
       notStarting(one.parts.flatMap(([, list]) => list.map((d) => d.id)));
       leave(one);
       say('Reading the tree…');
@@ -787,7 +787,7 @@ export async function removeHardware(ids, { done = () => {} } = {}) {
   }
   if (!(await confirmDialog(`${all.length} hardware are removed from Milestone, with all their devices.`, { title: `Remove ${all.length} hardware?`, ok: `Remove ${all.length} hardware`, danger: true, wide: true, body }))) return undefined;
   const { failed } = await progressDialog({ title: `Removing ${all.length} hardware`, items: all, name: (x) => x.name, doing: 'removing',
-    job: async (x) => { await del(`hardware/${encodeURIComponent(x.id)}`); leave(x); },
+    job: async (x) => { await del(`hardware/${encodeURIComponent(x.id)}`, { name: x.name }); leave(x); },
     after: ({ done: removed }) => hardwareChanged(() => removed.every((x) => !hardwareById(x.id))) });
   if (!failed.length) toast(`Removed ${all.length} hardware from Milestone`, { kind: 'ok' });
   return done();
@@ -1109,6 +1109,14 @@ export async function bulkRemoveFromGroup(kind, g, devices, { done = () => {} } 
 async function bulkEnable(list, on, { done = () => {} } = {}) {
   const items = list.map((n) => (n.kind === 'hardware' ? { id: n.hardware.id, name: n.hardware.name, hardware: true, path: `hardware/${n.hardware.id}` }
     : { id: deviceOf(n).id, name: deviceOf(n).name, hardware: false, devKind: kindOfNode(n), path: `devices/${kindOfNode(n)}/${deviceOf(n).id}` }));
+  // Several at once stop recording by one press: that is asked first, with their names.
+  const kinds = new Set(items.map((x) => (x.hardware ? 'hardware' : x.devKind)));
+  const [what, means] = kinds.size > 1 ? [`${items.length} items`, 'Nothing is recorded from them and Milestone does not use them until they are enabled again.']
+    : kinds.has('hardware') ? [`${items.length} hardware`, 'Their cameras and other devices stop recording until the hardware is enabled again.']
+      : kinds.has('cameras') ? [count('cameras', items.length), 'They stop recording and show no picture until they are enabled again.']
+        : [count([...kinds][0], items.length), 'Milestone does not use them until they are enabled again.'];
+  if (!on && items.length > 1 && !(await confirmDialog(means, { title: `Disable ${what}?`, ok: 'Disable', danger: true,
+    body: h('p', { class: 'ak-ask' }, `${items.slice(0, 10).map((x) => `“${x.name}”`).join(', ')}${items.length > 10 ? ` and ${items.length - 10} more` : ''}`) }))) return;
   const { failed } = await progressDialog({ title: `${on ? 'Enabling' : 'Disabling'} ${items.length}`, items, name: (x) => x.name, doing: on ? 'enabling' : 'disabling',
     job: async (x) => { await put(x.path, { enabled: on }); if (x.hardware || x.devKind === 'cameras') follow([x], on); },
     // The tree shows it before the dialog goes: every one of them that the tree has says what was set.
@@ -1144,7 +1152,7 @@ export function bulkActions(list, how = {}) {
     kind && inGroups && { label: `Add ${count(kind, n)} to a group…`, icon: 'folder', run: () => bulkAddToGroup(kind, list.map(deviceOf), null, how) },
     kind && group && inGroups && { label: `Remove ${count(kind, n)} from “${group.name}”`, icon: 'minus', run: () => bulkRemoveFromGroup(kind, group, list.map(deviceOf), how) },
     switched && edits && { label: `Enable ${n}`, icon: 'check', run: () => bulkEnable(list, true, how) },
-    switched && edits && { label: `Disable ${n}`, icon: 'pause', run: () => bulkEnable(list, false, how) },
+    switched && edits && { label: `Disable ${n}…`, icon: 'pause', run: () => bulkEnable(list, false, how) },
     hw && hwEdit && recorders.length > 1 && { label: `Move ${n} hardware…`, icon: 'server', run: moveAll },
     hw && hwEdit && { label: `Remove ${n} hardware…`, icon: 'trash', danger: true, run: () => removeHardware(list.map((x) => x.hardware.id), how) },
     groups && inGroups && { label: `Delete ${plural(n, 'group')}…`, icon: 'trash', danger: true, run: () => deleteGroups(list.map((x) => [x.devKind, x.devGroup]), how) },

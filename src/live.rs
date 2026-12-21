@@ -1074,7 +1074,7 @@ impl Live {
 
     /// Why this camera is served as pictures only, when it is.
     fn pictures_only(&self, camera: &str) -> Option<String> {
-        let mut pictures = self.pictures.lock().unwrap();
+        let mut pictures = self.pictures.lock().unwrap_or_else(|e| e.into_inner());
         pictures.retain(|_, (_, since)| since.elapsed() < PICTURES_FOR);
         pictures.get(camera).map(|(why, _)| why.clone())
     }
@@ -1091,7 +1091,7 @@ impl Live {
     /// The same for a device of another kind ("microphones"): ids are unique over all kinds.
     pub(crate) async fn place_of(&self, resource: &'static str, camera: &str) -> Result<Place, Problem> {
         let slot = {
-            let mut places = self.places.lock().unwrap();
+            let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
             // Those that are asked for right now stay, the others as long as what they hold counts.
             places.retain(|_, slot| Arc::strong_count(slot) > 1 || slot.try_lock().is_ok_and(|known| known.as_ref().is_some_and(|(_, at)| at.elapsed() < PLACE_FOR)));
             places.entry(camera.to_string()).or_default().clone()
@@ -1142,7 +1142,7 @@ impl Live {
 
     /// After a recording server could not be reached: where the camera is recorded is asked anew.
     pub(crate) fn forget(&self, camera: &str) {
-        self.places.lock().unwrap().remove(camera);
+        self.places.lock().unwrap_or_else(|e| e.into_inner()).remove(camera);
     }
 
     /// Asks the recording server how one camera is. Three seconds at most.
@@ -1230,7 +1230,7 @@ impl Live {
                 }
                 End::Fallback(why) => {
                     crate::warn!("live stream shows single pictures camera={camera} {}", crate::log::kv("said", &why));
-                    self.pictures.lock().unwrap().insert(camera.clone(), (why.clone(), Instant::now()));
+                    self.pictures.lock().unwrap_or_else(|e| e.into_inner()).insert(camera.clone(), (why.clone(), Instant::now()));
                     stream.fallback(&why);
                     std::future::pending::<()>().await;
                 }

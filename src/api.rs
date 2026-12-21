@@ -170,14 +170,25 @@ struct Own {
     /// The user's own token for recording servers (PTZ), and when a new one is asked for.
     /// With when it was got: many connections that were refused at once ask for one new token, not one each.
     vms: tokio::sync::Mutex<Option<(String, Instant, Instant)>>,
-    /// What the user may edit of each kind of thing, as Milestone last said, and until when it is kept.
-    may: tokio::sync::Mutex<Option<(Value, Instant)>>,
+    may: Mutex<MayKept>,
+}
+
+/// What the user may edit of each kind of thing.
+#[derive(Default)]
+struct MayKept {
+    /// As Milestone last said, and until when it is kept.
+    known: Option<(Value, Instant)>,
+    /// The reading under way, one at a time: it tells when it is over, with what it read in `known`.
+    reading: Option<tokio::sync::watch::Receiver<()>>,
 }
 
 /// How long what a user may edit is kept before Milestone is asked again, and how long the
-/// page waits for it at most: it comes with the session, which the page asks for all the time.
+/// page waits for it at most: it comes with the session, which the page asks for once a minute.
 const MAY_FOR: Duration = Duration::from_secs(60);
 const MAY_WITHIN: Duration = Duration::from_secs(5);
+/// The reading itself runs to its end behind that; this is where it is given up as "not known"
+/// (every request of it has the time limit of the client; a queue of them has this one).
+const MAY_READ_WITHIN: Duration = Duration::from_secs(120);
 
 /// Who is signed in, with the Milestone client of their own login: put on every request by the
 /// session check. The client (and with it the password) lives in memory as long as the session
@@ -251,7 +262,7 @@ impl Me {
             if now != me.own.admin.swap(now, std::sync::atomic::Ordering::Relaxed) {
                 // What was read as the one is not what the other may see.
                 *me.own.sight.lock().await = None;
-                *me.own.may.lock().await = None;
+                me.own.may.lock().unwrap_or_else(|e| e.into_inner()).known = None;
                 let what = match (now, said.is_ok()) {
                     (true, _) => "Milestone says this user is an administrator now",
                     (false, true) => "Milestone says this user is no longer an administrator",
@@ -267,7 +278,7 @@ impl Me {
     /// (`ask_admin_again`), as a request would: a socket alone must not keep rights that are gone.
     pub(crate) fn still_signed_in(&self, app: &App, token: Option<&str>) -> bool {
         self.ask_admin_again(app);
-        token.is_some_and(|t| app.sessions.lock().unwrap().get(t).is_some_and(|s| !s.over(Instant::now())))
+        token.is_some_and(|t| app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(t).is_some_and(|s| !s.over(Instant::now())))
     }
 
     /// The token recording servers take from this user: asked for with the user's own login
@@ -331,22 +342,55 @@ impl Me {
     /// administrator may all of it and is not asked about. Asked with the user's own login, kept
     /// for a minute; never a failure of whatever asked for it. `addHardware`: whether Milestone
     /// lets the user add hardware to a recording server (Read and "Manage hardware" of one).
-    /// A Milestone that gave no answer in time is not asked again for a quarter of a minute:
-    /// the page asks for its session all the time, and each asking would wait the whole time.
+    /// Whoever asks waits `MAY_WITHIN` and gets "not known" when Milestone is slower; the reading
+    /// goes on to its end and the next asking has what it read.
     async fn may(&self) -> Value {
         if self.admin {
             return crate::milestone::MAY.iter().map(|what| (what.to_string(), json!(true))).collect::<serde_json::Map<_, _>>().into();
         }
-        let mut kept = self.own.may.lock().await;
-        if let Some((may, _)) = kept.as_ref().filter(|(_, until)| Instant::now() < *until) {
-            return may.clone();
-        }
-        let (may, good_for) = match tokio::time::timeout(MAY_WITHIN, self.client.may_edit()).await {
-            Ok(said) => (Value::Object(said.into_iter().map(|(kind, may)| (kind.to_string(), json!(may))).collect()), MAY_FOR),
-            Err(_) => (crate::milestone::MAY.iter().map(|what| (what.to_string(), Value::Null)).collect::<serde_json::Map<_, _>>().into(), SIGHT_RETRY),
+        let client = self.client.clone();
+        self.may_read(async move { Value::Object(client.may_edit().await.into_iter().map(|(kind, may)| (kind.to_string(), json!(may))).collect()) }).await
+    }
+
+    /// What is kept of `read`, or `read` itself: one at a time per session, started by whoever asks
+    /// first and never ended by an asking that stops waiting. What it read is kept for a minute; a
+    /// reading given up after `MAY_READ_WITHIN` is "not known" for a quarter of a minute. A session
+    /// that is over by then gets nothing: what was kept of it is gone with it.
+    async fn may_read(&self, read: impl std::future::Future<Output = Value> + Send + 'static) -> Value {
+        let unknown = || -> Value { crate::milestone::MAY.iter().map(|what| (what.to_string(), Value::Null)).collect::<serde_json::Map<_, _>>().into() };
+        let mut over = {
+            let mut kept = self.own.may.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((may, _)) = kept.known.as_ref().filter(|(_, until)| Instant::now() < *until) {
+                return may.clone();
+            }
+            // A reading that died tells nothing any more: it counts as none.
+            match kept.reading.as_ref().filter(|under_way| under_way.has_changed().is_ok()) {
+                Some(under_way) => under_way.clone(),
+                None => {
+                    let (tell, over) = tokio::sync::watch::channel(());
+                    kept.reading = Some(over.clone());
+                    let own = Arc::downgrade(&self.own);
+                    crate::log::spawn(async move {
+                        let said = tokio::time::timeout(MAY_READ_WITHIN, read).await;
+                        if let Some(own) = own.upgrade() {
+                            let mut kept = own.may.lock().unwrap_or_else(|e| e.into_inner());
+                            kept.reading = None;
+                            kept.known = Some(match said {
+                                Ok(may) => (may, Instant::now() + MAY_FOR),
+                                Err(_) => (unknown(), Instant::now() + SIGHT_RETRY),
+                            });
+                        }
+                        drop(tell);
+                    });
+                    over
+                }
+            }
         };
-        *kept = Some((may.clone(), Instant::now() + good_for));
-        may
+        // The end of the reading closes the channel: that is the news waited for.
+        if tokio::time::timeout(MAY_WITHIN, over.changed()).await.is_err() {
+            return unknown();
+        }
+        self.own.may.lock().unwrap_or_else(|e| e.into_inner()).known.as_ref().map(|(may, _)| may.clone()).unwrap_or_else(unknown)
     }
 
     async fn roles(&self, app: &AppState) -> Result<Vec<MilestoneRole>, MsError> {
@@ -410,7 +454,7 @@ impl AppState {
     /// How many people are signed in now: each counted once, however many sessions they have.
     pub fn people(&self) -> usize {
         let now = Instant::now();
-        self.sessions.lock().unwrap().values().filter(|s| !s.over(now)).map(|s| s.me.user.to_lowercase()).collect::<std::collections::HashSet<_>>().len()
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|s| !s.over(now)).map(|s| s.me.user.to_lowercase()).collect::<std::collections::HashSet<_>>().len()
     }
 }
 
@@ -679,7 +723,7 @@ mod cookie_tests {
 fn drop_expired(app: &AppState) {
     let mut ended = vec![];
     {
-        let mut sessions = app.sessions.lock().unwrap();
+        let mut sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         sessions.retain(|_, s| {
             let over = s.over(now);
@@ -698,7 +742,7 @@ fn drop_expired(app: &AppState) {
 fn session_me(app: &AppState, headers: &HeaderMap) -> Option<Me> {
     let token = cookie(headers)?;
     drop_expired(app);
-    app.sessions.lock().unwrap().get_mut(&token).map(|session| {
+    app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&token).map(|session| {
         session.until = Instant::now() + if session.remember { REMEMBERED_FOR } else { SESSION_FOR };
         // The rights as Milestone last said, not as they were at the sign-in.
         Me { admin: session.me.is_admin(), ..session.me.clone() }
@@ -707,7 +751,7 @@ fn session_me(app: &AppState, headers: &HeaderMap) -> Option<Me> {
 
 /// Ends the session of a request whose user Milestone no longer lets in.
 fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
-    let gone = cookie(headers).and_then(|token| app.sessions.lock().unwrap().remove(&token)).is_some();
+    let gone = cookie(headers).and_then(|token| app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token)).is_some();
     if gone {
         app.store.audit(&me.user, "Signed out", "Milestone no longer accepts this login", false);
     }
@@ -734,7 +778,7 @@ const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone m
 /// Whether `name` is the account of someone the service knows: a user Milestone lists, or who is
 /// signed in. Only such a name is written into the log when a sign-in is refused.
 async fn known_name(app: &AppState, name: &str) -> bool {
-    let signed_in = app.sessions.lock().unwrap().values().any(|s| s.me.user.eq_ignore_ascii_case(name.trim()));
+    let signed_in = app.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s.me.user.eq_ignore_ascii_case(name.trim()));
     signed_in || app.conn.knows_account(name).await
 }
 
@@ -896,15 +940,18 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     } else {
         crate::log::Level::Info
     };
-    // Refusals of somebody who is not signed in are written a few per address and minute, then
-    // counted: whoever sends them in thousands must not push the history out of the log.
-    let written = if me.is_none() && (400..500).contains(&status) { app.signins.refusal_written(&peer, Instant::now()) } else { Some(0) };
-    if let Some(skipped) = written.filter(|skipped| *skipped > 0) {
-        line.push_str(&format!(" refused_before_and_not_written={skipped}"));
-    }
     // The Log page reads the log every few seconds: at Detailed these lines would be most of what it shows.
     let itself = level == crate::log::Level::Debug && matches!(path.as_str(), "/api/log" | "/api/log/settings");
-    if written.is_some() && !itself && crate::log::on(level, "api") {
+    let wanted = !itself && crate::log::on(level, "api");
+    // The lines of requests that came without somebody signed in (whatever their status: a refusal, a
+    // fault that can be provoked, and what is answered to anybody, the sign-in itself included) are
+    // written a few per address and minute, then counted: whoever sends them in thousands must not
+    // push the history out of the log. The next line that is written says how many got none.
+    let written = if wanted && me.is_none() { app.signins.unsigned_written(&peer, Instant::now()) } else { Some(0) };
+    if let Some(skipped) = written.filter(|skipped| *skipped > 0) {
+        line.push_str(&format!(" unsigned_before_and_not_written={skipped}"));
+    }
+    if wanted && written.is_some() {
         crate::log::with(rid.clone(), async { crate::log::emit(level, "api", &line) }).await;
     }
     let mut response = if socket { response } else { without_os_errors(response).await };
@@ -939,10 +986,12 @@ async fn without_os_errors(response: Response) -> Response {
     Response::from_parts(parts, axum::body::Body::from(clean))
 }
 
-/// How much of an address the log shows, and how many refusals of one address that is not
-/// signed in it writes in a minute.
+/// How much of an address the log shows, and how many lines of requests without a sign-in it
+/// writes of one address in a minute, and of how many addresses at once it keeps count (the
+/// ones beyond share one count: an IPv6 host has addresses without end).
 const PATH_SHOWN: usize = 200;
-const REFUSALS_PER_MINUTE: u32 = 10;
+const UNSIGNED_PER_MINUTE: u32 = 10;
+const UNSIGNED_ADDRESSES: usize = 10_000;
 
 /// On every answer: the type that is said is the type that is meant. No
 /// `Strict-Transport-Security`: a browser holds that for the whole host name on every port, and
@@ -1198,7 +1247,7 @@ fn hourly(half_minutes: &mut u32) -> bool {
 }
 
 fn stored(app: &AppState) -> bool {
-    app.store.connection().is_some()
+    app.store.has_connection()
 }
 
 /// The cookie of a session. Remembered, it stays for 30 days; otherwise it goes with the browser.
@@ -1243,7 +1292,7 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         "why": why,
     }));
     // A remembered session is used: its cookie lasts 30 days from now again.
-    let remembered = token.filter(|t| me.is_some() && app.sessions.lock().unwrap().get(t).is_some_and(|s| s.remember));
+    let remembered = token.filter(|t| me.is_some() && app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(t).is_some_and(|s| s.remember));
     match remembered {
         Some(token) => ([(header::SET_COOKIE, session_cookie(&app, &token, true))], body).into_response(),
         None => body.into_response(),
@@ -1292,13 +1341,13 @@ const PASSWORD_AT_MOST: usize = 1024;
 pub struct SignIns {
     tried: Mutex<HashMap<String, (u32, Instant)>>,
     at_once: tokio::sync::Semaphore,
-    /// Per address that is not signed in: the minute, the refusals written in it, the ones not written.
-    refused: Mutex<HashMap<String, (Instant, u32, u64)>>,
+    /// Per address, of its requests without a sign-in: the minute, the lines written in it, the ones not written.
+    unsigned: Mutex<HashMap<String, (Instant, u32, u64)>>,
 }
 
 impl Default for SignIns {
     fn default() -> SignIns {
-        SignIns { tried: Default::default(), at_once: tokio::sync::Semaphore::new(SIGN_INS_AT_ONCE), refused: Default::default() }
+        SignIns { tried: Default::default(), at_once: tokio::sync::Semaphore::new(SIGN_INS_AT_ONCE), unsigned: Default::default() }
     }
 }
 
@@ -1347,22 +1396,24 @@ impl SignIns {
         }
     }
 
-    /// Whether the refusal of a request from `peer`, which is not signed in, gets its line: with
-    /// how many before it got none. Ten a minute per address are written.
-    fn refusal_written(&self, peer: &str, now: Instant) -> Option<u64> {
-        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
-        if refused.len() > 10_000 {
-            let unsaid: u64 = Self::forget_refusals(&mut refused, now).iter().map(|(_, skipped)| skipped).sum();
+    /// Whether a request from `peer` that came without a sign-in gets its line: with how many
+    /// before it got none. Ten a minute per address are written.
+    fn unsigned_written(&self, peer: &str, now: Instant) -> Option<u64> {
+        let mut unsigned = self.unsigned.lock().unwrap_or_else(|e| e.into_inner());
+        if unsigned.len() >= UNSIGNED_ADDRESSES {
+            let unsaid: u64 = Self::forget_unsigned(&mut unsigned, now).iter().map(|(_, skipped)| skipped).sum();
             if unsaid > 0 {
-                crate::warn!("refusals of who is not signed in that got no line of their own peer=(many) count={unsaid}");
+                crate::warn!("requests of who is not signed in that got no line of their own peer=(many) count={unsaid}");
             }
         }
-        let entry = refused.entry(peer.to_string()).or_insert((now, 0, 0));
+        // Still full of addresses of this minute: the ones not among them are counted as one.
+        let peer = if unsigned.len() >= UNSIGNED_ADDRESSES && !unsigned.contains_key(peer) { "(others)" } else { peer };
+        let entry = unsigned.entry(peer.to_string()).or_insert((now, 0, 0));
         if now.saturating_duration_since(entry.0) >= Duration::from_secs(60) {
             *entry = (now, 0, entry.2);
         }
         entry.1 += 1;
-        if entry.1 > REFUSALS_PER_MINUTE {
+        if entry.1 > UNSIGNED_PER_MINUTE {
             entry.2 += 1;
             return None;
         }
@@ -1371,15 +1422,15 @@ impl SignIns {
 
     fn forget_old(&self, now: Instant) {
         self.tried.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, since)| now.saturating_duration_since(*since) < Duration::from_secs(60));
-        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
-        Self::forget_refusals(&mut refused, now).into_iter().for_each(|(peer, skipped)| crate::warn!("refusals of who is not signed in that got no line of their own {} count={skipped}", crate::log::kv("peer", &peer)));
+        let mut unsigned = self.unsigned.lock().unwrap_or_else(|e| e.into_inner());
+        Self::forget_unsigned(&mut unsigned, now).into_iter().for_each(|(peer, skipped)| crate::warn!("requests of who is not signed in that got no line of their own {} count={skipped}", crate::log::kv("peer", &peer)));
     }
 
-    /// Drops the addresses whose minute is over and gives those that still had refusals nobody
-    /// was told of, with how many: said here, because the address may never be refused again.
-    fn forget_refusals(refused: &mut HashMap<String, (Instant, u32, u64)>, now: Instant) -> Vec<(String, u64)> {
+    /// Drops the addresses whose minute is over and gives those that still had lines nobody
+    /// was told of, with how many: said here, because the address may never ask again.
+    fn forget_unsigned(unsigned: &mut HashMap<String, (Instant, u32, u64)>, now: Instant) -> Vec<(String, u64)> {
         let mut unsaid = vec![];
-        refused.retain(|peer, (since, _, skipped)| {
+        unsigned.retain(|peer, (since, _, skipped)| {
             let keep = now.saturating_duration_since(*since) < Duration::from_secs(60);
             if !keep && *skipped > 0 {
                 unsaid.push((peer.clone(), *skipped));
@@ -1574,7 +1625,7 @@ fn new_password_first(mut e: ApiError) -> ApiError {
 async fn set_own_password(app: App, name: String, password: zeroize::Zeroizing<String>) -> Result<(), ApiError> {
     let service = app.conn.client().ok_or_else(|| fail(StatusCode::BAD_GATEWAY, "The service is not connected to Milestone, so the new password cannot be set here now"))?;
     // The service would go on with the old one and stand still.
-    if app.conn.settings().is_some_and(|s| s.username.eq_ignore_ascii_case(&name)) {
+    if service_login(&app).await.is(&name, "") {
         return Err(bad("This is the login of the service itself. Set its new password in a client of Milestone, then under Connection."));
     }
     let (sid, enabled) = service.basic_user_named(&name).await?.ok_or_else(|| fail(StatusCode::NOT_FOUND, "This user is gone"))?;
@@ -1590,7 +1641,7 @@ async fn set_own_password(app: App, name: String, password: zeroize::Zeroizing<S
     let cleared = service.update_basic_user(&sid, &json!({ "forcePasswordChange": false })).await.map_err(ApiError::from);
     let said = if cleared.is_ok() { format!("{name}; new password at the next sign-in: on -> off (password changed)") } else { format!("{name} (password changed, but Milestone still asks for a new one)") };
     note(&app, &name, "Basic user updated", &said, &cleared);
-    app.conn.invalidate();
+    // No `invalidate`: a password and the wish for a new one are in nothing that is kept (2.9).
     cleared.map_err(|mut e| {
         e.1["error"] = json!(format!("The new password is set, but Milestone still asks for another one. {}", e.1["error"].as_str().unwrap_or_default()));
         e
@@ -1680,7 +1731,7 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
     let token = format!("{}{}{}", RUN.as_str(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let me = Me::new(name.clone(), sid, admin, Arc::new(client));
     {
-        let mut sessions = app.sessions.lock().unwrap();
+        let mut sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         // Another server was set meanwhile (`put_connection`, which ends every session after it):
         // what the server before said about this user counts for nothing there.
         if !known_server(app).is_some_and(|k| k.server_url.eq_ignore_ascii_case(server)) {
@@ -1728,7 +1779,7 @@ async fn tour_shown(State(app): State<App>, Extension(Who(who)): Extension<Who>)
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     if let Some(token) = cookie(&headers) {
-        let gone = app.sessions.lock().unwrap().remove(&token);
+        let gone = app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token);
         if let Some(session) = gone {
             app.store.audit(&session.me.user, "Signed out", "", true);
         }
@@ -1764,8 +1815,8 @@ fn status_of(app: &AppState) -> Value {
         "portMissed": app.place.port.missed(),
         // Another number: a page reads its data again (the shifts, a write through the service, what Milestone announced, our own things).
         "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed) + app.conn.changes() + app.store.changes(),
-        "lastReconcile": app.worker.last_run.read().unwrap().map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
-        "nextScheduledChange": app.worker.next_change.read().unwrap().map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
+        "lastReconcile": app.worker.last_run.read().unwrap_or_else(|e| e.into_inner()).map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
+        "nextScheduledChange": app.worker.next_change.read().unwrap_or_else(|e| e.into_inner()).map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
         "now": now().format("%Y-%m-%dT%H:%M:%S").to_string(),
     })
 }
@@ -1829,7 +1880,7 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     // The service is at the new server from here on, also when the settings cannot be kept.
     if moved {
         app.external.forget();
-        app.sessions.lock().unwrap().clear();
+        app.sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     app.store.audit(&who, "Settings", &format!("Connection set to {} as {}{}", cs.server_url, cs.username, if moved { ". Another server: everyone has to sign in again" } else { "" }), true);
@@ -1909,9 +1960,38 @@ pub(crate) fn name_of(asked: Option<&str>, what: &str, most: usize) -> Result<St
     Ok(name.to_string())
 }
 
+/// The login of the service, as it is found again among the users of Milestone: by the name the
+/// connection keeps and by the SID the service's own token names (empty while it has none).
+pub(crate) struct ServiceLogin {
+    name: String,
+    sid: String,
+}
+
+impl ServiceLogin {
+    /// `name`: of a basic user, or as a role lists its member (`[BASIC]\name`, `DOMAIN\name`). Either
+    /// one that fits says yes: a Windows account is kept under a name Milestone may write differently.
+    pub(crate) fn is(&self, name: &str, sid: &str) -> bool {
+        const BASIC: &str = "[basic]\\";
+        let name = name.trim();
+        let name = name.get(..BASIC.len()).filter(|start| start.eq_ignore_ascii_case(BASIC)).and_then(|_| name.get(BASIC.len()..)).unwrap_or(name);
+        (!name.is_empty() && self.name.eq_ignore_ascii_case(name)) || (!sid.trim().is_empty() && self.sid.eq_ignore_ascii_case(sid.trim()))
+    }
+}
+
+/// Who the service itself is at Milestone. The one way to recognise its login before a write that
+/// would lock it out.
+pub(crate) async fn service_login(app: &AppState) -> ServiceLogin {
+    let name = app.conn.settings().map(|s| s.username.trim().to_string()).unwrap_or_default();
+    let sid = match app.conn.client() {
+        Some(service) => service.token(false).await.ok().and_then(|token| crate::milestone::claims_of(&token)["sub"].as_str().map(str::to_string)).unwrap_or_default(),
+        None => String::new(),
+    };
+    ServiceLogin { name, sid }
+}
+
 /// The name of a basic user for Activity, where the id says nothing to who reads it later.
 async fn basic_user_name(me: &Me, sid: &str) -> String {
-    me.client.item("basicUsers", sid).await.ok().and_then(|u| u["name"].as_str().map(str::to_string)).unwrap_or_else(|| sid.to_string())
+    me.client.item("basicUsers", &sid.to_lowercase()).await.ok().and_then(|u| u["name"].as_str().map(str::to_string)).unwrap_or_else(|| sid.to_string())
 }
 
 async fn create_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Json(req): Json<BasicUser>) -> R {
@@ -1942,19 +2022,26 @@ async fn get_basic_user(Extension(me): Extension<Me>, Path(sid): Path<String>) -
 async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>, Json(req): Json<BasicUser>) -> R {
     let sid = user_id(&sid)?;
     let client = me.client.clone();
+    let password = req.password.filter(|p| !p.is_empty());
     let (name, must_before) = match client.basic_user(&sid).await {
         Ok((name, _, must)) if !name.is_empty() => (name, must),
-        // Without the name nobody can say whether it is the login of the service: the flag is not set then.
-        Err(e) if req.must_change == Some(true) => return Err(gone("This user")(e)),
-        _ if req.must_change == Some(true) => return Err(bad("Milestone did not say who this user is, so nothing was changed.")),
+        // Without the name nobody can say whether it is the login of the service: neither the flag nor a password is set then.
+        Err(e) if req.must_change == Some(true) || password.is_some() => return Err(gone("This user")(e)),
+        _ if req.must_change == Some(true) || password.is_some() => return Err(bad("Milestone did not say who this user is, so nothing was changed.")),
         _ => (sid.clone(), false),
     };
+    let service = service_login(&app).await;
+    // The service would go on with the old password and stand still.
+    if password.is_some() && service.is(&name, &sid) {
+        let e = bad("This is the login of the service itself. Change its password in Management Client, then enter it under Connection.");
+        note_refused(&app, &who, "Basic user updated", &name, &e);
+        return Err(e);
+    }
     let mut changes = json!({ "description": req.description });
     let mut flag = String::new();
     if let Some(must) = req.must_change {
         // With the flag on Milestone gives no token: the service would stand still, and whoever asks would be out.
-        let own = app.conn.settings().map(|s| s.username).unwrap_or_default();
-        if must && name.eq_ignore_ascii_case(&own) {
+        if must && service.is(&name, &sid) {
             return Err(bad("This is the login of the service itself. If it had to set a new password, OpenXClient could no longer work."));
         }
         if must && name.eq_ignore_ascii_case(&who) {
@@ -1968,7 +2055,6 @@ async fn update_basic_user(State(app): State<App>, Extension(Who(who)): Extensio
     }
     // Two requests: Activity says how far it got, also when the second one failed.
     let described = client.update_basic_user(&sid, &changes).await;
-    let password = req.password.filter(|p| !p.is_empty());
     let changed = match (&described, &password) {
         (Ok(()), Some(p)) => Some(client.set_basic_user_password(&sid, p).await),
         _ => None,
@@ -2003,8 +2089,7 @@ async fn set_basic_user_enabled(State(app): State<App>, Extension(Who(who)): Ext
         return Err(conflict(format!("{name} is on a work schedule: its shifts decide when it can log in. Take it off the work schedule first.")));
     }
     if !req.enabled {
-        let own = app.conn.settings().map(|s| s.username.to_lowercase()).unwrap_or_default();
-        if name.to_lowercase() == own {
+        if service_login(&app).await.is(name, &sid) {
             return Err(bad("This is the login of the service itself. Deactivated, OpenXClient could no longer work."));
         }
         if name.eq_ignore_ascii_case(&who) {
@@ -2491,6 +2576,18 @@ async fn hardware_password(State(app): State<App>, Extension(Who(who)): Extensio
 async fn delete_basic_user(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(sid): Path<String>) -> R {
     let sid = user_id(&sid)?;
     let name = basic_user_name(&me, &sid).await;
+    let refused = if service_login(&app).await.is(&name, &sid) {
+        Some("This is the login of the service itself. Deleted, OpenXClient could no longer work. Give the service another login under Connection first.")
+    } else if name.eq_ignore_ascii_case(&who) || sid.eq_ignore_ascii_case(me.sid()) {
+        Some("You cannot delete the user you are signed in with.")
+    } else {
+        None
+    };
+    if let Some(why) = refused {
+        let e = bad(why);
+        note_refused(&app, &who, "Basic user deleted", &name, &e);
+        return Err(e);
+    }
     let started = match me.client.delete_basic_user(&sid).await {
         Ok(started) => started,
         Err(e) => {
@@ -3056,7 +3153,12 @@ async fn client_log(request: Request) -> R {
 async fn audit(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
     let take = q.get("take").and_then(|t| t.parse().ok()).unwrap_or(100u32).clamp(1, 500);
     let page = q.get("page").and_then(|t| t.parse().ok()).unwrap_or(0u32);
-    let (rows, total) = app.store.audit_page(q.get("q").map(String::as_str).unwrap_or(""), page.saturating_mul(take), take);
+    let (store, search) = (app.store.clone(), q.get("q").cloned().unwrap_or_default());
+    // A search looks through the whole table: not in the thread of the requests.
+    let (rows, total) = tokio::task::spawn_blocking(move || store.audit_page(&search, page.saturating_mul(take), take)).await.unwrap_or_else(|e| {
+        crate::error!("the activity could not be read {}", crate::log::kv("said", &e.to_string()));
+        (vec![], 0)
+    });
     Json(json!({ "rows": rows, "total": total, "page": page, "take": take }))
 }
 
@@ -4080,17 +4182,47 @@ mod tests {
         // Each address gave one line at most ten times a minute; the rest is counted, not written.
         let signins = SignIns::default();
         let now = Instant::now();
-        let written: Vec<Option<u64>> = (0..25).map(|_| signins.refusal_written("203.0.113.7", now)).collect();
+        let written: Vec<Option<u64>> = (0..25).map(|_| signins.unsigned_written("203.0.113.7", now)).collect();
         assert!(written[..10].iter().all(|w| *w == Some(0)) && written[10..].iter().all(Option::is_none));
-        assert_eq!((signins.refusal_written("203.0.113.8", now), signins.refusal_written("203.0.113.7", now + Duration::from_secs(61))), (Some(0), Some(15)));
-        // An address that is never refused again has its count said when it is forgotten, and is forgotten.
+        assert_eq!((signins.unsigned_written("203.0.113.8", now), signins.unsigned_written("203.0.113.7", now + Duration::from_secs(61))), (Some(0), Some(15)));
+        // An address that never asks again has its count said when it is forgotten, and is forgotten.
         let gone = SignIns::default();
-        (0..25).for_each(|_| { gone.refusal_written("203.0.113.9", now); });
-        gone.refusal_written("203.0.113.10", now);
-        let mut refused = gone.refused.lock().unwrap();
-        assert!(SignIns::forget_refusals(&mut refused, now + Duration::from_secs(30)).is_empty() && refused.len() == 2);
-        assert_eq!(SignIns::forget_refusals(&mut refused, now + Duration::from_secs(61)), [("203.0.113.9".to_string(), 15)]);
+        (0..25).for_each(|_| { gone.unsigned_written("203.0.113.9", now); });
+        gone.unsigned_written("203.0.113.10", now);
+        let mut refused = gone.unsigned.lock().unwrap();
+        assert!(SignIns::forget_unsigned(&mut refused, now + Duration::from_secs(30)).is_empty() && refused.len() == 2);
+        assert_eq!(SignIns::forget_unsigned(&mut refused, now + Duration::from_secs(61)), [("203.0.113.9".to_string(), 15)]);
         assert!(refused.is_empty());
+        drop(refused);
+        // More addresses in one minute than are kept count of: the ones beyond share one count, and the map stays as large.
+        let many = SignIns::default();
+        (0..UNSIGNED_ADDRESSES + 500).for_each(|n| { many.unsigned_written(&format!("2001:db8::{n:x}"), now); });
+        assert_eq!(many.unsigned.lock().unwrap().len(), UNSIGNED_ADDRESSES + 1);
+        assert_eq!(many.unsigned.lock().unwrap().get("(others)").map(|o| (o.1, o.2)), Some((500, 490)));
+    }
+
+    #[tokio::test]
+    async fn requests_without_a_sign_in_get_a_few_lines_a_minute_whatever_they_are_answered() {
+        let fake = fake_milestone();
+        let (app, at) = served("unsigned", Some(&fake.base), true).await;
+        let lines = |of: &str| crate::log::seen().iter().filter(|l| l.contains(of)).cloned().collect::<Vec<_>>();
+        // Answered 200 to anybody, a thousand times from one address: ten lines, the rest is counted.
+        for _ in 0..1000 {
+            assert_eq!(ask(at, "GET", "/api/signin/providers?probe=unsigned-17", &[], "").await.0, 200);
+        }
+        assert_eq!(lines("/api/signin/providers?probe=unsigned-17").len(), UNSIGNED_PER_MINUTE as usize);
+        // Who is signed in is written every time, and nothing of the others is counted on those lines.
+        let admin = [("Cookie", "oxc_session=tok")];
+        for _ in 0..30 {
+            assert_eq!(ask(at, "GET", "/api/audit?probe=signed-17", &admin, "").await.0, 200);
+        }
+        let signed = lines("/api/audit?probe=signed-17");
+        assert!(signed.len() == 30 && !signed.iter().any(|l| l.contains("before_and_not_written")), "{}", signed.len());
+        // The count is said with the next line that is written of the address: after its minute.
+        app.signins.unsigned.lock().unwrap().values_mut().for_each(|of| of.0 -= Duration::from_secs(61));
+        assert_eq!(ask(at, "GET", "/api/signin/providers?probe=later-17", &[], "").await.0, 200);
+        let later = lines("/api/signin/providers?probe=later-17");
+        assert!(later.len() == 1 && later[0].trim_end().ends_with(" unsigned_before_and_not_written=990"), "{later:?}");
     }
 
     #[tokio::test]
@@ -4927,8 +5059,10 @@ mod tests {
         // Milestone's reason is said, without the password it repeats, and the fields stay.
         let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "Weak-Secret-8820")).await;
         assert!(status == 400 && said["newPassword"] == true && said["error"].as_str().unwrap().contains("too weak") && !said.to_string().contains("8820"), "{status} {said}");
+        let read_at = app.conn.changes();
         let (status, said, cookie) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "Fresh-Secret-8821")).await;
         assert!(status == 200 && said["user"] == "sub" && cookie.is_some(), "{status} {said}");
+        assert_eq!(app.conn.changes(), read_at, "a new password of one's own is in nothing that is kept: nothing is read again for it");
         assert_eq!(*fake.written.lock().unwrap(), [json!(["service", "basicUsers/s-sub?task=ChangePasswordBasicUser", { "password": "Fresh-Secret-8821" }]), json!(["service", "basicUsers/s-sub", { "forcePasswordChange": false }])]);
         let entries: Vec<(String, String, bool)> = app.store.audit_page("Basic user updated", 0, 5).0.into_iter().map(|a| (a.user, a.detail, a.success)).collect();
         assert_eq!(entries[0], ("sub".into(), "sub; new password at the next sign-in: on -> off (password changed)".into(), true));
@@ -4965,6 +5099,135 @@ mod tests {
         // Nothing said about it: nothing is sent about it.
         assert_eq!(ask(at, "PUT", &user(2), &me, "{\"description\":\"y\"}").await.0, 200);
         assert_eq!(*fake.written.lock().unwrap(), [json!({ "description": "x", "forcePasswordChange": true }), json!({ "description": "y" })]);
+    }
+
+    #[tokio::test]
+    async fn the_login_of_the_service_is_not_deleted_given_a_password_or_taken_out_of_the_administrators() {
+        let fake = fake_milestone();
+        let (app, at) = served("ownlogin", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let me = [("Cookie", cookie.as_str()), ("Content-Type", "application/json")];
+        // The last digit chooses the user of the stand-in: 0 the service, 1 who asks, 2 another one, 9 one that cannot be read.
+        let user = |n: u8| format!("/api/basicusers/S-1-5-21-1-2-3-{n}");
+        let (status, said) = ask(at, "PUT", &user(0), &me, "{\"description\":\"x\",\"password\":\"Other-Secret-8831\"}").await;
+        assert_eq!((status, said.as_str()), (400, "This is the login of the service itself. Change its password in Management Client, then enter it under Connection."));
+        // Who it is cannot be read: it may be the login of the service.
+        assert_eq!(ask(at, "PUT", &user(9), &me, "{\"description\":\"x\",\"password\":\"Other-Secret-8831\"}").await.0, 403);
+        for (n, why) in [(0, "This is the login of the service itself. Deleted, OpenXClient could no longer work."), (1, "You cannot delete the user you are signed in with.")] {
+            let (status, said) = ask(at, "DELETE", &user(n), &me, "").await;
+            assert!(status == 400 && said.starts_with(why), "{status} {said}");
+        }
+        let (status, said) = ask(at, "DELETE", &format!("/api/roles/{ADMINS}/members/S-service"), &me, "").await;
+        assert!(status == 400 && said.starts_with("This is the login of the service itself. Outside the role 'Administrators', OpenXClient could no longer work."), "{status} {said}");
+        // Nothing of it reached Milestone, and Activity has each refusal with why.
+        assert!(fake.written.lock().unwrap().is_empty());
+        assert_eq!((fake.asked_by("boss", "DELETE "), fake.asked_by("boss", "POST "), fake.asked_by("boss", "PATCH ")), (0, 0, 0));
+        let entries: Vec<(String, String, bool)> = app.store.audit_page("", 0, 4).0.into_iter().map(|e| (e.action, e.detail, e.success)).collect();
+        let told = |n: usize, action: &str, start: &str| entries[n].0 == action && entries[n].1.starts_with(start) && !entries[n].2;
+        assert!(told(0, "Removed from role", "service ← 'Administrators' (This is the login of the service itself") && told(1, "Basic user deleted", "boss (You cannot delete") && told(2, "Basic user deleted", "service (This is the login of the service itself") && told(3, "Basic user updated", "service (This is the login of the service itself"), "{entries:?}");
+        assert!(!format!("{entries:?}").contains("Secret-8831"));
+        // Its description may be changed, another administrator leaves the role, and another user is deleted.
+        assert_eq!(ask(at, "PUT", &user(0), &me, "{\"description\":\"y\"}").await.0, 200);
+        assert_eq!(*fake.written.lock().unwrap(), [json!({ "description": "y" })]);
+        ask(at, "DELETE", &format!("/api/roles/{ADMINS}/members/S-boss"), &me, "").await;
+        assert_eq!(fake.asked_by("boss", &format!("POST /api/rest/v1/roles/{ADMINS}/users?task=RemoveRoleMember")), 1);
+        ask(at, "DELETE", &user(2), &me, "").await;
+        assert_eq!(fake.asked_by("boss", "DELETE /api/rest/v1/basicUsers/"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_fault_under_the_lock_of_the_sessions_does_not_end_every_request_after_it() {
+        let fake = fake_milestone();
+        let (app, at) = served("poisoned", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let held = app.clone();
+        let fault = std::thread::spawn(move || {
+            let _sessions = held.sessions.lock().unwrap();
+            panic!("a fault while the sessions are held, made by this test");
+        });
+        assert!(fault.join().is_err() && app.sessions.is_poisoned());
+        // Who is signed in is still answered, a new sign-in works, and so does the sign-out.
+        assert_eq!(ask(at, "GET", "/api/session", &[("Cookie", cookie.as_str())], "").await.0, 200);
+        let other = log_in(at, "sub", "Sub-Own-5522", false).await;
+        assert_eq!(other.0, 200);
+        assert_eq!(ask(at, "POST", "/api/logout", &[("Cookie", other.2.as_str())], "").await.0, 200);
+        assert!(!app.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s.me.user == "sub"));
+        assert_eq!(app.conn.settings().map(|s| s.username), Some("service".into()));
+    }
+
+    #[tokio::test]
+    async fn a_role_saved_without_a_change_sends_nothing_and_a_change_is_named_in_activity() {
+        let fake = fake_milestone();
+        let (app, at) = served("rolesave", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let me = [("Cookie", cookie.as_str()), ("Content-Type", "application/json")];
+        let role = format!("/api/roleeditor/roles/{GUARDS}");
+        let read = json!({ "id": GUARDS, "name": "Guards", "description": "", "allowSmartClientLogOn": false });
+        let (status, said) = ask_json(at, "PUT", &role, &me, &json!({ "name": "Guards", "description": "", "read": read }).to_string()).await;
+        assert_eq!((status, &said["name"], fake.asked_by("boss", "PATCH ") + fake.asked_by("boss", "POST "), app.store.audit_page("Role updated", 0, 5).1), (200, &json!("Guards"), 0, 0), "{said}");
+        // Two things changed here: those two are written, and Activity names them.
+        assert_eq!(ask(at, "PUT", &role, &me, &json!({ "name": "Guards", "description": "night", "allowSmartClientLogOn": true, "read": read }).to_string()).await.0, 200);
+        assert_eq!((fake.asked_by("boss", "PATCH "), fake.asked_by("boss", "POST ")), (1, 0));
+        assert_eq!(app.store.audit_page("Role updated", 0, 5).0[0].detail, "Guards: description: \"\" -> \"night\", sign-in with Smart Client: off -> on");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_user_may_edit_is_read_to_its_end_once_whoever_stops_waiting_and_kept() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let client = Arc::new(Milestone::for_user(&ConnectionSettings { server_url: "http://vms.example".into(), username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap());
+        let (rounds, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        // Twelve requests of 2 s each, one after the other.
+        let slow = || {
+            let (rounds, ended) = (rounds.clone(), ended.clone());
+            async move {
+                rounds.fetch_add(1, SeqCst);
+                tokio::time::sleep(Duration::from_secs(24)).await;
+                ended.fetch_add(1, SeqCst);
+                json!({ "cameras": true })
+            }
+        };
+        let me = Me::new("sub".into(), "S-1-5-21-1-2-3-1001".into(), false, client.clone());
+        // Two ask at once: one reading, and both stop waiting after five seconds with "not known".
+        let started = tokio::time::Instant::now();
+        let (one, two) = tokio::join!(me.may_read(slow()), me.may_read(slow()));
+        assert!(one["cameras"].is_null() && two["cameras"].is_null() && one.as_object().unwrap().len() == crate::milestone::MAY.len(), "{one} {two}");
+        assert_eq!((started.elapsed(), rounds.load(SeqCst), ended.load(SeqCst)), (MAY_WITHIN, 1, 0));
+        // Another asking while it runs waits for the same one.
+        assert!(me.may_read(slow()).await["cameras"].is_null());
+        assert_eq!((started.elapsed(), rounds.load(SeqCst)), (2 * MAY_WITHIN, 1));
+        // Nobody waits any more: it runs to its end all the same, and the next asking has what it read, without another round.
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(ended.load(SeqCst), 1, "no reading is given up because who asked stopped waiting");
+        let asked = tokio::time::Instant::now();
+        assert_eq!((me.may_read(slow()).await, asked.elapsed(), rounds.load(SeqCst)), (json!({ "cameras": true }), Duration::ZERO, 1));
+        // A session that ends meanwhile: the reading ends, and there is nothing it could be stored into.
+        let leaving = Me::new("sub".into(), "S-1-5-21-1-2-3-1001".into(), false, client.clone());
+        let kept = Arc::downgrade(&leaving.own);
+        assert!(leaving.may_read(slow()).await["cameras"].is_null());
+        drop(leaving);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!((rounds.load(SeqCst), ended.load(SeqCst), kept.upgrade().is_none()), (2, 2, true));
+        // A reading that never ends is given up after its own limit, is "not known", and the next asking starts one again.
+        let hung = Me::new("sub".into(), "S-1-5-21-1-2-3-1001".into(), false, client);
+        assert!(hung.may_read(std::future::pending()).await["cameras"].is_null());
+        tokio::time::sleep(MAY_READ_WITHIN).await;
+        {
+            let mut kept = hung.own.may.lock().unwrap();
+            assert!(kept.reading.is_none() && kept.known.as_ref().is_some_and(|(may, _)| may["cameras"].is_null()));
+            kept.known = None; // the quarter of a minute it is kept is over
+        }
+        assert!(hung.may_read(slow()).await["cameras"].is_null());
+        assert_eq!(rounds.load(SeqCst), 3);
+    }
+
+    #[test]
+    fn the_login_of_the_service_is_known_by_its_name_or_by_its_sid() {
+        let windows = ServiceLogin { name: "DOMAIN\\svc".into(), sid: "S-1-5-21-1-2-3-77".into() };
+        // A role may list a Windows account under another spelling: the SID says it.
+        assert!(windows.is("svc@domain.example", "s-1-5-21-1-2-3-77") && windows.is("domain\\SVC", "") && !windows.is("svc", "S-1-5-21-1-2-3-78"));
+        let basic = ServiceLogin { name: "svc".into(), sid: String::new() };
+        assert!(basic.is("[BASIC]\\Svc", "S-1") && basic.is(" svc ", "") && !basic.is("DOMAIN\\svc", "") && !basic.is("", ""));
+        assert!(!ServiceLogin { name: String::new(), sid: String::new() }.is("", ""));
     }
 
     #[tokio::test]
@@ -5541,8 +5804,14 @@ mod tests {
         assert_eq!(status, 200, "{answer}");
         assert!(app.conn.changes() > read_at, "saved overall security makes the shared reading stale");
         let wrote = written_overall.lock().unwrap().clone();
-        assert_eq!(wrote, vec![json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Allow" })], "once, in Milestone's spelling");
+        // The area as it is at that moment, with what was changed laid over it.
+        assert_eq!(wrote, vec![json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Allow", "VIEW_LIVE": "None" })], "once, in Milestone's spelling");
         assert!(audits().iter().any(|a| a == "Overall security changed: Guards: Cameras"), "{:?}", audits());
+        // The page had read View live as Deny and did not change it; somebody else set it to None meanwhile: only what
+        // was changed here is written, the stale value is not carried back.
+        let (status, answer) = overall(json!([{ "namespaceId": CAMERA_NS, "namespaceName": "Cameras", "values": { "GENERIC_READ": "Deny", "VIEW_LIVE": "Deny" }, "before": { "GENERIC_READ": "None", "VIEW_LIVE": "Deny" } }])).await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(written_overall.lock().unwrap().last(), Some(&json!({ "securityNamespace": CAMERA_NS, "GENERIC_READ": "Deny", "VIEW_LIVE": "None" })));
     }
 
     #[tokio::test]
@@ -5647,7 +5916,7 @@ mod tests {
         // The overall security knows the areas of the plug-ins too, after those of XProtect, named with the plug-in.
         let (status, said) = ask(at, "PUT", &format!("/api/roleeditor/roles/{ROLE}/overall"), &head, &json!([{ "namespaceId": KIND, "namespaceName": "Forged", "values": { "GENERIC_READ": "Deny" } }]).to_string()).await;
         assert_eq!(status, 200, "{said}");
-        assert_eq!(sent.lock().unwrap()[1].1, json!({ "securityNamespace": KIND, "GENERIC_READ": "Deny" }));
+        assert_eq!(sent.lock().unwrap()[1].1, json!({ "securityNamespace": KIND, "GENERIC_READ": "Deny", "OPERATE": "None" }), "the area as it is, with the change");
         assert_eq!(app.store.audit_page("Overall security changed", 0, 1).0[0].detail, "Guards: Intercom: Relays");
     }
 
@@ -5795,6 +6064,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_size_below_what_the_statistics_take_deletes_the_oldest_only_when_confirmed() {
+        let fake = fake_milestone();
+        let (app, at) = served("statsize", Some(&fake.base), true).await;
+        use crate::statistics::{Point, Sample, Val};
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let now = chrono::Utc::now().timestamp();
+        let old = now - now % 30 - 3 * 86400;
+        app.statistics.delete_all().unwrap(); // what an earlier run that failed left
+        app.statistics.write(old, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: false, val: Val::Gauge(3.0) }], states: None });
+        // 130 MB are taken.
+        app.statistics.pad(130 * 1048576);
+        let since = |said: &Value| said["since"].as_i64().unwrap_or(0) / 1000;
+        // A smaller size with room for what there is needs no confirmation.
+        let (status, said, _) = ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":200}").await;
+        assert_eq!((status, &said["maxMb"], since(&said)), (200, &json!(200), old), "{said}");
+        // Below what is taken, unconfirmed: refused with a sentence, nothing stored, nothing deleted, and said in Activity.
+        let (status, said) = ask(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":100}").await;
+        assert!(status == 400 && said.contains("deletes the oldest of them for good") && said.ends_with("Nothing was changed."), "{said}");
+        let (_, said, _) = ask_cookie(at, "GET", "/api/statistics/settings", &admin, "").await;
+        assert_eq!((&said["maxMb"], since(&said)), (&json!(200), old), "{said}");
+        let (rows, _) = app.store.audit_page("Statistics settings changed", 0, 10);
+        assert_eq!(rows.iter().map(|a| (a.detail.split(" (").next().unwrap_or(""), a.success)).collect::<Vec<_>>(), [("at most: 100 MB", false), ("at most: 1024 MB -> 200 MB", true)]);
+        // Confirmed: stored, and the oldest days are gone.
+        let (status, said, _) = ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":100,\"confirm\":true}").await;
+        assert_eq!((status, &said["maxMb"]), (200, &json!(100)), "{said}");
+        assert!(since(&said) > old, "{said}");
+        app.statistics.delete_all().unwrap();
+    }
+
+    #[tokio::test]
     async fn the_log_is_set_and_read_by_administrators_only() {
         let fake = fake_milestone();
         let (app, at) = served("log-settings", Some(&fake.base), true).await;
@@ -5938,6 +6237,8 @@ mod tests {
                 p if p.starts_with("effectivePermissions/") => (200, "{\"data\":{\"isAdministrator\":true,\"objectPermissions\":[]}}".into()),
                 p if p.starts_with("licenseInformations") => (200, json!({ "array": [{ "slc": "M01-C01-262-01-AB12CD", "displayName": "XProtect", "relations": { "self": { "type": "licenseInformations", "id": "11111111-2222-4333-8444-555555555555" } } }] }).to_string()),
                 p if p.starts_with("hardware/") => (200, "{\"data\":{\"name\":\"Gate hardware\",\"password\":\"Kept-Secret-8801\"}}".into()),
+                // Who a basic user is: without the name no password is set for it.
+                p if p.starts_with("basicUsers/") => (200, "{\"data\":{\"name\":\"anna\"}}".into()),
                 // A notification profile with a value named like a secret (none has one on 2026 R2; a later version may).
                 p if p.starts_with("storages/") && !p.contains("archiveStorages") => (200, json!({ "data": { "id": NOTIFY, "name": "Main", "encryptionMethod": "None", "diskPath": "D:\\Main", "relations": { "parent": { "type": "recordingServers", "id": NOTIFY } } } }).to_string()),
                 "loginProviders?disabled" => (200, json!({ "array": [{ "id": UNREADABLE_RULE, "name": "Entra ID", "clientId": "oxc", "clientSecret": "Provider-Kept-8821", "clientSecretHasValue": true }] }).to_string()),
@@ -6154,13 +6455,13 @@ mod tests {
             ("PUT", format!("/api/cameras/{X}"), json!({ "name": "Yard" }), "Camera changed"),
             ("PUT", format!("/api/cameras/{X}/storage"), json!({ "to": { "storage": Y } }), "Camera changed"),
             ("PUT", format!("/api/hardware/{X}"), json!({ "name": "Yard" }), "Hardware changed"),
-            ("DELETE", format!("/api/hardware/{X}"), Value::Null, "Hardware removed"),
+            ("DELETE", format!("/api/hardware/{X}"), json!({ "name": "Gate" }), "Hardware removed"),
             ("POST", format!("/api/hardware/{X}/update"), json!({}), "Hardware updated"),
             ("POST", format!("/api/hardware/{X}/move"), json!({ "recorder": Y }), "Hardware moved"),
             ("PUT", format!("/api/hardware/{X}/password"), json!({ "password": "pw" }), "Hardware password changed"),
             ("DELETE", format!("/api/recorders/{Y}"), json!({ "name": "Guards" }), "Recording server deleted"),
             ("POST", format!("/api/recorders/{Y}/storages"), json!({ "name": "Third", "diskPath": "D:\\Video", "maxSize": 1024, "retainMinutes": 1440 }), "Storage added"),
-            ("DELETE", format!("/api/storages/{X}"), Value::Null, "Storage removed"),
+            ("DELETE", format!("/api/storages/{X}"), json!({ "name": "Gate" }), "Storage removed"),
             ("POST", format!("/api/storages/{X}/default"), json!({}), "Storage made default"),
             ("POST", format!("/api/storages/{Y}/archives"), json!({ "name": "Long", "diskPath": "D:\\Archive", "maxSize": 1024, "retainMinutes": 4320, "schedule": { "at": 0 } }), "Archive added"),
             ("PUT", format!("/api/archives/{X}"), json!({ "name": "Long" }), "Archive changed"),
@@ -6185,6 +6486,38 @@ mod tests {
             assert_eq!((entries[0].action.as_str(), entries[0].success), (action, false), "{method} {path}");
             assert!(entries[0].detail.ends_with(" (Milestone did not accept this: the disk (D:) is full)"), "{method} {path}: {}", entries[0].detail);
         }
+    }
+
+    #[tokio::test]
+    async fn a_hardware_is_removed_only_with_the_name_it_has_now() {
+        const HW: &str = "0d7c3a52-4b1e-4c57-9a35-2f6f3c1f7a10";
+        let deleted = Arc::new(Mutex::new(0));
+        let d = deleted.clone();
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            if line.starts_with("DELETE ") {
+                *d.lock().unwrap() += 1;
+                return (200, json!({ "state": "Success" }).to_string());
+            }
+            if line.contains(&format!("/hardware/{HW}")) {
+                return (200, json!({ "data": { "id": HW, "name": "Gate \"north\"", "address": "http://192.0.2.9/" } }).to_string());
+            }
+            (200, json!({ "array": [] }).to_string())
+        });
+        let (app, at) = served("hardware-named", Some(&milestone), true).await;
+        let me = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let last = |app: &App| { let a = app.store.audit_page("", 0, 1).0.remove(0); (a.action, a.detail, a.success) };
+        let path = format!("/api/hardware/{HW}");
+        for unnamed in [String::new(), "{}".into(), json!({ "name": "" }).to_string(), json!({ "name": "Gate" }).to_string(), json!({ "confirm": true }).to_string(), json!({ "name": HW }).to_string()] {
+            assert_eq!(ask(at, "DELETE", &path, &me, &unnamed).await, (400, "This is not the name of the hardware. Nothing was removed.".into()), "{unnamed}");
+            assert_eq!(last(&app), ("Hardware removed".into(), "Gate \"north\" (http://192.0.2.9/) (This is not the name of the hardware. Nothing was removed)".into(), false));
+        }
+        assert_eq!(*deleted.lock().unwrap(), 0, "nothing was sent to be removed");
+        assert_eq!(ask(at, "DELETE", &path, &me, &json!({ "name": "Gate \"north\"" }).to_string()).await.0, 200);
+        assert_eq!((*deleted.lock().unwrap(), last(&app)), (1, ("Hardware removed".into(), "Gate \"north\" (http://192.0.2.9/)".into(), true)));
     }
 
     #[tokio::test]
@@ -6290,7 +6623,7 @@ mod tests {
         let before = sent.lock().unwrap().len();
         disk.lock().unwrap().0["name"] = json!("Renamed"); // known by its id, whatever it is called meanwhile
         for (method, path, body) in [("POST", format!("/api/storages/{MAIN}/default"), json!({})), ("PUT", format!("/api/cameras/{CAM1}/storage"), json!({ "to": { "storage": MAIN } })), ("POST", moved.clone(), json!({ "diskPath": "G:\\Video", "confirm": true })), ("POST", coded.clone(), json!({ "do": "remove", "password": "x", "confirm": true })), ("POST", format!("/api/archives/{LONG}/move"), json!({ "diskPath": "G:\\Long", "confirm": true })),
-            ("PUT", format!("/api/storages/{MAIN}"), json!({ "name": "Other" })), ("DELETE", format!("/api/storages/{MAIN}"), json!({ "confirm": true }))] {
+            ("PUT", format!("/api/storages/{MAIN}"), json!({ "name": "Other" })), ("DELETE", format!("/api/storages/{MAIN}"), json!({ "name": "Renamed", "confirm": true }))] {
             let (status, said) = ask_json(at, method, &path, &me, &body.to_string()).await;
             assert_eq!((status, said["error"].as_str().unwrap_or("")), (409, "Milestone is at work on this storage (being moved). Wait until that has ended."), "{method} {path}");
         }
@@ -6369,6 +6702,50 @@ mod tests {
         }
         assert!(!last().2 && last().0 == "Task ended" && last().1.contains("stays unknown"), "{:?}", last());
         assert_eq!(app.store.audit_page("stays unknown", 0, 10).1, 1);
+    }
+
+    #[tokio::test]
+    async fn the_devices_of_a_recording_server_come_with_its_hardware_in_one_request() {
+        const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        const OTHER: &str = "6f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c34";
+        const STORE: &str = "7f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c35";
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a = asked.clone();
+        let milestone = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            a.lock().unwrap().push(path.clone());
+            let of = |rec: &str| json!({ "parent": { "type": "recordingServers", "id": rec } });
+            let device = |id: &str, name: &str, enabled: bool| json!({ "id": id, "name": name, "enabled": enabled, "failoverSetting": "FullSupport", "recordingStorage": { "type": "storages", "id": STORE.to_uppercase() } });
+            match path.as_str() {
+                "sites" => (200, json!({ "array": [{ "name": "stand-in", "version": "26.2" }] }).to_string()),
+                p if p.starts_with("hardware?disabled&includeChildren=") => (200, json!({ "array": [
+                    { "id": "HW-1", "name": "Gate", "enabled": true, "relations": of(&REC.to_uppercase()), "cameras": [device("c1", "Gate left", true), device("c2", "Gate right", false)], "microphones": [device("m1", "Gate sound", true)], "speakers": [], "metadata": [device("d1", "Gate data", true)] },
+                    { "id": "hw-2", "name": "Off", "enabled": false, "relations": of(REC), "cameras": [device("c3", "Yard", true)], "microphones": [], "speakers": [device("s1", "Yard horn", false)], "metadata": [] },
+                    { "id": "hw-3", "name": "Bare", "enabled": true, "relations": of(REC) },
+                    { "id": "hw-4", "name": "Elsewhere", "enabled": true, "relations": of(OTHER), "cameras": [device("c9", "Other", true)], "microphones": [device("m9", "Other sound", true)], "speakers": [], "metadata": [] },
+                    { "id": "hw-5", "name": "Nowhere", "enabled": true, "cameras": [device("c8", "Lost", true)] }] }).to_string()),
+                p if p.starts_with(&format!("recordingServers/{REC}/storages")) => (200, json!({ "array": [{ "id": STORE, "name": "Main", "isDefault": true }] }).to_string()),
+                p if p.starts_with(&format!("recordingServers/{REC}?")) => (200, json!({ "data": { "id": REC, "name": "Recorder North" } }).to_string()),
+                _ => (200, json!({ "array": [] }).to_string()),
+            }
+        });
+        let (_app, at) = served("recorder-devices", Some(&milestone), true).await;
+        let (status, read) = ask_json(at, "GET", &format!("/api/recorders/{REC}"), &[("Cookie", "oxc_session=tok")], "").await;
+        assert_eq!(status, 200, "{read}");
+        // By kind, each with its hardware; the disabled ones and those of a disabled hardware too; nothing of another recording server.
+        let device = |kind: &str, id: &str, name: &str, enabled: bool, hardware: &str| json!({ "kind": kind, "id": id, "name": name, "enabled": enabled, "hardware": hardware, "failoverSetting": "FullSupport", "storage": STORE });
+        assert_eq!(read["devices"], json!([
+            device("cameras", "c1", "Gate left", true, "hw-1"), device("cameras", "c2", "Gate right", false, "hw-1"), device("cameras", "c3", "Yard", true, "hw-2"),
+            device("microphones", "m1", "Gate sound", true, "hw-1"), device("speakers", "s1", "Yard horn", false, "hw-2"), device("metadata", "d1", "Gate data", true, "hw-1")]));
+        assert_eq!(read["storages"][0]["devices"], json!(6));
+        // One request for all of them: not a list per kind, and not the hardware of the recording server, which comes without devices.
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(asked.iter().filter(|p| p.starts_with("hardware")).collect::<Vec<_>>(), ["hardware?disabled&includeChildren=cameras(id,name,enabled,failoverSetting,recordingStorage),microphones(id,name,enabled,failoverSetting,recordingStorage),speakers(id,name,enabled,failoverSetting,recordingStorage),metadata(id,name,enabled,failoverSetting,recordingStorage)"]);
+        assert!(!asked.iter().any(|p| ["cameras?", "microphones?", "speakers?", "metadata?"].iter().any(|list| p.starts_with(list)) || p.contains("/hardware")), "{asked:?}");
     }
 
     #[tokio::test]
@@ -6915,9 +7292,14 @@ mod tests {
         // A storage takes its archives with it: said before.
         let storage = format!("/api/storages/{ARCHIVED}");
         let sent = writes.lock().unwrap().len();
-        assert_eq!(ask(at, "DELETE", &storage, &me, "").await, (409, "The archives of “Main” are deleted with it: “Week”. The recordings in all of them cannot be brought back.".into()));
+        // Only with the name it has now, whatever else is said: refused, written down, nothing sent.
+        for unnamed in ["", "{\"confirm\":true}", "{\"name\":\"Mian\",\"confirm\":true}", "{\"name\":\"\"}"] {
+            assert_eq!(ask(at, "DELETE", &storage, &me, unnamed).await, (400, "This is not the name of the storage. Nothing was removed.".into()), "{unnamed}");
+            assert_eq!(last(&app), ("Storage removed".into(), "Main at D:\\Main (This is not the name of the storage. Nothing was removed)".into(), false));
+        }
+        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"name\":\"Main\"}").await, (409, "The archives of “Main” are deleted with it: “Week”. The recordings in all of them cannot be brought back.".into()));
         assert_eq!(writes.lock().unwrap().len(), sent);
-        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"confirm\":true}").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &storage, &me, "{\"name\":\"Main\",\"confirm\":true}").await.0, 200);
         assert_eq!(last(&app).1, "Main at D:\\Main; with its archives “Week”");
     }
 
@@ -7272,6 +7654,9 @@ mod tests {
                 }
                 ("GET", "tasks/12") => (200, json!({ "data": record("12", "DeleteIdpUser", if all.stopped.iter().any(|id| id == "12") { "Completed" } else { "InProgress" }, false) }).to_string()),
                 ("GET", "tasks/18") => (200, json!({ "data": record("18", "UpdateFirmwareHardware", "InProgress", false) }).to_string()),
+                ("GET", "tasks/19") => (200, json!({ "data": record("19", "StorageRetrieval", if all.stopped.iter().any(|id| id == "19") { "Completed" } else { "Idle" }, false) }).to_string()),
+                ("GET", "tasks/20") => (200, json!({ "data": record("20", "ReplaceHardware", "InProgress", false) }).to_string()),
+                ("GET", "tasks/21") => (200, json!({ "data": record("21", "SomethingNew", "InProgress", false) }).to_string()),
                 ("GET", "tasks/7") => (200, json!({ "data": record("7", "DeleteIdpUser", "Success", false) }).to_string()),
                 ("GET", "tasks") if all.tasks_hidden => (403, json!({ "error": { "httpCode": 403, "details": [{ "errorText": "You do not have sufficient permissions to complete the operation." }] } }).to_string()),
                 ("GET", "tasks") => (200, json!({ "array": [record("11", "DeleteIdpUser", "Success", false), record("12", "DeleteIdpUser", "InProgress", false), record("13", "AddHardware", "Success", false),
@@ -8107,7 +8492,7 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("cleaned up the record of task 16 (DeleteIdpUser) that a deleted user left")));
         // The current tasks: only the one still working, and of it only its name, type, state and progress.
         let (status, body) = ask(at, "GET", "/api/tasks", &tester, "").await;
-        assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "id": "12", "stop": true, "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
+        assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "count": 1, "tasks": [{ "id": "12", "stop": false, "name": "Delete user in Identity Provider", "kind": "DeleteIdpUser", "state": "InProgress", "progress": 100.0 }] })));
         // One this service started for this user says what it is about; for anybody else, or of another server, nothing more.
         app.store.task_opened("12", "Retrieving the recordings", &base, "tester", "Gate: 2026-12-18T17:00:00+01:00 to 2026-12-18T17:01:00+01:00");
         let about = |body: String| serde_json::from_str::<Value>(&body).unwrap()["tasks"][0]["about"].clone();
@@ -8127,23 +8512,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_task_is_stopped_once_while_it_runs_and_a_firmware_update_never() {
+    async fn only_a_task_known_to_stop_cleanly_is_stopped_and_once_while_it_runs() {
         let (base, milestone) = tidy_milestone();
         let (app, at) = served("task-stop", Some(&base), true).await;
         let tester = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
-        app.store.task_opened("12", "Retrieving the recordings", &base, "tester", "Gate");
+        app.store.task_opened("19", "Retrieving the recordings", &base, "tester", "Gate");
         let stop = |id: &'static str| async move { ask(at, "POST", &format!("/api/tasks/{id}/stop"), &tester, "").await };
         assert_eq!(stop("18").await.0, 409);
         assert_eq!(stop("7").await, (409, "This task has ended already.".into()));
         assert_eq!((stop("99").await.0, stop("12_x").await.0), (404, 404));
-        assert!(milestone.lock().unwrap().sent.is_empty());
-        let (status, body) = stop("12").await;
+        // A replacement of hardware, a deletion, a type nobody knows: not stopped from here, said, and written as refused.
+        let not_here = "This kind of task is not stopped from here: what a stop would leave of it is not known. The Management Client can stop it.";
+        for id in ["20", "12", "21"] {
+            assert_eq!(stop(id).await, (409, not_here.into()), "{id}");
+        }
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing was sent to Milestone");
+        let refused: Vec<_> = app.store.audit_page("Task stopped", 0, 10).0.into_iter().filter(|e| !e.success && e.detail.contains("not stopped from here")).collect();
+        assert_eq!(refused.len(), 3);
+        // The type whose stop was measured.
+        let (status, body) = stop("19").await;
         assert_eq!((status, serde_json::from_str::<Value>(&body).unwrap()), (200, json!({ "ok": true, "stopped": true })));
-        assert_eq!(stop("12").await.0, 409);
-        assert_eq!(milestone.lock().unwrap().sent, ["POST tasks/12?task=TaskStop"]);
+        assert_eq!(stop("19").await.0, 409);
+        assert_eq!(milestone.lock().unwrap().sent, ["POST tasks/19?task=TaskStop"]);
         assert!(app.store.open_tasks()[0].told, "its end is not told a second time");
         let entries: Vec<_> = app.store.audit_page("Task stopped", 0, 10).0.into_iter().filter(|e| e.success).map(|e| e.detail).collect();
-        assert_eq!(entries, ["Delete user in Identity Provider (Gate)"]);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert!(entries[0].ends_with("(Gate)"), "{entries:?}");
     }
 
     #[tokio::test]

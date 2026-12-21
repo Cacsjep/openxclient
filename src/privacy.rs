@@ -347,7 +347,7 @@ impl Masks {
         let key = camera.to_lowercase();
         let changes = conn.changes();
         {
-            let mut kept = self.kept.lock().unwrap();
+            let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
             kept.retain(|_, (read, at, of)| *of == changes && at.elapsed() < if read.is_ok() { KEPT_FOR } else { FAILED_FOR });
             if let Some((read, _, _)) = kept.get(&key).filter(|(_, at, _)| at.elapsed() < within) {
                 return read.clone();
@@ -366,7 +366,7 @@ impl Masks {
             },
             Err(_) => Err(NOT_KNOWN.to_string()),
         };
-        let mut kept = self.kept.lock().unwrap();
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         if kept.len() >= CAMERAS_AT_MOST {
             kept.clear();
         }

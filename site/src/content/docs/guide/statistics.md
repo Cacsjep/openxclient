@@ -36,7 +36,7 @@ Move the pointer over a chart, or focus it and use the arrow keys, to read the v
 **System > OpenXClient > Statistics**:
 
 - **Statistics**: the switch in the head keeps them or stops keeping them. Nothing is deleted when it is off.
-- **At most**: how much room they may take, 1 GB by default. When the file is full the oldest days go first.
+- **At most**: how much room they may take, 1 GB by default. When the file is full the oldest days go first. A size below what the statistics take at that moment deletes the oldest of them at once and for good; the page asks first.
 - **In use**: how much they take, since when, and about how many days fit.
 - **Delete all statistics…** deletes them after a question.
 

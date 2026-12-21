@@ -543,6 +543,15 @@ impl Statistics {
         (used(c), c.query_row("SELECT value FROM meta WHERE key = 'since'", [], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|t| t.parse().ok()))
     }
 
+    /// Makes the file larger by about `bytes`, for a test of what a size below it does.
+    #[cfg(test)]
+    pub(crate) fn pad(&self, bytes: usize) {
+        let mut db = self.lock();
+        let c = self.open(&mut db).unwrap();
+        c.execute_batch("CREATE TABLE pad (b BLOB)").unwrap();
+        c.execute("INSERT INTO pad VALUES (zeroblob(?1))", params![bytes as i64]).unwrap();
+    }
+
     /// What is too old for its fineness goes, then the oldest of all while the file is over `max_bytes`.
     /// Each step is one transaction and lets the lock go after it, so that a sample or a reading waits for one
     /// step only, never for the whole work.

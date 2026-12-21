@@ -72,8 +72,14 @@ pub fn set(store: &Store) -> Option<u16> {
     stored(store).map(|s| s.port)
 }
 
+/// Every listener of the page. Windows is asked for the address for this socket alone before it is bound:
+/// otherwise a program started later could listen on `127.0.0.1:<port>` beside `0.0.0.0:<port>` and
+/// answer what "localhost" opens. The rest is what `tokio::net::TcpListener::bind` does.
 async fn bind(address: SocketAddr) -> std::io::Result<TcpListener> {
-    tokio::net::TcpListener::bind(address).await?.into_std()
+    let socket = if address.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+    crate::win::exclusive_address(&socket)?;
+    socket.bind(address)?;
+    socket.listen(1024)?.into_std()
 }
 
 /// The same for a port set in the page, which nobody else may have on loopback alone either: Windows lets a
@@ -288,6 +294,23 @@ pub(crate) mod tests {
         // What is stored is no port: as if nothing were.
         store.try_set_setting(KEY, "{\"port\":70000,\"instead\":1}").unwrap();
         assert!(at_start(&store, given).await.is_ok_and(|(_, port, _)| port.listen() == given && port.missed().is_none()));
+    }
+
+    #[tokio::test]
+    async fn nobody_else_listens_on_localhost_beside_the_service() {
+        // As the installed service listens: every address, here on a port nobody has.
+        let ours = bind(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), 0)).await.unwrap();
+        let port = ours.local_addr().unwrap().port();
+        // Another listener on the loopback address alone, as any program makes one: Windows refuses it.
+        assert_eq!(TcpListener::bind((HERE, port)).map(|_| ()).map_err(|e| e.kind()), Err(std::io::ErrorKind::PermissionDenied));
+        // The other way round the port counts as taken, with the sentence for that, before `bind_free` has looked.
+        let other = TcpListener::bind((HERE, 0)).unwrap();
+        let taken = other.local_addr().unwrap().port();
+        let refused = bind(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), taken)).await.unwrap_err();
+        assert_eq!(why(taken, &refused), format!("Port {taken} is used by another program on the computer of the service."));
+        // A stop and a start right after it: the port is there again at once.
+        drop(ours);
+        assert!(bind(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port)).await.is_ok());
     }
 
     #[tokio::test]

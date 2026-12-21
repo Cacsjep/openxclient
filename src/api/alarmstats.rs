@@ -44,7 +44,7 @@ async fn read(client: &Milestone, r: Range) -> Result<(Vec<Value>, bool), ApiErr
     let mut had = HashSet::new();
     for page in 0..PAGES {
         let path = format!("alarms?time=lt:'{}'&orderBy=desc:time&size={PAGE}&page={page}", r.to.to_rfc3339_opts(SecondsFormat::Millis, true));
-        let read = client.call(Method::GET, &path, None).await.map_err(unreadable)?;
+        let read = client.page_of(&path).await.map_err(unreadable)?;
         for a in listed(&read) {
             let Some(time) = moment_of(a) else { continue };
             if time < r.from {

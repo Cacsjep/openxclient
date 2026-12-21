@@ -21,11 +21,13 @@ for one file to send to somebody who helps.
 - **On the computer of the service**, use **OpenXClient** in the Start menu: it opens the port the service listens on. If that does not open either, look at the
   service **OpenXClient** in *Services*: is it running? If it stops right after starting, the last lines of
   `openxclient.log` say why (often: the port is used by another program; uninstall, then install again with `PORT=<another>`: the data
-  folder stays. Running the same installer again only repairs).
+  folder stays. Running the same installer again only repairs). Windows starts a service that could not start twice more, half a minute apart,
+  and then leaves it stopped until it is started by hand. An installation onto a port that is taken ends with the message that the service
+  could not be started and changes nothing: run it again with `PORT=<another>`.
 - **After a [change of the port](../../start/installation/#change-the-port)** nobody gets to the page: a firewall on the
   way may block the new port. Change it back on the computer of the service. If that is not possible either, stop the
-  service, run `openxclient.exe --reset-port` once in an administrator command line, wait for "The port set in the page
-  was removed.", end it with Ctrl+C and start the service again: it listens on the port it was installed with.
+  service, run `openxclient.exe --reset-port` once in an administrator command line (it says "The port set in the page
+  was removed." and ends) and start the service again: it listens on the port it was installed with.
 - **It opens there but not from another computer**: a firewall. The installer opens the Windows firewall in the
   profiles Domain and Private only. If Windows holds the network of the server for **Public**, change that, or
   uninstall and install again with `FIREWALLPUBLIC=1` (the data folder stays); see [Firewall and port](../../start/installation/#firewall-and-port).
@@ -99,8 +101,8 @@ status says **Not connected**.
 - An administrator who can still sign in: **System > OpenXClient > Connection**, type the new password, **Save
   and connect**.
 - If nobody can sign in: on the computer of the service, in an administrator PowerShell, stop the service, start
-  the program once by hand with `--reset-connection`, wait for "The stored service account was removed.", end it
-  with Ctrl+C and start the service again:
+  the program once by hand with `--reset-connection` (it says "The stored service account was removed." and ends)
+  and start the service again:
 
   ```powershell
   Stop-Service OpenXClient
@@ -109,8 +111,8 @@ status says **Not connected**.
   ```
 
   `--reset-connection` forgets the stored service account and nothing else. The page then asks for the
-  [first setup](../../start/installation/#first-setup) again. If this run renews the certificate, its key stays
-  readable for the installed service: nothing has to be repaired afterwards.
+  [first setup](../../start/installation/#first-setup) again. A service that was left running goes on with the
+  account it had until it is restarted, while its page already asks for the first setup: restart it.
 
 ## The first setup is asked again by itself
 
