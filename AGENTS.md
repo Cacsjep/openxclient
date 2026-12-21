@@ -215,6 +215,10 @@ A test system is somebody's working video system. These rules are not optional.
      `updatePasswordOnDevice`.
    - Licence tasks (`ActivateLicense`, `ChangeLicense`, …): only the owner, through the page (6.9).
    - `DELETE` of hardware, storages (their archives go too), archives, roles, users, recording servers.
+
+   This list is what an agent, a script or a test never sends. The product offers some of these to an
+   administrator through its own routes, each with its confirmation; an agent runs one of them, also
+   through the product, only on a throwaway object and with the owner's yes.
 4. **Reducing a storage's size or retention deletes or archives recordings at once.** So does removing
    hardware.
 5. **Permission tasks: one a second, service-wide, also in tests.** Never run `tools\loadramp.ps1`
