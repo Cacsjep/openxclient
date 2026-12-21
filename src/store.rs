@@ -29,6 +29,8 @@ pub struct Store {
     changes: std::sync::atomic::AtomicU64,
     /// That the stored service account cannot be read was said: it is asked for again and again.
     unreadable_said: std::sync::atomic::AtomicBool,
+    /// What `has_connection` found, beside the stored row it found it for: the same row is not unsealed again.
+    has_connection: Mutex<Option<(String, bool)>>,
 }
 
 /// A task of Milestone whose record is still to be cleaned up.
@@ -113,7 +115,7 @@ impl Store {
         }
         let long = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| format!("Cannot open {}: {e}", path.display()))?;
         let audit_rows = db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as u64);
-        Ok(Store { db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
+        Ok(Store { db: Mutex::new(db), long: Mutex::new(long), audit_rows: audit_rows.into(), edit: Mutex::new(()), changes: Default::default(), has_connection: Default::default(), unreadable_said: std::sync::atomic::AtomicBool::new(false) })
     }
 
     fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -609,6 +611,20 @@ impl Store {
 
     // ---------- connection. The password is kept encrypted for the account the service runs as (DPAPI).
 
+    /// Whether `connection` would give one, for whoever asks that with every look of a page (`/api/status`):
+    /// the password is unsealed once for the row as it is stored, and again only when the row is another one.
+    /// So whoever changes it is seen at once, whoever that is: a save, a removal, another program
+    /// (`--reset-connection` by hand), and nobody has to say that it changed.
+    pub fn has_connection(&self) -> bool {
+        let Some(row) = self.setting("connection") else { return false };
+        if let Some((_, known)) = self.has_connection.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(of, _)| *of == row) {
+            return *known;
+        }
+        let known = self.connection().is_some();
+        *self.has_connection.lock().unwrap_or_else(|e| e.into_inner()) = Some((row, known));
+        known
+    }
+
     /// None also when the stored password cannot be read: the data folder was used under another
     /// account, and the service account has to be given again (first setup).
     pub fn connection(&self) -> Option<ConnectionSettings> {
@@ -616,6 +632,8 @@ impl Store {
         let json: String = self.db().query_row("SELECT value FROM settings WHERE key = 'connection'", [], |r| r.get(0)).optional().ok().flatten()?;
         let mut cs: ConnectionSettings = serde_json::from_str(&json).ok()?;
         let Some(stored) = cs.password.take().filter(|p| !p.is_empty()) else { return Some(cs) };
+        #[cfg(test)]
+        tests::UNSEALED.with(|times| times.set(times.get() + 1));
         let (ours, sealed) = stored.strip_prefix(FOR_ACCOUNT).map_or((false, stored.as_str()), |rest| (true, rest));
         let Some(plain) = B64.decode(sealed).ok().and_then(|bytes| win::unprotect(&bytes)).and_then(|plain| String::from_utf8(plain).ok()) else {
             if !self.unreadable_said.swap(true, Ordering::Relaxed) {
@@ -818,6 +836,39 @@ mod tests {
         store.save_connection(&ConnectionSettings { username: "other".into(), password: None, ..read.clone() }).unwrap();
         let read = store.connection().unwrap();
         assert_eq!((read.username.as_str(), read.password.as_deref()), ("other", Some("pw-of-an-earlier-version")));
+    }
+
+    thread_local! {
+        /// How often this thread has unsealed a stored password.
+        pub(super) static UNSEALED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn whether_there_is_a_connection_is_unsealed_once_and_a_change_is_seen_at_once() {
+        let path = temp("has-connection");
+        let store = Store::open(&path).unwrap();
+        let unsealed = || UNSEALED.with(|times| times.get());
+        assert!(!store.has_connection());
+        store.save_connection(&ConnectionSettings { server_url: "https://vms.example".into(), username: "svc".into(), password: Some("first".into()), ..Default::default() }).unwrap();
+        let before = unsealed();
+        assert!(store.has_connection() && store.has_connection() && store.has_connection());
+        assert_eq!(unsealed() - before, 1, "asked three times, unsealed once");
+        // Saved anew: seen at once, and unsealed once more.
+        store.save_connection(&ConnectionSettings { server_url: "https://vms.example".into(), username: "svc".into(), password: Some("second".into()), ..Default::default() }).unwrap();
+        let before = unsealed();
+        assert!(store.has_connection() && store.has_connection());
+        assert_eq!(unsealed() - before, 1);
+        // One that cannot be unsealed, written by whoever (the earlier data folder): no, tried once.
+        store.set_setting("connection", &serde_json::json!({ "serverUrl": "https://vms.example", "username": "svc-has-7d2a", "password": format!("{FOR_ACCOUNT}{}", B64.encode(b"sealed under another account 7d2a")) }).to_string());
+        let before = unsealed();
+        assert!(!store.has_connection() && !store.has_connection());
+        assert_eq!(unsealed() - before, 1);
+        assert!(store.unreadable_said.load(std::sync::atomic::Ordering::Relaxed), "and said, as by every reading of it");
+        // Forgotten, also by another program that has the file open (`--reset-connection` by hand): seen at once.
+        store.save_connection(&ConnectionSettings { server_url: "https://vms.example".into(), username: "svc".into(), password: Some("third".into()), ..Default::default() }).unwrap();
+        assert!(store.has_connection());
+        Store::open(&path).unwrap().forget_connection();
+        assert!(!store.has_connection());
     }
 
     #[test]

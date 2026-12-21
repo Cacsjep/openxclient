@@ -297,7 +297,9 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   - `connection`: management server and service account; the password is sealed with DPAPI **for the
     account the service runs as** (prefix `u1:`). An older machine-scope value is read and sealed anew
     at the first read; one that cannot be unsealed gives one ERROR line and the first setup again,
-    never a crash.
+    never a crash. Whether there is one, asked with every `/api/status` and `/api/session`, is answered by
+    `Store::has_connection`: the password is unsealed once for the row as it is stored, and again only when the row is
+    another one, so a save, a removal and `--reset-connection` by hand in another program are seen at the next look.
   - `shiftLocked` (our own locks), `shiftMissed` (our locks a reading did not name, each with the time
     of the first such reading; section 2.6).
   - `takenOver` (data of the earlier name taken over, or not wanted; below), `leftRoleMembersNoted`

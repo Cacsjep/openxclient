@@ -1247,7 +1247,7 @@ fn hourly(half_minutes: &mut u32) -> bool {
 }
 
 fn stored(app: &AppState) -> bool {
-    app.store.connection().is_some()
+    app.store.has_connection()
 }
 
 /// The cookie of a session. Remembered, it stays for 30 days; otherwise it goes with the browser.
