@@ -161,7 +161,7 @@ new screenshot of the Overview, the guide (2.1, 2.2, 2.6, 5.4, 6, 9, 10). It is 
 **On the Overview, a card "Connected" directly above the card of the mobile users** (owner, 2026-12-21).
 
 - Built as `mobileUsersCard` in `status.js` is, from the same pieces; administrators only, as that one.
-- **Shows everything that is connected**: people first, then services. A row: name, kind of client in words (Smart Client,
+- **Shows only people** (owner, after seeing it): Smart Client and Management Client; no services, no integrations. A row: name, kind of client in words (Smart Client,
   Management Client, Service, Integration), computer. The same name, kind and computer is one row with a number.
 - Our own entry is hidden by its `endpoint`. "Unknown OAuth user" is shown as "Integration": Milestone gives no name.
 - `GET /api/status/online` (`admin_only`: who works when is personal, as `status/mobile`). The answer carries the state too, so the

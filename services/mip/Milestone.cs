@@ -34,7 +34,7 @@ namespace OpenXClient.Mip
             MessageCommunicationManager.Start(_server);
             Messages = MessageCommunicationManager.Get(_server);
             Online.Register(RegisterWithin);
-            return new JObject { ["me"] = MessageCommunicationManager.EndPointFQID.ObjectId.ToString() };
+            return new JObject();
         }
 
         internal static void Renew(string token)

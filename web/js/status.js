@@ -437,8 +437,8 @@ export function mobileUsersCard() {
     h('span', { class: 'ov-two' }, h('strong', {}, u.name), several ? h('small', {}, m.name) : null), `${bitrate(u.bytesOut)} out · ${bitrate(u.bytesIn)} in`))));
 }
 
-/** Who is connected to the Event Server, for administrators: people first, then services and integrations, what has the same
- * name, kind and address in one row. Read with the Overview (`status/online`); nothing read: no card. */
+/** Who is connected to the Event Server, for administrators: who uses the Smart Client or the
+ * Management Client, the same name, kind and address in one row. Read with the Overview (`status/online`); nothing read: no card. */
 let onlineNow = null;
 onReset(() => { onlineNow = null; });
 export function connectedCard() {
@@ -447,8 +447,8 @@ export function connectedCard() {
   const title = h('span', { 'data-tip': 'Who is connected to the Event Server now. Milestone may list somebody who left for some more minutes.' }, 'Connected');
   if (error || !ready || !clients.length) return card(title, null, h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking who is connected…')));
   return card(title, null, h('div', { class: 'ov-rows ov-many' }, clients.map((c) => line(null, null,
-    h('span', { class: 'ov-two' }, h('strong', {}, c.name || (c.person ? 'Unknown user' : c.kind)), h('small', {}, [c.name || c.person ? c.kind : 'Milestone knows no name', c.address].filter(Boolean).join(' · '))),
-    c.count > 1 ? `${n(c.count)} connections` : null, 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null));
+    h('span', { class: 'ov-two' }, h('strong', {}, c.name || 'Unknown user')),
+    [c.count > 1 ? `${n(c.count)} connections` : null, c.kind, c.address].filter(Boolean).join(' · '), 'ov-plain')), more ? h('div', { class: 'ov-calm' }, `${n(more)} more`) : null));
 }
 
 /** The cameras by state: a bar, and a key per state that opens the list of the cameras in it (`cams:<state>`). */

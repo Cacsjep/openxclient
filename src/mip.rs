@@ -8,7 +8,6 @@
 //!
 //! What is kept: the last list, for everybody, while it is looked at. Names never go into the log.
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -35,18 +34,15 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(60);
 const ASK_WITHIN: Duration = Duration::from_secs(10);
 const END_WITHIN: Duration = Duration::from_secs(3);
 const ROWS_AT_MOST: usize = 500;
-/// Entries of our own that Milestone may still list after they ended.
-const OWN_AT_MOST: usize = 64;
 
 /// One line of the list: what has the same name, kind and address is one with a count.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Client {
-    /// None where Milestone does not know it (who came with a token of the identity server).
+    /// None where Milestone does not know it.
     pub name: Option<String>,
     pub kind: String,
     pub address: Option<String>,
     pub count: usize,
-    pub person: bool,
 }
 
 /// Milestone's name of an entry is "name  (address)", with two spaces; both may hold brackets themselves, and an IPv6
@@ -59,30 +55,26 @@ fn name_and_address(identity: &str) -> (Option<String>, Option<String>) {
     (name.map(str::to_string), Some(address).filter(|a| !a.is_empty()).map(str::to_string))
 }
 
-/// The people first, then the rest, each by name. `own`: the endpoints of this service.
-fn clients_of(list: &Value, own: &VecDeque<String>) -> Vec<Client> {
+/// The people, by name: who uses the Smart Client or the Management Client. Services and integrations, our own sub service
+/// among them, are left out (owner's decision).
+fn clients_of(list: &Value) -> Vec<Client> {
     let mut all: Vec<Client> = vec![];
     for entry in list["clients"].as_array().into_iter().flatten() {
-        if entry["endpoint"].as_str().is_some_and(|e| own.iter().any(|o| o.eq_ignore_ascii_case(e))) {
-            continue;
-        }
-        let (name, address) = name_and_address(entry["name"].as_str().unwrap_or_default());
-        let (kind, person) = match entry["type"].as_str().unwrap_or_default() {
-            "SmartClient" => ("Smart Client", true),
-            "Administration" => ("Management Client", true),
-            "ManagementServer" => ("Management server", false),
-            "Service" => ("Service", false),
-            "Standalone" => ("Integration", false),
-            "" => ("Unknown", false),
-            other => (other, false),
+        let kind = match entry["type"].as_str() {
+            Some("SmartClient") => "Smart Client",
+            Some("Administration") => "Management Client",
+            _ => continue,
         };
+        let (name, address) = name_and_address(entry["name"].as_str().unwrap_or_default());
+        // Milestone names the address it was reached from, often an IPv6 one: the IPv4 one where Windows could tell it.
+        let address = entry["ipv4"].as_str().map(str::to_string).or(address);
         match all.iter_mut().find(|c| c.name == name && c.kind == kind && c.address == address) {
             Some(same) => same.count += 1,
-            None => all.push(Client { name, kind: kind.to_string(), address, count: 1, person }),
+            None => all.push(Client { name, kind: kind.to_string(), address, count: 1 }),
         }
     }
     let low = |c: &Client| c.name.as_ref().map(|n| n.to_lowercase());
-    all.sort_by(|a, b| b.person.cmp(&a.person).then_with(|| low(a).is_none().cmp(&low(b).is_none())).then_with(|| low(a).cmp(&low(b))).then_with(|| (&a.kind, &a.address).cmp(&(&b.kind, &b.address))));
+    all.sort_by(|a, b| low(a).is_none().cmp(&low(b).is_none()).then_with(|| low(a).cmp(&low(b))).then_with(|| (&a.kind, &a.address).cmp(&(&b.kind, &b.address))));
     all
 }
 
@@ -153,7 +145,7 @@ impl Mip {
     /// For the server report: how it is, in numbers; and the names, so that the report can take them out.
     pub fn figures(&self) -> (Value, Vec<String>) {
         let r = self.reading.lock().unwrap_or_else(|e| e.into_inner());
-        let figures = json!({ "running": self.running.load(Ordering::SeqCst), "at": r.at, "error": r.error, "people": r.clients.iter().filter(|c| c.person).count(), "others": r.clients.iter().filter(|c| !c.person).count() });
+        let figures = json!({ "running": self.running.load(Ordering::SeqCst), "at": r.at, "error": r.error, "people": r.clients.len() });
         (figures, r.clients.iter().filter_map(|c| c.name.clone()).collect())
     }
 
@@ -196,18 +188,14 @@ struct Held {
 }
 
 /// Started, signed in and registered for the messages it needs.
-async fn start(app: &AppState, key: &str, own: &mut VecDeque<String>) -> Result<Held, String> {
+async fn start(app: &AppState, key: &str) -> Result<Held, String> {
     let program = program("mip", "openxclient-mip.exe").ok_or("The part of OpenXClient that asks for it is missing: run the installer again to repair the installation.")?;
     let settings = app.conn.settings().ok_or("OpenXClient is not connected to Milestone.")?;
     let token = app.conn.need().map_err(|e| e.message)?.token(false).await.map_err(|e| e.message)?;
     let mut sub = Sub::start(&program, PART, env!("CARGO_PKG_VERSION")).await.map_err(|e| format!("The part of OpenXClient that asks for it does not run. {e}"))?;
     let started = Instant::now();
-    let connected = sub.ask("connect", json!({ "server": settings.server_url.trim(), "token": token, "untrusted": settings.accept_invalid_certificates }), CONNECT_WITHIN).await.map_err(|e| sentence(&e))?;
+    sub.ask("connect", json!({ "server": settings.server_url.trim(), "token": token, "untrusted": settings.accept_invalid_certificates }), CONNECT_WITHIN).await.map_err(|e| sentence(&e))?;
     crate::info!("sub service signed in ms={}", started.elapsed().as_millis());
-    if let Some(me) = connected["me"].as_str() {
-        own.push_front(me.to_string());
-        own.truncate(OWN_AT_MOST);
-    }
     Ok(Held { sub, key: key.to_string(), token })
 }
 
@@ -223,13 +211,13 @@ async fn renew(app: &AppState, held: &mut Held) -> Result<(), String> {
 }
 
 /// Keeps the sub service as it is needed: started when `look`, with a token that holds, and the list when `look`.
-async fn work(app: &AppState, held: &mut Option<Held>, key: &str, look: bool, own: &mut VecDeque<String>) -> Result<Option<Vec<Client>>, String> {
+async fn work(app: &AppState, held: &mut Option<Held>, key: &str, look: bool) -> Result<Option<Vec<Client>>, String> {
     if held.is_none() {
         if !look {
             return Ok(None);
         }
         app.mip.set_running(true);
-        *held = Some(start(app, key, own).await?);
+        *held = Some(start(app, key).await?);
     }
     let Some(held) = held else { return Ok(None) };
     renew(app, held).await?;
@@ -237,14 +225,13 @@ async fn work(app: &AppState, held: &mut Option<Held>, key: &str, look: bool, ow
         return Ok(None);
     }
     let list = held.sub.ask("online.list", json!({}), ASK_WITHIN).await.map_err(|e| sentence(&e))?;
-    Ok(Some(clients_of(&list, own)))
+    Ok(Some(clients_of(&list)))
 }
 
 /// Runs for as long as the service does.
 pub async fn run(app: std::sync::Arc<AppState>) {
     let mip = &app.mip;
     let mut held: Option<Held> = None;
-    let mut own: VecDeque<String> = VecDeque::new();
     let mut failures = 0;
     let mut read_at: Option<Instant> = None; // the last list
     let mut due = Instant::now(); // the next one
@@ -274,7 +261,7 @@ pub async fn run(app: std::sync::Arc<AppState>) {
         let look = mip.looked_at_within(WATCHED_FOR) && now >= due;
         if let Some(key) = key.as_ref().filter(|_| look || held.is_some()) {
             let done = tokio::select! {
-                done = work(&app, &mut held, key, look, &mut own) => done,
+                done = work(&app, &mut held, key, look) => done,
                 _ = mip.stop.notified() => continue,
             };
             match done {
@@ -349,20 +336,23 @@ mod tests {
     }
 
     #[test]
-    fn the_list_has_people_first_and_not_ourselves() {
+    fn the_list_has_only_people() {
         let list = json!({ "clients": [
             entry("network service  (192.0.2.10)", "Standalone", "a1"),
             entry("NT AUTHORITY\\NETWORK SERVICE  (127.0.0.1 (EventServer in-process))", "Service", "a2"),
             entry("network service  (192.0.2.10)", "Standalone", "a3"),
-            entry("Unknown OAuth user  (fe80::1%23)", "Standalone", "OWN"),
-            entry("Unknown OAuth user  (2001:db8::7%23)", "Standalone", "a4"),
+            entry("Unknown OAuth user  (2001:db8::7%23)", "SmartClient", "a4"),
+            json!({ "name": "bert  (2001:db8::9%23)", "type": "SmartClient", "ipv4": "192.0.2.14" }),
+            entry("bert  (192.0.2.14)", "SmartClient", "a9"),
+            entry("Unknown OAuth user  (2001:db8::7%23)", "Standalone", "a7"),
+            entry("anna", "Administration", "a8"),
             entry("VMS\\Zoe (night)  (192.0.2.12)", "SmartClient", "a5"),
             entry("anna", "Administration", "a6"),
             json!({ "name": null, "type": null, "endpoint": null }),
         ] });
-        let rows: Vec<String> = clients_of(&list, &VecDeque::from(["own".to_string()])).iter().map(|c| format!("{}|{}|{}|{}|{}", c.name.as_deref().unwrap_or("-"), c.kind, c.address.as_deref().unwrap_or("-"), c.count, c.person)).collect();
-        assert_eq!(rows, ["anna|Management Client|-|1|true", "VMS\\Zoe (night)|Smart Client|192.0.2.12|1|true", "network service|Integration|192.0.2.10|2|false", "NT AUTHORITY\\NETWORK SERVICE|Service|127.0.0.1|1|false", "-|Integration|2001:db8::7|1|false", "-|Unknown|-|1|false"]);
-        assert!(clients_of(&json!({}), &VecDeque::new()).is_empty());
+        let rows: Vec<String> = clients_of(&list).iter().map(|c| format!("{}|{}|{}|{}", c.name.as_deref().unwrap_or("-"), c.kind, c.address.as_deref().unwrap_or("-"), c.count)).collect();
+        assert_eq!(rows, ["anna|Management Client|-|2", "bert|Smart Client|192.0.2.14|2", "VMS\\Zoe (night)|Smart Client|192.0.2.12|1", "-|Smart Client|2001:db8::7|1"]);
+        assert!(clients_of(&json!({})).is_empty());
     }
 
     #[test]
@@ -373,7 +363,7 @@ mod tests {
     #[test]
     fn the_list_of_another_connection_is_not_shown() {
         let mip = Mip::default();
-        let clients = clients_of(&json!({ "clients": [entry("anna", "SmartClient", "a")] }), &VecDeque::new());
+        let clients = clients_of(&json!({ "clients": [entry("anna", "SmartClient", "a")] }));
         mip.set(Reading { key: "one".into(), ready: true, error: None, at: None, clients });
         assert_eq!((mip.answer(Some("one"))["clients"][0]["name"].clone(), mip.answer(Some("two"))["ready"].clone(), mip.answer(None)["clients"].clone()), (json!("anna"), json!(false), json!([])));
     }

@@ -1658,8 +1658,10 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   `Login`. [D] It cannot renew the token: `UpdateAccessToken` before it ends. [U] what the message channel does when that is late.
 - [M] `Login(uri, masterOnly)` is marked obsolete; the newer one names an integration, which we do not want to register.
 - [M] The Event Server answers `WhoAreOnlineRequest` in 9 to 14 ms with every client that uses MIP messaging: name with address in
-  brackets (`name  (address)`, two spaces), the endpoint, and `ServerId.ServerType`: `SmartClient`, `Administration` (Management Client),
+  brackets (`name  (address)`, two spaces), the endpoint (not used), and `ServerId.ServerType`: `SmartClient`, `Administration` (Management Client),
   `Standalone` (programs with the MIP SDK, Milestone's own services too), `Service` (the Event Server itself), `ManagementServer` [D].
+- [M] The address is the one the client came from, on one's own network often a link-local IPv6 one. The IPv4 address is asked of Windows
+  (reverse lookup, then the addresses of that name; `Addresses.cs`, 2 s for all, kept 10 minutes); none found: the IPv6 one is shown.
 - [M] Smart Client and Management Client are in it. [U] whether a Smart Client without any plug-in that uses messaging is
   (Milestone's forum, 2017: only once a plug-in does).
 - [M] Who signed in with such a token has the name "Unknown OAuth user", ourselves too.

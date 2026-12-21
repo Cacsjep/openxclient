@@ -48,14 +48,15 @@ Shown when Milestone has failover or mobile servers: one row per server with its
 
 ## Connected
 
-For administrators only: everybody and everything connected to Milestone's Event Server, read every minute and when somebody
-connects. People first (**Smart Client**, **Management Client**), then integrations and services, each with the address
-it comes from. Several connections of the same name from the same address are one row with their number.
+For administrators only: who uses the **Smart Client** or the **Management Client** now, each with the address they come from,
+read every minute and when somebody connects. Several connections of the same name from the same address are one row with their number.
 
 Limits:
 
 - Somebody who left stays in Milestone's list for some more minutes.
-- An integration that signs in with a token has no name in Milestone.
+- Services and integrations are left out.
+- The IPv4 address is looked up by the computer's name. Without an answer the IPv6 address is shown, and of a computer with several
+  addresses it may be another one than the one it connected with.
 - Milestone lists clients that use its messaging. A Smart Client may be missing when none of its plug-ins does.
 - In a federated system only the site OpenXClient is connected to.
 - The computer of OpenXClient needs .NET Framework 4.7.2 or newer (part of Windows Server 2019 and newer).

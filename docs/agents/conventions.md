@@ -365,8 +365,8 @@ nearly full, else its fullest; Incoming and Recorded, the bit rates of all its s
 "Failover and mobile servers" (only when there are any; out of what the tree last read, `otherServersCard`; a mobile server with its `Version`,
 a failover server has none in Milestone) and "Cameras" (bar and a key per
 state that opens the list below); for administrators "Users and roles" and "Work schedules" as rows with
-numbers, for others the two system cards side by side; under "Cameras", for administrators, "Connected" (`connectedCard`: everybody and everything connected to the Event Server, people first,
-name over kind and address, the number where there are several; it scrolls when it gets long; no list: one calm line why), and below it, while there is a mobile server, "Mobile users" (a row per
+numbers, for others the two system cards side by side; under "Cameras", for administrators, "Connected" (`connectedCard`: who uses the Smart Client or the Management Client now, no services and no integrations (owner's decision, 2026-12-21),
+a row like those of Mobile users: the name left, right the number of connections where there are several, the client and the address; it scrolls when it gets long; no list: one calm line why), and below it, while there is a mobile server, "Mobile users" (a row per
 user of the mobile app or Web Client with the bandwidth out and in, the server's name when there are several; pressed, the mobile server's page;
 nobody: one calm line; nothing read: no card). **No "Needs attention" list**: what is wrong is
 said where it belongs (figure state, server or storage row, camera keys, warning row; a source that is

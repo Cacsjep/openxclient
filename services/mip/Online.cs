@@ -10,7 +10,7 @@ namespace OpenXClient.Mip
     /// <summary>Who is connected to the Event Server: "WhoAreOnlineRequest" of MIP messaging.</summary>
     internal static class Online
     {
-        private static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(8);
+        private static readonly TimeSpan AnswerWithin = TimeSpan.FromSeconds(6);
         private static readonly BlockingCollection<JArray> Answers = new BlockingCollection<JArray>(16);
 
         internal static void Register(TimeSpan within)
@@ -29,14 +29,27 @@ namespace OpenXClient.Mip
             while (Answers.TryTake(out _)) { } // the late answer to an earlier question
             Milestone.Messages.TransmitMessage(new Message(MessageCommunication.WhoAreOnlineRequest), null, null, null);
             if (!Answers.TryTake(out var clients, AnswerWithin)) throw new TimeoutException("The Event Server did not answer.");
+            var people = clients.Where(c => (string)c["type"] == "SmartClient" || (string)c["type"] == "Administration").ToList();
+            var ipv4 = Addresses.InIPv4(people.Select(c => AddressIn((string)c["name"])).Where(a => a != null));
+            foreach (var one in people)
+            {
+                var address = AddressIn((string)one["name"]);
+                if (address != null && ipv4.TryGetValue(address, out var found)) one["ipv4"] = found;
+            }
             return new JObject { ["clients"] = clients };
+        }
+
+        /// <summary>Milestone's name of an entry is "name  (address)", with two spaces (mip.rs reads it the same way).</summary>
+        private static string AddressIn(string name)
+        {
+            var at = name?.IndexOf("  (", StringComparison.Ordinal) ?? -1;
+            return at < 0 || !name.EndsWith(")") ? null : name.Substring(at + 3, name.Length - at - 4).Split(' ')[0];
         }
 
         private static JArray Read(object data) => new JArray((data as IEnumerable ?? new object[0]).OfType<EndPointIdentityData>().Select(client => new JObject
         {
             ["name"] = client.IdentityName,
             ["type"] = client.EndPointFQID?.ServerId?.ServerType,
-            ["endpoint"] = client.EndPointFQID?.ObjectId.ToString(),
         }));
     }
 }
