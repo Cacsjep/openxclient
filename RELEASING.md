@@ -21,7 +21,7 @@ GitHub release. The website's download button then offers the new installer by i
   alone is a release of OpenXClient like any other.
 - **Milestone's MIP SDK** in `services/mip/openxclient-mip.csproj` is raised on purpose, in a pull request of its own: the version there and in
   `THIRD-PARTY-NOTICES.md`, `tools/build-services.ps1 -Restore` for the lock file, `files.txt` when the build names a missing file, then
-  the card **Smart and Management users** against a test system.
+  the card **Smart and Management Client users** against a test system.
 
 ## The changelog
 

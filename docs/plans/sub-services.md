@@ -158,7 +158,7 @@ new screenshot of the Overview, the guide (2.1, 2.2, 2.6, 5.4, 6, 9, 10). It is 
 
 ## First function: who is connected
 
-**On the Overview, a card "Smart and Management users" directly above the card of the mobile users** (owner, 2026-12-21).
+**On the Overview, a card "Smart and Management Client users" directly above the card of the mobile users** (owner, 2026-12-21).
 
 - Built as `mobileUsersCard` in `status.js` is, from the same pieces; administrators only, as that one.
 - **Shows only people** (owner, after seeing it): Smart Client and Management Client; no services, no integrations. A row: name, kind of client in words (Smart Client,

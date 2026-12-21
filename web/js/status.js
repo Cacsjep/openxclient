@@ -444,7 +444,7 @@ onReset(() => { onlineNow = null; });
 export function connectedCard() {
   if (!onlineNow) return null;
   const { ready, error, clients, more } = onlineNow;
-  const title = h('span', { 'data-tip': 'Who is connected to the Event Server now. Milestone may list somebody who left for some minutes.' }, 'Smart and Management users');
+  const title = h('span', { 'data-tip': 'Who is connected to the Event Server now. Milestone may list somebody who left for some minutes.' }, 'Smart and Management Client users');
   if (error || !ready || !clients.length) return card(title, null, h('div', { class: 'ov-calm' }, error ? mark('warn', 'warn') : mark('info', 'idle'), error || (ready ? 'Nobody is connected now.' : 'Asking who is connected…')));
   return card(title, null, h('div', { class: 'ov-rows ov-many' }, clients.map((c) => line(null, null,
     h('span', { class: 'ov-two' }, h('strong', {}, c.name || 'Unknown user')),

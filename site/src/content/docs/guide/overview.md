@@ -46,7 +46,7 @@ open the server. In a narrow window the bit rates and the version are left out.
 Shown when Milestone has failover or mobile servers: one row per server with its group or kind and how it is:
 **Answers**, **Does not answer**, **Stands in for …** (a failover server at work, in blue) or **Disabled**; a mobile server also with its version. Press a row to open the server.
 
-## Smart and Management users
+## Smart and Management Client users
 
 For administrators only: who uses the **Smart Client** or the **Management Client** now, each with the address they come from,
 read every minute and when somebody connects. Several connections of the same name from the same address are one row with their number.
