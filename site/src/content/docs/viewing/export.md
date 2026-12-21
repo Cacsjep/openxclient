@@ -72,7 +72,7 @@ of the export says which camera was left out and why. With one camera the export
 
 Each row shows the cameras, the span, the format, the codec (or the number of pictures) and the size. An export
 that is being written has a bar and **Stop…**; a finished one **Download** and **Delete…**; a failed one says
-why. Only you see, download and delete your exports.
+why. Only you see, download and delete your exports; an administrator too sees only their own.
 
 A download is handed out only while you may still export every camera of it. When the permission was taken
 away, the export stays in your list so you can delete it.
@@ -88,7 +88,7 @@ away, the export stays in your list so you can delete it.
 | At once | One export per person, two for the whole service |
 | In your list | 10 exports |
 | Kept | Until it is downloaded, for 24 hours at most; then the files are deleted |
-| All exports of everybody together | 20 GB (an administrator can [change it](../../help/limits/#exports)). An export that reaches it ends there and says up to which moment it has the recordings. |
+| All exports of everybody together | 20 GB, one room shared by all users (an administrator who needs more [raises the setting](../../help/limits/#video)). An export leaves it when it is downloaded or deleted, or after its 24 hours. An export that reaches it ends there and says up to which moment it has the recordings. |
 | Free space on the disk of the service | Nothing is exported while less than 2 GB are free |
 
 When a limit stands in the way, the page says which, for example "An export of yours is being written already.

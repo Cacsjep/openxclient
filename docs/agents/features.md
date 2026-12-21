@@ -203,7 +203,8 @@ hardware to another recording server and of hot standby.
   are listed as a list of the cameras played (200 rows at most, searched). An evidence lock is set and lifted here, not extended or shortened (not planned: owner, 2026-12-19).
 - A viewer keeps their pictures as long as Milestone does not answer whether they still may (6.13).
 - A reason is asked when recordings are opened; an Archive already open when a group starts asking
-  plays on until its socket connects again (5.7).
+  plays on until its socket connects again; the recorded packets on the page of a metadata device (Configuration)
+  ask for none (owner, 2026-12-21) (5.7).
 - A multi-selection in the Viewing tree is its own grid; into an open view cameras are dragged one at a
   time or as a group.
 - A report folder on a share is not used; reports go to the own folder then.

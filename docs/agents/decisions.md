@@ -90,6 +90,7 @@
 | An export is deleted by the download that took its whole file; completion is what the service handed to the connection | The owner's rule: a file that was fetched has no reason to stay. The browser does not tell the page when a download is done, so the service decides by what it sent. |
 | A reason before playback and export is a switch of a user group, not a page with its own list of users and groups | Owner's decision (it replaced a planned node "Playback / Export › Comment"): one place for who belongs together; a single user gets a group of their own. |
 | The service refuses archive and export without a reason; the page only asks first | The page can be bypassed; Milestone knows nothing of the rule. |
+| The recorded packets on the page of a metadata device (Configuration) ask for no reason, unlike archive, recorded sound, metadata search, boxes and export | Owner's decision (2026-12-21): not needed there. |
 | Alarms for every signed-in user, with the user's own login, in the Viewing mode only | Milestone decides who sees and changes which alarm; alarms are an operator's work beside the pictures. |
 | The Alarms entry of the switch carries the number of new alarms (an exception to "no numbers") | Whether something waits is the one fact an operator needs without opening the list. |
 | Alarms are followed by a reading every 5 s from the last change seen (2 s of overlap), not by the events socket | One cheap request with Milestone's own filter; nothing held open per viewer. |

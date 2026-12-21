@@ -198,6 +198,8 @@ certificate (it sends nothing and follows no redirect).
     (1006) and would retry for ever.
   - `POST /api/exports` (field `reason`) without one: 403 "Give a reason for this export first."
   - A reason given by who is not asked is written down all the same.
+  - **Not asked for:** the recorded packets on the page of a metadata device in the Configuration
+    (`metadata_packets`, `metadata_recorded` of `api\devadmin.rs`; owner's decision, 2026-12-21).
 - The reason is cut to 500 characters and made one line (line breaks become ` | `, other control
   characters a space) and goes into the Activity entry (4.4) and so the `audit` log line; the request
   log line shows `reason=(given)` (2.7); the server report anonymises it (2.8).
