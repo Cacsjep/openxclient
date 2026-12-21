@@ -940,15 +940,18 @@ pub async fn guard(State(app): State<App>, request: Request, next: Next) -> Resp
     } else {
         crate::log::Level::Info
     };
-    // Refusals of somebody who is not signed in are written a few per address and minute, then
-    // counted: whoever sends them in thousands must not push the history out of the log.
-    let written = if me.is_none() && (400..500).contains(&status) { app.signins.refusal_written(&peer, Instant::now()) } else { Some(0) };
-    if let Some(skipped) = written.filter(|skipped| *skipped > 0) {
-        line.push_str(&format!(" refused_before_and_not_written={skipped}"));
-    }
     // The Log page reads the log every few seconds: at Detailed these lines would be most of what it shows.
     let itself = level == crate::log::Level::Debug && matches!(path.as_str(), "/api/log" | "/api/log/settings");
-    if written.is_some() && !itself && crate::log::on(level, "api") {
+    let wanted = !itself && crate::log::on(level, "api");
+    // The lines of requests that came without somebody signed in (whatever their status: a refusal, a
+    // fault that can be provoked, and what is answered to anybody, the sign-in itself included) are
+    // written a few per address and minute, then counted: whoever sends them in thousands must not
+    // push the history out of the log. The next line that is written says how many got none.
+    let written = if wanted && me.is_none() { app.signins.unsigned_written(&peer, Instant::now()) } else { Some(0) };
+    if let Some(skipped) = written.filter(|skipped| *skipped > 0) {
+        line.push_str(&format!(" unsigned_before_and_not_written={skipped}"));
+    }
+    if wanted && written.is_some() {
         crate::log::with(rid.clone(), async { crate::log::emit(level, "api", &line) }).await;
     }
     let mut response = if socket { response } else { without_os_errors(response).await };
@@ -983,10 +986,12 @@ async fn without_os_errors(response: Response) -> Response {
     Response::from_parts(parts, axum::body::Body::from(clean))
 }
 
-/// How much of an address the log shows, and how many refusals of one address that is not
-/// signed in it writes in a minute.
+/// How much of an address the log shows, and how many lines of requests without a sign-in it
+/// writes of one address in a minute, and of how many addresses at once it keeps count (the
+/// ones beyond share one count: an IPv6 host has addresses without end).
 const PATH_SHOWN: usize = 200;
-const REFUSALS_PER_MINUTE: u32 = 10;
+const UNSIGNED_PER_MINUTE: u32 = 10;
+const UNSIGNED_ADDRESSES: usize = 10_000;
 
 /// On every answer: the type that is said is the type that is meant. No
 /// `Strict-Transport-Security`: a browser holds that for the whole host name on every port, and
@@ -1336,13 +1341,13 @@ const PASSWORD_AT_MOST: usize = 1024;
 pub struct SignIns {
     tried: Mutex<HashMap<String, (u32, Instant)>>,
     at_once: tokio::sync::Semaphore,
-    /// Per address that is not signed in: the minute, the refusals written in it, the ones not written.
-    refused: Mutex<HashMap<String, (Instant, u32, u64)>>,
+    /// Per address, of its requests without a sign-in: the minute, the lines written in it, the ones not written.
+    unsigned: Mutex<HashMap<String, (Instant, u32, u64)>>,
 }
 
 impl Default for SignIns {
     fn default() -> SignIns {
-        SignIns { tried: Default::default(), at_once: tokio::sync::Semaphore::new(SIGN_INS_AT_ONCE), refused: Default::default() }
+        SignIns { tried: Default::default(), at_once: tokio::sync::Semaphore::new(SIGN_INS_AT_ONCE), unsigned: Default::default() }
     }
 }
 
@@ -1391,22 +1396,24 @@ impl SignIns {
         }
     }
 
-    /// Whether the refusal of a request from `peer`, which is not signed in, gets its line: with
-    /// how many before it got none. Ten a minute per address are written.
-    fn refusal_written(&self, peer: &str, now: Instant) -> Option<u64> {
-        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
-        if refused.len() > 10_000 {
-            let unsaid: u64 = Self::forget_refusals(&mut refused, now).iter().map(|(_, skipped)| skipped).sum();
+    /// Whether a request from `peer` that came without a sign-in gets its line: with how many
+    /// before it got none. Ten a minute per address are written.
+    fn unsigned_written(&self, peer: &str, now: Instant) -> Option<u64> {
+        let mut unsigned = self.unsigned.lock().unwrap_or_else(|e| e.into_inner());
+        if unsigned.len() >= UNSIGNED_ADDRESSES {
+            let unsaid: u64 = Self::forget_unsigned(&mut unsigned, now).iter().map(|(_, skipped)| skipped).sum();
             if unsaid > 0 {
-                crate::warn!("refusals of who is not signed in that got no line of their own peer=(many) count={unsaid}");
+                crate::warn!("requests of who is not signed in that got no line of their own peer=(many) count={unsaid}");
             }
         }
-        let entry = refused.entry(peer.to_string()).or_insert((now, 0, 0));
+        // Still full of addresses of this minute: the ones not among them are counted as one.
+        let peer = if unsigned.len() >= UNSIGNED_ADDRESSES && !unsigned.contains_key(peer) { "(others)" } else { peer };
+        let entry = unsigned.entry(peer.to_string()).or_insert((now, 0, 0));
         if now.saturating_duration_since(entry.0) >= Duration::from_secs(60) {
             *entry = (now, 0, entry.2);
         }
         entry.1 += 1;
-        if entry.1 > REFUSALS_PER_MINUTE {
+        if entry.1 > UNSIGNED_PER_MINUTE {
             entry.2 += 1;
             return None;
         }
@@ -1415,15 +1422,15 @@ impl SignIns {
 
     fn forget_old(&self, now: Instant) {
         self.tried.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, since)| now.saturating_duration_since(*since) < Duration::from_secs(60));
-        let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
-        Self::forget_refusals(&mut refused, now).into_iter().for_each(|(peer, skipped)| crate::warn!("refusals of who is not signed in that got no line of their own {} count={skipped}", crate::log::kv("peer", &peer)));
+        let mut unsigned = self.unsigned.lock().unwrap_or_else(|e| e.into_inner());
+        Self::forget_unsigned(&mut unsigned, now).into_iter().for_each(|(peer, skipped)| crate::warn!("requests of who is not signed in that got no line of their own {} count={skipped}", crate::log::kv("peer", &peer)));
     }
 
-    /// Drops the addresses whose minute is over and gives those that still had refusals nobody
-    /// was told of, with how many: said here, because the address may never be refused again.
-    fn forget_refusals(refused: &mut HashMap<String, (Instant, u32, u64)>, now: Instant) -> Vec<(String, u64)> {
+    /// Drops the addresses whose minute is over and gives those that still had lines nobody
+    /// was told of, with how many: said here, because the address may never ask again.
+    fn forget_unsigned(unsigned: &mut HashMap<String, (Instant, u32, u64)>, now: Instant) -> Vec<(String, u64)> {
         let mut unsaid = vec![];
-        refused.retain(|peer, (since, _, skipped)| {
+        unsigned.retain(|peer, (since, _, skipped)| {
             let keep = now.saturating_duration_since(*since) < Duration::from_secs(60);
             if !keep && *skipped > 0 {
                 unsaid.push((peer.clone(), *skipped));
@@ -4170,17 +4177,47 @@ mod tests {
         // Each address gave one line at most ten times a minute; the rest is counted, not written.
         let signins = SignIns::default();
         let now = Instant::now();
-        let written: Vec<Option<u64>> = (0..25).map(|_| signins.refusal_written("203.0.113.7", now)).collect();
+        let written: Vec<Option<u64>> = (0..25).map(|_| signins.unsigned_written("203.0.113.7", now)).collect();
         assert!(written[..10].iter().all(|w| *w == Some(0)) && written[10..].iter().all(Option::is_none));
-        assert_eq!((signins.refusal_written("203.0.113.8", now), signins.refusal_written("203.0.113.7", now + Duration::from_secs(61))), (Some(0), Some(15)));
-        // An address that is never refused again has its count said when it is forgotten, and is forgotten.
+        assert_eq!((signins.unsigned_written("203.0.113.8", now), signins.unsigned_written("203.0.113.7", now + Duration::from_secs(61))), (Some(0), Some(15)));
+        // An address that never asks again has its count said when it is forgotten, and is forgotten.
         let gone = SignIns::default();
-        (0..25).for_each(|_| { gone.refusal_written("203.0.113.9", now); });
-        gone.refusal_written("203.0.113.10", now);
-        let mut refused = gone.refused.lock().unwrap();
-        assert!(SignIns::forget_refusals(&mut refused, now + Duration::from_secs(30)).is_empty() && refused.len() == 2);
-        assert_eq!(SignIns::forget_refusals(&mut refused, now + Duration::from_secs(61)), [("203.0.113.9".to_string(), 15)]);
+        (0..25).for_each(|_| { gone.unsigned_written("203.0.113.9", now); });
+        gone.unsigned_written("203.0.113.10", now);
+        let mut refused = gone.unsigned.lock().unwrap();
+        assert!(SignIns::forget_unsigned(&mut refused, now + Duration::from_secs(30)).is_empty() && refused.len() == 2);
+        assert_eq!(SignIns::forget_unsigned(&mut refused, now + Duration::from_secs(61)), [("203.0.113.9".to_string(), 15)]);
         assert!(refused.is_empty());
+        drop(refused);
+        // More addresses in one minute than are kept count of: the ones beyond share one count, and the map stays as large.
+        let many = SignIns::default();
+        (0..UNSIGNED_ADDRESSES + 500).for_each(|n| { many.unsigned_written(&format!("2001:db8::{n:x}"), now); });
+        assert_eq!(many.unsigned.lock().unwrap().len(), UNSIGNED_ADDRESSES + 1);
+        assert_eq!(many.unsigned.lock().unwrap().get("(others)").map(|o| (o.1, o.2)), Some((500, 490)));
+    }
+
+    #[tokio::test]
+    async fn requests_without_a_sign_in_get_a_few_lines_a_minute_whatever_they_are_answered() {
+        let fake = fake_milestone();
+        let (app, at) = served("unsigned", Some(&fake.base), true).await;
+        let lines = |of: &str| crate::log::seen().iter().filter(|l| l.contains(of)).cloned().collect::<Vec<_>>();
+        // Answered 200 to anybody, a thousand times from one address: ten lines, the rest is counted.
+        for _ in 0..1000 {
+            assert_eq!(ask(at, "GET", "/api/signin/providers?probe=unsigned-17", &[], "").await.0, 200);
+        }
+        assert_eq!(lines("/api/signin/providers?probe=unsigned-17").len(), UNSIGNED_PER_MINUTE as usize);
+        // Who is signed in is written every time, and nothing of the others is counted on those lines.
+        let admin = [("Cookie", "oxc_session=tok")];
+        for _ in 0..30 {
+            assert_eq!(ask(at, "GET", "/api/audit?probe=signed-17", &admin, "").await.0, 200);
+        }
+        let signed = lines("/api/audit?probe=signed-17");
+        assert!(signed.len() == 30 && !signed.iter().any(|l| l.contains("before_and_not_written")), "{}", signed.len());
+        // The count is said with the next line that is written of the address: after its minute.
+        app.signins.unsigned.lock().unwrap().values_mut().for_each(|of| of.0 -= Duration::from_secs(61));
+        assert_eq!(ask(at, "GET", "/api/signin/providers?probe=later-17", &[], "").await.0, 200);
+        let later = lines("/api/signin/providers?probe=later-17");
+        assert!(later.len() == 1 && later[0].trim_end().ends_with(" unsigned_before_and_not_written=990"), "{later:?}");
     }
 
     #[tokio::test]

@@ -557,9 +557,13 @@ to it.
   sentence). 5xx is ERROR, 4xx and anything of 5 s or more WARN, the rest INFO; what the page polls
   (`polled()`) is DEBUG while it succeeds within 2 s, and so is a tile or a part of a map style
   (`of_a_map()`) that succeeds or is a 404, however long it took. The address is cut to 200 characters; in its
-  query a value named like a secret is `***` and a reason is `reason=(given)` (`shown_query`). Refusals
-  of who is not signed in are written at most 10 a minute per address; the next written line carries
-  `refused_before_and_not_written=N`. The Log page's user filter matches the field `user=` / `as=` as a
+  query a value named like a secret is `***` and a reason is `reason=(given)` (`shown_query`). **The lines of
+  requests without somebody signed in** (the guard knows nobody: a refusal, a 5xx, and what is answered to anybody,
+  `signin/providers`, `login`, `logout`, `setup`, `session`; whatever the status, loopback and first setup included)
+  are written at most 10 a minute per address; the next written line of that address carries
+  `unsigned_before_and_not_written=N`, and an address that never asks again has its count said in a WARN line when it
+  is forgotten. A line its level leaves out is not counted. Count is kept of 10,000 addresses at once; the ones beyond share one.
+  Files of the page and the documentation have no request line. The Log page's user filter matches the field `user=` / `as=` as a
   whole.
 - **Milestone calls**: one line each (`METHOD path status ms wait_ms retries as`; `as` is the user or
   `service`; `said` on failure). Never a body. Background reads are DEBUG. SOAP and ImageServer
