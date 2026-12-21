@@ -3,12 +3,14 @@ name: release
 # Runs for release tags (v0.1.0, v1.2.0, v1.3.0-rc.1, ...). See RELEASING.md.
 # Started by hand ("Run workflow") it is a dry run: everything but the last job, so the MSI is built, installed and
 # removed on the runner and kept as an artifact, and nothing is published.
-#   1. tests      cargo test on Windows; the tag must be the version of Cargo.toml and have a CHANGELOG.md section
+#   1. tests      for a tag first: its commit is on main and ci.yml passed for it there; the tag is the version of
+#                 Cargo.toml and has a CHANGELOG.md section. Then cargo test on Windows.
 #   2. docs       the offline copy of the docs (site/, npm run build:offline), checked
 #   3. installer  the release program with the offline docs inside (web/docs/), the MSI with WiX 5:
-#                 OpenXClient-<version>-win-x64.msi
+#                 OpenXClient-<version>-win-x64.msi; installed over the installer of the latest release, and by itself
 #   4. release    the GitHub release of the tag with the MSI and SHA256SUMS.txt, its text from CHANGELOG.md.
 #                 A tag with a pre-release part (v1.2.0-rc.1) is a pre-release and never the latest.
+#                 A release that has an installer is never given another one: that needs a new version.
 # The installer is not signed; the checksums are published instead. The job release needs all others, so a
 # release exists only when everything passed. Only that job may write to the repository.
 on:
@@ -29,10 +31,40 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read # the runs of ci.yml for the tagged commit are looked at
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # with main and its history: the tagged commit is looked for in it
+      # A release is made of what is on main and passed there. Only for a tag (a push): a run started by hand
+      # is the dry run, which publishes nothing (the job release has the same condition).
+      - name: The tagged commit is on main and CI passed for it
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git rev-parse --verify --quiet origin/main >/dev/null || { echo "::error::The branch main was not fetched, so the tag cannot be compared with it."; exit 1; }
+          # The commit itself, also where the tag is an object of its own (an annotated tag).
+          SHA="$(git rev-parse --verify "$SHA^{commit}")"
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::error::The tagged commit $SHA is not on main. A release is made of a commit of main only."
+            exit 1
+          fi
+          # Every run of ci.yml for exactly this commit on main, as "status conclusion" lines.
+          runs="$(gh run list --workflow ci.yml --commit "$SHA" --branch main --limit 50 --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"')"
+          echo "ci.yml for $SHA on main: ${runs:-no run}"
+          if grep -Fxq 'completed success' <<<"$runs"; then exit 0; fi
+          if [ -n "$runs" ] && grep -vq '^completed ' <<<"$runs"; then
+            echo "::error::ci.yml still runs for $SHA. Wait until it has passed, then run this workflow again."
+            exit 1
+          fi
+          echo "::error::ci.yml has no successful run for $SHA on main (it runs for the last commit of a push). Nothing is released that CI did not pass."
+          exit 1
       - name: The tag is the version of Cargo.toml
         if: github.event_name == 'push'
         shell: bash
@@ -152,6 +184,89 @@ jobs:
           wix build installer\Package.wxs -arch x64 -ext WixToolset.Util.wixext -d "Version=$msiVersion" -d "Exe=$exe" -d "Docs=1" -d "Mip=$PWD\services\mip\dist" -o $msi
           if ($LASTEXITCODE -ne 0) { throw 'The installer did not build.' }
           Get-Item $msi | Format-List Name, Length
+      # An upgrade as a customer gets it: the installer of the latest release (not the one being made), checked
+      # against its SHA256SUMS.txt, with a port and the Public profile of its own and a file in its data folder;
+      # then the installer built here over it, without any property. Checked is what holds for an upgraded
+      # installation: one product, the service runs and answers on the port of before, the rule is for the program
+      # with the Public profile, the data folder and what is in it stayed, the sub service is there. Then removed,
+      # with the data folder, so that the step below finds a computer without OpenXClient.
+      # Without an earlier release (a fork, the first release) there is nothing to upgrade from: said and passed over.
+      - name: Upgrade from the released installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-ChildItem installer\out\*.msi).FullName
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
+          # The releases, newest first, without drafts and pre-releases; the one of this version is not "before".
+          $listed = gh release list --exclude-drafts --exclude-pre-releases --limit 30 --json tagName
+          if ($LASTEXITCODE -ne 0) { throw 'The releases could not be listed.' }
+          $from = @($listed | ConvertFrom-Json | ForEach-Object tagName | Where-Object { $_ -ne "v$version" })[0]
+          if (-not $from) { Write-Host '::notice::There is no earlier release: the upgrade from a released installer is not tested.'; exit 0 }
+          Write-Host "Upgrading from the release $from"
+          New-Item -ItemType Directory released | Out-Null
+          gh release download $from --pattern '*.msi' --pattern 'SHA256SUMS.txt' --dir released
+          if ($LASTEXITCODE -ne 0) { throw "The files of the release $from could not be downloaded." }
+          $old = @(Get-ChildItem released\*.msi)
+          $sums = 'released\SHA256SUMS.txt'
+          if ($old.Count -ne 1 -or -not (Test-Path $sums)) { throw "The release $from has $($old.Count) installers, or no SHA256SUMS.txt." }
+          # A line of sha256sum: the hash, a space, a space or a star, the name.
+          $line = @(Get-Content $sums | Where-Object { $_ -match '^([0-9a-fA-F]{64}) [ *](.+)$' -and $Matches[2] -eq $old[0].Name })
+          if ($line.Count -ne 1) { throw "SHA256SUMS.txt of $from does not name $($old[0].Name) once." }
+          $hash = (Get-FileHash $old[0].FullName -Algorithm SHA256).Hash
+          if ($hash -ne ($line[0] -split ' ')[0]) { throw "The installer of $from is not the one its SHA256SUMS.txt names: $hash" }
+
+          function Install($file, $more, $log) {
+            $p = Start-Process msiexec -ArgumentList (@('/i', "`"$file`"", '/qn', '/norestart', '/l*v', $log) + $more) -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content $log -Tail 60; throw "msiexec /i of $file ended with $($p.ExitCode)" }
+          }
+          function Answers($port) {
+            $service = Get-Service OpenXClient
+            if ($service.Status -ne 'Running') { throw "The service is $($service.Status)" }
+            foreach ($try in 1..20) {
+              try {
+                $code = curl.exe -k -s -o NUL -w '%{http_code}' "https://localhost:$port/"
+                $docs = curl.exe -k -s -o NUL -w '%{http_code}' "https://localhost:$port/docs/index.html"
+                if ($code -eq '200' -and $docs -eq '200') { return }
+              } catch { }
+              Start-Sleep -Seconds 1
+            }
+            throw "The page or the docs did not answer on $port (page $code, docs $docs)"
+          }
+          function Products { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'OpenXClient' }) }
+          $data = Join-Path $env:ProgramData 'OpenXClient'
+          $program = Join-Path $env:ProgramFiles 'OpenXClient'
+          if ((Test-Path $data) -or (Products).Count -ne 0) { throw 'The runner has an OpenXClient already.' }
+
+          Install $old[0].FullName @('PORT=5393', 'FIREWALLPUBLIC=1') 'released.log'
+          Answers 5393
+          Set-Content (Join-Path $data 'kept.txt') 'kept'
+          $db = (Get-Item (Join-Path $data 'openxclient.db')).CreationTimeUtc
+
+          Install $msi @() 'upgrade.log'
+          if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after the upgrade from $from" }
+          if ((Products)[0].DisplayVersion -ne ($version -split '-')[0]) { throw "The installed product says version $((Products)[0].DisplayVersion) after the upgrade" }
+          Answers 5393
+          $rule = (netsh advfirewall firewall show rule name=OpenXClient verbose | Out-String)
+          if ($rule -notmatch 'LocalPort:\s+Any' -or $rule -notmatch [regex]::Escape((Join-Path $program 'openxclient.exe')) -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { throw "The firewall rule is not as expected after the upgrade from ${from}: $rule" }
+          if (-not (Test-Path (Join-Path $data 'kept.txt'))) { throw "The upgrade from $from did not keep the data folder" }
+          if ((Get-Item (Join-Path $data 'openxclient.db')).CreationTimeUtc -ne $db) { throw "The upgrade from $from made the database anew" }
+          if (@(Get-ChildItem $env:ProgramData -Force | Where-Object { $_.Name -like 'OpenXClient.set-aside-*' }).Count -ne 0) { throw "The upgrade from $from set the data folder aside" }
+          $said = '{"jsonrpc":"2.0","id":1,"method":"hello"}' | & (Join-Path $program 'services\mip\openxclient-mip.exe') | ConvertFrom-Json
+          if ($said.result.version -ne $version) { throw "The sub service says version '$($said.result.version)' after the upgrade, not $version" }
+
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart', '/l*v', 'released-remove.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content released-remove.log -Tail 60; throw "msiexec /x ended with $($p.ExitCode)" }
+          if (Get-Service OpenXClient -ErrorAction SilentlyContinue) { throw 'The service is still there after the uninstall' }
+          if ((netsh advfirewall firewall show rule name=OpenXClient | Out-String) -match 'Rule Name:') { throw 'The firewall rule is still there after the uninstall' }
+          if ((Products).Count -ne 0) { throw 'The product is still listed after the uninstall' }
+          if (-not (Test-Path (Join-Path $data 'kept.txt'))) { throw 'The uninstall did not keep the data folder' }
+          # As before this step: no data folder, nothing downloaded.
+          Remove-Item $data, released -Recurse -Force
+          # The runner ends this step with the code of the last program, which need not be 0 (netsh finds no rule: 1).
+          exit 0
       # Installed for real on the runner, asked once, removed again: the service starts, the page and the docs
       # answer, the firewall rule is there with the two profiles and gone after the removal. Then a second MSI
       # of the same version (built anew, so another product code) with another port: it replaces the first
@@ -289,7 +404,8 @@ jobs:
           $rule = Rule
           if (-not (RuleIsFor $rule 'OpenXClient elsewhere') -or $rule -notmatch 'Public' -or ([regex]::Matches($rule, 'Rule Name:')).Count -ne 1) { Get-Content failed.log -Tail 60; throw "The firewall rule is not that of the version before after a failed upgrade: $rule" }
           if ((Products).Count -ne 1) { throw "There are $((Products).Count) products named OpenXClient after a failed upgrade" }
-          Restart-Service OpenXClient
+          # The version before is back and runs by itself: nothing here starts it.
+          foreach ($try in 1..30) { if ((Get-Service OpenXClient).Status -eq 'Running') { break }; Start-Sleep -Seconds 1 }
           Answers 5391
           # A port that is none is refused before anything is changed.
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'PORT=http' -Wait -PassThru
@@ -382,12 +498,18 @@ jobs:
           # the last real release.
           case "$version" in *-*) kind=(--prerelease --latest=false) ;; *) kind=(--latest) ;; esac
           if gh release view "$tag" >/dev/null 2>&1; then
-            # A re-run of the same tag: the release holds exactly the files of this run.
-            built=$(cd installers && ls -1)
-            gh release view "$tag" --json assets --jq '.assets[].name' | while IFS= read -r asset; do
-              if ! printf '%s\n' "$built" | grep -Fxq -- "$asset"; then gh release delete-asset "$tag" "$asset" --yes; fi
+            # A re-run of the same tag. An installer that was published is never replaced: somebody may have it.
+            assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+            if printf '%s\n' "$assets" | grep -iq '\.msi$'; then
+              echo "::error::The release $tag has an installer already. A published installer is never replaced: a new build needs a new version."
+              exit 1
+            fi
+            # A release without an installer is one a run left half-way: it is completed. What it holds (the
+            # checksums of an installer that never got there) goes first, and nothing is uploaded over a file.
+            printf '%s\n' "$assets" | while IFS= read -r asset; do
+              if [ -n "$asset" ]; then gh release delete-asset "$tag" "$asset" --yes; fi
             done
-            gh release upload "$tag" installers/* --clobber
+            gh release upload "$tag" installers/*
             gh release edit "$tag" "${kind[@]}"
             if [ -f release-notes.md ]; then gh release edit "$tag" --notes-file release-notes.md; fi
           else

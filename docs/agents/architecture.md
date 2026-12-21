@@ -760,6 +760,7 @@ RUSTSEC-2026-0459. **Dependabot** (`.github\dependabot.yml`): weekly version upd
 majors left out (taken by hand); security updates come with Dependabot alerts. `.github\CODEOWNERS`
 names the owner for everything. Every action is pinned to a commit with its version as a comment, every
 workflow starts from `permissions: {}` and each job names what it needs, checkouts keep no credentials.
+**`release.yml`** (a tag `v*.*.*`; by hand a dry run without the job `release`; `RELEASING.md`): for a tag the job `tests` first asks that the tagged commit is on `main` and that `ci.yml` has a completed, successful run for exactly that commit there (`actions: read`, the sha through `env:`; a run still under way fails with "wait and run again"); the job `installer` installs the MSI of the latest release (checked against its `SHA256SUMS.txt`; none: said and passed over) and the new one over it before the other install tests, and its upgrade that is made to fail must leave the service running by itself; the job `release` never replaces an installer: a release of the tag that has an MSI fails the job, one without is completed, and nothing is uploaded with `--clobber`.
 `pages.yml` builds and publishes the website
 on every push to `main` that changes `site/` or `CHANGELOG.md`, after every successful release, and by hand.
 
