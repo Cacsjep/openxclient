@@ -1459,8 +1459,11 @@ mod tests {
         assert_eq!(Statistics::read_rows(c, id("cam:a.fps"), 3600, t0, t0 + 3600).unwrap()[0].hi, 30.0);
     }
 
-    /// The points of a series as the file has them, whatever is in memory: time, value, lowest, highest, samples.
-    fn in_file(s: &Statistics, key: &str, res: i64) -> Vec<(i64, f64, Option<f64>, Option<f64>, i64)> {
+    /// Time, value, lowest, highest, samples.
+    type Stored = (i64, f64, Option<f64>, Option<f64>, i64);
+
+    /// The points of a series as the file has them, whatever is in memory.
+    fn in_file(s: &Statistics, key: &str, res: i64) -> Vec<Stored> {
         let db = s.lock();
         let c: &Connection = db.conn.as_ref().unwrap();
         let mut q = c.prepare("SELECT p.t, p.v, p.lo, p.hi, p.n FROM points p JOIN series s ON s.id = p.series WHERE s.key = ?1 AND p.res = ?2 ORDER BY p.t").unwrap();

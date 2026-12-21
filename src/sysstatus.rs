@@ -1676,7 +1676,8 @@ mod tests {
         status.poll(&recorders, &r, &ids, true).await;
         assert_eq!(seen(), (None, 0, 1));
         // It gives nothing and does not say how it is either (the round has the answer of a moment ago to that): down, what was read stays.
-        (says.store(false, Ordering::SeqCst), gives.store(false, Ordering::SeqCst));
+        says.store(false, Ordering::SeqCst);
+        gives.store(false, Ordering::SeqCst);
         status.poll(&recorders, &r, &ids, true).await;
         let (down, misses, storages) = seen();
         assert!(down.is_some() && misses == 1 && storages == 1, "{down:?} {misses}");

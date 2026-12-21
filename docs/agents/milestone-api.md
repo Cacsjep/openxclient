@@ -108,8 +108,9 @@ GenericByteData, ServerCommandService, recorder SOAP) at
     `metadata` holding those fields, its `enabled` and its `relations` (the parent recording server); the counts are
     those of the four full lists, 46 KB against 316 KB, about 280 ms against about 480 ms. The devices of a recording
     server are read so (`Milestone::hardware_with_recording_devices`, `api\servers.rs` `recording_devices`), with
-    `failoverSetting` and `recordingStorage` asked as fields too: [U] that a field list gives those two, and
-    `recordingStorage` in the shape of the full list (`{type, id}`); the form was measured with `id,name,enabled` only.
+    `failoverSetting` and `recordingStorage` asked as fields too: [M] the field list
+    `(id,name,enabled,failoverSetting,recordingStorage)` gives exactly those five keys for every device of the four
+    kinds, `recordingStorage` with its `id`, and all five equal to the full lists (84 KB).
   - **Trap** [M] 2026 R2: `recordingServers/<id>/hardware?disabled&includeChildren=…` answers 200 and **ignores
     `includeChildren`**: byte for byte the answer without it, with or without field lists.
   - **Trap** [M] 2026 R2: `recordingServers/<id>?includeChildren=hardware` gives the hardware **without the disabled

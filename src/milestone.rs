@@ -1842,8 +1842,8 @@ impl Milestone {
     }
 
     /// Every hardware, the disabled ones too, each with its devices that record under `cameras`, `microphones`,
-    /// `speakers` and `metadata`, in one request (6.2: [M] with `id,name,enabled`; [U] with the two further
-    /// fields asked here). Each hardware names its recording server in `relations.parent`. Asked of the
+    /// `speakers` and `metadata`, in one request (6.2, [M]). Each hardware names its
+    /// recording server in `relations.parent`. Asked of the
     /// recording server (`recordingServers/<id>/hardware`) Milestone leaves the devices out without a word.
     pub async fn hardware_with_recording_devices(&self) -> Res<Vec<Value>> {
         const OF: &str = "(id,name,enabled,failoverSetting,recordingStorage)";

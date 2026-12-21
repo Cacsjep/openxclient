@@ -1167,7 +1167,8 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
 
     // ---- what OpenXClient keeps itself
     // The long readings of the own database (the activity, the check of the file), not in the thread of the requests.
-    let long = |read: Box<dyn FnOnce(&crate::store::Store) -> (Vec<crate::models::AuditEntry>, String) + Send>| {
+    type Long = Box<dyn FnOnce(&crate::store::Store) -> (Vec<crate::models::AuditEntry>, String) + Send>;
+    let long = |read: Long| {
         let store = app.store.clone();
         async move { tokio::task::spawn_blocking(move || read(&store)).await.unwrap_or_else(|e| (vec![], format!("not read: {e}"))) }
     };

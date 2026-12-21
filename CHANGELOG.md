@@ -12,9 +12,23 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Who is connected**: The Overview shows administrators who uses the Smart Client or the Management Client now, see the docs for the limits.
 - **Open as archive tab**: The large live picture of a camera opens its recordings too, beside the live tab.
 
+### Changed
+
+- **More live streams**: Up to 512 live streams and 64 people a stream by default, see the docs for the limits.
+- **Exports after download**: A downloaded export stays 10 minutes and can be downloaded again.
+- **Reset from the command line**: `--reset-connection` and `--reset-port` end after the reset; start the service afterwards.
+- **Stopping tasks**: Only tasks known to stop cleanly can be stopped from the panel.
+
 ### Fixed
 
 - **Firewall rule after a failed upgrade**: An upgrade that fails leaves the version before with its firewall rule.
+- **The service's own login**: It can no longer be deleted, given a new password or taken out of Administrators from the page.
+- **Large and slow systems**: Searches cover everything before a list is cut, slow recording servers get more time, long lists from Milestone are read whole, and the page loads and searches faster.
+- **Recordings that answer slowly**: A long group of recordings is waited for in the archive and in an export; a cell that fails tries again with growing pauses.
+- **Questions before large changes**: Disabling several devices, lowering the statistics size below what is in use, ticking a whole permission column and closing a wizard with changes ask first.
+- **Saving a role**: Only what was changed is written, and Activity names it.
+- **Service start**: The service counts as started once the page is served, restarts background work that stopped, and keeps its port for itself.
+- **Smaller fixes**: Failover Set acts on the devices shown, a dashboard renamed while edited can be saved, alarms that fail no longer hold up the rest, and views of recordings end for a former administrator who lost a camera.
 
 ## [1.0.0] - 2026-12-21
 
