@@ -71,19 +71,26 @@ async fn page(request: Request) -> Response {
     }
     match Web::get(path) {
         Some(file) => {
-            (
-                [
-                    (header::CONTENT_TYPE, content_type(path)),
-                    (header::CACHE_CONTROL, "no-store".to_string()),
-                    (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-                ],
-                file.data.into_owned(),
-            )
-                .into_response()
+            // A browser keeps the file and asks before every use whether it is still this one: `no-cache`, never a time
+            // it may use it unasked. The tag is the file's content, so after an update the new file comes at once.
+            let etag = format!("\"{}\"", file.metadata.sha256_hash()[..16].iter().map(|b| format!("{b:02x}")).collect::<String>());
+            let same = request.headers().get_all(header::IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).any(|asked| names(asked, &etag));
+            let headers = [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, "no-cache".to_string()),
+                (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            ];
+            if same { (StatusCode::NOT_MODIFIED, headers).into_response() } else { (headers, [(header::CONTENT_TYPE, content_type(path))], file.data.into_owned()).into_response() }
         }
         None => (StatusCode::NOT_FOUND, "Not found").into_response(),
     }
+}
+
+/// Whether an `If-None-Match` names the tag: any of its list does, a weak form of it too (the comparison for GET of
+/// RFC 9110, 13.1.2), and `*` stands for any file there is.
+fn names(if_none_match: &str, etag: &str) -> bool {
+    if_none_match.split(',').map(str::trim).any(|asked| asked == "*" || asked.strip_prefix("W/").unwrap_or(asked) == etag)
 }
 
 /// What a file of the page is served as. The manifest of the installable app has a type of
@@ -358,11 +365,11 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             "settings {} {} live_max_streams={} live_max_viewers={} archive_max_sessions={} archive_max_per_user={} archive_max_cells={} exports_max_total_gb={} log_level={} {} log_file_mb={} log_keep_days={} log_total_mb={} milestone_parallel=6 permission_task_every_ms=1000",
             log::kv("milestone", connection.as_ref().map_or("(not set up)", |c| c.server_url.as_str())),
             log::kv("account", connection.as_ref().map_or("-", |c| c.username.as_str())),
-            number("liveMaxStreams", 64),
-            number("liveMaxViewers", 8),
-            number("archiveMaxSessions", 8),
-            number("archiveMaxPerUser", 2),
-            number("archiveMaxCells", 16),
+            number("liveMaxStreams", live::Limits::default().max_upstreams as u64),
+            number("liveMaxViewers", live::Limits::default().max_viewers as u64),
+            number("archiveMaxSessions", archive::Limits::default().max_sessions as u64),
+            number("archiveMaxPerUser", archive::Limits::default().max_per_user as u64),
+            number("archiveMaxCells", archive::Limits::default().max_cells as u64),
             number("exportsMaxTotalGb", 20),
             level.word(),
             log::kv("log_detail_of", &parts.join(",")),
@@ -536,6 +543,39 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_of_the_page_has_a_tag_of_its_content_and_is_not_sent_again_to_who_has_it() {
+        let ask = |path: &'static str, has: Option<String>| async move {
+            let mut request = Request::builder().uri(path);
+            if let Some(has) = has {
+                request = request.header("If-None-Match", has);
+            }
+            let answer = page(request.body(axum::body::Body::empty()).unwrap()).await;
+            let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let (status, etag, cache, sniff, policy, kind) = (answer.status().as_u16(), header("etag"), header("cache-control"), header("x-content-type-options"), header("content-security-policy"), header("content-type"));
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            (status, etag, [cache, sniff, policy, kind], body.len())
+        };
+        let (status, etag, said, size) = ask("/index.html", None).await;
+        assert_eq!((status, said[0].as_str(), said[1].as_str(), said[3].as_str()), (200, "no-cache", "nosniff", "text/html"));
+        assert!(etag.len() == 34 && etag.starts_with('"') && etag.ends_with('"') && size > 0 && said[2].contains("frame-ancestors 'none'"), "{etag}");
+        assert_eq!(ask("/", None).await.1, etag, "the address of the page alone is the same file");
+        // Who has it is told so, with the same headers and no body.
+        for has in [etag.clone(), format!("W/{etag}"), format!("\"other\", {etag}"), "*".to_string()] {
+            let again = ask("/index.html", Some(has.clone())).await;
+            assert_eq!((again.0, &again.1, &again.2[..3], again.3), (304, &etag, &said[..3], 0), "{has}");
+        }
+        // Another file, or the tag of an earlier build: sent whole.
+        for has in ["\"other\"".to_string(), etag.trim_matches('"').to_string(), String::new()] {
+            assert_eq!(ask("/index.html", Some(has.clone())).await.0, 200, "{has}");
+        }
+        assert_ne!(ask("/app.css", None).await.1, etag);
+        // What is not there is not there, whatever is asked.
+        let none = ask("/no-such-file.js", Some("*".into())).await;
+        assert_eq!((none.0, none.1.as_str()), (404, ""));
+        assert!(names("\"a\" , W/\"b\"", "\"b\"") && !names("\"a\", \"bb\"", "\"b\"") && !names("", "\"b\""));
+    }
 
     #[test]
     fn the_end_of_the_service_does_not_wait_for_blocking_work_that_hangs() {

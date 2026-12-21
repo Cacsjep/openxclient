@@ -61,7 +61,9 @@
   "no administrator".** Only no answer (timeout, 5xx, no connection) keeps the last answer, for 15
   minutes at most (`ADMIN_KEPT_FOR`). A refusal of an administrators-only route asks again at once. A
   live, archive or PTZ socket asks at each rights check (`Me::still_signed_in`, every 20 s) and ends
-  when its session is over or signed out.
+  when its session is over or signed out. A socket with recordings (archive, metadata search) ends when a camera that
+  could be played back at its start no longer can (`still_played` of `api\viewing.rs`): for who was an administrator
+  at the start and is none any more that is every camera of it.
 
 - **Through an external identity provider**: 5.8.
 
@@ -198,6 +200,8 @@ certificate (it sends nothing and follows no redirect).
     (1006) and would retry for ever.
   - `POST /api/exports` (field `reason`) without one: 403 "Give a reason for this export first."
   - A reason given by who is not asked is written down all the same.
+  - **Not asked for:** the recorded packets on the page of a metadata device in the Configuration
+    (`metadata_packets`, `metadata_recorded` of `api\devadmin.rs`; owner's decision, 2026-12-21).
 - The reason is cut to 500 characters and made one line (line breaks become ` | `, other control
   characters a space) and goes into the Activity entry (4.4) and so the `audit` log line; the request
   log line shows `reason=(given)` (2.7); the server report anonymises it (2.8).

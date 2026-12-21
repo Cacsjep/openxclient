@@ -6,6 +6,7 @@
 //   normal speed, and silent otherwise. `onEnd(text)` is called when it ended by itself.
 //   Answers { stop() }.
 import { get, socketUrl } from './api.js';
+import { spread } from './util.js';
 
 const LEAD = 0.15; // seconds live sound waits, so that a late packet leaves no hole
 const BEHIND = 1; // live sound that lies further ahead than this came in a heap: begun anew
@@ -158,7 +159,7 @@ export function listen({ camera, source = null, reason = '', onEnd = () => {} })
         // When the session has ended the sign-in page comes (api.js).
         try { await get('status'); } catch (err) { if (err.status === 401) return; }
         if (!dead && !ws) connect();
-      }, 1000 * 2 ** (failures - 1));
+      }, spread(1000 * 2 ** (failures - 1)));
     };
   }
   connect();

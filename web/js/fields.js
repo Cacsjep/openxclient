@@ -2,7 +2,7 @@
 // one control per key, for the pages and wizards of rules, alarm definitions, time profiles and events.
 // What a link names (cameras, groups, events, time profiles…) is chosen in a picker that lists what Milestone has.
 import { h, fill } from './util.js';
-import { keepFocus } from './ui.js';
+import { keepFocus, typedIn, confirmDialog } from './ui.js';
 import { get } from './api.js';
 import { pickDialog } from './picker.js';
 import { cameraById } from './status.js';
@@ -277,6 +277,8 @@ export function filler(box) {
  * skip?: () => bool (a step that does not apply now), ready?: () => bool (Next is off until it says so; the step calls `again` when that changed) }].
  * The last step's button is `finish.label` and runs `finish.run()`; the dialog stays, turning, until it is done, and stays open with the
  * sentence should it fail. `start` opens it at that step. Resolves to what `finish.run` answered, or null when it was closed.
+ * Cancel and Escape close it at once while nothing was typed or chosen in it (`typedIn`, as a form dialog counts it), and ask first
+ * from then on; while it works it does not close.
  */
 export function wizard({ title, steps, finish, start = 0 }) {
   return new Promise((resolve) => {
@@ -313,8 +315,17 @@ export function wizard({ title, steps, finish, start = 0 }) {
       } catch (e) { say(e.message); keepFocus(next); } finally { busy = false; foot(); }
     });
     back.addEventListener('click', () => { if (busy) return; let n = at - 1; while (n > 0 && steps[n].skip?.()) n -= 1; show(n); });
-    cancel.addEventListener('click', () => { if (!busy) d.close(); });
-    d.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); if (!busy) d.close(); } });
+    const typed = typedIn(d);
+    let asking = false;
+    const leave = async () => {
+      if (busy || asking) return;
+      if (!typed()) { d.close(); return; }
+      asking = true;
+      try { if (await confirmDialog('What you entered here is lost.', { title: 'Close without finishing?', ok: 'Close', danger: true }) && !busy) d.close(); } finally { asking = false; }
+    };
+    cancel.addEventListener('click', leave);
+    // An Escape that something inside took for itself (a calendar that gives up what is half typed) is not the wizard's; a list or a menu of the kit keeps its own.
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); leave(); } });
     d.addEventListener('close', (e) => {
       if (e.target !== d || d.querySelector('dialog')?.open) return;
       setTimeout(() => d.remove(), 400);

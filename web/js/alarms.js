@@ -14,7 +14,7 @@
 //     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
 //                    (onGiven), null: its own list again. onChanged(alarms) gets what was read anew; onStats: the chart icon
 //     .destroy()
-import { h, fill, toast, when, matches, plural, ic, icon, keep, kept } from './util.js';
+import { h, fill, toast, when, matches, plural, ic, icon, keep, kept, moreLine } from './util.js';
 import { get, post } from './api.js';
 import { liveView } from './live.js';
 import { archiveSession, momentTimeline } from './archive.js';
@@ -65,6 +65,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   let inSight = false;
   let timer = null;
   let readingClosed = false;
+  let cutOpen = false; // the service had more open (closed) alarms than it gives: the list, its search and "all" hold the newest only
+  let cutClosed = false;
   let begun = 0; // readings of the changes, and the latest of them that was answered
   let answered = 0;
   let asked = 0; // alarms asked for to be opened: the last one is shown, whatever answers first
@@ -77,13 +79,14 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   const stats = h('button', { class: 'pill icon', type: 'button', 'aria-label': 'Alarm statistics', 'data-tip': 'Alarm statistics', onclick: () => onStats() }, icon('chart'));
   const chip = h('button', { class: 'pill tiny al-given', type: 'button', hidden: true, onclick: () => { give(null); onGiven(); search.querySelector('input')?.focus(); } });
   // For everything the list holds as it is filtered and searched now.
-  const ackAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => ackAsk(rows().filter((a) => fits('acknowledge', a))) }, icon('tick'), 'Acknowledge all');
-  const closeAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => closeAsk(rows().filter((a) => fits('close', a))) }, icon('done'), 'Close all…');
+  const ackAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => ackAsk(rows().filter((a) => fits('acknowledge', a)), cut()) }, icon('tick'), 'Acknowledge all');
+  const closeAll = h('button', { class: 'pill tiny', type: 'button', onclick: () => closeAsk(rows().filter((a) => fits('close', a)), { listed: cut() }) }, icon('done'), 'Close all…');
   const allBar = h('div', { class: 'al-all', hidden: true }, ackAll, closeAll);
   const list = h('div', { class: 'tree al-list', role: 'listbox', 'aria-label': 'Alarms', 'aria-multiselectable': 'true', tabindex: '-1' });
   const el = h('div', { class: 'al-panel' }, h('div', { class: 'al-head' }, search, state, stats), chip, allBar, list);
 
   const all = () => (given ? given.alarms : filter === 'closed' ? closed || [] : [...open.values()].filter((a) => filter === 'open' || a.state.level === LEVEL[filter]));
+  const cut = () => !given && (filter === 'closed' ? cutClosed : cutOpen);
   const hit = (a) => !term || matches(`${a.name} ${a.message} ${a.source} ${a.localId}`, term);
   const rows = () => all().filter(hit).sort((x, y) => String(y.time).localeCompare(String(x.time)));
   const byId = (id) => open.get(id) || closed?.find((a) => a.id === id) || given?.alarms.find((a) => a.id === id) || null;
@@ -106,7 +109,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     closeAll.hidden = !shown.some((a) => fits('close', a));
     allBar.hidden = ackAll.hidden && closeAll.hidden;
     // The same rows as before are left as they are: nothing is built anew under the pointer.
-    const sign = JSON.stringify([error, filter, term, given?.title, closed === null, first && !cursor, shown.map((a) => [a.id, a.state.level, a.priority?.level, a.assignedTo, a.name, a.source])]);
+    const rest = cut() ? h('p', { class: 'pk-note' }, 'Only the newest alarms are here.') : null;
+    const sign = JSON.stringify([error, filter, term, given?.title, closed === null, first && !cursor, !!rest, shown.map((a) => [a.id, a.state.level, a.priority?.level, a.assignedTo, a.name, a.source])]);
     // Only the selection changed: the rows there are marked anew.
     if (sign === painted) {
       for (const r of list.querySelectorAll('.al-row')) { const on = picked.has(r.dataset.id); r.classList.toggle('sel', on); r.setAttribute('aria-selected', String(on)); }
@@ -115,12 +119,12 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     painted = sign;
     const had = list.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
     const top = list.scrollTop;
-    if (given) fill(list, ...(shown.length ? shown.slice(0, ROWS).map(row) : [h('ak-empty', { heading: 'No alarm matches the search' })]), shown.length > ROWS ? h('p', { class: 'al-rest' }, `${(shown.length - ROWS).toLocaleString()} more. Narrow the search to see them.`) : null);
+    if (given) fill(list, ...(shown.length ? shown.slice(0, ROWS).map(row) : [h('ak-empty', { heading: 'No alarm matches the search' })]), moreLine(shown.length - ROWS));
     else if (error) fill(list, h('ak-empty', { kind: 'error', heading: error }));
     else if (filter === 'closed' && closed === null) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the closed alarms' }));
     else if (first && !cursor) fill(list, h('ak-empty', { kind: 'loading', heading: 'Reading the alarms' }));
-    else if (!shown.length) fill(list, h('ak-empty', { heading: term ? 'No alarm matches the search' : filter === 'open' ? 'No open alarms' : `No alarms ${FILTERS.find(([v]) => v === filter)[1].toLowerCase()}` }));
-    else fill(list, ...shown.map(row));
+    else if (!shown.length) fill(list, h('ak-empty', { heading: term ? 'No alarm matches the search' : filter === 'open' ? 'No open alarms' : `No alarms ${FILTERS.find(([v]) => v === filter)[1].toLowerCase()}` }), rest);
+    else fill(list, ...shown.map(row), rest);
     list.scrollTop = top;
     const stop = (had && list.querySelector(`[data-id="${CSS.escape(had)}"]`)) || list.querySelector('.al-row.sel') || list.querySelector('.al-row');
     stop?.setAttribute('tabindex', '0');
@@ -152,7 +156,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     paint();
     try {
       const r = await get('alarms?state=closed');
-      if (filter === 'closed' && !dead) { closed = r.alarms; error = ''; }
+      if (filter === 'closed' && !dead) { closed = r.alarms; cutClosed = !!r.more; error = ''; }
     } catch (e) { if (filter === 'closed') error = e.message; }
     readingClosed = false;
     paint();
@@ -256,10 +260,11 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     });
   }
 
-  const ackAsk = (alarms) => confirmDialog(`${alarms.length === 1 ? `“${alarms[0].name}” is` : `${plural(alarms.length, 'alarm')} are`} set to In progress.`, { title: 'Acknowledge all', ok: 'Acknowledge', run: () => send(alarms, 'acknowledge') });
+  /** `listed`: the list is cut, so these are the alarms listed here, not all there are. */
+  const ackAsk = (alarms, listed = false) => confirmDialog(`${alarms.length === 1 ? `“${alarms[0].name}” is` : `${listed ? 'The ' : ''}${plural(alarms.length, 'alarm')}${listed ? ' listed here' : ''} are`} set to In progress.${listed ? ' There are further ones.' : ''}`, { title: listed ? 'Acknowledge the alarms listed' : 'Acknowledge all', ok: 'Acknowledge', run: () => send(alarms, 'acknowledge') });
 
   /** The question before alarms are closed: a reason (when Milestone has reasons for closing) and a comment. */
-  async function closeAsk(alarms, { comment = '', after = null } = {}) {
+  async function closeAsk(alarms, { comment = '', after = null, listed = false } = {}) {
     const one = alarms.length === 1 ? alarms[0] : null;
     let about = null;
     try { about = await get(`alarms/${alarms[0].id}`); } catch { /* asked for by Milestone, if at all, when it is sent */ }
@@ -267,7 +272,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const reason = reasons.length ? h('ak-select', { label: 'Reason for closing', value: '' }, h('option', { value: '' }, about.reasonRequired ? 'Choose a reason…' : 'No reason'), reasons.map((r) => h('option', { value: r }, r))) : null;
     const note = h('ak-field', { label: 'Comment', rows: '3', maxlength: '1000', value: comment });
     const done = await formDialog({
-      title: one ? `Close alarm “${one.name}”` : `Close ${plural(alarms.length, 'alarm')}`,
+      title: one ? `Close alarm “${one.name}”` : listed ? `Close the ${plural(alarms.length, 'alarm')} listed here` : `Close ${plural(alarms.length, 'alarm')}`,
       body: [reason, note],
       primary: { label: one ? 'Close alarm' : 'Close alarms', run: async () => {
         if (reason && about.reasonRequired && !reason.value) throw new Error('Choose the reason for closing first.');
@@ -490,7 +495,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       const level = a.priority?.level;
       if (PRIORITY[level] && (!top || level < top.priority.level)) top = a;
     }
-    onCount({ count: n, newest, top: top ? { level: PRIORITY[top.priority.level], name: top.priority.name || '' } : null });
+    onCount({ count: n, more: cutOpen, newest, top: top ? { level: PRIORITY[top.priority.level], name: top.priority.name || '' } : null });
   }
 
   /** Takes changed alarms in: open ones are kept, closed ones go (and join the closed list while it is shown). Answers the new ones. */
@@ -531,6 +536,7 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       if (dead) return;
       open.clear();
       for (const a of r.alarms) open.set(a.id, a);
+      cutOpen = !!r.more;
       cursor = r.cursor;
       priorities = r.priorities || [];
       error = '';
@@ -562,12 +568,13 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
         const left = [...open.keys()].filter((id) => !still.has(id));
         for (const id of left) open.delete(id);
         for (const a of takeIn(all.alarms)) if (!fresh.some((f) => f.id === a.id)) fresh.push(a);
+        cutOpen = !!all.more;
         if (all.priorities?.length) priorities = all.priorities;
         if (all.cursor) cursor = all.cursor;
         if (went && (!cursor || cursor < went)) cursor = went;
         if (left.length && filter === 'closed') { // the closed list learns them as they are now, without a reading shown in between
           const c = await get('alarms?state=closed').catch(() => null);
-          if (c && filter === 'closed' && !dead) closed = c.alarms;
+          if (c && filter === 'closed' && !dead) { closed = c.alarms; cutClosed = !!c.more; }
         }
       }
       tell(fresh);

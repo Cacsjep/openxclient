@@ -41,9 +41,12 @@ use crate::sync::Conn;
 /// How much is held and served at once.
 #[derive(Debug, Clone)]
 pub struct Limits {
-    /// Connections to recording servers at once (settings key `liveMaxStreams`).
+    /// Connections to recording servers at once, for everybody (settings key `liveMaxStreams`): a stream is one
+    /// camera in one mode and size, shared by all who watch it. A safety net against a page or a user that runs
+    /// away, not what a control room meets; it bounds the memory (`gop_bytes` and `QUEUE` pictures a stream).
     pub max_upstreams: usize,
-    /// People watching the same stream at once (settings key `liveMaxViewers`).
+    /// People watching the same stream at once (settings key `liveMaxViewers`): a person with it in several
+    /// windows counts once.
     pub max_viewers: usize,
     /// The pictures since the last key frame are kept for whoever joins, up to this much.
     pub gop_bytes: usize,
@@ -52,9 +55,12 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { max_upstreams: 64, max_viewers: 8, gop_bytes: 8 * 1024 * 1024, gop_frames: 300 }
+        Limits { max_upstreams: 512, max_viewers: 64, gop_bytes: 8 * 1024 * 1024, gop_frames: 300 }
     }
 }
+
+/// The most a setting may make of `max_upstreams` or `max_viewers`; a value beyond it is not taken.
+pub const SETTING_MOST: usize = 4096;
 
 /// How long things wait. One place, so the tests can hurry.
 #[derive(Debug, Clone)]
@@ -1014,7 +1020,7 @@ async fn abandoned(viewers: &watch::Sender<usize>, linger: Duration) {
 
 impl Live {
     pub fn new(conn: Arc<Conn>, recorders: Arc<Recorders>, store: Arc<Store>) -> Arc<Live> {
-        let number = |key: &str, default: usize| store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=256).contains(n)).unwrap_or(default);
+        let number = |key: &str, default: usize| store.setting(key).and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (1..=SETTING_MOST).contains(n)).unwrap_or(default);
         let most = Limits::default();
         let limits = Limits { max_upstreams: number("liveMaxStreams", most.max_upstreams), max_viewers: number("liveMaxViewers", most.max_viewers), ..most };
         Live::with(conn, recorders, store, limits, Pace::default())
@@ -1920,7 +1926,7 @@ pub(crate) mod tests {
         let pace = Pace::default();
         assert_eq!((pace.linger.as_secs(), pace.recheck.as_secs(), pace.dial.as_secs(), pace.watchdog.as_secs(), pace.healthy.as_secs(), pace.ping.as_secs()), (5, 15, 5, 10, 30, 20));
         let limits = Limits::default();
-        assert_eq!((limits.max_upstreams, limits.max_viewers, limits.gop_bytes, limits.gop_frames), (64, 8, 8 * 1024 * 1024, 300));
+        assert_eq!((limits.max_upstreams, limits.max_viewers, limits.gop_bytes, limits.gop_frames), (512, 64, 8 * 1024 * 1024, 300));
     }
 
     #[test]
@@ -2338,6 +2344,10 @@ pub(crate) mod tests {
         pub logins: usize,
         checks: usize,
         pub connects: Vec<String>,
+        /// When each `connect` came.
+        pub connected_at: Vec<Instant>,
+        /// This many requests for recordings are answered by closing the connection.
+        pub breaks: usize,
         lives: Vec<String>,
         pub updates: Vec<String>,
         /// Sockets that are streaming or waiting after `live`.
@@ -2352,6 +2362,10 @@ pub(crate) mod tests {
         /// The XML of the packet of a time, when it is not the usual one.
         pub packet_xml: Option<fn(u64) -> String>,
         pub group_pictures: u64,
+        /// The pictures of a group of recordings come one by one, this long apart.
+        pub slowly: Option<Duration>,
+        /// After this many pictures of a group nothing more of it comes.
+        pub stalls_at: Option<usize>,
         /// What was asked on connections for recordings ("goto 1000", "next"), and how many are open.
         pub asked: Vec<String>,
         pub playing: usize,
@@ -2394,7 +2408,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, slowly: None, stalls_at: None, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2566,6 +2580,8 @@ pub(crate) mod tests {
             loop {
                 let text = |tag: &str| request.split(&format!("<{tag}>")).nth(1).and_then(|rest| rest.split('<').next()).unwrap_or("").to_string();
                 let (id, method) = (text("requestid").parse::<u32>().unwrap_or(0), text("methodname"));
+                // Where the pictures of the answer end within it, when they come one by one.
+                let mut pieces: Option<(Vec<usize>, Duration, Option<usize>)> = None;
                 let out = {
                     let mut script = script.lock().unwrap();
                     if method == "connectupdate" {
@@ -2573,6 +2589,10 @@ pub(crate) mod tests {
                         reply("connectupdate", !script.refuse_update, "")
                     } else {
                         script.asked.push(format!("{method} {}", text("time")).trim().to_string());
+                        if script.breaks > 0 {
+                            script.breaks -= 1;
+                            return;
+                        }
                         let last = script.recorded.len().saturating_sub(1);
                         at = match method.as_str() {
                             "goto" => script.recorded.iter().rposition(|start| *start <= text("time").parse::<u64>().unwrap_or(0)).unwrap_or(0),
@@ -2594,13 +2614,32 @@ pub(crate) mod tests {
                                 } else {
                                     let resized = script.resized_from;
                                     let packets: Vec<Vec<u8>> = (0..script.group_pictures).map(|i| video(0x000A, i == 0 || resized == Some(i), start + i * 40, &if i == 0 { h264_key(1280, 720, 400) } else if resized == Some(i) { h264_key(640, 480, 400) } else { h264_delta(100) })).collect();
-                                    group(id, prev, start, next, &script.mask_header(true), &packets)
+                                    let header = script.mask_header(true);
+                                    if script.slowly.is_some() || script.stalls_at.is_some() {
+                                        let end = b"\r\n--m01e2N864aE6895X49a7T8a01s--\r\n\r\n".len();
+                                        let ends = (1..=packets.len()).map(|n| group(id, prev, start, next, &header, &packets[..n]).len() - end).collect();
+                                        pieces = Some((ends, script.slowly.unwrap_or_default(), script.stalls_at));
+                                    }
+                                    group(id, prev, start, next, &header, &packets)
                                 }
                             }
                         }
                     }
                 };
-                if socket.write_all(&out).await.is_err() {
+                let mut written = 0;
+                for (n, end) in pieces.iter().flat_map(|(ends, _, _)| ends).enumerate() {
+                    let (_, apart, stalls_at) = pieces.as_ref().unwrap();
+                    if *stalls_at == Some(n) {
+                        let _ = Fake::block(socket, &mut seen).await;
+                        return;
+                    }
+                    if socket.write_all(&out[written..*end]).await.is_err() {
+                        return;
+                    }
+                    written = *end;
+                    tokio::time::sleep(*apart).await;
+                }
+                if socket.write_all(&out[written..]).await.is_err() {
                     return;
                 }
                 match Fake::block(socket, &mut seen).await {
@@ -2614,6 +2653,7 @@ pub(crate) mod tests {
             let refused = {
                 let mut script = script.lock().unwrap();
                 script.connects.push(connect.clone());
+                script.connected_at.push(Instant::now());
                 script.refuse.as_ref().is_some_and(|token| connect.contains(&format!("connectiontoken={token}<")))
             };
             if refused {
@@ -3205,7 +3245,14 @@ pub(crate) mod tests {
         b.store.set_setting("liveMaxStreams", "3");
         b.store.set_setting("liveMaxViewers", "nonsense");
         let other = Live::new(b.live.conn.clone(), b.recorders.clone(), b.store.clone());
-        assert_eq!((other.limits.max_upstreams, other.limits.max_viewers), (3, 8));
+        assert_eq!((other.limits.max_upstreams, other.limits.max_viewers), (3, 64));
+        // Up to `SETTING_MOST`; beyond it the default stays.
+        for (streams, viewers, taken) in [("512", "64", (512, 64)), ("4096", "600", (4096, 600)), ("4097", "0", (512, 64))] {
+            b.store.set_setting("liveMaxStreams", streams);
+            b.store.set_setting("liveMaxViewers", viewers);
+            let other = Live::new(b.live.conn.clone(), b.recorders.clone(), b.store.clone());
+            assert_eq!((other.limits.max_upstreams, other.limits.max_viewers), taken);
+        }
     }
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;

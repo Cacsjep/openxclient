@@ -142,9 +142,9 @@ name is written, and a login that failed as a Windows account is never tried as 
 
 ## Exports
 
-An export is written on the disk of the service and can be downloaded by the person who made it, once, within
-24 hours, and only while Milestone still lets that person export the camera. The download that took the whole
-file deletes the export from the service. The file itself is an ordinary video file,
+An export is written on the disk of the service and can be downloaded by the person who made it, within
+24 hours, and only while Milestone still lets that person export the camera. Ten minutes after the download that took the whole
+file the export is deleted from the service. The file itself is an ordinary video file,
 not encrypted and not signed.
 
 ## The installer

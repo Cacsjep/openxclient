@@ -1,7 +1,7 @@
 // Alarm definitions: the page of one in three sections (Trigger, When, Handling), the same three as the steps of New, copy and delete.
 // Every field is Milestone's own (fields.js builds it from the definitions); which event types a group has and what may be a source
 // the service asks of Milestone as the choice is made.
-import { h, fill, toast, plural, icon, byName, matches } from './util.js';
+import { h, fill, toast, plural, icon, byName, matches, moreLine } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, can } from './state.js';
 import { go } from './nav.js';
@@ -325,7 +325,7 @@ hooks.list[KIND] = ({ search, term }) => {
         of = items;
         side.reset(items);
         // The service hands over the whole stored definition (its event group, event and priority by id, named with the list) or only its name.
-        rows = items.slice(0, 500).map((x) => {
+        rows = items.map((x) => {
           const off = x.enabled === false;
           const event = named(x.eventType);
           const row = side.row(x, { class: `ad-item${off ? ' is-off' : ''}`, oncontextmenu: rowMenu(KIND, x) }, priorityOf(named(x.priority), false), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name || '(no name)'),
@@ -333,10 +333,11 @@ hooks.list[KIND] = ({ search, term }) => {
           return Object.assign(row, { group: named(x.eventTypeGroup), text: `${x.name} ${x.description || ''} ${event}` });
         });
       }
-      const shown = rows.filter((r) => matches(r.text, term()));
-      if (!shown.length) return null;
+      const hits = rows.filter((r) => matches(r.text, term()));
+      if (!hits.length) return null;
+      const shown = hits.slice(0, 500);
       const groups = [...new Set(shown.map((r) => r.group))].sort((a, b) => (!a) - (!b) || byName(a, b));
-      return side.show(groups.map((g) => [groups.length > 1 || g ? h('div', { class: 'cap' }, g || 'Other events') : null, shown.filter((r) => r.group === g)]));
+      return side.show([...groups.map((g) => [groups.length > 1 || g ? h('div', { class: 'cap' }, g || 'Other events') : null, shown.filter((r) => r.group === g)]), [moreLine(hits.length - shown.length), []]]);
     },
   };
 };

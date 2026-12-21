@@ -128,15 +128,24 @@ export function formDialog({ title, wide = false, body, primary, remove = null, 
       setTimeout(() => d.remove(), 400);
     });
     // What was typed is not lost to a press beside the dialog: from then on it closes by its buttons and Escape only.
-    const typed = () => { d.dataset.typed = '1'; };
-    d.addEventListener('input', typed);
-    d.addEventListener('change', typed);
-    d.addEventListener('click', (e) => { if (d.dataset.typed && e.target === d.querySelector('dialog')) e.stopPropagation(); }, true); // before the kit's own listener, which closes on it
+    const typed = typedIn(d);
+    d.addEventListener('click', (e) => { if (typed() && e.target === d.querySelector('dialog')) e.stopPropagation(); }, true); // before the kit's own listener, which closes on it
     document.body.append(d);
     ready?.({ save });
     d.open();
     setTimeout(() => (d.querySelector('.ak-body input:not([type=checkbox])') || (primary.danger ? cancel : save)).focus(), 50);
   });
+}
+
+/**
+ * Notes when something is typed or chosen in a dialog (its `input` and `change`), and answers whether anything was:
+ * what a dialog started with and what was only looked at is no change.
+ */
+export function typedIn(d) {
+  const typed = () => { d.dataset.typed = '1'; };
+  d.addEventListener('input', typed);
+  d.addEventListener('change', typed);
+  return () => !!d.dataset.typed;
 }
 
 /** Asks a name in a dialog of its own; `run(name)` does the work while the dialog turns. */

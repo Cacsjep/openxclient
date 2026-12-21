@@ -42,6 +42,7 @@ Move the pointer over a chart, or focus it and use the arrow keys, to read the v
 
 Every 30 seconds the service writes what it learned. Those points are kept for 7 days (a single camera every
 5 minutes), then as 5-minute averages for 30 days, then as hourly ones, each with its lowest and highest value.
+At most the last five minutes of the averages are lost when the service is ended hard; a stop or an update loses nothing.
 
 While statistics are kept, the service reads the state of the recording servers and cameras all the time, not only
 while somebody looks at them, and the list of failover servers every five minutes. These are the same reads the

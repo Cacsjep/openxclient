@@ -80,7 +80,8 @@ and below…**; see [Clearing](../roles/#clearing-a-roles-permissions-in-a-group
 **Cameras** under Devices is one table that folds open: recording server › hardware › camera, with the address and
 a bar with the state in words. Recording servers start open, hardware folded. A press opens a camera or a hardware;
 **Ctrl** and **Shift** choose several, and the menus and **Del** are those of the tree. The live pictures are on
-the page of a [recording server](../servers/#the-cameras); the camera groups are in the tree.
+the page of a [recording server](../servers/#the-cameras); the camera groups are in the tree. The page and the tree
+read 5000 cameras; when Milestone has more, a line at the end says how many are left out.
 
 ![The Cameras page: recording server, hardware and cameras with address and state](../../../assets/screens/cameras.png)
 

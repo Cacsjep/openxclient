@@ -43,6 +43,9 @@ Milestone refuses some, the message says how many were not changed and why.
 **Acknowledge all** and **Close all…** above the list do it to every alarm that is listed, as the state and the search are
 set, after a question that says how many. Many alarms take a while: Milestone changes them one by one.
 
+The list holds the newest 1000 alarms of a state. When Milestone has more, the list ends with "Only the newest alarms are
+here.", the number on the strip ends with a plus sign, and the search and the two buttons reach the listed alarms only.
+
 ## An alarm
 
 An alarm opens with a double press, **Enter**, **Open** in its menu or a press on the message of a new alarm. Its

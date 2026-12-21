@@ -85,18 +85,18 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `models.rs` | Shared data types; `moment` (how a moment is written in a sentence, 4.4). |
 | `store.rs` | SQLite (`openxclient.db`, WAL): schema, settings, groups, views, audit, work schedules, open tasks. Writers named `try_…` report a failed write (routes answer 500); every failed write is an ERROR line. |
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
-| `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`; a series that counts, `COUNTED`, has the total of a point as its Count). A chosen camera is answered with its curves alone, without the table of all. |
+| `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times; the points of 30 s at once, the running 5-minute and hourly point of a series kept in memory, `Acc`, and written when its five minutes are over, when statistics are no longer kept and at the stop, `write_running`; `read_rows`, the one place that reads points, adds the running one), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`; a series that counts, `COUNTED`, has the total of a point as its Count). A chosen camera is answered with its curves alone, without the table of all. |
 | `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
-| `recorders.rs` | Recorder side: SOAP login for the recorder token, `server_command` (another call of the management server's `ServerCommandService` with a user's token: bookmarks), recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
+| `recorders.rs` | Recorder side: SOAP login for the recorder token, `server_command` (another call of the management server's `ServerCommandService` with a user's token: bookmarks), recorder address rule, `RecorderStatusService2` calls, how long each gets (`Patience`, 2.6), back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
 | `iostatus.rs` | How inputs and outputs are, for the Inputs and outputs widget of a dashboard (`GET /api/status/io?ids=`, `get_io`; at most `IDS_AT_MOST` 40, GUIDs): the lists of inputs, outputs, hardware and recording servers with the service account (`listed`), `GetCurrentDeviceStatus` of each recording server with the service's recorder token (`said`, `said_of`), what the user may read (`Visible.inputs`, `.outputs`) only; `answer`. |
 | `mobilestatus.rs` | How the mobile servers are and who uses the mobile app (`GET /api/status/mobile`, `admin_only`; 6.10): the sign-in of the communication channel ported from `tools\probe-mobile.ps1` (`public_key`, `shared_key`, `encrypt` with ISO 10126 padding, `chap`; `sign_in`, `Session::send`, `sign_out`), the reading every 15 s while watched (`run`, `round`, `read_one`, `ends`), `parse_status` (lenient: attribute or child element), `without_own` (the service's own session is no user), `communication_url` (https only), `name_cameras`, `close_all` at the stop, `figures` for the server report. |
 | `subservice.rs` | A child process that does what cannot be done here (2.10), whichever it is: `program` (where it lies), `Sub::start` (with `hello`), `ask`, `next` (what it says by itself), `stop`. |
 | `mip.rs` | What Milestone offers only through its .NET library, through `openxclient-mip.exe`: who is connected to the Event Server (`GET /api/status/online`, `admin_only`; 6.20). `run` (start, token, reading, end), `clients_of` (Smart Client and Management Client only, the same in one row), `sentence`, `figures` for the server report. |
-| `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
+| `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. `Client::group(id, silence)` is the one place that waits for a group of recordings (2.6). |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
-| `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; `refuse_without_reason`. |
+| `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; when a cell that failed dials again (`Ended::Failed`, 2.6); `refuse_without_reason`. |
 | `sound.rs` | The sound of the microphone Milestone relates to a camera, live and recorded: which one it is for a user (`Sounds::microphone`), one socket and one recorder connection per listener (4 a user), G.711 made into PCM (`playable`), AAC passed on (6.12). |
 | `soundtrack.rs` | The sound of an exported file (6.13): packets of a microphone as one track without holes (`Track`), AAC as it is, all else as FLAC; the set-up of both for Matroska and MP4. |
 | `port.rs` | The port of the page: which ports are allowed (`checked`), the setting `port` (`stored`, `set`), the listener at the start (`at_start`: the stored port, else that of `--listen`), the change while it runs (`Port::change_over`, `serve`, 2.6), the time limit for the head of a request. |
@@ -112,7 +112,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `tls.rs` | Certificates: self-signed creation and renewal (also while running, `renew_if_due`), PEM and PFX checking, the all-or-nothing `swap` and `recover`, a PFX dropped into `tls\`. |
 | `windows_login.rs` | The token for a Windows account (6.1): the handshake with the management server (`ask`) on one connection of its own, closed after it; the sentence of each refusal (`why_refused`, `NO_ROLE`, `NOT_OFFERED`, `NOT_CARRIED`). |
 | `win.rs` | Windows calls: the handshake of a Windows account through SSPI (`Handshake`, package Negotiate, bound to the certificate of the connection), DPAPI for the account the service runs as, account lookup, `readable_by_others`, `writable_by_others`, owner check, `restrict_to_service`, a folder made with its rights (`create_folder`), `open_itself` (a link, not its target), `program_data`, `service_runs`, drive type, the TCP ports a process listens on (`listening_ports`), opening an address in the browser and a sentence in a window (`open_address`, `message`). |
-| `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`), the page socket (`upgrade`, `serve`). |
+| `wall.rs` | XVideo-Wall (6.18): the entry (`Entry`, `tidy_and_check`, `matches`, `targets`), the hub `Wall` (pages that follow it, `fire`, `watched`, `entries_changed`, `figures`, `close_all`), the listener `run` (one events socket with the service account, only while `watched` is not empty; session taken up after a break, token renewed before its hour, event ids remembered, `ONCE_PER` 2 s per entry; device groups of sources resolved, `resolve_groups`: each group once, 32 levels deep and 10,000 groups at most (`devices_below`), with one WARN and what was found when a tree goes on beyond that or leads back into itself), the page socket (`upgrade`, `serve`: pinged every 20 s, its session asked about beside it with each ping (`live::Recheck`) and never awaited in its loop, let go after 60 s without anything from the page). |
 
 Main crates: axum 0.8 (with WebSocket), tokio, reqwest 0.12 (native-tls) for outbound calls,
 tokio-tungstenite for the events socket of the management server,
@@ -303,7 +303,9 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
   - `warningsDismissed`: per user (SID) the roles whose warning an administrator dismissed (`api\warnings.rs`).
   - `rules.unreadable`: ids of rules this service wrote that Milestone then could not read back; only
     these may be removed through SOAP (6.17).
-  - Limits, read at the start: `liveMaxStreams` (64), `liveMaxViewers` (8, people per stream),
+  - Limits, read at the start: `liveMaxStreams` (512: streams of all users together, a stream being one camera in one mode and
+    size shared by its viewers; a safety net that bounds the memory, 8 MiB of pictures since the last key frame and the last 128
+    messages a stream), `liveMaxViewers` (64, people per stream; both 1 to 4096, `live::SETTING_MOST`),
     `archiveMaxSessions` (16), `archiveMaxPerUser` (4), `archiveMaxCells` (16, 1 to 64: cameras one
     archive session plays), `exportsMaxTotalGb` (20, 1 to 10000: all exports together).
   - `logLevel` (`{level, parts}`; Detailed and parts are never stored) and `logLimits`
@@ -311,7 +313,8 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
 - `statistics.db` (+ WAL files): the statistics (`statistics.rs`), a SQLite file of its own so that its size is its
   own: series, points at 30 s (7 days), 5 minutes (30 days) and an hour (until the size), states of recording servers
   and cameras when they change. At most the size of the setting `statistics` (`{keep, maxMb}`, default on and 1024 MB,
-  100 MB to 100 GB); the oldest days go first. Deleted by "Delete all statistics…".
+  100 MB to 100 GB); the oldest days go first. Deleted by "Delete all statistics…". The 5-minute and hourly point that
+  runs is in memory until its five minutes are over (2.9): a service that is ended hard loses at most those.
 - `openxclient.log` and rotated `openxclient-<day>-<time>.log` (section 2.7).
 - `support\`: a server report waiting for its one download (deleted when read, after 10 minutes, and
   anything left from an earlier run at the first tidy after the start).
@@ -380,8 +383,11 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 1. `guard`: refuses path tricks (400 "This address is not valid": any `%`, `..` or `\` in an `/api/`
    address, so no spelling of an administrators-only area gets past `admin_only`), cross-site reads and
    writes (5.3), requests without a session (401 "Sign in first"), and administrators-only areas for
-   others (403). Adds `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (static files get
-   the second too). **No `Strict-Transport-Security`** (section 9). Takes the request id from
+   others (403). Adds `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` to every answer. **A file of the
+   page** (`page` in `main.rs`, the documentation under `/docs/` too) is answered with an `ETag` of its content, `Cache-Control:
+   no-cache`, the page's `Content-Security-Policy` and `nosniff`: a browser keeps it and asks before every use, and a request whose
+   `If-None-Match` names the tag (a list, a weak form, `*`) gets 304 with the same headers and no body; never a time a file may be
+   used unasked, no `Last-Modified`. `guard` gives `no-store` to the answers under `/api/` only, so the page's own `Cache-Control` stands. **No `Strict-Transport-Security`** (section 9). Takes the request id from
    `X-Request-Id` (6 to 36 letters, digits, `-`; else makes one), runs everything inside it, answers it
    in `X-Request-Id`, answers `X-Page-Build` (`PAGE_BUILD` in `main.rs`: a page that sees another value
    than at its first request was loaded before an upgrade and reloads before the next sign-in;
@@ -447,7 +453,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   days (`certificate::renew_self_signed`) and checks the report folder. The hourly part does not need a
   connection to Milestone (`hourly`, `tidy_tasks`).
 - **Exports (`export.rs`)**: at most 2 jobs write at once and one per user, each over its own playback
-  connection. A job that panics ends as failed. A stopped job deletes what it wrote 1 s after the stop
+  connection. A finished export goes with the tidy of every half minute (`api::keep_tidy`, which ends with the service): 24 hours
+  after it was written, or 10 minutes after the first download that took all of it (6.13), never under a download. A job that panics ends as failed. A stopped job deletes what it wrote 1 s after the stop
   (`SETTLE`): a write already on its way on a blocking thread can make `<id>.part` anew, so what is
   left then goes into `left`; for ten minutes every tidy deletes such leftovers (`stopped`; not counted
   against `exportsMaxTotalGb` meanwhile).
@@ -491,6 +498,15 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   changes=N", failures through `trouble` (part `changes`).
 - **System status**: collected only while somebody looked at it in the last 90 s (and while a Viewing
   mode is open, 4.5), **and all the time while statistics are kept**.
+- **How long a recording server gets for one request** (`recorders.rs`, `Patience`, named with every call of `post_to`, the one
+  place): 3 s to take a connection whatever the call, 3 s for `GetRecorderStatus` (`check`, the quick question that finds one that
+  is down), 15 s for every other call (the storages, the state and the figures of the cameras, a timeline, sequences, PTZ and the
+  other commands of `command.rs`); live video asks about its one camera in 3 s (`live.rs`, `device`). A call that fails says
+  nothing about the recording server by itself: `soap` asks the quick question then, and only one that fails that too is noted as
+  not reached (`reach`, the waits of 10, 20, 60, 300 s). A round of the status (`sysstatus.rs`, `poll`) shows a recording server
+  down only then; else what was read before stays and the call is made again when it is due. A round ends for a recording server
+  with the first call that gives nothing, so one that answers nothing costs a round 15 s and 3 s; four are asked at once
+  (`MAX_PARALLEL`), and the next round begins when all of this one are through.
 - **Mobile servers** (`mobilestatus::run`, 6.10): while `status/mobile` was asked in the last 90 s, every 15 s the service
   account is signed in to each mobile server Milestone names (at most 32; the list read again every 5 minutes or when
   `changes` moved) and `GetServerStatus` asked; the session is kept between readings (the mobile server ends one after
@@ -505,10 +521,28 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   Whatever fails ends the sub service; the next try comes after 5 s, doubling to 5 minutes, and anew from 5 s only when it had run
   for 30 s or the connection is another one (`connection_changed` ends what is under way). A token that cannot be had just then ends
   nothing. A list older than 150 s is not shown.
+- **Waiting for a group of recordings** (`imageserver.rs`, `Client::group(id, silence)`, the one place): the limit is how
+  long the recording server may say nothing, counted anew from everything that comes, so a long group that is still
+  coming is waited for; in all at most a minute (`GROUP_WITHIN`), 128 MiB and 4096 pictures. Nothing at all in that
+  time is no answer (`None`: what a recording server does where nothing is recorded); an answer that began and stopped
+  is "The recording server did not answer in time." (`SILENT`) and ends the connection. Silence allowed: archive 5 s
+  (`Pace::answer`; a cell then shows the sentence as an error and dials again at the growing pace, below), export 10 s
+  (`Limits::answer`: the export fails with the sentence, also when the size of still images cannot be read for it),
+  recorded sound 5 s (`dial`), the picture of a find 10 s, a step back through metadata 20 s (`STEP_SILENCE`; who
+  calls gives the whole step less: 10 s a page, 20 s the search, 8 s the boxes).
+- **A cell of an archive view** (`archive.rs`, `Cell::run`): a connection for recordings that fails is dialled again after
+  1, 2, 5, 10 and then 15 s (`live::back_off`, counted per cell, from 1 s again once a picture was shown). What changes
+  slowly (no recordings, a camera not found or refused, a mask) and a group over the limits of `imageserver.rs`
+  (`too_large`: asking again brings the same) are looked at again after 15 s (`recheck`; a mask 60 s). The wait ends when
+  the browser is gone, when pictures instead of video are asked for or no longer, and when the user asks for something
+  (another time, play, pause, a step: `Clock::asked`), then not sooner than 1 s after the failure and with the count at
+  none. The line "archive camera not shown … again_in_s=" says the wait.
 - **Statistics** (`statistics::run`): every 30 s on the mark, what the service learned (Milestone calls and their
   answer times, recorder status calls, the snapshot of the system status, people, live, archive and export figures,
   bytes sent to browsers, memory and processor of the process, warnings and errors of the log) is written on a
-  thread for blocking work; the failover servers are read every 5 minutes (service account) to tell "on failover";
+  thread for blocking work: the points of 30 s with each sample, the 5-minute point of a series and its hour so far
+  once, in one transaction, with the first sample after its five minutes (2.9). When statistics are switched off, and
+  at the stop of the service (the task is dropped with the runtime: `AtTheEnd`), the running points are written; the failover servers are read every 5 minutes (service account) to tell "on failover";
   pruned every 10 minutes. Nothing is asked of Milestone only for statistics but those failover reads.
 - Background work logs with `rid=-`. What repeats is written with `log::trouble(part, key, text)`: WARN
   the first time, DEBUG while it lasts, and `log::recovered` writes one INFO line when it works again
@@ -630,8 +664,9 @@ configuration change Milestone announces, a new connection), and a copy read at 
 | Recording servers (`Conn::recorders`) | one | 5 min | changes |
 | Inputs and outputs with their recording servers; what a recording server said of each (`iostatus.rs`) | one; recording server and device | 5 min (a failure: tried again after 30 s); 10 s, 5000 at most | changes, time; dropped at the next request after 10 s |
 | System status | one | lists 5 min, storage sizes 30 min, states 15 to 60 s | changes (lists, sizes), another client, 90 s unwatched (never while statistics are kept) |
-| Statistics: the window of calls, the running averages of the coarse points, the failover hosts | one; series | 30 s; until their 5-minute or hour is over (`retain` after each sample); 5 min | the sample, time |
-| Statistics: ids of the series, the last state of each recording server and camera | key | 20,000 ids (`SERIES_KEPT`, then started again); states of things there | "Delete all statistics", a state of a thing gone |
+| Statistics: the window of calls, the failover hosts | one | 30 s; 5 min | the sample, time |
+| Statistics: the running 5-minute and hourly point of each series (`Acc`), the whole point with what the file held of it (samples added up, lowest and highest of both, answer times added), not in the file until its five minutes are over; who reads gets it from memory (`read_rows`) | series and fineness | until its five minutes or hour is over: at most two for each series a sample of this hour named | written and forgotten with the first sample of other five minutes (later, or earlier after the clock was set back: each point is written once and read again from the file when it goes on), when statistics are switched off and at the stop; dropped unwritten by "Delete all statistics" and by a hard end |
+| Statistics: ids of the series, the last state of each recording server and camera | key | the ids a sample named within the last hour (`SERIES_FOR`, looked at when the five minutes change; an id forgotten is asked of the file); states of things there | time, "Delete all statistics", a state of a thing gone |
 | Event types, plug-in things, event groups (`rules.rs` `KEPT`) | login, what | 5 min, a failure 1 min | `forget_kept` (below) |
 | Archives of every storage for the rule picker (`rules.rs` `ARCHIVES`, in `KEPT`) | login | 1 min | `forget_kept` (below) |
 | Alarm book | login | 5 min, a failure 15 s | `forget_kept` |

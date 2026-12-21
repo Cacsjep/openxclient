@@ -741,8 +741,8 @@ devices of an own simulated hardware, each read back):
   3 recording, 5 connection lost, 6 database failed, 7 disk low.
 - **The amount of motion is not to be had**: Config REST has the settings only, the live status says motion yes or no. [D] The protocol
   names a header `MotionLevel` "if requested" without saying how; [M] 2026 R2: seven likely spellings in `connect` and `live` did not bring it.
-- Relay (`live.rs`): one upstream per camera, mode and size; limits `liveMaxStreams` (64) and
-  `liveMaxViewers` (8, counted in people: one person with the same camera in several cells or tabs
+- Relay (`live.rs`): one upstream per camera, mode and size; limits `liveMaxStreams` (512) and
+  `liveMaxViewers` (64, counted in people: one person with the same camera in several cells or tabs
   counts once); browser protocol is JSON `state` / `config` / `status` plus binary frames with a 16-byte
   header; the browser may send `{"type":"mode","want":"jpeg"|"video"}`. The page decodes with WebCodecs
   and falls back to JPEG. A codec changed while somebody watches is a new `config` with the next generation. A view on JPEG
@@ -987,15 +987,21 @@ every write answers at once, no task record):
   deleted). Whether the files are all there is asked of the disk once per download, away from the
   request workers (`spawn_blocking`); `file` only looks at the status. Only the owner lists, downloads
   and deletes an export.
-- **An export is deleted by the download that took its whole file** (`export::Reading`, the body of the
-  answer: it counts the bytes handed out, and when dropped writes the one entry "Export downloaded" and,
-  when all bytes went out, takes the export off the list and deletes its files). A download that stopped
+- **An export is deleted ten minutes after the first download that took its whole file**
+  (`Limits::after_download`; `export::Reading`, the body of the answer: it counts the bytes handed out, and
+  when dropped writes the one entry "Export downloaded" and, when all bytes went out, the time of the first
+  such download, `downloaded` in the list). Until then it stays in the list, counts against the user's 10 and
+  the room of all, can be downloaded again (each whole download an entry; the time is not begun anew) and
+  deleted by hand; the tidy of every half minute takes it off the list and deletes its files, after a download
+  that is on its way then. Going so is no Activity entry, as going after 24 hours is none. A restart of the
+  service forgets that it was downloaded (the note beside the files does not say it): it waits like one that
+  never was, for its 24 hours or the next download. A download that stopped
   before the end leaves the export; a `HEAD` (the page asks first) counts for nothing; a `Range` is not
-  looked at, the file is always sent whole. Two downloads at once: the export goes when the last reader
-  has ended. **"Went out" is "handed to the connection"**: a download given up inside what the
+  looked at, the file is always sent whole. **"Went out" is "handed to the connection"**: a download given up inside what the
   connection had taken already (a small file, or the last few hundred KB of a large one) counts as
   whole; the service cannot see more. The page follows a download it began (the list, once a second)
-  and says once "Downloaded the export of x. It is deleted from the service."
+  and says once "Downloaded the export of x. It stays here for 10 minutes, then it is deleted from the service."; the row
+  says "Downloaded. Deleted from the service at 14:32."
 - Otherwise an export is deleted 24 hours after it was written (taken off the list while the list is
   held, as a download counts itself in: a download that begins then finds it gone) or by its owner;
   files that cannot be deleted then (held open) go with the next tidy (2.4).

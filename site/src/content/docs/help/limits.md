@@ -26,8 +26,8 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 
 | | At first | Can be set |
 | --- | --- | --- |
-| Cameras relayed live at once, for everybody | 64 | yes |
-| People watching one camera live | 8 | yes |
+| Live streams at once, for everybody | 512 | yes, 1 to 4096 |
+| People watching one stream live | 64 | yes, 1 to 4096 |
 | Archive sessions at once, for everybody | 16 | yes |
 | Archive sessions of one person | 4 | yes |
 | Cameras one archive session plays | 16 | yes, 1 to 64 |
@@ -43,6 +43,11 @@ sentence. What OpenXClient does not do at all is on the [feature completeness](.
 | A viewer's permission is checked | every 20 seconds | no |
 | A lift of a [privacy mask](../../viewing/live/#privacy-masks) | 30 minutes | no |
 
+A live stream is one camera in one size; everybody who watches it shares it, and all users share the number. It protects
+the memory of the service: a stream keeps a few seconds of video, about 2.5 MB at 4 Mbit/s and never more than 8 MB and
+128 pictures, so 512 such streams take about 1.3 GB. Lower it on a computer with little memory. A person with the same
+stream in several windows counts once among its viewers, with up to 16 connections to it and four streams of one camera.
+
 The limits that can be set are read at the start of the service. This release has no page for them; they are
 settings in the database of the service, and the defaults suit a system of a few hundred cameras.
 
@@ -56,7 +61,7 @@ settings in the database of the service, and the defaults suit a system of a few
 | Still images in one export | 10,000 |
 | Being written at once | 2 for the service, 1 per person |
 | Kept per person | 10 |
-| Kept | Until it is downloaded, 24 hours at most |
+| Kept | 10 minutes after it was downloaded, 24 hours at most |
 | All exports together | 20 GB at first (can be set, 1 to 10000) |
 | Free space that must remain on the disk | 2 GB |
 
@@ -150,7 +155,9 @@ More than this is refused, not cut:
 | Name of a thing | 256 characters; a device group 200; a view 80 |
 | Devices in a device group | A warning from 400 (Milestone's advice) |
 | Alarms in the statistics | The newest 20,000 of a range of at most 366 days |
-| Alarms in the list | The newest 1000 of a state |
+| Alarms in the list | The newest 1000 of a state; the list says when there are more |
+| Rules, events, profiles or alarm definitions drawn in a list | 500; the search looks through all, and the list says how many it leaves out |
+| Cameras in the tree and on the Cameras page | 5000; a line says how many are left out |
 | Comment on an alarm | 1000 characters |
 | XVideo-Wall | 200 entries; in one entry 64 sources, 500 users and user groups, 16 cameras; 8 open pages of one user follow it |
 | Reason before recordings are opened or exported | 500 characters, one line; more is cut |
@@ -198,7 +205,7 @@ More than this is refused, not cut:
 | Detailed logging | Switches itself off after an hour |
 | Activity | Until it reaches 100 MB; then the oldest tenth goes |
 | Daily reports | 365 days at first (1 to 365, Reports page) |
-| Exports | Until they are downloaded, 24 hours at most |
+| Exports | 10 minutes after they were downloaded, 24 hours at most |
 | A server report waiting for its download | 10 minutes; at most 200 MB |
 | The previous certificate (`.bak`) | 30 days |
 | The self-signed certificate | Valid 820 days, renewed 30 days before its end |

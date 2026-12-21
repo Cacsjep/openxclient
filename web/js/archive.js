@@ -4,7 +4,7 @@
 // A picture on the wire: 16 bytes (kind 1 video / 2 JPEG; flags: 1 key frame, 2 only for the
 // decoder; the cell; the generation of the decoder set-up; the time in ms), then the picture.
 import { heldReason } from './reasons.js';
-import { h, fill, ic, when } from './util.js';
+import { h, fill, ic, when, spread } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { lengthPrefixed, decodable } from './live.js';
 import { tally } from './stats.js';
@@ -296,7 +296,7 @@ export function archiveSession({ cameras, time, play = 0, reason = heldReason(),
         if (dead) return;
         try { await get('status'); } catch (err) { if (err.status === 401) return; }
         if (!dead && !ws) connect();
-      }, Math.min(30000, 2000 * 2 ** (failures - 1)));
+      }, spread(Math.min(30000, 2000 * 2 ** (failures - 1))));
     };
   }
   connect();

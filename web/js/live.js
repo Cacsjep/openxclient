@@ -34,7 +34,7 @@
 // The service sends the camera's own video (H.264, H.265, AV1) in a WebSocket; WebCodecs decodes it and
 // the newest picture is drawn on a canvas. Where the browser cannot decode it, the view asks for
 // JPEG images instead. A camera that is offline, not licensed or disabled is never connected to.
-import { h, fill, ic, icon, bitrate } from './util.js';
+import { h, fill, ic, icon, bitrate, spread } from './util.js';
 import { get, report, socketUrl } from './api.js';
 import { view as openViewing } from './nav.js';
 import { tally } from './stats.js';
@@ -701,7 +701,7 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
     attempt += 1;
     phase = 'retry';
     card = null;
-    retryAt = performance.now() + delay * 1000;
+    retryAt = performance.now() + spread(delay * 1000);
     say('lost', `${why}, again in ${delay} s`);
     paint();
   }

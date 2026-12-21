@@ -42,6 +42,19 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 /// of the largest pictures taken, or a minute of 16 Mbit/s between two key frames.
 pub const MAX_GROUP: usize = 128 * 1024 * 1024;
 pub const MAX_GROUP_PICTURES: usize = 4096;
+
+/// What `Client::group` says when a recording server stops in the middle of an answer.
+pub const SILENT: &str = "The recording server did not answer in time.";
+
+/// The longest a group may take in all, however steadily its pictures come: a recording server that sends one
+/// picture just within the silence allowed would else hold its reader for hours before `MAX_GROUP_PICTURES` ends it.
+/// 128 MiB in a minute are 17 Mbit/s.
+pub const GROUP_WITHIN: Duration = Duration::from_secs(60);
+
+/// What `Client::group` says of a group over these: asking again brings the same.
+pub fn too_large() -> String {
+    format!("The recording server sent a group of pictures of more than {} MB or {MAX_GROUP_PICTURES} pictures; it is not taken.", MAX_GROUP / (1024 * 1024))
+}
 /// The header of a GenericByteData video packet.
 const VIDEO_HEADER: usize = 32;
 /// The header of a GenericByteData audio stream packet ([D], Milestone's "Audio sub-formats").
@@ -558,12 +571,30 @@ impl Client {
     /// The answer to request `id`: answers to earlier requests that were not waited for are
     /// passed over. Dropped while it waits, what it read so far is lost, and the next call
     /// goes on with the answer after it. The error is the end of the connection.
-    pub async fn group(&mut self, id: u32) -> Result<Group, String> {
+    ///
+    /// `silence` is how long the recording server may say nothing, counted anew from everything that comes: a long
+    /// group that is still coming is waited for, up to `GROUP_WITHIN` and the limits of a group. `None` when nothing
+    /// of the answer came in that time, which is what a recording server does when there is nothing recorded;
+    /// `SILENT` when the answer had begun.
+    pub async fn group(&mut self, id: u32, silence: Duration) -> Result<Option<Group>, String> {
         let mut group: Option<Group> = None;
         let mut held = 0usize;
+        let until = tokio::time::Instant::now() + GROUP_WITHIN;
+        let mut began = false;
         loop {
-            match self.next().await {
-                Event::Position { request, prev, current, next } => (group, held) = (Some(Group { request, prev, current, next, ..Group::default() }), 0),
+            let Ok(event) = tokio::time::timeout_at((tokio::time::Instant::now() + silence).min(until), self.next()).await else {
+                if !began {
+                    return Ok(None);
+                }
+                // What follows on this connection belongs to the answer that was given up.
+                self.closed = Some(SILENT.into());
+                return Err(SILENT.into());
+            };
+            match event {
+                Event::Position { request, prev, current, next } => {
+                    began |= request >= id;
+                    (group, held) = (Some(Group { request, prev, current, next, ..Group::default() }), 0);
+                }
                 Event::Mask(mask) => {
                     if let Some(g) = group.as_mut() {
                         g.mask = Some(mask);
@@ -583,7 +614,7 @@ impl Client {
                         };
                         if held > MAX_GROUP || g.pictures.len() >= MAX_GROUP_PICTURES {
                             // What follows on this connection belongs to the answer that was given up: it is of no use any more.
-                            let why = format!("The recording server sent a group of pictures of more than {} MB or {MAX_GROUP_PICTURES} pictures; it is not taken.", MAX_GROUP / (1024 * 1024));
+                            let why = too_large();
                             self.closed = Some(why.clone());
                             return Err(why);
                         }
@@ -591,7 +622,7 @@ impl Client {
                     }
                 }
                 Event::End => match group.take() {
-                    Some(g) if g.request >= id => return Ok(g),
+                    Some(g) if g.request >= id => return Ok(Some(g)),
                     _ => {}
                 },
                 Event::Reply { connected: Some(false), reason, .. } => return Err(format!("The recording server did not take the renewed token: {reason}")),
@@ -1130,11 +1161,11 @@ mod tests {
         assert_eq!(client.connect("t").await, Ok(Ok(())));
         assert_eq!(client.goto(500).await, Ok(1));
         let second = client.following().await.unwrap();
-        let got = client.group(second).await.unwrap();
+        let got = client.group(second, Duration::from_secs(5)).await.unwrap().unwrap();
         assert_eq!((got.request, got.prev, got.current, got.next, got.mask.as_deref()), (2, 1000, 2000, 2000, Some("none")));
         assert_eq!(got.pictures, vec![Event::Frame { codec: Codec::H264, key: true, timestamp_ms: 2000, data: key.into() }]);
         server.await.unwrap();
-        assert!(client.group(3).await.is_err());
+        assert!(client.group(3, Duration::from_secs(5)).await.is_err());
     }
 
     #[tokio::test]
@@ -1152,10 +1183,52 @@ mod tests {
         let mut client = Client::playback(Box::new(near), "638bc8f1-cf28-4329-b8e6-5bba37bdb48f", Picture::Raw);
         assert_eq!(client.connect("t").await, Ok(Ok(())));
         let id = client.goto(1000).await.unwrap();
-        let why = tokio::time::timeout(Duration::from_secs(20), client.group(id)).await.expect("the group is given up").unwrap_err();
+        let why = tokio::time::timeout(Duration::from_secs(20), client.group(id, Duration::from_secs(5))).await.expect("the group is given up").unwrap_err();
         assert!(why.contains("4096 pictures"), "{why}");
         // The connection is of no use after it: it says so at once.
-        assert_eq!(client.group(id).await, Err(why));
+        assert_eq!(client.group(id, Duration::from_secs(5)).await, Err(why));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_group_is_waited_for_while_its_pictures_come_and_given_up_after_silence_or_a_minute_in_all() {
+        // Says what `plan` says, one step each: a number of pictures, each after a pause in seconds, then nothing.
+        async fn asked(pauses: Vec<u64>, ends: bool) -> Result<Option<usize>, String> {
+            let (near, mut far) = tokio::io::duplex(64 * 1024);
+            tokio::spawn(async move {
+                let _ = far.read(&mut [0u8; 4096]).await;
+                let _ = far.write_all(&reply("connect", true, "Success")).await;
+                let _ = far.read(&mut [0u8; 4096]).await;
+                let packet = video(0x000A, true, 1000, &h264_key(640, 480, 20));
+                let part = [format!("\r\n--b\r\nContent-length: {}\r\n\r\n", packet.len()).into_bytes(), packet].concat();
+                for (i, pause) in pauses.iter().enumerate() {
+                    tokio::time::sleep(Duration::from_secs(*pause)).await;
+                    if i == 0 {
+                        let _ = far.write_all(b"ImageResponse\r\nRequestId: 1\r\nPrev: 1000\r\nCurrent: 1000\r\nNext: 2000\r\nContent-type: multipart/related; boundary=b\r\n\r\n").await;
+                    }
+                    let _ = far.write_all(&part).await;
+                }
+                if ends {
+                    let _ = far.write_all(b"\r\n--b--\r\n\r\n").await;
+                }
+                std::future::pending::<()>().await;
+            });
+            let mut client = Client::playback(Box::new(near), "638bc8f1-cf28-4329-b8e6-5bba37bdb48f", Picture::Raw);
+            assert_eq!(client.connect("t").await, Ok(Ok(())));
+            let id = client.goto(1000).await.unwrap();
+            client.group(id, Duration::from_secs(5)).await.map(|g| g.map(|g| g.pictures.len()))
+        }
+        // Eight seconds, a picture every second: taken whole, though the silence allowed is five.
+        assert_eq!(asked(vec![1; 8], true).await, Ok(Some(8)));
+        // Nothing at all: no answer, which a recording server gives for a time without recordings.
+        assert_eq!(asked(vec![], false).await, Ok(None));
+        // Two pictures and then nothing: said as that.
+        let began = tokio::time::Instant::now();
+        assert_eq!(asked(vec![1, 1], false).await, Err(SILENT.to_string()));
+        assert_eq!(began.elapsed().as_secs(), 7);
+        // A picture every four seconds without end: a minute in all, long before the 4096 pictures.
+        let began = tokio::time::Instant::now();
+        assert_eq!(asked(vec![4; 100], true).await, Err(SILENT.to_string()));
+        assert_eq!(began.elapsed(), GROUP_WITHIN);
     }
 
     #[test]

@@ -341,11 +341,13 @@ pub struct Wall {
     listening: Mutex<Listening>,
     /// Tests put the address of a stand-in events socket here.
     at: Mutex<Option<String>>,
+    /// How often an open page socket is pinged and its session asked about (`RECHECK`; tests make it short).
+    every: Mutex<Duration>,
 }
 
 impl Wall {
     pub fn new(store: Arc<Store>, conn: Arc<Conn>) -> Arc<Wall> {
-        Arc::new(Wall { store, conn, pages: Mutex::new(HashMap::new()), number: AtomicU64::new(0), changed: tokio::sync::Notify::new(), fired: Mutex::new(HashMap::new()), sockets: live::Sockets::default(), listening: Mutex::new(Listening::default()), at: Mutex::new(None) })
+        Arc::new(Wall { store, conn, pages: Mutex::new(HashMap::new()), number: AtomicU64::new(0), changed: tokio::sync::Notify::new(), fired: Mutex::new(HashMap::new()), sockets: live::Sockets::default(), listening: Mutex::new(Listening::default()), at: Mutex::new(None), every: Mutex::new(RECHECK) })
     }
 
     #[cfg(test)]
@@ -605,21 +607,45 @@ async fn resolve_groups(client: &Milestone, named: &[Link]) -> (HashMap<String, 
         };
         for link in named.iter().filter(|l| l.kind == kind) {
             let Some(top) = &link.id else { continue };
-            let mut inside: HashSet<String> = HashSet::new();
-            let mut ids = vec![top.clone()];
-            while let Some(id) = ids.pop() {
-                for g in tree.iter().filter(|g| g.id == id || g.parent == id) {
-                    if g.id == id {
-                        inside.extend(g.devices.iter().cloned());
-                    } else {
-                        ids.push(g.id.clone());
-                    }
-                }
+            let (inside, all) = devices_below(&tree, top);
+            if !all {
+                crate::log::trouble("wall", &format!("groups {top}"), &format!("device group not followed to its end, what was found is used group={top} kind={kind} groups={} depth_at_most={GROUP_DEPTH} groups_at_most={GROUPS_WALKED}", tree.len()));
             }
             out.insert(top.clone(), inside);
         }
     }
     (out, whole)
+}
+
+/// How deep the groups below a device group are followed, and how many of them at most.
+const GROUP_DEPTH: usize = 32;
+const GROUPS_WALKED: usize = 10_000;
+
+/// The devices in the group `top` and in the groups below it, and whether they were followed to their end. A group is
+/// looked at once, so a group that is below itself (which Milestone should never say) ends the walk there; what lies
+/// deeper than `GROUP_DEPTH` or beyond `GROUPS_WALKED` groups is left out, with what was found until then.
+fn devices_below(tree: &[crate::milestone::GroupNode], top: &str) -> (HashSet<String>, bool) {
+    let (mut inside, mut seen, mut all) = (HashSet::new(), HashSet::new(), true);
+    let mut ids = vec![(top, 0usize)];
+    while let Some((id, depth)) = ids.pop() {
+        if !seen.insert(id) {
+            all = false;
+            continue;
+        }
+        if seen.len() > GROUPS_WALKED {
+            return (inside, false);
+        }
+        for g in tree.iter().filter(|g| g.id == id || g.parent == id) {
+            if g.id == id {
+                inside.extend(g.devices.iter().cloned());
+            } else if depth < GROUP_DEPTH {
+                ids.push((g.id.as_str(), depth + 1));
+            } else {
+                all = false;
+            }
+        }
+    }
+    (inside, all)
 }
 
 /// `GET /api/wall`: the socket a page holds while its user is signed in, to be told what an entry
@@ -660,7 +686,13 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
     let mut door = wall.sockets.enter();
     let started = Instant::now();
     crate::info!("wall socket open {}", crate::log::kv("user", &user));
-    let mut check = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+    // As a live socket (`live::serve`): whether the user still may is asked beside the socket with every ping, never awaited
+    // in its loop (Milestone can take a minute over it, and what an entry shows does not wait for that), and a page that
+    // sent nothing for three pings, their answers neither, is let go.
+    let every = *wall.every.lock().unwrap();
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    let mut check = live::Recheck::new(allowed, every * 3);
+    let mut heard = Instant::now();
     let reason = loop {
         tokio::select! {
             fired = from.recv() => {
@@ -672,6 +704,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
             }
             came = source.next() => match came {
                 Some(Ok(Message::Text(text))) => {
+                    heard = Instant::now();
                     let said: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
                     if said["type"] == "mode" {
                         let now = said["viewing"].as_bool().unwrap_or(false);
@@ -681,17 +714,23 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the page closed it",
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
             },
-            _ = check.tick() => {
-                if !allowed().await {
-                    page.close(Some(SIGNED_OUT), &mut source).await;
-                    break "the session is over";
-                }
+            _ = ping.tick() => {
                 // A page that went without a goodbye (a laptop that sleeps, another network) is only
                 // found out by sending something; else it would keep its place among the user's eight.
+                if heard.elapsed() > every * 3 {
+                    break "the page no longer answers";
+                }
+                check.begin();
                 if !page.ping().await {
                     break "the page is gone";
+                }
+            }
+            still = check.answer() => {
+                if !still {
+                    page.close(Some(SIGNED_OUT), &mut source).await;
+                    break "the session is over";
                 }
             }
             _ = door.stopping() => {
@@ -717,6 +756,101 @@ mod tests {
 
     fn entry(sources: Vec<Link>) -> Entry {
         Entry { name: "Door".into(), when: When { group: "DevicePredefined".into(), event: MOTION.into(), sources }, who: Who { users: vec!["S-1-2".into()], groups: vec![] }, show: Show { kind: "blank".into(), ..Default::default() }, ..Default::default() }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_socket_is_told_while_milestone_does_not_say_whether_its_user_still_may_and_is_let_go_when_it_no_longer_answers() {
+        use tokio_tungstenite::tungstenite::Message as Sent;
+        let store = crate::recorders::tests::temp_store("wall-socket");
+        let wall = Wall::new(store.clone(), Arc::new(Conn::new(store.clone())));
+        // A ping every 100 ms: a page may be silent for 300 ms.
+        *wall.every.lock().unwrap() = Duration::from_millis(100);
+        let mut e = entry(vec![]);
+        store.try_save_wall(&mut e).unwrap();
+        // What the question whether the user still may is answered with: never (0), no (1).
+        let says = Arc::new(AtomicU64::new(0));
+        let (hub, says_of) = (wall.clone(), says.clone());
+        let route = move |headers: HeaderMap, ws: WebSocketUpgrade| {
+            let (hub, says) = (hub.clone(), says_of.clone());
+            async move {
+                let allowed: Allowed = Arc::new(move || { let says = says.clone(); Box::pin(async move { if says.load(Ordering::SeqCst) == 0 { std::future::pending::<()>().await } false }) });
+                upgrade(hub, "anna".into(), "S-1-2".into(), &headers, false, allowed, Arc::new(|fired| Box::pin(async move { json!({ "entry": fired.entry.name }) })), ws)
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/wall", axum::routing::get(route))).await });
+        let pages = || wall.pages.lock().unwrap().len();
+
+        // Milestone never says whether the user still may: after several pings (each a question) what an entry shows still comes.
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{at}/wall")).await.unwrap();
+        let (mut pings, mut told) = (0, 0);
+        let began = Instant::now();
+        while told == 0 {
+            assert!(began.elapsed() < Duration::from_secs(20), "pings {pings}");
+            match tokio::time::timeout(Duration::from_secs(8), ws.next()).await {
+                Ok(Some(Ok(Sent::Ping(_)))) => {
+                    pings += 1;
+                    if pings == 4 {
+                        assert_eq!(wall.fire(&e, true), 1);
+                    }
+                }
+                Ok(Some(Ok(Sent::Text(text)))) => {
+                    assert_eq!(text.as_str(), json!({ "entry": "Door" }).to_string());
+                    told += 1;
+                }
+                other => panic!("the socket ended after {pings} pings: {other:?}"),
+            }
+        }
+        // It says no: the socket is closed with the code that tells the page not to come back.
+        says.store(1, Ordering::SeqCst);
+        let closed = loop {
+            match tokio::time::timeout(Duration::from_secs(8), ws.next()).await {
+                Ok(Some(Ok(Sent::Close(frame)))) => break frame.map(|f| u16::from(f.code)),
+                Ok(Some(Ok(_))) => {}
+                other => panic!("no close frame: {other:?}"),
+            }
+        };
+        assert_eq!(closed, Some(SIGNED_OUT.0));
+        drop(ws);
+        for _ in 0..200 { if pages() == 0 { break; } tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(pages(), 0);
+
+        // A page that reads nothing answers no ping: it is let go, and its place among the user's is free again.
+        says.store(0, Ordering::SeqCst);
+        let (silent, _) = tokio_tungstenite::connect_async(format!("ws://{at}/wall")).await.unwrap();
+        for _ in 0..100 { if pages() == 1 { break; } tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(pages(), 1);
+        for _ in 0..300 { if pages() == 0 { break; } tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(pages(), 0, "a page that answers nothing keeps no place");
+        drop(silent);
+    }
+
+    #[test]
+    fn the_groups_below_a_device_group_are_followed_once_and_not_without_end() {
+        let node = |id: &str, parent: &str, devices: &[&str]| crate::milestone::GroupNode { id: id.into(), name: id.into(), path: id.into(), parent: parent.into(), depth: 0, devices: devices.iter().map(|d| d.to_string()).collect() };
+        let set = |ids: &[&str]| ids.iter().map(|d| d.to_string()).collect::<HashSet<String>>();
+        // On a thread of its own, with a time limit: a walk that does not end fails the test, it does not hang it.
+        let walk = |tree: Vec<crate::milestone::GroupNode>, top: &'static str| {
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(devices_below(&tree, top)));
+            told.recv_timeout(Duration::from_secs(5)).expect("the walk ends")
+        };
+        // A tree as Milestone gives it: the group, what is below it, and nothing beside it.
+        let tree = vec![node("a", "", &["c1"]), node("b", "a", &["c2", "c3"]), node("c", "b", &[]), node("d", "c", &["c4"]), node("other", "", &["c9"]), node("e", "other", &["c8"])];
+        assert_eq!(walk(tree.clone(), "a"), (set(&["c1", "c2", "c3", "c4"]), true));
+        assert_eq!(walk(tree.clone(), "c"), (set(&["c4"]), true));
+        assert_eq!(walk(tree, "none"), (set(&[]), true));
+        // A group that is below itself: what was found, and the word that it was cut short.
+        assert_eq!(walk(vec![node("a", "b", &["c1"]), node("b", "a", &["c2"])], "a"), (set(&["c1", "c2"]), false));
+        assert_eq!(walk(vec![node("a", "a", &["c1"])], "a"), (set(&["c1"]), true), "one that names itself as its own parent has nothing below it");
+        // Deeper than the limit: the levels down to it.
+        let deep: Vec<_> = (0..40).map(|n| node(&format!("g{n}"), &if n == 0 { String::new() } else { format!("g{}", n - 1) }, &[&format!("c{n}")])).collect();
+        let (found, all) = walk(deep, "g0");
+        assert_eq!((found.len(), found.contains("c32"), found.contains("c33"), all), (GROUP_DEPTH + 1, true, false, false));
+        // More groups than are walked.
+        let wide: Vec<_> = std::iter::once(node("top", "", &[])).chain((0..GROUPS_WALKED + 5).map(|n| node(&format!("g{n}"), "top", &[]))).collect();
+        assert!(!walk(wide, "top").1);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // Start: once the setup of the service account, then sign in with one's own Milestone account, then the shell with the tree and the pages.
 import '../kit/kit.js';
-import { h, fill, ic, icon, byName, matches, plural, kept, keep, toast, findToggle } from './util.js';
+import { h, fill, ic, icon, byName, matches, plural, kept, keep, toast, findToggle, moreLine } from './util.js';
 import { get, post, isOutdated, whenSignedOut, whenHeld, whenRefusedAsNoAdmin } from './api.js';
 import { S, watch, reloadAll, refreshStatus, resetAll, signedIn, warningsOf, sortedUsers, groupsOf, membershipsOf, role, user, isAdminRole, isOffShift, isDisabled } from './state.js';
 import { onGo, go, onView } from './nav.js';
@@ -343,7 +343,7 @@ function userList(main, { chrome, param }) {
     const letters = [...new Set(shown.map(letterOf))];
     fill(index, ...[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...(letters.includes('#') ? ['#'] : [])].map((l) => h('button', { type: 'button', disabled: !letters.includes(l), 'aria-label': `Users under ${l}`, onclick: () => box.querySelector(`[data-l="${l}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, l)));
     fill(box, ...(shown.length ? letters.map((l) => h('section', { class: 'ud-sec', dataset: { l } }, h('div', { class: 'cap ud-letter' }, l), h('div', { class: 'ud-cards' }, shown.filter((u) => letterOf(u) === l).map(card)))) : [h('ak-empty', { heading: 'Nobody here' })]),
-      ...(more > 0 ? [h('p', { class: 'pk-note' }, `${more} more. Narrow the search to see them.`)] : []));
+      moreLine(more));
   };
   const mark = () => box.querySelectorAll('.ud-card').forEach((c) => { const on = picked.has(c.dataset.sid); c.classList.toggle('sel', on); c.setAttribute('aria-selected', on ? 'true' : 'false'); });
   const chosen = (sid) => (picked.has(sid) && picked.size > 1 ? shown.filter((u) => picked.has(u.sid)) : [user(sid)].filter(Boolean));

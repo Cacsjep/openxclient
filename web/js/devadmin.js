@@ -1,16 +1,16 @@
 // Device groups (as Management Client has them, one tree per kind of device), the steps of
 // "Add hardware" and the removing of a hardware. Milestone creates a new hardware and its devices
 // switched off; the last steps name them, switch them on and put them into groups.
-import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, icon, arrow, byName, byNameOf } from './util.js';
+import { h, fill, ic, matches, plural, pool, toast, labelled, findToggle, choiceChips, icon, arrow, byName, byNameOf, debounce, moreLine } from './util.js';
 import { dragged } from './tree.js';
 import { get, post, put, del } from './api.js';
 import { formDialog, confirmDialog, keepFocus, working, progressDialog, field, menuAt, isMenuKey, rowKeys, said, enabledWord, shareBar, sortable } from './ui.js';
-import { stateWord } from './live.js';
+import { stateWord, isStarting } from './live.js';
 import { picker, pickDialog } from './picker.js';
 import { go } from './nav.js';
 import { licenceNote } from './licenses.js';
 import { S, CAM_TONE, can, reloadAll, refreshStatus, onReset } from './state.js';
-import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting } from './status.js';
+import { EVERY, poll, cameraWall, cameraById, camerasIn, hardwareIn, trouble, hardwareById, lastStatus, rereadTree, treeShows, starting, startingHardware, notStarting, camerasLeftOut } from './status.js';
 import { unsavedOn, forgetChanges, changeHardwarePassword, NAME_AT_MOST } from './device.js';
 import { manyKey } from './many.js';
 
@@ -453,6 +453,8 @@ function cameraTable() {
   const picked = new Set(); // keys of chosen camera and hardware rows
   let anchor = '';
   let term = '';
+  const ROWS = 300; // rows a search draws, as the picker's lists
+  let more = 0; // rows of the search beyond them
   const isOpen = (key, top) => !!term || (top ? !devOpen.has(`-${key}`) : devOpen.has(key));
   const table = h('table', { class: 'dg-table dv-table', role: 'treegrid', 'aria-label': 'Cameras', 'aria-multiselectable': 'true' }, h('thead', {}, h('tr', { role: 'row' }, h('th', { role: 'columnheader' }, 'Recording server › hardware › camera'), h('th', { role: 'columnheader' }, 'Address'), h('th', { role: 'columnheader', 'data-nosort': '' }, 'State'))), body);
   const name = (depth, key, has, open, iconName, title, sub, tone = '') => h('span', { class: 'dg-name', style: `--d:${depth}` },
@@ -497,7 +499,11 @@ function cameraTable() {
     term = t;
     const focused = body.contains(document.activeElement) ? document.activeElement.dataset.key : '';
     rowOf.clear();
-    const rows = (lastStatus()?.recorders || []).flatMap(rowsOf);
+    const found = (lastStatus()?.recorders || []).flatMap(rowsOf);
+    // A search draws its first rows and says how many it leaves out; what is not drawn is not chosen either.
+    const rows = term ? found.slice(0, ROWS) : found;
+    more = found.length - rows.length;
+    for (const tr of found.slice(rows.length)) rowOf.delete(tr.dataset.key);
     for (const k of [...picked]) if (!rowOf.has(k)) picked.delete(k);
     fill(body, rows);
     sortable(table, 'cameras');
@@ -565,7 +571,7 @@ function cameraTable() {
     else if (e.key === 'Delete' && r.kind !== 'recorder') { e.preventDefault(); bulkDelete(chosen(r).map(nodeOf), { done }); }
     else if (isMenuKey(e)) { e.preventDefault(); const b = tr.getBoundingClientRect(); menu(r, b.left + 40, b.bottom); }
   });
-  return { el: h('div', { class: 'dg-wrap' }, table), paint };
+  return { el: h('div', { class: 'dg-wrap' }, table), paint, more: () => more };
 }
 
 /** The groups of one kind of device, or of all kinds (`all`, with chips by kind). The cameras' page is all cameras: their groups are in the tree. */
@@ -577,29 +583,32 @@ export function deviceKindPage(main, { chrome, param }) {
     chrome({ title: 'Cameras', icon: k.icon, actions: can('management') ? [h('button', { class: 'pill primary', type: 'button', onclick: () => newGroup(k.kind) }, 'New group')] : [] });
     const cams = cameraTable();
     let find = '';
-    const field = h('ak-field', { type: 'search', placeholder: 'Search cameras, hardware, addresses…', oninput: (e) => { find = e.currentTarget.value; seen = ''; show(); } });
+    const field = h('ak-field', { type: 'search', placeholder: 'Search cameras, hardware, addresses…', oninput: (e) => { find = e.currentTarget.value; if (find) searched(); else { searched.cancel(); seen = ''; show(); } } });
     const bar = h('div', { class: 'bar' }, h('span', { class: 'bar-gap' }), findToggle(field, 'Search cameras'));
     const box = h('div', {});
     let seen = '';
     const show = () => {
       const s = lastStatus();
       const recs = s?.recorders || [];
-      // Painted again only when the tree read something new: the rows under the pointer and the focus stay.
-      const now = [s, ...recs.flatMap((r) => [camerasIn(r.id), hardwareIn(r.id)])];
+      const failed = Object.values(s?.sources || {}).find((v) => v && v.ok === false);
+      // Painted again only when something it shows changed: the rows under the pointer and the focus stay. Of the status (a new
+      // object with every answer) that is what is written here; the lists of the tree are new ones when the tree read something new.
+      const starts = recs.flatMap((r) => camerasIn(r.id).filter((c) => isStarting(c.id)).map((c) => c.id));
+      const now = [JSON.stringify([!!s, recs.map((r) => [r.id, r.name, r.uri, r.enabled, trouble(r)]), failed ? failed.error || '' : null, camerasLeftOut(), starts]), ...recs.flatMap((r) => [camerasIn(r.id), hardwareIn(r.id)])];
       if (seen && seen.length === now.length && seen.every((x, i) => x === now[i])) return;
       seen = now;
-      const failed = Object.values(s?.sources || {}).find((v) => v && v.ok === false);
       const some = cams.paint(find);
       fill(box, failed ? h('ak-banner', { kind: 'bad' }, failed.error || 'The list of cameras could not be read from Milestone.') : null,
         !s ? h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' })
-          : recs.length ? [bar, some ? cams.el : h('ak-empty', { heading: find ? 'Nothing matches' : 'Milestone lists no cameras' })] : h('ak-empty', { heading: 'Milestone lists no cameras' }));
+          : recs.length ? [bar, some ? cams.el : h('ak-empty', { heading: find ? 'Nothing matches' : 'Milestone lists no cameras' }), moreLine(cams.more()), camerasLeftOut() ? h('p', { class: 'pk-note' }, camerasLeftOut()) : null] : h('ak-empty', { heading: 'Milestone lists no cameras' }));
     };
+    const searched = debounce(() => { seen = ''; show(); }, 200); // what is typed is searched once the typing rests
     fill(main, box);
     show();
     rereadTree().then(() => { seen = ''; if (main.isConnected) show(); });
     loadGroups(k.kind);
     const loop = poll(main, async () => { show(); return 2000; });
-    return { update: () => true, stop: () => loop.stop() };
+    return { update: () => true, stop: () => { searched.cancel(); loop.stop(); } };
   }
   const kinds = all ? DEVICE_KINDS : [k];
   let only = all ? 'all' : k.kind;
@@ -749,8 +758,12 @@ async function hardwareFacts(id) {
  */
 export async function removeHardware(ids, { done = () => {} } = {}) {
   ids = [...new Set([].concat(ids))];
-  let all;
-  try { all = await Promise.all(ids.map(hardwareFacts)); } catch (e) { toast(e.message, { kind: 'bad' }); return; }
+  // Four at a time, in the order asked for. The first that cannot be read ends it, and so does who signs out meanwhile.
+  const [all, who] = [new Array(ids.length), S.user];
+  let unread = null;
+  await pool(ids.map((_, i) => i), 4, async (i) => { try { all[i] = await hardwareFacts(ids[i]); } catch (e) { unread ||= e; } }, () => {}, () => !!unread || S.user !== who);
+  if (S.user !== who) return;
+  if (unread) { toast(unread.message, { kind: 'bad' }); return; }
   const one = all.length === 1 ? all[0] : null;
   const rows = all.map((x) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, icon('chip', 'go')),
     h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name), h('span', { class: 'sub' }, [x.address, x.parts.length ? x.parts.map(([k, list]) => plural(list.length, k.one)).join(', ') : 'no devices'].filter(Boolean).join(' · ')))));

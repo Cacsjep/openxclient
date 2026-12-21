@@ -25,6 +25,8 @@ const BYTES: usize = 4 * 1024 * 1024;
 const XML_AT_MOST: usize = 512 * 1024;
 /// An answer takes at most this long: what was read until then is given.
 const WITHIN: Duration = Duration::from_secs(10);
+/// How long a recording server may say nothing within one step back (`Back::step`).
+const STEP_SILENCE: Duration = Duration::from_secs(20);
 /// How many kinds of objects are named of one packet, and how long such a name is.
 const KINDS: usize = 12;
 const NAME: usize = 40;
@@ -194,7 +196,8 @@ impl Back {
     /// The next older group, for a reading down to `oldest`. None: the user's role may not play it.
     pub async fn step(&mut self, oldest: i64) -> Result<Option<Step>, String> {
         let id = self.client.goto(u64::try_from(self.asked).unwrap_or(0)).await?;
-        let group = self.client.group(id).await?;
+        // Who calls gives the whole step less time than this (`page`, the search, the boxes): theirs is the limit.
+        let group = self.client.group(id, STEP_SILENCE).await?.ok_or(imageserver::SILENT)?;
         if group.locked {
             return Ok(None);
         }
@@ -214,7 +217,7 @@ impl Back {
 /// with for those that follow, null when there are none in this span.
 pub async fn page(live: &Live, token: &UserToken, device: &str, before: i64, oldest: i64) -> Result<Value, String> {
     let until = Instant::now() + WITHIN;
-    let late = || "The recording server did not answer in time.".to_string();
+    let late = || imageserver::SILENT.to_string();
     let mut back = timeout_at(until, Back::open(live, token, device, before)).await.map_err(|_| late())??;
     let mut out: Vec<Value> = vec![];
     let (mut last, mut bytes) = (before, 0usize);

@@ -50,8 +50,27 @@ const FORCED_EVERY: Duration = Duration::from_secs(60);
 /// What Milestone gives a token when the reply does not say.
 const DEFAULT_TTL: Duration = Duration::from_secs(3600);
 
-/// One recording server gets this long to answer.
+/// A recording server gets this long to take a connection, and to say how it is (`GetRecorderStatus`): the quick
+/// question that finds one that is down.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// And this long to answer any other call (storages, the state and the figures of its cameras, timelines, sequences,
+/// commands): a large or a busy one takes longer over these than over the quick question.
+const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long a recording server gets for one request: every call names which of the two it is (`post_to`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Patience {
+    /// `GetRecorderStatus`.
+    pub status: Duration,
+    /// Every other call.
+    pub call: Duration,
+}
+
+impl Default for Patience {
+    fn default() -> Patience {
+        Patience { status: PROBE_TIMEOUT, call: CALL_TIMEOUT }
+    }
+}
 /// At most this many recording servers are asked at once, and each by one request at a time.
 const MAX_PARALLEL: usize = 4;
 static SLOTS: Semaphore = Semaphore::const_new(MAX_PARALLEL);
@@ -879,12 +898,20 @@ pub fn unreachable(name: &str, address: &str, timed_out: bool, why: &str) -> Str
         return format!("The certificate of {name} at {address} is not trusted by this computer: {}. Switch on \"Accept untrusted certificates\" under Connection to talk to it anyway.", why.trim_end_matches('.'));
     }
     if timed_out {
-        return format!("{name} did not answer at {address} within {} seconds. OpenXClient needs a direct network path to the recording server on this port.", PROBE_TIMEOUT.as_secs());
+        return unanswered(name, address, PROBE_TIMEOUT);
     }
     format!("{name} is not reachable at {address}: {}. OpenXClient needs a direct network path to the recording server on this port.", why.trim_end_matches('.'))
 }
 
-fn transport(name: &str, address: &str, e: &reqwest::Error) -> String {
+fn unanswered(name: &str, address: &str, within: Duration) -> String {
+    format!("{name} did not answer at {address} within {} seconds. OpenXClient needs a direct network path to the recording server on this port.", within.as_secs())
+}
+
+/// The same for a request that was given `within` for its answer (a connection has `PROBE_TIMEOUT` whatever the call).
+fn transport(name: &str, address: &str, e: &reqwest::Error, within: Duration) -> String {
+    if e.is_timeout() && !e.is_connect() {
+        return unanswered(name, address, within);
+    }
     let mut why = e.to_string();
     let mut source = e.source();
     while let Some(inner) = source {
@@ -970,11 +997,12 @@ pub struct Recorders {
     /// The clients for recording servers reached at other addresses than their names give, per
     /// name: made anew only when the addresses or the setting change.
     pinned: Mutex<HashMap<String, Pinned>>,
+    pub(crate) patience: Patience,
 }
 
 impl Recorders {
     pub fn new(conn: Arc<Conn>, store: Arc<Store>) -> Recorders {
-        Recorders { token: Arc::new(VmsToken::new(conn.clone(), store)), conn, reach: Mutex::new(HashMap::new()), gates: Mutex::new(HashMap::new()), http: Mutex::new(None), pinned: Mutex::new(HashMap::new()) }
+        Recorders { token: Arc::new(VmsToken::new(conn.clone(), store)), conn, reach: Mutex::new(HashMap::new()), gates: Mutex::new(HashMap::new()), http: Mutex::new(None), pinned: Mutex::new(HashMap::new()), patience: Patience::default() }
     }
 
     pub fn trust(&self) -> Trust {
@@ -1103,7 +1131,7 @@ impl Recorders {
 
     /// One `GetRecorderStatus`.
     async fn ask(&self, r: &Recorder, token: &str) -> (Reply, Option<String>) {
-        let (sent, via) = self.post(r, "GetRecorderStatus", status_envelope(token)).await;
+        let (sent, via) = self.post(r, "GetRecorderStatus", status_envelope(token), self.patience.status).await;
         let reply = match sent {
             Ok((status, body)) => read_status(&r.name, status, &body),
             Err(said) => Reply::Failed(said),
@@ -1114,12 +1142,14 @@ impl Recorders {
     /// One call of the status service: the status and the body of the answer, or why there is
     /// none. A name that does not resolve here is reached through the host of the management
     /// server, which is then named in the second value.
-    async fn post(&self, r: &Recorder, method: &str, envelope: String) -> (Result<(u16, String), String>, Option<String>) {
-        self.post_to(r, STATUS_PATH, STATUS_NS, method, envelope).await
+    async fn post(&self, r: &Recorder, method: &str, envelope: String, within: Duration) -> (Result<(u16, String), String>, Option<String>) {
+        self.post_to(r, STATUS_PATH, STATUS_NS, method, envelope, within).await
     }
 
-    /// The same for any SOAP service of a recording server (command.rs has the other one).
-    pub(crate) async fn post_to(&self, r: &Recorder, path: &str, namespace: &str, method: &str, envelope: String) -> (Result<(u16, String), String>, Option<String>) {
+    /// The same for any SOAP service of a recording server (command.rs has the other one). `within` is how long the
+    /// answer may take, the one place a request to a recording server gets its limit: `patience.status` for the
+    /// quick question, `patience.call` for everything else. The shared client stays one.
+    pub(crate) async fn post_to(&self, r: &Recorder, path: &str, namespace: &str, method: &str, envelope: String, within: Duration) -> (Result<(u16, String), String>, Option<String>) {
         if r.uri.is_empty() {
             return (Err(format!("Milestone gives no address for {}.", r.name)), None);
         }
@@ -1137,12 +1167,12 @@ impl Recorders {
             Some(host) => format!("{} (through {host})", r.uri),
             None => r.uri.clone(),
         };
-        let request = client.post(format!("{}{path}", r.uri)).header("Content-Type", "text/xml; charset=utf-8").header("SOAPAction", format!("\"{namespace}/{method}\"")).body(envelope);
+        let request = client.post(format!("{}{path}", r.uri)).timeout(within).header("Content-Type", "text/xml; charset=utf-8").header("SOAPAction", format!("\"{namespace}/{method}\"")).body(envelope);
         let sent = match request.send().await {
-            Err(e) => Err(transport(&r.name, &tried, &e)),
+            Err(e) => Err(transport(&r.name, &tried, &e, within)),
             Ok(resp) => {
                 let status = resp.status().as_u16();
-                resp.text().await.map(|body| (status, body)).map_err(|e| transport(&r.name, &tried, &e))
+                resp.text().await.map(|body| (status, body)).map_err(|e| transport(&r.name, &tried, &e, within))
             }
         };
         (sent, via)
@@ -1150,9 +1180,12 @@ impl Recorders {
 
     /// Any other call than `GetRecorderStatus`, for what asks by itself (the system status): one
     /// request at a time per recording server and four recording servers at once, as `check`.
-    /// A token that is refused is renewed once and the call made again. What came of it is noted
-    /// under `reach`; without a token nothing is asked and nothing noted. Only what fails (once until it works again) or is
-    /// slow is written into the log: these are asked every few seconds.
+    /// A token that is refused is renewed once and the call made again. Without a token nothing is asked and
+    /// nothing noted. **A call that fails says nothing about the recording server by itself**: it is asked the
+    /// quick question then (`GetRecorderStatus`, `patience.status`), and only when that fails too is the failure
+    /// noted under `reach`, where it starts the long waits; one that answers it is up, and only this call gave
+    /// nothing. Only what fails (once until it works again) or is slow is written into the log: these are asked
+    /// every few seconds.
     async fn soap<T>(&self, r: &Recorder, method: &str, ids: Option<&[String]>, read: impl Fn(u16, &str) -> Result<T, Trouble>) -> Result<T, String> {
         if r.uri.is_empty() {
             return Err(format!("Milestone gives no address for {}.", r.name));
@@ -1164,7 +1197,7 @@ impl Recorders {
         let started = Instant::now();
         let read = &read;
         let once = |token: String| async move {
-            match self.post(r, method, call_envelope(method, &token, ids)).await.0 {
+            match self.post(r, method, call_envelope(method, &token, ids), self.patience.call).await.0 {
                 Ok((status, body)) => read(status, &body),
                 Err(said) => Err(Trouble::Failed(said)),
             }
@@ -1190,7 +1223,11 @@ impl Recorders {
             }
             Err(Trouble::Refused(said) | Trouble::Failed(said)) => {
                 crate::log::trouble("recorders", &format!("{method} {}", r.id), &format!("{method} failed recorder={} {} ms={ms} {}", r.id, crate::log::kv("name", &r.name), crate::log::kv("said", &said)));
-                self.note_failed(&r.id, &said);
+                let fresh = self.token.get().await.unwrap_or(token);
+                match self.ask(r, &fresh).await.0 {
+                    Reply::State(_) => self.note_ok(&r.id),
+                    Reply::Refused(_) | Reply::Failed(_) => self.note_failed(&r.id, &said),
+                }
                 Err(said)
             }
         }
@@ -1592,6 +1629,79 @@ pub(crate) mod tests {
         Arc::new(Store::open(&path).unwrap())
     }
 
+    /// In real time, a tenth of the real limits (a request over a socket does not run on the stopped clock): the
+    /// figures of the cameras that come after 0.8 s are taken where the quick question has 0.3 s.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_heavy_call_has_longer_than_the_quick_question_and_its_failure_alone_marks_no_recording_server_down() {
+        // What the stand-in does with the two kinds of call: how long it sleeps first, in ms, and whether it answers at all (else 404).
+        let (status_ms, heavy_ms, status_ok, heavy_ok) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
+        let (s_ms, h_ms, s_ok, h_ok) = (status_ms.clone(), heavy_ms.clone(), status_ok.clone(), heavy_ok.clone());
+        let own = Arc::new(Mutex::new(String::new()));
+        let own_base = own.clone();
+        let base = stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            let wait = |ms: &AtomicUsize| std::thread::sleep(Duration::from_millis(ms.load(Ordering::SeqCst) as u64));
+            if line.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"oauth-secret\",\"expires_in\":3600}".into())
+            } else if line.contains("/api/rest/v1/sites") {
+                (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into())
+            } else if line.contains("/api/rest/v1/recordingServers") {
+                (200, json!({ "array": [{ "id": "r1", "name": "Here", "enabled": true, "hostName": "ignored", "webServerUri": format!("{}/", own_base.lock().unwrap()), "version": "26.2" }] }).to_string())
+            } else if line.to_lowercase().contains("/managementserver/servercommandserviceoauth.svc") {
+                (200, LOGIN_REPLY.into())
+            } else if head.contains("/GetRecorderStatus\"") {
+                wait(&s_ms);
+                if s_ok.load(Ordering::SeqCst) { (200, STATUS_REPLY.into()) } else { (404, String::new()) }
+            } else if head.contains("/GetVideoDeviceStatistics\"") {
+                wait(&h_ms);
+                if h_ok.load(Ordering::SeqCst) { (200, DEVICE_STATISTICS_REPLY.into()) } else { (404, String::new()) }
+            } else {
+                (404, String::new())
+            }
+        });
+        *own.lock().unwrap() = base.clone();
+        let store = temp_store("patience");
+        let conn = Arc::new(Conn::new(store.clone()));
+        conn.connect(ConnectionSettings { server_url: base.clone(), username: "service".into(), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        let mut recorders = Recorders::new(conn.clone(), store.clone());
+        recorders.patience = Patience { status: Duration::from_millis(300), call: Duration::from_millis(1500) };
+        let here = conn.recorders().await.unwrap().remove(0);
+        let ids = ["11111111-2222-4333-8444-555555555555".to_string()];
+        let up = |recorders: &Recorders| { let reach = recorders.reach(&here.id); reach.wait().is_none() && reach.last_error.is_none() && reach.last_ok.is_some() };
+
+        // The figures come after 0.8 s: longer than the quick question gets, and taken.
+        heavy_ms.store(800, Ordering::SeqCst);
+        assert!(!recorders.device_statistics(&here, &ids).await.unwrap().is_empty());
+        assert!(up(&recorders));
+
+        // The quick question answered after 0.4 s is a failure, and the recording server is left alone for a while.
+        status_ms.store(400, Ordering::SeqCst);
+        let said = recorders.check(&here).await.error.unwrap();
+        assert!(said.starts_with(&format!("Here did not answer at {} within 0 seconds", here.uri)), "{said}");
+        assert!(recorders.reach(&here.id).wait().is_some());
+        recorders.forget_reach(&here.id);
+        status_ms.store(0, Ordering::SeqCst);
+
+        // The figures do not come in time (given up after 0.7 s; the stand-in, one request at a time, says how it is 0.3 s later):
+        // the call fails with its sentence, and the recording server, which says how it is, is not marked down.
+        recorders.patience = Patience { status: Duration::from_millis(1500), call: Duration::from_millis(700) };
+        heavy_ms.store(1000, Ordering::SeqCst);
+        let said = recorders.device_statistics(&here, &ids).await.unwrap_err();
+        assert!(said.starts_with(&format!("Here did not answer at {} within 0 seconds", here.uri)), "{said}");
+        assert!(up(&recorders), "{:?}", recorders.reach(&here.id));
+        // The same for a call that is answered with a refusal.
+        heavy_ms.store(0, Ordering::SeqCst);
+        heavy_ok.store(false, Ordering::SeqCst);
+        assert!(recorders.device_statistics(&here, &ids).await.is_err());
+        assert!(up(&recorders), "{:?}", recorders.reach(&here.id));
+        // One that does not say how it is either is down: noted, and left alone.
+        status_ok.store(false, Ordering::SeqCst);
+        let said = recorders.device_statistics(&here, &ids).await.unwrap_err();
+        let reach = recorders.reach(&here.id);
+        assert!(reach.wait().is_some() && reach.last_error == Some(said));
+        assert_eq!((Patience::default().status, Patience::default().call), (Duration::from_secs(3), Duration::from_secs(15)));
+    }
+
     #[tokio::test]
     async fn token_and_status_against_a_stand_in_server() {
         let logins = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1805,7 +1915,7 @@ pub(crate) mod tests {
             }
         });
         let r = Recorder { id: "r-redirect".into(), name: "Here".into(), enabled: true, host: "127.0.0.1".into(), port, uri: format!("http://127.0.0.1:{port}/"), tls: false, version: String::new() };
-        let (sent, _) = recorders.post_to(&r, STATUS_PATH, STATUS_NS, "GetRecorderStatus", status_envelope("TOKEN#secret#")).await;
+        let (sent, _) = recorders.post_to(&r, STATUS_PATH, STATUS_NS, "GetRecorderStatus", status_envelope("TOKEN#secret#"), PROBE_TIMEOUT).await;
         assert_eq!(sent.map(|(status, _)| status), Ok(307));
         assert_eq!(elsewhere.load(Ordering::SeqCst), 0);
     }

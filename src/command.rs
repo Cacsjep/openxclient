@@ -230,7 +230,7 @@ impl Recorders {
     /// token never gets into a sentence or the log.
     pub async fn command(&self, r: &Recorder, token: &str, method: &str, inner: &str) -> Result<String, Failed> {
         let started = std::time::Instant::now();
-        let result = match self.post_to(r, PATH, NS, method, envelope(method, token, inner)).await.0 {
+        let result = match self.post_to(r, PATH, NS, method, envelope(method, token, inner), self.patience.call).await.0 {
             Ok((status, body)) => answered(&r.name, method, status, &body).map(|_| body),
             Err(said) => Err(Failed::Other(said)),
         };

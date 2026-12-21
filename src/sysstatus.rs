@@ -1010,7 +1010,13 @@ impl SysStatus {
                 return;
             }
         }
-        let fail = |said: String| self.live(r, |l| (l.down, l.misses) = (Some(said), l.misses.saturating_add(1)));
+        // A call that gave nothing: the recording server was asked how it is then (`Recorders::soap`). Only one that did not
+        // say so either is down; one that did is up, what was read before stays, and the call is made again when it is due.
+        let fail = |said: String| {
+            if recorders.reach(&r.id).wait().is_some() {
+                self.live(r, |l| (l.down, l.misses) = (Some(said), l.misses.saturating_add(1)));
+            }
+        };
         if storage {
             self.live(r, |l| l.storage_tried = Some(now));
             let recording = match recorders.storage_status(r, false).await {
@@ -1551,6 +1557,64 @@ mod tests {
     }
 
     // ---------- the whole way, against a stand-in server on 127.0.0.1
+
+    #[tokio::test]
+    async fn a_call_that_gives_nothing_shows_a_recording_server_down_only_when_it_does_not_say_how_it_is_either() {
+        use std::sync::atomic::AtomicBool;
+        let (says, gives) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let (says_of, gives_of) = (says.clone(), gives.clone());
+        let own = Arc::new(Mutex::new(String::new()));
+        let own_base = own.clone();
+        let base = stand_in(move |head, _| {
+            let path = head.lines().next().unwrap_or("").split(' ').nth(1).unwrap_or("").to_string();
+            let asked = |method: &str| head.contains(&format!("/{method}\""));
+            if path.contains("/API/IDP/connect/token") {
+                (200, "{\"access_token\":\"oauth-secret\",\"expires_in\":3600}".into())
+            } else if path.ends_with("/api/rest/v1/sites") {
+                (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into())
+            } else if path.to_lowercase().contains("servercommandserviceoauth.svc") {
+                (200, LOGIN_REPLY.into())
+            } else if path.ends_with("/api/rest/v1/recordingServers") {
+                (200, json!({ "array": [{ "id": R1, "name": "Rec one", "enabled": true, "hostName": "ignored", "webServerUri": format!("{}/", own_base.lock().unwrap()), "version": "26.2" }] }).to_string())
+            } else if asked("GetRecorderStatus") {
+                if says_of.load(Ordering::SeqCst) { (200, STATUS_REPLY.into()) } else { (404, String::new()) }
+            } else if !gives_of.load(Ordering::SeqCst) {
+                (404, String::new())
+            } else if asked("GetRecordingStorageStatus") {
+                (200, STORAGE_REPLY.into())
+            } else if asked("GetArchiveStorageStatus") {
+                (200, NO_ARCHIVES_REPLY.into())
+            } else if asked("GetCurrentDeviceStatus") {
+                (200, DEVICE_STATUS_REPLY.into())
+            } else {
+                (200, DEVICE_STATISTICS_REPLY.into())
+            }
+        });
+        *own.lock().unwrap() = base.clone();
+        let store = temp_store("sysstatus-heavy");
+        let conn = Arc::new(Conn::new(store.clone()));
+        conn.connect(ConnectionSettings { server_url: base.clone(), username: "service".into(), password: Some("x".into()), ..Default::default() }).await.unwrap();
+        let recorders = Recorders::new(conn.clone(), store.clone());
+        let status = SysStatus::default();
+        let r = conn.recorders().await.unwrap().remove(0);
+        let ids = [C1.to_string()];
+        let seen = || status.live(&r, |l| (l.down.clone(), l.misses, l.storages.len()));
+
+        // It says how it is and gives nothing else: up, nothing read, and left alone by nobody.
+        status.poll(&recorders, &r, &ids, true).await;
+        assert_eq!(seen(), (None, 0, 0));
+        assert!(recorders.reach(&r.id).wait().is_none());
+        // The calls give their answers again: read at the next round.
+        gives.store(true, Ordering::SeqCst);
+        status.poll(&recorders, &r, &ids, true).await;
+        assert_eq!(seen(), (None, 0, 1));
+        // It gives nothing and does not say how it is either (the round has the answer of a moment ago to that): down, what was read stays.
+        (says.store(false, Ordering::SeqCst), gives.store(false, Ordering::SeqCst));
+        status.poll(&recorders, &r, &ids, true).await;
+        let (down, misses, storages) = seen();
+        assert!(down.is_some() && misses == 1 && storages == 1, "{down:?} {misses}");
+        assert!(recorders.reach(&r.id).wait().is_some());
+    }
 
     #[tokio::test]
     async fn a_round_against_a_stand_in_server() {

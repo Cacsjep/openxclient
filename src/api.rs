@@ -8222,21 +8222,21 @@ mod tests {
         assert_eq!(app.exports.list("boss").len(), 2);
         assert_eq!(ask(at, "DELETE", &format!("/api/exports/{}", large.id), &[("Cookie", &boss), ("Origin", &format!("http://{at}"))], "").await.0, 200);
 
-        // The whole download: every byte, then the export is off the list and its files are gone, with one entry that says both.
+        // The whole download: every byte, with one entry that says when the export goes; it stays in the list for that time and can be had again.
         let (status, head, body) = ask_whole(at, "GET", &file, &[("Cookie", &boss), ("X-Request-Id", "rid0export01")], "").await;
         assert!(status == 200 && body.len() as u64 == length && crate::export::tests::unzip(&body)[1].1 == bytes && header(&head, "content-disposition").is_some_and(|d| d.starts_with("attachment; filename=\"Gate ")), "{head}");
         for _ in 0..300 {
-            if app.exports.list("boss").is_empty() {
+            if entries().len() == 2 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(app.exports.list("boss").is_empty() && app.exports.file("boss", &job.id.to_string()).is_none());
         let said = entries();
         let whole: Vec<_> = said.iter().filter(|e| e.success).collect();
-        assert!(said.len() == 2 && whole.len() == 1 && whole[0].user == "boss" && whole[0].rid == "rid0export01" && whole[0].detail == format!("Gate: {}; the export was deleted from the service", crate::export::size_text(length)), "{said:?}");
+        assert!(said.len() == 2 && whole.len() == 1 && whole[0].user == "boss" && whole[0].rid == "rid0export01" && whole[0].detail == format!("Gate: {}; the export is deleted 10 minutes after its first download", crate::export::size_text(length)), "{said:?}");
+        assert!(app.exports.list("boss").len() == 1 && app.exports.list("boss")[0]["downloaded"].is_i64() && app.exports.file("boss", &job.id.to_string()).is_some());
         assert_eq!(deleted(), 1);
-        assert_eq!(ask(at, "GET", &file, &[("Cookie", &boss)], "").await, (404, "This export no longer exists".into()));
+        assert_eq!(ask(at, "HEAD", &file, &[("Cookie", &boss)], "").await.0, 200);
 
         // The Export permission is asked at the download: without it the file is not handed out, and the export stays to be deleted.
         let own = app.exports.plant("sub", CAM2, "Yard", b"no export permission here");
@@ -8246,6 +8246,9 @@ mod tests {
         assert_eq!((app.exports.list("sub").len(), entries().len()), (1, 2));
         assert_eq!(ask(at, "DELETE", &format!("/api/exports/{}", own.id), &[("Cookie", &sub), ("Origin", &format!("http://{at}"))], "").await.0, 200);
         assert_eq!((app.exports.list("sub").len(), deleted()), (0, 2));
+        // The downloaded one can be deleted by hand before its ten minutes are over (and nothing of it is left for the next run of this test).
+        assert_eq!(ask(at, "DELETE", &format!("/api/exports/{}", job.id), &[("Cookie", &boss), ("Origin", &format!("http://{at}"))], "").await.0, 200);
+        assert!(app.exports.list("boss").is_empty() && deleted() == 3);
     }
 
     #[tokio::test]
