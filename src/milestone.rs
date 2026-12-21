@@ -293,6 +293,18 @@ const TRIP_AFTER: u32 = 5;
 const HOLD: [u64; 5] = [5, 10, 20, 40, 60];
 /// What everyone is told meanwhile. The page shows it with the seconds counting down.
 pub const NOT_ANSWERING: &str = "Milestone is not answering, trying again in ";
+/// And what the requests for alarms and events are told while only those are left alone: another
+/// sentence, so that the page holds nothing else back for it (`MsError::retry_in`).
+pub const ALARMS_NOT_ANSWERING: &str = "Milestone is not answering requests for alarms and events, trying again in ";
+/// The name of the breaker of alarms and events after the address of its server.
+const ALARMS_AND_EVENTS: &str = " (alarms and events)";
+
+/// Whether a request of the configuration API is one for alarms or stored events: `alarms…` (6.16:
+/// "the alarm service") and `events…` (the Events REST API, 6.14). They have a breaker of their own,
+/// so that their faults stop only them. Decided here for every request, by its first word.
+fn alarms_or_events(path: &str) -> bool {
+    matches!(path.trim_start_matches('/').split(['/', '?']).next(), Some("alarms" | "events"))
+}
 
 #[derive(Default)]
 struct Trip {
@@ -311,6 +323,7 @@ struct Trip {
 /// them again and again (each request would wait a minute and be tried three more times), but by
 /// one request after 5, 10, 20, 40 and then every 60 seconds, until it answers.
 pub struct Breaker {
+    /// The address of the server; that of alarms and events ends with `ALARMS_AND_EVENTS`.
     base: String,
     trip: std::sync::Mutex<Trip>,
 }
@@ -352,8 +365,9 @@ impl Drop for Entered<'_> {
 }
 
 impl Breaker {
-    fn held(seconds: u64) -> MsError {
-        MsError { message: format!("{NOT_ANSWERING}{} s.", seconds.max(1)), status: Some(503), bad_login: false }
+    fn held(&self, seconds: u64) -> MsError {
+        let sentence = if self.base.ends_with(ALARMS_AND_EVENTS) { ALARMS_NOT_ANSWERING } else { NOT_ANSWERING };
+        MsError { message: format!("{sentence}{} s.", seconds.max(1)), status: Some(503), bad_login: false }
     }
 
     /// The seconds until the next request goes out, while nothing is sent.
@@ -371,12 +385,12 @@ impl Breaker {
         let now = Instant::now();
         if now < until {
             STATS.held_back.fetch_add(1, Relaxed);
-            return Err(Breaker::held(until.saturating_duration_since(now).as_secs_f64().ceil() as u64));
+            return Err(self.held(until.saturating_duration_since(now).as_secs_f64().ceil() as u64));
         }
         // One that takes longer than any request may is not waited for.
         if trip.probing.is_some_and(|since| since.elapsed() < Duration::from_secs(90)) {
             STATS.held_back.fetch_add(1, Relaxed);
-            return Err(Breaker::held(2));
+            return Err(self.held(2));
         }
         trip.probing = Some(now);
         Ok(Entered { breaker: self, probe: Some(now) })
@@ -828,6 +842,8 @@ pub struct Milestone {
     hold: Option<std::sync::Arc<LoginHold>>,
     /// Shared with every other client of the same server.
     breaker: std::sync::Arc<Breaker>,
+    /// The same for its requests for alarms and events (`alarms_or_events`).
+    alarms: std::sync::Arc<Breaker>,
     /// The token, until when it is used, and when it runs out.
     token: Mutex<Option<(String, Instant, Instant)>>,
     /// Read once per connection: they change with a new version of Milestone, if at all.
@@ -1093,6 +1109,11 @@ impl Milestone {
         &self.breaker
     }
 
+    /// The breaker a request of the configuration API is counted by: the one place that decides it.
+    fn breaker_of(&self, path: &str) -> &Breaker {
+        if alarms_or_events(path) { &self.alarms } else { &self.breaker }
+    }
+
     pub fn new(settings: &ConnectionSettings) -> Res<Milestone> {
         let base = settings.server_url.trim().trim_end_matches('/').to_string();
         if !base.starts_with("https://") && !base.starts_with("http://") {
@@ -1113,6 +1134,7 @@ impl Milestone {
             gave_up: std::sync::atomic::AtomicBool::new(false),
             hold: None,
             breaker: breaker(settings.server_url.trim().trim_end_matches('/')),
+            alarms: breaker(&format!("{}{ALARMS_AND_EVENTS}", settings.server_url.trim().trim_end_matches('/'))),
             token: Mutex::new(None),
             namespaces: tokio::sync::OnceCell::new(),
             mip_kinds: tokio::sync::OnceCell::new(),
@@ -1380,10 +1402,12 @@ impl Milestone {
             return Err(MsError::new("The address of this request is not one OpenXClient sends, so it was not sent."));
         }
         // A Milestone that does not answer is not asked by everyone at once: said before any waiting.
-        if let Some(seconds) = self.breaker.wait() {
+        // The server itself first, whatever the request is for: while it is left alone, so are its alarms.
+        let counted = self.breaker_of(path);
+        if let Some((held, seconds)) = [&*self.breaker, counted].into_iter().find_map(|b| b.wait().map(|seconds| (b, seconds))) {
             STATS.held_back.fetch_add(1, Relaxed);
             crate::debug!("{method} {path} not sent: Milestone is not answering retry_in_s={seconds} {}", self.tag());
-            return Err(Breaker::held(seconds));
+            return Err(held.held(seconds));
         }
         // Waited for before a slot is taken, so that a line of these does not hold up everything else.
         let asked = Instant::now();
@@ -1420,7 +1444,7 @@ impl Milestone {
         let (mut tries, mut status) = (0u32, None);
         let result = {
             let _flying = InLine::new(&STATS.in_flight, &STATS.in_flight_most);
-            match self.breaker.enter() {
+            match counted.enter() {
                 Ok(entered) => self.send_now(entered, method.clone(), path, body, how, &mut tries, &mut status, (&mut own, &mut slot)).await,
                 Err(e) => Err(e),
             }
@@ -1478,13 +1502,17 @@ impl Milestone {
         let mut fresh_token = false;
         let mut attempt = 0u32;
         loop {
-            let token = match self.token_for(fresh_token, true).await {
+            // The token is the server's own business: for a request for alarms or events it is counted there, not here.
+            let of_server = !alarms_or_events(path);
+            let token = match self.token_for(fresh_token, of_server).await {
                 Ok((token, _)) => token,
                 Err(e) => {
                     // No answer of the identity server, or a fault of it (5xx, no SQL connection), counts like
                     // no answer of the server; a refused login does not. Else a server that is out of
                     // breath while the token has run out would close the breaker with every request.
-                    entered.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                    if of_server {
+                        entered.leave(e.status.is_none_or(|status| no_answer(status, &e.message)).then_some(e.message.as_str()));
+                    }
                     return Err(e);
                 }
             };
@@ -1533,7 +1561,7 @@ impl Milestone {
                 *own = Some(self.share.slots.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
                 *slot = Some(SLOTS.acquire().await.map_err(|_| MsError::new("The connection was closed"))?);
                 // Not once more when Milestone was given up on meanwhile.
-                entered = self.breaker.enter()?;
+                entered = self.breaker_of(path).enter()?;
                 continue;
             }
             if how.draft && status == 400 {
@@ -1589,10 +1617,11 @@ impl Milestone {
         self.go(Method::POST, path, Some(body), How { params: false, again: false, quiet: false, silent: false, draft: true, missing_ok: false }, "").await
     }
 
-    /// Reads how far a task is while it is followed, several times a second: detail in the log.
-    /// Whoever follows the task says what went wrong.
+    /// Reads how far a task is while it is followed, several times a second, or what changed of the
+    /// alarms, every few seconds: detail in the log. Whoever asks says what went wrong. Not sent
+    /// again after a fault of Milestone: the next reading comes anyway.
     pub(crate) async fn poll(&self, path: &str) -> Res<Value> {
-        self.go(Method::GET, path, None, How { params: false, again: true, quiet: true, silent: true, draft: false, missing_ok: false }, "").await
+        self.go(Method::GET, path, None, How { params: false, again: false, quiet: true, silent: true, draft: false, missing_ok: false }, "").await
     }
 
     /// Reads something that may well not exist (the name of an event type a rule names): a 404
@@ -2337,7 +2366,7 @@ impl Milestone {
             async move {
                 if let Some(seconds) = self.breaker.wait() {
                     STATS.held_back.fetch_add(1, Relaxed);
-                    return Err(Breaker::held(seconds));
+                    return Err(self.breaker.held(seconds));
                 }
                 let lined_up = Instant::now();
                 let (_own, _slot) = {
@@ -3085,6 +3114,38 @@ mod pace_tests {
         assert!(client.call(Method::GET, "sites", None).await.is_ok());
         assert_eq!((sent(), client.breaker().wait(), other.breaker().state()["open"].clone()), (6, None, json!(false)));
         assert!(other.call(Method::GET, "roles", None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn alarms_that_do_not_answer_stop_only_the_requests_for_alarms_and_events() {
+        let (client, asked) = stand_in_milestone(|_, line| if line.contains("/alarms") || line.contains("/events") { (500, POOL.into()) } else { (200, "{\"array\":[]}".into()) });
+        let sent = || asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(alarms_or_events("alarms?state.level=lt:11") && alarms_or_events("alarms/1/history") && alarms_or_events("events?time=x") && alarms_or_events("alarms"));
+        assert!(!alarms_or_events("alarmDefinitions?size=2000") && !alarms_or_events("alarmStates") && !alarms_or_events("eventTypes") && !alarms_or_events("userDefinedEvents/1") && !alarms_or_events("cameras/alarms"));
+        // What is polled is sent once: the next poll comes anyway.
+        let e = client.poll("alarms?lastUpdatedTime=gt:x").await.unwrap_err();
+        assert_eq!((e.status, sent()), (Some(500), 1));
+        for _ in 0..4 {
+            assert_eq!(client.poll("alarms?lastUpdatedTime=gt:x").await.unwrap_err().status, Some(500));
+        }
+        // Five in a row: alarms and events are left alone, with a sentence of their own that holds nothing else back.
+        let held = client.poll("events?time=x").await.unwrap_err();
+        assert!(held.status == Some(503) && held.message.starts_with(ALARMS_NOT_ANSWERING) && held.retry_in().is_none(), "{held:?}");
+        assert_eq!((sent(), client.breaker().wait()), (5, None));
+        // Everything else goes out as before, also with another login, and says nothing about the alarms.
+        assert!(client.call(Method::GET, "sites", None).await.is_ok() && client.token(true).await.is_ok());
+        let other = Milestone::new(&ConnectionSettings { server_url: client.base.clone(), username: "boss".into(), password: Some("y".into()), ..Default::default() }).unwrap();
+        assert!(other.call(Method::GET, "alarmDefinitions?size=2000", None).await.is_ok());
+        assert_eq!(other.poll("alarms").await.unwrap_err().status, Some(503));
+        assert_eq!(sent(), 7);
+        let named: Vec<String> = stats()["breakers"].as_array().unwrap().iter().filter(|b| b["server"].as_str().is_some_and(|s| s.starts_with(&client.base))).map(|b| format!("{} {}", &b["server"].as_str().unwrap()[client.base.len()..], b["open"])).collect();
+        assert!(named.len() == 2 && named.contains(&" false".to_string()) && named.contains(&" (alarms and events) true".to_string()), "{named:?}");
+        // A server that is left alone itself is not asked for its alarms either, and says so as for everything.
+        client.alarms.trip.lock().unwrap().open_until = Some(Instant::now());
+        (0..5).for_each(|_| client.breaker().enter().unwrap().leave(Some("no answer")));
+        let held = client.poll("alarms").await.unwrap_err();
+        assert!(held.message.starts_with(NOT_ANSWERING) && held.retry_in().is_some(), "{held:?}");
+        assert_eq!(sent(), 7);
     }
 
     #[tokio::test]

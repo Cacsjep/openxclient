@@ -125,6 +125,18 @@ GenericByteData, ServerCommandService, recorder SOAP) at
   503 with `retryIn` at once and `GET /api/status` has `milestoneWait`. Its state and the client's
   figures (calls, failures, longest wait for a slot) are in the server report. Do not add retry loops
   around it.
+- **Alarms and events have a breaker of their own** (the same rule, per management server): the requests whose path begins
+  with `alarms` or `events` (`alarms_or_events` in `milestone.rs`, the one place that decides it; 6.16, 6.14) are counted by
+  it, so five of them without an answer stop only them, and the faults of everything else do not count against them. While
+  it holds they are answered at once with "Milestone is not answering requests for alarms and events, trying again in N s."
+  (502 for the page, no `retryIn`: nothing else is held back); `milestoneWait` and the banner are the server's own breaker
+  only. While the server's own breaker holds, nothing is sent for alarms and events either. The token is counted by the
+  server's breaker whatever it is for. `alarmStates`, `alarmPriorities`, `alarmDefinitions`, `alarmCloseReasons`,
+  `eventTypes` and the events socket are counted by the server's breaker: nothing measured says which service answers them.
+  The server report lists both (`breakers`; that of alarms and events is named `<address> (alarms and events)`).
+  [U] Whether the gateway answers 5xx for `alarms` and `events` while the Event Server is stopped or restarts.
+- **What is polled is not sent again after a fault** (`Milestone::poll`: the changes of alarms and their shared lists, the
+  state of a task that is followed or stopped): the next poll comes anyway. A token that ran out is renewed once as everywhere.
 - **A refused login of the service is held** (`LoginHold` in `milestone.rs`, owned by `Conn`, so it holds for every client the
   service makes of its stored login): after the identity server refused it (`invalid_grant`: wrong name or password, an
   account that is locked, `ChangePassword`; a Windows account that is refused or has no role) it is not sent again for 1
