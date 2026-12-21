@@ -81,17 +81,11 @@ async fn page(request: Request) -> Response {
                 (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
                 (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             ];
-            let mut response = if same { (StatusCode::NOT_MODIFIED, headers).into_response() } else { (headers, [(header::CONTENT_TYPE, content_type(path))], file.data.into_owned()).into_response() };
-            response.extensions_mut().insert(AskedBeforeUse);
-            response
+            if same { (StatusCode::NOT_MODIFIED, headers).into_response() } else { (headers, [(header::CONTENT_TYPE, content_type(path))], file.data.into_owned()).into_response() }
         }
         None => (StatusCode::NOT_FOUND, "Not found").into_response(),
     }
 }
-
-/// Marks an answer of `page`: its `Cache-Control` is its own (`no-cache`), not the `no-store` of every other answer.
-#[derive(Clone)]
-pub struct AskedBeforeUse;
 
 /// Whether an `If-None-Match` names the tag: any of its list does, a weak form of it too (the comparison for GET of
 /// RFC 9110, 13.1.2), and `*` stands for any file there is.
@@ -559,18 +553,18 @@ mod tests {
             }
             let answer = page(request.body(axum::body::Body::empty()).unwrap()).await;
             let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-            let (status, etag, cache, sniff, policy, kind, marked) = (answer.status().as_u16(), header("etag"), header("cache-control"), header("x-content-type-options"), header("content-security-policy"), header("content-type"), answer.extensions().get::<AskedBeforeUse>().is_some());
+            let (status, etag, cache, sniff, policy, kind) = (answer.status().as_u16(), header("etag"), header("cache-control"), header("x-content-type-options"), header("content-security-policy"), header("content-type"));
             let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
-            (status, etag, [cache, sniff, policy, kind], marked, body.len())
+            (status, etag, [cache, sniff, policy, kind], body.len())
         };
-        let (status, etag, said, marked, size) = ask("/index.html", None).await;
-        assert_eq!((status, said[0].as_str(), said[1].as_str(), said[3].as_str(), marked), (200, "no-cache", "nosniff", "text/html", true));
+        let (status, etag, said, size) = ask("/index.html", None).await;
+        assert_eq!((status, said[0].as_str(), said[1].as_str(), said[3].as_str()), (200, "no-cache", "nosniff", "text/html"));
         assert!(etag.len() == 34 && etag.starts_with('"') && etag.ends_with('"') && size > 0 && said[2].contains("frame-ancestors 'none'"), "{etag}");
         assert_eq!(ask("/", None).await.1, etag, "the address of the page alone is the same file");
         // Who has it is told so, with the same headers and no body.
         for has in [etag.clone(), format!("W/{etag}"), format!("\"other\", {etag}"), "*".to_string()] {
             let again = ask("/index.html", Some(has.clone())).await;
-            assert_eq!((again.0, &again.1, &again.2[..3], again.3, again.4), (304, &etag, &said[..3], true, 0), "{has}");
+            assert_eq!((again.0, &again.1, &again.2[..3], again.3), (304, &etag, &said[..3], 0), "{has}");
         }
         // Another file, or the tag of an earlier build: sent whole.
         for has in ["\"other\"".to_string(), etag.trim_matches('"').to_string(), String::new()] {
@@ -579,7 +573,7 @@ mod tests {
         assert_ne!(ask("/app.css", None).await.1, etag);
         // What is not there is not there, whatever is asked.
         let none = ask("/no-such-file.js", Some("*".into())).await;
-        assert_eq!((none.0, none.1.as_str(), none.3), (404, "", false));
+        assert_eq!((none.0, none.1.as_str()), (404, ""));
         assert!(names("\"a\" , W/\"b\"", "\"b\"") && !names("\"a\", \"bb\"", "\"b\"") && !names("", "\"b\""));
     }
 

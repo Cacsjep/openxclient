@@ -387,7 +387,7 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
    page** (`page` in `main.rs`, the documentation under `/docs/` too) is answered with an `ETag` of its content, `Cache-Control:
    no-cache`, the page's `Content-Security-Policy` and `nosniff`: a browser keeps it and asks before every use, and a request whose
    `If-None-Match` names the tag (a list, a weak form, `*`) gets 304 with the same headers and no body; never a time a file may be
-   used unasked, no `Last-Modified`. `page` marks such an answer (`AskedBeforeUse`) so that `guard` leaves its `Cache-Control`. **No `Strict-Transport-Security`** (section 9). Takes the request id from
+   used unasked, no `Last-Modified`. `guard` gives `no-store` to the answers under `/api/` only, so the page's own `Cache-Control` stands. **No `Strict-Transport-Security`** (section 9). Takes the request id from
    `X-Request-Id` (6 to 36 letters, digits, `-`; else makes one), runs everything inside it, answers it
    in `X-Request-Id`, answers `X-Page-Build` (`PAGE_BUILD` in `main.rs`: a page that sees another value
    than at its first request was loaded before an upgrade and reloads before the next sign-in;
