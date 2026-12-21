@@ -29,7 +29,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 
 | Module | Role |
 | --- | --- |
-| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start, `--reset-port`, `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
+| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start (what the service manager is told and how a failed start ends: `service::Phase`, `service::end`, section 2.6), `--reset-port`, `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
 | `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; who the service itself is at Milestone (`service_login`, 5.2); the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
 | `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\storagetasks.rs` | Moving a storage or an archive and the encryption of a storage (6.10): the question, the task sent once, followed in the background, read back; what is left alone meanwhile (`at_work`; every change of a storage or its archives holds it with `changing`, so that no task begins during it either): by ids, held from before the task is sent (after a sending without an answer until Milestone's list of tasks names no such task), kept with the open task (`subject` in `open_tasks`) so that after a restart the timer of the left tasks reads it back too and does not give it up. `GET /api/recorders/{id}/busy` is the small question the page asks while one runs. |
@@ -465,6 +465,15 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   `portMissed` in `/api/status` (administrators), which Configuration shows as a banner.
 - **Close of a socket with a code** (`Browser::close`): what the browser still sends is read until it has closed too, 2 s at
   most. Windows resets a connection that is dropped with something unread, and the page never sees the code.
+- **Start of the service** (`main.rs`, `service`): the service manager is told "start pending" with a checkpoint every second
+  (wait hint 30 s) until the port is bound and the page is served (`run` calls `serving`), and only then "running": whoever
+  waits for the start (`StartServices` of the installer) waits for the page. No control is accepted while it starts. **A start
+  that fails, and a page that stops being served without a stop having been asked, end the process with exit code 1 without
+  telling "stopped"** (`service::end`), after the ERROR line with the reason: Windows then runs the recovery actions of
+  `Package.wxs` (a restart after 30 s, twice; the count starts anew after a day), so with a lasting cause the service is
+  tried three times within about a minute and stays down. An installation or upgrade whose service cannot start (the port of
+  `--listen` is taken) fails in `StartServices` and is rolled back. A stop that was asked is told as "stopped" (exit code 1
+  when it ended with an error). The death of the worker ends the process the same way.
 - **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Sounds`, `Searches`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left

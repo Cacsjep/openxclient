@@ -186,6 +186,10 @@ clean Windows runner; a build of the day before ran beside a real Milestone syst
 - Change the port under *System > OpenXClient > Connection*: the page moves there, also from another computer, the
   three entries open the new port, signed in as an ordinary Windows user too, and an upgrade without `PORT=` keeps it.
   An upgrade from 0.6.0 leaves one firewall rule, the new one, and no `.url` entries.
+- An installation with a port another program listens on fails with the message that the service could not be started and
+  leaves nothing installed; the log has the ERROR line "the service cannot start". With the service installed and its port
+  taken by another program before a start: *Services* shows it stopped after about a minute, and the System event log three
+  starts.
 - `PORT=0`, `PORT=70000` and `PORT=http` are refused with a sentence; so is a Windows before 10 / Server 2016.
 - An upgrade while the service is busy: the service stops within 25 s of being asked (10 s for live, archive
   and PTZ connections, the rest for requests that are changing something at Milestone; it reports progress

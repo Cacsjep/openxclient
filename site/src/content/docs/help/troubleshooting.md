@@ -21,7 +21,9 @@ for one file to send to somebody who helps.
 - **On the computer of the service**, use **OpenXClient** in the Start menu: it opens the port the service listens on. If that does not open either, look at the
   service **OpenXClient** in *Services*: is it running? If it stops right after starting, the last lines of
   `openxclient.log` say why (often: the port is used by another program; uninstall, then install again with `PORT=<another>`: the data
-  folder stays. Running the same installer again only repairs).
+  folder stays. Running the same installer again only repairs). Windows starts a service that could not start twice more, half a minute apart,
+  and then leaves it stopped until it is started by hand. An installation onto a port that is taken ends with the message that the service
+  could not be started and changes nothing: run it again with `PORT=<another>`.
 - **After a [change of the port](../../start/installation/#change-the-port)** nobody gets to the page: a firewall on the
   way may block the new port. Change it back on the computer of the service. If that is not possible either, stop the
   service, run `openxclient.exe --reset-port` once in an administrator command line, wait for "The port set in the page
