@@ -419,9 +419,11 @@ export function statisticsSettings(main, { chrome }) {
   const used = h('span', { class: 'grow st-used' });
   const remove = h('button', { class: 'pill', type: 'button' }, icon('trash'), 'Delete all statistics…');
   const box = h('div', {});
+  let now = null; // what the service said last: the stored size and the bytes in use
 
   const show = (u) => {
     if (over) return;
+    now = u;
     if (!box.contains(document.activeElement)) {
       keepOn.checked = u.keep;
       size.value = Math.round((u.maxMb / 1024) * 10) / 10;
@@ -436,10 +438,18 @@ export function statisticsSettings(main, { chrome }) {
   const load = async () => { try { show(await get('statistics/settings')); } catch (e) { fill(box, h('ak-banner', { kind: 'bad' }, e.message)); } };
   const save = (body, said) => run(async () => show(await put('statistics/settings', body)), said);
   keepOn.addEventListener('change', () => save({ keep: keepOn.checked }, keepOn.checked ? 'Statistics are kept' : 'Statistics are no longer kept'));
-  size.addEventListener('change', () => {
+  size.addEventListener('change', async () => {
     const gb = Number(size.value);
     if (!(gb > 0)) return;
-    save({ maxMb: Math.round(gb * 1024) }, `Statistics take at most ${num(gb, 1)} GB`);
+    const maxMb = Math.round(gb * 1024);
+    const told = `Statistics take at most ${num(gb, 1)} GB`;
+    // Below what they take at this moment the oldest are deleted at once: asked first, and the service takes it only confirmed.
+    if (!now || maxMb * 1048576 >= now.bytes) return save({ maxMb }, told);
+    const done = await confirmDialog(`The statistics take ${bytes(now.bytes)}. To fit into ${num(gb, 1)} GB the oldest of them are deleted for good.`, { title: 'Delete the oldest statistics?', ok: 'Delete the oldest', danger: true,
+      run: async () => show(await put('statistics/settings', { maxMb, confirm: true })) });
+    if (done) toast(told, { kind: 'ok' });
+    else if (now) size.value = Math.round((now.maxMb / 1024) * 10) / 10;
+    keepFocus(size);
   });
   remove.addEventListener('click', async () => {
     if (await confirmDialog('Every statistic kept so far is deleted. While statistics are kept, new ones begin at once.', { title: 'Delete all statistics?', ok: 'Delete all statistics', danger: true,

@@ -63,14 +63,28 @@ pub(super) async fn settings(State(app): State<App>) -> R {
 pub(super) struct Asked {
     keep: Option<bool>,
     max_mb: Option<u64>,
+    /// Said by who was asked: a size below what the statistics take deletes the oldest of them.
+    #[serde(default)]
+    confirm: bool,
 }
 
-/// `PUT /api/statistics/settings` `{keep, maxMb}`: a smaller size makes the file smaller at once.
+/// `PUT /api/statistics/settings` `{keep, maxMb, confirm}`: a smaller size makes the file smaller at once.
+/// A size below what the statistics take at this moment deletes the oldest of them for good: taken only
+/// with `confirm: true`, and without it nothing is stored (the round of `run` would prune to it too).
 pub(super) async fn put_settings(State(app): State<App>, Extension(Who(who)): Extension<Who>, Json(asked): Json<Asked>) -> R {
     if let Some(mb) = asked.max_mb.filter(|mb| !(MB_LEAST..=MB_MOST).contains(mb)) {
         let refused = bad(format!("The statistics may take from {MB_LEAST} MB to {} GB, not {mb} MB.", MB_MOST / 1024));
         note_refused(&app, &who, "Statistics settings changed", &format!("at most: {mb} MB"), &refused);
         return Err(refused);
+    }
+    if let Some(mb) = asked.max_mb.filter(|_| !asked.confirm) {
+        let stats = app.statistics.clone();
+        let used = tokio::task::spawn_blocking(move || stats.usage().0).await.map_err(|e| unread(&e))?;
+        if used > mb.saturating_mul(1048576) {
+            let refused = bad(format!("The statistics take {} MB at this moment: at most {mb} MB deletes the oldest of them for good, and that was not confirmed. Nothing was changed.", used.div_ceil(1048576)));
+            note_refused(&app, &who, "Statistics settings changed", &format!("at most: {mb} MB"), &refused);
+            return Err(refused);
+        }
     }
     // Read, changed and written as one: two administrators at once do not undo each other.
     let (was, now, said, written) = {

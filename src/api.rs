@@ -5927,6 +5927,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_size_below_what_the_statistics_take_deletes_the_oldest_only_when_confirmed() {
+        let fake = fake_milestone();
+        let (app, at) = served("statsize", Some(&fake.base), true).await;
+        use crate::statistics::{Point, Sample, Val};
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let now = chrono::Utc::now().timestamp();
+        let old = now - now % 30 - 3 * 86400;
+        app.statistics.delete_all().unwrap(); // what an earlier run that failed left
+        app.statistics.write(old, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: false, val: Val::Gauge(3.0) }], states: None });
+        // 130 MB are taken.
+        app.statistics.pad(130 * 1048576);
+        let since = |said: &Value| said["since"].as_i64().unwrap_or(0) / 1000;
+        // A smaller size with room for what there is needs no confirmation.
+        let (status, said, _) = ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":200}").await;
+        assert_eq!((status, &said["maxMb"], since(&said)), (200, &json!(200), old), "{said}");
+        // Below what is taken, unconfirmed: refused with a sentence, nothing stored, nothing deleted, and said in Activity.
+        let (status, said) = ask(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":100}").await;
+        assert!(status == 400 && said.contains("deletes the oldest of them for good") && said.ends_with("Nothing was changed."), "{said}");
+        let (_, said, _) = ask_cookie(at, "GET", "/api/statistics/settings", &admin, "").await;
+        assert_eq!((&said["maxMb"], since(&said)), (&json!(200), old), "{said}");
+        let (rows, _) = app.store.audit_page("Statistics settings changed", 0, 10);
+        assert_eq!(rows.iter().map(|a| (a.detail.split(" (").next().unwrap_or(""), a.success)).collect::<Vec<_>>(), [("at most: 100 MB", false), ("at most: 1024 MB -> 200 MB", true)]);
+        // Confirmed: stored, and the oldest days are gone.
+        let (status, said, _) = ask_cookie(at, "PUT", "/api/statistics/settings", &admin, "{\"maxMb\":100,\"confirm\":true}").await;
+        assert_eq!((status, &said["maxMb"]), (200, &json!(100)), "{said}");
+        assert!(since(&said) > old, "{said}");
+        app.statistics.delete_all().unwrap();
+    }
+
+    #[tokio::test]
     async fn the_log_is_set_and_read_by_administrators_only() {
         let fake = fake_milestone();
         let (app, at) = served("log-settings", Some(&fake.base), true).await;
