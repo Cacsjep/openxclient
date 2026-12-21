@@ -1665,8 +1665,9 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 - [M] Smart Client and Management Client are in it. [U] whether a Smart Client without any plug-in that uses messaging is
   (Milestone's forum, 2017: only once a plug-in does).
 - [M] Who signed in with such a token has the name "Unknown OAuth user", ourselves too.
-- [M] `EndPointTableChangedIndication` comes at once when somebody connects. Who leaves **stays in the list**, after a clean end as after a
-  crash, for more than 110 s; [U] for how long.
+- [M] `EndPointTableChangedIndication` comes at once when somebody connects. Who leaves **stays in the list** for a while: a small
+  program of ours for more than 110 s, after a clean end as after a crash ([U] for how long). [C] Smart Client and Management Client,
+  closed by hand, were gone in under 2 minutes, and the list was read ahead of its minute then: the indication comes for who leaves too.
 - [D] The WebSocket Messages API (`/api/ws/messages/v1`) carries topics of one's own only and has no such list.
 - [M] Of the 180 files of the library 21 are used (10 MB); `services\mip\files.txt`. [U] the library under the service's virtual account.
 

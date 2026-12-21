@@ -53,7 +53,7 @@ read every minute and when somebody connects. Several connections of the same na
 
 Limits:
 
-- Somebody who left stays in Milestone's list for some more minutes.
+- Somebody who left may stay in Milestone's list for up to about two minutes, after a crash perhaps longer.
 - Services and integrations are left out.
 - The IPv4 address is looked up by the computer's name. Without an answer the IPv6 address is shown, and of a computer with several
   addresses it may be another one than the one it connected with.
