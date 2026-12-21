@@ -277,7 +277,7 @@ of the day before 0.1.0 was installed by the owner and set up with a real Milest
 **Contents:**
 
 - `openxclient.db` (+ WAL files): SQLite, in WAL mode, opened twice by the service (one connection writes, one cannot and is for the long readings: row of `store.rs`). Tables `groups`, `audit`, `settings`,
-  `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries, one JSON value a row), `dashboards` (dashboards, one JSON value a row, 4.5), `maps` and `tile_servers` (one JSON value a row each; the key of an entry is a row of `settings`, `tilekey:<id>`, sealed like the service account's password, 5.5) (a database of an early version may also hold `managed_members`, read
+  `work_schedules`, `open_tasks`, `walls` (XVideo-Wall entries, one JSON value a row), `dashboards` (dashboards, one JSON value a row, 4.5), `maps` and `tile_servers` (one JSON value a row each; the picture of a floor plan is a row of `map_pictures`, by the id of its map; the key of an entry is a row of `settings`, `tilekey:<id>`, sealed like the service account's password, 5.5) (a database of an early version may also hold `managed_members`, read
   once). `views` held the own views of an earlier version: it is still made, and never read or written (owner's decision,
   2026-12-18: they were not moved to Milestone). No schema version table: `CREATE TABLE IF NOT EXISTS` plus `pragma_table_info` checks and
   `ALTER TABLE ADD COLUMN`; add columns the same way. A row of `groups`, `walls` and `work_schedules`
@@ -499,8 +499,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 - **Stop of the service**: `close_all` of `Ptz`, `Archive`, `Sounds`, `Searches`, `Live` and `Wall` ends every socket through its own
   closing path (a moving camera is told to stop, a view gets its Activity entry; reason "the service is
   stopping", WebSocket code 1001), at most 10 s; then requests that change something get what is left
-  of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service, Windows
-  about 20 s at shutdown). Meanwhile the service reports a checkpoint every second (wait hint 30 s). A
+  of **25 s from the stop request** (`STOP_WITHIN`: Windows Installer waits 30 s for a service; [U] how long Windows waits for
+  one when the computer shuts down). Meanwhile the service reports a checkpoint every second (wait hint 30 s). A
   running export is ended; its files are removed at the next start. An import of rules starts no further rule once the stop is
   asked (`api::stopping`) and answers with what it did.
 - **Overall security of all roles** (`api\overall.rs`): read while somebody asks for it, one reading per login, 4 a

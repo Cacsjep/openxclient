@@ -459,8 +459,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
 
 /// How long the service takes to stop at most, from the moment it is asked: the sockets first,
 /// then the requests that are still changing something get what is left of it. Windows Installer
-/// waits 30 seconds for a service to stop and gives up an upgrade or a removal after that, and
-/// Windows itself gives services about 20 seconds when the computer shuts down.
+/// waits 30 seconds for a service to stop and gives up an upgrade or a removal after that. How
+/// long Windows waits for a service when the computer shuts down is not measured, and nothing here counts on it.
 const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(25);
 /// How long it waits for the live, archive and PTZ sockets to end: a stop of a camera that times
 /// out once (4 s) is tried again within it.

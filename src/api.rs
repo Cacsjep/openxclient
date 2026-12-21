@@ -183,7 +183,7 @@ struct MayKept {
 }
 
 /// How long what a user may edit is kept before Milestone is asked again, and how long the
-/// page waits for it at most: it comes with the session, which the page asks for all the time.
+/// page waits for it at most: it comes with the session, which the page asks for once a minute.
 const MAY_FOR: Duration = Duration::from_secs(60);
 const MAY_WITHIN: Duration = Duration::from_secs(5);
 /// The reading itself runs to its end behind that; this is where it is given up as "not known"
