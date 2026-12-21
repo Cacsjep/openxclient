@@ -16,6 +16,7 @@ Look here first, and extend what is there before writing a second one:
 | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
 | the line at the end of a list that is cut | `moreLine`, `moreWords` (`util.js`) |
 | a search that waits until the typing rests | `debounce` (`util.js`; `cancel` in `stop()`) |
+| the wait before a socket is tried again | `spread` (`util.js`: a quarter shorter or longer by chance; live, archive, sound) |
 | choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`); `cameraTicks` (`ui.js`: the cameras of an export, a lock, a retrieval) |
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |

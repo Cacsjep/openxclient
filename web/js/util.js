@@ -248,6 +248,12 @@ export const moreWords = (more, then = 'Narrow the search to see them.') => `${m
 /** The one line at the end of a list that is cut. Nothing when it leaves out none. */
 export const moreLine = (more, then) => (more > 0 ? h('p', { class: 'pk-note' }, moreWords(more, then)) : null);
 
+/**
+ * A wait before a connection is tried again, a quarter shorter or longer by chance: the pages that lost the service in the
+ * same moment do not all come back in the same one.
+ */
+export const spread = (ms) => ms * (0.75 + Math.random() / 2);
+
 /** Calls `fn` once things have been quiet for `ms`. */
 export function debounce(fn, ms = 200) {
   let timer = null;
