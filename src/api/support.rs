@@ -936,7 +936,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
         cleaner.service_password(password);
     }
     let sessions: Vec<(String, bool, Vec<String>, u64, bool)> = {
-        let sessions = app.sessions.lock().unwrap();
+        let sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.iter().map(|(token, s)| (s.me.user.clone(), s.me.is_admin(), [vec![token.clone()], s.me.client.secrets().into_iter().filter(|secret| secret.len() >= TOKEN_AT_LEAST).collect()].concat(), s.born.elapsed().as_secs(), s.remember)).collect()
     };
     for secret in sessions.iter().flat_map(|s| s.2.iter()) {

@@ -29,7 +29,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 
 | Module | Role |
 | --- | --- |
-| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), console or Windows-service start (what the service manager is told and how a failed start ends: `service::Phase`, `service::end`, section 2.6), `--reset-port`, `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
+| `main.rs` | Arguments and environment (`setting`: argument, then `OXC_…`, then the old `MC_…`), data folder, documentation (`has_docs`; `/docs` leads to `/docs/index.html`), the start of the background work (`log::background`, section 2.6), console or Windows-service start (what the service manager is told and how a failed start ends: `service::Phase`, `service::end`, section 2.6), `--reset-port`, `--open [docs]` (`service::show`, 2.4), static files with the content security policy (`content_type`: the manifest is `application/manifest+json`), shutdown (`STOP_WITHIN`, section 2.6). |
 | `api.rs` | All routes (`routes()`), sessions, the `guard` and `to_the_end` middleware, error types, sign-in and first setup with their limits (`SignIns`), re-reading `admin` (`Me::ask_admin_again`), generic item and part editing (`change_item`, `change_part`), audit entries, `not_too_often`, `keep_tidy`; who the service itself is at Milestone (`service_login`, 5.2); the first-start tour (`tour_owed`, `tour_shown`, setting `tourShown`). |
 | `api\roles.rs` | Roles: the time limits of Playback on a device or group (`get_playback_limit`, `put_playback_limit`, read back), members, the role editor (`lookups`, create, change, delete), overall security, what a role may do on devices and device groups (`permission_changes`, `settable`, the kept `GROUP_VALUES`; 6.5). |
 | `api\storagetasks.rs` | Moving a storage or an archive and the encryption of a storage (6.10): the question, the task sent once, followed in the background, read back; what is left alone meanwhile (`at_work`; every change of a storage or its archives holds it with `changing`, so that no task begins during it either): by ids, held from before the task is sent (after a sending without an answer until Milestone's list of tasks names no such task), kept with the open task (`subject` in `open_tasks`) so that after a restart the timer of the left tasks reads it back too and does not give it up. `GET /api/recorders/{id}/busy` is the small question the page asks while one runs. |
@@ -435,6 +435,16 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   unlock Milestone keeps refusing is tried every pass and written down once (`shifts::Refused`). Pass and next edge are
   reckoned from one `now`; no daylight-saving special case. **It does not turn user groups into role
   memberships**: a user group is a named list of users that a day of a work schedule names.
+- **What runs beside the requests is started by `log::background`** (`main.rs`: daily report, system status, statistics,
+  `keep_tidy`, check for a new release, XVideo-Wall, configuration changes, mobile servers, sub service): work that ends by a
+  panic gets one ERROR line (`background work stopped unexpectedly and starts again work=… pause_s=… said=…`) and is started
+  again from nothing after 1 s, doubled each time it dies again up to 5 minutes, and 1 s again once it had run for ten
+  minutes; work that returns (the service is stopping) is not started again. Each `run` therefore starts from nothing: the
+  system status forgets what it kept when its lock was left poisoned, the daily report lets go of a run of its own that was
+  under way, the sub service's helper process ends when what held it is dropped. The worker is not among them: its death ends
+  the process (below). A std lock whose data each operation leaves whole (the sessions, the connection of `Conn`, the kept
+  privacy masks, `pictures` and `places` of `live.rs`) is taken with `unwrap_or_else(|e| e.into_inner())`, so a panic under
+  it does not end every request after it; the streams and viewers of `live.rs` are changed in several steps and keep `unwrap`.
 - **The login of the service after a refusal**: not sent again for 1, 2, 5, then 10 minutes at a time, whoever asks
   (`LoginHold`, 6.2).
 - **Daily report (`Reports::run`)**: 06:00 by default, kept at most 365 days. A failure is one Activity

@@ -267,7 +267,7 @@ impl Me {
     /// (`ask_admin_again`), as a request would: a socket alone must not keep rights that are gone.
     pub(crate) fn still_signed_in(&self, app: &App, token: Option<&str>) -> bool {
         self.ask_admin_again(app);
-        token.is_some_and(|t| app.sessions.lock().unwrap().get(t).is_some_and(|s| !s.over(Instant::now())))
+        token.is_some_and(|t| app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(t).is_some_and(|s| !s.over(Instant::now())))
     }
 
     /// The token recording servers take from this user: asked for with the user's own login
@@ -410,7 +410,7 @@ impl AppState {
     /// How many people are signed in now: each counted once, however many sessions they have.
     pub fn people(&self) -> usize {
         let now = Instant::now();
-        self.sessions.lock().unwrap().values().filter(|s| !s.over(now)).map(|s| s.me.user.to_lowercase()).collect::<std::collections::HashSet<_>>().len()
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|s| !s.over(now)).map(|s| s.me.user.to_lowercase()).collect::<std::collections::HashSet<_>>().len()
     }
 }
 
@@ -679,7 +679,7 @@ mod cookie_tests {
 fn drop_expired(app: &AppState) {
     let mut ended = vec![];
     {
-        let mut sessions = app.sessions.lock().unwrap();
+        let mut sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         sessions.retain(|_, s| {
             let over = s.over(now);
@@ -698,7 +698,7 @@ fn drop_expired(app: &AppState) {
 fn session_me(app: &AppState, headers: &HeaderMap) -> Option<Me> {
     let token = cookie(headers)?;
     drop_expired(app);
-    app.sessions.lock().unwrap().get_mut(&token).map(|session| {
+    app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&token).map(|session| {
         session.until = Instant::now() + if session.remember { REMEMBERED_FOR } else { SESSION_FOR };
         // The rights as Milestone last said, not as they were at the sign-in.
         Me { admin: session.me.is_admin(), ..session.me.clone() }
@@ -707,7 +707,7 @@ fn session_me(app: &AppState, headers: &HeaderMap) -> Option<Me> {
 
 /// Ends the session of a request whose user Milestone no longer lets in.
 fn end_session(app: &AppState, headers: &HeaderMap, me: &Me) {
-    let gone = cookie(headers).and_then(|token| app.sessions.lock().unwrap().remove(&token)).is_some();
+    let gone = cookie(headers).and_then(|token| app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token)).is_some();
     if gone {
         app.store.audit(&me.user, "Signed out", "Milestone no longer accepts this login", false);
     }
@@ -734,7 +734,7 @@ const ADMIN_ONLY: &str = "Only members of the Administrators role in Milestone m
 /// Whether `name` is the account of someone the service knows: a user Milestone lists, or who is
 /// signed in. Only such a name is written into the log when a sign-in is refused.
 async fn known_name(app: &AppState, name: &str) -> bool {
-    let signed_in = app.sessions.lock().unwrap().values().any(|s| s.me.user.eq_ignore_ascii_case(name.trim()));
+    let signed_in = app.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s.me.user.eq_ignore_ascii_case(name.trim()));
     signed_in || app.conn.knows_account(name).await
 }
 
@@ -1243,7 +1243,7 @@ async fn session(State(app): State<App>, headers: HeaderMap) -> Response {
         "why": why,
     }));
     // A remembered session is used: its cookie lasts 30 days from now again.
-    let remembered = token.filter(|t| me.is_some() && app.sessions.lock().unwrap().get(t).is_some_and(|s| s.remember));
+    let remembered = token.filter(|t| me.is_some() && app.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(t).is_some_and(|s| s.remember));
     match remembered {
         Some(token) => ([(header::SET_COOKIE, session_cookie(&app, &token, true))], body).into_response(),
         None => body.into_response(),
@@ -1680,7 +1680,7 @@ async fn begin_session(app: &App, client: Milestone, name: String, sid: String, 
     let token = format!("{}{}{}", RUN.as_str(), Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let me = Me::new(name.clone(), sid, admin, Arc::new(client));
     {
-        let mut sessions = app.sessions.lock().unwrap();
+        let mut sessions = app.sessions.lock().unwrap_or_else(|e| e.into_inner());
         // Another server was set meanwhile (`put_connection`, which ends every session after it):
         // what the server before said about this user counts for nothing there.
         if !known_server(app).is_some_and(|k| k.server_url.eq_ignore_ascii_case(server)) {
@@ -1728,7 +1728,7 @@ async fn tour_shown(State(app): State<App>, Extension(Who(who)): Extension<Who>)
 
 async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     if let Some(token) = cookie(&headers) {
-        let gone = app.sessions.lock().unwrap().remove(&token);
+        let gone = app.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&token);
         if let Some(session) = gone {
             app.store.audit(&session.me.user, "Signed out", "", true);
         }
@@ -1764,8 +1764,8 @@ fn status_of(app: &AppState) -> Value {
         "portMissed": app.place.port.missed(),
         // Another number: a page reads its data again (the shifts, a write through the service, what Milestone announced, our own things).
         "changes": crate::sync::CHANGES.load(std::sync::atomic::Ordering::Relaxed) + app.conn.changes() + app.store.changes(),
-        "lastReconcile": app.worker.last_run.read().unwrap().map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
-        "nextScheduledChange": app.worker.next_change.read().unwrap().map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
+        "lastReconcile": app.worker.last_run.read().unwrap_or_else(|e| e.into_inner()).map(|t| t.naive_local().format("%Y-%m-%dT%H:%M:%S").to_string()),
+        "nextScheduledChange": app.worker.next_change.read().unwrap_or_else(|e| e.into_inner()).map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string()),
         "now": now().format("%Y-%m-%dT%H:%M:%S").to_string(),
     })
 }
@@ -1829,7 +1829,7 @@ async fn put_connection(State(app): State<App>, Extension(Who(who)): Extension<W
     // The service is at the new server from here on, also when the settings cannot be kept.
     if moved {
         app.external.forget();
-        app.sessions.lock().unwrap().clear();
+        app.sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     app.store.save_connection(&cs).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     app.store.audit(&who, "Settings", &format!("Connection set to {} as {}{}", cs.server_url, cs.username, if moved { ". Another server: everyone has to sign in again" } else { "" }), true);
@@ -5045,6 +5045,26 @@ mod tests {
         assert_eq!(fake.asked_by("boss", &format!("POST /api/rest/v1/roles/{ADMINS}/users?task=RemoveRoleMember")), 1);
         ask(at, "DELETE", &user(2), &me, "").await;
         assert_eq!(fake.asked_by("boss", "DELETE /api/rest/v1/basicUsers/"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_fault_under_the_lock_of_the_sessions_does_not_end_every_request_after_it() {
+        let fake = fake_milestone();
+        let (app, at) = served("poisoned", Some(&fake.base), true).await;
+        let cookie = log_in(at, "boss", "Boss-Own-5521", false).await.2;
+        let held = app.clone();
+        let fault = std::thread::spawn(move || {
+            let _sessions = held.sessions.lock().unwrap();
+            panic!("a fault while the sessions are held, made by this test");
+        });
+        assert!(fault.join().is_err() && app.sessions.is_poisoned());
+        // Who is signed in is still answered, a new sign-in works, and so does the sign-out.
+        assert_eq!(ask(at, "GET", "/api/session", &[("Cookie", cookie.as_str())], "").await.0, 200);
+        let other = log_in(at, "sub", "Sub-Own-5522", false).await;
+        assert_eq!(other.0, 200);
+        assert_eq!(ask(at, "POST", "/api/logout", &[("Cookie", other.2.as_str())], "").await.0, 200);
+        assert!(!app.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s.me.user == "sub"));
+        assert_eq!(app.conn.settings().map(|s| s.username), Some("service".into()));
     }
 
     #[test]

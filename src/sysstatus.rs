@@ -1056,16 +1056,14 @@ impl SysStatus {
 }
 
 /// Runs for as long as the service does. Nothing in a round is meant to panic; should one
-/// anyway, it is written down and the polling starts again, with nothing kept.
+/// anyway, the polling is started again (`log::background`), with nothing kept: what a round
+/// left half written under the lock is not read again.
 pub async fn run(app: Arc<AppState>) {
-    loop {
-        let of = app.clone();
-        let ended = tokio::spawn(async move { of.sysstatus.supervise(&of.conn, &of.recorders).await }).await;
-        crate::error!("the system status stopped unexpectedly and starts again {}", crate::log::kv("said", &ended.err().map(|e| e.to_string()).unwrap_or_default()));
+    if app.sysstatus.inner.is_poisoned() {
         *app.sysstatus.inner.lock().unwrap_or_else(|e| e.into_inner()) = Inner::default();
         app.sysstatus.inner.clear_poison();
-        tokio::time::sleep(Duration::from_secs(5)).await;
     }
+    app.sysstatus.supervise(&app.conn, &app.recorders).await
 }
 
 // ---------- the routes

@@ -145,7 +145,7 @@ foreach ($f in @($files | Where-Object { $_ -match '^web/(js/)?[^/]+\.js$' })) {
 
 # The service: work that a request starts keeps its id (log::spawn). Counted before the tests of a file; these few
 # are background work by design (one task shared by many viewers, users or requests).
-$shared = @{ 'src/api/overall.rs' = 1; 'src/live.rs' = 1; 'src/recorders.rs' = 1; 'src/sysstatus.rs' = 1 }
+$shared = @{ 'src/api/overall.rs' = 1; 'src/live.rs' = 1; 'src/recorders.rs' = 1 }
 foreach ($f in @($files | Where-Object { $_ -match '^src/.*\.rs$' -and $_ -notin 'src/main.rs', 'src/log.rs' })) {
   $code = ($texts[$f] -split '(?m)^#\[cfg\(test\)\]\s*\r?\n(?:#\[[^\r\n]*\r?\n)*(?:pub(?:\([^)]*\))? )?mod \w+ \{')[0]
   $hits = @(Find-In $code '\btokio::(?:task::)?spawn\(')

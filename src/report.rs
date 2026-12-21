@@ -596,6 +596,13 @@ impl Reports {
 
     /// Watches the clock: writes the daily report once its time has come.
     pub async fn run(self: Arc<Self>) {
+        // Started again after it died while it wrote the daily report: that one is not being written any more.
+        {
+            let mut p = self.progress();
+            if p.running && !p.manual {
+                *p = Progress::default();
+            }
+        }
         self.check_folder();
         self.clean(self.settings().keep_days);
         // The very first start does not make up for a time that has passed: the first daily report comes tomorrow.

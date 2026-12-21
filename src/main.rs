@@ -385,15 +385,24 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
             std::process::exit(1);
         }
     });
-    tokio::spawn(reports.run());
-    tokio::spawn(sysstatus::run(state.clone()));
-    tokio::spawn(statistics::run(state.clone()));
-    tokio::spawn(api::keep_tidy(state.clone()));
-    tokio::spawn(api::updates::run(state.clone()));
-    tokio::spawn(state.wall.clone().run());
-    tokio::spawn(changes::run(state.conn.clone()));
-    tokio::spawn(mobilestatus::run(state.clone()));
-    tokio::spawn(mip::run(state.clone()));
+    // Everything else that runs beside the requests is started again should it ever die (`log::background`).
+    log::background("daily report", move || reports.clone().run());
+    let app = state.clone();
+    log::background("system status", move || sysstatus::run(app.clone()));
+    let app = state.clone();
+    log::background("statistics", move || statistics::run(app.clone()));
+    let app = state.clone();
+    log::background("tidying", move || api::keep_tidy(app.clone()));
+    let app = state.clone();
+    log::background("check for a new release", move || api::updates::run(app.clone()));
+    let wall = state.wall.clone();
+    log::background("XVideo-Wall", move || wall.clone().run());
+    let conn = state.conn.clone();
+    log::background("configuration changes", move || changes::run(conn.clone()));
+    let app = state.clone();
+    log::background("mobile servers", move || mobilestatus::run(app.clone()));
+    let app = state.clone();
+    log::background("sub service", move || mip::run(app.clone()));
 
     let app = api::guarded(api::routes().fallback(page), &state).with_state(state);
     let (close, closing) = tokio::sync::oneshot::channel::<()>();

@@ -142,7 +142,7 @@ impl Conn {
     }
 
     pub fn client(&self) -> Option<Arc<Milestone>> {
-        self.client.read().unwrap().clone()
+        self.client.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn need(&self) -> Result<Arc<Milestone>, MsError> {
@@ -150,11 +150,11 @@ impl Conn {
     }
 
     pub fn settings(&self) -> Option<ConnectionSettings> {
-        self.settings.read().unwrap().clone()
+        self.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn state(&self) -> ConnState {
-        self.state.read().unwrap().clone()
+        self.state.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn connected(&self) -> bool {
@@ -162,7 +162,7 @@ impl Conn {
     }
 
     pub fn report_error(&self, error: Option<String>) {
-        self.state.write().unwrap().last_error = error;
+        self.state.write().unwrap_or_else(|e| e.into_inner()).last_error = error;
     }
 
     /// The recording servers are read again at the next asking; nothing else is.
@@ -209,9 +209,9 @@ impl Conn {
         match attempt.await {
             Ok((client, name, version)) => {
                 let (settings_url, account) = (settings.server_url.clone(), settings.username.clone());
-                *self.client.write().unwrap() = Some(Arc::new(client));
-                *self.settings.write().unwrap() = Some(settings);
-                *self.state.write().unwrap() = ConnState { server: Some(name.clone()), version: Some(version.clone()), last_error: None };
+                *self.client.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(client));
+                *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Some(settings);
+                *self.state.write().unwrap_or_else(|e| e.into_inner()) = ConnState { server: Some(name.clone()), version: Some(version.clone()), last_error: None };
                 self.invalidate();
                 crate::log::recovered("sync", "connect", "the connection to Milestone");
                 crate::info!("connected to Milestone {} {} {} {}", crate::log::kv("site", &name), crate::log::kv("version", &version), crate::log::kv("server", &settings_url), crate::log::kv("account", &account));
@@ -222,7 +222,7 @@ impl Conn {
                 // so the login keeps pointing at the configured server while it is down.
                 if self.client().is_none() {
                     if self.settings().is_none() {
-                        *self.settings.write().unwrap() = Some(settings);
+                        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Some(settings);
                     }
                     self.report_error(Some(e.message.clone()));
                 }
@@ -308,7 +308,7 @@ impl Worker {
                 match applied {
                     Ok((changed, failed)) => {
                         crate::log::recovered("sync", "tick", "the worker");
-                        *self.last_run.write().unwrap() = Some(Local::now());
+                        *self.last_run.write().unwrap_or_else(|e| e.into_inner()) = Some(Local::now());
                         if changed > 0 {
                             CHANGES.fetch_add(1, Ordering::Relaxed);
                         }
@@ -326,7 +326,7 @@ impl Worker {
             store.trim_audit();
 
             let next = crate::shifts::duty(&store.work_schedules(), &store.groups(), now).next_change;
-            *self.next_change.write().unwrap() = next;
+            *self.next_change.write().unwrap_or_else(|e| e.into_inner()) = next;
             let seconds = conn.settings().or_else(|| store.connection()).map_or(60, |c| c.reconcile_interval_seconds).clamp(10, 3600);
             let usual = Duration::from_secs(if conn.client().is_none() { 30 } else if retry { 30.min(seconds as u64) } else { seconds as u64 });
             let wait = wait_for(next, Local::now().naive_local(), usual);
