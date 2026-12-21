@@ -383,8 +383,11 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
 1. `guard`: refuses path tricks (400 "This address is not valid": any `%`, `..` or `\` in an `/api/`
    address, so no spelling of an administrators-only area gets past `admin_only`), cross-site reads and
    writes (5.3), requests without a session (401 "Sign in first"), and administrators-only areas for
-   others (403). Adds `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (static files get
-   the second too). **No `Strict-Transport-Security`** (section 9). Takes the request id from
+   others (403). Adds `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` to every answer. **A file of the
+   page** (`page` in `main.rs`, the documentation under `/docs/` too) is answered with an `ETag` of its content, `Cache-Control:
+   no-cache`, the page's `Content-Security-Policy` and `nosniff`: a browser keeps it and asks before every use, and a request whose
+   `If-None-Match` names the tag (a list, a weak form, `*`) gets 304 with the same headers and no body; never a time a file may be
+   used unasked, no `Last-Modified`. `page` marks such an answer (`AskedBeforeUse`) so that `guard` leaves its `Cache-Control`. **No `Strict-Transport-Security`** (section 9). Takes the request id from
    `X-Request-Id` (6 to 36 letters, digits, `-`; else makes one), runs everything inside it, answers it
    in `X-Request-Id`, answers `X-Page-Build` (`PAGE_BUILD` in `main.rs`: a page that sees another value
    than at its first request was loaded before an upgrade and reloads before the next sign-in;

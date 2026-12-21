@@ -71,19 +71,32 @@ async fn page(request: Request) -> Response {
     }
     match Web::get(path) {
         Some(file) => {
-            (
-                [
-                    (header::CONTENT_TYPE, content_type(path)),
-                    (header::CACHE_CONTROL, "no-store".to_string()),
-                    (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-                ],
-                file.data.into_owned(),
-            )
-                .into_response()
+            // A browser keeps the file and asks before every use whether it is still this one: `no-cache`, never a time
+            // it may use it unasked. The tag is the file's content, so after an update the new file comes at once.
+            let etag = format!("\"{}\"", file.metadata.sha256_hash()[..16].iter().map(|b| format!("{b:02x}")).collect::<String>());
+            let same = request.headers().get_all(header::IF_NONE_MATCH).iter().filter_map(|v| v.to_str().ok()).any(|asked| names(asked, &etag));
+            let headers = [
+                (header::ETAG, etag),
+                (header::CACHE_CONTROL, "no-cache".to_string()),
+                (header::CONTENT_SECURITY_POLICY, "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'".to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            ];
+            let mut response = if same { (StatusCode::NOT_MODIFIED, headers).into_response() } else { (headers, [(header::CONTENT_TYPE, content_type(path))], file.data.into_owned()).into_response() };
+            response.extensions_mut().insert(AskedBeforeUse);
+            response
         }
         None => (StatusCode::NOT_FOUND, "Not found").into_response(),
     }
+}
+
+/// Marks an answer of `page`: its `Cache-Control` is its own (`no-cache`), not the `no-store` of every other answer.
+#[derive(Clone)]
+pub struct AskedBeforeUse;
+
+/// Whether an `If-None-Match` names the tag: any of its list does, a weak form of it too (the comparison for GET of
+/// RFC 9110, 13.1.2), and `*` stands for any file there is.
+fn names(if_none_match: &str, etag: &str) -> bool {
+    if_none_match.split(',').map(str::trim).any(|asked| asked == "*" || asked.strip_prefix("W/").unwrap_or(asked) == etag)
 }
 
 /// What a file of the page is served as. The manifest of the installable app has a type of
@@ -536,6 +549,39 @@ mod service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_of_the_page_has_a_tag_of_its_content_and_is_not_sent_again_to_who_has_it() {
+        let ask = |path: &'static str, has: Option<String>| async move {
+            let mut request = Request::builder().uri(path);
+            if let Some(has) = has {
+                request = request.header("If-None-Match", has);
+            }
+            let answer = page(request.body(axum::body::Body::empty()).unwrap()).await;
+            let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            let (status, etag, cache, sniff, policy, kind, marked) = (answer.status().as_u16(), header("etag"), header("cache-control"), header("x-content-type-options"), header("content-security-policy"), header("content-type"), answer.extensions().get::<AskedBeforeUse>().is_some());
+            let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            (status, etag, [cache, sniff, policy, kind], marked, body.len())
+        };
+        let (status, etag, said, marked, size) = ask("/index.html", None).await;
+        assert_eq!((status, said[0].as_str(), said[1].as_str(), said[3].as_str(), marked), (200, "no-cache", "nosniff", "text/html", true));
+        assert!(etag.len() == 34 && etag.starts_with('"') && etag.ends_with('"') && size > 0 && said[2].contains("frame-ancestors 'none'"), "{etag}");
+        assert_eq!(ask("/", None).await.1, etag, "the address of the page alone is the same file");
+        // Who has it is told so, with the same headers and no body.
+        for has in [etag.clone(), format!("W/{etag}"), format!("\"other\", {etag}"), "*".to_string()] {
+            let again = ask("/index.html", Some(has.clone())).await;
+            assert_eq!((again.0, &again.1, &again.2[..3], again.3, again.4), (304, &etag, &said[..3], true, 0), "{has}");
+        }
+        // Another file, or the tag of an earlier build: sent whole.
+        for has in ["\"other\"".to_string(), etag.trim_matches('"').to_string(), String::new()] {
+            assert_eq!(ask("/index.html", Some(has.clone())).await.0, 200, "{has}");
+        }
+        assert_ne!(ask("/app.css", None).await.1, etag);
+        // What is not there is not there, whatever is asked.
+        let none = ask("/no-such-file.js", Some("*".into())).await;
+        assert_eq!((none.0, none.1.as_str(), none.3), (404, "", false));
+        assert!(names("\"a\" , W/\"b\"", "\"b\"") && !names("\"a\", \"bb\"", "\"b\"") && !names("", "\"b\""));
+    }
 
     #[test]
     fn the_end_of_the_service_does_not_wait_for_blocking_work_that_hangs() {
