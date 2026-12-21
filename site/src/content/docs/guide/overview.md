@@ -85,7 +85,7 @@ now, who is deactivated by a schedule, and when the next change comes. Each row 
 The left side of the Configuration is a narrow rail of the areas and, beside it, the tree of the area you chose.
 A button of the rail opens the page of its area (below), with the area's tree beside it; the name of the area is the top
 row of its tree and opens the same page. **Overview** on the rail opens this page with the rail alone beside it: the
-search button at the foot of the rail, or **Ctrl+F**, unfolds the tree with its search field.
+search button at the foot of the rail, or **Ctrl+F**, unfolds the tree with its search field. **Live** at the foot of the rail takes you to the [Viewing mode](../../viewing/live/).
 
 | Area | Its tree |
 | --- | --- |

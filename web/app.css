@@ -124,7 +124,7 @@
   .rb.on { background: color-mix(in srgb, var(--text) 6%, var(--panel)); color: var(--text); }
   .rb.on:hover { background: color-mix(in srgb, var(--text) 8%, var(--panel)); }
   /* Beside the Overview the side is the rail alone, unless the connection line has something to say; its search button unfolds the tree. */
-  .rb-find { margin-top: auto; } .rb-find[hidden] { display: none; }
+  .rb-find, .rb-live { margin-top: auto; } .rb-find:not([hidden]) + .rb-live { margin-top: 0; } .rb-find[hidden] { display: none; }
   .pane.side.bare:not(:has(.side-in > .status:not([hidden]))) { width: 70px !important; }
   .pane.side.bare:not(:has(.side-in > .status:not([hidden]))) :is(.resizer, .tsplit > .tree, .side-in > ak-field) { display: none; }
   .pane.side.bare:not(:has(.side-in > .status:not([hidden]))) .rail { border-right: 0; }

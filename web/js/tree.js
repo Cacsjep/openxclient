@@ -298,7 +298,10 @@ function paintRail(all) {
   }),
   // Beside the Overview the tree is folded away: this unfolds it with its search, at the foot of the rail.
   h('button', { class: 'rb rb-find', type: 'button', 'aria-label': 'Search', 'data-tip': 'Search (Ctrl+F)', tabindex: '-1', hidden: !isBare() },
-    h('span', { class: 'rbi' }, icon('search', 'ti'))));
+    h('span', { class: 'rbi' }, icon('search', 'ti'))),
+  // The second way to the Viewing mode, beside the menu of the corner (owner's wish): always at the foot.
+  h('button', { class: 'rb rb-live', type: 'button', 'aria-label': 'Live', 'data-tip': 'To the Viewing mode, live', tabindex: '-1' },
+    h('span', { class: 'rbi' }, icon('camera', 'ti')), h('span', { class: 'rbl' }, 'Live')));
   if (!rail.querySelector('[tabindex="0"]')) rail.querySelector('.rb.on, .rb')?.setAttribute('tabindex', '0');
   if (had) rail.querySelector(`[data-area="${CSS.escape(had)}"]`)?.focus({ preventScroll: true });
 }
@@ -645,7 +648,7 @@ document.addEventListener('keydown', (e) => {
   rail.querySelector(`[data-area="${CSS.escape(b.dataset.area)}"]`)?.focus({ preventScroll: true });
 });
 
-export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
+export function mount(container, onOpen, railBox = null, onEmptied = () => {}, onLive = () => {}) {
   emptied = onEmptied;
   // A new shell (somebody else signed in, or other rights): nothing of the search, the selection or the open row of the one before.
   picked.clear();
@@ -663,6 +666,7 @@ export function mount(container, onOpen, railBox = null, onEmptied = () => {}) {
     rail.addEventListener('click', (e) => {
       const b = e.target.closest('.rb');
       if (b?.dataset.area) pressArea(b.dataset.area);
+      else if (b?.classList.contains('rb-live')) onLive();
       else if (b) { unfold(); rail.closest('.pane.side')?.querySelector('.side-in > ak-field input')?.focus(); }
     });
     rail.addEventListener('keydown', (e) => {

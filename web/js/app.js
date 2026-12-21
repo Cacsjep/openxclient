@@ -582,7 +582,7 @@ async function shell({ fresh = false } = {}) {
   };
   // A page asked for while the Viewing mode shows (the smart bar): the Configuration comes back with that page.
   onGo((key, options) => { if (viewing) { page = { key, options, view: null, asked: true }; setMode('config'); return; } open(key, options, !(page && page.key === key)); });
-  tree.mount(treeBox, (key) => go(key), railBox, () => { search.value = ''; });
+  tree.mount(treeBox, (key) => go(key), railBox, () => { search.value = ''; }, () => setMode('viewing'));
   whenRecordersChange(() => tree.paint()); // the recording servers and cameras under Servers
   whenServersChange(() => tree.paint()); // the failover and mobile servers
   watchServers();

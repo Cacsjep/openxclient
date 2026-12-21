@@ -180,7 +180,8 @@ Rules and alarm definitions in detail:
   same page; System has a page for administrators only, for others its button shows its tree under its name as a
   heading. **Beside the Overview there is no tree**: the side is the rail alone, with a search button at its foot that
   unfolds the tree with its search field (Ctrl+F too); a connection that is lost or not answering unfolds it to say so.
-  The tree shows the chosen area only; a search shows every area.
+  The tree shows the chosen area only; a search shows every area. **The last button at the foot of the rail is Live** (owner's wish,
+  2026-12-21): on every page the second way to the Viewing mode, beside "Viewing" in the menu of the corner.
 - **Cards stand off the page by one small step, the same in both themes** (owner's decision): `--group` and `--strip`
   are #0e0e0e on dark and #fafafb on light (hover #151517 / #efeff3), set at the top of `app.css` over the kit's.
 - Compact density: 13 px fields (`density="compact"`). **Dark is the default, light must work too**

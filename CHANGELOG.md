@@ -10,6 +10,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Who is connected**: The Overview shows administrators who uses the Smart Client or the Management Client now, see the docs for the limits.
+- **Live from the Configuration**: A button at the bottom left takes you from any page of the Configuration to Live.
 
 ## [1.0.0] - 2026-12-21
 
