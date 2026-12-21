@@ -7,6 +7,12 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-21
+
+### Changed
+
+- **First stable version**: The same program as 0.11.0, from here on with stable version numbers.
+
 ## [0.11.0] - 2026-12-20
 
 ### Added
