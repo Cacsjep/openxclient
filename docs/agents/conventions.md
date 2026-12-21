@@ -147,6 +147,10 @@ Rules and alarm definitions in detail:
 - **Tabs first**: a page with several aspects uses `ak-seg` tabs on the page, not extra tree nodes.
 - **Edit in place**: fields are editable where shown; a change marks the page dirty and shows the save
   bar (`.cam-save`). Leaving a dirty page asks (`unsavedDialog`: save, discard, stay).
+- **What was typed into a dialog is not lost by accident** (`typedIn` of `ui.js`: an `input` or `change` inside it; what it
+  started with and a step only looked at is none): a form dialog then no longer closes by a press beside it, and a wizard
+  (`wizard`) asks before Cancel or Escape closes it ("Close without finishing?", "What you entered here is lost.", Cancel has
+  the focus). A choice made in a dialog of its own (a picker) raises neither event and does not count.
 - **Busy until it is really done**: a dialog stays busy until Milestone has finished the task **and**
   the tree or page shows the result (`confirmDialog({run})`, `formDialog`, `progressDialog`, `working`
   after 350 ms, `treeShows` polls up to 12 × 1.5 s).
