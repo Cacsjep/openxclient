@@ -15,6 +15,7 @@ Look here first, and extend what is there before writing a second one:
 | the focus after a button was switched off, or a step drawn anew | `keepFocus` (`ui.js`), `filler` (`fields.js`) |
 | keys of a row, its menu, an edge to drag | `rowKeys`, `isMenuKey`, `divider` (`ui.js`), `rowMenu` (`rules.js`) |
 | the line at the end of a list that is cut | `moreLine`, `moreWords` (`util.js`) |
+| a search that waits until the typing rests | `debounce` (`util.js`; `cancel` in `stop()`) |
 | choosing things | `picker`, `pickDialog`, `pickEvent`, `userPicker`, `userItems` (`picker.js`), `pickLinks` (`fields.js`); `cameraTicks` (`ui.js`: the cameras of an export, a lock, a retrieval) |
 | several steps, fields from definitions | `wizard`, `control` (`fields.js`), `pane` (`device.js`) |
 | settings as cards, as a table to read | `section`, `card`, `cards`, `grouped` with `groupCards` / `groupTables`, `cell` (`sheet.js`) |
@@ -317,6 +318,12 @@ Rules and alarm definitions in detail:
 
 #### 4.5.3 Search, logs, dates
 
+- **A search over a large list waits until the typing rests** (`debounce`, 0.2 s; an emptied field shows everything at once; what
+  still waits ends in `stop()`), and draws at most 300 of what it finds with the line of the next point: the search of the tree
+  (hits from the top; the row of the open page and a chosen row are there whatever their place), the Cameras page (rows; what is
+  not drawn is not chosen either) and the Roles matrix (300 roles and 300 columns, the members of an unfolded group each a
+  column: "N more. Filter the columns to see them."). The Cameras page is painted again only when something it shows changed
+  (what it reads of the status, written out, and the tree's lists by identity), not with every answer of the status.
 - **A list that is cut searches everything and says that it is cut** (owner's decision, 2026-12-21, his one exception here to
   "no extra lines"): the search and the chips look through everything the page has, then at most the list's limit is drawn
   (500 rules, events, profiles and alarm definitions; 300 in a picker) and one line ends it, `moreLine` of `util.js`: "N more.

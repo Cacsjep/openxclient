@@ -1,7 +1,7 @@
 // The Roles page: one matrix, roles down the side, and columns by lens. Members: the user groups (a pie of how many of a group are
 // members; a group unfolds into its users). Areas: the overall security of every role, read by the service in the background
 // (`roleeditor/overall`) and filled in as it comes.
-import { h, fill, ic, icon, plural, byName, matches, morph, kept, keep, findToggle } from './util.js';
+import { h, fill, ic, icon, plural, byName, matches, morph, kept, keep, findToggle, debounce, moreLine } from './util.js';
 import { get } from './api.js';
 import { S, membersOf, isAdminRole, onReset } from './state.js';
 import { chip, menuAt, rowKeys } from './ui.js';
@@ -102,22 +102,29 @@ function lenses() {
   };
 }
 
-/** The matrix of one lens for these roles. */
-function matrix(L, rows) {
+const DRAWN = 300; // roles and columns the matrix draws, as the picker's lists
+
+/** The matrix of one lens for these roles: at most `DRAWN` of them and as many columns; `cut` is told how many of each are left out. */
+function matrix(L, all, cut) {
+  const rows = all.slice(0, DRAWN);
   let cols = L.columns.filter((c) => !st.colTerm || matches(`${c.name} ${c.group}`, st.colTerm));
   if (st.colGroup) cols = cols.filter((c) => c.group === st.colGroup);
-  if (st.only) cols = cols.filter((c) => rows.some((r) => !L.span(r) && L.has(r, c)));
+  if (st.only) cols = cols.filter((c) => all.some((r) => !L.span(r) && L.has(r, c)));
   if (!rows.length) return h('ak-empty', { heading: 'No role matches' });
   if (!cols.length) return h('ak-empty', { heading: 'No column matches' });
   const folded = new Set(L.folded);
   if (st.colGroup) folded.delete(st.colGroup); // a chosen group is shown alone and unfolded
   const drawn = [];
+  let left = 0; // columns beyond those drawn: the members of an unfolded group count each, a folded group is one
   for (const g of L.groups) {
     const mine = cols.filter((c) => c.group === g);
     if (!mine.length) continue;
-    if (folded.has(g)) drawn.push({ group: g, fold: true, name: g });
-    else drawn.push(...mine);
+    const these = folded.has(g) ? [{ group: g, fold: true, name: g }] : mine;
+    const room = Math.max(0, DRAWN - drawn.length);
+    drawn.push(...these.slice(0, room));
+    left += these.length - Math.min(these.length, room);
   }
+  cut(all.length - rows.length, left);
   const heads = [];
   for (const c of drawn) { const last = heads.at(-1); if (last?.group === c.group) last.n += 1; else heads.push({ group: c.group, n: 1, fold: c.fold }); }
   const first = (i) => (i === 0 || drawn[i - 1].group !== drawn[i].group ? ' first' : '');
@@ -156,6 +163,7 @@ export function rolesPage(main, { chrome }) {
   const key = h('div', { class: 'mx-keybox' });
   const reading = h('span', { class: 'mx-reading', role: 'status', hidden: true });
   const trouble = h('ak-banner', { kind: 'warn', hidden: true });
+  const more = h('div', {}); // what the matrix leaves out
 
   let column; // the one under the pointer
   const hover = () => {
@@ -163,6 +171,9 @@ export function rolesPage(main, { chrome }) {
     if (column !== undefined) for (const x of scroll.querySelectorAll(`[data-col="${column}"]`)) x.classList.add('hc');
   };
 
+  // What is typed is searched once the typing rests; an emptied field shows everything at once.
+  const later = debounce(() => paint(), 200);
+  const searched = (text) => { if (text) later(); else { later.cancel(); paint(); } };
   const paint = () => {
     const L = lenses()[st.lens];
     if (st.colGroup && !L.groups.includes(st.colGroup)) st.colGroup = '';
@@ -176,7 +187,8 @@ export function rolesPage(main, { chrome }) {
     tell(trouble, areas ? areasRead?.error : '');
     const rows = S.data.roles.filter((r) => (showAdmins || !isAdminRole(r)) && matches(`${r.name} ${r.description || ''}`, term)).sort((a, b) => (isAdminRole(b) - isAdminRole(a)) || byName(a.name, b.name));
     const left = scroll.scrollLeft; const top = scroll.scrollTop;
-    const next = areas && !areasRead ? h('ak-empty', { heading: 'Reading the overall security…' }) : matrix(L, rows);
+    fill(more);
+    const next = areas && !areasRead ? h('ak-empty', { heading: 'Reading the overall security…' }) : matrix(L, rows, (roles, columns) => fill(more, moreLine(roles), moreLine(columns, 'Filter the columns to see them.')));
     // The matrix follows in the rows that are there: a press, the focus and the marks under the pointer outlast a reading.
     const had = scroll.firstElementChild;
     if (had?.localName === 'table' && next.localName === 'table') morph(had, next); else fill(scroll, next);
@@ -208,8 +220,8 @@ export function rolesPage(main, { chrome }) {
   const lens = h('ak-seg', { value: st.lens, label: 'Columns' }, [['members', 'Members'], ['areas', 'Areas']].map(([v, t]) => h('option', { value: v }, t)));
   lens.addEventListener('change', (e) => { if (e.target !== lens) return; st.lens = lens.value === 'areas' ? 'areas' : 'members'; st.colGroup = ''; keep('oxc.roles.lens', st.lens); paint(); readAreas(); });
   st.colTerm = ''; // the field is empty when the page opens, so nothing is filtered
-  const colField = h('ak-field', { type: 'search', placeholder: 'Filter columns…', class: 'mx-colfield', oninput: (e) => { st.colTerm = e.currentTarget.value.trim(); paint(); } });
-  const search = h('ak-field', { type: 'search', placeholder: 'Search roles…', oninput: (e) => { term = e.currentTarget.value; paint(); } });
+  const colField = h('ak-field', { type: 'search', placeholder: 'Filter columns…', class: 'mx-colfield', oninput: (e) => { st.colTerm = e.currentTarget.value.trim(); searched(st.colTerm); } });
+  const search = h('ak-field', { type: 'search', placeholder: 'Search roles…', oninput: (e) => { term = e.currentTarget.value; searched(term); } });
 
   // The row and the column under the pointer.
   scroll.addEventListener('pointerover', (e) => { const c = e.target.closest('[data-col]')?.dataset.col; if (c !== column) { column = c; hover(); } });
@@ -242,7 +254,7 @@ export function rolesPage(main, { chrome }) {
   fill(main,
     h('div', { class: 'bar' }, lens, groupChips, h('span', { class: 'bar-gap' }), h('span', { class: 'mx-finds' }, findToggle(colField, 'Filter columns'), findToggle(search, 'Search roles'))),
     h('div', { class: 'bar mx-bar2' }, chip('Administrator roles', showAdmins, (on) => { showAdmins = on; paint(); }), only, reading, h('span', { class: 'bar-gap' }), key),
-    trouble, scroll);
+    trouble, scroll, more);
   // The filter of the columns has the filter icon, not the magnifier of the search.
   const colButton = main.querySelector('.bar .find-toggle .find-button');
   if (colButton) colButton.innerHTML = ic('filter');
@@ -251,6 +263,6 @@ export function rolesPage(main, { chrome }) {
   // New data: the matrix follows, and what is typed stays. A role saved or deleted is read again by the service.
   return {
     update: () => { paint(); if (!timer) readAreas(); return true; },
-    stop: () => { over = true; clearTimeout(timer); },
+    stop: () => { over = true; clearTimeout(timer); later.cancel(); },
   };
 }

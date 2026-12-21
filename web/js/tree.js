@@ -2,7 +2,7 @@
 // beside it the tree of the chosen area, whose top row is the area itself and opens its page (areas.js). Beside the Overview the
 // side is the rail alone, until its search button or Ctrl+F unfolds the tree. Selecting opens a page, the right mouse button opens
 // what can be done, users, groups and devices are dragged onto their targets. A search looks through every area.
-import { h, ic, icon, disc, plural, toast, byName, byNameOf } from './util.js';
+import { h, ic, icon, disc, plural, toast, byName, byNameOf, debounce, moreLine } from './util.js';
 import { post, del } from './api.js';
 import { S, CAM_TONE, can, user, groupsOf, membersOf, warningsOf, rolesOf, groupUseText, isAdminRole, withoutAdmins, isOffShift, onShift, isDisabled, sortedUsers, reloadAll, reloadLocal } from './state.js';
 import { menuAt, isMenuKey, confirmDialog, working, progressDialog } from './ui.js';
@@ -226,14 +226,24 @@ function marker(n, cls, own = '') {
   return h('span', { class: `${cls} t-${tone}`, role: 'img', 'aria-label': `${tone === 'bad' ? 'Problem' : 'Warning'}: ${lines.join(', ')}`, 'data-tip': tip, prop: { innerHTML: ic(tone === 'bad' ? 'error' : 'warn') } });
 }
 
-/** Keeps what matches the search, with the path to it. */
+const HITS = 300; // rows a search draws, as the picker's lists
+let cut = 0; // hits of the search beyond them
+
+/**
+ * Keeps what matches the search, with the path to it: the first `HITS` from the top, the rest counted in `cut`.
+ * The row of the open page and a chosen row are there whatever their place.
+ */
 function filter(list) {
   const low = term.trim().toLowerCase();
+  cut = 0;
   if (!low) return list;
+  let hits = 0;
   const keep = (n) => {
-    const kids = (n.kids || []).map(keep).filter(Boolean);
     const hit = n.title.toLowerCase().includes(low) || (n.search || '').toLowerCase().includes(low);
-    if (!hit && !kids.length) return null;
+    const drawn = hit && (hits < HITS || isCurrent(n) || picked.has(n.key));
+    if (drawn) hits += 1; else if (hit) cut += 1;
+    const kids = (n.kids || []).map(keep).filter(Boolean);
+    if (!drawn && !kids.length) return null;
     return { ...n, kids: kids, forced: kids.length > 0 };
   };
   return list.map(keep).filter(Boolean);
@@ -339,7 +349,7 @@ export function paint() {
   const shown = term.trim()
     ? filter(all.filter((n) => n.kids)).flatMap((n) => [head(n), ...n.kids.flatMap((k) => row(k, 0))])
     : all.filter((n) => n.key === area).flatMap((n) => (hasPage(n.key) ? row({ ...n, area: true, forced: true }, 0) : [head(n), ...n.kids.flatMap((k) => row(k, 0))]));
-  root.replaceChildren(...(shown.length ? shown : [h('p', { class: 'tnone' }, 'Nothing found')]));
+  root.replaceChildren(...(shown.length ? shown : [h('p', { class: 'tnone' }, 'Nothing found')]), ...(term.trim() && cut ? [moreLine(cut)] : []));
   for (const k of [...picked]) if (!nodes.has(k)) picked.delete(k); // what is gone from the tree is not chosen any more
   root.classList.toggle('choosing', picked.size > 0);
   barred = new Set([current, ...picked]); // their bars are in: painting the tree again does not slide them in again
@@ -393,13 +403,16 @@ export function select(key, { follow = true } = {}) {
   root?.querySelector('.tn.cur')?.scrollIntoView({ block: 'nearest' });
 }
 
+// What is typed is searched once the typing rests; an emptied field shows the tree at once.
+const searched = debounce(paint, 200);
 export function search(text) {
   term = text;
-  paint();
+  if (text.trim()) searched(); else { searched.cancel(); paint(); }
 }
 
 /** Empties the search, the field too (`emptied` of `mount`). */
 export function endSearch(draw = true) {
+  searched.cancel();
   if (!term) return;
   term = '';
   emptied();
