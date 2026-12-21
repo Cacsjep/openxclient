@@ -605,21 +605,45 @@ async fn resolve_groups(client: &Milestone, named: &[Link]) -> (HashMap<String, 
         };
         for link in named.iter().filter(|l| l.kind == kind) {
             let Some(top) = &link.id else { continue };
-            let mut inside: HashSet<String> = HashSet::new();
-            let mut ids = vec![top.clone()];
-            while let Some(id) = ids.pop() {
-                for g in tree.iter().filter(|g| g.id == id || g.parent == id) {
-                    if g.id == id {
-                        inside.extend(g.devices.iter().cloned());
-                    } else {
-                        ids.push(g.id.clone());
-                    }
-                }
+            let (inside, all) = devices_below(&tree, top);
+            if !all {
+                crate::log::trouble("wall", &format!("groups {top}"), &format!("device group not followed to its end, what was found is used group={top} kind={kind} groups={} depth_at_most={GROUP_DEPTH} groups_at_most={GROUPS_WALKED}", tree.len()));
             }
             out.insert(top.clone(), inside);
         }
     }
     (out, whole)
+}
+
+/// How deep the groups below a device group are followed, and how many of them at most.
+const GROUP_DEPTH: usize = 32;
+const GROUPS_WALKED: usize = 10_000;
+
+/// The devices in the group `top` and in the groups below it, and whether they were followed to their end. A group is
+/// looked at once, so a group that is below itself (which Milestone should never say) ends the walk there; what lies
+/// deeper than `GROUP_DEPTH` or beyond `GROUPS_WALKED` groups is left out, with what was found until then.
+fn devices_below(tree: &[crate::milestone::GroupNode], top: &str) -> (HashSet<String>, bool) {
+    let (mut inside, mut seen, mut all) = (HashSet::new(), HashSet::new(), true);
+    let mut ids = vec![(top, 0usize)];
+    while let Some((id, depth)) = ids.pop() {
+        if !seen.insert(id) {
+            all = false;
+            continue;
+        }
+        if seen.len() > GROUPS_WALKED {
+            return (inside, false);
+        }
+        for g in tree.iter().filter(|g| g.id == id || g.parent == id) {
+            if g.id == id {
+                inside.extend(g.devices.iter().cloned());
+            } else if depth < GROUP_DEPTH {
+                ids.push((g.id.as_str(), depth + 1));
+            } else {
+                all = false;
+            }
+        }
+    }
+    (inside, all)
 }
 
 /// `GET /api/wall`: the socket a page holds while its user is signed in, to be told what an entry
@@ -717,6 +741,33 @@ mod tests {
 
     fn entry(sources: Vec<Link>) -> Entry {
         Entry { name: "Door".into(), when: When { group: "DevicePredefined".into(), event: MOTION.into(), sources }, who: Who { users: vec!["S-1-2".into()], groups: vec![] }, show: Show { kind: "blank".into(), ..Default::default() }, ..Default::default() }
+    }
+
+    #[test]
+    fn the_groups_below_a_device_group_are_followed_once_and_not_without_end() {
+        let node = |id: &str, parent: &str, devices: &[&str]| crate::milestone::GroupNode { id: id.into(), name: id.into(), path: id.into(), parent: parent.into(), depth: 0, devices: devices.iter().map(|d| d.to_string()).collect() };
+        let set = |ids: &[&str]| ids.iter().map(|d| d.to_string()).collect::<HashSet<String>>();
+        // On a thread of its own, with a time limit: a walk that does not end fails the test, it does not hang it.
+        let walk = |tree: Vec<crate::milestone::GroupNode>, top: &'static str| {
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(devices_below(&tree, top)));
+            told.recv_timeout(Duration::from_secs(5)).expect("the walk ends")
+        };
+        // A tree as Milestone gives it: the group, what is below it, and nothing beside it.
+        let tree = vec![node("a", "", &["c1"]), node("b", "a", &["c2", "c3"]), node("c", "b", &[]), node("d", "c", &["c4"]), node("other", "", &["c9"]), node("e", "other", &["c8"])];
+        assert_eq!(walk(tree.clone(), "a"), (set(&["c1", "c2", "c3", "c4"]), true));
+        assert_eq!(walk(tree.clone(), "c"), (set(&["c4"]), true));
+        assert_eq!(walk(tree, "none"), (set(&[]), true));
+        // A group that is below itself: what was found, and the word that it was cut short.
+        assert_eq!(walk(vec![node("a", "b", &["c1"]), node("b", "a", &["c2"])], "a"), (set(&["c1", "c2"]), false));
+        assert_eq!(walk(vec![node("a", "a", &["c1"])], "a"), (set(&["c1"]), true), "one that names itself as its own parent has nothing below it");
+        // Deeper than the limit: the levels down to it.
+        let deep: Vec<_> = (0..40).map(|n| node(&format!("g{n}"), &if n == 0 { String::new() } else { format!("g{}", n - 1) }, &[&format!("c{n}")])).collect();
+        let (found, all) = walk(deep, "g0");
+        assert_eq!((found.len(), found.contains("c32"), found.contains("c33"), all), (GROUP_DEPTH + 1, true, false, false));
+        // More groups than are walked.
+        let wide: Vec<_> = std::iter::once(node("top", "", &[])).chain((0..GROUPS_WALKED + 5).map(|n| node(&format!("g{n}"), "top", &[]))).collect();
+        assert!(!walk(wide, "top").1);
     }
 
     #[test]
