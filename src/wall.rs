@@ -341,11 +341,13 @@ pub struct Wall {
     listening: Mutex<Listening>,
     /// Tests put the address of a stand-in events socket here.
     at: Mutex<Option<String>>,
+    /// How often an open page socket is pinged and its session asked about (`RECHECK`; tests make it short).
+    every: Mutex<Duration>,
 }
 
 impl Wall {
     pub fn new(store: Arc<Store>, conn: Arc<Conn>) -> Arc<Wall> {
-        Arc::new(Wall { store, conn, pages: Mutex::new(HashMap::new()), number: AtomicU64::new(0), changed: tokio::sync::Notify::new(), fired: Mutex::new(HashMap::new()), sockets: live::Sockets::default(), listening: Mutex::new(Listening::default()), at: Mutex::new(None) })
+        Arc::new(Wall { store, conn, pages: Mutex::new(HashMap::new()), number: AtomicU64::new(0), changed: tokio::sync::Notify::new(), fired: Mutex::new(HashMap::new()), sockets: live::Sockets::default(), listening: Mutex::new(Listening::default()), at: Mutex::new(None), every: Mutex::new(RECHECK) })
     }
 
     #[cfg(test)]
@@ -684,7 +686,13 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
     let mut door = wall.sockets.enter();
     let started = Instant::now();
     crate::info!("wall socket open {}", crate::log::kv("user", &user));
-    let mut check = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+    // As a live socket (`live::serve`): whether the user still may is asked beside the socket with every ping, never awaited
+    // in its loop (Milestone can take a minute over it, and what an entry shows does not wait for that), and a page that
+    // sent nothing for three pings, their answers neither, is let go.
+    let every = *wall.every.lock().unwrap();
+    let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    let mut check = live::Recheck::new(allowed, every * 3);
+    let mut heard = Instant::now();
     let reason = loop {
         tokio::select! {
             fired = from.recv() => {
@@ -696,6 +704,7 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
             }
             came = source.next() => match came {
                 Some(Ok(Message::Text(text))) => {
+                    heard = Instant::now();
                     let said: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
                     if said["type"] == "mode" {
                         let now = said["viewing"].as_bool().unwrap_or(false);
@@ -705,17 +714,23 @@ async fn serve(wall: Arc<Wall>, socket: WebSocket, user: String, viewing: Arc<At
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break "the page closed it",
-                Some(Ok(_)) => {}
+                Some(Ok(_)) => heard = Instant::now(),
             },
-            _ = check.tick() => {
-                if !allowed().await {
-                    page.close(Some(SIGNED_OUT), &mut source).await;
-                    break "the session is over";
-                }
+            _ = ping.tick() => {
                 // A page that went without a goodbye (a laptop that sleeps, another network) is only
                 // found out by sending something; else it would keep its place among the user's eight.
+                if heard.elapsed() > every * 3 {
+                    break "the page no longer answers";
+                }
+                check.begin();
                 if !page.ping().await {
                     break "the page is gone";
+                }
+            }
+            still = check.answer() => {
+                if !still {
+                    page.close(Some(SIGNED_OUT), &mut source).await;
+                    break "the session is over";
                 }
             }
             _ = door.stopping() => {
@@ -741,6 +756,74 @@ mod tests {
 
     fn entry(sources: Vec<Link>) -> Entry {
         Entry { name: "Door".into(), when: When { group: "DevicePredefined".into(), event: MOTION.into(), sources }, who: Who { users: vec!["S-1-2".into()], groups: vec![] }, show: Show { kind: "blank".into(), ..Default::default() }, ..Default::default() }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_socket_is_told_while_milestone_does_not_say_whether_its_user_still_may_and_is_let_go_when_it_no_longer_answers() {
+        use tokio_tungstenite::tungstenite::Message as Sent;
+        let store = crate::recorders::tests::temp_store("wall-socket");
+        let wall = Wall::new(store.clone(), Arc::new(Conn::new(store.clone())));
+        // A ping every 100 ms: a page may be silent for 300 ms.
+        *wall.every.lock().unwrap() = Duration::from_millis(100);
+        let mut e = entry(vec![]);
+        store.try_save_wall(&mut e).unwrap();
+        // What the question whether the user still may is answered with: never (0), no (1).
+        let says = Arc::new(AtomicU64::new(0));
+        let (hub, says_of) = (wall.clone(), says.clone());
+        let route = move |headers: HeaderMap, ws: WebSocketUpgrade| {
+            let (hub, says) = (hub.clone(), says_of.clone());
+            async move {
+                let allowed: Allowed = Arc::new(move || { let says = says.clone(); Box::pin(async move { if says.load(Ordering::SeqCst) == 0 { std::future::pending::<()>().await } false }) });
+                upgrade(hub, "anna".into(), "S-1-2".into(), &headers, false, allowed, Arc::new(|fired| Box::pin(async move { json!({ "entry": fired.entry.name }) })), ws)
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, axum::Router::new().route("/wall", axum::routing::get(route))).await });
+        let pages = || wall.pages.lock().unwrap().len();
+
+        // Milestone never says whether the user still may: after several pings (each a question) what an entry shows still comes.
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{at}/wall")).await.unwrap();
+        let (mut pings, mut told) = (0, 0);
+        let began = Instant::now();
+        while told == 0 {
+            assert!(began.elapsed() < Duration::from_secs(20), "pings {pings}");
+            match tokio::time::timeout(Duration::from_secs(8), ws.next()).await {
+                Ok(Some(Ok(Sent::Ping(_)))) => {
+                    pings += 1;
+                    if pings == 4 {
+                        assert_eq!(wall.fire(&e, true), 1);
+                    }
+                }
+                Ok(Some(Ok(Sent::Text(text)))) => {
+                    assert_eq!(text.as_str(), json!({ "entry": "Door" }).to_string());
+                    told += 1;
+                }
+                other => panic!("the socket ended after {pings} pings: {other:?}"),
+            }
+        }
+        // It says no: the socket is closed with the code that tells the page not to come back.
+        says.store(1, Ordering::SeqCst);
+        let closed = loop {
+            match tokio::time::timeout(Duration::from_secs(8), ws.next()).await {
+                Ok(Some(Ok(Sent::Close(frame)))) => break frame.map(|f| u16::from(f.code)),
+                Ok(Some(Ok(_))) => {}
+                other => panic!("no close frame: {other:?}"),
+            }
+        };
+        assert_eq!(closed, Some(SIGNED_OUT.0));
+        drop(ws);
+        for _ in 0..200 { if pages() == 0 { break; } tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(pages(), 0);
+
+        // A page that reads nothing answers no ping: it is let go, and its place among the user's is free again.
+        says.store(0, Ordering::SeqCst);
+        let (silent, _) = tokio_tungstenite::connect_async(format!("ws://{at}/wall")).await.unwrap();
+        for _ in 0..100 { if pages() == 1 { break; } tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(pages(), 1);
+        for _ in 0..300 { if pages() == 0 { break; } tokio::time::sleep(Duration::from_millis(10)).await; }
+        assert_eq!(pages(), 0, "a page that answers nothing keeps no place");
+        drop(silent);
     }
 
     #[test]
