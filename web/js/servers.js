@@ -346,7 +346,9 @@ function deviceFailover(cfg, x) {
   const apply = h('button', { class: 'pill tiny primary', type: 'button', disabled: true }, 'Set');
   const every = h('ak-check', { 'aria-label': 'All devices shown' });
   const shown = () => all.filter((d) => matches(`${d.name} ${DEVICE_WORD[d.kind] || ''}`, term));
-  const tell = () => { apply.disabled = !picked.size || !can('cameras'); const s = shown(); every.checked = s.length > 0 && s.every((d) => picked.has(d.id)); };
+  // "Set" is for what is ticked and shown: a tick on a row the search hides stays, and counts again when the row is back.
+  const chosen = () => shown().filter((d) => picked.has(d.id));
+  const tell = () => { apply.disabled = !chosen().length || !can('cameras'); const s = shown(); every.checked = s.length > 0 && s.every((d) => picked.has(d.id)); };
   const paint = () => {
     fill(body, shown().map((d) => {
       const tick = h('ak-check', { checked: picked.has(d.id) || null, 'aria-label': d.name });
@@ -359,7 +361,7 @@ function deviceFailover(cfg, x) {
   every.addEventListener('change', () => { for (const d of shown()) { if (every.checked) picked.add(d.id); else picked.delete(d.id); } paint(); });
   apply.addEventListener('click', async () => {
     const setting = to.value;
-    const items = all.filter((d) => picked.has(d.id) && d.failoverSetting !== setting);
+    const items = chosen().filter((d) => d.failoverSetting !== setting);
     if (!items.length) return void toast('The chosen devices are set to this already.');
     const word = DURING.find(([v]) => v === setting)[1];
     await progressDialog({ title: `${word} during failover: ${plural(items.length, 'device')}`, items, name: (d) => d.name, job: (d) => put(`devices/${d.kind}/${d.id}/failover`, { setting }), after: () => x.reload() });
