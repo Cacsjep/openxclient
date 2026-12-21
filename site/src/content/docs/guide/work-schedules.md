@@ -82,3 +82,7 @@ Milestone every**). If Milestone cannot be reached, it tries again every 30 seco
 
 Users deactivated by a work schedule stay deactivated in Milestone if the service is gone. Switch your work
 schedules off first and check that the users are activated.
+
+The same holds before you connect OpenXClient to another Milestone system: the users it deactivated stay deactivated
+on the system it leaves, and the service no longer knows them. Switch the work schedules off first, so that everybody
+is activated.

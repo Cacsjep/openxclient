@@ -111,6 +111,12 @@ impl Store {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// A database that broke, for the tests of who reads it.
+    #[cfg(test)]
+    pub(crate) fn run_sql(&self, sql: &str) {
+        self.db().execute_batch(sql).unwrap();
+    }
+
     /// Held from the reading of something of our own to the write of what was made of it: requests
     /// run on several threads, and a write in between would be lost. Nothing is awaited while it is
     /// held (the compiler refuses that in a route).
@@ -142,6 +148,17 @@ impl Store {
         rows.iter().filter_map(|json| serde_json::from_str(json).map_err(|e| crate::log::trouble("store", &format!("row of {table}"), &format!("a row of the table {table} cannot be read and is left out {}", crate::log::kv("said", &e.to_string())))).ok()).collect()
     }
 
+    /// The same for who must know that the table could not be read (the worker, which would take
+    /// "no rows" for "nobody is on a work schedule"): any failure of the reading is an error.
+    fn try_read<T: DeserializeOwned>(&self, table: &str, what: &str) -> Result<Vec<T>, String> {
+        let rows = {
+            let db = self.db();
+            let read = db.prepare(&format!("SELECT json FROM {table}")).and_then(|mut q| q.query_map([], |r| r.get::<_, String>(0)).and_then(|rows| rows.collect::<rusqlite::Result<Vec<String>>>()));
+            read.map_err(|e| format!("The database of the service did not give {what}: {e}"))?
+        };
+        Ok(rows.iter().filter_map(|json| serde_json::from_str(json).ok()).collect())
+    }
+
     fn upsert<T: Serialize>(&self, table: &str, what: &str, id: Uuid, value: &T) -> Result<(), String> {
         let json = serde_json::to_string(value).map_err(|e| format!("The service could not write down {what}: {e}"))?;
         let done = self.db().execute(&format!("INSERT INTO {table}(id, json) VALUES(?1, ?2) ON CONFLICT(id) DO UPDATE SET json = excluded.json"), params![id.to_string(), json]);
@@ -162,6 +179,9 @@ impl Store {
         let mut all: Vec<UserGroup> = self.read("groups");
         all.sort_by_key(|g| g.name.to_lowercase());
         all
+    }
+    pub fn try_groups(&self) -> Result<Vec<UserGroup>, String> {
+        self.try_read("groups", "the user groups")
     }
     pub fn group(&self, id: Uuid) -> Option<UserGroup> {
         self.groups().into_iter().find(|g| g.id == id)
@@ -322,6 +342,10 @@ impl Store {
         let mut all: Vec<crate::shifts::WorkSchedule> = self.read("work_schedules");
         all.sort_by_key(|w| w.name.to_lowercase());
         all
+    }
+
+    pub fn try_work_schedules(&self) -> Result<Vec<crate::shifts::WorkSchedule>, String> {
+        self.try_read("work_schedules", "the work schedules")
     }
 
     #[cfg(test)]
@@ -532,6 +556,11 @@ impl Store {
 
     pub fn setting(&self, key: &str) -> Option<String> {
         self.db().query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0)).optional().ok().flatten()
+    }
+
+    /// `setting` for who must tell "not set" from "could not be read".
+    pub fn try_setting(&self, key: &str) -> Result<Option<String>, String> {
+        self.db().query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0)).optional().map_err(|e| format!("The database of the service did not give the setting {key}: {e}"))
     }
 
     pub fn set_setting(&self, key: &str, value: &str) {

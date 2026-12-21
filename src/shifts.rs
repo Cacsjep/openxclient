@@ -200,6 +200,14 @@ pub fn locked_by_us(store: &Store) -> HashSet<String> {
     store.setting("shiftLocked").and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
 }
 
+/// The same for the worker: a list that cannot be read, or is not one, is not "nobody".
+fn try_locked_by_us(store: &Store) -> Result<HashSet<String>, String> {
+    match store.try_setting("shiftLocked")? {
+        Some(json) => serde_json::from_str(&json).map_err(|e| format!("The list of the users this service locked cannot be read: {e}")),
+        None => Ok(HashSet::new()),
+    }
+}
+
 fn remember(store: &Store, ours: &HashSet<String>) {
     let mut list: Vec<&String> = ours.iter().collect();
     list.sort();
@@ -226,13 +234,17 @@ fn missed_so_far(store: &Store, clock: chrono::DateTime<chrono::Utc>) -> HashMap
 
 /// `apply`, with the time of the clock (`now` is the time on the wall, which the shifts go by).
 async fn apply_at(store: &Store, conn: &Conn, now: NaiveDateTime, clock: chrono::DateTime<chrono::Utc>) -> Result<(usize, usize), MsError> {
-    let schedules = store.work_schedules();
-    let mut ours = locked_by_us(store);
+    // What cannot be read of the own database is not "nobody is on a work schedule" and not "nobody was locked by
+    // this service": the round is left out, as when Milestone does not answer, and nothing is locked, unlocked or forgotten.
+    let unread = |e: String| MsError::new(format!("{e}. No user is activated or deactivated for work schedules until it can be read."));
+    let schedules = store.try_work_schedules().map_err(unread)?;
+    let mut ours = try_locked_by_us(store).map_err(unread)?;
     if schedules.is_empty() && ours.is_empty() {
         return Ok((0, 0));
     }
+    let groups = store.try_groups().map_err(unread)?;
     let client = conn.need()?;
-    let duty = duty(&schedules, &store.groups(), now);
+    let duty = duty(&schedules, &groups, now);
     let states = client.basic_user_states().await?;
     let enabled: HashMap<String, bool> = states.iter().map(|(sid, (_, on))| (sid.clone(), *on)).collect();
     let own_login = conn.settings().map(|s| s.username.to_lowercase()).unwrap_or_default();
@@ -485,6 +497,49 @@ mod tests {
         store.set_setting("shiftMissed", "[\"A\"]");
         assert_eq!((apply_at(&store, &conn, at(7, 12), clock).await.unwrap(), locked_by_us(&store)), ((0, 0), ours(&["A"])));
         assert_eq!((apply_at(&store, &conn, at(7, 12), after(60)).await.unwrap(), locked_by_us(&store)), ((0, 0), ours(&[])));
+    }
+
+    #[tokio::test]
+    async fn a_round_whose_own_database_cannot_be_read_changes_nobody_and_forgets_nobody() {
+        // B is off shift and locked by us; A is on shift.
+        let patched = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = patched.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("connect/token") {
+                (200, r#"{"access_token":"t","expires_in":3600}"#.to_string())
+            } else if line.starts_with("PATCH") {
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                (200, r#"{"data":{}}"#.to_string())
+            } else if line.contains("/basicUsers") {
+                (200, r#"{"array":[{"sid":"A","name":"a","status":"Enabled"},{"sid":"B","name":"b","status":"LockedOutByAdmin"}]}"#.to_string())
+            } else {
+                (200, r#"{"array":[]}"#.to_string())
+            }
+        });
+        let store = crate::recorders::tests::temp_store("shifts-unread");
+        let mut ws = schedule();
+        store.save_work_schedule(&mut ws);
+        let conn = Conn::new(store.clone());
+        conn.connect(crate::models::ConnectionSettings { server_url: base, username: "svc".into(), password: Some("pw".into()), ..Default::default() }).await.unwrap();
+        store.set_setting("shiftLocked", "[\"B\"]");
+        let patches = || patched.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!((apply(&store, &conn, at(7, 12)).await.unwrap(), patches()), ((0, 0), 0));
+        // The work schedules, then the user groups cannot be read: that is not "nobody is on a work schedule".
+        for table in ["work_schedules", "groups"] {
+            store.run_sql(&format!("ALTER TABLE {table} RENAME TO broken"));
+            let said = apply(&store, &conn, at(7, 12)).await.unwrap_err().message;
+            assert!(said.starts_with("The database of the service did not give the ") && said.ends_with("until it can be read."), "{said}");
+            store.run_sql(&format!("ALTER TABLE broken RENAME TO {table}"));
+        }
+        // The list of whom this service locked is not one: nobody is forgotten, and it is not written over.
+        store.set_setting("shiftLocked", "[\"B\"");
+        assert!(apply(&store, &conn, at(7, 12)).await.unwrap_err().message.starts_with("The list of the users this service locked cannot be read"));
+        assert_eq!((store.setting("shiftLocked").as_deref(), patches(), store.audit_page("User activated", 0, 10).0.len()), (Some("[\"B\""), 0, 0));
+        // It reads again and the work schedule is deleted for good: now B is let in again.
+        store.set_setting("shiftLocked", "[\"B\"]");
+        store.try_delete_work_schedule(ws.id).unwrap();
+        assert_eq!((apply(&store, &conn, at(7, 12)).await.unwrap(), patches(), locked_by_us(&store).len()), ((1, 0), 1, 0));
     }
 
     #[test]

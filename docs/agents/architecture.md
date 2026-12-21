@@ -86,7 +86,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `store.rs` | SQLite (`openxclient.db`, WAL): schema, settings, groups, views, audit, work schedules, open tasks. Writers named `try_…` report a failed write (routes answer 500); every failed write is an ERROR line. |
 | `sync.rs` | Background worker: applies work schedules (locks and unlocks basic users). Nothing else. |
 | `statistics.rs` | Statistics over time (`statistics.db`, 2.4): what the service learns anyway, gathered into one window (`milestone_call`, `recorder_call`, `route`, `sent`, `logged`), sampled every 30 s by `run` (`gather`), written at three finenesses (`Statistics::write`, `Hist` for answer times), pruned to the size of the settings (`prune`), read for a tab of the page (`Ask`, `answer`, `Frame`, `sweep`) or as CSV rows (`csv_rows`; a series that counts, `COUNTED`, has the total of a point as its Count). A chosen camera is answered with its curves alone, without the table of all. |
-| `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge). |
+| `shifts.rs` | Work-schedule arithmetic (who is on shift when, next edge), and the pass that locks and unlocks (`apply`; a round whose own database cannot be read changes nobody, section 2.6). |
 | `report.rs` | Reports: roles and users (PDF, XLSX), camera permissions (PDF, CSV), the daily report (`Reports::run`, `check_folder`), `local_folder`. The PDF writer is hand-written. |
 | `recorders.rs` | Recorder side: SOAP login for the recorder token, `server_command` (another call of the management server's `ServerCommandService` with a user's token: bookmarks), recorder address rule, `RecorderStatusService2` calls, back-off; how a recording server is reached (`addresses`, with the management server's host where its name does not resolve) and the kept HTTP clients, for live, archive and export too. |
 | `sysstatus.rs` | System status: recorders, storages, devices; collected only while somebody watches. |
@@ -433,7 +433,10 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   did not name it (`shiftMissed`; a list without times from an earlier build counts from the reading
   that finds it). After a failed lock call the states are read once more; a lock or
   unlock Milestone keeps refusing is tried every pass and written down once (`shifts::Refused`). Pass and next edge are
-  reckoned from one `now`; no daylight-saving special case. **It does not turn user groups into role
+  reckoned from one `now`; no daylight-saving special case. **A round that cannot read the own database changes nobody**: when the
+  work schedules, the user groups or `shiftLocked` cannot be read (`Store::try_work_schedules`, `try_groups`, `try_setting`; a
+  `shiftLocked` that is no list too), nothing is locked, unlocked or forgotten and `shiftLocked` is not written; the round ends
+  as one in which Milestone did not answer (one line through `log::trouble`, tried again at the next pass). **It does not turn user groups into role
   memberships**: a user group is a named list of users that a day of a work schedule names.
 - **What runs beside the requests is started by `log::background`** (`main.rs`: daily report, system status, statistics,
   `keep_tidy`, check for a new release, XVideo-Wall, configuration changes, mobile servers, sub service): work that ends by a
