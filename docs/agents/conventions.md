@@ -246,7 +246,7 @@ Rules and alarm definitions in detail:
   classes with their number, "Object" where the device names none, "Event", size) with "Load older", and the XML of the
   chosen one with Copy and Enlarge. "Only with objects" and the search look through the loaded packets only, and the list says so.
 - An output that is on has Activate…, Deactivate… and Trigger… in its menu and on its page, each after a question that names
-  it, with the focus on Cancel. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
+  it, with the focus on Cancel. **Not on a map in the Viewing mode** (owner's decision, 2026-12-21): there Activate, Deactivate and Trigger of an output and Trigger of a user-defined event act at once from the marker's menu (`thingActions`, `mapthings.js`): a map is the operator's tool, and marker plus menu entry are two deliberate presses. Shown by `can('switchOutputs')`, on the page also by the right on this output (`maySwitch`).
 - The Cameras page is a table that folds open, recording server › hardware › camera (address, state bar with words;
   hardware folded, recording servers open); live pictures are on the page of a recording server. The recording
   servers are strips and the failover servers lanes per group in their order (up and down after a question); which
@@ -303,6 +303,7 @@ Rules and alarm definitions in detail:
 - **No hint paragraphs.** A consequence belongs in the confirm or form dialog of the action
   (`.ak-ask`); how to use a page belongs in `site\`. An empty state is one heading; a section header
   and a search placeholder carry no count.
+- **Switching off several at once asks first**: "Disable N…" of chosen rows (hardware, cameras, other devices; `bulkEnable`, `devadmin.js`) says how many of which kind and what it means, names the first ten and has the focus on Cancel; one row is switched off without a question, as its switch on the page is.
 - **Every delete asks first** (also by the Delete key and for an export) and **says so in a toast that
   names kind and thing**: "Deleted role “x”", "Deleted user group “x”", "Deleted work schedule “x”",
   "Deleted view “x”", "Deleted report “x”", "Deleted the export of x". Remove dialogs name the thing and
