@@ -61,7 +61,7 @@ settings in the database of the service, and the defaults suit a system of a few
 | Still images in one export | 10,000 |
 | Being written at once | 2 for the service, 1 per person |
 | Kept per person | 10 |
-| Kept | Until it is downloaded, 24 hours at most |
+| Kept | 10 minutes after it was downloaded, 24 hours at most |
 | All exports together | 20 GB at first (can be set, 1 to 10000) |
 | Free space that must remain on the disk | 2 GB |
 
@@ -205,7 +205,7 @@ More than this is refused, not cut:
 | Detailed logging | Switches itself off after an hour |
 | Activity | Until it reaches 100 MB; then the oldest tenth goes |
 | Daily reports | 365 days at first (1 to 365, Reports page) |
-| Exports | Until they are downloaded, 24 hours at most |
+| Exports | 10 minutes after they were downloaded, 24 hours at most |
 | A server report waiting for its download | 10 minutes; at most 200 MB |
 | The previous certificate (`.bak`) | 30 days |
 | The self-signed certificate | Valid 820 days, renewed 30 days before its end |

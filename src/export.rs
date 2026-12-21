@@ -62,6 +62,8 @@ pub struct Limits {
     pub stills: u64,
     /// A finished export is kept for this long.
     pub keep: Duration,
+    /// And for this long after the first download that took all of it.
+    pub after_download: Duration,
     /// Exports one user has in the list at once (running and finished).
     pub per_user: usize,
     /// A recording server gets this long to answer one request.
@@ -76,7 +78,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { running: 2, span_ms: 24 * 3_600_000, bytes: 2 * 1024 * 1024 * 1024, cameras: 16, stills: 10_000, keep: Duration::from_secs(24 * 3600), per_user: 10, answer: Duration::from_secs(10), running_per_user: 1, total_bytes: 20 * 1024 * 1024 * 1024, free_bytes: 2 * 1024 * 1024 * 1024 }
+        Limits { running: 2, span_ms: 24 * 3_600_000, bytes: 2 * 1024 * 1024 * 1024, cameras: 16, stills: 10_000, keep: Duration::from_secs(24 * 3600), after_download: Duration::from_secs(600), per_user: 10, answer: Duration::from_secs(10), running_per_user: 1, total_bytes: 20 * 1024 * 1024 * 1024, free_bytes: 2 * 1024 * 1024 * 1024 }
     }
 }
 
@@ -947,11 +949,11 @@ pub struct Job {
     cancel: watch::Sender<bool>,
     /// The token of its owner for the recording servers, while it is written.
     token: Mutex<Option<UserToken>>,
-    /// Downloads of its files that are on their way, whether one of them took everything, and
+    /// Downloads of its files that are on their way, when the first of them took everything, and
     /// whether its owner deleted it meanwhile: all are read and written while the list of the
-    /// exports is held.
+    /// exports is held. A restart forgets `fetched`: the export waits for a download again.
     readers: AtomicUsize,
-    fetched: AtomicBool,
+    fetched: Mutex<Option<DateTime<Utc>>>,
     dropped: AtomicBool,
 }
 
@@ -1009,7 +1011,7 @@ impl Job {
             [(_, first), more @ ..] => format!("{first} and {} more", more.len()),
             [] => String::new(),
         };
-        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: order.sound.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: AtomicBool::new(false), dropped: AtomicBool::new(false) }
+        Job { id: Uuid::new_v4(), owner: who.to_string(), cameras: order.cameras.clone(), name, from: order.from, to: order.to, format: order.format, reason: order.reason.clone(), sound: order.sound.clone(), created: Utc::now(), status: Mutex::new(Status::new(order.from)), token: Mutex::new(None), cancel: watch::channel(false).0, readers: AtomicUsize::new(0), fetched: Mutex::new(None), dropped: AtomicBool::new(false) }
     }
 
     fn running(&self) -> bool {
@@ -1057,7 +1059,7 @@ impl Job {
         let within = ((s.at - self.from) as f64 / (self.to - self.from).max(1) as f64).clamp(0.0, 1.0);
         let done = if s.state == "done" { 1.0 } else { ((s.camera as f64 + within) / n).clamp(0.0, 1.0) };
         let cameras: Vec<Value> = self.cameras.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
-        json!({ "id": self.id, "camera": self.cameras.first().map(|c| c.0.clone()), "cameras": cameras, "name": self.name, "from": self.from, "to": self.to, "format": self.format.word(), "state": s.state, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "sound": !s.heard.is_empty(), "files": s.files.len(), "progress": done, "created": self.created.timestamp_millis(), "ended": s.ended.map(|t| t.timestamp_millis()), "file": self.file_name() })
+        json!({ "id": self.id, "camera": self.cameras.first().map(|c| c.0.clone()), "cameras": cameras, "name": self.name, "from": self.from, "to": self.to, "format": self.format.word(), "state": s.state, "text": s.text, "bytes": s.bytes, "pictures": s.pictures, "codec": s.codec, "sound": !s.heard.is_empty(), "files": s.files.len(), "progress": done, "created": self.created.timestamp_millis(), "ended": s.ended.map(|t| t.timestamp_millis()), "downloaded": self.fetched.lock().unwrap().map(|t| t.timestamp_millis()), "file": self.file_name() })
     }
 
     fn sidecar(&self) -> Value {
@@ -1120,8 +1122,8 @@ impl Job {
     }
 }
 
-/// The exports that run and those that wait for their download: a finished one is kept until it
-/// was downloaded once, and for `Limits::keep` at most.
+/// The exports that run and those that wait for their download: a finished one is kept for
+/// `Limits::after_download` after it was downloaded once, and for `Limits::keep` at most.
 pub struct Exports {
     live: Arc<Live>,
     folder: PathBuf,
@@ -1138,13 +1140,11 @@ pub struct Exports {
 /// What became of an export when a download of it ended.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Fetched {
-    /// Everything went out and nobody else reads it: off the list, files deleted.
-    Deleted,
-    /// Everything went out while another download of it runs: it goes when that one ended.
-    Waits,
+    /// Everything went out: the export stays for `Limits::after_download` from the first such download.
+    Stays,
     /// The download stopped before the end: the export stays.
     Kept,
-    /// The download stopped before the end, and its owner had deleted the export meanwhile: it is gone.
+    /// Its owner had deleted the export meanwhile: it is gone.
     Dropped,
 }
 
@@ -1164,8 +1164,8 @@ pub struct Package {
 
 /// One download of a finished export on its way: the files are handed out piece by piece, and
 /// when the download ends (the answer is dropped, however that came) it is written down what
-/// became of it. **The export is deleted with the download that took everything**; one that
-/// stopped half way leaves it as it was.
+/// became of it. **The export is deleted `Limits::after_download` after the first download that
+/// took everything** (`due`); one that stopped half way leaves it as it was.
 pub struct Reading {
     exports: Arc<Exports>,
     job: Arc<Job>,
@@ -1241,9 +1241,8 @@ impl Drop for Reading {
         drop(self.file.take());
         let whole = self.out >= self.length;
         let detail = match self.exports.read_ended(&self.job, whole) {
-            Fetched::Deleted if !whole => format!("{}: the download stopped after {} of {}; the export was deleted, as another download had taken all of it", self.job.name, size_text(self.out), size_text(self.length)),
-            Fetched::Deleted => format!("{}: {}; the export was deleted from the service", self.job.name, size_text(self.length)),
-            Fetched::Waits => format!("{}: {}; the export is deleted when another download of it has ended", self.job.name, size_text(self.length)),
+            Fetched::Stays => format!("{}: {}; the export is deleted {} minutes after its first download", self.job.name, size_text(self.length), self.exports.limits.after_download.as_secs() / 60),
+            Fetched::Dropped if whole => format!("{}: {}; the export was deleted by its owner meanwhile", self.job.name, size_text(self.length)),
             Fetched::Kept => format!("{}: the download stopped after {} of {}; the export is kept", self.job.name, size_text(self.out), size_text(self.length)),
             Fetched::Dropped => format!("{}: the download stopped after {} of {}; the export was deleted by its owner meanwhile", self.job.name, size_text(self.out), size_text(self.length)),
         };
@@ -1560,30 +1559,26 @@ impl Exports {
         job
     }
 
-    /// A download ended. After the one that took everything the export goes, with its files, as
-    /// soon as nobody reads it any more; so does one its owner deleted while it was read.
+    /// A download ended. The first that took everything is written down with its time: the export
+    /// goes `Limits::after_download` later (`due`). One its owner deleted while it was read goes,
+    /// with its files, as soon as nobody reads it any more.
     fn read_ended(self: &Arc<Self>, job: &Arc<Job>, whole: bool) -> Fetched {
-        let goes = {
-            let mut jobs = self.jobs.lock().unwrap();
-            if whole {
-                job.fetched.store(true, Ordering::SeqCst);
+        let (dropped, goes) = {
+            let _jobs = self.jobs.lock().unwrap();
+            let dropped = job.dropped.load(Ordering::SeqCst);
+            if whole && !dropped {
+                job.fetched.lock().unwrap().get_or_insert_with(Utc::now);
             }
             let readers = job.readers.fetch_sub(1, Ordering::SeqCst) - 1;
-            let goes = readers == 0 && (job.fetched.load(Ordering::SeqCst) || job.dropped.load(Ordering::SeqCst));
-            // Deleted by its owner meanwhile: another export is never taken for it.
-            if goes && jobs.get(&job.id).is_some_and(|j| Arc::ptr_eq(j, job)) {
-                jobs.remove(&job.id);
-            }
-            goes
+            (dropped, dropped && readers == 0)
         };
+        // Its owner deleted it: it goes with the last download, this one or one still on its way.
         if goes {
             self.forget_soon(job.id);
         }
-        match (goes && job.fetched.load(Ordering::SeqCst), whole) {
-            (true, _) => Fetched::Deleted,
-            (false, true) => Fetched::Waits,
-            // Its owner deleted it: it goes with the last download, this one or one still on its way.
-            (false, false) if job.dropped.load(Ordering::SeqCst) => Fetched::Dropped,
+        match (dropped, whole) {
+            (true, _) => Fetched::Dropped,
+            (false, true) => Fetched::Stays,
             (false, false) => Fetched::Kept,
         }
     }
@@ -1651,7 +1646,9 @@ impl Exports {
         ![folder, part, note].iter().any(|p| p.exists())
     }
 
-    /// Exports that ended longer ago than they are kept go, with their files. They are looked at
+    /// Exports that ended longer ago than they are kept go, with their files, and those whose first
+    /// whole download is `Limits::after_download` ago (a download on its way is finished first: the
+    /// next tidy takes the export). They are looked at
     /// and taken out of the list while it is held, as `read` counts its readers: a download that
     /// begins then finds the export gone, never its files deleted under it.
     pub async fn tidy(self: &Arc<Self>, now: DateTime<Utc>) {
@@ -1664,7 +1661,9 @@ impl Exports {
         let keep = chrono::Duration::from_std(self.limits.keep).unwrap_or(chrono::Duration::hours(24));
         let old: Vec<Uuid> = {
             let mut jobs = self.jobs.lock().unwrap();
-            let old: Vec<Uuid> = jobs.values().filter(|j| j.readers.load(Ordering::SeqCst) == 0 && j.status.lock().unwrap().ended.is_some_and(|ended| now - ended >= keep)).map(|j| j.id).collect();
+            let after = chrono::Duration::from_std(self.limits.after_download).unwrap_or(chrono::Duration::minutes(10));
+            let over = |j: &Job| j.status.lock().unwrap().ended.is_some_and(|ended| now - ended >= keep) || j.fetched.lock().unwrap().is_some_and(|at| now - at >= after);
+            let old: Vec<Uuid> = jobs.values().filter(|j| j.readers.load(Ordering::SeqCst) == 0 && over(j)).map(|j| j.id).collect();
             for id in &old {
                 jobs.remove(id);
             }
@@ -2817,7 +2816,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_download_that_took_the_whole_file_deletes_the_export_and_one_that_stopped_keeps_it() {
+    async fn an_export_stays_ten_minutes_after_the_download_that_took_the_whole_file_and_one_that_stopped_keeps_it() {
         let b = bench(crate::live::Limits::default()).await;
         let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
         let exports = Exports::with(b.live.clone(), folder.clone(), Limits::default());
@@ -2837,31 +2836,42 @@ pub(crate) mod tests {
         let said = entries();
         assert!(said.len() == 1 && !said[0].success && said[0].detail == format!("Front door: the download stopped after {} of {size}; the export is kept", size_text(out)), "{said:?}");
 
-        // Two at once: the one that ends first takes nothing away from under the other, and the export goes with the last.
-        let (first, second) = (open("Ann", &job).await.unwrap(), open("Ann", &job).await.unwrap());
-        let zip = all_of(first).await;
+        // One that was never downloaded whole is not touched by what follows.
+        let waiting = exports.plant("ann", CAMERA, "Back door", b"0123456789");
+        assert!(job.json()["downloaded"].is_null());
+
+        // The whole file, twice: the export stays in the list with its files, and can be downloaded again. One entry a download.
+        let zip = all_of(open("Ann", &job).await.unwrap()).await;
         assert!(zip.len() as u64 == length && unzip(&zip)[1].1 == bytes);
-        assert_eq!((exports.list("ann").len(), files(&job.id)), (1, 2));
-        assert!(all_of(second).await == zip);
-        until("the files of the export that was downloaded are deleted", || files(&job.id) == 0).await;
-        assert_eq!((exports.list("ann").len(), files(&job.id), exports.file("ann", &id).is_none()), (0, 0, true));
+        let first = DateTime::from_timestamp_millis(job.json()["downloaded"].as_i64().unwrap()).unwrap();
+        assert_eq!((exports.list("ann").len(), files(&job.id), exports.file("ann", &id).is_some()), (2, 2, true));
+        assert!(all_of(open("Ann", &job).await.unwrap()).await == zip);
         let said = entries();
         assert_eq!(said.len(), 3);
-        assert!(said.iter().any(|e| e.success && e.detail == format!("Front door: {size}; the export is deleted when another download of it has ended")), "{said:?}");
-        assert!(said.iter().any(|e| e.success && e.detail == format!("Front door: {size}; the export was deleted from the service")), "{said:?}");
-        // Deleting is the download's own: no entry "Export deleted" beside it.
+        assert_eq!(said.iter().filter(|e| e.success && e.detail == format!("Front door: {size}; the export is deleted 10 minutes after its first download")).count(), 2, "{said:?}");
+        // The ten minutes count from the first of them, and a second download does not begin them anew.
+        assert_eq!(job.json()["downloaded"].as_i64(), Some(first.timestamp_millis()));
+        exports.tidy(first + chrono::Duration::seconds(599)).await;
+        assert_eq!((exports.list("ann").len(), files(&job.id)), (2, 2));
+        // A download that is on its way when they are over is finished first; then the export goes, with its files.
+        let mut late = open("Ann", &job).await.unwrap();
+        begun(&mut late).await;
+        exports.tidy(first + chrono::Duration::seconds(601)).await;
+        assert_eq!((exports.list("ann").len(), files(&job.id)), (2, 2));
+        while let Some(piece) = late.piece().await { piece.unwrap(); }
+        drop(late);
+        exports.tidy(first + chrono::Duration::seconds(601)).await;
+        assert_eq!((exports.list("ann").len(), files(&job.id), exports.file("ann", &id).is_none()), (1, 0, true));
+        assert!(open("Ann", &job).await.is_none());
+        // The one that waits for its download is still there; it goes as it did, after its day.
+        assert!(exports.file("ann", &waiting.id.to_string()).is_some() && files(&waiting.id) == 2);
+        // Going by itself is no entry "Export deleted", as an export that goes after its day has none.
         assert!(!b.store.audit_page("", 0, 50).0.iter().any(|e| e.action == "Export deleted"));
 
-        // A file that something else holds open cannot be deleted on Windows: the export is off the list all the same, and the file goes with the next tidy.
-        let held = exports.plant("ann", CAMERA, "Back door", b"0123456789");
-        let holder = { use std::os::windows::fs::OpenOptionsExt; std::fs::OpenOptions::new().read(true).share_mode(1).open(exports.files_of(held.id).join("0")).unwrap() };
-        assert_eq!(unzip(&all_of(open("Ann", &held).await.unwrap()).await)[1].1, b"0123456789");
-        assert!(exports.list("ann").is_empty() && exports.files_of(held.id).join("0").exists());
-        until("the files that could not be deleted are kept for the tidy", || exports.left.lock().unwrap().contains(&held.id)).await;
-        assert!(exports.files_of(held.id).join("0").exists());
-        drop(holder);
-        exports.tidy(Utc::now()).await;
-        assert_eq!(files(&held.id), 0);
+        // Downloaded and then deleted by hand: gone at once.
+        assert_eq!(unzip(&all_of(open("Ann", &waiting).await.unwrap()).await)[1].1, b"0123456789");
+        assert!(exports.remove("ann", &waiting.id.to_string()).await.is_some());
+        assert!(exports.list("ann").is_empty() && files(&waiting.id) == 0);
 
         // Deleted by its owner while it is downloaded: the download gets all of it, and nothing is left.
         let going = exports.plant("ann", CAMERA, "Side door", &bytes);
@@ -3434,9 +3444,9 @@ pub(crate) mod tests {
             assert!(note.contains(&format!("{}  {name}\r\n", sha(data))), "{note}");
         }
         assert!(note.contains("Cameras: Front door, front door\r\n") && note.contains("Reason: Incident 42\r\n") && note.contains("Exported by: ann\r\n") && note.contains("Format: MP4, the cameras' own video (H.264), not coded again"), "{note}");
-        // Activity names the format and the cameras; the download took everything, so the export is gone.
-        // It leaves the list first; its files go on a thread after that.
-        until("the export and its files are gone", || exports.list("ann").is_empty() && !folder.join(job.id.to_string()).exists()).await;
+        // Activity names the format and the cameras; the download took everything, and the export stays for its ten minutes.
+        until("the download is written down", || exports.list("ann").first().is_some_and(|j| j["downloaded"].is_i64())).await;
+        assert!(folder.join(job.id.to_string()).exists());
         // The entry is written after the export says it is done.
         until("the entry is written", || b.store.audit_page("Export created", 0, 10).1 > 0).await;
         let created = &b.store.audit_page("Export created", 0, 10).0[0];

@@ -453,7 +453,8 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   days (`certificate::renew_self_signed`) and checks the report folder. The hourly part does not need a
   connection to Milestone (`hourly`, `tidy_tasks`).
 - **Exports (`export.rs`)**: at most 2 jobs write at once and one per user, each over its own playback
-  connection. A job that panics ends as failed. A stopped job deletes what it wrote 1 s after the stop
+  connection. A finished export goes with the tidy of every half minute (`api::keep_tidy`, which ends with the service): 24 hours
+  after it was written, or 10 minutes after the first download that took all of it (6.13), never under a download. A job that panics ends as failed. A stopped job deletes what it wrote 1 s after the stop
   (`SETTLE`): a write already on its way on a blocking thread can make `<id>.part` anew, so what is
   left then goes into `left`; for ten minutes every tidy deletes such leftovers (`stopped`; not counted
   against `exportsMaxTotalGb` meanwhile).

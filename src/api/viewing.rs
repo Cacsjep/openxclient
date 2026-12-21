@@ -1106,7 +1106,7 @@ pub(crate) const NO_EXPORT: &str = "Milestone does not allow you to export the r
 /// `GET /api/exports`: the user's own exports, running and finished, and what an export may hold.
 pub async fn exports(State(app): State<App>, Extension(me): Extension<Me>) -> R {
     let l = &app.exports.limits;
-    Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600 } })))
+    Ok(Json(json!({ "exports": app.exports.list(&me.user), "limits": { "minutes": l.span_ms / 60_000, "bytes": l.bytes, "cameras": l.cameras, "stills": l.stills, "every": crate::export::EVERY_S, "running": l.running, "runningPerUser": l.running_per_user, "totalBytes": l.total_bytes, "keptHours": l.keep.as_secs() / 3600, "keptMinutesAfterDownload": l.after_download.as_secs() / 60 } })))
 }
 
 /// `POST /api/exports` `{cameras, from, to, format, every, sound}`: writes the recordings of the cameras

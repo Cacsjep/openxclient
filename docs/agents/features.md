@@ -191,7 +191,7 @@ hardware to another recording server and of hot standby.
 - Everything of OpenXClient's own is for administrators only, reading included (5.4), but the dashboards shared with a user.
 - A dashboard is shared by Milestone roles; a user who is in a role only through a Windows group does not see it (4.5).
 - Exports: one per user at a time; video with the sound of the cameras' microphones, or still images, of at most 16 cameras and 24
-  hours, files of at most 2 GiB; kept until downloaded, 24 hours at most; downloadable once, and a
+  hours, files of at most 2 GiB; kept until ten minutes after its first whole download, 24 hours at most; a
   download given up at its very end (or of a small file) counts as taken; an export whose camera
   permission was withdrawn stays listed but is not downloaded; no XProtect format, signature, password,
   AVI, burnt-in timestamps or cameras side by side (6.13).

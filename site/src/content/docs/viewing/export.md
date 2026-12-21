@@ -72,7 +72,8 @@ of the export says which camera was left out and why. With one camera the export
 
 Each row shows the cameras, the span, the format, the codec (or the number of pictures) and the size. An export
 that is being written has a bar and **Stop…**; a finished one **Download** and **Delete…**; a failed one says
-why. Only you see, download and delete your exports; an administrator too sees only their own.
+why. Only you see, download and delete your exports; an administrator too sees only their own. A downloaded
+export stays in the list for 10 minutes, in case the download went wrong, and is then deleted; its row says when.
 
 A download is handed out only while you may still export every camera of it. When the permission was taken
 away, the export stays in your list so you can delete it.
@@ -87,8 +88,8 @@ away, the export stays in your list so you can delete it.
 | Still images in one export | 10,000 |
 | At once | One export per person, two for the whole service |
 | In your list | 10 exports |
-| Kept | Until it is downloaded, for 24 hours at most; then the files are deleted |
-| All exports of everybody together | 20 GB, one room shared by all users (an administrator who needs more [raises the setting](../../help/limits/#video)). An export leaves it when it is downloaded or deleted, or after its 24 hours. An export that reaches it ends there and says up to which moment it has the recordings. |
+| Kept | For 10 minutes after you downloaded it, so that a download that went wrong can be repeated, and for 24 hours at most; then the files are deleted |
+| All exports of everybody together | 20 GB, one room shared by all users (an administrator who needs more [raises the setting](../../help/limits/#video)). An export leaves it 10 minutes after it was downloaded, when it is deleted, or after its 24 hours. An export that reaches it ends there and says up to which moment it has the recordings. |
 | Free space on the disk of the service | Nothing is exported while less than 2 GB are free |
 
 When a limit stands in the way, the page says which, for example "An export of yours is being written already.
@@ -112,7 +113,7 @@ Wait until it is done, or stop it."
 ### What is written down
 
 Activity has one entry per export with your name, the cameras, the format, the span and the size: "Export
-created", "Export failed" or "Export cancelled", and later "Export downloaded" (it says that the export was
-deleted with it, that it is deleted when another download of it has ended, or that the download stopped before
+created", "Export failed" or "Export cancelled", and later "Export downloaded" (it says that the export is
+deleted 10 minutes after its first download, or that the download stopped before
 the end and the export is kept) or "Export deleted"
 (deleted without a download).

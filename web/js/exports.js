@@ -2,7 +2,7 @@
 // service (src/export.rs) as MP4 or Matroska files with the cameras' own video, or as still
 // images, and the list of the user's exports with how far each is. An export runs in the
 // service: the list can be closed and the page left while it is written. A finished export waits
-// for its download (one ZIP with export.txt): the service deletes it when all of it went out.
+// for its download (one ZIP with export.txt): the service deletes it ten minutes after all of it went out.
 import { h, fill, svg, keep, kept, toast, bytes, dated } from './util.js';
 import { get, post, del } from './api.js';
 import { formDialog, confirmDialog, momentField, cameraTicks } from './ui.js';
@@ -32,11 +32,11 @@ const DOWNLOAD = svg('M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z');
  */
 export function exportsCenter() {
   let list = [];
-  let limits = { minutes: 1440, bytes: 2 * 1024 ** 3, cameras: 16, every: [1, 5, 10, 30, 60], keptHours: 24 };
+  let limits = { minutes: 1440, bytes: 2 * 1024 ** 3, cameras: 16, every: [1, 5, 10, 30, 60], keptHours: 24, keptMinutesAfterDownload: 10 };
   let dead = false;
   let timer = null;
   let dialog = null; // the open list: { rows, paint }
-  const fetching = new Map(); // exports whose download was begun here: id → name. The service deletes one when its whole file went out.
+  const fetching = new Map(); // exports whose download was begun here: id → name, until the service says that its whole file went out
   const count = h('span', { class: 'vw-exp-n', hidden: true });
   const button = h('button', { class: 'pill icon vw-exp', type: 'button', hidden: true, 'aria-label': 'Exports', 'data-tip': 'Exports', onclick: () => open(),
     prop: { innerHTML: DOWNLOAD } });
@@ -65,11 +65,12 @@ export function exportsCenter() {
       if (before.get(j.id) !== 'running' || j.state === 'running' || dialog) continue;
       if (j.state === 'done') toast(`The export of ${j.name} is ready.`, { kind: 'ok' }); else toast(`The export of ${j.name} failed: ${dated(j.text)}`, { kind: 'bad' });
     }
-    // A download that was begun here and whose export is gone: the service deleted it with the download. Said once; its row goes by itself.
+    // A download that was begun here and took the whole file: the service says so (`downloaded`). Said once; the row stays until the service deletes the export.
     for (const [id, name] of fetching) {
-      if (list.some((j) => j.id === id)) continue;
+      const j = list.find((x) => x.id === id);
+      if (j && !j.downloaded) continue;
       fetching.delete(id);
-      toast(`Downloaded the export of ${name}. It is deleted from the service.`, { kind: 'ok' });
+      if (j) toast(`Downloaded the export of ${name}. It stays here for ${limits.keptMinutesAfterDownload} minutes, then it is deleted from the service.`, { kind: 'ok' });
     }
     paintButton();
     dialog?.paint();
@@ -92,7 +93,7 @@ export function exportsCenter() {
     } }, label);
     const what = `the export of ${j.name}`;
     const stop = () => act('Stop…', 'What was written so far is deleted.', `Stop ${what}?`, 'Stop export', `Stopped ${what}`, 'running');
-    const remove = (label) => act(label, j.state === 'done' ? 'The file is deleted from the service without having been downloaded.' : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
+    const remove = (label) => act(label, j.state === 'done' ? (j.downloaded ? 'The file is deleted from the service.' : 'The file is deleted from the service without having been downloaded.') : 'It is taken off the list.', `Delete ${what}?`, 'Delete export', `Deleted ${what}`);
     // The browser downloads by itself; asked first, so that a refusal (the camera's Export permission was taken away, the file is gone) is a sentence and not a page of the browser.
     const download = async (e) => {
       if (e.currentTarget.dataset.ok) { delete e.currentTarget.dataset.ok; return; }
@@ -116,7 +117,8 @@ export function exportsCenter() {
         h('ak-progress', { label: `Export of ${j.name}`, value: Math.round(j.progress * 100) })), stop());
     }
     if (j.state === 'done') {
-      return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub warn' }, dated(j.text)) : null),
+      return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), j.text ? h('span', { class: 'sub warn' }, dated(j.text)) : null,
+        j.downloaded ? h('span', { class: 'sub' }, `Downloaded. Deleted from the service at ${clockText(j.downloaded + limits.keptMinutesAfterDownload * 60000)}.`) : null),
         remove('Delete…'), h('a', { class: 'pill tiny primary', href: `api/exports/${j.id}/file`, download: j.file, onclick: download }, 'Download'));
     }
     return h('div', { class: 'row vw-exp-row', dataset: { id: j.id } }, h('span', { class: 'grow' }, h('span', { class: 'title' }, j.name), h('span', { class: 'sub' }, about), h('span', { class: 'sub bad' }, dated(j.text))), remove('Delete…'));
@@ -129,9 +131,9 @@ export function exportsCenter() {
     let key = '';
     const paint = () => {
       // Only what changed is built anew, so that a button that is being pressed stays under the pointer.
-      const now = list.map((j) => `${j.id}|${j.state}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
+      const now = list.map((j) => `${j.id}|${j.state}|${j.downloaded || ''}|${j.bytes}|${Math.round(j.progress * 100)}`).join('\n');
       if (now === key) return;
-      const stays = list.length === rows.children.length && list.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|`));
+      const stays = list.length === rows.children.length && list.every((j, i) => rows.children[i].dataset?.id === j.id && key.includes(`${j.id}|${j.state}|${j.downloaded || ''}|`));
       key = now;
       if (stays) {
         list.forEach((j, i) => { const bar = rows.children[i].querySelector('ak-progress'); if (bar) { bar.value = Math.round(j.progress * 100); const sub = rows.children[i].querySelector('.sub'); if (sub) sub.textContent = aboutText(j); } });
