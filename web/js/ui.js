@@ -259,9 +259,10 @@ export async function working(text, job, said = '', key = text) {
  * `items` with `name(item)` and `job(item)`; `after()` runs once at the end (reading the tree
  * again) while the dialog still stands. It can be stopped: what is in work is finished, the rest
  * is left. What failed is listed, and then the dialog stays until it is closed. Resolves to
- * { done, failed: [{ item, error }], left } when it closes.
+ * { done, failed: [{ item, error }], left } when it closes. `stop()` is asked before each item:
+ * true ends it as the button does (the page it worked for is gone).
  */
-export function progressDialog({ title, items, name, job, after = null, doing = '' }) {
+export function progressDialog({ title, items, name, job, after = null, doing = '', stop: gone = () => false }) {
   return new Promise((resolve) => {
     const done = [];
     const failed = [];
@@ -286,7 +287,7 @@ export function progressDialog({ title, items, name, job, after = null, doing = 
     document.body.append(d);
     d.open();
     (async () => {
-      for (let i = 0; i < items.length && !stopped; i++) {
+      for (let i = 0; i < items.length && !stopped && !gone(); i++) {
         line.textContent = `${i + 1} of ${items.length} · ${doing ? `${doing} ` : ''}${name(items[i])}`;
         try { await job(items[i]); done.push(items[i]); } catch (e) {
           failed.push({ item: items[i], error: e.message });

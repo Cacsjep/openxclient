@@ -315,6 +315,12 @@ Rules and alarm definitions in detail:
 - Role editor: while a save of device permissions runs, a tick made is put back and Save does nothing a
   second time. A save that did not get through everything says how many changes were not saved and
   keeps them marked; nothing is said to be saved when nothing was sent.
+- Role editor, **ticking a whole column** (a press on a column head of Devices or Items) first reads what is set on every shown
+  device that is not read yet, one paced request each (one a second for the whole service, 6.5; `ownAll`). Up to 10 are read at
+  once (a toast says how long above 3); more are asked about first ("Read what is set on 3,000 cameras?" with the time, button
+  Read) and read behind `progressDialog`, which can be stopped. The reading ends when the tab or the page is left. Read to the
+  end, the column is ticked; otherwise (declined, stopped, a failure) what was read stays read, nothing is ticked or marked
+  changed, and Save does not wait for it.
 - Role editor, **a save writes only what was changed in the page that saves**. General: the page sends the role as it is to be
   and, as `read`, the role as it had read it (`PUT roleeditor/roles/{id}`); the service (`RoleWrite::of`, `milestone.rs`) PATCHes
   only the properties that differ between the two and runs `SetClientProfile` / `SetClientTimeProfile` only for a profile that
