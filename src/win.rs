@@ -18,6 +18,24 @@ struct Blob {
 const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
 const CRYPTPROTECT_LOCAL_MACHINE: u32 = 0x4;
 
+#[link(name = "ws2_32")]
+extern "system" {
+    fn setsockopt(socket: usize, level: i32, name: i32, value: *const u8, len: i32) -> i32;
+}
+
+/// Asks Windows to give the address this socket is bound to next to this socket alone
+/// (`SO_EXCLUSIVEADDRUSE`): set before the bind, no other socket can be bound to the same port on the
+/// same or a more specific address, whoever asks and with whatever options.
+pub fn exclusive_address(socket: &impl std::os::windows::io::AsRawSocket) -> std::io::Result<()> {
+    const SOL_SOCKET: i32 = 0xffff;
+    // winsock2.h: ((int)(~SO_REUSEADDR)), and SO_REUSEADDR is 4.
+    const SO_EXCLUSIVEADDRUSE: i32 = !4;
+    let on: i32 = 1;
+    // The socket is open as long as it is borrowed, and the value is four bytes that live through the call.
+    let said = unsafe { setsockopt(socket.as_raw_socket() as usize, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (&on as *const i32).cast(), std::mem::size_of::<i32>() as i32) };
+    if said == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
 #[link(name = "crypt32")]
 extern "system" {
     fn CryptProtectData(data: *const Blob, description: *const u16, entropy: *const Blob, reserved: *mut c_void, prompt: *mut c_void, flags: u32, out: *mut Blob) -> i32;
