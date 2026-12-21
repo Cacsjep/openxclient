@@ -758,8 +758,12 @@ async function hardwareFacts(id) {
  */
 export async function removeHardware(ids, { done = () => {} } = {}) {
   ids = [...new Set([].concat(ids))];
-  let all;
-  try { all = await Promise.all(ids.map(hardwareFacts)); } catch (e) { toast(e.message, { kind: 'bad' }); return; }
+  // Four at a time, in the order asked for. The first that cannot be read ends it, and so does who signs out meanwhile.
+  const [all, who] = [new Array(ids.length), S.user];
+  let unread = null;
+  await pool(ids.map((_, i) => i), 4, async (i) => { try { all[i] = await hardwareFacts(ids[i]); } catch (e) { unread ||= e; } }, () => {}, () => !!unread || S.user !== who);
+  if (S.user !== who) return;
+  if (unread) { toast(unread.message, { kind: 'bad' }); return; }
   const one = all.length === 1 ? all[0] : null;
   const rows = all.map((x) => h('div', { class: 'row' }, h('span', { class: 'cut start' }, icon('chip', 'go')),
     h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name), h('span', { class: 'sub' }, [x.address, x.parts.length ? x.parts.map(([k, list]) => plural(list.length, k.one)).join(', ') : 'no devices'].filter(Boolean).join(' · ')))));
