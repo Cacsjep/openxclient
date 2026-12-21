@@ -665,10 +665,19 @@ impl Statistics {
         rows.collect()
     }
 
+    /// The series under `prefix` that have a state at all: a camera has one of them beside a dozen of figures, and only
+    /// these are asked for their changes.
+    fn with_states(c: &Connection, prefix: &str) -> rusqlite::Result<Vec<(i64, String, String)>> {
+        let mut q = c.prepare_cached("SELECT id, key, label FROM series WHERE key >= ?1 AND key < ?2 AND EXISTS (SELECT 1 FROM states WHERE states.series = series.id) ORDER BY key")?;
+        let end = format!("{prefix}\u{10ffff}");
+        let rows = q.query_map(params![prefix, end], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+
     /// The changes of every state series under `prefix` within the range, each with the last one before it.
     fn states_of(c: &Connection, prefix: &str, from: i64, to: i64) -> rusqlite::Result<Vec<Entity>> {
         let mut out = vec![];
-        for (id, key, label) in Self::series(c, prefix)? {
+        for (id, key, label) in Self::with_states(c, prefix)? {
             let mut q = c.prepare_cached("SELECT t, v FROM states WHERE series = ?1 AND t >= (SELECT COALESCE(MAX(t), 0) FROM states WHERE series = ?1 AND t <= ?2) AND t < ?3 ORDER BY t")?;
             let changes: Vec<(i64, String)> = q.query_map(params![id, from, to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
             if !changes.is_empty() {
@@ -1545,6 +1554,33 @@ mod tests {
         let db = s.lock();
         let all = Statistics::states_of(db.conn.as_ref().unwrap(), "cam:", t0, t0 + 3 * SERIES_FOR).unwrap();
         assert_eq!(all[0].2, vec![(t0, "on".to_string()), (t0 + 2 * SERIES_FOR + 30, "gone".to_string())]);
+    }
+
+    #[test]
+    fn only_the_series_that_have_a_state_are_asked_for_their_changes_and_the_answer_is_the_same() {
+        let s = temp("states-asked");
+        let t0 = 1_800_000_000;
+        let figures = || (0..3).flat_map(|k| ["fps", "bps", "asked", "s:1.fps"].map(|end| point(&format!("cam:{k}.{end}"), false, 1.0))).chain([point("svc.people", true, 1.0)]).collect::<Vec<_>>();
+        let states = |list: &[(&str, &str)]| Some(list.iter().map(|(k, v)| (k.to_string(), format!("name of {k}"), v.to_string())).collect());
+        s.write(t0, Sample { points: figures(), states: states(&[("cam:0", "on"), ("cam:1", "off"), ("rs:r", "on")]) });
+        s.write(t0 + 30, Sample { points: figures(), states: states(&[("cam:0", "off"), ("cam:1", "off"), ("rs:r", "on")]) });
+        let db = s.lock();
+        let c = db.conn.as_ref().unwrap();
+        let keys = |list: Vec<(i64, String, String)>| list.into_iter().map(|(_, key, _)| key).collect::<Vec<_>>();
+        // Twelve series of figures and two of states under "cam:": the two are asked.
+        assert_eq!(keys(Statistics::series(c, "cam:").unwrap()).len(), 14);
+        assert_eq!(keys(Statistics::with_states(c, "cam:").unwrap()), ["cam:0", "cam:1"]);
+        assert_eq!(keys(Statistics::with_states(c, "rs:").unwrap()), ["rs:r"]);
+        assert_eq!(keys(Statistics::with_states(c, "svc.").unwrap()), Vec::<String>::new());
+        // And the answer is what asking every series gives.
+        let asked_of_all: Vec<Entity> = Statistics::series(c, "cam:").unwrap().into_iter().filter_map(|(id, key, label)| {
+            let mut q = c.prepare("SELECT t, v FROM states WHERE series = ?1 ORDER BY t").unwrap();
+            let changes: Vec<(i64, String)> = q.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+            (!changes.is_empty()).then_some((key, label, changes))
+        }).collect();
+        let all = Statistics::states_of(c, "cam:", t0, t0 + 100).unwrap();
+        assert_eq!(all, asked_of_all);
+        assert_eq!(all, vec![("cam:0".to_string(), "name of cam:0".to_string(), vec![(t0, "on".to_string()), (t0 + 30, "off".to_string())]), ("cam:1".to_string(), "name of cam:1".to_string(), vec![(t0, "off".to_string())])]);
     }
 
     #[test]
