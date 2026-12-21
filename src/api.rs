@@ -1590,7 +1590,7 @@ async fn set_own_password(app: App, name: String, password: zeroize::Zeroizing<S
     let cleared = service.update_basic_user(&sid, &json!({ "forcePasswordChange": false })).await.map_err(ApiError::from);
     let said = if cleared.is_ok() { format!("{name}; new password at the next sign-in: on -> off (password changed)") } else { format!("{name} (password changed, but Milestone still asks for a new one)") };
     note(&app, &name, "Basic user updated", &said, &cleared);
-    app.conn.invalidate();
+    // No `invalidate`: a password and the wish for a new one are in nothing that is kept (2.9).
     cleared.map_err(|mut e| {
         e.1["error"] = json!(format!("The new password is set, but Milestone still asks for another one. {}", e.1["error"].as_str().unwrap_or_default()));
         e
@@ -4973,8 +4973,10 @@ mod tests {
         // Milestone's reason is said, without the password it repeats, and the fields stay.
         let (status, said, _) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "Weak-Secret-8820")).await;
         assert!(status == 400 && said["newPassword"] == true && said["error"].as_str().unwrap().contains("too weak") && !said.to_string().contains("8820"), "{status} {said}");
+        let read_at = app.conn.changes();
         let (status, said, cookie) = ask_cookie(at, "POST", "/api/login", &json, &ask_with("sub", "expired", "Fresh-Secret-8821")).await;
         assert!(status == 200 && said["user"] == "sub" && cookie.is_some(), "{status} {said}");
+        assert_eq!(app.conn.changes(), read_at, "a new password of one's own is in nothing that is kept: nothing is read again for it");
         assert_eq!(*fake.written.lock().unwrap(), [json!(["service", "basicUsers/s-sub?task=ChangePasswordBasicUser", { "password": "Fresh-Secret-8821" }]), json!(["service", "basicUsers/s-sub", { "forcePasswordChange": false }])]);
         let entries: Vec<(String, String, bool)> = app.store.audit_page("Basic user updated", 0, 5).0.into_iter().map(|a| (a.user, a.detail, a.success)).collect();
         assert_eq!(entries[0], ("sub".into(), "sub; new password at the next sign-in: on -> off (password changed)".into(), true));

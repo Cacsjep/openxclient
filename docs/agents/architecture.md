@@ -644,6 +644,9 @@ downloaded" with the options and the size.
 Everything that holds an older state, in the service and in the page. **Whatever keeps something new gets a row.**
 "changes" is `Conn::changes`: every `invalidate()` counts it up (a write to Milestone through the service, a
 configuration change Milestone announces, a new connection), and a copy read at a lower count is read again.
+One counter for all of them: a notice of Milestone is taken as "something changed" (what a notice of a storage
+names is not measured, 6.18), so every copy is read again after any of them. A write that changes nothing any
+copy holds does not call it: a user's own new password at the sign-in (`set_own_password`).
 
 | Service | Key | Kept | Forgotten by |
 | --- | --- | --- | --- |
