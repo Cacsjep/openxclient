@@ -60,7 +60,7 @@ pub struct Pace {
     pub idle: Duration,
     /// The last picture of a recording stands for this long; after it the camera has no recording.
     pub gap_ms: i64,
-    /// A recording server gets this long to answer `goto`.
+    /// A recording server may say nothing for this long after `goto`, and between the pictures of its answer.
     pub answer: Duration,
     /// At the end of the recordings a playing view looks for new ones this often.
     pub edge: Duration,
@@ -583,17 +583,19 @@ impl Cell {
                     Err(why) => return Ended::Failed("error", why),
                 };
                 let answer = tokio::select! {
-                    answer = tokio::time::timeout(pace.answer, client.group(id)) => answer,
+                    answer = client.group(id, pace.answer) => answer,
                     // A newer time: the answer to this one is not waited for.
                     changed = self.clock.changed() => if changed.is_ok() { continue } else { return Ended::Closed },
                     _ = self.out.closed() => return Ended::Closed,
                 };
                 let answer = match answer {
-                    Ok(Ok(answer)) => answer,
+                    Ok(Some(answer)) => answer,
+                    // Nothing came at all: what a recording server says of a time without recordings.
+                    Ok(None) => return Ended::Problem("empty", "This camera has no recordings.".into(), recheck),
                     // Asking again brings the same group: looked at again as seldom as what changes slowly.
-                    Ok(Err(why)) if why == imageserver::too_large() => return Ended::Problem("error", why, recheck),
-                    Ok(Err(why)) => return Ended::Failed("error", why),
-                    Err(_) => return Ended::Problem("empty", "This camera has no recordings.".into(), recheck),
+                    Err(why) if why == imageserver::too_large() => return Ended::Problem("error", why, recheck),
+                    // Also a group that stopped in the middle (`imageserver::SILENT`).
+                    Err(why) => return Ended::Failed("error", why),
                 };
                 // Before any picture of the group: its mask. A group without the header keeps the
                 // mask told before; the first one without, what Config REST stores.
@@ -1678,6 +1680,24 @@ mod tests {
         say(&mut ws, &json!({ "type": "seek", "time": 60_000 }).to_string()).await;
         until(&mut ws, |v| v["picture"].as_u64().is_some_and(|t| t >= 60_000)).await;
         assert!(asked.elapsed() < Duration::from_secs(2), "{:?}", asked.elapsed());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_that_takes_long_is_shown_and_one_that_stops_in_the_middle_is_said_as_that_not_as_no_recordings() {
+        let b = bench(crate::live::Limits::default()).await;
+        let archive = Archive::with(b.live.clone(), Limits::default(), Pace { answer: Duration::from_millis(400), ..Pace::default() });
+        let at = served(archive.clone(), true).await;
+        // Five pictures, 150 ms apart: the group takes longer than the recording server may say nothing.
+        b.fake.set(|s| (s.recorded, s.slowly) = (RECORDED.to_vec(), Some(Duration::from_millis(150))));
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000")).await;
+        let seen = until(&mut ws, |v| v["picture"].is_u64() && v["hidden"] == false).await;
+        assert!(!seen.iter().any(|v| v["type"] == "cell" && v["state"] == "empty"), "{seen:?}");
+        ws.close(None).await.unwrap();
+        // After two pictures nothing more comes.
+        b.fake.set(|s| (s.slowly, s.stalls_at) = (None, Some(2)));
+        let mut ws = browser(at, &format!("cameras={CAMERA}&time=10000&who=other")).await;
+        let seen = until(&mut ws, |v| v["type"] == "cell" && v["state"] != "connecting").await;
+        assert_eq!(seen.last().unwrap(), &json!({ "type": "cell", "cell": 0, "state": "error", "text": imageserver::SILENT }));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

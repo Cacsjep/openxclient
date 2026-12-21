@@ -322,14 +322,15 @@ impl Feeder {
                 _ = async { match wake { Some(wake) => tokio::time::sleep_until(wake).await, None => std::future::pending().await } } => {
                     let id = client.goto(at.max(0) as u64).await.map_err(Ended::Lost)?;
                     let answer = tokio::select! {
-                        answer = tokio::time::timeout(pace.dial, client.group(id)) => answer,
+                        answer = client.group(id, pace.dial) => answer,
                         // Another time: the answer to this one is not waited for.
                         _ = playing.changed() => { playing.mark_changed(); continue }
                     };
                     let group = match answer {
-                        Ok(group) => group.map_err(Ended::Lost)?,
+                        Ok(Some(group)) => group,
+                        Err(why) => return Err(Ended::Lost(why)),
                         // A recording server says nothing of a device without recordings: silence, looked at again.
-                        Err(_) => {
+                        Ok(None) => {
                             not_before = Instant::now() + pace.recheck;
                             continue;
                         }

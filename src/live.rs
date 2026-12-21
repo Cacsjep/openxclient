@@ -2356,6 +2356,10 @@ pub(crate) mod tests {
         /// The XML of the packet of a time, when it is not the usual one.
         pub packet_xml: Option<fn(u64) -> String>,
         pub group_pictures: u64,
+        /// The pictures of a group of recordings come one by one, this long apart.
+        pub slowly: Option<Duration>,
+        /// After this many pictures of a group nothing more of it comes.
+        pub stalls_at: Option<usize>,
         /// What was asked on connections for recordings ("goto 1000", "next"), and how many are open.
         pub asked: Vec<String>,
         pub playing: usize,
@@ -2398,7 +2402,7 @@ pub(crate) mod tests {
         pub(crate) async fn start() -> Fake {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
+            let script = Arc::new(Mutex::new(Script { does: Does::Stream, mask: false, bad_header: None, no_header: false, stored: None, rest_fails: false, locked_before: 0, lost: false, quiet: false, device: (true, false, false), refuse: None, logins: 0, checks: 0, connects: vec![], connected_at: vec![], breaks: 0, lives: vec![], updates: vec![], open: 0, recorded: vec![], heard: vec![], packets: vec![], packet_xml: None, group_pictures: 5, slowly: None, stalls_at: None, asked: vec![], playing: 0, commands: vec![], ptz_fault: None, stops_fail: 0, late: None, resized_from: None, silent_after: None, refuse_update: false, looked_up: vec![] }));
             let (its_base, its_script) = (base.clone(), script.clone());
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
@@ -2570,6 +2574,8 @@ pub(crate) mod tests {
             loop {
                 let text = |tag: &str| request.split(&format!("<{tag}>")).nth(1).and_then(|rest| rest.split('<').next()).unwrap_or("").to_string();
                 let (id, method) = (text("requestid").parse::<u32>().unwrap_or(0), text("methodname"));
+                // Where the pictures of the answer end within it, when they come one by one.
+                let mut pieces: Option<(Vec<usize>, Duration, Option<usize>)> = None;
                 let out = {
                     let mut script = script.lock().unwrap();
                     if method == "connectupdate" {
@@ -2602,13 +2608,32 @@ pub(crate) mod tests {
                                 } else {
                                     let resized = script.resized_from;
                                     let packets: Vec<Vec<u8>> = (0..script.group_pictures).map(|i| video(0x000A, i == 0 || resized == Some(i), start + i * 40, &if i == 0 { h264_key(1280, 720, 400) } else if resized == Some(i) { h264_key(640, 480, 400) } else { h264_delta(100) })).collect();
-                                    group(id, prev, start, next, &script.mask_header(true), &packets)
+                                    let header = script.mask_header(true);
+                                    if script.slowly.is_some() || script.stalls_at.is_some() {
+                                        let end = b"\r\n--m01e2N864aE6895X49a7T8a01s--\r\n\r\n".len();
+                                        let ends = (1..=packets.len()).map(|n| group(id, prev, start, next, &header, &packets[..n]).len() - end).collect();
+                                        pieces = Some((ends, script.slowly.unwrap_or_default(), script.stalls_at));
+                                    }
+                                    group(id, prev, start, next, &header, &packets)
                                 }
                             }
                         }
                     }
                 };
-                if socket.write_all(&out).await.is_err() {
+                let mut written = 0;
+                for (n, end) in pieces.iter().flat_map(|(ends, _, _)| ends).enumerate() {
+                    let (_, apart, stalls_at) = pieces.as_ref().unwrap();
+                    if *stalls_at == Some(n) {
+                        let _ = Fake::block(socket, &mut seen).await;
+                        return;
+                    }
+                    if socket.write_all(&out[written..*end]).await.is_err() {
+                        return;
+                    }
+                    written = *end;
+                    tokio::time::sleep(*apart).await;
+                }
+                if socket.write_all(&out[written..]).await.is_err() {
                     return;
                 }
                 match Fake::block(socket, &mut seen).await {

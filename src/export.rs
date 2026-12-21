@@ -1889,13 +1889,15 @@ impl Exports {
     /// no answer is told apart: a recording server says nothing at all for a camera without
     /// recordings, and nothing when it is too busy, and its list of recordings tells the two apart.
     async fn answer(&self, open: &mut Opened, request: u32, first: bool, camera: &str, from: i64, nothing: String) -> Result<imageserver::Group, String> {
-        match tokio::time::timeout(self.limits.answer, open.client.group(request)).await {
-            Ok(answer) => answer,
-            Err(_) if first => {
+        // The limit is the silence allowed (`Client::group`): a long group that is still coming is waited for.
+        match open.client.group(request, self.limits.answer).await {
+            Ok(Some(answer)) => Ok(answer),
+            Err(why) => Err(why),
+            Ok(None) if first => {
                 let listed = tokio::time::timeout(self.limits.answer, self.live.recorders.sequences_around(&open.recorder, open.own.ask(), camera, from, 1, 1)).await.ok().and_then(Result::ok);
                 Err(silence(&open.recorder.name, self.limits.answer, listed.as_deref(), nothing))
             }
-            Err(_) => Err(format!("{} stopped answering in the middle of the export.", open.recorder.name)),
+            Ok(None) => Err(format!("{} stopped answering in the middle of the export.", open.recorder.name)),
         }
     }
 
@@ -2196,20 +2198,21 @@ impl Exports {
     }
 
     /// The size of the pictures a camera recorded around a time: from the parameter sets of a
-    /// key frame, or the JPEG itself. One request on a connection of its own.
-    async fn size_of(&self, job: &Job, camera: &str, at: i64) -> Option<(u32, u32)> {
-        let mut open = self.open(job, camera, Picture::Raw).await.ok()?;
-        let request = open.client.goto(at.max(0) as u64).await.ok()?;
-        let answer = tokio::time::timeout(self.limits.answer, open.client.group(request)).await.ok()?.ok()?;
+    /// key frame, or the JPEG itself. One request on a connection of its own. None where nothing says it (nothing
+    /// recorded at that time); the error is an answer that began and broke off, which is said, not passed over.
+    async fn size_of(&self, job: &Job, camera: &str, at: i64) -> Result<Option<(u32, u32)>, String> {
+        let Ok(mut open) = self.open(job, camera, Picture::Raw).await else { return Ok(None) };
+        let Ok(request) = open.client.goto(at.max(0) as u64).await else { return Ok(None) };
+        let Some(answer) = open.client.group(request, self.limits.answer).await? else { return Ok(None) };
         let mut sets = Sets::default();
-        answer.pictures.iter().find_map(|p| match p {
+        Ok(answer.pictures.iter().find_map(|p| match p {
             Event::Frame { codec: codec @ (Codec::H264 | Codec::H265 | Codec::Av1), data, .. } => {
                 sets.take(data, *codec);
                 sets.build(*codec).map(|params| (params.width, params.height))
             }
             Event::Jpeg { data, .. } => live::jpeg_size(data),
             _ => None,
-        })
+        }))
     }
 
     /// Still images of one camera: the recording server converts the picture at every interval
@@ -2218,7 +2221,7 @@ impl Exports {
     async fn stills(&self, job: &Job, camera: &str, label: &str, every: i64, dir: &Path) -> Ended {
         // As large as the camera recorded it. Measured on 2026 R2: the recording server enlarges a
         // picture to the size asked for, `allowupsizing` or not, so the size is read first.
-        let (width, height) = self.size_of(job, camera, job.from).await.unwrap_or((1920, 1080));
+        let (width, height) = self.size_of(job, camera, job.from).await.map_err(Fault::Camera)?.unwrap_or((1920, 1080));
         let mut open = self.open(job, camera, Picture::Jpeg { width, height }).await.map_err(Fault::Camera)?;
         let nothing = || format!("This camera has no recordings between {} and {}.", moment(job.from), moment(job.to));
         let mut looked = std::time::Instant::now();
@@ -2688,6 +2691,26 @@ pub(crate) mod tests {
         assert!(created.detail.starts_with("Gate: Matroska, recordings from ") && created.detail.ends_with("; reason: \"Asked by the police\""), "{}", created.detail);
         // Activity finds it by its words.
         assert_eq!(b.store.audit_page("police", 0, 10).1, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_group_that_takes_long_is_exported_and_one_that_stops_in_the_middle_fails_the_export_with_its_sentence() {
+        let b = bench(crate::live::Limits::default()).await;
+        // Five pictures, 150 ms apart: a group takes longer than the recording server may say nothing.
+        b.fake.set(|s| (s.recorded, s.slowly) = (vec![10_000, 11_000, 12_000], Some(Duration::from_millis(150))));
+        let folder = std::env::temp_dir().join(format!("oxc-export-{}", Uuid::new_v4().simple()));
+        let exports = Exports::with(b.live.clone(), folder, Limits { answer: Duration::from_millis(400), per_user: 3, ..Limits::default() });
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Gate", 10_000, 11_500)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert_eq!((status.state, status.text.as_str()), ("done", ""));
+        // After two pictures nothing more comes: said as that, for the video and for still images.
+        b.fake.set(|s| (s.slowly, s.stalls_at) = (None, Some(2)));
+        let job = exports.start("ann", own(&b.live.recorders), one(CAMERA, "Gate", 10_000, 11_500)).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert!(status.state == "failed" && status.text.ends_with(imageserver::SILENT), "{status:?}");
+        let job = exports.start("ann", own(&b.live.recorders), Order { format: Format::Stills { every_ms: 1000 }, ..one(CAMERA, "Gate", 10_000, 11_500) }).map_err(|r| r.sentence).unwrap();
+        let status = finished(&job).await;
+        assert!(status.state == "failed" && status.text.ends_with(imageserver::SILENT), "{status:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

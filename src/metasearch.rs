@@ -400,7 +400,7 @@ impl Reading<'_> {
         if self.stop.load(Ordering::Relaxed) {
             return Err(Stop::Asked);
         }
-        let late = || Stop::Broke("The recording server did not answer in time.".into());
+        let late = || Stop::Broke(imageserver::SILENT.into());
         let _line = LINES.acquire().await.map_err(|_| Stop::Closed)?;
         let mut back = timeout(ANSWER_WITHIN, metadata::Back::open(self.live, self.token, device, self.at)).await.map_err(|_| late())?.map_err(Stop::Broke)?;
         let mut word = Instant::now();
@@ -485,7 +485,7 @@ async fn search(live: &Live, token: &UserToken, plan: Plan, (from, to): (i64, i6
 /// how far back it was read.
 async fn boxes(live: &Live, token: &UserToken, device: &str, (from, to): (i64, i64)) -> Result<Value, String> {
     let until = Instant::now() + BOXES_WITHIN;
-    let late = |_| "The recording server did not answer in time.".to_string();
+    let late = |_| imageserver::SILENT.to_string();
     let _line = tokio::time::timeout_at(until, BOX_LINES.acquire()).await.map_err(late)?.map_err(|e| e.to_string())?;
     let mut back = tokio::time::timeout_at(until, metadata::Back::open(live, token, device, to + 1)).await.map_err(late)??;
     let (mut frames, mut who, mut places) = (Vec::<Value>::new(), Vec::<(String, Track)>::new(), HashMap::<String, usize>::new());
@@ -733,7 +733,7 @@ pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64) -> R
             return Err(reason.replace(&own.token, "<token>"));
         }
         let id = client.goto(u64::try_from(time).unwrap_or(0)).await?;
-        client.group(id).await
+        client.group(id, Duration::from_secs(10)).await?.ok_or_else(|| imageserver::SILENT.to_string())
     };
     let group = timeout(Duration::from_secs(10), answer).await.map_err(|_| format!("{} did not answer in time.", r.name))??;
     if group.locked || group.mask.as_deref().is_some_and(|m| crate::privacy::from_header(m) != Ok(None)) {

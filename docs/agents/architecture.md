@@ -94,7 +94,7 @@ Before writing to a kind of Milestone item, read its part of section 6.
 | `mobilestatus.rs` | How the mobile servers are and who uses the mobile app (`GET /api/status/mobile`, `admin_only`; 6.10): the sign-in of the communication channel ported from `tools\probe-mobile.ps1` (`public_key`, `shared_key`, `encrypt` with ISO 10126 padding, `chap`; `sign_in`, `Session::send`, `sign_out`), the reading every 15 s while watched (`run`, `round`, `read_one`, `ends`), `parse_status` (lenient: attribute or child element), `without_own` (the service's own session is no user), `communication_url` (https only), `name_cameras`, `close_all` at the stop, `figures` for the server report. |
 | `subservice.rs` | A child process that does what cannot be done here (2.10), whichever it is: `program` (where it lies), `Sub::start` (with `hello`), `ask`, `next` (what it says by itself), `stop`. |
 | `mip.rs` | What Milestone offers only through its .NET library, through `openxclient-mip.exe`: who is connected to the Event Server (`GET /api/status/online`, `admin_only`; 6.20). `run` (start, token, reading, end), `clients_of` (Smart Client and Management Client only, the same in one row), `sentence`, `figures` for the server report. |
-| `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. |
+| `imageserver.rs` | ImageServer protocol (TCP 7563): `connect`, `live`, `connectupdate`, playback (`goto`, `next`), frame and group parsing. `Client::group(id, silence)` is the one place that waits for a group of recordings (2.6). |
 | `command.rs` | `RecorderCommandService` (SOAP on the recorder): timeline, sequences, PTZ moves, going to a preset, position; fault numbers to sentences. |
 | `archive.rs` | Recordings relay: one session per viewer over WebSocket, up to `archiveMaxCells` cameras on one clock, pacing, speeds, reverse, key-frame-only modes; when a cell that failed dials again (`Ended::Failed`, 2.6); `refuse_without_reason`. |
 | `sound.rs` | The sound of the microphone Milestone relates to a camera, live and recorded: which one it is for a user (`Sounds::microphone`), one socket and one recorder connection per listener (4 a user), G.711 made into PCM (`playable`), AAC passed on (6.12). |
@@ -506,6 +506,15 @@ browser ──HTTPS──▶ guard ──▶ to_the_end ──▶ route handler 
   Whatever fails ends the sub service; the next try comes after 5 s, doubling to 5 minutes, and anew from 5 s only when it had run
   for 30 s or the connection is another one (`connection_changed` ends what is under way). A token that cannot be had just then ends
   nothing. A list older than 150 s is not shown.
+- **Waiting for a group of recordings** (`imageserver.rs`, `Client::group(id, silence)`, the one place): the limit is how
+  long the recording server may say nothing, counted anew from everything that comes, so a long group that is still
+  coming is waited for; in all at most a minute (`GROUP_WITHIN`), 128 MiB and 4096 pictures. Nothing at all in that
+  time is no answer (`None`: what a recording server does where nothing is recorded); an answer that began and stopped
+  is "The recording server did not answer in time." (`SILENT`) and ends the connection. Silence allowed: archive 5 s
+  (`Pace::answer`; a cell then shows the sentence as an error and dials again at the growing pace, below), export 10 s
+  (`Limits::answer`: the export fails with the sentence, also when the size of still images cannot be read for it),
+  recorded sound 5 s (`dial`), the picture of a find 10 s, a step back through metadata 20 s (`STEP_SILENCE`; who
+  calls gives the whole step less: 10 s a page, 20 s the search, 8 s the boxes).
 - **A cell of an archive view** (`archive.rs`, `Cell::run`): a connection for recordings that fails is dialled again after
   1, 2, 5, 10 and then 15 s (`live::back_off`, counted per cell, from 1 s again once a picture was shown). What changes
   slowly (no recordings, a camera not found or refused, a mask) and a group over the limits of `imageserver.rs`
