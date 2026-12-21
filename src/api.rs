@@ -170,14 +170,25 @@ struct Own {
     /// The user's own token for recording servers (PTZ), and when a new one is asked for.
     /// With when it was got: many connections that were refused at once ask for one new token, not one each.
     vms: tokio::sync::Mutex<Option<(String, Instant, Instant)>>,
-    /// What the user may edit of each kind of thing, as Milestone last said, and until when it is kept.
-    may: tokio::sync::Mutex<Option<(Value, Instant)>>,
+    may: Mutex<MayKept>,
+}
+
+/// What the user may edit of each kind of thing.
+#[derive(Default)]
+struct MayKept {
+    /// As Milestone last said, and until when it is kept.
+    known: Option<(Value, Instant)>,
+    /// The reading under way, one at a time: it tells when it is over, with what it read in `known`.
+    reading: Option<tokio::sync::watch::Receiver<()>>,
 }
 
 /// How long what a user may edit is kept before Milestone is asked again, and how long the
 /// page waits for it at most: it comes with the session, which the page asks for all the time.
 const MAY_FOR: Duration = Duration::from_secs(60);
 const MAY_WITHIN: Duration = Duration::from_secs(5);
+/// The reading itself runs to its end behind that; this is where it is given up as "not known"
+/// (every request of it has the time limit of the client; a queue of them has this one).
+const MAY_READ_WITHIN: Duration = Duration::from_secs(120);
 
 /// Who is signed in, with the Milestone client of their own login: put on every request by the
 /// session check. The client (and with it the password) lives in memory as long as the session
@@ -251,7 +262,7 @@ impl Me {
             if now != me.own.admin.swap(now, std::sync::atomic::Ordering::Relaxed) {
                 // What was read as the one is not what the other may see.
                 *me.own.sight.lock().await = None;
-                *me.own.may.lock().await = None;
+                me.own.may.lock().unwrap_or_else(|e| e.into_inner()).known = None;
                 let what = match (now, said.is_ok()) {
                     (true, _) => "Milestone says this user is an administrator now",
                     (false, true) => "Milestone says this user is no longer an administrator",
@@ -331,22 +342,55 @@ impl Me {
     /// administrator may all of it and is not asked about. Asked with the user's own login, kept
     /// for a minute; never a failure of whatever asked for it. `addHardware`: whether Milestone
     /// lets the user add hardware to a recording server (Read and "Manage hardware" of one).
-    /// A Milestone that gave no answer in time is not asked again for a quarter of a minute:
-    /// the page asks for its session all the time, and each asking would wait the whole time.
+    /// Whoever asks waits `MAY_WITHIN` and gets "not known" when Milestone is slower; the reading
+    /// goes on to its end and the next asking has what it read.
     async fn may(&self) -> Value {
         if self.admin {
             return crate::milestone::MAY.iter().map(|what| (what.to_string(), json!(true))).collect::<serde_json::Map<_, _>>().into();
         }
-        let mut kept = self.own.may.lock().await;
-        if let Some((may, _)) = kept.as_ref().filter(|(_, until)| Instant::now() < *until) {
-            return may.clone();
-        }
-        let (may, good_for) = match tokio::time::timeout(MAY_WITHIN, self.client.may_edit()).await {
-            Ok(said) => (Value::Object(said.into_iter().map(|(kind, may)| (kind.to_string(), json!(may))).collect()), MAY_FOR),
-            Err(_) => (crate::milestone::MAY.iter().map(|what| (what.to_string(), Value::Null)).collect::<serde_json::Map<_, _>>().into(), SIGHT_RETRY),
+        let client = self.client.clone();
+        self.may_read(async move { Value::Object(client.may_edit().await.into_iter().map(|(kind, may)| (kind.to_string(), json!(may))).collect()) }).await
+    }
+
+    /// What is kept of `read`, or `read` itself: one at a time per session, started by whoever asks
+    /// first and never ended by an asking that stops waiting. What it read is kept for a minute; a
+    /// reading given up after `MAY_READ_WITHIN` is "not known" for a quarter of a minute. A session
+    /// that is over by then gets nothing: what was kept of it is gone with it.
+    async fn may_read(&self, read: impl std::future::Future<Output = Value> + Send + 'static) -> Value {
+        let unknown = || -> Value { crate::milestone::MAY.iter().map(|what| (what.to_string(), Value::Null)).collect::<serde_json::Map<_, _>>().into() };
+        let mut over = {
+            let mut kept = self.own.may.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((may, _)) = kept.known.as_ref().filter(|(_, until)| Instant::now() < *until) {
+                return may.clone();
+            }
+            // A reading that died tells nothing any more: it counts as none.
+            match kept.reading.as_ref().filter(|under_way| under_way.has_changed().is_ok()) {
+                Some(under_way) => under_way.clone(),
+                None => {
+                    let (tell, over) = tokio::sync::watch::channel(());
+                    kept.reading = Some(over.clone());
+                    let own = Arc::downgrade(&self.own);
+                    crate::log::spawn(async move {
+                        let said = tokio::time::timeout(MAY_READ_WITHIN, read).await;
+                        if let Some(own) = own.upgrade() {
+                            let mut kept = own.may.lock().unwrap_or_else(|e| e.into_inner());
+                            kept.reading = None;
+                            kept.known = Some(match said {
+                                Ok(may) => (may, Instant::now() + MAY_FOR),
+                                Err(_) => (unknown(), Instant::now() + SIGHT_RETRY),
+                            });
+                        }
+                        drop(tell);
+                    });
+                    over
+                }
+            }
         };
-        *kept = Some((may.clone(), Instant::now() + good_for));
-        may
+        // The end of the reading closes the channel: that is the news waited for.
+        if tokio::time::timeout(MAY_WITHIN, over.changed()).await.is_err() {
+            return unknown();
+        }
+        self.own.may.lock().unwrap_or_else(|e| e.into_inner()).known.as_ref().map(|(may, _)| may.clone()).unwrap_or_else(unknown)
     }
 
     async fn roles(&self, app: &AppState) -> Result<Vec<MilestoneRole>, MsError> {
@@ -5083,6 +5127,55 @@ mod tests {
         assert_eq!(ask(at, "PUT", &role, &me, &json!({ "name": "Guards", "description": "night", "allowSmartClientLogOn": true, "read": read }).to_string()).await.0, 200);
         assert_eq!((fake.asked_by("boss", "PATCH "), fake.asked_by("boss", "POST ")), (1, 0));
         assert_eq!(app.store.audit_page("Role updated", 0, 5).0[0].detail, "Guards: description: \"\" -> \"night\", sign-in with Smart Client: off -> on");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_user_may_edit_is_read_to_its_end_once_whoever_stops_waiting_and_kept() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let client = Arc::new(Milestone::for_user(&ConnectionSettings { server_url: "http://vms.example".into(), username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap());
+        let (rounds, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        // Twelve requests of 2 s each, one after the other.
+        let slow = || {
+            let (rounds, ended) = (rounds.clone(), ended.clone());
+            async move {
+                rounds.fetch_add(1, SeqCst);
+                tokio::time::sleep(Duration::from_secs(24)).await;
+                ended.fetch_add(1, SeqCst);
+                json!({ "cameras": true })
+            }
+        };
+        let me = Me::new("sub".into(), "S-1-5-21-1-2-3-1001".into(), false, client.clone());
+        // Two ask at once: one reading, and both stop waiting after five seconds with "not known".
+        let started = tokio::time::Instant::now();
+        let (one, two) = tokio::join!(me.may_read(slow()), me.may_read(slow()));
+        assert!(one["cameras"].is_null() && two["cameras"].is_null() && one.as_object().unwrap().len() == crate::milestone::MAY.len(), "{one} {two}");
+        assert_eq!((started.elapsed(), rounds.load(SeqCst), ended.load(SeqCst)), (MAY_WITHIN, 1, 0));
+        // Another asking while it runs waits for the same one.
+        assert!(me.may_read(slow()).await["cameras"].is_null());
+        assert_eq!((started.elapsed(), rounds.load(SeqCst)), (2 * MAY_WITHIN, 1));
+        // Nobody waits any more: it runs to its end all the same, and the next asking has what it read, without another round.
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        assert_eq!(ended.load(SeqCst), 1, "no reading is given up because who asked stopped waiting");
+        let asked = tokio::time::Instant::now();
+        assert_eq!((me.may_read(slow()).await, asked.elapsed(), rounds.load(SeqCst)), (json!({ "cameras": true }), Duration::ZERO, 1));
+        // A session that ends meanwhile: the reading ends, and there is nothing it could be stored into.
+        let leaving = Me::new("sub".into(), "S-1-5-21-1-2-3-1001".into(), false, client.clone());
+        let kept = Arc::downgrade(&leaving.own);
+        assert!(leaving.may_read(slow()).await["cameras"].is_null());
+        drop(leaving);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!((rounds.load(SeqCst), ended.load(SeqCst), kept.upgrade().is_none()), (2, 2, true));
+        // A reading that never ends is given up after its own limit, is "not known", and the next asking starts one again.
+        let hung = Me::new("sub".into(), "S-1-5-21-1-2-3-1001".into(), false, client);
+        assert!(hung.may_read(std::future::pending()).await["cameras"].is_null());
+        tokio::time::sleep(MAY_READ_WITHIN).await;
+        {
+            let mut kept = hung.own.may.lock().unwrap();
+            assert!(kept.reading.is_none() && kept.known.as_ref().is_some_and(|(may, _)| may["cameras"].is_null()));
+            kept.known = None; // the quarter of a minute it is kept is over
+        }
+        assert!(hung.may_read(slow()).await["cameras"].is_null());
+        assert_eq!(rounds.load(SeqCst), 3);
     }
 
     #[test]

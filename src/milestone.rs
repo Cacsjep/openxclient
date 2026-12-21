@@ -2332,21 +2332,52 @@ impl Milestone {
     /// `addHardware` is what Milestone asks of who adds hardware to a recording server: Read and
     /// "Manage hardware" (`ADMIN_HARDWARE`, measured on 2026 R2: mask 8 of the namespace of the
     /// recording servers) of at least one of them. Edit of the recording server is not needed.
+    /// Each namespace is asked once, whatever is asked of it (the recording servers, the user-defined
+    /// events and the outputs answer two questions each): twelve requests.
     pub async fn may_edit(&self) -> [(&'static str, Option<bool>); MAY.len()] {
-        let all = self.security_namespaces().await.ok();
-        let one = |name: &'static str, resource: &'static str, id: &'static str, actions: &'static [&'static str]| async move {
-            let ns = all?.iter().find(|n| if id.is_empty() { n.resource_type == resource } else { n.id.eq_ignore_ascii_case(id) })?;
-            let bits = actions.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits))?;
-            let masks = masks_of(&self.go(Method::GET, &format!("effectivePermissions/{}", ns.id), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false }, "").await.map_err(|e| crate::debug!("what {} may edit of the {name} is not known: {}", self.username, e.message)).ok()?);
-            (!masks.is_empty()).then(|| masks.values().any(|mask| mask & bits == bits))
-        };
+        use crate::catalog::{ALARM_DEFINITIONS_NS, MANAGEMENT_SERVER, RULES_NS, USER_EVENTS_NS};
         const EDIT: &[&str] = &["GENERIC_WRITE"];
-        let (cameras, hardware, recorders, management, add) = tokio::join!(one("cameras", "cameras", "", EDIT), one("hardware", "hardware", "", EDIT), one("recorders", "recordingServers", "", EDIT), one("management", "", crate::catalog::MANAGEMENT_SERVER, EDIT), one("recorders for adding hardware", "recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]));
-        use crate::catalog::{ALARM_DEFINITIONS_NS, RULES_NS, USER_EVENTS_NS};
-        let (rules, alarm_definitions, user_events, trigger) = tokio::join!(one("rules", "", RULES_NS, EDIT), one("alarm definitions", "", ALARM_DEFINITIONS_NS, EDIT), one("user-defined events", "", USER_EVENTS_NS, EDIT), one("user-defined events to trigger", "", USER_EVENTS_NS, &["TRIGGER"]));
-        let (microphones, speakers, metadata, inputs, outputs, switch) = tokio::join!(one("microphones", "microphones", "", EDIT), one("speakers", "speakers", "", EDIT), one("metadata", "metadata", "", EDIT), one("inputs", "inputEvents", "", EDIT), one("outputs", "outputs", "", EDIT), one("outputs to switch", "outputs", "", SWITCH_OUTPUT));
-        let known = [cameras, hardware, recorders, management, add, rules, alarm_definitions, user_events, trigger, microphones, speakers, metadata, inputs, outputs, switch];
-        std::array::from_fn(|at| (MAY[at], known[at]))
+        // In the order of `MAY`: the resource type of the namespace or its id, and the actions that make the right.
+        const ASKED: [(&str, &str, &[&str]); MAY.len()] = [
+            ("cameras", "", EDIT),
+            ("hardware", "", EDIT),
+            ("recordingServers", "", EDIT),
+            ("", MANAGEMENT_SERVER, EDIT),
+            ("recordingServers", "", &["GENERIC_READ", "ADMIN_HARDWARE"]),
+            ("", RULES_NS, EDIT),
+            ("", ALARM_DEFINITIONS_NS, EDIT),
+            ("", USER_EVENTS_NS, EDIT),
+            ("", USER_EVENTS_NS, &["TRIGGER"]),
+            ("microphones", "", EDIT),
+            ("speakers", "", EDIT),
+            ("metadata", "", EDIT),
+            ("inputEvents", "", EDIT),
+            ("outputs", "", EDIT),
+            ("outputs", "", SWITCH_OUTPUT),
+        ];
+        let all = self.security_namespaces().await.ok();
+        // The namespace of what is asked and the bits of its actions; none when the namespace does not name them.
+        let asked = |(resource, id, actions): (&str, &str, &[&str])| {
+            let ns = all.as_ref()?.iter().find(|n| if id.is_empty() { n.resource_type == resource } else { n.id.eq_ignore_ascii_case(id) })?;
+            let bits = actions.iter().map(|action| ns.actions.iter().find(|a| a.0.eq_ignore_ascii_case(action)).map(|a| a.1)).try_fold(0u64, |all, one| one.map(|bits| all | bits))?;
+            Some((ns.id.as_str(), bits))
+        };
+        let mut ids: Vec<&str> = ASKED.iter().filter_map(|what| asked(*what)).map(|(id, _)| id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let read = futures::future::join_all(ids.into_iter().map(|id| async move {
+            let masks = self.go(Method::GET, &format!("effectivePermissions/{id}"), None, How { params: false, again: true, quiet: false, silent: true, draft: false, missing_ok: false }, "").await;
+            (id, masks.map(|said| masks_of(&said)).map_err(|e| crate::debug!("what {} may edit in the namespace {id} is not known: {}", self.username, e.message)).ok())
+        }))
+        .await;
+        std::array::from_fn(|at| {
+            let known = || {
+                let (ns, bits) = asked(ASKED[at])?;
+                let masks = read.iter().find(|(id, _)| *id == ns)?.1.as_ref()?;
+                (!masks.is_empty()).then(|| masks.values().any(|mask| mask & bits == bits))
+            };
+            (MAY[at], known())
+        })
     }
 
     /// Whether this login may switch this output now, as Milestone says: the same two rights as `may_edit` asks
@@ -3238,6 +3269,40 @@ mod pace_tests {
         // A role that was just made is written whole, its profiles only where they differ from what it has.
         let all = RoleWrite::of(&read, None, &read);
         assert!(all.patch.len() == 8 && !all.client_profile && !all.log_on_time, "{all:?}");
+    }
+
+    #[tokio::test]
+    async fn what_a_login_may_edit_asks_each_namespace_once() {
+        use crate::catalog::{ALARM_DEFINITIONS_NS, MANAGEMENT_SERVER, RULES_NS, USER_EVENTS_NS};
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = asked.clone();
+        let base = crate::recorders::tests::stand_in(move |head, _| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, "{\"access_token\":\"t\",\"expires_in\":3600}".into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            if path.eq_ignore_ascii_case("securityNamespaces") {
+                let ns = |id: &str, resource: &str| json!({ "id": id, "resourceType": resource, "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "GENERIC_WRITE", "securityMask": 2 }, { "name": "ADMIN_HARDWARE", "securityMask": 8 }, { "name": "TRIGGER", "securityMask": 16 }, { "name": "ACTIVATE", "securityMask": 32 }] });
+                let mut all: Vec<Value> = ["cameras", "hardware", "recordingServers", "microphones", "speakers", "metadata", "inputEvents", "outputs"].iter().map(|r| ns(&format!("ns-{r}"), r)).collect();
+                all.extend([MANAGEMENT_SERVER, RULES_NS, ALARM_DEFINITIONS_NS, USER_EVENTS_NS].iter().map(|id| ns(id, "")));
+                return (200, json!({ "array": all }).to_string());
+            }
+            seen.lock().unwrap().push(path.clone());
+            // Edit everywhere; on the recording servers and outputs nothing more, on the user-defined events Trigger too.
+            let mask = if path.ends_with(USER_EVENTS_NS) { 2 + 16 } else { 1 + 2 };
+            (200, json!({ "data": { "objectPermissions": [{ "id": "x", "mask": mask }] } }).to_string())
+        });
+        let client = Milestone::new(&ConnectionSettings { server_url: base, username: "sub".into(), password: Some("x".into()), ..Default::default() }).unwrap();
+        let may = client.may_edit().await;
+        let mut asked = asked.lock().unwrap().clone();
+        asked.sort();
+        let twelve = asked.len();
+        asked.dedup();
+        assert_eq!((twelve, asked.len()), (12, 12), "{asked:?}");
+        // Two questions of one namespace are answered from its one reading, each by its own bits.
+        let no = ["addHardware", "switchOutputs"];
+        assert_eq!(may.map(|(what, may)| (what, may)).to_vec(), MAY.iter().map(|what| (*what, Some(!no.contains(what)))).collect::<Vec<_>>());
     }
 
     #[tokio::test]

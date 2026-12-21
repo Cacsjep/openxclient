@@ -651,7 +651,7 @@ copy holds does not call it: a user's own new password at the sign-in (`set_own_
 | Service | Key | Kept | Forgotten by |
 | --- | --- | --- | --- |
 | Sessions | token | 12 h sliding (5.1), 10 a user | sign-out, login refused, timer, another server |
-| `admin`, `may` | session | 5 min (silence 15 min), 60 s | a refusal as no administrator asks again |
+| `admin`, `may` | session | 5 min (silence 15 min); `may` 60 s after its reading ended (given up after 120 s: "not known" for 15 s) | a refusal as no administrator asks again; `may` also when `admin` changed, and with the session. Not by changes. **`may` is read in the background** (`Me::may_read`, `log::spawn`): one reading per session at a time, twelve `effectivePermissions` requests (each namespace once, `Milestone::may_edit`); who asks waits 5 s and gets "not known" (null per kind: the page then hides nothing), the reading runs to its end, and a session that is over by then gets nothing stored (the task holds it weakly). The page has it at its next `/api/session` (once a minute) |
 | Roles, users, members (`Directory`) | login | 5 min | changes |
 | What a user sees (`Me::sees`) | session | 5 min | changes |
 | Recording servers (`Conn::recorders`) | one | 5 min | changes |
