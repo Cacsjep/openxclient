@@ -1,0 +1,69 @@
+# Plan: floor plans from CAD drawings (DXF)
+
+State: planned, 2026-12-22, nothing built. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
+reads, the page draws; an administrator adds a drawing like a floor plan and turns layers on or off, and each user may
+change the layers afterwards for themselves.
+
+**Goal.** A floor plan that stays sharp at every zoom, follows the dark and light theme, and shows only the layers one needs.
+
+## What it is
+
+A floor plan has a picture (PNG, JPEG) as today, **or a drawing**. Both are only the ground: cameras, view cones, areas, links
+and other items lie over it unchanged, at fractions of its width and height.
+
+- **Upload**: the same button in the editor takes a `.dxf` too. The content decides what it is, never the name.
+- **The service** reads it once (`dxf.rs`), checks it, and keeps **our own drawing format**: layers, lines, texts, extent, unit.
+  The DXF file itself is not kept and never sent to anybody.
+- **The page** draws it on a canvas under the items, only the part in sight, again after each zoom.
+- **Layers**: a list in the editor, saved with the map as the start for everybody; the same list in the Viewing mode, where a
+  change is kept in the browser of the user, as the base map of a geographic map is. "As the administrator set it" goes back.
+
+## What the reader takes
+
+| Taken | Left out at first |
+| --- | --- |
+| Layers: name, colour, on, off, frozen | Hatching, dimensions, leaders |
+| LINE, LWPOLYLINE, POLYLINE, ARC, CIRCLE, ELLIPSE, SPLINE (as short lines) | 3D bodies |
+| INSERT: blocks, nested, turned, scaled, mirrored, in rows | Linked files (XREF) and pictures |
+| TEXT, MTEXT as plain text | Fonts of the file, line types and widths |
+| Unit (`$INSUNITS`), model space | Paper space (sheets) |
+
+What was left out is counted and said once after the upload ("312 hatchings are not shown"), never silently dropped.
+Text DXF only; binary DXF is refused with a sentence. Old files name a code page (`$DWGCODEPAGE`), new ones are UTF-8.
+
+## Limits and safety
+
+The file comes from outside: no `unwrap`, no index, no arithmetic that overflows, numbers that are not finite refused.
+Upper ends for the size of the file, layers, lines, texts, the depth of nested blocks **and the lines after blocks are put
+in** (a small file can make billions). Read in `spawn_blocking`, one at a time, with an end to its time. Administrators
+only, as the picture; names of layers and texts are data and reach the page through `h()` or the canvas. Numbers of the
+limits are chosen after real files were measured (step 1).
+
+## Steps
+
+1. **Reader and a rough picture.** `dxf.rs` with tests, tried on real drawings outside the repository. Shown to the owner
+   before anything is polished. Here it is decided whether the quality is good enough to go on.
+2. **Kept and drawn.** Upload, storage beside `map_pictures`, the route for the viewer, the canvas, dark and light, a deeper zoom
+   than the factor 4 of a picture.
+3. **Layers.** The list in the editor and in the Viewing mode.
+4. **Real scale.** With a known unit the range of a view cone is typed in metres, and the plan gets a scale bar.
+5. **Documentation**, changelog, `features.json`, a screenshot with an invented drawing.
+
+Later, only if users ask: DWG through a crate (acadrust, MPL-2.0, its origin to be checked) into the same drawing format; PDF.
+
+## What can go wrong
+
+- **Stray things far away**: one forgotten line a kilometre off makes the building a dot. The extent is taken from where most
+  of the drawing is, and the administrator can choose the part to show.
+- **A newer version of the same drawing** can have another extent, and cameras would shift. The frame of the first drawing is kept
+  when the new one has the same unit and lies in the same place; otherwise the page says so before it replaces.
+- **Everything on one layer**: layers are then of no use. Nothing we can do about it.
+- **Several floors side by side in one file**: the same choice of a part, one map per floor.
+
+## Open questions
+
+1. Colours: those of the drawing, or quiet lines of the theme?
+2. May the text of a drawing be searched on the map (room numbers)?
+3. Is the part of the drawing to show chosen with a rectangle at the upload, or later in the editor too?
+
+End of the plan.
