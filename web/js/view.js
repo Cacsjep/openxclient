@@ -371,10 +371,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
     h('div', { class: 'pane' }, tabs.el, h('div', { class: 'surface' }, h('div', { class: 'vw-main' }, stage, bar)), h('div', { class: 'notch tr' }, tools), tab));
   const pane = el.lastElementChild;
   // The pictures have the menu of what is shown: a grid that has no row in the tree (cameras dropped into cells) is kept as a view from here.
-  // A cell of a view that shows a dashboard (dragged in from the tree) has it taken out here; an administrator goes to its page.
+  // A cell of a view that shows a dashboard or a map (dragged in from the tree), a hotspot or something of the Smart Client has it taken
+  // out here; an administrator goes to the page of a dashboard or a map; an empty cell becomes a hotspot.
   grid.addEventListener('contextmenu', (e) => {
     const i = Number(e.target.closest('.vw-cell')?.dataset.cell);
-    const dash = shown?.kind === 'xview' && Number.isInteger(i) && !shown.cells[i] && shown.dash?.[i] ? dashEntries(i) : [];
+    const dash = shown?.kind === 'xview' && Number.isInteger(i) && !shown.cells[i] ? (shown.dash?.[i] ? dashEntries(i) : shown.plan?.[i] ? planEntries(i) : shown.other?.[i] ? otherEntries(i) : !shown.unseen?.[i] ? emptyEntries(i) : []) : [];
     if (mode === 'archive') e.preventDefault(); // no menu of the browser over a recording either
     // Not in the Archive (owner): there one looks at recordings, views are made in Live.
     const items = [...dash, ...(keepable() && mode !== 'archive' ? [...(dash.length ? [{ sep: true }] : []), { label: 'Save as view…', run: keepShown }] : [])];
@@ -492,6 +493,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   });
   const VIEW_DRAG = 'application/x-oxc-view';
   const DASH_DRAG = 'application/x-oxc-dashboard';
+  const MAP_DRAG = 'application/x-oxc-map';
   /** A view with its folder, and whether it is in the user's private group (or a folder inside it). */
   const xfind = (id, list = xgroups || [], mine = null) => {
     for (const g of list) {
@@ -642,11 +644,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
         out.push(r);
       }
     }
-    // The maps shared with this user: a press opens one in a tab.
+    // The maps shared with this user: a press opens one in a tab, a drag puts it into a cell of a view.
     const atlas = (plans || []).filter((m) => !term || hit(m.name));
     if (atlas.length) {
       out.push(h('div', { class: 'cap vw-cap' }, 'Maps'));
-      for (const m of atlas) out.push(row({ key: `m:${m.id}`, depth: 0, icon: I.map, text: m.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`m:${m.id}`, true) }, S.admin && { label: 'Change the map…', icon: 'edit', run: () => goConfig(`map:${m.id}`) }].filter(Boolean), m.name) }));
+      for (const m of atlas) {
+        const r = row({ key: `m:${m.id}`, depth: 0, icon: I.map, text: m.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`m:${m.id}`, true) }, S.admin && { label: 'Change the map…', icon: 'edit', run: () => goConfig(`map:${m.id}`) }].filter(Boolean), m.name) });
+        r.draggable = true;
+        r.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', m.name); e.dataTransfer.setData(MAP_DRAG, m.id); e.dataTransfer.effectAllowed = 'copy'; });
+        out.push(r);
+      }
     }
     const top = treeBox.scrollTop;
     const had = treeBox.contains(document.activeElement) ? document.activeElement.dataset?.key : null;
@@ -778,7 +785,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), spot: v.cells.map((c) => !!c.hotspot), hot: {}, dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), spot: v.cells.map((c) => !!c.hotspot), hot: {}, dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), plan: v.cells.map((c) => c.ownMap || null), planChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
     if (key.startsWith('m:')) return mapTabShown(key.slice(2));
@@ -917,6 +924,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** What a cell of a view is to show, as the service takes it: a camera put in, nothing, or what cell n showed before. */
   const xcellsOf = (s) => s.cells.map((id, i) => {
     if (s.dash?.[i] && s.dashChanged?.[i]) return { dashboard: s.dash[i] };
+    if (s.plan?.[i] && s.planChanged?.[i]) return { map: s.plan[i] };
+    if (s.spotNew?.[i]) return { hotspot: true };
     const was = s.from[i];
     if (id) return was !== null && s.view.cells[was]?.camera === id ? { keep: was } : id;
     return was !== null ? { keep: was } : null;
@@ -953,11 +962,46 @@ export function mountViewing({ tools, target = '', configure = null }) {
         render();
       } }].filter(Boolean);
   }
-  /** A dashboard dragged from the tree into a cell of a view: the cell names it, and the view is saved at once. */
-  function dropDash(i, id) {
+  /** The same for a cell that shows what the view has of the Smart Client (a hotspot, a Smart Map, a page of a plug-in): taken out by who may change the view. */
+  function otherEntries(i) {
+    const s = shown;
+    const what = spotAt(i) ? 'hotspot' : gisAt(i) ? 'Smart Map' : 'content';
+    return [s.canEdit && { label: `Take the ${what} out`, icon: 'minus', danger: true, run: async () => {
+      if (!(await confirmDialog(`The cell is empty then. The view is saved at once${what === 'hotspot' ? '' : ', and only Smart Client can put this back'}.`, { title: `Take the ${what} out?`, ok: 'Take it out', danger: true }))) return;
+      if (shown !== s) return;
+      s.other[i] = null; s.from[i] = null; if (s.spotNew) s.spotNew[i] = false;
+      xautosave();
+      render();
+    } }].filter(Boolean);
+  }
+  /** An empty cell of a view the user may change becomes a hotspot. */
+  function emptyEntries(i) {
+    const s = shown;
+    return [s.canEdit && { label: 'Hotspot', run: () => {
+      if (shown !== s) return;
+      s.other[i] = 'Hotspot'; s.spot[i] = true; s.from[i] = null; s.spotNew = s.spotNew || []; s.spotNew[i] = true;
+      xautosave();
+      render();
+    } }].filter(Boolean);
+  }
+  /** The same for a cell that shows a map of ours. */
+  function planEntries(i) {
+    const s = shown;
+    const id = s.plan[i];
+    return [{ label: 'Open in new tab', run: () => openKey(`m:${id}`, true) }, S.admin && { label: 'Change the map…', icon: 'edit', run: () => goConfig(`map:${id}`) },
+      s.canEdit && { label: 'Take the map out', icon: 'minus', danger: true, run: async () => {
+        if (!(await confirmDialog('The cell is empty then; the map itself stays. The view is saved at once.', { title: 'Take the map out?', ok: 'Take it out', danger: true }))) return;
+        if (shown !== s) return;
+        s.plan[i] = null; s.planChanged[i] = false; s.from[i] = null;
+        xautosave();
+        render();
+      } }].filter(Boolean);
+  }
+  /** A dashboard (or with `map` a map of ours) dragged from the tree into a cell of a view: the cell names it, and the view is saved at once. */
+  function dropDash(i, id, map = false) {
     if (shown?.kind !== 'xview' || !shown.canEdit || !cells[i]) return;
     const at = (list, v) => list?.map((x, n) => (n === i ? v : x));
-    shown = { ...shown, cells: at(shown.cells, null), unseen: at(shown.unseen, null), other: at(shown.other, null), dash: at(shown.dash, id), dashChanged: at(shown.dashChanged, true), from: at(shown.from, null) };
+    shown = { ...shown, cells: at(shown.cells, null), unseen: at(shown.unseen, null), other: at(shown.other, null), dash: at(shown.dash, map ? null : id), dashChanged: at(shown.dashChanged, !map), plan: at(shown.plan, map ? id : null), planChanged: at(shown.planChanged, map), spotNew: at(shown.spotNew, false), from: at(shown.from, null) };
     tabs.update(shown);
     sel = i;
     xautosave();
@@ -1061,7 +1105,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         const s = xnowShown(v);
         if (!s) return;
         // What each cell shows goes along with it, by the order of the cells.
-        const tokens = s.view.cells.map((c, i) => (c.camera || c.other || c.dashboard || c.dashboardGone || s.cells[i] ? { from: i } : null));
+        const tokens = s.view.cells.map((c, i) => (c.camera || c.other || c.dashboard || c.dashboardGone || c.ownMap || s.cells[i] ? { from: i } : null));
         await viewDialog({ title: `Layout of ${s.title}`, label: 'Change', grid: gridOfRects(s.rects), cells: tokens, onlyLayout: true, send: async (data) => {
           const cells = data.cells.map((t) => (t ? { keep: t.from } : null));
           const id = xnow(v.id); try { const r = await put(`viewing/xprotect/views/${id}`, { grid: data.grid, cells, seen: s.view.modified }); await afterX(r, id); return r.view; } catch (e) { await failedX(e, id); throw e; }
@@ -1387,6 +1431,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (wanted === 'live' && shown && shown.kind !== 'wall') for (const c of cells) if (c.own && !plays.has(c.cam.id)) { plays.set(c.cam.id, c.own); c.own = null; }
     // The map of a cell of Smart Map is the same in every view: it stays as it is (where it was moved to) when the grid is built again.
     const maps = cells.filter((c) => c.map).map((c) => { const m = c.map; c.map = null; m.el.remove(); return m; });
+    const mapKept = (of) => { const n = maps.findIndex((m) => m.of === of); return n < 0 ? null : maps.splice(n, 1)[0]; };
+    const onMap = { cardSize: () => (shown?.spot?.some((_, n) => spotAt(n)) ? 0.8 : 1), chosen: (id) => { if (!cams.has(id) || !shown?.spot?.some((_, n) => spotAt(n))) return false; if (fillSpots(id)) render(); return true; }, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } };
     endCells();
     for (const { live: v } of spare.values()) { const pic = v.el.querySelector('.live-pic'); if (pic) pic.style.transform = ''; v.el.remove(); }
     delete said.dataset.own;
@@ -1454,9 +1500,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i, hot: spotAt(i) };
       if (c.hot) box.classList.add('hotspot');
       // A cell of Smart Map: the cameras where Milestone places them (mapview.js); a press on one opens it as in a map of ours.
-      if (!cam && gisAt(i)) { c.map = maps.shift() || mapShown(null, { smart: true, cardSize: () => (shown?.spot?.some((_, n) => spotAt(n)) ? 0.8 : 1), chosen: (id) => { if (!cams.has(id) || !shown?.spot?.some((_, n) => spotAt(n))) return false; if (fillSpots(id)) render(); return true; }, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } }); box.append(c.map.el); } else
+      if (!cam && gisAt(i)) { c.map = mapKept('smart') || Object.assign(mapShown(null, { smart: true, ...onMap }), { of: 'smart' }); box.append(c.map.el); } else
+      // A map of ours (dragged in from the tree): as in a tab of its own; a link to another map opens that one in a tab.
+      if (!cam && shown.plan?.[i]) { const of = shown.plan[i]; c.map = mapKept(of) || Object.assign(mapShown(of, { ...onMap, open: (to) => openKey(`m:${String(to).toLowerCase()}`, true) }), { of }); box.append(c.map.el); } else
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
-      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : c.hot ? [h('span', { prop: { innerHTML: I.spot } }), h('strong', {}, 'Hotspot')] : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
+      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : c.hot ? [h('span', { prop: { innerHTML: I.spot } }), h('strong', {}, 'Hotspot')] : shown.other?.[i] ? shown.other[i] : takesDrops() ? (shown.kind === 'xview' ? 'Drag a camera, a folder, a dashboard or a map here' : 'Drag a camera or a folder here') : 'No camera in this cell'));
       let press = null; // a press on the cell that was selected already: where it began
       box.addEventListener('pointerdown', (e) => { press = i === sel && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; select(i); });
       // It selects nothing then; not after dragging a zoomed picture, nor as a part of a double click.
@@ -1466,8 +1514,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
       });
       box.addEventListener('focus', () => { if (box.matches(':focus-visible')) select(i); }); // by keyboard: a window that comes back to the front selects nothing
       box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring, .mp-host')) enlarge(big === i ? null : i); });
-      // Cameras go into any grid that takes drops; a dashboard only into a view the user may change.
-      const takes = (e) => takesDrops() && !c.hot && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
+      // Cameras go into any grid that takes drops; a dashboard or a map only into a view the user may change.
+      const takes = (e) => takesDrops() && !c.hot && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [DASH_DRAG, MAP_DRAG].some((t) => [...e.dataTransfer.types].includes(t))));
       box.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
       box.addEventListener('dragleave', () => box.classList.remove('drop'));
       box.addEventListener('drop', (e) => {
@@ -1475,6 +1523,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
         if (!takes(e)) return;
         const dashId = e.dataTransfer.getData(DASH_DRAG);
         if (dashId) return dropDash(i, dashId);
+        const mapId = e.dataTransfer.getData(MAP_DRAG);
+        if (mapId) return dropDash(i, mapId, true);
         let ids = []; try { ids = JSON.parse(e.dataTransfer.getData('application/x-oxc-cameras')); } catch { /* not ours */ }
         if (ids.length) dropInto(i, ids);
         return undefined;
@@ -1633,7 +1683,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (shown.kind === 'xview') {
       // Into a view: what the cells showed before gives way to the cameras put in, and the view is saved (made anew).
       const touched = (n) => next[n] !== shown.cells[n];
-      shown = { ...shown, cells: next, unseen: shown.unseen.map((id, n) => (touched(n) ? null : id)), other: shown.other.map((o, n) => (touched(n) ? null : o)), dash: shown.dash?.map((o, n) => (touched(n) ? null : o)), from: shown.from.map((f, n) => (touched(n) ? null : f)) };
+      shown = { ...shown, cells: next, unseen: shown.unseen.map((id, n) => (touched(n) ? null : id)), other: shown.other.map((o, n) => (touched(n) ? null : o)), dash: shown.dash?.map((o, n) => (touched(n) ? null : o)), plan: shown.plan?.map((o, n) => (touched(n) ? null : o)), spotNew: shown.spotNew?.map((o, n) => (touched(n) ? false : o)), from: shown.from.map((f, n) => (touched(n) ? null : f)) };
       xautosave();
     }
     // Anything else is a grid for now: it stays until something else is picked, or it is saved as a view.

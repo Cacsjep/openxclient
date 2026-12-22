@@ -21,7 +21,7 @@ use crate::models::{counted, cut, Dashboard};
 /// The type of the plug-in's view item manager the cell names. No plug-in has it: measured on
 /// 2026 R2, Milestone keeps such a cell whole (6.13).
 pub const DASHBOARD_ITEM: &str = "OpenXClient.Dashboard, OpenXClient";
-const PLATFORM_ITEM: &str = "VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application";
+pub(super) const PLATFORM_ITEM: &str = "VideoOS.RemoteClient.Application.MIP.PlatformViewItem, VideoOS.RemoteClient.Application";
 /// The grid a dashboard's widgets are placed on; a dashboard is always drawn 16:9 (owner's decision, 2026-12-18).
 pub const COLS: u64 = Dashboard::GRID;
 pub const ROWS: u64 = Dashboard::GRID;

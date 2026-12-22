@@ -174,6 +174,12 @@ pub(crate) fn xprotect_view(v: &Value) -> Value {
             Some(None) => { cell["dashboardGone"] = json!(true); cell["camera"] = Value::Null; continue; }
             None => {}
         }
+        // A map of ours in the cell: the page draws it as in a tab of its own.
+        if let Some(map) = super::maps::reference(xml) {
+            cell["ownMap"] = json!(map);
+            cell["camera"] = Value::Null;
+            continue;
+        }
         let camera = item_camera(xml);
         if camera.is_none() && !matches!(item_kind(xml), "EmptyViewItem" | "" | "CameraViewItem") {
             cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(unescape).unwrap_or_else(|| item_kind(xml).to_string()));
@@ -332,7 +338,7 @@ pub struct XViewAsked {
     grid: Option<Grid>,
     /// One per cell: a camera's id, null for an empty cell, `{"keep": n}` for what the cell n of
     /// the view showed before (a map, a camera with its settings, one the user may not see), or
-    /// `{"dashboard": "<id>"}`, a dashboard the user sees, or `{"hotspot": true}`, a new hotspot.
+    /// `{"dashboard": "<id>"}`, a dashboard the user sees, `{"map": "<id>"}`, a map of ours the user sees, or `{"hotspot": true}`, a new hotspot.
     cells: Option<Vec<Value>>,
     /// Milestone's time of the last change of the view as the page had it: another change since is a conflict.
     seen: Option<String>,
@@ -345,6 +351,7 @@ enum Cell {
     Camera(String),
     Keep(usize),
     Dashboard(Uuid),
+    Map(Uuid),
     Hotspot,
 }
 
@@ -357,6 +364,7 @@ fn cells_asked(cells: Vec<Value>, count: usize, before: usize) -> Result<Vec<Cel
         Value::String(id) if id.trim().is_empty() => Ok(Cell::Empty),
         Value::String(id) => camera_id(&id).map(Cell::Camera),
         Value::Object(o) if o.len() == 1 && o.contains_key("dashboard") => o["dashboard"].as_str().and_then(|id| Uuid::parse_str(id.trim()).ok()).map(Cell::Dashboard).ok_or_else(|| bad("A dashboard is named by its id")),
+        Value::Object(o) if o.len() == 1 && o.contains_key("map") => o["map"].as_str().and_then(|id| Uuid::parse_str(id.trim()).ok()).map(Cell::Map).ok_or_else(|| bad("A map is named by its id")),
         Value::Object(o) if o.len() == 1 && o.get("hotspot") == Some(&Value::Bool(true)) => Ok(Cell::Hotspot),
         Value::Object(o) => match o.get("keep").and_then(Value::as_u64) {
             Some(n) if (n as usize) < before && o.len() == 1 => Ok(Cell::Keep(n as usize)),
@@ -376,11 +384,13 @@ fn xview_name(name: &str) -> Result<String, ApiError> {
 
 /// The items of the cells, in their order. Cameras must be ones the user may see; their names go
 /// into the item, as the Smart Client keeps the last known name of a camera there. Dashboards must
-/// be there and shared with the user (`dashboards::put_in`); the item holds only the id.
+/// and maps of ours must be there and shared with the user (`dashboards::put_in`, `maps::put_in`); the item holds only the id.
 async fn items_of(app: &App, me: &Me, cells: &[Cell], before: &[Value], client: &str) -> Result<Vec<Value>, ApiError> {
     let wanted: HashSet<&str> = cells.iter().filter_map(|c| if let Cell::Camera(id) = c { Some(id.as_str()) } else { None }).collect();
     let dashboards: Vec<Uuid> = cells.iter().filter_map(|c| if let Cell::Dashboard(id) = c { Some(*id) } else { None }).collect();
     super::dashboards::put_in(app, me, &dashboards).await?;
+    let maps: Vec<Uuid> = cells.iter().filter_map(|c| if let Cell::Map(id) = c { Some(*id) } else { None }).collect();
+    super::maps::put_in(app, me, &maps).await?;
     let mut names: HashMap<String, String> = HashMap::new();
     if !wanted.is_empty() {
         let (all, seen) = tokio::join!(me.client.cameras_all(), me.sees(app, false));
@@ -397,6 +407,7 @@ async fn items_of(app: &App, me: &Me, cells: &[Cell], before: &[Value], client: 
             Cell::Empty => empty_item(&id, client),
             Cell::Camera(camera) => camera_item(&id, camera, names.get(camera).ok_or_else(|| not_found("A camera of this view"))?, client),
             Cell::Dashboard(d) => super::dashboards::item(&id, client, d),
+            Cell::Map(m) => super::maps::item(&id, client, m),
             Cell::Hotspot => hotspot_item(&id, client),
             Cell::Keep(n) => before.iter().find(|i| i["viewItemPosition"].as_u64() == Some(*n as u64)).and_then(|i| i["viewItemDefinitionXml"].as_str()).map(|xml| kept_item(xml, &id)).unwrap_or_else(|| empty_item(&id, client)),
         };
@@ -467,8 +478,9 @@ fn what_it_holds(cells: &[Cell]) -> String {
     let kept = cells.iter().filter(|c| matches!(c, Cell::Keep(_))).count();
     let dashboards = cells.iter().filter(|c| matches!(c, Cell::Dashboard(_))).count();
     let hotspots = cells.iter().filter(|c| matches!(c, Cell::Hotspot)).count();
+    let maps = cells.iter().filter(|c| matches!(c, Cell::Map(_))).count();
     let some = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
-    format!("{}, {}{}{} put in{}", some(cells.len(), "cell"), some(cameras, "camera"), if dashboards > 0 { format!(" and {}", some(dashboards, "dashboard")) } else { String::new() }, if hotspots > 0 { format!(" and {}", some(hotspots, "hotspot")) } else { String::new() }, if kept > 0 { format!(", {kept} kept") } else { String::new() })
+    format!("{}, {}{}{}{} put in{}", some(cells.len(), "cell"), some(cameras, "camera"), if dashboards > 0 { format!(" and {}", some(dashboards, "dashboard")) } else { String::new() }, if maps > 0 { format!(" and {}", some(maps, "map")) } else { String::new() }, if hotspots > 0 { format!(" and {}", some(hotspots, "hotspot")) } else { String::new() }, if kept > 0 { format!(", {kept} kept") } else { String::new() })
 }
 
 /// `POST /api/viewing/xprotect/groups/{id}/views`: a new view of XProtect in a group. Milestone
@@ -1433,6 +1445,16 @@ mod tests {
         let spot = hotspot_item("h", "c");
         assert!(is_hotspot(&spot) && item_camera(&spot).is_none() && spot.starts_with("<viewitem id=\"h\" displayname=\"HotspotViewItem\"") && spot.contains("smartClientId=\"c\""), "{spot}");
         assert_eq!(what_it_holds(&[Cell::Hotspot, Cell::Camera(CAM.into()), Cell::Empty]), "3 cells, 1 camera and 1 hotspot put in");
+        // A map of ours: asked for by its id, written as a plug-in's cell that holds the id alone, and read back as that map, not as a Smart Map.
+        let plan = Uuid::parse_str("aaaaaaaa-1111-4222-8333-444444444444").unwrap();
+        assert_eq!(cells_asked(vec![json!({ "map": plan.to_string().to_uppercase() })], 1, 0).unwrap(), [Cell::Map(plan)]);
+        assert!(cells_asked(vec![json!({ "map": "\"><x" })], 1, 0).is_err() && cells_asked(vec![json!({ "map": plan.to_string(), "keep": 0 })], 1, 1).is_err());
+        let item = super::super::maps::item("m", "c", &plan);
+        assert_eq!(super::super::maps::reference(&item), Some(plan));
+        assert!(!is_smart_map(&item) && super::super::dashboards::reference(&item).is_none() && super::super::maps::reference(&super::super::dashboards::item("d", "c", &plan)).is_none());
+        let view = json!({ "id": "v4", "name": "Plan", "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>", "viewItem": [{ "viewItemPosition": 0, "viewItemDefinitionXml": item }] });
+        assert_eq!(xprotect_view(&view)["cells"][0], json!({ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 1000.0, "camera": null, "ownMap": plan }));
+        assert_eq!(what_it_holds(&[Cell::Map(plan), Cell::Empty]), "2 cells, 0 cameras and 1 map put in");
         assert!(xview_name("  ").is_err() && xview_name(&"x".repeat(81)).is_err() && xview_name("a\nb").is_err() && xview_name(" Gate ").unwrap() == "Gate");
     }
 

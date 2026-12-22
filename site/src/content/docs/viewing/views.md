@@ -92,8 +92,9 @@ that holds something besides a camera (a map, a plug-in) shows its name and keep
 - A **hotspot** cell shows the camera of the cell you last clicked in the same view, as in Smart Client, or the
   camera you pressed on the view's Smart Map (the picture that shows while you rest on a camera there is a little
   smaller in such a view). It stays empty until then; the cross at the top right of the hotspot empties it again.
-  What it shows is not saved into the view, and no camera can be dropped into it. To have one in a new view,
-  right-click a cell of the layout (or press **H**) when you make the view.
+  What it shows is not saved into the view, and no camera can be dropped into it. To have one, right-click an
+  empty cell of a view you may change and choose **Hotspot**, or right-click a cell of the layout (or press **H**)
+  when you make a new view. A right click on a hotspot or a Smart Map cell takes it out of the view again.
 
 A view or folder made, renamed or deleted in Smart Client shows in the tree by itself; so do dashboards and maps:
 
@@ -126,7 +127,10 @@ folder. When somebody changed the view meanwhile, the change is refused and the 
 
 A camera of a view that you may not see, or that no longer exists, is left out, and its cell says so.
 
-A [dashboard](../dashboards/) shared with you goes into a cell of a view you may change: drag it there from **Dashboards** in the tree.
+A [dashboard](../dashboards/) or a [map](../maps/) shared with you goes into a cell of a view you may change: drag it
+there from **Dashboards** or **Maps** in the tree. A right click on the cell takes it out again. A map in a cell works
+as in a tab of its own; a link to another map opens that map in a new tab. In a view with a hotspot, a press on a
+camera of the map shows it in the hotspot.
 
 Without the permission to read them, the tree says "Milestone does not let you read the views."
 

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Map as Object, Value};
 use uuid::Uuid;
 
-use super::dashboards::{role_names, roles_of};
+use super::dashboards::{role_names, roles_of, PLATFORM_ITEM};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
 use crate::dxf;
 use crate::models::{counted, cut, Map};
@@ -83,6 +83,8 @@ const CHANGES_A_MINUTE: u32 = 30;
 /// The list of the maps a user sees and the maps opened, together.
 const SHOWN_A_MINUTE: u32 = 120;
 const WHAT: &str = "This map";
+/// The type of the item of a cell of a view of XProtect that shows a map of ours.
+pub const MAP_ITEM: &str = "OpenXClient.Map, OpenXClient";
 const NOT_SHARED: &str = "This map is not shared with you.";
 
 fn number(o: &Object<String, Value>, key: &str, from: f64, to: f64, what: &str) -> Result<f64, String> {
@@ -408,6 +410,42 @@ fn share(items: &mut Value, read: &Locations) {
 }
 
 // ---------- who sees one
+
+/// The cell of a view of XProtect that shows a map of ours: its id only, as a plug-in's cell is written (6.13), as a dashboard's is.
+pub fn item(id: &str, client: &str, map: &Uuid) -> String {
+    let inner = Uuid::new_v4();
+    format!("<viewitem id=\"{id}\" displayname=\"OpenXClient map\" shortcut=\"\" type=\"{PLATFORM_ITEM}\" smartClientId=\"{client}\"><iteminfo id=\"{inner}\" displayname=\"OpenXClient map\" type=\"{PLATFORM_ITEM}\"><viewitem id=\"{inner}\" type=\"{MAP_ITEM}\"><properties><property name=\"mapId\" value=\"{map}\" /></properties></viewitem></iteminfo><properties /></viewitem>")
+}
+
+/// The map of ours a view item names, when it is such an item and names one.
+pub fn reference(xml: &str) -> Option<Uuid> {
+    if !xml.contains(MAP_ITEM) {
+        return None;
+    }
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    doc.descendants().find(|n| n.has_tag_name("viewitem") && n.attribute("type") == Some(MAP_ITEM))
+        .and_then(|n| n.descendants().find(|p| p.has_tag_name("property") && p.attribute("name") == Some("mapId")))
+        .and_then(|p| p.attribute("value"))
+        .and_then(|v| Uuid::parse_str(v.trim()).ok())
+}
+
+/// The maps a save of a view puts into its cells: each must be there and shared with who saves it (a map in a view grants
+/// nothing, and nobody puts in one they do not see).
+pub(super) async fn put_in(app: &App, me: &Me, ids: &[Uuid]) -> Result<(), ApiError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let roles = roles_of(app, me).await?;
+    let store = app.store.clone();
+    let heads = tokio::task::spawn_blocking(move || store.map_heads()).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The maps could not be read"))?;
+    for id in ids {
+        let (_, _, _, of) = heads.iter().find(|(known, ..)| known == id).ok_or_else(|| not_found(WHAT))?;
+        if !sees(of, &roles) {
+            return Err(fail(StatusCode::FORBIDDEN, NOT_SHARED));
+        }
+    }
+    Ok(())
+}
 
 fn sees(roles: &[String], mine: &Option<HashSet<String>>) -> bool {
     mine.as_ref().is_none_or(|mine| roles.iter().any(|r| mine.contains(r)))

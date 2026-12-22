@@ -1152,6 +1152,8 @@ or two of their recordings each, one of two cameras, every one lifted again and 
   takes such a cell of a type no plug-in has** (2026-12-17, one view in a private group made with a script on the owner's
   word, read and deleted): `POST` 201, read back byte for byte, a JSON value in a property (quotes, `&`, `<`, letters beyond
   ASCII) whole, up to 3 MB of XML in one cell; the list and the tree read as before. [U] what the Smart Client shows for it.
+  A cell of a map of ours is such an item of the type `OpenXClient.Map, OpenXClient` with the one property `mapId` (`maps.rs` `item`,
+  `reference`; a cell asked as `{"map": "<id>"}`, the map must be shared with who saves, `put_in`; read back as `ownMap`).
   A cell of a dashboard is such an item with the one property `dashboardId` (4.5); one with the property `dashboard`
   (a whole dashboard, as a build of 2026-12-17 wrote it) is shown as gone and kept as it is.
 - [M] `POST viewGroups/<id>/views` with the whole view, items included, answers 201 in about 10 to 40
@@ -1719,10 +1721,11 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 - [M] 2026 R1 (26.1) and 2026 R2, one view read each: **a hotspot cell** is `VideoOS.RemoteClient.Plugin.Hotspot.HotspotViewItem, VideoOS.RemoteClient.Plugin.Hotspot`
   (a small s), `displayname="HotspotViewItem"`, with the `iteminfo` of a camera item whose `cameraid` and `livestreamid` are all zeros
   and whose `lastknowncameradisplayname` is empty, and empty `properties`. `is_hotspot` takes any type that names Hotspot, in any case,
-  and marks it `hotspot`. A new view gets one written that way (`hotspot_item`, a cell asked as `{"hotspot": true}`; in the page a right
-  click or H on a cell of the layout of a new view). [U] whether the Smart Client takes a hotspot we wrote as its own.
+  and marks it `hotspot`. A view gets one written that way (`hotspot_item`, a cell asked as `{"hotspot": true}`; in the page a right
+  click on an empty cell of a view the user may change, or a right click or H on a cell of the layout of a new view); a right click
+  on a hotspot or a Smart Map cell takes it out (the cell is written empty). [U] whether the Smart Client takes a hotspot we wrote as its own.
   As in the Smart Client, the page shows in it the camera of the cell last chosen in the same view, or pressed on the view's Smart Map
-  (`chosen` of `mapShown`; no large picture opens then, and the picture over a camera that is rested on is a fifth smaller, `cardSize`);
+  or on a map of ours in a cell (`chosen` of `mapShown`; no large picture opens then, and the picture over a camera that is rested on is a fifth smaller, `cardSize`);
   a tool of the cell empties it; that is never written into the view. The map of a Smart Map cell is kept when the grid is built again.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
