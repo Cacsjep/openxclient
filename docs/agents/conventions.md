@@ -501,7 +501,8 @@ see: Visuals and System are for administrators only, and Security shows others t
   is saved. A multi-selection in the tree is its own grid ("Selection"); into an open view cameras are
   dragged one at a time or as a group.
 - **Digital zoom** (`zoom.js`), Live and Archive, 1× to 8×, per cell (mirrored ones too): wheel towards
-  the pointer, drag to pan while zoomed, two fingers for both; the picture never leaves the cell; only
+  the pointer, drag to pan while zoomed, two fingers for both; with a mouse or a pen a drag over the whole picture draws a rectangle
+  that is zoomed to fill the cell when let go, and a click (no drag) on a zoomed picture is back to 1×, except one that closes a menu or dialog (one opened by a right click too); the picture never leaves the cell; only
   the canvas scales. Back to 1×: the badge "2.4×" (only while zoomed) or Escape (which un-enlarges only
   after that). Double click enlarges and keeps the zoom. The zoom survives reconnect, size change, Live /
   Archive and a drop into another cell; it goes when another camera enters the cell or something else is
