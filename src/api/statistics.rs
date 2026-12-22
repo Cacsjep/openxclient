@@ -18,7 +18,17 @@ pub(super) async fn read(State(app): State<App>, Extension(Who(who)): Extension<
     let ask = Ask::parse(&part, &q, now).map_err(bad)?;
     let stats = app.statistics.clone();
     let read = tokio::task::spawn_blocking(move || stats.answer(&ask, now)).await.map_err(|e| unread(&e))?;
-    read.map(Json).map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))
+    let mut out = read.map_err(|said| fail(StatusCode::INTERNAL_SERVER_ERROR, said))?;
+    with_used_space(&mut out, &app.sysstatus.used_space());
+    Ok(Json(out))
+}
+
+/// Gives each camera of the table the room its recordings take now (`used`, bytes; null while it is not known).
+/// It is of this moment, not of the range, so it is not kept with the statistics.
+fn with_used_space(out: &mut Value, used: &HashMap<String, u64>) {
+    for row in out.get_mut("cameras").and_then(Value::as_array_mut).into_iter().flatten() {
+        row["used"] = json!(row["id"].as_str().and_then(|id| used.get(id)));
+    }
 }
 
 /// `GET /api/statistics/{part}/csv?from&to`: every series of the tab, a row per point.
@@ -127,4 +137,21 @@ pub(super) async fn delete_all(State(app): State<App>, Extension(Who(who)): Exte
 fn unread(e: &tokio::task::JoinError) -> ApiError {
     crate::error!("the statistics could not be read {}", crate::log::kv("said", &e.to_string()));
     fail(StatusCode::INTERNAL_SERVER_ERROR, "The statistics could not be read. The log of the service says why.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_of_the_table_has_the_room_its_recordings_take_or_null() {
+        let used = HashMap::from([("a".to_string(), 1_234_567_890), ("b".to_string(), 0)]);
+        let mut out = json!({ "cameras": [{ "id": "a" }, { "id": "b" }, { "id": "c" }] });
+        with_used_space(&mut out, &used);
+        assert_eq!(out, json!({ "cameras": [{ "id": "a", "used": 1_234_567_890 }, { "id": "b", "used": 0 }, { "id": "c", "used": null }] }));
+        // The curves of one camera and the other tabs have no table.
+        let mut one = json!({ "chosen": { "id": "a" } });
+        with_used_space(&mut one, &used);
+        assert_eq!(one, json!({ "chosen": { "id": "a" } }));
+    }
 }

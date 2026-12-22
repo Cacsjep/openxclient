@@ -22,7 +22,8 @@ downloads every series of the open tab in that range.
   was, and how many of its cameras were online.
 - **Cameras**: how many were offline or not licensed at a time (the tip names them), and a table of every camera:
   how much of the range it was online, how often it was lost, its average bit rate and frames a second, the frames
-  a second it was asked for, and its bit rate as a small curve. A press on a camera opens a dialog with its frames a
+  a second it was asked for, how much room its recordings take now (whatever the range; a dash for a
+  disabled camera, and while its recording server does not say), and its bit rate as a small curve. A press on a camera opens a dialog with its frames a
   second and the bit rate of each of its streams. The table sorts by a press on a column head (at first the cameras
   lost most often come first), and from nine cameras on a search narrows it. It shows 200 cameras at most, chosen in
   the order it is sorted by: "N more. Narrow the search to see them."

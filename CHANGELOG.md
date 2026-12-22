@@ -11,6 +11,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Who is connected**: The Overview shows administrators who uses the Smart Client or the Management Client now, see the docs for the limits.
 - **Open as archive tab**: The large live picture of a camera opens its recordings too, beside the live tab.
+- **Used space of a camera**: The table of cameras in Statistics shows how much room the recordings of each camera take.
 
 ### Changed
 

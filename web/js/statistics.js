@@ -314,7 +314,7 @@ export function statisticsPage(main, { chrome }) {
         // A part of the rows is shown: they are chosen by the order of the column a press chose, not cut first.
         const list = rows.filter((r) => matches(r.name, search));
         const by = sortChoice('stats.cameras');
-        const field = by && ['name', 'online', 'lost', 'bps', 'fps', 'asked'][by.column];
+        const field = by && ['name', 'online', 'lost', 'bps', 'fps', 'asked', 'used'][by.column];
         if (field && list.length > ROWS) {
           const value = (r) => r[field] ?? null;
           list.sort((a, b) => {
@@ -327,7 +327,8 @@ export function statisticsPage(main, { chrome }) {
         const v = (x) => ({ value: x === null || x === undefined ? '' : x });
         fill(tbody, list.slice(0, ROWS).map((r) => h('tr', { tabindex: '0', dataset: { id: r.id, name: r.name } },
           h('td', {}, r.name), h('td', { class: 'num', dataset: v(r.online) }, r.online === null ? '–' : `${num(r.online, 1)} %`), h('td', { class: 'num', dataset: v(r.lost) }, r.lost ? said('warn', num(r.lost), 'warn') : '0'),
-          h('td', { class: 'num', dataset: v(r.bps) }, rate(r.bps)), h('td', { class: 'num', dataset: v(r.fps) }, fps(r.fps)), h('td', { class: 'num', dataset: v(r.asked) }, fps(r.asked)), h('td', {}, spark(r.spark)))));
+          h('td', { class: 'num', dataset: v(r.bps) }, rate(r.bps)), h('td', { class: 'num', dataset: v(r.fps) }, fps(r.fps)), h('td', { class: 'num', dataset: v(r.asked) }, fps(r.asked)),
+          h('td', { class: 'num', dataset: v(r.used) }, bytes(r.used) || '–'), h('td', {}, spark(r.spark)))));
         more.textContent = list.length > ROWS ? `${num(list.length - ROWS)} more. Narrow the search to see them.` : '';
         if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
       };
@@ -340,7 +341,7 @@ export function statisticsPage(main, { chrome }) {
         card('Cameras offline', 'how many at a time', add(chart(t, [{ name: 'Offline', values: off.bad || [], c: 2 }, { name: 'Not licensed', values: off.middle || [], c: 4 }], { step: true, names }))),
         card('Cameras', 'press a camera for its curves', rows.length > 8 ? find : null,
           rows.length ? (camTable = h('table', { class: 'st-table' },
-            h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 6 ? 'num' : null, 'data-nosort': i === 6 ? '' : null }, x)))), tbody))
+            h('thead', {}, h('tr', {}, ['Camera', 'Online', 'Times lost', 'Bit rate, average', 'Frames a second', 'Asked for', 'Used space', 'Bit rate over the range'].map((x, i) => h('th', { class: i && i < 7 ? 'num' : null, 'data-nosort': i === 7 ? '' : null }, x)))), tbody))
             : h('ak-empty', { heading: 'No cameras in this range' }), more))));
       if (camTable) sortable(camTable, 'stats.cameras', () => { if (rows.length > ROWS) fillRows(); });
     } else {

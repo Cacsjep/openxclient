@@ -703,6 +703,8 @@ devices of an own simulated hardware, each read back):
   `GetCurrentDeviceStatus` (at most 500 ids per call), `GetVideoDeviceStatistics` (bit rate, frames per
   second, resolution, format per stream). [M] 2026 R2, 2026-12-18: its `BPS` is **bits** per second (eight times
   `ImageSizeInBytes` × `FPS` on all eleven recorded streams of the test system); the service keeps bytes and divides by 8.
+  [M] 2026 R2, 2026-12-22: `UsedSpaceInBytes` of a device is what its recordings take in the recording storage: 183 cameras
+  added up to 18.4 GB, `GetRecordingStorageStatus` said 18.34 GB. [U] whether it counts archives too (that system had none).
 - [M] 2026 R2, 2026-12-18 (one read with the service's recorder token): `GetCurrentDeviceStatus` with the ids of inputs and
   outputs answers `InputDeviceStatusArray` / `OutputDeviceStatusArray`, each `<InputDeviceStatus>` / `<OutputDeviceStatus>` with
   `Time`, `DeviceId`, `IsChange`, `Enabled`, `Started`, `Error`, `ErrorNotLicensed`, `ErrorNoConnection` and **`State`**. Seen:
