@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
 ### Added
 
 - **Zoom by rectangle**: Drag a rectangle over a picture to zoom to it.
