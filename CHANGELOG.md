@@ -7,6 +7,8 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
 ### Added
 
 - **Who is connected**: The Overview shows administrators who uses the Smart Client or the Management Client now, see the docs for the limits.
@@ -17,6 +19,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Changed
 
+- **Cameras of a recording server**: Its page no longer shows disabled cameras, neither live nor in the list.
 - **More live streams**: Up to 512 live streams and 64 people a stream by default, see the docs for the limits.
 - **Exports after download**: A downloaded export stays 10 minutes and can be downloaded again.
 - **Reset from the command line**: `--reset-connection` and `--reset-port` end after the reset; start the service afterwards.
