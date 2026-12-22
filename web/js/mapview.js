@@ -28,9 +28,11 @@ const onMap = (p, kind) => (kind === 'geo' ? Math.abs(p.x) <= 180 && Math.abs(p.
  * The map `id` for a tab: `pos` { x, y, zoom } where a link begins it, `trail` [{ id, name }] the maps passed to reach it,
  * `open(id, start, trail)` to show another map in the same tab, `named(name)` when its name is known,
  * `openCameras(ids)` to show some cameras as a live grid in a tab of their own (the button of an area).
+ * `chosen(camera)`: asked at a press on a camera; true when the page took it (a hotspot of the view shows it) and no large picture opens.
+ * `cardSize()`: how large the picture over a camera that is rested on is, as a part of its usual size.
  * `smart`: no map of ours but a cell of Smart Map in an XProtect view (`viewing/smartmap`): the cameras where Milestone places them.
  */
-export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {}, smart = false } = {}) {
+export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {}, chosen = () => false, cardSize = () => 1, smart = false } = {}) {
   const el = h('div', { class: 'mp-host' });
   let over = false;
   let plan = null;
@@ -76,7 +78,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     named(map.name);
     plan = floorPlan({
       map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, trailOf([...trail, { id: map.id, name: map.name }])) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
-      pressCamera: (c) => showLive(c), follow: follow(map),
+      pressCamera: (c) => { if (!chosen(c.camera)) showLive(c); }, cardSize, follow: follow(map),
       openGrid: (ids) => (ids.length > GRID_AT_MOST ? toast(`A grid shows at most ${GRID_AT_MOST} cameras.`, { kind: 'bad' }) : openCameras(ids)),
       // A card over a camera shows one picture of it, the way a small live view does: one at a time, none for a camera that is down.
       still: (c) => {

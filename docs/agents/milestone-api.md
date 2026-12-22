@@ -1710,15 +1710,20 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 - [C] `coverageDirection` is a compass bearing (clockwise from north) in turns, as the cones of our maps. A value
   beyond one turn is taken as degrees (`degrees`), as no such value was seen. [U] what a negative field of view means: its size is taken.
 - [M] No plug-in kind of a map (`mipKinds`) holds items: [U] where custom overlays (images, shapefiles, CAD) are kept.
-- [U] **A Smart Map cell of a view** is an item whose type names `GisMap` (`VideoOS.RemoteClient.Plugin.GisMap.GisMapViewItem, …`
-  was taken as the form; a plug-in cell with an inner `GisMap…` type is taken too): `viewing.rs` `is_smart_map` marks it `map`, and
+- [M] 2026 R2, one view read: **a Smart Map cell of a view** is `VideoOS.RemoteClient.Plugin.GisMap.GisMapViewItem, VideoOS.RemoteClient.Plugin.GisMap`,
+  `displayname="GisMapViewItem"`, with no `iteminfo` and two properties, `HomeLocationId` (all zeros where none was chosen) and `MapId`.
+  Any type that names `GisMap` is taken ([U] a plug-in cell with an inner `GisMap…` type): `viewing.rs` `is_smart_map` marks it `map`, and
   the page draws it from `GET viewing/smartmap` (`smartmap.rs` `view_cell`): the enabled cameras the user's own login may see with a
   place and their cone, and the locations as saved positions, over the active tile server of our maps (not that of the user's Smart
   Client profile). The cell's settings in the item (where it starts, which layers) are not read.
-- [M] 2026 R1 (26.1), one view read: **a hotspot cell** is `VideoOS.RemoteClient.Plugin.Hotspot.HotspotViewItem, VideoOS.RemoteClient.Plugin.Hotspot`
-  (a small s), `displayname="HotspotViewItem"`, with an `iteminfo` whose `cameraid` and `livestreamid` are all zeros. `is_hotspot`
-  takes any type that names Hotspot, in any case, and marks it `hotspot`.
-  As in the Smart Client, the page shows in it the camera of the cell last chosen in the same view; that is never written into the view.
+- [M] 2026 R1 (26.1) and 2026 R2, one view read each: **a hotspot cell** is `VideoOS.RemoteClient.Plugin.Hotspot.HotspotViewItem, VideoOS.RemoteClient.Plugin.Hotspot`
+  (a small s), `displayname="HotspotViewItem"`, with the `iteminfo` of a camera item whose `cameraid` and `livestreamid` are all zeros
+  and whose `lastknowncameradisplayname` is empty, and empty `properties`. `is_hotspot` takes any type that names Hotspot, in any case,
+  and marks it `hotspot`. A new view gets one written that way (`hotspot_item`, a cell asked as `{"hotspot": true}`; in the page a right
+  click or H on a cell of the layout of a new view). [U] whether the Smart Client takes a hotspot we wrote as its own.
+  As in the Smart Client, the page shows in it the camera of the cell last chosen in the same view, or pressed on the view's Smart Map
+  (`chosen` of `mapShown`; no large picture opens then, and the picture over a camera that is rested on is a fifth smaller, `cardSize`);
+  a tool of the cell empties it; that is never written into the view. The map of a Smart Map cell is kept when the grid is built again.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
 

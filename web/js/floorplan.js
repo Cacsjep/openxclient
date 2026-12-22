@@ -65,7 +65,7 @@ const worstOf = (states) => (states.includes('down') ? 'down' : states.includes(
  *   maps() the maps the editor may link to, [{ id, name, kind }]; null while not read
  *   search { maps() the maps to jump to [{ id, name, kind }] or null, open(id) } the search panel's way to other maps; null: none
  */
-export function floorPlan({ map, editing = false, limits = {}, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, known = async () => new Map(), knownDevices = async () => new Map(), pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, placesOf = () => [], search = null, openGrid = null }) {
+export function floorPlan({ map, editing = false, limits = {}, adds = [], pictureUrl = () => '', cameraName = () => 'Camera', state = () => 'ok', learn = () => {}, changed = () => {}, known = async () => new Map(), knownDevices = async () => new Map(), pressCamera = () => {}, follow = () => {}, still = () => null, maps = () => null, placesOf = () => [], search = null, openGrid = null, cardSize = () => 1 }) {
   const geo = map.kind === 'geo';
   let items = copyOf(map.items || {});
   let aspect = 1000 / 640; // width over height of the picture, once it is known
@@ -667,7 +667,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
         : h('div', { class: 'mp-hb' }, h('b', {}, cameraName(c.camera)), h('span', { class: `mp-st ${st}` }, h('i', { class: 'mp-dot' }), STATE_WORDS[st])));
     const sr = stage.getBoundingClientRect();
     // The picture is large, but the map stays in sight round it.
-    if (picture) el.style.width = `${Math.round(Math.max(220, Math.min(660, sr.width * 0.6, (sr.height * 0.6 * 16) / 9)))}px`;
+    if (picture) el.style.width = `${Math.round(Math.max(220, Math.min(660, sr.width * 0.6, (sr.height * 0.6 * 16) / 9)) * cardSize())}px`; // `cardSize`: smaller where the page shows the camera elsewhere too
     stage.append(el);
     card = { id: c.id, el, still: picture };
     picture?.start();

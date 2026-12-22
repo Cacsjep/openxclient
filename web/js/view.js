@@ -35,6 +35,8 @@ import { playDial, SPEEDS } from './playdial.js';
 // An icon whose drawing is not in the middle of its box: (`x`, `y`) is the middle of what is drawn.
 const svgAt = (d, x, y) => svg(d).replace('0 0 24 24', `${x - 12} ${y - 12} 24 24`);
 const I = {
+  // A hotspot without a camera yet (Material Design Icons "crosshairs").
+  spot: svg('M3.05,13H1V11H3.05C3.5,6.83 6.83,3.5 11,3.05V1H13V3.05C17.17,3.5 20.5,6.83 20.95,11H23V13H20.95C20.5,17.17 17.17,20.5 13,20.95V23H11V20.95C6.83,20.5 3.5,17.17 3.05,13M12,5A7,7 0 0,0 5,12A7,7 0 0,0 12,19A7,7 0 0,0 19,12A7,7 0 0,0 12,5Z'),
   // A privacy mask lifted, and one that is painted (Material Design Icons "eye", "eye-off").
   unmask: svg('M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z'),
   remask: svg('M11.83,9L15,12.16C15,12.11 15,12.05 15,12A3,3 0 0,0 12,9C11.94,9 11.89,9 11.83,9M7.53,9.8L9.08,11.35C9.03,11.56 9,11.77 9,12A3,3 0 0,0 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17A5,5 0 0,1 7,12C7,11.21 7.2,10.47 7.53,9.8M2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.81,19.08L19.73,22L21,20.73L3.27,3M12,7A5,5 0 0,1 17,12C17,12.64 16.87,13.26 16.64,13.82L19.57,16.75C21.07,15.5 22.27,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8,5.2L10.17,7.35C10.74,7.13 11.35,7 12,7Z'),
@@ -106,9 +108,10 @@ const SIDE = 8;
 /**
  * The editor of a layout: squares that are dragged across to join them to one cell; a press on a
  * joined cell splits it again. With the keyboard: arrows move, Shift and arrows select, Enter
- * joins, Delete splits. Answers { el, value }.
+ * joins, Delete splits. With `hotspot`, a right click on a cell (or H) makes it a hotspot, or an ordinary cell again (`hot` of the cell).
+ * Answers { el, value }.
  */
-function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
+function layoutEditor(start, { aspect = 16 / 9, onChange = () => {}, hotspot = false } = {}) {
   let g = { cols: start.cols, rows: start.rows, cells: start.cells.map((c) => ({ ...c })) };
   let cur = { x: 0, y: 0 };
   let anchor = { x: 0, y: 0 };
@@ -169,7 +172,7 @@ function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
     board.style.gridTemplateColumns = `repeat(${g.cols}, minmax(0, 1fr))`;
     board.style.gridTemplateRows = `repeat(${g.rows}, minmax(0, 1fr))`;
     const here = cellAt(cur.x, cur.y);
-    fill(board, ...g.cells.map((c, i) => h('i', { class: `${many && touches(c, r) ? 'in' : ''}${c === here ? ' cur' : ''}${c.w * c.h > 1 ? ' joined' : ''}`, style: `grid-area:${c.y + 1} / ${c.x + 1} / span ${c.h} / span ${c.w}` }, String(i + 1))));
+    fill(board, ...g.cells.map((c, i) => h('i', { class: `${many && touches(c, r) ? 'in' : ''}${c === here ? ' cur' : ''}${c.w * c.h > 1 ? ' joined' : ''}`, style: `grid-area:${c.y + 1} / ${c.x + 1} / span ${c.h} / span ${c.w}` }, c.hot ? [h('span', { prop: { innerHTML: I.spot } }), 'Hotspot'] : String(i + 1))));
     colsStep.paint();
     rowsStep.paint();
   }
@@ -178,15 +181,25 @@ function layoutEditor(start, { aspect = 16 / 9, onChange = () => {} } = {}) {
   board.addEventListener('pointermove', (e) => { if (!drag) return; const sq = squareAt(e); if (sq.x === cur.x && sq.y === cur.y) return; cur = sq; drag.moved = true; paint(); });
   board.addEventListener('pointerup', () => { if (!drag) return; const moved = drag.moved; drag = null; if (moved) join(); else split(cellAt(cur.x, cur.y)); if (!moved) paint(); });
   board.addEventListener('pointercancel', () => { drag = null; anchor = { ...cur }; paint(); });
+  const spot = (c) => { if (!c) return; if (c.hot) delete c.hot; else c.hot = true; changed(); };
+  if (hotspot) board.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    cur = squareAt(e);
+    anchor = { ...cur };
+    paint();
+    const c = cellAt(cur.x, cur.y);
+    menuAt(e.clientX, e.clientY, [{ label: c?.hot ? 'No hotspot' : 'Hotspot', key: 'H', run: () => spot(c) }], 'Cell');
+  });
   board.addEventListener('keydown', (e) => {
     const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (by) { cur = { x: Math.min(g.cols - 1, Math.max(0, cur.x + by[0])), y: Math.min(g.rows - 1, Math.max(0, cur.y + by[1])) }; if (!e.shiftKey) anchor = { ...cur }; paint(); } else if (e.key === 'Enter') join(); else if (e.key === 'Delete' || e.key === 'Backspace') split(cellAt(cur.x, cur.y)); else return;
+    if (by) { cur = { x: Math.min(g.cols - 1, Math.max(0, cur.x + by[0])), y: Math.min(g.rows - 1, Math.max(0, cur.y + by[1])) }; if (!e.shiftKey) anchor = { ...cur }; paint(); } else if (e.key === 'Enter') join(); else if (e.key === 'Delete' || e.key === 'Backspace') split(cellAt(cur.x, cur.y)); else if (hotspot && (e.key === 'h' || e.key === 'H')) spot(cellAt(cur.x, cur.y)); else return;
     e.preventDefault();
     e.stopPropagation();
   });
   const el = h('div', { class: 'vw-edit' },
     h('div', { class: 'vw-edrow' }, colsStep.el, rowsStep.el, h('span', { class: 'grow' }), h('button', { class: 'pill', type: 'button', onclick: () => set(unitGrid(g.cols, g.rows)) }, 'Reset')),
-    board);
+    board,
+    hotspot ? h('p', { class: 'hint' }, 'Right-click a cell for a hotspot.') : null);
   paint();
   return { el, get value() { return { cols: g.cols, rows: g.rows, cells: g.cells.map((c) => ({ ...c })) }; } };
 }
@@ -827,7 +840,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
 
   /** The dialog of a view: its name (unless `onlyLayout`), its layout, and what `before` adds (the folder of a new one).
    *  `send(data)` saves it at Milestone and answers the saved view; the cells are whatever stands for their contents. */
-  async function viewDialog({ title, label, name = '', grid: from = gridOf('2x2'), cells = null, onlyLayout = false, before = null, send }) {
+  async function viewDialog({ title, label, name = '', grid: from = gridOf('2x2'), cells = null, onlyLayout = false, before = null, hotspot = false, send }) {
     const field = h('ak-field', { label: 'Name', value: name, maxlength: '80' });
     const had = cells || [];
     const cameras = had.filter(Boolean).length;
@@ -841,7 +854,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const lost = (count) => cameras - fitted(count).filter(Boolean).length;
     const fits = h('p', { class: 'hint vw-fits', role: 'status' });
     const tell = (g) => { const n = lost(g.cells.length); fits.textContent = n > 0 ? `${plural(n, 'camera')} of this view ${n === 1 ? 'does' : 'do'} not fit into this layout and ${n === 1 ? 'is' : 'are'} taken out of it.` : ''; fits.hidden = n <= 0; };
-    const pick = layoutEditor(from, { aspect: stage.clientHeight > 50 ? stage.clientWidth / stage.clientHeight : 16 / 9, onChange: tell });
+    const pick = layoutEditor(from, { aspect: stage.clientHeight > 50 ? stage.clientWidth / stage.clientHeight : 16 / 9, onChange: tell, hotspot });
     tell(from);
     let saved = null;
     const body = onlyLayout ? [pick.el, fits] : [field, before, pick.el, fits].filter(Boolean);
@@ -992,8 +1005,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return best || gridOf('auto', rects.length);
   }
   async function newXView(g) {
-    const v = await viewDialog({ title: `New view in ${g.name}`, label: 'Create', send: async (data) => {
-      const r = await post(`viewing/xprotect/groups/${g.id}/views`, { name: data.name, grid: data.grid, cells: data.grid.cells.map(() => null) });
+    const v = await viewDialog({ title: `New view in ${g.name}`, label: 'Create', hotspot: true, send: async (data) => {
+      const r = await post(`viewing/xprotect/groups/${g.id}/views`, { name: data.name, grid: { ...data.grid, cells: data.grid.cells.map(({ x, y, w, h: tall }) => ({ x, y, w, h: tall })) }, cells: data.grid.cells.map((c) => (c.hot ? { hotspot: true } : null)) });
       await loadX();
       return r.view;
     } });
@@ -1372,6 +1385,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     // So does one that plays its recordings here; XVideo-Wall shows its cameras live.
     const plays = new Map();
     if (wanted === 'live' && shown && shown.kind !== 'wall') for (const c of cells) if (c.own && !plays.has(c.cam.id)) { plays.set(c.cam.id, c.own); c.own = null; }
+    // The map of a cell of Smart Map is the same in every view: it stays as it is (where it was moved to) when the grid is built again.
+    const maps = cells.filter((c) => c.map).map((c) => { const m = c.map; c.map = null; m.el.remove(); return m; });
     endCells();
     for (const { live: v } of spare.values()) { const pic = v.el.querySelector('.live-pic'); if (pic) pic.style.transform = ''; v.el.remove(); }
     delete said.dataset.own;
@@ -1384,6 +1399,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     el.classList.toggle('has-tabs', !tabs.el.hidden);
     paintPick();
     if (!shown) {
+      for (const m of maps) m.destroy();
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       fill(grid, h('ak-empty', { heading: 'Pick a camera, a group or a view' }));
@@ -1391,6 +1407,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       return;
     }
     if (shown.kind === 'alarmstats' || shown.kind === 'dashboard' || shown.kind === 'map') {
+      for (const m of maps) m.destroy();
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
       grid.classList.remove('lines');
@@ -1437,9 +1454,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i, hot: spotAt(i) };
       if (c.hot) box.classList.add('hotspot');
       // A cell of Smart Map: the cameras where Milestone places them (mapview.js); a press on one opens it as in a map of ours.
-      if (!cam && gisAt(i)) { c.map = mapShown(null, { smart: true, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } }); box.append(c.map.el); } else
+      if (!cam && gisAt(i)) { c.map = maps.shift() || mapShown(null, { smart: true, cardSize: () => (shown?.spot?.some((_, n) => spotAt(n)) ? 0.8 : 1), chosen: (id) => { if (!cams.has(id) || !shown?.spot?.some((_, n) => spotAt(n))) return false; if (fillSpots(id)) render(); return true; }, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } }); box.append(c.map.el); } else
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
-      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : c.hot ? 'Hotspot: choose a camera in this view' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
+      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : c.hot ? [h('span', { prop: { innerHTML: I.spot } }), h('strong', {}, 'Hotspot')] : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
       let press = null; // a press on the cell that was selected already: where it began
       box.addEventListener('pointerdown', (e) => { press = i === sel && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; select(i); });
       // It selects nothing then; not after dragging a zoomed picture, nor as a part of a double click.
@@ -1511,6 +1528,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const tick = () => { if (!session) return; paintClock(); frame = requestAnimationFrame(tick); };
       frame = requestAnimationFrame(tick);
     }
+    for (const m of maps) m.destroy();
     for (const v of spare.values()) v.live.destroy();
     for (const c of withCam) {
       // While the PTZ layer is open the wheel and the pointer are the camera's own.
@@ -1519,6 +1537,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (was) c.zoom.set(was[2]);
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
+        c.hot ? tool(I.out, 'Clear the hotspot', () => { shown.hot = {}; render(); }) : null,
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
         tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
         liftTool(c, tool),
@@ -1545,19 +1564,19 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function spotAt(i) { return !!(shown?.spot?.[i] && shown.other?.[i]); }
   function gisAt(i) { return !!(shown?.gis?.[i] && shown.other?.[i]); }
   /** As the Smart Client does: the camera of a cell the user chooses goes into every hotspot of the view. True when one changed. */
-  function fillSpots(c) {
-    if (!c?.cam || c.hot || !shown?.spot) return false;
+  function fillSpots(id) {
+    if (!id || !cams.has(id) || !shown?.spot) return false;
     const spots = shown.spot.map((_, n) => n).filter(spotAt);
-    if (!spots.length || spots.every((n) => shown.hot?.[n] === c.cam.id)) return false;
+    if (!spots.length || spots.every((n) => shown.hot?.[n] === id)) return false;
     shown.hot = { ...shown.hot };
-    for (const n of spots) shown.hot[n] = c.cam.id;
+    for (const n of spots) shown.hot[n] = id;
     return true;
   }
 
   function select(i, force = false) {
     // Chosen by the user (the grid selects one by itself, `force`): the grid is built again with the hotspots filled, the live
     // connections of the cameras kept, and selects this cell.
-    if (!force && fillSpots(cells[i])) { sel = i; render(); return; }
+    if (!force && !cells[i]?.hot && fillSpots(cells[i]?.cam?.id)) { sel = i; render(); return; }
     if (i === sel && !force) return;
     sel = i;
     for (const c of cells) c.box.classList.toggle('sel', c.index === sel && cells.length > 1);
