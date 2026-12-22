@@ -1716,6 +1716,14 @@ svg.mi { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor
 .mp-canvas.pan { overflow: auto; } /* only a zoomed plan scrolls: at the fitted size nothing does */
 .mp-wrap { position: relative; flex: none; margin: auto; box-shadow: 0 0 0 1px var(--sep); background: var(--group); }
 .mp-pic { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill; pointer-events: none; -webkit-user-drag: none; }
+.mp-draw { --plan-line: #9b9ba6; --plan-text: #7c7c88; position: absolute; display: block; pointer-events: none; } .mp-draw[hidden] { display: none; }
+[data-theme='light'] .mp-draw { --plan-line: #55555e; --plan-text: #77777f; }
+.mp-wrap:has(> .mp-draw:not([hidden])), .pp-sheet { background: #0c0c0e; } [data-theme='light'] :is(.mp-wrap:has(> .mp-draw:not([hidden])), .pp-sheet) { background: #f4f4f7; }
+/* the part of a drawing: the whole of it, and round the rectangle a veil */
+dialog.ak-dialog:has(> .ak-body > .pp) { width: min(1100px, calc(100vw - 32px)); }
+.pp { height: min(680px, calc(100vh - 260px)); min-height: 240px; position: relative; display: flex; overflow: hidden; } .pp.pan { overflow: auto; } .pp-note { margin: 0; color: var(--sec); }
+.pp-sheet { position: relative; flex: none; margin: auto; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; border-radius: 6px; }
+.pp-mark { position: absolute; box-sizing: border-box; border: 2px solid var(--accent); box-shadow: 0 0 0 4000px color-mix(in srgb, var(--panel) 65%, transparent); pointer-events: none; }
 .mp-blank { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: var(--sec); }
 .mp-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; overflow: visible; }
 .mp-svg .mp-hand { pointer-events: auto; }

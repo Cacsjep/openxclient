@@ -45,7 +45,7 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 1. In the Configuration, choose **Visuals** on the rail and open **Maps**. For a geographic map, set a
    [tile server](../../guide/tile-servers/) first.
 2. Press **New floor plan** or **New geographic map** and give it a name. Its page opens.
-3. For a floor plan press **Choose a picture…**: PNG or JPEG, up to 6 MB. The picture is kept at once, without **Save**.
+3. For a floor plan press **Choose a picture…**: PNG or JPEG up to 6 MB, or a [DXF drawing](#cad-drawings-dxf) up to 32 MB. The picture is kept at once, without **Save**.
 4. Under **Who sees it** press **Choose roles…**. With no role ticked, only administrators see the map.
 5. Drag cameras, hardware or several chosen rows from the tree onto the map, or press the plus on the left and choose
    **Add cameras…**. Several cameras are laid out in rows; drag each to its place. On a
@@ -60,6 +60,25 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 
 When two administrators change one map at the same time, the second save is refused, and so is another picture: open the map
 again to see it as it is now, and make the change there.
+
+## CAD drawings (DXF)
+
+A floor plan can be a drawing from a CAD program instead of a picture. It stays sharp however far you zoom in, and follows the
+dark and the light theme.
+
+1. Save the drawing as **DXF** in text form. DWG and binary DXF files are refused.
+2. On the page of the floor plan press **Choose a picture…** and choose the file.
+3. The whole drawing is shown. Draw a rectangle round the part to show, for example one floor of several; the mouse wheel
+   zooms. A click takes the whole drawing again. Press **Use**.
+
+For another floor of the same file make another floor plan and choose the file again. When you replace a drawing with a newer version
+of it, the same part is proposed, so that your cameras stay where they are.
+
+- Shown are lines, curves, blocks, dimensions and texts, in the colours of the theme. Filled and hatched areas, pictures, linked files
+  and paper space are not; the dialog says what was left out.
+- Layers that are off or frozen in the file are not shown.
+- Only what is drawn is kept, not the file itself.
+- Old drawings with a font of their own for a language can show wrong letters.
 
 ## Positions of cameras and other devices
 

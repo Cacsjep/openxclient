@@ -1113,8 +1113,8 @@ pub async fn to_the_end(State(app): State<App>, request: Request, next: Next) ->
     let who = request.extensions().get::<Who>().map(|w| w.0.clone()).unwrap_or_default();
     let line = format!("{} {}{}", request.method(), request.uri().path(), if who.is_empty() { String::new() } else { format!(" by {who}") });
     let (parts, body) = request.into_parts();
-    let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture");
-    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::PICTURE_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
+    let picture = parts.method == Method::PUT && parts.uri.path().starts_with("/api/viewitems/maps/") && parts.uri.path().ends_with("/picture") || parts.method == Method::POST && parts.uri.path() == "/api/viewitems/maps/drawing";
+    let (at_most, within) = if who.is_empty() { (UNKNOWN_BODY_AT_MOST, UNKNOWN_BODY_WITHIN) } else if picture { (maps::DRAWING_AT_MOST, BODY_WITHIN) } else { (BODY_AT_MOST, BODY_WITHIN) };
     let body = match whole_body(body, at_most, within).await {
         Ok(bytes) => bytes,
         Err(refused) => return refused,
@@ -3631,9 +3631,10 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/mapbase", get(tiles::base))
         .route("/api/viewing/mapsearch", get(tiles::search))
         .route("/api/viewitems/maps", get(maps::list).post(maps::create))
+        .route("/api/viewitems/maps/drawing", post(maps::drawing_read).layer(axum::extract::DefaultBodyLimit::max(maps::DRAWING_AT_MOST)))
         .route("/api/viewitems/maps/{id}", get(maps::one).put(maps::change).delete(maps::remove))
         .route("/api/viewitems/maps/{id}/copy", post(maps::copy))
-        .route("/api/viewitems/maps/{id}/picture", put(maps::picture_put).layer(axum::extract::DefaultBodyLimit::max(maps::PICTURE_AT_MOST)).delete(maps::picture_remove))
+        .route("/api/viewitems/maps/{id}/picture", put(maps::picture_put).layer(axum::extract::DefaultBodyLimit::max(maps::DRAWING_AT_MOST)).delete(maps::picture_remove))
         .route("/api/viewitems/smartmap/cameras", get(smartmap::cameras))
         .route("/api/viewitems/smartmap/devices", get(smartmap::devices))
         .route("/api/viewitems/smartmap/locations", post(smartmap::create_location))
@@ -11544,6 +11545,64 @@ mod tests {
             assert!(audit.iter().any(|(a, d, ok)| !ok && a == action && d.contains("changed by somebody else")) && audit.iter().any(|(a, d, ok)| !ok && a == action && d.contains("(A change names what it was made from")), "{audit:?}");
         }
         assert!(audit.iter().any(|(a, d, ok)| *ok && a == "Map picture removed" && d == "Hall <b>\"1\"</b>"), "{audit:?}");
+    }
+
+    #[tokio::test]
+    async fn a_dxf_drawing_is_shown_before_it_is_set_and_kept_as_what_is_drawn_of_the_part() {
+        use std::io::Read;
+        let (base, _milestone) = views_milestone();
+        let (app, at) = served("map-drawing", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let (admin, anna) = (("Cookie", "oxc_session=tok"), ("Cookie", "oxc_session=anna"));
+        let (json, raw) = (("Content-Type", "application/json"), ("Content-Type", "application/octet-stream"));
+        let unpacked = |body: &[u8]| -> Value {
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(body).read_to_string(&mut text).unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        let house = crate::dxf::tests::file("0 LAYER|2 <b>Walls</b>|62 7", "", "0 LWPOLYLINE|8 0|70 1|10 0|20 0|10 100|20 0|10 100|20 50|10 0|20 50|0 LINE|8 <b>Walls</b>|10 10|20 10|11 20|21 10|0 HATCH|8 0");
+        let read = "/api/viewitems/maps/drawing";
+        assert_eq!(ask_bytes(at, "POST", read, &[anna, raw], &house).await.0, 403);
+        assert_eq!(ask_bytes(at, "POST", read, &[admin, json], &house).await.0, 415);
+        let (status, _, said) = ask_bytes(at, "POST", read, &[admin, raw], b"AC1032 a DWG").await;
+        assert_eq!((status, String::from_utf8_lossy(&said).contains("Save it as DXF")), (400, true));
+        assert_eq!(ask_bytes(at, "POST", read, &[admin, raw], &vec![b'0'; maps::DRAWING_AT_MOST + 1]).await.0, 413);
+        let (status, head, body) = ask_bytes(at, "POST", read, &[admin, raw], &house).await;
+        assert!(status == 200 && head.to_lowercase().contains("content-encoding: gzip"), "{head}");
+        let whole = unpacked(&body);
+        assert_eq!((whole["layers"][0][0].as_str(), whole["lines"].as_array().unwrap().len(), &whole["leftOut"]), (Some("<b>Walls</b>"), 2, &json!({ "HATCH": 1 })));
+        // Set: the lower left quarter, and refusals that are written down.
+        let (_, plan) = ask_json(at, "POST", "/api/viewitems/maps", &[admin, json], &json!({ "name": "Hall", "kind": "floorplan", "roles": [XV_GUARDS] }).to_string()).await;
+        assert_eq!(plan["drawing"], json!(false));
+        let id = plan["id"].as_str().unwrap();
+        let path = |m: &Value, part: &str| format!("/api/viewitems/maps/{id}/picture?modified={}{part}", m["modified"].as_str().unwrap().replace(':', "%3A"));
+        for bad in ["&part=1", "&part=0,0,0,0", "&part=a,b,c,d", "&part=0,0,2,1", "&part=0.4,0.4,0.6,0.6"] {
+            assert_eq!(ask_bytes(at, "PUT", &path(&plan, bad), &[admin, raw], &house).await.0, 400, "{bad}");
+        }
+        let (status, _, body) = ask_bytes(at, "PUT", &path(&plan, "&part=0,0.5,0.5,1"), &[admin, raw], &house).await;
+        let set: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((status, &set["drawing"]), (200, &json!(true)), "{set}");
+        // Who sees the plan gets it with the headers of a picture; a copy has it too.
+        assert_eq!(ask_json(at, "GET", &format!("/api/viewing/maps/{id}"), &[anna], "").await.1["drawing"], json!(true));
+        let (status, head, body) = ask_bytes(at, "GET", &format!("/api/viewing/maps/{id}/picture"), &[anna], b"").await;
+        let head = head.to_lowercase();
+        assert!(status == 200 && ["content-type: application/json", "content-encoding: gzip", "x-content-type-options: nosniff", "default-src 'none'; sandbox"].iter().all(|l| head.contains(l)), "{head}");
+        let part = unpacked(&body);
+        assert!((part["width"].as_f64().unwrap() - whole["width"].as_f64().unwrap() / 2.0).abs() < 1e-9 && part["lines"].as_array().unwrap().len() == 2, "{part}");
+        let (_, copied) = ask_json(at, "POST", &format!("/api/viewitems/maps/{id}/copy"), &[admin, json], r#"{ "name": "Hall 2" }"#).await;
+        assert_eq!(copied["drawing"], json!(true));
+        // A save of the map keeps it, a picture in its place ends it, and so does its removal.
+        let (_, saved) = ask_json(at, "PUT", &format!("/api/viewitems/maps/{id}"), &[admin, json], &json!({ "name": "Hall A", "modified": set["modified"] }).to_string()).await;
+        assert_eq!(saved["drawing"], json!(true), "{saved}");
+        let (_, _, body) = ask_bytes(at, "PUT", &path(&saved, ""), &[admin, raw], &png_of(10, 10, 100)).await;
+        let png: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(png["drawing"], json!(false));
+        let (_, _, body) = ask_bytes(at, "PUT", &path(&png, ""), &[admin, raw], &house).await;
+        let (_, _, body) = ask_bytes(at, "DELETE", &path(&serde_json::from_slice(&body).unwrap(), ""), &[admin], b"").await;
+        let none: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!((&none["picture"], &none["drawing"]), (&json!(""), &json!(false)));
+        let audit: Vec<(String, bool)> = app.store.audit_page("Map picture set", 0, 50).0.into_iter().map(|a| (a.detail, a.success)).collect();
+        assert!(audit.iter().any(|(d, ok)| *ok && d == "Hall: DXF drawing, 2 layers, 2 lines, 1 KB") && audit.iter().any(|(d, ok)| !ok && d.contains("too small")), "{audit:?}");
     }
 
     /// A tile server on this computer for a test:

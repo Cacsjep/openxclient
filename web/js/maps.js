@@ -1,9 +1,9 @@
 // Maps in the Configuration, for administrators: floor plans and geographic maps, OpenXClient's own (api\maps.rs). The list as
 // last read, the nodes of the tree under Visuals > Maps, new, rename, copy and delete, the list as cards and the page of one map
-// with its editor (floorplan.js): the picture of a plan, cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
+// with its editor (floorplan.js): the picture of a plan (or a part of a DXF drawing, drawing.js), cameras dragged in from the tree, links to other maps, Save and Discard. Who sees a
 // map is chosen by Milestone's roles, as for dashboards; administrators see all. Viewing: mapview.js.
 import { h, fill, icon, toast, byNameOf, matches, findToggle, pool } from './util.js';
-import { get, post, put, del, putFile } from './api.js';
+import { get, post, put, del, putFile, postFile } from './api.js';
 import { S, onReset, isAdminRole } from './state.js';
 import { go } from './nav.js';
 import { askName, confirmDialog, formDialog, menuAt, rowKeys, tag, tags, said } from './ui.js';
@@ -12,11 +12,13 @@ import { pageEdits } from './rules.js';
 import { pickThings, THINGS } from './mapthings.js';
 import { floorPlan } from './floorplan.js';
 import { pictureOf } from './mapview.js';
+import { choosePart, prepared } from './drawing.js';
 import { camerasToTell, locationsToTell, sharedAs, thingsToTell, PLACED } from './mapmath.js';
 import { cameraList, cameraName, cameraState, learnCamera, loadCameraNames, watchStates } from './mapdata.js';
 
 /** As api\maps.rs takes it. */
 export const PICTURE_AT_MOST = 6 * 1024 * 1024;
+const DRAWING_AT_MOST = 32 * 1024 * 1024;
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
@@ -301,7 +303,7 @@ export function mapPage(main, { chrome, param: id }) {
       // The locations of Smart Map among the saved positions are not the map's, and stand in another order after a save.
       const kept = ({ items: { places = [], ...rest }, roles }) => [rest, places.filter((p) => !p.shared), roles];
       const ours = same(kept(item), kept(r.map));
-      item = { ...item, name: r.map.name, ...(ours ? { modified: r.map.modified, picture: r.map.picture } : {}) };
+      item = { ...item, name: r.map.name, ...(ours ? { modified: r.map.modified, picture: r.map.picture, drawing: r.map.drawing } : {}) };
       if (ours && another) { plan?.pictureChanged(item); drawTools(); }
       chrome({ title: item.name, icon: kindIcon(item), actions: actions() });
     } catch { /* the map is read again at the next save or open */ }
@@ -316,34 +318,44 @@ export function mapPage(main, { chrome, param: id }) {
   // The picture is its own request: it takes effect at once, names the map it was made from as a save does, and the `modified` it
   // gives is the one the next save names.
   const pictureAt = () => `viewitems/maps/${id}/picture?modified=${encodeURIComponent(item.modified)}`;
-  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true });
+  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,.dxf', hidden: true });
   file.addEventListener('change', async () => {
     const f = file.files?.[0];
     file.value = '';
     if (!f) return;
-    if (f.size > PICTURE_AT_MOST) return toast(`A floor plan picture is at most ${PICTURE_AT_MOST / 1024 / 1024} MB.`, { kind: 'bad' });
-    try {
-      const r = await putFile(pictureAt(), f);
-      if (over) return undefined;
-      item = { ...item, picture: r.picture, modified: r.modified };
+    const drawn = /\.dxf$/i.test(f.name); // which way it goes; what it is the service tells by its content
+    const most = drawn ? DRAWING_AT_MOST : PICTURE_AT_MOST;
+    if (f.size > most) return toast(`${drawn ? 'A DXF drawing' : 'A floor plan picture'} is at most ${most / 1024 / 1024} MB.`, { kind: 'bad' });
+    const set = async (part = '') => {
+      const r = await putFile(pictureAt() + part, f);
+      if (over) return;
+      item = { ...item, picture: r.picture, drawing: r.drawing, modified: r.modified };
       plan?.pictureChanged(item);
       drawTools();
       toast('The picture is set', { kind: 'ok' });
+    };
+    try {
+      if (!drawn) { await set(); return undefined; }
+      choose.classList.add('busy');
+      const whole = prepared(await postFile('viewitems/maps/drawing', f).finally(() => choose.classList.remove('busy')));
+      if (!over) await choosePart(whole, plan?.drawing(), (part) => set(`&part=${part.join(',')}`));
     } catch (e) { toast(e.message, { kind: 'bad' }); }
     return undefined;
   });
+  let choose = null; // the button of the file
   const tools = h('div', { class: 'mp-gap' });
   function drawTools() {
     if (!item || item.kind !== 'floorplan') return;
+    choose = h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…');
     fill(tools, file,
-      h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…'),
+      choose,
       item.picture ? h('button', { class: 'pill danger', type: 'button', onclick: removePicture }, icon('trash'), 'Remove the picture') : null);
   }
   const removePicture = () => confirmDialog('It goes at once, without Save, and cannot be brought back. What is on the plan stays.', { title: 'Remove the picture?', ok: 'Remove', danger: true,
     run: async () => {
       const r = await del(pictureAt());
       if (over) return;
-      item = { ...item, picture: r.picture, modified: r.modified };
+      item = { ...item, picture: r.picture, drawing: r.drawing, modified: r.modified };
       plan?.pictureChanged(item);
       drawTools();
     } });

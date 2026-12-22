@@ -127,12 +127,15 @@ pub struct Map {
     /// A floor plan: a token that changes with every picture written, empty without one; the browser keeps the picture by it.
     #[serde(default)]
     pub picture: String,
+    /// That picture is a drawing (`dxf::Plan`), which the page draws itself.
+    #[serde(default)]
+    pub drawing: bool,
     pub modified: DateTime<Utc>,
 }
 
 impl Default for Map {
     fn default() -> Self {
-        Map { id: Uuid::new_v4(), name: String::new(), kind: "floorplan".into(), roles: vec![], items: serde_json::json!({ "v": 1, "cameras": [], "links": [], "areas": [] }), picture: String::new(), modified: Utc::now() }
+        Map { id: Uuid::new_v4(), name: String::new(), kind: "floorplan".into(), roles: vec![], items: serde_json::json!({ "v": 1, "cameras": [], "links": [], "areas": [] }), picture: String::new(), drawing: false, modified: Utc::now() }
     }
 }
 

@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::dashboards::{role_names, roles_of};
 use super::{bad, conflict, fail, kept, name_of, not_found, not_too_often, note, note_refused, ApiError, App, Me, Who, NAME_AT_MOST, OPEN_AGAIN, R};
+use crate::dxf;
 use crate::models::{counted, cut, Map};
 
 /// The sides a name may stand on beside the right one, which is not written down.
@@ -73,6 +74,8 @@ pub(super) const RANGE_AT_MOST_GEO: f64 = 10_000.0;
 /// The latitude the map of the web ends at (Web Mercator).
 pub(super) const LATITUDE_AT_MOST: f64 = 85.0511;
 pub(super) const ZOOM_AT_MOST: f64 = 24.0;
+/// The nearest a floor plan is shown, in times the size that fits (a drawing; the page shows a picture up to 4 times).
+const PLAN_ZOOM_AT_MOST: f64 = 32.0;
 /// Maps made, changed, copied and deleted by one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 /// The list of the maps a user sees and the maps opened, together.
@@ -300,7 +303,7 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
         Some(o) if kind == "floorplan" && !o.is_null() => {
             let o = o.as_object().ok_or("The default view of a floor plan is an object.")?;
             let (x, y) = place(o, kind)?;
-            Some(json!({ "x": x, "y": y, "zoom": number(o, "zoom", 0.5, 4.0, "zoom")? }))
+            Some(json!({ "x": x, "y": y, "zoom": number(o, "zoom", 0.5, PLAN_ZOOM_AT_MOST, "zoom")? }))
         }
         _ => None,
     };
@@ -428,7 +431,7 @@ pub async fn seen_one(State(app): State<App>, Extension(me): Extension<Me>, Path
         share(&mut m.items, &shared);
     }
     let left = shared.and_then(Result::ok).map_or(0, |s| s.1);
-    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "picture": m.picture, "left": left, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
+    Ok(Json(json!({ "id": m.id, "name": m.name, "kind": m.kind, "picture": m.picture, "drawing": m.drawing, "left": left, "items": for_viewer(m.items, seen.as_deref(), &roles, &others, &places) })))
 }
 
 /// What a viewer who is no administrator gets of the items: only the cameras their own login may read, and a link
@@ -537,7 +540,7 @@ fn shaped(asked: Asked, before: &Map, names: &HashMap<String, String>, making: b
         None => before.items.clone(),
         Some(v) => checked(&v, &kind).map_err(bad)?,
     };
-    Ok(Map { id: before.id, name, kind, roles, items, picture: before.picture.clone(), modified: before.modified })
+    Ok(Map { id: before.id, name, kind, roles, items, picture: before.picture.clone(), drawing: before.drawing, modified: before.modified })
 }
 
 fn seen_by(m: &Map, names: &HashMap<String, String>) -> String {
@@ -708,7 +711,7 @@ pub async fn copy(State(app): State<App>, Extension(Who(who)): Extension<Who>, E
     let picture = tokio::task::spawn_blocking(move || store.map_picture(from_id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be read"))?;
     let picture = picture.filter(|_| !from.picture.is_empty());
     if picture.is_none() {
-        m.picture = String::new();
+        (m.picture, m.drawing) = (String::new(), false);
     }
     let store = app.store.clone();
     let (written, m) = tokio::task::spawn_blocking(move || {
@@ -739,6 +742,12 @@ pub async fn remove(State(app): State<App>, Extension(Who(who)): Extension<Who>,
 
 /// What a picture may be: its bytes, and what the browser is made to draw of it (one side, and all pixels).
 pub const PICTURE_AT_MOST: usize = 6 * 1024 * 1024;
+/// A DXF file as it is sent. Kept is only what is drawn of it, packed, and that is at most as large as a picture.
+pub const DRAWING_AT_MOST: usize = 32 * 1024 * 1024;
+/// Reading a drawing takes many times its size in memory: one after the other.
+static READING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// How a drawing is kept beside the pictures: `dxf::Plan` as JSON, packed (gzip).
+const DRAWING: &str = "application/json";
 const PICTURES_AT_MOST: i64 = 256 * 1024 * 1024;
 const PICTURES_COUNT_AT_MOST: usize = 200;
 const SIDE_AT_MOST: u32 = 12_000;
@@ -746,11 +755,11 @@ const PIXELS_AT_MOST: u64 = 80_000_000;
 /// Pictures read, together with the maps shown.
 const PICTURES_A_MINUTE: u32 = 120;
 const NO_PICTURE: &str = "This floor plan has no picture.";
-const NOT_A_PICTURE: &str = "A floor plan picture is a PNG or a JPEG file.";
+const NOT_A_PICTURE: &str = "A floor plan picture is a PNG or a JPEG file, or a DXF drawing.";
 
 /// What the content says it is, never what a name or the browser says: the type and the size in pixels, read from the
-/// header of a PNG, or from the first frame header of a JPEG. SVG is not accepted (it can carry script; a drawing
-/// is exported as a PNG first). Nothing else is.
+/// header of a PNG, or from the first frame header of a JPEG. SVG is not accepted (it can carry script). Nothing else is;
+/// a DXF drawing is told by reading it (`drawing_of`).
 pub fn sniff(bytes: &[u8]) -> Option<(&'static str, u32, u32)> {
     const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let be32 = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]));
@@ -801,6 +810,55 @@ fn picture_checked(bytes: &[u8]) -> Result<(&'static str, u32, u32), String> {
     Ok((mime, w, h))
 }
 
+/// The part of a drawing that is asked for (`part=left,top,right,bottom`, fractions of the whole); none is the whole.
+fn part_of(asked: &HashMap<String, String>) -> Result<Option<[f64; 4]>, String> {
+    let Some(text) = asked.get("part") else { return Ok(None) };
+    let all: Option<Vec<f64>> = text.split(',').map(|v| v.parse().ok()).collect();
+    all.and_then(|v| v.try_into().ok()).map(Some).ok_or_else(|| "The part of a drawing is four numbers.".into())
+}
+
+/// Reads a DXF file: the plan, packed, and what Activity says of it.
+async fn drawing_of(bytes: axum::body::Bytes, part: Option<[f64; 4]>) -> Result<(Vec<u8>, String), ApiError> {
+    let _one = READING.acquire().await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The drawing could not be read"))?;
+    tokio::task::spawn_blocking(move || {
+        let plan = dxf::read(&bytes).and_then(|d| d.plan(part)).map_err(|e| bad(if e == dxf::NOT_ONE { NOT_A_PICTURE.into() } else { e }))?;
+        let mut packed = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
+        let data = serde_json::to_writer(&mut packed, &plan).map_err(std::io::Error::from).and_then(|()| packed.finish()).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The drawing could not be packed: {e}")))?;
+        let words = format!("DXF drawing, {}, {}, {} KB", counted(plan.layers.len(), "layer"), counted(plan.lines.len(), "line"), data.len().div_ceil(1024));
+        Ok((data, words))
+    })
+    .await
+    .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The drawing could not be read"))?
+}
+
+/// The picture as an answer: only what `picture_put` kept has a type; anything else in the database is not sent.
+fn picture_response(mime: &str, data: Vec<u8>) -> Result<axum::response::Response, ApiError> {
+    use axum::http::{header, HeaderValue};
+    let mime = ["image/png", "image/jpeg", DRAWING].into_iter().find(|m| *m == mime).ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_PICTURE))?;
+    let mut r = axum::response::Response::new(axum::body::Body::from(data));
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    if mime == DRAWING {
+        r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    Ok(r)
+}
+
+/// Bytes, not a form: a page of another site cannot send this type without asking first.
+fn sent_as_bytes(headers: &axum::http::HeaderMap) -> Result<(), ApiError> {
+    if headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/octet-stream") {
+        return Err(fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The picture is sent as the bytes of the file, with Content-Type: application/octet-stream."));
+    }
+    Ok(())
+}
+
+/// `POST /api/viewitems/maps/drawing`: a DXF file read whole, for the page to show it while its part is chosen. Nothing is kept.
+pub async fn drawing_read(Extension(me): Extension<Me>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> Result<axum::response::Response, ApiError> {
+    not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
+    sent_as_bytes(&headers)?;
+    let (data, _) = drawing_of(body, None).await?;
+    picture_response(DRAWING, data)
+}
+
 /// The `modified` of the map a picture is set on or taken from, as the page read it: a query value, because the body is
 /// the file. One that cannot be read is none.
 fn seen_modified(asked: &HashMap<String, String>) -> Result<DateTime<Utc>, ApiError> {
@@ -808,21 +866,32 @@ fn seen_modified(asked: &HashMap<String, String>) -> Result<DateTime<Utc>, ApiEr
 }
 
 /// `PUT /api/viewitems/maps/{id}/picture?modified=`: the picture of a floor plan, as the bytes of the file in the body. Sets or replaces.
+/// Of a DXF drawing, `part` says which part of it is shown.
 pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<Who>, Extension(me): Extension<Me>, Path(id): Path<Uuid>, Query(asked): Query<HashMap<String, String>>, headers: axum::http::HeaderMap, body: axum::body::Bytes) -> R {
     not_too_often(&me.user, "map pictures", PICTURES_A_MINUTE)?;
     let before = app.store.map(id).ok_or_else(|| { let e = not_found(WHAT); note_refused(&app, &who, "Map picture set", &id.to_string(), &e); e })?;
     let refused = |e: ApiError| { note_refused(&app, &who, "Map picture set", &before.name, &e); e };
     let seen = seen_modified(&asked).map_err(&refused)?;
-    // Bytes, not a form: a page of another site cannot send this type without asking first.
-    if headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/octet-stream") {
-        return Err(refused(fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The picture is sent as the bytes of the file, with Content-Type: application/octet-stream.")));
-    }
+    sent_as_bytes(&headers).map_err(&refused)?;
     if before.kind != "floorplan" {
         return Err(refused(bad("Only a floor plan has a picture.")));
     }
-    let (mime, w, h) = picture_checked(&body).map_err(|e| refused(bad(e)))?;
+    let drawing = !body.is_empty() && sniff(&body).is_none();
+    let (mime, bytes, words) = if drawing {
+        let part = part_of(&asked).map_err(|e| refused(bad(e)))?;
+        let (data, words) = drawing_of(body, part).await.map_err(&refused)?;
+        if data.len() > PICTURE_AT_MOST {
+            return Err(refused(bad("This part of the drawing is too large. Choose a smaller one.")));
+        }
+        (DRAWING, axum::body::Bytes::from(data), words)
+    } else if body.len() > PICTURE_AT_MOST {
+        return Err(refused(fail(StatusCode::PAYLOAD_TOO_LARGE, format!("A floor plan picture is at most {} MB.", PICTURE_AT_MOST / 1024 / 1024))));
+    } else {
+        let (mime, w, h) = picture_checked(&body).map_err(|e| refused(bad(e)))?;
+        let words = format!("{}, {w} × {h} pixels, {} KB", if mime == "image/png" { "PNG" } else { "JPEG" }, body.len().div_ceil(1024));
+        (mime, body, words)
+    };
     let store = app.store.clone();
-    let bytes = body.clone();
     let written = tokio::task::spawn_blocking(move || {
         let _editing = store.editing();
         let (count, size) = store.map_pictures_size();
@@ -834,14 +903,14 @@ pub async fn picture_put(State(app): State<App>, Extension(Who(who)): Extension<
             Some(_) if !has && count >= PICTURES_COUNT_AT_MOST => Err(conflict(format!("There are {PICTURES_COUNT_AT_MOST} pictures already, the most there may be."))),
             Some(_) if size - old + i64::try_from(bytes.len()).unwrap_or(i64::MAX) > PICTURES_AT_MOST => Err(conflict("The pictures of the floor plans take as much room as they may. Remove one first.")),
             Some(mut m) => {
-                m.picture = Uuid::new_v4().simple().to_string();
+                (m.picture, m.drawing) = (Uuid::new_v4().simple().to_string(), drawing);
                 kept(store.try_save_map_with_picture(&mut m, Some((mime, &bytes[..])))).map(|()| m)
             }
         }
     })
     .await
     .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be written"))?;
-    note(&app, &who, "Map picture set", &format!("{}: {}, {w} × {h} pixels, {} KB", before.name, if mime == "image/png" { "PNG" } else { "JPEG" }, body.len().div_ceil(1024)), &written);
+    note(&app, &who, "Map picture set", &format!("{}: {words}", before.name), &written);
     Ok(Json(json!(written?)))
 }
 
@@ -856,7 +925,7 @@ pub async fn picture_remove(State(app): State<App>, Extension(Who(who)): Extensi
             None => Err(not_found(WHAT)),
             Some(m) if m.modified != seen => Err(changed_meanwhile()),
             Some(mut m) => {
-                m.picture = String::new();
+                (m.picture, m.drawing) = (String::new(), false);
                 kept(app.store.try_save_map_with_picture(&mut m, None)).map(|()| m)
             }
         }
@@ -883,11 +952,7 @@ pub async fn picture_seen(State(app): State<App>, Extension(me): Extension<Me>, 
     } else {
         let store = app.store.clone();
         let (mime, data) = tokio::task::spawn_blocking(move || store.map_picture(id)).await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The picture could not be read"))?.filter(|_| !m.picture.is_empty()).ok_or_else(|| fail(StatusCode::NOT_FOUND, NO_PICTURE))?;
-        let mut r = axum::response::Response::new(axum::body::Body::from(data));
-        // Only what the sniff gave when it was written; anything else in the database is not sent as a picture.
-        let mime = if mime == "image/png" { "image/png" } else if mime == "image/jpeg" { "image/jpeg" } else { return Err(fail(StatusCode::NOT_FOUND, NO_PICTURE)) };
-        r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
-        r
+        picture_response(&mime, data)?
     };
     let h = response.headers_mut();
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
@@ -1216,7 +1281,7 @@ mod tests {
         let whole = json!({ "x": 0.25, "y": 0.75, "zoom": 2.5 });
         assert_eq!(view(json!({ "x": 0.25, "y": 0.75, "zoom": 2.5, "more": 1 }), "floorplan").unwrap(), Some(whole.clone()));
         assert_eq!((view(Value::Null, "floorplan").unwrap(), view(whole, "geo").unwrap()), (None, None));
-        for bad in [json!(1), json!({ "x": 2, "y": 0, "zoom": 1 }), json!({ "x": 0, "y": 0 }), json!({ "x": 0, "y": 0, "zoom": 9 })] {
+        for bad in [json!(1), json!({ "x": 2, "y": 0, "zoom": 1 }), json!({ "x": 0, "y": 0 }), json!({ "x": 0, "y": 0, "zoom": 33 })] {
             assert!(view(bad.clone(), "floorplan").is_err(), "{bad}");
         }
     }

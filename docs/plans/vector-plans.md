@@ -1,6 +1,6 @@
 # Plan: floor plans from CAD drawings (DXF)
 
-State: step 1 tried, 2026-12-22 (the reader is on the branch `vector-plans`, not wired to anything); the rest is planned. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
+State: steps 1 and 2 built, 2026-12-22; the rest is planned. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
 reads, the page draws; an administrator adds a drawing like a floor plan and turns layers on or off, and each user may
 change the layers afterwards for themselves.
 
@@ -59,7 +59,7 @@ limits are chosen after real files were measured (step 1).
 
 1. **Reader and a rough picture.** `dxf.rs` with tests, tried on real drawings outside the repository. Shown to the owner
    before anything is polished. Here it is decided whether the quality is good enough to go on.
-2. **Kept and drawn.** Upload, storage beside `map_pictures`, the route for the viewer, the choice of the part to show, the canvas, dark and light, a deeper zoom
+2. **Kept and drawn (built).** Upload, storage beside `map_pictures`, the route for the viewer, the choice of the part to show, the canvas, dark and light, a deeper zoom
    than the factor 4 of a picture.
 3. **Layers.** The list in the editor and in the Viewing mode.
 4. **Real scale.** With the unit confirmed the range of a view cone is typed in metres, and the plan gets a scale bar.
@@ -78,8 +78,7 @@ Later, only if users ask: DWG through a crate (acadrust, MPL-2.0, its origin to 
 
 ## Open questions
 
-1. Colours: those of the drawing, or quiet lines of the theme?
-2. May the text of a drawing be searched on the map (room numbers)?
-3. The part to show is chosen with a rectangle at the upload; can it be changed later in the editor too?
+1. May the text of a drawing be searched on the map (room numbers)?
+2. The part to show is chosen with a rectangle at the upload; can it be changed later in the editor too?
 
 End of the plan.

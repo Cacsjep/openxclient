@@ -8,6 +8,7 @@ mod catalog;
 mod changes;
 mod command;
 mod datafolder;
+mod dxf;
 mod events;
 mod export;
 mod h26x;

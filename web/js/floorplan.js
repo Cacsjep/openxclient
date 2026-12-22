@@ -1,7 +1,7 @@
 // The stage of a map, for the editor on its page (maps.js) and for the tab of the Viewing mode (mapview.js): the ground, the cameras
 // with the colour of their state and their view cone, the links to other maps, zoom, the card that stands over a camera, and in the
 // editor the placing, moving and removing of cameras and links, the handles of the cone and the panel of numbers. Two kinds of ground,
-// one code: a floor plan (a picture; a place is 0 to 1 across and down it, a range a fraction of its width) and a geographic map
+// one code: a floor plan (a picture, or a drawing: drawing.js; a place is 0 to 1 across and down it, a range a fraction of its width) and a geographic map
 // (MapLibre, geomap.js; a place is x = longitude and y = latitude, a range in metres; cameras that lie close together are gathered
 // into a bubble with their number). Both as api\maps.rs keeps them. Areas (mapareas.js, the arithmetic in mapmath.js) are drawn translucent under the
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
@@ -13,6 +13,7 @@ import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WOR
 import { dragged } from './tree.js';
 import { get } from './api.js';
 import { geoSurface } from './geomap.js';
+import { drawingGround, readDrawing, DRAWING_ZOOM } from './drawing.js';
 import { searchBox } from './mapsearch.js';
 import { ITEM_ICONS, iconField, ioWord, sameKind, thingActions, thingIcon, thingWord } from './mapthings.js';
 import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows, sharedAs, PLACED } from './mapmath.js';
@@ -85,6 +86,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const stage = h('div', { class: `mp-stage${editing ? ' editing' : ''}${geo ? ' geo' : ''}`, tabindex: '-1' });
   const wrap = h('div', { class: geo ? 'mp-wrap mp-geo' : 'mp-wrap' });
   const canvas = geo ? wrap : h('div', { class: 'mp-canvas' }); // the plan scrolls in its canvas; the map fills the stage itself
+  const drawing = geo ? null : drawingGround(canvas, wrap); // a plan that is a drawing: its ground
+  let plan = null; // that drawing, once it is read
   let surface = null; // geo: the ground under the markers (geomap.js)
   let clusterSig = ''; // geo: which cameras the bubbles hold now
   let inBubble = new Set(); // geo: the items that are in a bubble and so not drawn
@@ -105,7 +108,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     surface = geoSurface({ moved: () => layout(), based: () => { baseBtn.hidden = surface.baseMaps().items.length < 2; } });
     wrap.append(surface.el, overlay, bubbles, markers);
     surface.wheelOver(wrap);
-  } else wrap.append(blank, img, overlay, markers);
+  } else wrap.append(blank, img, drawing.el, overlay, markers);
   if (!geo) canvas.append(wrap);
   const rcol = h('div', { class: 'mp-rcol' });
   const hint = h('div', { class: 'mp-panel mp-hint', hidden: true });
@@ -141,6 +144,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     canvas.classList.toggle('pan', zoom > 1); // at the fitted size (and smaller) nothing scrolls
     placeMarkers();
     drawCones();
+    drawing.sync();
     queueLabels();
     homeSync();
   };
@@ -211,6 +215,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   let sightFrame = 0;
   if (!geo) canvas.addEventListener('scroll', () => {
     if (!sightFrame) sightFrame = requestAnimationFrame(() => { sightFrame = 0; if (!dead) { placeMarkers(); drawCones(); queueLabels(); } });
+    drawing.sync();
     homeSync();
   }, { passive: true });
   const watch = new ResizeObserver(() => { const keep = atHome && !geo && items.view; size(); if (keep) goHome(); });
@@ -220,6 +225,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const sideSync = () => stage.classList.toggle('side', !geo && !!rcol.querySelector(':scope > :not([hidden])'));
   const sideWatch = new MutationObserver(sideSync);
   sideWatch.observe(rcol, { childList: true, attributes: true, attributeFilter: ['hidden'], subtree: true });
+  const zoomMost = () => (map.drawing ? DRAWING_ZOOM : 4); // a picture has no more to show
   /** Zooms; a plan keeps what is at `at` (a pointer), or at the middle of what is in sight, where it is. */
   const setZoom = (z, at = null) => {
     start = null;
@@ -227,7 +233,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const px = at ? at.clientX : room.left + canvas.clientWidth / 2;
     const py = at ? at.clientY : room.top + canvas.clientHeight / 2;
     const was = wrap.getBoundingClientRect();
-    zoom = clamp(z, 0.5, 4);
+    zoom = clamp(z, 0.5, zoomMost());
     size();
     const now = wrap.getBoundingClientRect();
     canvas.scrollLeft += now.left + ((px - was.left) / (was.width || 1)) * now.width - px;
@@ -240,7 +246,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const look = ({ x, y, zoom: z } = {}) => {
     if (geo) { surface.ready.then(() => { if (!dead) surface.look({ x, y, zoom: z }); }); return; }
     start = shaped ? null : { x, y, zoom: z };
-    if (Number.isFinite(z)) zoom = clamp(z, 0.5, 4);
+    if (Number.isFinite(z)) zoom = clamp(z, 0.5, zoomMost());
     size();
     if (Number.isFinite(x) && Number.isFinite(y)) {
       requestAnimationFrame(() => { [canvas.scrollLeft, canvas.scrollTop] = scrollTo({ x, y }); homeSync(); });
@@ -250,14 +256,26 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const setPicture = () => {
     if (geo) return;
     const url = pictureUrl(map);
-    img.hidden = !url;
+    img.hidden = !url || !!map.drawing;
+    plan = null;
+    drawing.set(null);
     blank.hidden = !!url;
     blank.replaceChildren(...(url ? [] : [h('span', {}, editing ? 'No picture yet. Choose one to draw the plan on.' : 'This plan has no picture.')]));
     shaped = !url;
     if (!url) { aspect = 1000 / 640; size(); return; }
     img.onload = () => { if (dead) return; if (img.naturalWidth && img.naturalHeight) aspect = img.naturalWidth / img.naturalHeight; shaped = true; if (start) look(start); else size(); };
-    img.onerror = () => { if (dead) return; start = null; img.hidden = true; blank.hidden = false; blank.replaceChildren(h('span', {}, 'The picture could not be loaded.')); };
-    img.src = url;
+    const failed = () => { if (dead) return; start = null; img.hidden = true; blank.hidden = false; blank.replaceChildren(h('span', {}, 'The picture could not be loaded.')); };
+    img.onerror = failed;
+    if (!map.drawing) { img.src = url; return; }
+    const of = map.picture;
+    readDrawing(url).then((read) => {
+      if (dead || map.picture !== of) return;
+      plan = read;
+      aspect = read.w / read.h;
+      shaped = true;
+      drawing.set(read);
+      if (start) look(start); else size();
+    }).catch(() => { if (map.picture === of) failed(); });
   };
 
   // ---------- cones and handles
@@ -964,7 +982,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const toMap = list.find((m) => m.id === l.target)?.kind === 'geo';
     const fx = toMap ? numberField('Longitude', -180, 180, 0.0001, () => l.start?.x ?? 0, (v) => { l.start.x = round(v, 6); }) : numberField('Across (%)', 0, 100, 1, () => Math.round((l.start?.x ?? 0.5) * 100), (v) => { l.start.x = round(v / 100); });
     const fy = toMap ? numberField('Latitude', -85, 85, 0.0001, () => l.start?.y ?? 0, (v) => { l.start.y = round(v, 6); }) : numberField('Down (%)', 0, 100, 1, () => Math.round((l.start?.y ?? 0.5) * 100), (v) => { l.start.y = round(v / 100); });
-    const fz = toMap ? numberField('Zoom (0 to 22)', 0, 22, 0.5, () => l.start?.zoom ?? 14, (v) => { l.start.zoom = v; }) : numberField('Zoom (times)', 0.5, 4, 0.25, () => l.start?.zoom ?? 1, (v) => { l.start.zoom = v; });
+    const fz = toMap ? numberField('Zoom (0 to 22)', 0, 22, 0.5, () => l.start?.zoom ?? 14, (v) => { l.start.zoom = v; }) : numberField('Zoom (times)', 0.5, DRAWING_ZOOM, 0.25, () => l.start?.zoom ?? 1, (v) => { l.start.zoom = v; });
     const syncStart = () => { for (const f of [fx, fy, fz]) { f.input.disabled = !l.start || !!l.start.place; if (f.input !== document.activeElement) f.input.value = String(f.get()); } };
     startOn.addEventListener('change', () => {
       if (!startOn.checked) delete l.start;
@@ -1258,7 +1276,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const typing = e.target.closest?.('input, textarea, ak-field, ak-select, ak-switch, ak-seg');
     if (typing) return;
     const closer = { '+': 1, '=': 1, '-': -1 }[e.key];
-    if (closer && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); if (geo) surface.zoomBy(closer); else setZoom(zoom + closer * 0.25); return; }
+    if (closer && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); if (geo) surface.zoomBy(closer); else setZoom(zoom + closer * (map.drawing ? Math.max(0.25, zoom / 4) : 0.25)); return; }
     if (!editing && e.key !== 'Escape') return;
     if (e.key === 'Escape' && (draft?.points.length || drawTool)) { e.preventDefault(); e.stopPropagation(); if (draft?.points.length) { draft.points = []; draft.cur = null; drawAreas(); } else setTool(null); return; }
     if (e.key === 'Escape' && selected?.type === 'area') { e.stopPropagation(); choose(null); return; }
@@ -1532,7 +1550,9 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     /** Draws what the editor holds as `next`: after Discard, or when the page took another version. */
     load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); homeSync(); },
     /** A new picture (the token of the map changed). */
-    pictureChanged(next) { map = next; setPicture(); },
+    pictureChanged(next) { map = next; setPicture(); goHome(); }, // where one looked, and how near, was of the one before
+    /** The drawing that is its ground; null when that is a picture, or is not read yet. */
+    drawing: () => plan,
     /** The states of the cameras changed: the colours of markers and cones. */
     refreshStates() {
       for (const c of items.cameras) {
@@ -1557,6 +1577,6 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     },
     /** Names became known: the labels again. */
     redraw() { drawMarkers(); drawCones(); drawPanel(); },
-    stop() { dead = true; cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); cancelAnimationFrame(sightFrame); clearTimeout(labelTimer); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
+    stop() { dead = true; drawing?.stop(); cancelAnimationFrame(moveFrame); cancelAnimationFrame(labelFrame); cancelAnimationFrame(sightFrame); clearTimeout(labelTimer); watch.disconnect(); sideWatch.disconnect(); hideCard(); surface?.stop(); finder.stop(); for (const t of timers) clearTimeout(t); timers.clear(); for (const up of [...ending]) up(); },
   };
 }
