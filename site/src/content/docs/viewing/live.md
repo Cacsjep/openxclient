@@ -37,6 +37,7 @@ and moves no camera.
 | | |
 | --- | --- |
 | Mouse wheel on the picture | Zoom in or out, towards the pointer |
+| Drag over the whole picture (mouse or pen) | Draw a rectangle: when you let go, it fills the cell |
 | Drag, while zoomed | Move the picture |
 | Two fingers on a touch screen | Both |
 | **Esc**, or the badge (such as **2.4×**) at the bottom right of the picture | Back to the whole picture |
