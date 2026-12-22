@@ -89,7 +89,7 @@ that holds something besides a camera (a map, a plug-in) shows its name and keep
   camera opens its live picture. So a view you already have works here as it is; a [map](../maps/) made in
   OpenXClient can do more (floor plans, areas, links to other maps, microphones, inputs and outputs) and is the
   better choice for anything new.
-- A **hotspot** cell shows the camera of the cell you last clicked in the same view, as in Smart Client, or the
+- A **hotspot** cell shows the camera of the cell you last clicked in the same view (or chose with **H**), as in Smart Client, or the
   camera you pressed on the view's Smart Map (the picture that shows while you rest on a camera there is a little
   smaller in such a view). It stays empty until then; the cross at the top right of the hotspot empties it again.
   What it shows is not saved into the view, and no camera can be dropped into it. To have one, right-click an

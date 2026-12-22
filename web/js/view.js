@@ -492,6 +492,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     return [...((own || S.admin) && takesViews(g) ? [{ g, way: here.join(' › ') }] : []), ...xtargets(g.groups, own, here)];
   });
   const VIEW_DRAG = 'application/x-oxc-view';
+  const hotOf = new Map(); // key of a view → what its hotspots show (cell → camera): kept while the mode is, over a save and a change of tab
   const DASH_DRAG = 'application/x-oxc-dashboard';
   const MAP_DRAG = 'application/x-oxc-map';
   /** A view with its folder, and whether it is in the user's private group (or a folder inside it). */
@@ -785,7 +786,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), spot: v.cells.map((c) => !!c.hotspot), hot: {}, dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), plan: v.cells.map((c) => c.ownMap || null), planChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), spot: v.cells.map((c) => !!c.hotspot), hot: hotOf.get(key) || {}, dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), plan: v.cells.map((c) => c.ownMap || null), planChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
     if (key.startsWith('m:')) return mapTabShown(key.slice(2));
@@ -936,6 +937,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   async function afterX(r, oldId) {
     const id = r.view?.id || oldId;
     if (id !== oldId) xmoved.set(oldId, id);
+    if (id !== oldId && hotOf.has(`xv:${oldId}`)) { hotOf.set(`xv:${id}`, hotOf.get(`xv:${oldId}`)); hotOf.delete(`xv:${oldId}`); }
     await loadX();
     if (dead) return id; // the mode went meanwhile: nothing is drawn or connected any more
     if (r.replaced || id !== oldId) for (const t of tabs.all()) if (t.shown?.kind === 'xview' && t.shown.key === `xv:${oldId}`) t.shown = shownOfKey(`xv:${id}`) || t.shown;
@@ -1431,6 +1433,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (wanted === 'live' && shown && shown.kind !== 'wall') for (const c of cells) if (c.own && !plays.has(c.cam.id)) { plays.set(c.cam.id, c.own); c.own = null; }
     // The map of a cell of Smart Map is the same in every view: it stays as it is (where it was moved to) when the grid is built again.
     const maps = cells.filter((c) => c.map).map((c) => { const m = c.map; c.map = null; m.el.remove(); return m; });
+    const steered = cells.filter((c) => c.ptz).map((c) => `${c.index}:${c.cam.id}`); // a camera that is steered stays so in its cell
     const mapKept = (of) => { const n = maps.findIndex((m) => m.of === of); return n < 0 ? null : maps.splice(n, 1)[0]; };
     const onMap = { cardSize: () => (shown?.spot?.some((_, n) => spotAt(n)) ? 0.8 : 1), chosen: (id) => { if (!cams.has(id) || !shown?.spot?.some((_, n) => spotAt(n))) return false; if (fillSpots(id)) render(); return true; }, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } };
     endCells();
@@ -1506,9 +1509,15 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
       if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : c.hot ? [h('span', { prop: { innerHTML: I.spot } }), h('strong', {}, 'Hotspot')] : shown.other?.[i] ? shown.other[i] : takesDrops() ? (shown.kind === 'xview' ? 'Drag a camera, a folder, a dashboard or a map here' : 'Drag a camera or a folder here') : 'No camera in this cell'));
       let press = null; // a press on the cell that was selected already: where it began
-      box.addEventListener('pointerdown', (e) => { press = i === sel && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; select(i); });
+      let down = null; // any press on the cell: where it began
+      box.addEventListener('pointerdown', (e) => { down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; press = i === sel ? down : null; select(i); });
       // It selects nothing then; not after dragging a zoomed picture, nor as a part of a double click.
       box.addEventListener('click', (e) => {
+        // A click on a camera (no drag, not on a tool, not while it is steered) shows it in the hotspots of the view: the grid is built
+        // again at the click, when the press is over, with the live connections kept.
+        const still = down && e.detail === 1 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5 && !e.target.closest('button, a, .ptz-ring');
+        down = null;
+        if (still && !c.hot && !c.ptz && fillSpots(c.cam?.id)) { press = null; render(); return; }
         if (press && e.detail === 1 && mode === 'archive' && big === null && cells.length > 1 && !e.target.closest('button, a') && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5) select(-1);
         press = null;
       });
@@ -1587,7 +1596,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       if (was) c.zoom.set(was[2]);
       const tool = (icon, label, act, cls = '') => h('button', { class: `vw-tool${cls}`, type: 'button', 'aria-label': label, 'data-tip': label, prop: { innerHTML: icon }, onclick: (e) => { e.stopPropagation(); act(e.currentTarget); }, ondblclick: (e) => e.stopPropagation() });
       c.box.append(h('div', { class: 'vw-tools' },
-        c.hot ? tool(I.out, 'Clear the hotspot', () => { shown.hot = {}; render(); }) : null,
+        c.hot ? tool(I.out, 'Clear the hotspot', () => { shown.hot = {}; hotOf.delete(shown.key); render(); }) : null,
         tool(I.snapshot, 'Save this picture as a file', () => snapshot(c)),
         tool(I.mute, 'Switch the sound on', () => { if (hear?.camera === c.cam.id) hearNo(); else hearCell(c); paintSound(); }, ' sound'),
         liftTool(c, tool),
@@ -1597,6 +1606,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
         shown.kind === 'xview' && shown.canEdit && !c.hot ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
+    for (const c of withCam) if (c.live && !c.ptz && steered.includes(`${c.index}:${c.cam.id}`)) { const b = c.box.querySelector('.vw-tool.steer'); if (b) togglePtz(c, b); }
     // All are known before the first is put in its cell: the sound of one goes on with its own recordings.
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
     for (const c of withCam) if (c.own) putPlay(c, c.own);
@@ -1620,13 +1630,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (!spots.length || spots.every((n) => shown.hot?.[n] === id)) return false;
     shown.hot = { ...shown.hot };
     for (const n of spots) shown.hot[n] = id;
+    hotOf.set(shown.key, shown.hot);
     return true;
   }
 
   function select(i, force = false) {
-    // Chosen by the user (the grid selects one by itself, `force`): the grid is built again with the hotspots filled, the live
-    // connections of the cameras kept, and selects this cell.
-    if (!force && !cells[i]?.hot && fillSpots(cells[i]?.cam?.id)) { sel = i; render(); return; }
     if (i === sel && !force) return;
     sel = i;
     for (const c of cells) c.box.classList.toggle('sel', c.index === sel && cells.length > 1);
@@ -1679,7 +1687,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const next = shown.cells.slice(0, cells.length);
     while (next.length < cells.length) next.push(null);
     // The first camera goes where it was dropped, the others into the cells after it.
-    known.slice(0, cells.length).forEach((id, n) => { next[(i + n) % cells.length] = id; });
+    const into = cells.map((_, n) => (i + n) % cells.length).filter((n) => n === i || !cells[n].hot); // a hotspot is passed over
+    known.slice(0, into.length).forEach((id, n) => { next[into[n]] = id; });
     if (shown.kind === 'xview') {
       // Into a view: what the cells showed before gives way to the cameras put in, and the view is saved (made anew).
       const touched = (n) => next[n] !== shown.cells[n];
@@ -2182,6 +2191,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); if (side.hidden) fold(false); if (alarms.inSight) alarms.focus(); else search.querySelector('input')?.focus(); return; }
     if (e.key === 'Escape' && selected()?.zoom?.z > 1) { selected().zoom.reset(); return; }
     if (e.key === 'Escape' && big !== null) { enlarge(null); return; }
+    if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const c = cells[Number(e.target.closest('.vw-cell').dataset.cell)]; if (c && !c.hot && fillSpots(c.cam?.id)) { e.preventDefault(); render(); cells[c.index]?.box.focus({ preventScroll: true }); } return; }
     if (e.key === 'Enter' && e.target.closest?.('.vw-cell') && !e.target.closest('button')) { const i = Number(e.target.closest('.vw-cell').dataset.cell); enlarge(big === i ? null : i); return; }
     if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.altKey && !e.metaKey && shown) { e.preventDefault(); setMode(mode === 'live' ? 'archive' : 'live'); return; }
     if (mode !== 'archive' || !session) return;

@@ -1724,9 +1724,12 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   and marks it `hotspot`. A view gets one written that way (`hotspot_item`, a cell asked as `{"hotspot": true}`; in the page a right
   click on an empty cell of a view the user may change, or a right click or H on a cell of the layout of a new view); a right click
   on a hotspot or a Smart Map cell takes it out (the cell is written empty). [U] whether the Smart Client takes a hotspot we wrote as its own.
-  As in the Smart Client, the page shows in it the camera of the cell last chosen in the same view, or pressed on the view's Smart Map
+  As in the Smart Client, the page shows in it the camera of the cell last clicked in the same view (a click without a drag, not on a
+  tool and not while the camera is steered, or H on the cell; the grid is built again at the click, a steered camera stays steered;
+  in Archive the recordings are opened anew at their time), or pressed on the view's Smart Map
   or on a map of ours in a cell (`chosen` of `mapShown`; no large picture opens then, and the picture over a camera that is rested on is a fifth smaller, `cardSize`);
-  a tool of the cell empties it; that is never written into the view. The map of a Smart Map cell is kept when the grid is built again.
+  a tool of the cell empties it; that is never written into the view, and is kept per view while the Viewing mode is (`hotOf`: over a
+  save and a change of tab). Several cameras dropped at once pass over a hotspot. The map of a Smart Map cell is kept when the grid is built again.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
 
