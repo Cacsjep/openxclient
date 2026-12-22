@@ -7,16 +7,16 @@
 // cameras; in the editor they are drawn by clicking corners or dragging and changed with handles, a click in the Viewing mode on one lists the cameras inside. Names reach the page as text through `h()` only. `stop()` ends the
 // observers, the timers and the pointer listeners.
 import { h, fill, icon, toast, byNameOf } from './util.js';
-import { confirmDialog, menuAt } from './ui.js';
+import { confirmDialog, formDialog, menuAt } from './ui.js';
 import { pickDialog } from './picker.js';
 import { mi, camGlyph, cameraKind, linkIcon, CAMERA_KINDS, LINK_ICONS, STATE_WORDS } from './mapicons.js';
 import { dragged } from './tree.js';
 import { get } from './api.js';
 import { geoSurface } from './geomap.js';
-import { drawingGround, readDrawing, DRAWING_ZOOM } from './drawing.js';
+import { drawingGround, keepOwnLayers, layerPanel, metreGuess, ownLayers, readDrawing, usedLayers, DRAWING_ZOOM } from './drawing.js';
 import { searchBox } from './mapsearch.js';
 import { ITEM_ICONS, iconField, ioWord, sameKind, thingActions, thingIcon, thingWord } from './mapthings.js';
-import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, radiusBetween, placesInRows, sharedAs, PLACED } from './mapmath.js';
+import { clusterPoints, boundsOf, CLUSTER_ENDS_AT, AREA_COLOURS, AREA_VERTICES_AT_MOST, inArea, camerasIn, areaBounds, areaCentre, niceLength, radiusBetween, placesInRows, sharedAs, PLACED } from './mapmath.js';
 import { sv, areaNode, draftNode, colourOf, shapeWord, rectCorners, rectBetween, moved, placeRange, radiusMost, radiusUnits } from './mapareas.js';
 
 const SIDE = 1000; // the plan's own width in the units of the overlay
@@ -88,6 +88,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const canvas = geo ? wrap : h('div', { class: 'mp-canvas' }); // the plan scrolls in its canvas; the map fills the stage itself
   const drawing = geo ? null : drawingGround(canvas, wrap); // a plan that is a drawing: its ground
   let plan = null; // that drawing, once it is read
+  let layers = null; // the list of its layers, while it is open
+  let own = new Map(); // the Viewing mode: the layers this browser shows other than the administrator set them, by number
   let surface = null; // geo: the ground under the markers (geomap.js)
   let clusterSig = ''; // geo: which cameras the bubbles hold now
   let inBubble = new Set(); // geo: the items that are in a bubble and so not drawn
@@ -116,6 +118,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   rcol.append(hint);
   stage.append(canvas, toolsEl, rcol);
   if (geo) stage.append(h('div', { class: 'mp-foot' }, scaleEl, surface.attribution), surface.notice);
+  else stage.append(h('div', { class: 'mp-foot' }, scaleEl));
 
   // ---------- size and zoom
 
@@ -145,9 +148,17 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     placeMarkers();
     drawCones();
     drawing.sync();
+    drawScale();
     queueLabels();
     homeSync();
   };
+  /** How many metres a drawing is wide: 0 while its scale is not set (`items.metre`, the metres in one of its units). */
+  const metresAcross = () => (plan && items.metre ? plan.width * items.metre : 0);
+  function drawScale() {
+    const across = metresAcross();
+    const sc = across ? niceLength(across / wrap.offsetWidth) : null;
+    scaleEl.replaceChildren(...(sc ? [h('i', { style: `width:${Math.round(sc.pixels)}px` }), sc.text] : []));
+  }
 
   // ---------- names that would be cut at the edge
 
@@ -257,10 +268,12 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     if (geo) return;
     const url = pictureUrl(map);
     img.hidden = !url || !!map.drawing;
+    const before = plan;
     plan = null;
     drawing.set(null);
+    planChanged();
     blank.hidden = !!url;
-    blank.replaceChildren(...(url ? [] : [h('span', {}, editing ? 'No picture yet. Choose one to draw the plan on.' : 'This plan has no picture.')]));
+    blank.replaceChildren(...(url ? [] : [h('span', {}, editing ? 'Nothing here yet. Choose a picture or a DXF drawing.' : 'This plan has no picture.')]));
     shaped = !url;
     if (!url) { aspect = 1000 / 640; size(); return; }
     img.onload = () => { if (dead) return; if (img.naturalWidth && img.naturalHeight) aspect = img.naturalWidth / img.naturalHeight; shaped = true; if (start) look(start); else size(); };
@@ -274,6 +287,10 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       aspect = read.w / read.h;
       shaped = true;
       drawing.set(read);
+      own = editing ? new Map() : ownLayers(of);
+      planChanged();
+      // The scale stays with another version or another part of the same drawing; whether it is one nobody can say but the administrator.
+      if (before && items.metre && before.unit !== read.unit) toast('This drawing names another unit. Check the scale.', { kind: 'warn' });
       if (start) look(start); else size();
     }).catch(() => { if (map.picture === of) failed(); });
   };
@@ -344,6 +361,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
             c.cone.angle = wide > 350 ? 360 : wide; // the last bit closes the circle, which nobody meets exactly by hand
           }
           drawCones();
+          if (which === 'rng' && metresAcross()) setHint();
         };
         const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); dragging = coneHeld = false; lastDrag = performance.now(); ending.delete(up); if (!dead) { drawCones(); tell(); } };
         window.addEventListener('pointermove', move);
@@ -1042,6 +1060,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const a = selected?.type === 'area' ? areaOf(selected.id) : null;
     const t = selected?.type === 'thing' ? itemOf(selected) : null;
     const p = selected?.type === 'place' ? itemOf(selected) : null;
+    if (selected) closeLayers();
     if (!editing && !a) { hint.hidden = true; return; }
     panel = t ? thingPanel(t) : p ? placePanel(p) : a ? (editing ? areaPanel(a) : areaViewPanel(a)) : c ? cameraPanel(c) : l ? linkPanel(l) : null;
     if (panel) rcol.prepend(panel.el);
@@ -1161,12 +1180,13 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function setTool(next) {
     if (!editing) return;
     drawTool = next;
-    draft = next ? { shape: next, points: [], cur: null } : null;
+    draft = next ? { shape: next === 'scale' ? 'polygon' : next, points: [], cur: null } : null; // a length is measured as the first side of a polygon
     stage.classList.toggle('drawing', !!next);
     surface?.panning(!(next === 'rect' || next === 'circle'));
     surface?.doubleClicks(!next); // it ends a polygon
     selectBtn?.setAttribute('aria-pressed', String(!next));
-    plusBtn?.setAttribute('aria-pressed', String(!!next)); // what is drawn was chosen there
+    plusBtn?.setAttribute('aria-pressed', String(!!next && next !== 'scale')); // what is drawn was chosen there
+    scaleBtn?.setAttribute('aria-pressed', String(next === 'scale'));
     if (next && selected) choose(null);
     setHint();
     drawCones();
@@ -1177,10 +1197,11 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   function setHint() {
     const text = drawTool === 'polygon' ? 'Click to put down corners. Click the first corner, double-click or press Enter to finish. Esc cancels.'
       : drawTool === 'rect' ? 'Drag from one corner to the opposite one. Esc cancels.'
+        : drawTool === 'scale' ? 'Click the two ends of something whose length you know, for example a wall. Esc cancels.'
         : drawTool === 'circle' ? 'Drag from the middle to the edge. Esc cancels.'
           : selected?.type === 'area' && editing ? 'Drag the shape to move it, the dots to change it. The arrow keys move it, Delete removes it.'
             : selCamera()?.cone && !coneInReach(selCamera()) ? 'Zoom in on the camera to see and change its view cone.'
-              : selCamera()?.cone ? 'The middle of the arc lengthens, its end widens, the dot beyond turns.'
+              : selCamera()?.cone ? `${metresAcross() ? `Reaches ${round(selCamera().cone.range * metresAcross(), 1)} m. ` : ''}The middle of the arc lengthens, its end widens, the dot beyond turns.`
               : editing && !selected && !ITEM_LISTS.some((k) => items[k].length) ? `Drag cameras from the tree onto the ${geo ? 'map' : 'plan'}, or add something with the plus on the left.` : '';
     hint.hidden = !text;
     hint.replaceChildren(...(text ? [icon('info'), text] : []));
@@ -1202,9 +1223,15 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     addArea({ shape: 'polygon', points });
   }
   function drawClick(e) {
-    if (drawTool !== 'polygon' || !draft) return;
+    if ((drawTool !== 'polygon' && drawTool !== 'scale') || !draft) return;
     const p = dataAt(e);
     if (!p) return;
+    if (drawTool === 'scale' && draft.points.length) {
+      const [x, y] = draft.points[0];
+      const units = Math.hypot(p[0] - x, (p[1] - y) / aspect) * plan.width;
+      if (units > 0) { setTool(null); askScale(units); }
+      return;
+    }
     if (draft.points.length >= 3) {
       const ctx = areaCtx();
       const [fx, fy] = ctx.pt(...draft.points[0]);
@@ -1262,7 +1289,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     moveFrame = requestAnimationFrame(() => {
       moveFrame = 0;
       if (dead) return;
-      if (editing && drawTool === 'polygon' && draft?.points.length) { draft.cur = dataAt(at2, true); drawAreas(); return; }
+      if (editing && (drawTool === 'polygon' || drawTool === 'scale') && draft?.points.length) { draft.cur = dataAt(at2, true); drawAreas(); return; }
       const hit = drawTool || onItem ? null : areaAt(at2);
       if ((hit?.id || null) === hotId) return;
       hotId = hit?.id || null;
@@ -1394,6 +1421,57 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     const { items: all, now } = surface.baseMaps();
     menuAt(b.right + 8, b.top, all.map((t) => ({ label: t.name, icon: t.id === now ? 'check' : '', run: () => surface.chooseBase(t.id) })), 'Base map');
   }, { 'aria-haspopup': 'menu', hidden: true }) : null;
+  // The layers of a drawing: the administrator sets which show, each user may show others in this browser.
+  const given = (i) => new Map(items.layers || []).get(plan.layers[i][0]) ?? plan.layers[i][1];
+  const shownLayers = () => { const set = new Map(items.layers || []); return plan.layers.map(([name, on], i) => own.get(i) ?? set.get(name) ?? on); };
+  function layersChanged() { drawing.layers(shownLayers()); layers?.sync(); }
+  function closeLayers() { layers?.el.remove(); layers = null; drawing?.light(-1); layersBtn.setAttribute('aria-pressed', 'false'); }
+  const setLayers = (all) => {
+    if (editing) {
+      const set = new Map(items.layers || []);
+      for (const [i, on] of all) { const [name, there] = plan.layers[i]; if (on === there) set.delete(name); else set.set(name, on); }
+      if (set.size) items.layers = [...set]; else delete items.layers;
+      tell();
+    } else {
+      for (const [i, on] of all) if (on === given(i)) own.delete(i); else own.set(i, on);
+      keepOwnLayers(map.picture, own);
+    }
+    layersChanged();
+  };
+  const layersBtn = tool('floors', 'Layers', () => {
+    if (layers) { closeLayers(); return; }
+    choose(null);
+    layers = layerPanel(plan, { shown: shownLayers, set: setLayers, light: drawing.light, close: () => { closeLayers(); layersBtn.focus(); },
+      reset: editing ? { label: 'As in the file', there: () => !!items.layers, run: () => { delete items.layers; tell(); layersChanged(); } }
+        : { label: 'As it was set', there: () => own.size > 0, run: () => { own.clear(); keepOwnLayers(map.picture, own); layersChanged(); } } });
+    rcol.prepend(layers.el);
+    layersBtn.setAttribute('aria-pressed', 'true');
+  }, { 'aria-pressed': 'false', hidden: true });
+  // The scale of a drawing: a length one knows says how many metres one of its units is.
+  function setScale(metre) { if (metre) items.metre = metre; else delete items.metre; drawScale(); setHint(); tell(); }
+  function askScale(units) {
+    const guess = units * (items.metre || metreGuess(plan));
+    const field = h('ak-field', { label: 'Length in metres', value: guess ? String(round(guess, 2)) : '', inputmode: 'decimal', maxlength: '20' });
+    return formDialog({ title: 'How long is this line?', body: [field], primary: { label: 'Use', run: () => {
+      const metres = Number(String(field.value || '').trim().replace(',', '.'));
+      if (!(metres > 0 && metres <= 100000)) throw new Error('The length is a number of metres above 0.');
+      if (!dead) setScale(Number((metres / units).toPrecision(8)));
+    } } });
+  }
+  const scaleBtn = editing && !geo ? tool('ruler', 'Scale', () => {
+    if (drawTool === 'scale') { setTool(null); return; }
+    if (!items.metre) { setTool('scale'); return; }
+    const b = scaleBtn.getBoundingClientRect();
+    menuAt(b.right + 8, b.top, [{ label: 'Measure again', icon: 'edit', run: () => setTool('scale') }, { label: 'Remove the scale', icon: 'trash', run: () => setScale(0) }], 'Scale');
+  }, { 'aria-pressed': 'false', hidden: true }) : null;
+  /** There is another drawing, or none. */
+  function planChanged() {
+    closeLayers();
+    if (drawTool === 'scale') setTool(null);
+    layersBtn.hidden = !plan || usedLayers(plan).length < 2;
+    if (scaleBtn) scaleBtn.hidden = !plan;
+    if (plan) layersChanged();
+  }
   // The saved positions of this map, to go to one; there only when there is one.
   const spotsBtn = tool('pin', 'Saved positions', async () => {
     const show = (p) => { go(p); if (editing) choose({ type: 'place', id: p.id }); };
@@ -1417,8 +1495,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       menuAt(b.right + 8, b.top, [...adds, { label: 'Draw an area', icon: 'edit', items: [
         { label: 'Polygon', run: () => setTool('polygon') }, { label: 'Rectangle', run: () => setTool('rect') }, { label: 'Circle', run: () => setTool('circle') }] }], 'Add');
     }, { 'aria-haspopup': 'menu' });
-    fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, baseBtn, spotsBtn, backBtn);
-  } else fill(toolsEl, fit, baseBtn, spotsBtn, backBtn);
+    fill(toolsEl, selectBtn, plusBtn, h('hr'), fit, viewBtn, scaleBtn, layersBtn, baseBtn, spotsBtn, backBtn);
+  } else fill(toolsEl, fit, layersBtn, baseBtn, spotsBtn, backBtn);
   // The wheel zooms a plan towards the pointer and a drag of the empty ground moves it, as on a map, which does both itself.
   if (!geo) {
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (e.deltaY) setZoom(zoom * Math.exp(-clamp(e.deltaY * (e.deltaMode ? 33 : 1), -100, 100) * 0.0015), e); }, { passive: false });
@@ -1483,6 +1561,11 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     if (!r.available) throw new Error('No search address is set under Tile Servers, so places cannot be looked up.');
     return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'pin', data: p }));
   };
+  /** The texts of the layers that show (rooms, for the most part), each of them once at a place. */
+  const drawnTexts = () => {
+    const shown = shownLayers();
+    return plan.texts.filter((t) => shown[t[0]]).map((t) => ({ label: t[8].replace(/\s+/g, ' ').trim(), icon: 'note', data: { type: 'text', at: { x: t[1] / plan.w, y: t[2] / plan.h, zoom: Math.max(zoom, 4) } } })).filter((t) => t.label).sort((a, b) => a.label.localeCompare(b.label));
+  };
   const finder = searchBox({
     groups: () => [
       { title: 'Cameras', icon: 'cam', items: items.cameras.map((c) => ({ label: cameraName(c.camera), icon: camGlyph(c.kind, state(c.camera)), data: { type: 'camera', id: c.id } })) },
@@ -1490,6 +1573,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       { title: 'Other items', icon: 'plugin', items: items.things.map((t) => ({ label: t.name, icon: thingIcon(t), data: { type: 'thing', id: t.id } })) },
       { title: 'Saved positions', icon: 'pin', items: items.places.map((p) => ({ label: p.name, icon: 'pin', data: { type: 'place', id: p.id } })) },
       { title: 'Areas', icon: 'area', items: items.areas.map((a) => ({ label: a.name, icon: 'area', data: { type: 'area', id: a.id } })) },
+      ...(plan ? [{ title: 'Texts of the drawing', icon: 'note', typed: 30, items: drawnTexts() }] : []),
       ...(geo && search?.maps?.() ? [{ title: 'Maps', icon: 'map', items: search.maps().filter((m) => m.id !== map.id).map((m) => ({ label: m.name, icon: m.kind === 'geo' ? 'map' : 'building', data: { type: 'map', id: m.id } })) }] : []),
     ],
     onPick: (item, kind) => {
@@ -1502,7 +1586,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
         clearTimeout(pinTimer);
         timers.delete(pinTimer);
         pinTimer = later(() => { pin = null; drawPin(); }, 12000);
-      } else if (item.data.type === 'map') search?.open(item.data.id);
+      } else if (item.data.type === 'text') go(item.data.at);
+      else if (item.data.type === 'map') search?.open(item.data.id);
       else jump(item.data);
     },
   });
@@ -1548,7 +1633,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       if (here) addCameras(devices, here.x, here.y);
     },
     /** Draws what the editor holds as `next`: after Discard, or when the page took another version. */
-    load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); homeSync(); },
+    load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); homeSync(); if (plan) layersChanged(); if (!geo) drawScale(); },
     /** A new picture (the token of the map changed). */
     pictureChanged(next) { map = next; setPicture(); goHome(); }, // where one looked, and how near, was of the one before
     /** The drawing that is its ground; null when that is a picture, or is not read yet. */

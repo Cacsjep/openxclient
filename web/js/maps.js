@@ -332,7 +332,7 @@ export function mapPage(main, { chrome, param: id }) {
       item = { ...item, picture: r.picture, drawing: r.drawing, modified: r.modified };
       plan?.pictureChanged(item);
       drawTools();
-      toast('The picture is set', { kind: 'ok' });
+      toast(r.drawing ? 'The drawing is set' : 'The picture is set', { kind: 'ok' });
     };
     try {
       if (!drawn) { await set(); return undefined; }
@@ -346,12 +346,12 @@ export function mapPage(main, { chrome, param: id }) {
   const tools = h('div', { class: 'mp-gap' });
   function drawTools() {
     if (!item || item.kind !== 'floorplan') return;
-    choose = h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another picture…' : 'Choose a picture…');
+    choose = h('button', { class: 'pill', type: 'button', onclick: () => file.click() }, icon('image'), item.picture ? 'Another file…' : 'Choose a file…');
     fill(tools, file,
       choose,
-      item.picture ? h('button', { class: 'pill danger', type: 'button', onclick: removePicture }, icon('trash'), 'Remove the picture') : null);
+      item.picture ? h('button', { class: 'pill danger', type: 'button', onclick: removePicture }, icon('trash'), item.drawing ? 'Remove the drawing' : 'Remove the picture') : null);
   }
-  const removePicture = () => confirmDialog('It goes at once, without Save, and cannot be brought back. What is on the plan stays.', { title: 'Remove the picture?', ok: 'Remove', danger: true,
+  const removePicture = () => confirmDialog('It goes at once, without Save, and cannot be brought back. What is on the plan stays.', { title: item.drawing ? 'Remove the drawing?' : 'Remove the picture?', ok: 'Remove', danger: true,
     run: async () => {
       const r = await del(pictureAt());
       if (over) return;

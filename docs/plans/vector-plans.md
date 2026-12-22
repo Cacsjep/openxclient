@@ -1,6 +1,6 @@
 # Plan: floor plans from CAD drawings (DXF)
 
-State: steps 1 and 2 built, 2026-12-22; the rest is planned. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
+State: built, 2026-12-22 (all five steps); DWG and PDF stay open, only if users ask. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
 reads, the page draws; an administrator adds a drawing like a floor plan and turns layers on or off, and each user may
 change the layers afterwards for themselves.
 
@@ -61,9 +61,9 @@ limits are chosen after real files were measured (step 1).
    before anything is polished. Here it is decided whether the quality is good enough to go on.
 2. **Kept and drawn (built).** Upload, storage beside `map_pictures`, the route for the viewer, the choice of the part to show, the canvas, dark and light, a deeper zoom
    than the factor 4 of a picture.
-3. **Layers.** The list in the editor and in the Viewing mode.
-4. **Real scale.** With the unit confirmed the range of a view cone is typed in metres, and the plan gets a scale bar.
-5. **Documentation**, changelog, `features.json`, a screenshot with an invented drawing.
+3. **Layers (built).** The list in the editor and in the Viewing mode.
+4. **Real scale (built).** A length that is known gives the scale; the plan gets a scale bar.
+5. **Documentation (done)**, changelog, `features.json`, a screenshot with an invented drawing.
 
 Later, only if users ask: DWG through a crate (acadrust, MPL-2.0, its origin to be checked) into the same drawing format; PDF.
 
@@ -76,9 +76,10 @@ Later, only if users ask: DWG through a crate (acadrust, MPL-2.0, its origin to 
 - **Everything on one layer**: layers are then of no use. Nothing we can do about it.
 - **Several floors side by side in one file**: the same choice of a part, one map per floor.
 
-## Open questions
+## Settled while building
 
-1. May the text of a drawing be searched on the map (room numbers)?
-2. The part to show is chosen with a rectangle at the upload; can it be changed later in the editor too?
+- The texts of a drawing are found by the search box of the map, those of the layers that show.
+- The part to show is changed by choosing the file again: only what is drawn is kept, not the whole drawing. The part shown now is proposed.
+- The range of a view cone is not typed (section 9: no number fields); the hint of the chosen camera says it in metres once the scale is set.
 
 End of the plan.

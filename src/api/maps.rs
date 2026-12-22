@@ -76,6 +76,8 @@ pub(super) const LATITUDE_AT_MOST: f64 = 85.0511;
 pub(super) const ZOOM_AT_MOST: f64 = 24.0;
 /// The nearest a floor plan is shown, in times the size that fits (a drawing; the page shows a picture up to 4 times).
 const PLAN_ZOOM_AT_MOST: f64 = 32.0;
+/// As many as a drawing may have (`dxf.rs`).
+const LAYERS_AT_MOST: usize = 2000;
 /// Maps made, changed, copied and deleted by one user in a minute.
 const CHANGES_A_MINUTE: u32 = 30;
 /// The list of the maps a user sees and the maps opened, together.
@@ -274,7 +276,7 @@ fn area(v: &Value, kind: &str) -> Result<Value, String> {
     Ok(out)
 }
 
-/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, places, view}`, every item checked, only its keys. A map
+/// The items of a map as they are kept: `{v: 1, cameras, links, areas, things, places, view, layers, metre}`, every item checked, only its keys. A map
 /// made before a kind of item was there has none: it keeps loading. A later version adds more kinds of item under their own keys; `v` says which this is.
 pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     if !v.is_object() {
@@ -307,6 +309,15 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
         }
         _ => None,
     };
+    // Of a drawing: the layers that are shown other than in its file, by name, and the metres in one of its units.
+    let layers: Vec<Value> = list("layers", LAYERS_AT_MOST, "layers")?.iter().map(|l| match l.as_array().map(Vec::as_slice) {
+        Some([Value::String(name), Value::Bool(on)]) if name.chars().count() <= 255 => Ok(json!([name, on])),
+        _ => Err("A layer of a drawing is its name and whether it is shown."),
+    }).collect::<Result<_, _>>()?;
+    let metre = match v.get("metre") {
+        None | Some(Value::Null) => None,
+        Some(m) => Some(m.as_f64().filter(|m| (1e-6..=1e6).contains(m)).ok_or("The scale of a drawing is the metres in one of its units.")?),
+    };
     let mut seen = HashSet::new();
     if !cameras.iter().chain(&links).chain(&areas).chain(&things).chain(&places).all(|i| seen.insert(i["id"].as_str().unwrap_or("").to_string())) {
         return Err("Two items of a map have the same id.".into());
@@ -314,6 +325,12 @@ pub fn checked(v: &Value, kind: &str) -> Result<Value, String> {
     let mut out = json!({ "v": 1, "cameras": cameras, "links": links, "areas": areas, "things": things, "places": places });
     if let Some(view) = view {
         out["view"] = view;
+    }
+    if kind == "floorplan" && !layers.is_empty() {
+        out["layers"] = json!(layers);
+    }
+    if let Some(metre) = metre.filter(|_| kind == "floorplan") {
+        out["metre"] = json!(metre);
     }
     if out.to_string().len() > BYTES_AT_MOST {
         return Err("This map is too large. Remove items from it, or divide it into several maps.".into());
@@ -581,6 +598,12 @@ fn changes(before: &Map, after: &Map, names: &HashMap<String, String>) -> Vec<St
         }
         if before.items.get("view") != after.items.get("view") {
             parts.push(if after.items.get("view").is_some() { "default view set" } else { "default view taken away" }.into());
+        }
+        if before.items.get("layers") != after.items.get("layers") {
+            parts.push("layers shown changed".into());
+        }
+        if before.items.get("metre") != after.items.get("metre") {
+            parts.push(if after.items.get("metre").is_some() { "scale set" } else { "scale taken away" }.into());
         }
     }
     parts
@@ -1284,6 +1307,22 @@ mod tests {
         for bad in [json!(1), json!({ "x": 2, "y": 0, "zoom": 1 }), json!({ "x": 0, "y": 0 }), json!({ "x": 0, "y": 0, "zoom": 33 })] {
             assert!(view(bad.clone(), "floorplan").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_floor_plan_keeps_the_layers_and_the_scale_of_its_drawing_and_a_geographic_map_has_none() {
+        let of = |v: Value, kind: &str| checked(&v, kind).map(|i| (i.get("layers").cloned(), i.get("metre").cloned()));
+        let both = json!({ "layers": [["<b>Walls</b>", true], ["Notes", false]], "metre": 0.0254 });
+        assert_eq!(of(both.clone(), "floorplan").unwrap(), (Some(both["layers"].clone()), Some(json!(0.0254))));
+        assert_eq!((of(both, "geo").unwrap(), of(json!({ "layers": [], "metre": null }), "floorplan").unwrap()), ((None, None), (None, None)));
+        for bad in [json!({ "layers": 1 }), json!({ "layers": [["A"]] }), json!({ "layers": [["A", 1]] }), json!({ "layers": [["A", true, 1]] }), json!({ "layers": [["x".repeat(256), true]] }), json!({ "metre": 0 }), json!({ "metre": "1" }), json!({ "metre": 1e9 })] {
+            assert!(of(bad.clone(), "floorplan").is_err(), "{bad}");
+        }
+        assert!(of(json!({ "layers": vec![json!(["A", true]); LAYERS_AT_MOST + 1] }), "floorplan").is_err());
+        let names = HashMap::new();
+        let map = |items: Value| Map { items: checked(&items, "floorplan").unwrap(), ..Map::default() };
+        let said = changes(&map(json!({})), &map(json!({ "layers": [["A", false]], "metre": 1 })), &names).join("; ");
+        assert!(said.contains("layers shown changed") && said.contains("scale set"), "{said}");
     }
 
     #[test]

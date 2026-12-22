@@ -45,7 +45,7 @@ In the Viewing mode, **Maps** lists the ones shared with you. A press opens one 
 1. In the Configuration, choose **Visuals** on the rail and open **Maps**. For a geographic map, set a
    [tile server](../../guide/tile-servers/) first.
 2. Press **New floor plan** or **New geographic map** and give it a name. Its page opens.
-3. For a floor plan press **Choose a picture…**: PNG or JPEG up to 6 MB, or a [DXF drawing](#cad-drawings-dxf) up to 32 MB. The picture is kept at once, without **Save**.
+3. For a floor plan press **Choose a file…**: a picture as PNG or JPEG up to 6 MB, or a [DXF drawing](#cad-drawings-dxf) up to 32 MB. It is kept at once, without **Save**.
 4. Under **Who sees it** press **Choose roles…**. With no role ticked, only administrators see the map.
 5. Drag cameras, hardware or several chosen rows from the tree onto the map, or press the plus on the left and choose
    **Add cameras…**. Several cameras are laid out in rows; drag each to its place. On a
@@ -63,20 +63,32 @@ again to see it as it is now, and make the change there.
 
 ## CAD drawings (DXF)
 
+![A floor plan made from a CAD drawing, with cameras, a scale bar and the list of its layers](../../../assets/screens/map-drawing.png)
+
 A floor plan can be a drawing from a CAD program instead of a picture. It stays sharp however far you zoom in, and follows the
 dark and the light theme.
 
 1. Save the drawing as **DXF** in text form. DWG and binary DXF files are refused.
-2. On the page of the floor plan press **Choose a picture…** and choose the file.
+2. On the page of the floor plan press **Choose a file…** and choose the drawing.
 3. The whole drawing is shown. Draw a rectangle round the part to show, for example one floor of several; the mouse wheel
    zooms. A click takes the whole drawing again. Press **Use**.
 
 For another floor of the same file make another floor plan and choose the file again. When you replace a drawing with a newer version
 of it, the same part is proposed, so that your cameras stay where they are.
 
+**Layers.** The layers button on the left lists the layers of the drawing. Untick what the plan does not need, such as dimensions or furniture;
+point at a layer to see which lines are on it. In the editor this sets, with **Save**, what everybody sees first. In the Viewing mode
+everyone can show other layers for themselves; the browser keeps that until the drawing is replaced, and **As it was set** goes back.
+
+**Scale.** In the editor, press the ruler on the left, click the two ends of something whose length you know, and type that length in
+metres. The plan then has a scale bar, and the settings of a camera say how far its view cone reaches. The length proposed comes from the file, and
+many files name a wrong unit: check it.
+
+**Search** finds the texts of the drawing too, for example the name of a room.
+
 - Shown are lines, curves, blocks, dimensions and texts, in the colours of the theme. Filled and hatched areas, pictures, linked files
   and paper space are not; the dialog says what was left out.
-- Layers that are off or frozen in the file are not shown.
+- Layers that are off or frozen in the file are not shown at first.
 - Only what is drawn is kept, not the file itself.
 - Old drawings with a font of their own for a language can show wrong letters.
 

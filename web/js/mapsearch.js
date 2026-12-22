@@ -8,7 +8,8 @@ import { mi } from './mapicons.js';
 const plain = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 /**
- * `groups()` answers the groups of what is known: [{ title, icon, items: [{ label, icon, data }] }] (all of them; the box chooses).
+ * `groups()` answers the groups of what is known: [{ title, icon, items: [{ label, icon, data }] }] (all of them; the box chooses);
+ * one with `typed` shows only what matches a typed text, and no more than that many.
  * `places(text)` (or null) answers a promise of items [{ label, sub, data }], or throws a sentence. `onPick(item, kind)` gets a choice,
  * `kind` the title of its group.
  */
@@ -54,7 +55,7 @@ export function searchBox({ groups, places: given = null, onPick }) {
     }
     let any = flat.length > 0;
     for (const g of groups()) {
-      const items = g.items.filter((i) => !q || plain(i.label).includes(q));
+      const items = g.typed && !q ? [] : g.items.filter((i) => !q || plain(i.label).includes(q)).slice(0, g.typed || undefined);
       any ||= items.length > 0;
       group(g.title, items, g.title);
     }
