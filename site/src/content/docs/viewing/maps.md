@@ -68,10 +68,12 @@ again to see it as it is now, and make the change there.
 A floor plan can be a drawing from a CAD program instead of a picture. It stays sharp however far you zoom in, and follows the
 dark and the light theme.
 
-1. Save the drawing as **DXF** in text form. DWG and binary DXF files are refused.
+1. You need the drawing as a **DXF** file in text form, up to 32 MB. For a DWG file see [below](#from-dwg-to-dxf).
 2. On the page of the floor plan press **Choose a file…** and choose the drawing.
 3. The whole drawing is shown. Draw a rectangle round the part to show, for example one floor of several; the mouse wheel
    zooms. A click takes the whole drawing again. Press **Use**.
+
+![The dialog with a drawing of two floors and a rectangle round the second floor](../../../assets/screens/map-drawing-part.png)
 
 For another floor of the same file make another floor plan and choose the file again. When you replace a drawing with a newer version
 of it, the same part is proposed, so that your cameras stay where they are.
@@ -79,6 +81,8 @@ of it, the same part is proposed, so that your cameras stay where they are.
 **Layers.** The layers button on the left lists the layers of the drawing. Untick what the plan does not need, such as dimensions or furniture;
 point at a layer to see which lines are on it. In the editor this sets, with **Save**, what everybody sees first. In the Viewing mode
 everyone can show other layers for themselves; the browser keeps that until the drawing is replaced, and **As it was set** goes back.
+
+![The editor of a floor plan: the pointer rests on the layer Furniture, whose lines are yellow](../../../assets/screens/map-drawing-layers.png)
 
 **Scale.** In the editor, press the ruler on the left, click the two ends of something whose length you know, and type that length in
 metres. The plan then has a scale bar, and the settings of a camera say how far its view cone reaches. The length proposed comes from the file, and
@@ -91,6 +95,19 @@ many files name a wrong unit: check it.
 - Layers that are off or frozen in the file are not shown at first.
 - Only what is drawn is kept, not the file itself.
 - Old drawings with a font of their own for a language can show wrong letters.
+
+### From DWG to DXF
+
+DWG, the file format of AutoCAD, cannot be opened directly. Make a DXF file of it first, in one of these ways:
+
+- **Ask whoever made the drawing** for a DXF file. Every common CAD program saves one.
+- **In a CAD program** open the DWG file, choose **Save as** and take DXF as the file type, not binary DXF.
+- **Without a CAD program** the free [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter) of the Open
+  Design Alliance turns all DWG files of a folder into DXF files. Choose a DXF type as the output, not binary DXF. Read its terms of use
+  before you use it in a company.
+
+Is the file larger than 32 MB, or does OpenXClient say that the drawing is too large? Remove what the plan does not need in the CAD program, for
+example hatching, pictures and other buildings, and save it again.
 
 ## Positions of cameras and other devices
 

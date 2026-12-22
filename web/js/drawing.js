@@ -145,7 +145,7 @@ const allOwn = () => { try { const all = JSON.parse(kept(OWN, '[]')); return Arr
 /** The layers this browser shows other than the administrator set it: Map(number -> shown). A new drawing begins anew. */
 export function ownLayers(picture) {
   const mine = allOwn().find((m) => m?.[0] === picture)?.[1];
-  return new Map(Array.isArray(mine) ? mine : []);
+  return new Map((Array.isArray(mine) ? mine : []).filter(Array.isArray));
 }
 export function keepOwnLayers(picture, own) {
   const rest = allOwn().filter((m) => m?.[0] !== picture);

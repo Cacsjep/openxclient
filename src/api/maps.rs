@@ -842,8 +842,9 @@ fn part_of(asked: &HashMap<String, String>) -> Result<Option<[f64; 4]>, String> 
 
 /// Reads a DXF file: the plan, packed, and what Activity says of it.
 async fn drawing_of(bytes: axum::body::Bytes, part: Option<[f64; 4]>) -> Result<(Vec<u8>, String), ApiError> {
-    let _one = READING.acquire().await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The drawing could not be read"))?;
+    let one = READING.acquire().await.map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "The drawing could not be read"))?;
     tokio::task::spawn_blocking(move || {
+        let _one = one; // until it is read, also when the one who asked has gone
         let plan = dxf::read(&bytes).and_then(|d| d.plan(part)).map_err(|e| bad(if e == dxf::NOT_ONE { NOT_A_PICTURE.into() } else { e }))?;
         let mut packed = flate2::write::GzEncoder::new(vec![], flate2::Compression::default());
         let data = serde_json::to_writer(&mut packed, &plan).map_err(std::io::Error::from).and_then(|()| packed.finish()).map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, format!("The drawing could not be packed: {e}")))?;

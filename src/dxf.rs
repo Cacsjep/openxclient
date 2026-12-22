@@ -10,7 +10,7 @@ use serde::Serialize;
 const LAYERS_AT_MOST: usize = 2000;
 const POINTS_AT_MOST: usize = 1_500_000;
 const TEXTS_AT_MOST: usize = 50_000;
-/// Elements looked at (a long one counts for several), those in blocks counted each time the block is put in.
+/// Elements looked at (a long one, by its fields and its text, counts for several), those in blocks counted each time the block is put in.
 const STEPS_AT_MOST: usize = 5_000_000;
 const DEPTH_AT_MOST: usize = 16;
 const TEXT_AT_MOST: usize = 500;
@@ -88,7 +88,7 @@ pub struct Plan {
 
 impl Drawing {
     /// Left, bottom, right and top of the drawing with a small margin. A few things far away (a forgotten line a kilometre
-    /// off) do not count, or the building would be a dot.
+    /// off) do not count, or the building would be a dot. A text close by belongs to it: the name of a floor stands under its drawing.
     fn extent(&self) -> [f64; 4] {
         let along = |axis: usize| {
             let mut all: Vec<f64> = self.lines.iter().flat_map(|l| l.points.iter().map(move |p| p[axis])).collect();
@@ -99,6 +99,13 @@ impl Drawing {
             if most > 0.0 && to - from > most * 3.0 { (from.max(low - most * 0.15), to.min(high + most * 0.15)) } else { (from, to) }
         };
         let ((l, r), (b, t)) = (along(0), along(1));
+        let near = (r - l).max(t - b) * 0.15;
+        let (mut l, mut b, mut r, mut t) = (l, b, r, t);
+        let [x0, y0, x1, y1] = [l - near, b - near, r + near, t + near];
+        for text in self.texts.iter().filter(|w| (x0..=x1).contains(&w.at[0]) && (y0..=y1).contains(&w.at[1])) {
+            let ([x, y], high) = (text.at, text.height.min(near));
+            (l, b, r, t) = (l.min(x), b.min(y - high), r.max(x), t.max(y + high));
+        }
         let margin = (r - l).max(t - b) * 0.01;
         [l - margin, b - margin, r + margin, t + margin]
     }
@@ -259,7 +266,10 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, String> {
                 }
                 unit_next = code == 9 && value.trim() == "$INSUNITS";
             } else if let Some(e) = open.as_mut() {
-                e.fields.push((code, value));
+                // After 101 comes an object inside this one, with the same numbers for other things (the columns of a long text).
+                if e.fields.last().is_none_or(|(c, _)| *c != 101) {
+                    e.fields.push((code, value));
+                }
             }
             continue;
         }
@@ -343,7 +353,7 @@ impl Maker<'_> {
     }
 
     fn step(&mut self, e: &Element) -> Result<(), String> {
-        self.steps += 1 + e.fields.len() / 16;
+        self.steps += 1 + e.fields.iter().map(|(_, v)| 16 + v.len()).sum::<usize>() / 256;
         if self.steps > STEPS_AT_MOST {
             return Err("The drawing is too large: its blocks stand for too many elements.".into());
         }
@@ -704,6 +714,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_long_text_in_a_block_put_in_many_times_is_refused() {
+        let blocks = format!("0 BLOCK|2 T|10 0|20 0|0 TEXT|8 0|10 0|20 0|40 1|1 {}|0 ENDBLK", "x".repeat(4_000_000));
+        let said = read(&file("", &blocks, "0 LINE|8 0|10 0|20 0|11 9|21 9|0 INSERT|2 T|8 0|10 0|20 0|70 40|71 40|44 5|45 5"));
+        assert!(said.as_ref().is_err_and(|e| e.contains("too many elements")), "{:?}", said.map(|d| d.texts.len()));
+    }
+
+    #[test]
+    fn what_an_object_inside_a_text_says_is_not_taken_for_the_text() {
+        let d = drawn("0 LINE|8 0|10 0|20 0|11 9|21 9|0 MTEXT|8 0|10 3|20 4|40 2|1 Hall|101 Embedded Object|10 1|20 0|11 3|21 4|40 9");
+        assert!(matches!(d.texts.as_slice(), [t] if t.at == [3.0, 4.0] && t.angle == 0.0 && t.height == 2.0), "{:?}", d.texts);
+    }
+
+    #[test]
     fn what_is_no_drawing_is_refused_with_a_sentence_and_nothing_panics() {
         for (bytes, said) in [(&b""[..], "not a DXF"), (b"<svg></svg>", "not a DXF"), (b"PK\x03\x04", "not a DXF"), (b"AutoCAD Binary DXF\r\n\x1a\0", "binary DXF"), (b"AC1032\0\0", "DWG"), (b"0\nSECTION\n2\nHEADER\nx\ny\n", "damaged")] {
             let e = read(bytes).unwrap_err();
@@ -749,6 +772,12 @@ pub(crate) mod tests {
         for bad in [[0.5, 0.0, 0.5, 1.0], [0.0, 0.0, 1.1, 1.0], [f64::NAN, 0.0, 1.0, 1.0], [0.9, 0.0, 0.1, 1.0]] {
             assert!(drawn(two).plan(Some(bad)).is_err());
         }
+    }
+
+    #[test]
+    fn the_name_under_a_drawing_is_on_the_plan_and_a_text_far_away_is_not() {
+        let plan = drawn("0 LINE|8 0|10 0|20 0|11 100|21 100|0 TEXT|8 0|10 50|20 -8|40 3|1 First floor|0 TEXT|8 0|10 50|20 -900|40 3|1 Lost").plan(None).unwrap();
+        assert!(matches!(plan.texts.as_slice(), [t] if t.8 == "First floor"), "{:?}", plan.texts);
     }
 
     #[test]

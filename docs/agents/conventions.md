@@ -242,6 +242,7 @@ Rules and alarm definitions in detail:
   permission task per group and role (6.5); they stay in the role editor. **Users** are a directory with
   the letters at the side.
 - The device permissions of a role list the devices the role may do something on first, then a line, then the others, each part by name (sorted when read, so a ticked row does not jump). Nothing of them shows before what is set on every group is read too: until then `loading` stands there with how many groups are read and how long the rest takes (owner, 2026-12-19).
+- The page of a recording server shows no disabled cameras, neither as tiles nor in the list (`state=enabled`): they are in the tree. A camera group shows them, that is where they are managed.
 - A camera table follows its rows: all online (the filter Online) shows no State and no Why; none online (Problems) only camera, state, Why (and the server over all of them); a mix has Why only while a row has a reason.
 - Device groups are a table that folds open (name, kind on the page of all kinds, devices of the group and
   below, groups below, state bar with words); a press opens the group, the menu, drop and Delete are the tree's.

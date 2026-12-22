@@ -444,6 +444,8 @@ pub fn problems(inventory_error: Option<&str>, token_error: Option<&str>, record
 #[derive(Debug, Clone, PartialEq)]
 pub enum Wanted {
     Any,
+    /// Everything that is not disabled.
+    Enabled,
     /// Everything that is not online and not disabled.
     Problem,
     State(CamState),
@@ -468,8 +470,9 @@ impl Ask {
         let get = |name: &str| q.get(name).map(|v| v.trim()).filter(|v| !v.is_empty());
         let state = match get("state").map(|s| s.to_lowercase()).as_deref() {
             None | Some("all") => Wanted::Any,
+            Some("enabled") => Wanted::Enabled,
             Some("problem") => Wanted::Problem,
-            Some(name) => Wanted::State(*[CamState::Online, CamState::Offline, CamState::Unlicensed, CamState::Disabled, CamState::Unknown].iter().find(|s| s.name() == name).ok_or("The state must be online, offline, unlicensed, disabled, unknown or problem")?),
+            Some(name) => Wanted::State(*[CamState::Online, CamState::Offline, CamState::Unlicensed, CamState::Disabled, CamState::Unknown].iter().find(|s| s.name() == name).ok_or("The state must be online, offline, unlicensed, disabled, unknown, enabled or problem")?),
         };
         let by_state = match get("sort") {
             None | Some("name") => false,
@@ -496,6 +499,7 @@ pub fn select(mut rows: Vec<DeviceRow>, ask: &Ask) -> (Vec<DeviceRow>, usize) {
             && (ask.hardware.is_empty() || r.hardware_id.to_lowercase() == ask.hardware)
             && match &ask.state {
                 Wanted::Any => true,
+                Wanted::Enabled => r.state != CamState::Disabled,
                 Wanted::Problem => r.state.problem(),
                 Wanted::State(s) => r.state == *s,
             }
@@ -1403,6 +1407,7 @@ mod tests {
         assert_eq!(names(&[]), ("Alpha Bravo charlie delta echo Foxtrot".into(), 6));
         assert_eq!(names(&[("sort", "state")]), ("Alpha echo Bravo delta Foxtrot charlie".into(), 6));
         assert_eq!(names(&[("state", "problem")]), ("Alpha Bravo echo".into(), 3));
+        assert_eq!(names(&[("state", "enabled")]), ("Alpha Bravo delta echo Foxtrot".into(), 5));
         assert_eq!(names(&[("state", "online")]), ("delta Foxtrot".into(), 2));
         assert_eq!(names(&[("state", "disabled")]), ("charlie".into(), 1));
         assert_eq!(names(&[("state", "unknown")]), ("Bravo".into(), 1));

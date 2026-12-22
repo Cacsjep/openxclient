@@ -23,7 +23,8 @@ Press a recording server. On the left are its cameras, on the right its settings
 
 As [live tiles](../live-view/) (4, 9, 16, 25 or 36 on a page) or as a **List** with state, the reason for a
 problem, codec, resolution, bitrate and recording. Above them: the filter **All / Online / Problems** and,
-behind the search icon, **Search cameras…**. Your choice of tiles and view is remembered in this browser.
+behind the search icon, **Search cameras…**. Disabled cameras are not
+shown here; you find them in the tree. Your choice of tiles and view is remembered in this browser.
 
 **Add hardware** opens the [Add hardware](../hardware/#add-hardware) dialog for this server.
 

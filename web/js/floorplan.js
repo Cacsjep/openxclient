@@ -89,6 +89,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
   const drawing = geo ? null : drawingGround(canvas, wrap); // a plan that is a drawing: its ground
   let plan = null; // that drawing, once it is read
   let layers = null; // the list of its layers, while it is open
+  let texts = null; // what the search box finds in it
   let own = new Map(); // the Viewing mode: the layers this browser shows other than the administrator set them, by number
   let surface = null; // geo: the ground under the markers (geomap.js)
   let clusterSig = ''; // geo: which cameras the bubbles hold now
@@ -264,7 +265,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     }
   };
 
-  const setPicture = () => {
+  const setPicture = (another = false) => {
     if (geo) return;
     const url = pictureUrl(map);
     img.hidden = !url || !!map.drawing;
@@ -277,7 +278,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     shaped = !url;
     if (!url) { aspect = 1000 / 640; size(); return; }
     img.onload = () => { if (dead) return; if (img.naturalWidth && img.naturalHeight) aspect = img.naturalWidth / img.naturalHeight; shaped = true; if (start) look(start); else size(); };
-    const failed = () => { if (dead) return; start = null; img.hidden = true; blank.hidden = false; blank.replaceChildren(h('span', {}, 'The picture could not be loaded.')); };
+    const failed = () => { if (dead) return; start = null; img.hidden = true; blank.hidden = false; blank.replaceChildren(h('span', {}, `The ${map.drawing ? 'drawing' : 'picture'} could not be loaded.`)); };
     img.onerror = failed;
     if (!map.drawing) { img.src = url; return; }
     const of = map.picture;
@@ -290,7 +291,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       own = editing ? new Map() : ownLayers(of);
       planChanged();
       // The scale stays with another version or another part of the same drawing; whether it is one nobody can say but the administrator.
-      if (before && items.metre && before.unit !== read.unit) toast('This drawing names another unit. Check the scale.', { kind: 'warn' });
+      if (another && items.metre && before?.unit !== read.unit) toast('The scale is that of the drawing before. Check it.', { kind: 'warn' });
       if (start) look(start); else size();
     }).catch(() => { if (map.picture === of) failed(); });
   };
@@ -1422,9 +1423,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     menuAt(b.right + 8, b.top, all.map((t) => ({ label: t.name, icon: t.id === now ? 'check' : '', run: () => surface.chooseBase(t.id) })), 'Base map');
   }, { 'aria-haspopup': 'menu', hidden: true }) : null;
   // The layers of a drawing: the administrator sets which show, each user may show others in this browser.
-  const given = (i) => new Map(items.layers || []).get(plan.layers[i][0]) ?? plan.layers[i][1];
   const shownLayers = () => { const set = new Map(items.layers || []); return plan.layers.map(([name, on], i) => own.get(i) ?? set.get(name) ?? on); };
-  function layersChanged() { drawing.layers(shownLayers()); layers?.sync(); }
+  function layersChanged() { texts = null; drawing.layers(shownLayers()); layers?.sync(); }
   function closeLayers() { layers?.el.remove(); layers = null; drawing?.light(-1); layersBtn.setAttribute('aria-pressed', 'false'); }
   const setLayers = (all) => {
     if (editing) {
@@ -1433,7 +1433,8 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
       if (set.size) items.layers = [...set]; else delete items.layers;
       tell();
     } else {
-      for (const [i, on] of all) if (on === given(i)) own.delete(i); else own.set(i, on);
+      const set = new Map(items.layers || []);
+      for (const [i, on] of all) { const [name, there] = plan.layers[i]; if (on === (set.get(name) ?? there)) own.delete(i); else own.set(i, on); }
       keepOwnLayers(map.picture, own);
     }
     layersChanged();
@@ -1561,10 +1562,10 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     if (!r.available) throw new Error('No search address is set under Tile Servers, so places cannot be looked up.');
     return (r.results || []).map((p) => ({ label: p.name, sub: `${Math.abs(p.lat).toFixed(4)}° ${p.lat < 0 ? 'S' : 'N'}, ${Math.abs(p.lon).toFixed(4)}° ${p.lon < 0 ? 'W' : 'E'}`, icon: 'pin', data: p }));
   };
-  /** The texts of the layers that show (rooms, for the most part), each of them once at a place. */
+  /** The texts of the layers that show (rooms, for the most part), by name; there can be many, so they are kept until the layers change. */
   const drawnTexts = () => {
     const shown = shownLayers();
-    return plan.texts.filter((t) => shown[t[0]]).map((t) => ({ label: t[8].replace(/\s+/g, ' ').trim(), icon: 'note', data: { type: 'text', at: { x: t[1] / plan.w, y: t[2] / plan.h, zoom: Math.max(zoom, 4) } } })).filter((t) => t.label).sort((a, b) => a.label.localeCompare(b.label));
+    return texts ??= plan.texts.filter((t) => shown[t[0]]).map((t) => ({ label: t[8].replace(/\s+/g, ' ').trim(), icon: 'note', data: { type: 'text', x: t[1] / plan.w, y: t[2] / plan.h } })).filter((t) => t.label).sort((a, b) => a.label.localeCompare(b.label));
   };
   const finder = searchBox({
     groups: () => [
@@ -1586,7 +1587,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
         clearTimeout(pinTimer);
         timers.delete(pinTimer);
         pinTimer = later(() => { pin = null; drawPin(); }, 12000);
-      } else if (item.data.type === 'text') go(item.data.at);
+      } else if (item.data.type === 'text') go({ x: item.data.x, y: item.data.y, zoom: Math.max(zoom, 4) });
       else if (item.data.type === 'map') search?.open(item.data.id);
       else jump(item.data);
     },
@@ -1635,7 +1636,7 @@ export function floorPlan({ map, editing = false, limits = {}, adds = [], pictur
     /** Draws what the editor holds as `next`: after Discard, or when the page took another version. */
     load(next) { items = copyOf(next); if (selected && !itemOf(selected)) selected = null; if (drawTool) setTool(null); placesChanged(); drawMarkers(); drawCones(); drawPanel(); homeSync(); if (plan) layersChanged(); if (!geo) drawScale(); },
     /** A new picture (the token of the map changed). */
-    pictureChanged(next) { map = next; setPicture(); goHome(); }, // where one looked, and how near, was of the one before
+    pictureChanged(next) { map = next; setPicture(true); goHome(); }, // where one looked, and how near, was of the one before
     /** The drawing that is its ground; null when that is a picture, or is not read yet. */
     drawing: () => plan,
     /** The states of the cameras changed: the colours of markers and cones. */

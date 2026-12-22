@@ -765,7 +765,8 @@ export function recorderPage(main, { chrome, param, frame = null }) {
   let titled = '';
   // What the Overview shows of a recording server (state, version, storage) is not repeated here: the page is its cameras.
   const head = h('div', { class: 'status-box' });
-  const wall = cameraWall(main, ({ state, q, page, take }) => get(`status/devices?recorder=${encodeURIComponent(id)}&state=${state}&q=${encodeURIComponent(q)}&page=${page}&take=${take}&sort=name`), 'No cameras on this recording server', { menu: wallMenu });
+  // A disabled camera is not shown here: it is in the tree, under its hardware.
+  const wall = cameraWall(main, ({ state, q, page, take }) => get(`status/devices?recorder=${encodeURIComponent(id)}&state=${state || 'enabled'}&q=${encodeURIComponent(q)}&page=${page}&take=${take}&sort=name`), 'No enabled cameras on this recording server', { menu: wallMenu });
   const load = wall.load;
   // The steps of adding a hardware are read only when somebody asks for them.
   const add = can('addHardware') ? h('button', { class: 'pill primary', type: 'button', onclick: () => import('./devadmin.js').then((m) => m.addHardware(id)) }, 'Add hardware') : null;
