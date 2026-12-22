@@ -3630,6 +3630,7 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/mapassets/{server}/{*asset}", get(tiles::asset))
         .route("/api/viewing/mapbase", get(tiles::base))
         .route("/api/viewing/mapsearch", get(tiles::search))
+        .route("/api/viewing/smartmap", get(smartmap::view_cell))
         .route("/api/viewitems/maps", get(maps::list).post(maps::create))
         .route("/api/viewitems/maps/drawing", post(maps::drawing_read).layer(axum::extract::DefaultBodyLimit::max(maps::DRAWING_AT_MOST)))
         .route("/api/viewitems/maps/{id}", get(maps::one).put(maps::change).delete(maps::remove))
@@ -7831,6 +7832,53 @@ mod tests {
             }
         });
         (base, state)
+    }
+
+    /// A cell of Smart Map in a view: a geographic map of the enabled cameras the user may see where Milestone places them, with
+    /// their cone, and the locations as saved positions. For every user, with their own rights; only read.
+    #[tokio::test]
+    async fn a_smart_map_cell_shows_the_placed_cameras_the_user_may_see_and_the_locations() {
+        const PLACE: &str = "eeeeeeee-0000-4000-8000-000000000001";
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let a = asked.clone();
+        let base = stand_in(move |head, _body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/API/IDP/connect/token") {
+                return (200, json!({ "access_token": "h.e30.t", "expires_in": 3600 }).to_string());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            a.lock().unwrap().push(line.clone());
+            match path.as_str() {
+                "sites" => (200, "{\"array\":[{\"name\":\"stand-in\",\"version\":\"26.2\"}]}".into()),
+                "basicUsers" => (200, "{\"array\":[]}".into()),
+                "roles?includeChildren=users" => (200, json!({ "array": [
+                    { "id": ADMINS, "name": "Administrators", "users": [{ "sid": "S-tester", "displayName": "tester", "name": "tester", "identityType": "BasicUser" }] },
+                    { "id": GUARDS, "name": "Guards", "users": [{ "sid": "S-anna", "displayName": "anna", "name": "anna", "identityType": "BasicUser" }] }] }).to_string()),
+                "gisMapLocations" => (200, json!({ "array": [{ "id": PLACE.to_uppercase(), "name": "Gate", "scale": 2000.0, "positionX": 12.5, "positionY": 55.7 }] }).to_string()),
+                "cameras?disabled" => (200, json!({ "array": [
+                    { "id": CAM1.to_uppercase(), "name": "Gate", "enabled": true, "gisPoint": "POINT (12.5 55.7 0)", "coverageDirection": 0.25, "coverageFieldOfView": 0.3, "coverageDepth": 120.0 },
+                    { "id": CAM2, "name": "Yard", "enabled": true, "gisPoint": "POINT EMPTY" },
+                    { "id": "cccccccc-0000-4000-8000-000000000003", "name": "Vault", "enabled": true, "gisPoint": "POINT (12.6 55.8 0)" },
+                    { "id": "cccccccc-0000-4000-8000-000000000004", "name": "Old", "enabled": false, "gisPoint": "POINT (12.7 55.9 0)" }] }).to_string()),
+                "securitynamespaces" => (200, json!({ "array": [{ "id": CAMERA_NS, "resourceType": "cameras", "securityActions": [{ "name": "GENERIC_READ", "securityMask": 1 }, { "name": "VIEW_LIVE", "securityMask": 4 }] }] }).to_string()),
+                // Anna reads Gate and Yard; Vault is not hers.
+                p if p == format!("effectivePermissions/{CAMERA_NS}") => (200, json!({ "data": { "isAdministrator": false, "objectPermissions": [{ "id": CAM1.to_uppercase(), "mask": 5 }, { "id": CAM2.to_uppercase(), "mask": 1 }] } }).to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let (app, at) = served("smartmapcell", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        assert_eq!(ask(at, "GET", "/api/viewing/smartmap", &[], "").await.0, 401);
+        let (status, map) = ask_json(at, "GET", "/api/viewing/smartmap", &[("Cookie", "oxc_session=anna")], "").await;
+        assert_eq!(status, 200, "{map}");
+        assert_eq!((&map["kind"], &map["picture"], &map["drawing"]), (&json!("geo"), &Value::Null, &Value::Null));
+        assert_eq!(map["items"]["cameras"], json!([{ "id": CAM1, "camera": CAM1, "kind": "default", "x": 12.5, "y": 55.7, "cone": { "dir": 90.0, "angle": 108.0, "range": 120.0 } }]));
+        assert_eq!(map["items"]["places"][0]["id"], json!(PLACE));
+        assert_eq!(map["items"]["places"][0]["name"], json!("Gate"));
+        // The administrator sees every enabled camera that has a place.
+        let (_, map) = ask_json(at, "GET", "/api/viewing/smartmap", &[("Cookie", "oxc_session=tok")], "").await;
+        assert_eq!(map["items"]["cameras"].as_array().unwrap().iter().map(|c| c["camera"].as_str().unwrap()).collect::<Vec<_>>(), [CAM1, "cccccccc-0000-4000-8000-000000000003"]);
+        assert!(asked.lock().unwrap().iter().all(|l| l.starts_with("GET ") || l.contains("connect/token")), "{:?}", asked.lock().unwrap());
     }
 
     /// What our maps take over of Smart Map: the cameras that have a place, with their cone, and the tile servers of the

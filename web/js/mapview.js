@@ -2,7 +2,8 @@
 // leaves out the cameras they may not read and says of each link whether it opens), drawn by floorplan.js, with the colours of the
 // cameras following their states, a picture over a camera that is rested on, the large live picture (live.js) of one that is pressed, and the trail
 // of the maps a link led through, with a way back, and the areas (a press on one lists the cameras in it and opens them as a live grid). Gone or not shared, it says so. A floor plan and a geographic map are the same stage
-// (floorplan.js) over another ground.
+// (floorplan.js) over another ground. A cell of Smart Map in an XProtect view is drawn the same way, from what the service reads of
+// Smart Map (smart).
 import { h, icon, toast } from './util.js';
 import { get } from './api.js';
 import { floorPlan } from './floorplan.js';
@@ -27,8 +28,11 @@ const onMap = (p, kind) => (kind === 'geo' ? Math.abs(p.x) <= 180 && Math.abs(p.
  * The map `id` for a tab: `pos` { x, y, zoom } where a link begins it, `trail` [{ id, name }] the maps passed to reach it,
  * `open(id, start, trail)` to show another map in the same tab, `named(name)` when its name is known,
  * `openCameras(ids)` to show some cameras as a live grid in a tab of their own (the button of an area).
+ * `chosen(camera)`: asked at a press on a camera; true when the page took it (a hotspot of the view shows it) and no large picture opens.
+ * `cardSize()`: how large the picture over a camera that is rested on is, as a part of its usual size.
+ * `smart`: no map of ours but a cell of Smart Map in an XProtect view (`viewing/smartmap`): the cameras where Milestone places them.
  */
-export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {} } = {}) {
+export function mapShown(id, { pos = null, trail = [], open = () => {}, named = () => {}, openCameras = () => {}, chosen = () => false, cardSize = () => 1, smart = false } = {}) {
   const el = h('div', { class: 'mp-host' });
   let over = false;
   let plan = null;
@@ -68,13 +72,13 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
   };
 
   // The other maps this user sees, for the search box; the box goes without them when they cannot be read.
-  const others = get('viewing/maps').then((r) => r.items || [], () => null);
-  Promise.all([get(`viewing/maps/${encodeURIComponent(id)}`), loadCameraNames(), others]).then(([map, , seen]) => {
+  const others = smart ? Promise.resolve(null) : get('viewing/maps').then((r) => r.items || [], () => null);
+  Promise.all([get(smart ? 'viewing/smartmap' : `viewing/maps/${encodeURIComponent(id)}`), loadCameraNames(), others]).then(([map, , seen]) => {
     if (over) return;
     named(map.name);
     plan = floorPlan({
       map, pictureUrl: pictureOf, search: { maps: () => seen, open: (to) => open(to, null, trailOf([...trail, { id: map.id, name: map.name }])) }, cameraName: (cid) => cameraName(cid), state: (cid) => cameraState(cid),
-      pressCamera: (c) => showLive(c), follow: follow(map),
+      pressCamera: (c) => { if (!chosen(c.camera)) showLive(c); }, cardSize, follow: follow(map),
       openGrid: (ids) => (ids.length > GRID_AT_MOST ? toast(`A grid shows at most ${GRID_AT_MOST} cameras.`, { kind: 'bad' }) : openCameras(ids)),
       // A card over a camera shows one picture of it, the way a small live view does: one at a time, none for a camera that is down.
       still: (c) => {
@@ -90,7 +94,7 @@ export function mapShown(id, { pos = null, trail = [], open = () => {}, named = 
     stopIo = watchIo([...new Set((map.items.things || []).filter((t) => t.type === 'inputEvents' || t.type === 'outputs').map((t) => t.item))], (states) => plan.showIo(states));
     stopStates = watchStates(() => { if (!over) plan.refreshStates(); });
   }, (e) => {
-    if (!over) say(e.status === 404 ? 'This map is gone.' : e.status === 403 ? 'This map is not shared with you.' : e.message);
+    if (!over) say(smart ? e.message : e.status === 404 ? 'This map is gone.' : e.status === 403 ? 'This map is not shared with you.' : e.message);
   });
   say('Reading');
 

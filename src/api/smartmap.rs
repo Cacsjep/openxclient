@@ -4,7 +4,8 @@
 //! from). Administrators only, read with their own login when asked. A place and a view cone go back to Milestone as a
 //! change of the camera (`PUT /api/cameras/{id}`, `gisPoint` and `coverage…`), not from here. The locations of Smart Map are
 //! the saved positions of every geographic map: `maps.rs` adds them to a map that is read, and they are made, changed
-//! and deleted here (`viewitems/smartmap/locations`).
+//! and deleted here (`viewitems/smartmap/locations`). A cell of Smart Map in an XProtect view is drawn from `viewing/smartmap`, for
+//! every user, with what their own login may see.
 
 use axum::extract::{Path, State};
 use axum::http::Method;
@@ -68,6 +69,42 @@ pub async fn cameras(State(app): State<App>, Extension(me): Extension<Me>) -> R 
         .collect();
     items.sort_by(|a, b| natural(a["name"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or("")));
     Ok(Json(json!({ "items": items })))
+}
+
+/// `GET /api/viewing/smartmap`: what a cell of Smart Map in an XProtect view (`viewing.rs` `is_smart_map`) draws, as a geographic map of
+/// ours to show (`maps::seen_one`): the enabled cameras the user may see where Milestone places them, with their cone, and the locations
+/// of Smart Map as its saved positions. Read with the user's own login; the locations are left out, and `left` stays 0, where
+/// Milestone does not give them in a few seconds. The ground is the active tile server of our maps, not that of a Smart Client profile.
+pub async fn view_cell(State(app): State<App>, Extension(me): Extension<Me>) -> R {
+    not_too_often(&me.user, "smart map shown", READ_A_MINUTE)?;
+    let wait = std::time::Duration::from_secs(5);
+    let (all, seen, places) = tokio::join!(me.client.cameras_all(), me.sees(&app, false), tokio::time::timeout(wait, locations(&me)));
+    let mut cameras: Vec<Value> = all?
+        .iter()
+        .filter(|c| c["enabled"].as_bool().unwrap_or(false))
+        .filter_map(|c| {
+            let id = c["id"].as_str()?.to_lowercase();
+            if !may(&seen, &id, |s| &s.cameras) {
+                return None;
+            }
+            let (x, y) = place(c["gisPoint"].as_str()?)?;
+            let mut item = json!({ "id": id, "camera": id, "kind": "default", "x": x, "y": y });
+            if let Some(cone) = cone(c) {
+                item["cone"] = cone;
+            }
+            Some(item)
+        })
+        .collect();
+    cameras.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    let (places, left) = match places {
+        Ok(Ok(read)) => read,
+        Ok(Err(e)) => {
+            crate::warn!("the Smart Map locations could not be read for a view {}", crate::log::kv("said", &e.message));
+            (vec![], 0)
+        }
+        Err(_) => (vec![], 0),
+    };
+    Ok(Json(json!({ "id": "smartmap", "name": "Smart Map", "kind": "geo", "picture": null, "drawing": null, "left": left, "items": { "cameras": cameras, "places": places } })))
 }
 
 /// The other devices that have a place in Milestone as cameras have: the kind of item on our maps, which is the name of Milestone's list.
