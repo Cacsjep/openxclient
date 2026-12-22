@@ -100,6 +100,13 @@ export const emptyStyle = (colour) => ({ version: 8, sources: {}, layers: [{ id:
 const number = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 /**
+ * The largest zoom of a vector source whose style does not say one: it stands in a file of the provider (TileJSON) that is not read (5.9).
+ * Tiles of the common schemas end here. Asked for deeper, such a server gives empty tiles and the map is blank; ended here, MapLibre draws
+ * these larger, and a server that has deeper ones only shows less detail.
+ */
+const VECTOR_ZOOM = 14;
+
+/**
  * The style of a vector entry as the page may use it: every address in it leads to the service. `where` has the absolute addresses
  * of the service: { tiles, glyphs, sprite } (`glyphs` with {fontstack} and {range}, `sprite` without an ending). The entry has one tile
  * address, so every vector source is drawn from it; a source of any other kind that is not data written into the style is left out
@@ -115,7 +122,7 @@ export function restyle(style, where) {
   for (const [id, s] of Object.entries(sources)) {
     if (!s || typeof s !== 'object' || id === '__proto__') continue;
     if (s.type === 'vector') {
-      out.sources[id] = { type: 'vector', tiles: [where.tiles] };
+      out.sources[id] = { type: 'vector', tiles: [where.tiles], maxzoom: VECTOR_ZOOM };
       for (const key of ['minzoom', 'maxzoom']) if (number(s[key]) !== undefined) out.sources[id][key] = s[key];
     } else if (s.type === 'geojson' && s.data && typeof s.data === 'object') {
       out.sources[id] = { type: 'geojson', data: JSON.parse(JSON.stringify(s.data)) };

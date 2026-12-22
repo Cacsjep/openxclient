@@ -14,9 +14,9 @@ calls the provider with the address and the key you entered. The key is stored s
 
 **New tile server** opens a wizard:
 
-1. **Source**: OpenStreetMap, your own server with raster tiles or with a vector style, a tile server named in one of
+1. **Source**: OpenStreetMap, OpenFreeMap (dark or streets), your own server with raster tiles or with a vector style, a tile server named in one of
    your **Smart Client profiles**, or another one. It is a start only: a later change of the profile changes nothing here.
-2. **Address**: the addresses this source needs. OpenStreetMap needs none, so the step is left out.
+2. **Address**: the addresses this source needs. OpenStreetMap and OpenFreeMap need none, so the step is left out.
 3. **Test**: OpenXClient asks the server and shows what came back, with the picture of a raster tile. You go on only when
    everything came back.
 4. **Entry**: the name, the attribution and how the entry is used.
@@ -30,7 +30,7 @@ calls the provider with the address and the key you entered. The key is stored s
 | Field | What to enter |
 | --- | --- |
 | **Raster address** | The address of one tile, with `{z}`, `{x}` and `{y}` where the zoom, column and row go: `https://tiles.example/{z}/{x}/{y}.png`. |
-| **Vector style** | The address of the style (JSON). Its tiles use the tile address above (the vector tiles), its fonts the **Glyphs address** (with `{fontstack}` and `{range}`) and its icons the **Sprite address**. OpenXClient brings no fonts: your style's own are used. Sources of a style that are not vector tiles are left out. |
+| **Vector style** | The address of the style (JSON). Its tiles use the tile address above (the vector tiles), its fonts the **Glyphs address** (with `{fontstack}` and `{range}`) and its icons the **Sprite address**. OpenXClient brings no fonts: your style's own are used. Sources of a style that are not vector tiles are left out. Where a style does not say how deep its tiles go, they are asked for up to zoom 14 and drawn larger from there on. |
 | **Allow untrusted certificate** | For a server of your own with a self-signed certificate. Off, the certificate must be one the computer of the service trusts. Leave it off for servers on the internet. |
 | **Key** | Where the provider wants a key, write `{key}` in the address and type the key here. |
 | **Attribution** | The text the map shows in its corner, as the provider asks. |
@@ -56,6 +56,28 @@ and holds for all geographic maps; it does not depend on the light or dark theme
 The OpenStreetMap preset uses the public server at `tile.openstreetmap.org`. It is meant for **light use only**: read
 the [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) before you use it for more than a few
 people. For a busy system use a provider that sells tiles or a server of your own.
+
+## OpenFreeMap, also dark
+
+[OpenFreeMap](https://openfreemap.org) is a free public server with OpenStreetMap data. It needs no key and no
+account, and allows commercial use. The wizard has two of its styles: **OpenFreeMap, dark** and **OpenFreeMap,
+streets**. Add both, and users switch between them with the **Base map** button.
+
+![A geographic map with cameras and areas over the dark style of OpenFreeMap](../../../assets/screens/map-dark.png)
+
+For another of its styles choose **Own server with a vector style** and enter:
+
+| Field | What to enter |
+| --- | --- |
+| **Tile address** | `https://tiles.openfreemap.org/planet/latest/{z}/{x}/{y}.pbf` |
+| **Style address** | `https://tiles.openfreemap.org/styles/bright`, or `positron` (light grey) or `fiord` (dark blue) at the end |
+| **Glyphs address** | `https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf` |
+| **Sprite address** | `https://tiles.openfreemap.org/sprites/ofm_f384/ofm` |
+| **Attribution** | `OpenFreeMap © OpenMapTiles Data from OpenStreetMap` |
+
+Maps are always seen from straight above: the tilted 3D view that OpenFreeMap shows on its website is not available.
+The server comes without any promise that it stays reachable. For a system that depends on its maps use a provider that
+gives one, or a server of your own.
 
 ## What the service keeps
 

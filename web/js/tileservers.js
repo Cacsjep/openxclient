@@ -95,9 +95,18 @@ export function tileServerDialog(t) {
 
 // ---------- the wizard of a new entry: Source, Address, Test, Entry
 
-/** Where a map may come from. Nothing is called by choosing one; the provider's terms are the customer's own (see the page Tile servers in the docs). */
+/** An entry for a style of OpenFreeMap. Its tiles are named by date, and one that is not there leads to the newest: "latest" stays right. */
+const openFreeMap = (style) => ({
+  ready: true, kind: 'vector', url: 'https://tiles.openfreemap.org/planet/latest/{z}/{x}/{y}.pbf', style: `https://tiles.openfreemap.org/styles/${style}`,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sprite: 'https://tiles.openfreemap.org/sprites/ofm_f384/ofm',
+  attribution: 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap',
+});
+
+/** Where a map may come from; one that is `ready` needs nothing typed, so the step Address is left out. Nothing is called by choosing one; the provider's terms are the customer's own (see the page Tile servers in the docs). */
 const SOURCES = {
-  osm: { label: 'OpenStreetMap (public server, light use only)', name: 'OpenStreetMap', kind: 'raster', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© OpenStreetMap contributors' },
+  osm: { label: 'OpenStreetMap (public server, light use only)', name: 'OpenStreetMap', ready: true, kind: 'raster', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© OpenStreetMap contributors' },
+  dark: { label: 'OpenFreeMap, dark (public server, free)', name: 'Dark', ...openFreeMap('dark') },
+  streets: { label: 'OpenFreeMap, streets (public server, free)', name: 'Streets', ...openFreeMap('liberty') },
   raster: { label: 'Own server with raster tiles', kind: 'raster' },
   vector: { label: 'Own server with a vector style', kind: 'vector' },
   other: { label: 'Other', kind: 'raster' },
@@ -180,11 +189,11 @@ async function openWizard() {
       if (source === choice.value) return;
       source = choice.value;
       const s = sources[source];
-      for (const [field, value] of [[f.name, s.name], [f.url, s.url], [f.attribution, s.attribution], [f.style], [f.glyphs], [f.sprite], [f.key]]) field.value = value || '';
+      for (const [field, value] of [[f.name, s.name], [f.url, s.url], [f.attribution, s.attribution], [f.style, s.style], [f.glyphs, s.glyphs], [f.sprite, s.sprite], [f.key]]) field.value = value || '';
       f.kind.value = s.kind;
       f.untrusted.checked = wants.checked = false;
     } },
-    { title: 'Address', skip: () => choice.value === 'osm', build: () => { address.append(f.key); showAddress(); return address; }, leave: async () => {
+    { title: 'Address', skip: () => !!sources[choice.value].ready, build: () => { address.append(f.key); showAddress(); return address; }, leave: async () => {
       if (!textOf(f.url)) throw new Error('The tile address is empty.');
       if (f.kind.value === 'vector' && !textOf(f.style)) throw new Error('The style address is empty.');
       if (asksKey(...called()) && !f.key.value) throw new Error('An address has {key}, and the key is empty.');
