@@ -1,6 +1,6 @@
 # Plan: floor plans from CAD drawings (DXF)
 
-State: planned, 2026-12-22, nothing built. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
+State: step 1 tried, 2026-12-22 (the reader is on the branch `vector-plans`, not wired to anything); the rest is planned. Decided by the owner so far: our own reader for DXF, no new dependency; Rust
 reads, the page draws; an administrator adds a drawing like a floor plan and turns layers on or off, and each user may
 change the layers afterwards for themselves.
 
@@ -22,11 +22,11 @@ and other items lie over it unchanged, at fractions of its width and height.
 
 | Taken | Left out at first |
 | --- | --- |
-| Layers: name, colour, on, off, frozen | Hatching, dimensions, leaders |
+| Layers: name, colour, on, off, frozen | Hatching |
 | LINE, LWPOLYLINE, POLYLINE, ARC, CIRCLE, ELLIPSE, SPLINE (as short lines) | 3D bodies |
 | INSERT: blocks, nested, turned, scaled, mirrored, in rows | Linked files (XREF) and pictures |
 | TEXT, MTEXT as plain text | Fonts of the file, line types and widths |
-| Unit (`$INSUNITS`), model space | Paper space (sheets) |
+| DIMENSION (the block the CAD program drew for it), LEADER, SOLID as outline; unit (`$INSUNITS`), model space | Paper space (sheets) |
 
 What was left out is counted and said once after the upload ("312 hatchings are not shown"), never silently dropped.
 Text DXF only; binary DXF is refused with a sentence. Old files name a code page (`$DWGCODEPAGE`), new ones are UTF-8.
@@ -39,6 +39,15 @@ in** (a small file can make billions). Read in `spawn_blocking`, one at a time, 
 only, as the picture; names of layers and texts are data and reach the page through `h()` or the canvas. Numbers of the
 limits are chosen after real files were measured (step 1).
 
+## What two real drawings showed (step 1)
+
+- A house plan (1.1 MB, 24 layers, 147 blocks) and a traced sheet (0.5 MB, 2166 polylines on one layer) are read in about 10 ms
+  each (small optimisation) and look right: walls, doors, fixtures, dimensions, wrapped notes. Only 13 hatchings were left out.
+- **The unit of a file can be wrong**: the house plan says millimetres and is drawn in inches (58 feet are 696 units). So the unit is a
+  proposal, and the administrator confirms it with a length they know (two points and the metres between them).
+- Room names can lie on the same layer as building notes: hiding the notes hides the names too.
+- Two floors on one sheet with a frame around them is real: the choice of a part is needed, not a nicety.
+
 ## Steps
 
 1. **Reader and a rough picture.** `dxf.rs` with tests, tried on real drawings outside the repository. Shown to the owner
@@ -46,7 +55,7 @@ limits are chosen after real files were measured (step 1).
 2. **Kept and drawn.** Upload, storage beside `map_pictures`, the route for the viewer, the canvas, dark and light, a deeper zoom
    than the factor 4 of a picture.
 3. **Layers.** The list in the editor and in the Viewing mode.
-4. **Real scale.** With a known unit the range of a view cone is typed in metres, and the plan gets a scale bar.
+4. **Real scale.** With the unit confirmed the range of a view cone is typed in metres, and the plan gets a scale bar.
 5. **Documentation**, changelog, `features.json`, a screenshot with an invented drawing.
 
 Later, only if users ask: DWG through a crate (acadrust, MPL-2.0, its origin to be checked) into the same drawing format; PDF.
