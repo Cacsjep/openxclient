@@ -83,6 +83,10 @@ A view is a layout of cells with a camera in each, kept under a name **at Milest
 of XProtect, and Smart Client shows the same ones. Their layouts are mapped to the grid of OpenXClient; a cell
 that holds something besides a camera (a map, a plug-in) shows its name and keeps it.
 
+- A **Smart Map** cell shows a geographic map with the cameras you may see where Milestone places them, and the
+  Smart Map locations. Its background is the tile server set for the [maps](../maps/) of OpenXClient, not the one
+  of your Smart Client profile. A press on a camera opens its live picture.
+
 A view or folder made, renamed or deleted in Smart Client shows in the tree by itself; so do dashboards and maps:
 
 - when you come back to the window, at most every 10 seconds,

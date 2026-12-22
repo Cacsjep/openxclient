@@ -765,7 +765,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
     if (key.startsWith('m:')) return mapTabShown(key.slice(2));
@@ -1100,7 +1100,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     board = null;
     mapHost?.destroy();
     mapHost = null;
-    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
+    for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
     session?.close();
     shutPick?.();
     meta.of(null);
@@ -1433,6 +1433,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const box = h('div', { class: 'vw-cell', tabindex: '0', dataset: { cell: i }, style: lines ? `grid-area:${lines.cells[i].y + 1} / ${lines.cells[i].x + 1} / span ${lines.cells[i].h} / span ${lines.cells[i].w}` : `left:${p.x * 100}%;top:${p.y * 100}%;width:${p.w * 100}%;height:${p.h * 100}%` });
       if (tabs.el.hidden && p.y < 0.001 && p.x + p.w > 0.999) box.classList.add('at-corner'); // the round button of the corner lies over it: its tools stand beside that
       const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
+      // A cell of Smart Map: the cameras where Milestone places them (mapview.js); a press on one opens it as in a map of ours.
+      if (!cam && gisAt(i)) { c.map = mapShown(null, { smart: true, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } }); box.append(c.map.el); } else
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
       if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
       let press = null; // a press on the cell that was selected already: where it began
@@ -1443,7 +1445,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         press = null;
       });
       box.addEventListener('focus', () => { if (box.matches(':focus-visible')) select(i); }); // by keyboard: a window that comes back to the front selects nothing
-      box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring')) enlarge(big === i ? null : i); });
+      box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring, .mp-host')) enlarge(big === i ? null : i); });
       // Cameras go into any grid that takes drops; a dashboard only into a view the user may change.
       const takes = (e) => takesDrops() && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
       box.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
@@ -1535,6 +1537,9 @@ export function mountViewing({ tools, target = '', configure = null }) {
     settleSound();
     readMics();
   }
+
+  /** A cell of Smart Map of the view as Milestone has it (an `other` cell the user did not replace). */
+  function gisAt(i) { return !!(shown?.gis?.[i] && shown.other?.[i]); }
 
   function select(i, force = false) {
     if (i === sel && !force) return;

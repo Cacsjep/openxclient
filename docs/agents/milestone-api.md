@@ -1710,6 +1710,12 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
 - [C] `coverageDirection` is a compass bearing (clockwise from north) in turns, as the cones of our maps. A value
   beyond one turn is taken as degrees (`degrees`), as no such value was seen. [U] what a negative field of view means: its size is taken.
 - [M] No plug-in kind of a map (`mipKinds`) holds items: [U] where custom overlays (images, shapefiles, CAD) are kept.
+- [U] **A Smart Map cell of a view** is an item whose type names `GisMap` (`VideoOS.RemoteClient.Plugin.GisMap.GisMapViewItem, …`
+  was taken as the form; a plug-in cell with an inner `GisMap…` type is taken too): `viewing.rs` `is_smart_map` marks it `map`, and
+  the page draws it from `GET viewing/smartmap` (`smartmap.rs` `view_cell`): the enabled cameras the user's own login may see with a
+  place and their cone, and the locations as saved positions, over the active tile server of our maps (not that of the user's Smart
+  Client profile). The cell's settings in the item (where it starts, which layers) are not read.
+  As in the Smart Client, the page shows in it the camera of the cell last chosen in the same view; that is never written into the view.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)
 

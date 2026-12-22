@@ -7,6 +7,10 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ## [Unreleased]
 
+### Added
+
+- **Smart Map cells**: A view's Smart Map cell shows its cameras on a map.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added
