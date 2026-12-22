@@ -7,14 +7,15 @@
 //   allowed()   false while something else has the wheel and the pointer (the PTZ layer)
 //
 // The wheel zooms towards the pointer, a drag moves the picture while it is zoomed, two fingers do both. With a mouse or a pen, a
-// drag over the whole picture draws a rectangle that is zoomed to fill the cell when it is let go; a click on a zoomed picture
-// shows the whole of it again.
+// drag over the whole picture draws a rectangle that is zoomed to fill the cell when it is let go.
 // What is kept is the scale and the point of the picture in the middle of the cell, so the same part
 // stays in sight when the cell changes its size or the picture its number of pixels.
-import { h } from './util.js';
+import { h, svg } from './util.js';
 
 const MOST = 8;
 const PRESS = 4; // px a pointer may wander before a press is a drag
+// Material Design Icons "magnify-minus-outline".
+const OUT = svg('M15.5,14H14.71L14.43,13.73C15.41,12.59 16,11.11 16,9.5A6.5,6.5 0 0,0 9.5,3A6.5,6.5 0 0,0 3,9.5A6.5,6.5 0 0,0 9.5,16C11.11,16 12.59,15.41 13.73,14.43L14,14.71V15.5L19,20.5L20.5,19L15.5,14M9.5,14C7,14 5,12 5,9.5C5,7 7,5 9.5,5C12,5 14,7 14,9.5C14,12 12,14 9.5,14M7,9H12V10H7V9Z');
 const OURS = 'button, .live-card'; // what lies over the picture has a press for itself; the wheel goes through it
 
 export function zoomer(box, { picture, fills = () => false, allowed = () => true, onChange = () => {} }) {
@@ -26,15 +27,9 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
   let panning = false;
   let framing = null; // the rectangle a drag draws over the whole picture: { id, x0, y0, x, y }
   const frame = h('div', { class: 'vw-frame', hidden: true, 'aria-hidden': 'true' });
-  // A press on the cell that closes a menu or a dialog (a right click opened one) only closes it: it neither zooms nor unzooms.
-  // Seen before the menu takes it away: this listener of the document was added before the menu's own.
-  let menued = false; // a menu was asked for on the cell since its last press
-  let dismissing = false; // this press of the cell closes something
-  const firstSees = (e) => { dismissing = box.contains(e.target) && (menued || !!document.querySelector('dialog[open], body > [role="menu"]')); menued = false; };
-  document.addEventListener('pointerdown', firstSees, true);
-  box.addEventListener('contextmenu', () => { menued = true; });
 
-  const badge = h('button', { class: 'vw-zoom', type: 'button', hidden: true, 'data-tip': 'Back to the whole picture (Esc)', onclick: (e) => { e.stopPropagation(); reset(); box.focus({ preventScroll: true }); } });
+  const times = h('span');
+  const badge = h('button', { class: 'vw-zoom', type: 'button', hidden: true, 'data-tip': 'Back to the whole picture (Esc)', onclick: (e) => { e.stopPropagation(); reset(); box.focus({ preventScroll: true }); } }, h('span', { class: 'vw-zoom-ic', prop: { innerHTML: OUT } }), times);
   box.append(badge, frame);
 
   /** Where the whole picture lies in its canvas: it is fitted into it, with bars at two sides when the shapes differ, or fills it. */
@@ -84,7 +79,7 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
     if ((z > 1) !== (was > 1)) follow();
     box.classList.toggle('zoomed', z > 1);
     badge.hidden = z === 1;
-    badge.textContent = `${z.toFixed(1)}×`;
+    times.textContent = `${z.toFixed(1)}×`;
     badge.setAttribute('aria-label', `Zoomed ${z.toFixed(1)} times: back to the whole picture`);
     onChange(z);
   }
@@ -152,14 +147,13 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
   }, { passive: false });
 
   box.addEventListener('pointerdown', (e) => {
-    if (dismissing) { dismissing = false; return; }
     if (!mine(e) || (e.pointerType !== 'touch' && e.button !== 0) || points.size > 1) return;
     // The whole picture, a mouse or a pen: a drag draws the rectangle to zoom to.
     if (z === 1 && e.pointerType !== 'touch' && !points.size && shows()) {
       framing = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
       return;
     }
-    points.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, at: z });
+    points.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
   });
   box.addEventListener('pointermove', (e) => {
     if (framing?.id === e.pointerId) {
@@ -198,10 +192,7 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
     if (far > 10) at(mid[0], mid[1], Math.hypot(c.x - d.x, c.y - d.y) / far);
   });
   function end(e) {
-    const p = points.get(e.pointerId);
     if (!points.delete(e.pointerId) || points.size) return;
-    // A click of a mouse or a pen on a picture that was zoomed when it was pressed: the whole picture again.
-    if (e.type === 'pointerup' && !panning && p.at > 1 && e.pointerType !== 'touch' && allowed()) reset();
     panning = false;
     box.classList.remove('panning');
   }
@@ -216,6 +207,6 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
     reset,
     /** The cell has another canvas, or the picture another place in it: it is shown as it was before. */
     again() { apply(); follow(); },
-    destroy() { sizes.disconnect(); pixels.disconnect(); document.removeEventListener('pointerdown', firstSees, true); },
+    destroy() { sizes.disconnect(); pixels.disconnect(); },
   };
 }

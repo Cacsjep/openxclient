@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **Zoom by rectangle**: Drag a rectangle over a picture to zoom to it, and click to see the whole picture again.
+- **Zoom by rectangle**: Drag a rectangle over a picture to zoom to it.
 
 ## [1.1.0] - 2026-12-22
 
