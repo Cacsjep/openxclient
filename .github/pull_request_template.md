@@ -7,6 +7,9 @@
 **What you ran and saw, and what you could not check** (tests, the page in dark and light, which XProtect version):
 
 
+**Screenshot** (when the change shows in the page: a picture or a short recording of it, with nothing of a real system in it):
+
+
 - [ ] I have read every line of this change, run it, and can explain it, whoever or whatever wrote it
 - [ ] A fix has a test that fails without it; no test was removed or loosened
 - [ ] `cargo test --locked` and `tools\check-agents.ps1` pass
