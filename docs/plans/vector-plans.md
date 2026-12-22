@@ -39,20 +39,27 @@ in** (a small file can make billions). Read in `spawn_blocking`, one at a time, 
 only, as the picture; names of layers and texts are data and reach the page through `h()` or the canvas. Numbers of the
 limits are chosen after real files were measured (step 1).
 
-## What two real drawings showed (step 1)
+## What three real drawings showed (step 1)
 
 - A house plan (1.1 MB, 24 layers, 147 blocks) and a traced sheet (0.5 MB, 2166 polylines on one layer) are read in about 10 ms
   each (small optimisation) and look right: walls, doors, fixtures, dimensions, wrapped notes. Only 13 hatchings were left out.
 - **The unit of a file can be wrong**: the house plan says millimetres and is drawn in inches (58 feet are 696 units). So the unit is a
   proposal, and the administrator confirms it with a length they know (two points and the metres between them).
 - Room names can lie on the same layer as building notes: hiding the notes hides the names too.
-- Two floors on one sheet with a frame around them is real: the choice of a part is needed, not a nicety.
+- An office building (converted from DWG, 2 MB, 19 layers, 59,535 points) is read in 16 ms (optimised) and looks right too. It says
+  inches and is drawn in millimetres: the second of three files whose unit is wrong.
+- **Several floors in one file are usual**: three floors and the roof, each on a sheet with a frame and a title block; another
+  file has two floors on one sheet. The choice of a part belongs into step 2, and one upload should serve several maps.
+- **Names of layers can say nothing** (`something_1` to `something_18`): the list has to show on the plan which lines a layer has
+  while the pointer or the focus is on it.
+- Old drawings with a font of their own for a language (here Vietnamese) give wrong letters. The lines are right; the
+  administrator turns the layer of the texts off.
 
 ## Steps
 
 1. **Reader and a rough picture.** `dxf.rs` with tests, tried on real drawings outside the repository. Shown to the owner
    before anything is polished. Here it is decided whether the quality is good enough to go on.
-2. **Kept and drawn.** Upload, storage beside `map_pictures`, the route for the viewer, the canvas, dark and light, a deeper zoom
+2. **Kept and drawn.** Upload, storage beside `map_pictures`, the route for the viewer, the choice of the part to show, the canvas, dark and light, a deeper zoom
    than the factor 4 of a picture.
 3. **Layers.** The list in the editor and in the Viewing mode.
 4. **Real scale.** With the unit confirmed the range of a view cone is typed in metres, and the plan gets a scale bar.
@@ -73,6 +80,6 @@ Later, only if users ask: DWG through a crate (acadrust, MPL-2.0, its origin to 
 
 1. Colours: those of the drawing, or quiet lines of the theme?
 2. May the text of a drawing be searched on the map (room numbers)?
-3. Is the part of the drawing to show chosen with a rectangle at the upload, or later in the editor too?
+3. The part to show is chosen with a rectangle at the upload; can it be changed later in the editor too?
 
 End of the plan.
