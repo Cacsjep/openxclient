@@ -29,7 +29,7 @@ export function zoomer(box, { picture, fills = () => false, allowed = () => true
   const frame = h('div', { class: 'vw-frame', hidden: true, 'aria-hidden': 'true' });
 
   const times = h('span');
-  const badge = h('button', { class: 'vw-zoom', type: 'button', hidden: true, 'data-tip': 'Back to the whole picture (Esc)', onclick: (e) => { e.stopPropagation(); reset(); box.focus({ preventScroll: true }); } }, h('span', { class: 'vw-zoom-ic', prop: { innerHTML: OUT } }), times);
+  const badge = h('button', { class: 'vw-zoom', type: 'button', hidden: true, 'data-tip': 'Back to the whole picture (Esc)', onclick: (e) => { e.stopPropagation(); reset(); box.focus({ preventScroll: true }); } }, h('span', { class: 'vw-zoom-in' }, h('span', { class: 'vw-zoom-ic', prop: { innerHTML: OUT } }), times));
   box.append(badge, frame);
 
   /** Where the whole picture lies in its canvas: it is fitted into it, with bars at two sides when the shapes differ, or fills it. */
