@@ -74,14 +74,14 @@ const restOf = (f) => ({ name: textOf(f.name), attribution: textOf(f.attribution
 
 export function tileServerDialog(t) {
   const f = fieldsOf(t);
-  const vector = h('div', { class: 'dash-col dash-gap' }, f.style, f.glyphs, f.sprite);
+  const vector = h('div', { class: 'wiz-part' }, f.style, f.glyphs, f.sprite);
   const clear = t.keySet ? h('ak-switch', {}, 'Remove the key') : null;
   const showKind = () => { vector.hidden = f.kind.value !== 'vector'; };
   f.kind.addEventListener('change', showKind);
   showKind();
   return formDialog({
     title: `Tile server “${t.name}”`, wide: true,
-    body: [h('div', { class: 'dash-col dash-gap' }, f.name, f.kind, f.url, vector, f.attribution, f.untrusted, f.key, clear, f.offered, f.active)],
+    body: [h('div', { class: 'wiz-part' }, f.name, f.kind, f.url, vector, f.attribution, f.untrusted, f.key, clear, f.offered, f.active)],
     ready: () => setTimeout(() => f.name.focus?.(), 60),
     primary: { label: 'Save', run: async () => {
       const body = { ...serverOf(f), ...restOf(f), modified: t.modified };
