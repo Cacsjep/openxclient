@@ -86,6 +86,8 @@ that holds something besides a camera (a map, a plug-in) shows its name and keep
 - A **Smart Map** cell shows a geographic map with the cameras you may see where Milestone places them, and the
   Smart Map locations. Its background is the tile server set for the [maps](../maps/) of OpenXClient, not the one
   of your Smart Client profile. A press on a camera opens its live picture.
+- A **hotspot** cell shows the camera of the cell you last clicked in the same view, as in Smart Client. It stays
+  empty until you click one. What it shows is not saved into the view, and no camera can be dropped into it.
 
 A view or folder made, renamed or deleted in Smart Client shows in the tree by itself; so do dashboards and maps:
 

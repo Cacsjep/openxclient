@@ -1715,6 +1715,9 @@ Read only, 2026 R2, 2026-12-18, one run of the probe as an administrator by the 
   the page draws it from `GET viewing/smartmap` (`smartmap.rs` `view_cell`): the enabled cameras the user's own login may see with a
   place and their cone, and the locations as saved positions, over the active tile server of our maps (not that of the user's Smart
   Client profile). The cell's settings in the item (where it starts, which layers) are not read.
+- [M] 2026 R1 (26.1), one view read: **a hotspot cell** is `VideoOS.RemoteClient.Plugin.Hotspot.HotspotViewItem, VideoOS.RemoteClient.Plugin.Hotspot`
+  (a small s), `displayname="HotspotViewItem"`, with an `iteminfo` whose `cameraid` and `livestreamid` are all zeros. `is_hotspot`
+  takes any type that names Hotspot, in any case, and marks it `hotspot`.
   As in the Smart Client, the page shows in it the camera of the cell last chosen in the same view; that is never written into the view.
 
 ### 6.20 MIP messaging: who is connected (`services\mip`, `mip.rs`)

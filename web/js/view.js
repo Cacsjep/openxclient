@@ -765,7 +765,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const { v, g, mine } = found;
       // `from`: which cell of the view as Milestone has it each cell shows (what is not changed is kept as it is there).
       return { key, kind: 'xview', title: v.name, layout: 'x', rects: v.cells.map((c) => ({ x: c.x / 1000, y: c.y / 1000, w: c.w / 1000, h: c.h / 1000 })), cells: v.cells.map((c) => (c.camera && cams.has(c.camera) ? c.camera : null)), unseen: v.cells.map((c) => (c.camera && !cams.has(c.camera) ? c.camera : null)),
-        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
+        other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), spot: v.cells.map((c) => !!c.hotspot), hot: {}, dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
     if (key.startsWith('m:')) return mapTabShown(key.slice(2));
@@ -1412,6 +1412,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     grid.style.gridTemplateRows = lines ? `repeat(${lines.rows}, minmax(0, 1fr))` : '';
     const list = shown.cells.slice(0, places.length);
     while (list.length < places.length) list.push(null);
+    // A hotspot shows the camera last chosen in another cell of the view (`fillSpots`); the view itself keeps its hotspot.
+    for (const [n, id] of Object.entries(shown.hot || {})) if (spotAt(Number(n)) && !list[n] && cams.has(id)) list[n] = id;
     const anyPlayback = list.some((id) => id && cams.get(id)?.playback);
     mode = wanted === 'archive' && anyPlayback ? 'archive' : 'live';
     // A reason first, when one is asked (reasons.js): Live until it is given, and Live it stays when it is not.
@@ -1432,11 +1434,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
       const cam = list[i] ? cams.get(list[i]) : null;
       const box = h('div', { class: 'vw-cell', tabindex: '0', dataset: { cell: i }, style: lines ? `grid-area:${lines.cells[i].y + 1} / ${lines.cells[i].x + 1} / span ${lines.cells[i].h} / span ${lines.cells[i].w}` : `left:${p.x * 100}%;top:${p.y * 100}%;width:${p.w * 100}%;height:${p.h * 100}%` });
       if (tabs.el.hidden && p.y < 0.001 && p.x + p.w > 0.999) box.classList.add('at-corner'); // the round button of the corner lies over it: its tools stand beside that
-      const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i };
+      const c = { box, cam, live: null, ptz: null, player: null, same: null, mirror: null, index: i, hot: spotAt(i) };
+      if (c.hot) box.classList.add('hotspot');
       // A cell of Smart Map: the cameras where Milestone places them (mapview.js); a press on one opens it as in a map of ours.
       if (!cam && gisAt(i)) { c.map = mapShown(null, { smart: true, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); } }); box.append(c.map.el); } else
       if (!cam && shown.dash?.[i]) { c.dash = dashboardShown(shown.dash[i]); box.append(c.dash.el); } else
-      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
+      if (!cam) box.append(h('div', { class: 'vw-empty' }, shown.blank ? '' : shown.unseen?.[i] ? 'A camera that is not yours to see, or gone' : c.hot ? 'Hotspot: choose a camera in this view' : shown.other?.[i] ? shown.other[i] : takesDrops() ? 'Drag a camera here' : 'No camera in this cell'));
       let press = null; // a press on the cell that was selected already: where it began
       box.addEventListener('pointerdown', (e) => { press = i === sel && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; select(i); });
       // It selects nothing then; not after dragging a zoomed picture, nor as a part of a double click.
@@ -1447,7 +1450,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       box.addEventListener('focus', () => { if (box.matches(':focus-visible')) select(i); }); // by keyboard: a window that comes back to the front selects nothing
       box.addEventListener('dblclick', (e) => { if (!e.target.closest('button, .ptz-ring, .mp-host')) enlarge(big === i ? null : i); });
       // Cameras go into any grid that takes drops; a dashboard only into a view the user may change.
-      const takes = (e) => takesDrops() && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
+      const takes = (e) => takesDrops() && !c.hot && ([...e.dataTransfer.types].includes('application/x-oxc-cameras') || (shown.kind === 'xview' && [...e.dataTransfer.types].includes(DASH_DRAG)));
       box.addEventListener('dragover', (e) => { if (takes(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; box.classList.add('drop'); } });
       box.addEventListener('dragleave', () => box.classList.remove('drop'));
       box.addEventListener('drop', (e) => {
@@ -1523,7 +1526,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         mode === 'live' && c.cam.move && c.live ? tool(I.move, 'PTZ control', (b) => togglePtz(c, b), ' steer') : null,
         mode === 'live' && c.cam.preset && c.cam.live ? tool(PRESET, 'Presets', (b) => presetMenu(c.cam, b, (name) => !!c.ptz?.go(name)), ' preset') : null,
         cells.length > 1 ? tool(I.large, 'Enlarge (double click)', () => enlarge(big === c.index ? null : c.index), ' size') : null,
-        shown.kind === 'xview' && shown.canEdit ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
+        shown.kind === 'xview' && shown.canEdit && !c.hot ? tool(I.out, 'Take this camera out of the view', () => { shown.cells[c.index] = null; shown.unseen[c.index] = null; shown.other[c.index] = null; shown.from[c.index] = null; xautosave(); render(); }) : null));
     }
     // All are known before the first is put in its cell: the sound of one goes on with its own recordings.
     for (const c of withCam) { const p = mode === 'live' && c.cam.playback ? plays.get(c.cam.id) : null; if (p) { plays.delete(c.cam.id); c.own = p; } }
@@ -1538,10 +1541,23 @@ export function mountViewing({ tools, target = '', configure = null }) {
     readMics();
   }
 
-  /** A cell of Smart Map of the view as Milestone has it (an `other` cell the user did not replace). */
+  /** A cell of the view as Milestone has it that is still a hotspot, or a cell of Smart Map (an `other` cell the user did not replace). */
+  function spotAt(i) { return !!(shown?.spot?.[i] && shown.other?.[i]); }
   function gisAt(i) { return !!(shown?.gis?.[i] && shown.other?.[i]); }
+  /** As the Smart Client does: the camera of a cell the user chooses goes into every hotspot of the view. True when one changed. */
+  function fillSpots(c) {
+    if (!c?.cam || c.hot || !shown?.spot) return false;
+    const spots = shown.spot.map((_, n) => n).filter(spotAt);
+    if (!spots.length || spots.every((n) => shown.hot?.[n] === c.cam.id)) return false;
+    shown.hot = { ...shown.hot };
+    for (const n of spots) shown.hot[n] = c.cam.id;
+    return true;
+  }
 
   function select(i, force = false) {
+    // Chosen by the user (the grid selects one by itself, `force`): the grid is built again with the hotspots filled, the live
+    // connections of the cameras kept, and selects this cell.
+    if (!force && fillSpots(cells[i])) { sel = i; render(); return; }
     if (i === sel && !force) return;
     sel = i;
     for (const c of cells) c.box.classList.toggle('sel', c.index === sel && cells.length > 1);

@@ -9,7 +9,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 ### Added
 
-- **Smart Map cells**: A view's Smart Map cell shows its cameras on a map.
+- **Smart Map and hotspot cells**: A view's Smart Map cell shows its cameras on a map, and a hotspot cell shows the camera last clicked in the view.
 
 ## [1.1.0] - 2026-12-22
 

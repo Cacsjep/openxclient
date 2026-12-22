@@ -148,6 +148,12 @@ fn is_smart_map(xml: &str) -> bool {
     of_type(xml, "GisMap")
 }
 
+/// A hotspot: the cell shows the camera last chosen in another cell of the view, as the Smart Client has it. [M] 2026 R1 (26.1):
+/// `VideoOS.RemoteClient.Plugin.Hotspot.HotspotViewItem`, with a small s (6.19).
+fn is_hotspot(xml: &str) -> bool {
+    of_type(xml, "Hotspot")
+}
+
 /// The camera a view item shows, when it is a camera item.
 fn item_camera(xml: &str) -> Option<String> {
     attribute(xml, "cameraid").and_then(|id| Uuid::parse_str(id).ok()).filter(|id| !id.is_nil()).map(|id| id.to_string())
@@ -155,7 +161,7 @@ fn item_camera(xml: &str) -> Option<String> {
 
 /// A view of XProtect as the page shows it: the place of each cell in thousandths of the area,
 /// the camera in it when it shows a camera, and the name of what else it shows (a map, a page of
-/// a plug-in) as `other`, and `map` for a cell of Smart Map. `modified` is Milestone's time of its last change.
+/// a plug-in) as `other`, `map` for a cell of Smart Map and `hotspot` for a hotspot. `modified` is Milestone's time of its last change.
 pub(crate) fn xprotect_view(v: &Value) -> Value {
     let places: Vec<Value> = v["layoutViewItems"].as_str().unwrap_or("").split("<ViewItem>").skip(1).map(|item| json!({ "x": tag_number(item, "X"), "y": tag_number(item, "Y"), "w": tag_number(item, "Width"), "h": tag_number(item, "Height") })).collect();
     let mut cells = places;
@@ -173,6 +179,8 @@ pub(crate) fn xprotect_view(v: &Value) -> Value {
             cell["other"] = json!(attribute(xml, "displayname").filter(|n| !n.trim().is_empty()).map(unescape).unwrap_or_else(|| item_kind(xml).to_string()));
             // A cell of Smart Map: the page draws it from `viewing/smartmap` (6.19).
             if is_smart_map(xml) { cell["map"] = json!(true); }
+            // A hotspot: the page fills it with the camera chosen in another cell, and never writes that into the view.
+            if is_hotspot(xml) { cell["hotspot"] = json!(true); }
         }
         cell["camera"] = json!(camera);
     }
@@ -1366,6 +1374,11 @@ mod tests {
         assert_eq!(xprotect_view(&gis)["cells"][0], json!({ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 1000.0, "camera": null, "other": "Smart map", "map": true }));
         assert!(is_smart_map("<viewitem type=\"VideoOS.RemoteClient.Application.MIP.PlatformViewItem, X\"><iteminfo><viewitem type=\"VideoOS.Platform.GisMap.GisMapViewItemManager, Y\" /></iteminfo></viewitem>"));
         assert!(!is_smart_map("<viewitem type=\"VideoOS.RemoteClient.Plugin.Map.MapViewItem, Z\" />"));
+        // A hotspot is an `other` cell marked `hotspot`.
+        let hot = json!({ "id": "v3", "name": "Lobby", "layoutViewItems": "<ViewItems><ViewItem><Position><X>0</X><Y>0</Y></Position><Size><Width>1000</Width><Height>1000</Height></Size></ViewItem></ViewItems>",
+            "viewItem": [{ "viewItemPosition": 0, "viewItemDefinitionXml": "<viewitem id=\"h\" displayname=\"Hotspot\" type=\"VideoOS.RemoteClient.Plugin.Hotspot.HotspotViewItem, VideoOS.RemoteClient.Plugin.Hotspot\"><iteminfo cameraid=\"00000000-0000-0000-0000-000000000000\" livestreamid=\"00000000-0000-0000-0000-000000000000\" /><properties /></viewitem>" }] });
+        assert_eq!(xprotect_view(&hot)["cells"][0], json!({ "x": 0.0, "y": 0.0, "w": 1000.0, "h": 1000.0, "camera": null, "other": "Hotspot", "hotspot": true }));
+        assert!(!is_hotspot("<viewitem type=\"VideoOS.RemoteClient.Application.Data.ContentTypes.CameraContentType.CameraViewItem, X\" />"));
         let of = |name: &str| crate::milestone::ViewGroup { name: name.into(), private: true, ..Default::default() };
         assert!(own_private(&of("[BASIC]\\anna"), "Anna") && own_private(&of("CORP\\anna"), "corp\\anna"));
         assert!(!own_private(&of("CORP\\anna"), "anna") && !own_private(&of("[BASIC]\\anna"), "CORP\\anna"), "a Windows user and a basic user of one name are two people");
