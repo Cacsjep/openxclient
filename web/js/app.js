@@ -28,7 +28,7 @@ import { rxPage, whenRulesChange } from './rules.js';
 import './alarmdefs.js';
 import './walls.js'; // hangs XVideo-Wall into rules.js
 import './rulewiz.js'; // hangs its pages into rules.js
-import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys } from './ui.js';
+import { unsavedDialog, closeDialogs, menuAt, divider, initials, said, tag, tags, rowKeys, brandMark } from './ui.js';
 import { licensePage } from './licenses.js';
 import * as idp from './idp.js';
 import { dashboardsPage, dashboardPage, whenDashboardsChange } from './viewitems.js';
@@ -86,16 +86,6 @@ const WHY = {
 
 // ---------- the name and the mark
 
-/** The mark: an X of boxes, 5 by 5, one stroke in the fill colour, the other in the ink. Each box knows its place (--c column, --n along its stroke, --d from the middle) for the motion in app.css. */
-function mark(cls = 'mark') {
-  const [s, g] = [48 / 5, (48 / 5) * 0.16];
-  let out = '';
-  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
-    if (r !== c && r + c !== 4) continue;
-    out += `<rect class="${r === c ? '' : 'ink'}" style="--c:${c};--n:${r === c ? r : 5 + r};--d:${Math.max(Math.abs(r - 2), Math.abs(c - 2))}" x="${(c * s + g / 2).toFixed(2)}" y="${(r * s + g / 2).toFixed(2)}" width="${(s - g).toFixed(2)}" height="${(s - g).toFixed(2)}" rx="${((s - g) * 0.14).toFixed(2)}" fill="${r === c ? 'var(--fill)' : 'currentColor'}"/>`;
-  }
-  return h('span', { class: cls, 'aria-hidden': 'true', prop: { innerHTML: `<svg viewBox="0 0 48 48">${out}</svg>` } });
-}
 const wordmark = () => h('h1', { 'aria-label': 'OpenXClient' }, h('span', { class: 'lt' }, 'Open'), h('span', { class: 'x' }, 'X'), 'Client');
 const still = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const pause = (ms) => new Promise((done) => { setTimeout(done, still() ? 0 : ms); });
@@ -107,7 +97,7 @@ const pause = (ms) => new Promise((done) => { setTimeout(done, still() ? 0 : ms)
  * was refused, "" at rest (a slow ripple).
  */
 function brandCard(...rows) {
-  const m = mark('mark intro');
+  const m = brandMark('mark intro');
   const card = h('div', { class: 'login enter' },
     h('div', { class: 'brand' }, h('div', {}, wordmark(), h('p', { class: 'tag' }, 'Open client for XProtect®')), m),
     rows);

@@ -21,7 +21,7 @@ import { listen } from './sound.js';
 import { zoomer } from './zoom.js';
 import { meter } from './stats.js';
 import { exportsCenter, lengthText } from './exports.js';
-import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentPopup } from './ui.js';
+import { formDialog, confirmDialog, menuAt, isMenuKey, divider, working, momentPopup, emptyMark } from './ui.js';
 import { pickDialog } from './picker.js';
 import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
@@ -1451,7 +1451,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       for (const m of maps) m.destroy();
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
-      fill(grid, h('ak-empty', { heading: 'Pick a camera, a group or a view' }));
+      fill(grid, emptyMark('Pick a camera, a group or a view'));
       paintBar();
       return;
     }

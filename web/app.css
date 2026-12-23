@@ -53,6 +53,8 @@
   .brand .tag { font-size: 12px; color: var(--sec); margin-top: 2px; }
   .mark { display: block; flex: none; color: var(--text); } .mark svg { display: block; width: 100%; height: 100%; }
   .brand .mark { width: 50px; height: 50px; margin-top: -2px; }
+  /* Nothing there at all: the mark and a sentence, in the middle of the room there is. */
+  .empty-mark { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; } .empty-mark .mark { width: 44px; height: 44px; } .empty-mark p { margin: 0; font-weight: 600; }
   /* The mark in motion. intro: the boxes pop in from the middle outwards. busy: a wave runs across while the sign-in is answered.
      ok: one beat outwards. fail: a shake, the ink stroke in red. At rest a slow ripple runs down one stroke, then the other. */
   .mark rect { transform-box: fill-box; transform-origin: center; transition: fill var(--t2) var(--ease); }

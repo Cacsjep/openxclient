@@ -932,3 +932,17 @@ export function downloadButton(kind, what, path) {
   });
   return b;
 }
+
+/** The mark: an X of boxes, 5 by 5, one stroke in the fill colour, the other in the ink. Each box knows its place (--c column, --n along its stroke, --d from the middle) for the motion in app.css. */
+export function brandMark(cls = 'mark') {
+  const [s, g] = [48 / 5, (48 / 5) * 0.16];
+  let out = '';
+  for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
+    if (r !== c && r + c !== 4) continue;
+    out += `<rect class="${r === c ? '' : 'ink'}" style="--c:${c};--n:${r === c ? r : 5 + r};--d:${Math.max(Math.abs(r - 2), Math.abs(c - 2))}" x="${(c * s + g / 2).toFixed(2)}" y="${(r * s + g / 2).toFixed(2)}" width="${(s - g).toFixed(2)}" height="${(s - g).toFixed(2)}" rx="${((s - g) * 0.14).toFixed(2)}" fill="${r === c ? 'var(--fill)' : 'currentColor'}"/>`;
+  }
+  return h('span', { class: cls, 'aria-hidden': 'true', prop: { innerHTML: `<svg viewBox="0 0 48 48">${out}</svg>` } });
+}
+
+/** A page or a pane with nothing in it at all: the mark, moving slowly as on the sign-in card, and one sentence (owner, 2026-12-23). */
+export const emptyMark = (heading) => h('div', { class: 'empty-mark' }, brandMark(), h('p', {}, heading));
