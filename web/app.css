@@ -569,7 +569,7 @@
   /* A banner is as wide as its sentence, and banners one after another stand apart (owner's wish). */
   ak-banner { width: fit-content; max-width: 100%; } ak-banner + ak-banner { margin-top: 6px; } .page ak-banner:has(+ .group, + .caprow, + .cap) { margin-bottom: 8px; } ak-banner .ak-bt { font-size: 13px; }
   .rec-on::before, .live-fig.rec::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--red); }
-  .devices table { table-layout: fixed; min-width: 1040px; }
+  .devices table { table-layout: fixed; width: 100%; } /* the columns are chosen to fit (`deviceTable`): nothing scrolls sideways */
   .devices :is(td, th):not(.ak-tcut) { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .devices :is(td, th):first-child { padding-left: 16px; }
 

@@ -275,7 +275,7 @@ function deviceTable(withRecorder) {
   const table = h('ak-table', { density: 'compact', empty: 'No camera matches', label: 'Cameras', selectable: true, class: 'devices' });
   table.columns = [
     { key: 'name', label: 'Camera', width: '18%' },
-    { key: 'state', label: 'State', width: '104px', render: (row) => stateWord(row) },
+    { key: 'state', label: 'State', width: '104px', render: (row) => h('span', { 'data-tip': whyOf(row) || null }, stateWord(row)) }, // why, also where the column Why has no room
     { key: 'reason', label: 'Why', render: (row) => { const why = whyOf(row); return h('span', { 'data-tip': why || null }, why); } },
     // Over all recording servers the server takes the place of codec and frame rate.
     withRecorder ? { key: 'recorderName', label: 'Recording server', width: '18%' } : null,
@@ -292,10 +292,39 @@ function deviceTable(withRecorder) {
   const sets = { online: all.filter((c) => c.key !== 'state' && c.key !== 'reason'), problems: all.filter((c) => !FIGURES.has(c.key)), plain: all.filter((c) => c.key !== 'reason') };
   // `ordered`: the service gave the rows in the order of the chosen column, over all pages (`sortParam`). Otherwise the
   // rows that are here are ordered: a camera without a value in the column is last, upwards and downwards.
+  // Beside the sheet of a recording server the table has a few hundred pixels: the columns that have room stay, the
+  // most wanted first, so that nothing has to be scrolled sideways. The name takes what is left.
+  const NEEDS = { name: 160, state: 124, reason: 170, recorderName: 180, width: 112, codec: 72, fps: 56, bytesPerSecond: 104, recording: 108 };
+  const WANTED = ['name', 'state', 'bytesPerSecond', 'recorderName', 'fps', 'width', 'recording', 'reason', 'codec']; // the most wanted first
+  const fitting = (cols) => {
+    const room = table.clientWidth || 1040;
+    if (cols.reduce((sum, c) => sum + NEEDS[c.key], 34) <= room) return cols;
+    let left = room - 34;
+    const stay = new Set();
+    for (const key of WANTED) {
+      if (!cols.some((c) => c.key === key) || (stay.size >= 2 && NEEDS[key] > left)) continue; // name and state stay whatever the room
+      stay.add(key);
+      left -= NEEDS[key];
+    }
+    return cols.filter((c) => stay.has(c.key)).map((c) => (c.key === 'name' ? { ...c, width: null } : c));
+  };
+  let [shownKeys, shownRows, shownOrdered] = ['', null, false];
+  let room = 0;
+  const sized = 'ResizeObserver' in window ? new ResizeObserver(() => {
+    if (!table.isConnected) return;
+    const now = table.clientWidth;
+    if (Math.abs(now - room) < 8 || !shownRows) { room = room || now; return; }
+    room = now;
+    table.show(shownRows, true); // the rows are in their order already
+  }) : null;
+  sized?.observe(table);
+  table.stop = () => sized?.disconnect();
   table.show = (rows, ordered = false) => {
     const online = rows.filter((row) => row.state === 'online').length;
-    const want = rows.length && online === rows.length ? sets.online : rows.length && !online ? sets.problems : rows.some((row) => whyOf(row)) ? all : sets.plain;
-    if (table.columns !== want) table.columns = want;
+    const want = fitting(rows.length && online === rows.length ? sets.online : rows.length && !online ? sets.problems : rows.some((row) => whyOf(row)) ? all : sets.plain);
+    const keys = want.map((c) => c.key).join(' ');
+    if (shownKeys !== keys) { shownKeys = keys; table.columns = want; }
+    [shownRows, shownOrdered] = [rows, ordered];
     const sort = table.getAttribute('sort') || '';
     const col = all.find((c) => c.key === sort.replace(/^-/, ''));
     if (!ordered && col) {
@@ -319,7 +348,7 @@ function deviceTable(withRecorder) {
   if (kept(store)) table.setAttribute('sort', kept(store));
   // A press on a head: the choice is kept and the rows are asked for anew in that order (`resorted`, set by the page).
   table.addEventListener('click', (e) => { if (e.target.closest('th [data-sort]')) setTimeout(() => { keep(store, table.getAttribute('sort') || ''); table.resorted(); }); });
-  table.resorted = () => table.show(table.rows || []);
+  table.resorted = () => table.show(shownRows || []);
   return table;
 }
 
@@ -606,7 +635,7 @@ export function statusPage(main, { chrome, options }) {
       return EVERY;
     }
   });
-  return { update: () => { if (last && main.isConnected) show(last); return true; }, stop: loop.stop }; // it reads its own data
+  return { update: () => { if (last && main.isConnected) show(last); return true; }, stop: () => { loop.stop(); list?.table.stop(); } }; // it reads its own data
 }
 
 // ---------- one recording server: its cameras as live tiles or as a list
@@ -770,7 +799,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
   });
   fill(body, h('ak-empty', { kind: 'loading', heading: 'Reading the cameras' }));
   // While cameras are chosen the bar of the selection lies over the filters: nothing below moves.
-  return { bar: h('div', { class: 'wallhead' }, h('div', { class: 'bar live-bar' }, filters, h('span', { class: 'bar-gap' }), sizes, modes, pages.el, findToggle(search, 'Search cameras')), selBar), failed, body, load, stop: () => { document.removeEventListener('keydown', keys); clearTiles(); } };
+  return { bar: h('div', { class: 'wallhead' }, h('div', { class: 'bar live-bar' }, filters, h('span', { class: 'bar-gap' }), sizes, modes, pages.el, findToggle(search, 'Search cameras')), selBar), failed, body, load, stop: () => { document.removeEventListener('keydown', keys); clearTiles(); table.stop(); } };
 }
 
 /** What can be done with the cameras chosen on a wall: asked from devadmin.js when somebody opens the menu. */
