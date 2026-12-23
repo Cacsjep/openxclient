@@ -11,6 +11,11 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 
+### Fixed
+
+- **Camera lists sorted over all pages**: Sorting the cameras of a recording server or of the Overview by a column orders all of them, not only the page shown, and cameras without a value stay at the end.
+- **Maps moved quickly**: A map that is moved and zoomed without a rest no longer stops with “Too many requests”.
+
 ## [1.2.1] - 2026-12-23
 
 ### Added

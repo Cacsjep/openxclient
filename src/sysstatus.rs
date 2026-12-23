@@ -452,6 +452,22 @@ pub enum Wanted {
 }
 
 /// What `GET /api/status/devices` was asked: `recorder`, `hardware`, `state`, `q`, `page`, `take`, `sort`.
+/// The column the list of cameras is ordered by, named as the page names its columns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum By {
+    Name,
+    State,
+    Reason,
+    Recorder,
+    Width,
+    Codec,
+    Fps,
+    Bitrate,
+    Recording,
+}
+
+const SORTS: [(&str, By); 9] = [("name", By::Name), ("state", By::State), ("reason", By::Reason), ("recorderName", By::Recorder), ("width", By::Width), ("codec", By::Codec), ("fps", By::Fps), ("bytesPerSecond", By::Bitrate), ("recording", By::Recording)];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub recorder: String,
@@ -461,7 +477,9 @@ pub struct Ask {
     pub q: String,
     pub page: usize,
     pub take: usize,
-    pub by_state: bool,
+    /// The column, and whether downwards (`sort=-bytesPerSecond`).
+    pub by: By,
+    pub down: bool,
 }
 
 impl Ask {
@@ -474,11 +492,9 @@ impl Ask {
             Some("problem") => Wanted::Problem,
             Some(name) => Wanted::State(*[CamState::Online, CamState::Offline, CamState::Unlicensed, CamState::Disabled, CamState::Unknown].iter().find(|s| s.name() == name).ok_or("The state must be online, offline, unlicensed, disabled, unknown, enabled or problem")?),
         };
-        let by_state = match get("sort") {
-            None | Some("name") => false,
-            Some("state") => true,
-            Some(_) => return Err("The list is sorted by name or by state".into()),
-        };
+        let sort = get("sort").unwrap_or("name");
+        let down = sort.starts_with('-');
+        let by = SORTS.iter().find(|(name, _)| *name == sort.strip_prefix('-').unwrap_or(sort)).map(|(_, by)| *by).ok_or_else(|| format!("The list is sorted by one of {}, with a minus in front downwards", SORTS.map(|(name, _)| name).join(", ")))?;
         let page = match get("page") {
             None => 0,
             Some(n) => n.parse().map_err(|_| "The page must be a number from 0")?,
@@ -487,7 +503,7 @@ impl Ask {
             None => DEFAULT_TAKE,
             Some(n) => n.parse::<usize>().ok().filter(|n| (1..=MAX_TAKE).contains(n)).ok_or(format!("A page has 1 to {MAX_TAKE} rows"))?,
         };
-        Ok(Ask { recorder: get("recorder").unwrap_or("").to_lowercase(), hardware: get("hardware").unwrap_or("").to_lowercase(), state, q: get("q").unwrap_or("").chars().take(200).collect::<String>().to_lowercase(), page, take, by_state })
+        Ok(Ask { recorder: get("recorder").unwrap_or("").to_lowercase(), hardware: get("hardware").unwrap_or("").to_lowercase(), state, q: get("q").unwrap_or("").chars().take(200).collect::<String>().to_lowercase(), page, take, by, down })
     }
 }
 
@@ -505,12 +521,30 @@ pub fn select(mut rows: Vec<DeviceRow>, ask: &Ask) -> (Vec<DeviceRow>, usize) {
             }
             && (ask.q.is_empty() || [&r.name, &r.hardware_name, &r.recorder_name, &r.address].iter().any(|t| t.to_lowercase().contains(&ask.q)))
     });
-    let name = |r: &DeviceRow| (natural_key(&r.name), r.id.clone());
-    if ask.by_state {
-        rows.sort_by_cached_key(|r| (r.state.rank(), name(r)));
-    } else {
-        rows.sort_by_cached_key(name);
-    }
+    // What a row is ordered by: a number or a text, or nothing where the page shows nothing (a camera that is offline has
+    // no bitrate). A row with nothing is last, upwards and downwards; among equals the name decides, always upwards.
+    let text = |t: &str| (!t.trim().is_empty()).then(|| (0.0, natural_key(t)));
+    let number = |n: Option<f64>| n.filter(|n| *n > 0.0).map(|n| (n, String::new()));
+    let value = |r: &DeviceRow| match ask.by {
+        By::Name => text(&r.name),
+        By::State => Some((f64::from(r.state.rank()), String::new())),
+        By::Reason => text(&r.reason),
+        By::Recorder => text(&r.recorder_name),
+        By::Width => number(r.width.zip(r.height).map(|(w, h)| f64::from(w) * 100_000.0 + f64::from(h))),
+        By::Codec => r.codec.as_deref().filter(|c| !c.eq_ignore_ascii_case("unknown")).and_then(text),
+        By::Fps => number(r.fps),
+        By::Bitrate => number(r.bytes_per_second.map(|b| b as f64)),
+        By::Recording => r.recording.then_some((1.0, String::new())),
+    };
+    let mut keyed: Vec<_> = rows.into_iter().map(|r| (value(&r), natural_key(&r.name), r)).collect();
+    keyed.sort_by(|a, b| {
+        let by_value = match (&a.0, &b.0) {
+            (Some(x), Some(y)) => { let o = x.0.total_cmp(&y.0).then_with(|| x.1.cmp(&y.1)); if ask.down { o.reverse() } else { o } }
+            (x, y) => x.is_none().cmp(&y.is_none()),
+        };
+        by_value.then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.id.cmp(&b.2.id))
+    });
+    let rows: Vec<DeviceRow> = keyed.into_iter().map(|k| k.2).collect();
     let total = rows.len();
     (rows.into_iter().skip(ask.page.saturating_mul(ask.take)).take(ask.take).collect(), total)
 }
@@ -1389,8 +1423,8 @@ mod tests {
 
     #[test]
     fn cameras_are_filtered_sorted_and_cut_into_pages() {
-        assert_eq!(ask(&[]).unwrap(), Ask { recorder: String::new(), hardware: String::new(), state: Wanted::Any, q: String::new(), page: 0, take: 16, by_state: false });
-        assert_eq!(ask(&[("recorder", " R-A "), ("hardware", " H-1 "), ("state", "Offline"), ("q", " Door "), ("page", "2"), ("take", "200"), ("sort", "state")]).unwrap(), Ask { recorder: "r-a".into(), hardware: "h-1".into(), state: Wanted::State(CamState::Offline), q: "door".into(), page: 2, take: 200, by_state: true });
+        assert_eq!(ask(&[]).unwrap(), Ask { recorder: String::new(), hardware: String::new(), state: Wanted::Any, q: String::new(), page: 0, take: 16, by: By::Name, down: false });
+        assert_eq!(ask(&[("recorder", " R-A "), ("hardware", " H-1 "), ("state", "Offline"), ("q", " Door "), ("page", "2"), ("take", "200"), ("sort", "state")]).unwrap(), Ask { recorder: "r-a".into(), hardware: "h-1".into(), state: Wanted::State(CamState::Offline), q: "door".into(), page: 2, take: 200, by: By::State, down: false });
         assert_eq!(ask(&[("state", "problem"), ("q", ""), ("sort", "name")]).unwrap().state, Wanted::Problem);
         for bad in [("state", "broken"), ("take", "0"), ("take", "201"), ("take", "x"), ("page", "-1"), ("sort", "size")] {
             assert!(ask(&[bad]).is_err(), "{bad:?}");
@@ -1429,6 +1463,21 @@ mod tests {
         assert_eq!(names(&[("take", "4"), ("page", "2")]), (String::new(), 6));
         assert_eq!(names(&[("take", "1"), ("page", "2"), ("sort", "state")]), ("Bravo".into(), 6));
         assert_eq!(names(&[("page", "99999999999999999")]), (String::new(), 6));
+        // Downwards the names turn round, the page is cut afterwards.
+        assert_eq!(names(&[("sort", "-name"), ("take", "2")]), ("Foxtrot echo".into(), 6));
+        assert!(ask(&[("sort", "--name")]).is_err());
+    }
+
+    #[test]
+    fn a_camera_without_a_value_is_last_whichever_way_the_column_is_sorted() {
+        // Two cameras with a bitrate, one with none and one with 0 (offline): these two stay at the end, by name.
+        let with = |name: &str, bitrate: Option<u64>| DeviceRow { bytes_per_second: bitrate, ..row(name, CamState::Online, "A", "http://192.0.2.9/") };
+        let rows = || vec![with("none", None), with("slow", Some(100)), with("zero", Some(0)), with("fast", Some(900))];
+        let names = |sort: &str| select(rows(), &ask(&[("sort", sort)]).unwrap()).0.iter().map(|r| r.name.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(names("bytesPerSecond"), "slow fast none zero");
+        assert_eq!(names("-bytesPerSecond"), "fast slow none zero");
+        // The first page downwards holds the highest of all, not those of a page by name.
+        assert_eq!(select(rows(), &ask(&[("sort", "-bytesPerSecond"), ("take", "1")]).unwrap()).0[0].name, "fast");
     }
 
     #[test]

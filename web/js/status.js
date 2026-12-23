@@ -2,7 +2,7 @@
 // The pages of one camera and of one hardware are in device.js.
 // The service collects these figures only while somebody asks, so both pages ask every 5 seconds
 // while they are on screen and stop when the tab is hidden or the page is left.
-import { h, fill, icon, bytes, bitrate, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle, moreWords } from './util.js';
+import { h, fill, icon, bytes, bitrate, byName, byNameOf, debounce, kept, keep, morph, plural, pool, toast, when, findToggle, moreWords } from './util.js';
 import { get, post } from './api.js';
 import { S, onReset, can } from './state.js';
 import { pager, menuAt, shareBar, sortable } from './ui.js';
@@ -290,17 +290,36 @@ function deviceTable(withRecorder) {
   const all = table.columns;
   const FIGURES = new Set(['width', 'codec', 'fps', 'bytesPerSecond', 'recording']);
   const sets = { online: all.filter((c) => c.key !== 'state' && c.key !== 'reason'), problems: all.filter((c) => !FIGURES.has(c.key)), plain: all.filter((c) => c.key !== 'reason') };
-  table.show = (rows) => {
+  // `ordered`: the service gave the rows in the order of the chosen column, over all pages (`sortParam`). Otherwise the
+  // rows that are here are ordered: a camera without a value in the column is last, upwards and downwards.
+  table.show = (rows, ordered = false) => {
     const online = rows.filter((row) => row.state === 'online').length;
     const want = rows.length && online === rows.length ? sets.online : rows.length && !online ? sets.problems : rows.some((row) => whyOf(row)) ? all : sets.plain;
     if (table.columns !== want) table.columns = want;
+    const sort = table.getAttribute('sort') || '';
+    const col = all.find((c) => c.key === sort.replace(/^-/, ''));
+    if (!ordered && col) {
+      const value = (row) => { const v = col.format ? col.format(row[col.key], row) === '' ? '' : row[col.key] : row[col.key]; return v === null || v === undefined || v === '' || v === false ? null : v; };
+      rows = [...rows].sort((a, b) => {
+        const [x, y] = [value(a), value(b)];
+        if (x === null || y === null) return (x === null) - (y === null);
+        const r = typeof x === 'number' && typeof y === 'number' ? x - y : byName(String(x), String(y));
+        return sort.startsWith('-') ? -r : r;
+      });
+    }
+    // The table of the kit would put a row without a value first when sorted downwards: it keeps the order given here.
+    rows.forEach((row, i) => Object.defineProperty(row, '__sort', { value: { [sort.replace(/^-/, '')]: sort.startsWith('-') ? -i : i }, configurable: true }));
     table.rows = rows;
   };
+  /** The order to ask the service for: the column that is chosen, a minus in front downwards. */
+  table.sortParam = () => encodeURIComponent(table.getAttribute('sort') || 'name');
   table.addEventListener('rowclick', (e) => openLive(e.detail));
   // The column it is sorted by is kept in this browser, as that of the plain tables (`sortable`).
   const store = 'oxc.sort.cameras.recorder';
   if (kept(store)) table.setAttribute('sort', kept(store));
-  table.addEventListener('click', (e) => { if (e.target.closest('th [data-sort]')) setTimeout(() => keep(store, table.getAttribute('sort') || '')); });
+  // A press on a head: the choice is kept and the rows are asked for anew in that order (`resorted`, set by the page).
+  table.addEventListener('click', (e) => { if (e.target.closest('th [data-sort]')) setTimeout(() => { keep(store, table.getAttribute('sort') || ''); table.resorted(); }); });
+  table.resorted = () => table.show(table.rows || []);
   return table;
 }
 
@@ -478,6 +497,7 @@ export function statusPage(main, { chrome, options }) {
     if (!list) {
       list = { state, term: '', page: 0, asked: 0, table: deviceTable(true), failed: h('ak-banner', { kind: 'bad', class: 'status-box', hidden: true }) };
       list.pages = pager((to) => { list.page = to; loadCameras(); });
+      list.table.resorted = () => { list.page = 0; loadCameras(); };
       list.seg = h('ak-seg', { value: state, label: 'State' }, STATES.map(([v, t]) => h('option', { value: v }, t)));
       list.seg.addEventListener('change', (e) => { if (e.target === list.seg) { list.state = e.detail; list.page = 0; loadCameras(); } });
       const search = debounce(() => { if (list) { list.page = 0; loadCameras(); } }, 300);
@@ -498,10 +518,10 @@ export function statusPage(main, { chrome, options }) {
     const mine = ++list.asked;
     const at = list;
     try {
-      const r = await get(`status/devices?state=${at.state}&q=${encodeURIComponent(at.term)}&page=${at.page}&take=50&sort=name`);
+      const r = await get(`status/devices?state=${at.state}&q=${encodeURIComponent(at.term)}&page=${at.page}&take=50&sort=${at.table.sortParam()}`);
       if (list !== at || mine !== at.asked) return; // an older answer that came late
       tell(at.failed, '');
-      at.table.show(r.rows);
+      at.table.show(r.rows, true);
       at.pages.set(r);
     } catch (e) {
       if (list !== at || mine !== at.asked) return;
@@ -619,6 +639,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
   const grid = h('div', { class: 'live-grid' });
   const table = deviceTable(!!o.all);
   const pages = pager((to) => { page = to; load(); });
+  if (o.ordered) table.resorted = () => { page = 0; load(); };
   pages.el.hidden = true;
 
   const clearTiles = () => {
@@ -699,7 +720,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
     } else if (mode === 'live') showTiles(r.rows);
     else {
       clearTiles();
-      table.show(r.rows);
+      table.show(r.rows, !!o.ordered);
       if (!table.isConnected) fill(body, table);
     }
     mark();
@@ -709,7 +730,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
     const mine = ++asked;
     const size = mode === 'live' ? take : 50;
     try {
-      const r = await rowsOf({ state: filter, q: term, page, take: size });
+      const r = await rowsOf({ state: filter, q: term, page, take: size, sort: table.sortParam() });
       if (mine !== asked || !main.isConnected) return; // an older answer that came late
       // The last page emptied (cameras came back): show the one before.
       if (!r.rows.length && r.total > 0 && page > 0) { page = Math.max(0, Math.ceil(r.total / size) - 1); load(); return; }
@@ -766,7 +787,7 @@ export function recorderPage(main, { chrome, param, frame = null }) {
   // What the Overview shows of a recording server (state, version, storage) is not repeated here: the page is its cameras.
   const head = h('div', { class: 'status-box' });
   // A disabled camera is not shown here: it is in the tree, under its hardware.
-  const wall = cameraWall(main, ({ state, q, page, take }) => get(`status/devices?recorder=${encodeURIComponent(id)}&state=${state || 'enabled'}&q=${encodeURIComponent(q)}&page=${page}&take=${take}&sort=name`), 'No enabled cameras on this recording server', { menu: wallMenu });
+  const wall = cameraWall(main, ({ state, q, page, take, sort }) => get(`status/devices?recorder=${encodeURIComponent(id)}&state=${state || 'enabled'}&q=${encodeURIComponent(q)}&page=${page}&take=${take}&sort=${sort}`), 'No enabled cameras on this recording server', { menu: wallMenu, ordered: true });
   const load = wall.load;
   // The steps of adding a hardware are read only when somebody asks for them.
   const add = can('addHardware') ? h('button', { class: 'pill primary', type: 'button', onclick: () => import('./devadmin.js').then((m) => m.addHardware(id)) }, 'Add hardware') : null;

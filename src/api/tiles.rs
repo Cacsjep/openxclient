@@ -34,8 +34,9 @@ const BYTES_AT_MOST: usize = 2 * 1024 * 1024;
 const CALL_WITHIN: Duration = Duration::from_secs(10);
 const CONNECT_WITHIN: Duration = Duration::from_secs(5);
 const RESOLVE_WITHIN: Duration = Duration::from_secs(5);
-/// Tiles and assets one user gets in a minute: a map fills with some tens of tiles and fills again at every move.
-const TILES_A_MINUTE: u32 = 1200;
+/// Tiles and assets one user gets in a minute: a map fills with some tens of tiles and fills again at every move
+/// (measured: lively panning and zooming of one map asks for about 900 a minute).
+const TILES_A_MINUTE: u32 = 3000;
 const ASSETS_A_MINUTE: u32 = 600;
 /// Calls to providers at once, of one user and of all.
 const AT_ONCE_PER_USER: usize = 16;
