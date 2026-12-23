@@ -1,13 +1,13 @@
 //! Alarms of Milestone (the Alarm Manager): the open ones of who is signed in, what changed since
 //! a moment, one alarm with its history, and acknowledging, holding, closing, assigning (to whom:
-//! `assignees.rs`), changing the priority and commenting. Every call goes out with the signed-in user's own login, so Milestone decides
+//! `assignees.rs`), changing the priority, commenting, and accepting and giving back (the alarm view). Every call goes out with the signed-in user's own login, so Milestone decides
 //! which alarms they see and may change. What all share and is configuration (the states, the
 //! priorities, the alarm definitions with their related cameras, the reasons for closing) is
 //! read with the service's login and kept a few minutes; the cameras of an alarm are filtered to
 //! what the user may see (`Me::sees`).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{bad, fail, not_too_often, said, ApiError, App, Me, R};
+use super::{bad, conflict, fail, not_too_often, said, ApiError, App, Me, Why, R};
 use crate::milestone::{Milestone, MsError, Visible};
 use crate::models::cut;
 
@@ -48,8 +48,9 @@ pub(crate) const NOT_ALLOWED: &str = "Milestone does not allow you to see alarms
 pub(crate) const NOT_THIS_ONE: &str = "Milestone does not allow you to see this alarm.";
 pub(crate) const NO_ALARMS: &str = "Milestone does not offer alarms here: the Alarm Manager is not part of its licence, or the alarm service does not run.";
 
-/// The built-in states an action sets, by their level (New is 1; the levels are the same on every
-/// system, the ids are not).
+/// The built-in states an action sets, by their level (the levels are the same on every system, the
+/// ids are not).
+const NEW: u64 = 1;
 const IN_PROGRESS: u64 = 4;
 const ON_HOLD: u64 = 9;
 const CLOSED: u64 = 11;
@@ -297,12 +298,28 @@ pub(super) fn definition_of(a: &Value) -> Option<String> {
     a["data"]["rules"][0]["id"].as_str().map(str::to_lowercase)
 }
 
-pub(super) fn alarm_out(a: &Value, book: &Book, seen: &Option<Arc<Visible>>) -> Value {
+/// Whether two names of who has an alarm mean one person: Windows names have no case.
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The name in Milestone's form of a user ("anna ([basic]\anna)"), as the page shows it.
+fn person(who: &str) -> &str {
+    match who.rsplit_once(" (") {
+        Some((name, account)) if !name.is_empty() && account.ends_with(')') && account.contains('\\') => name,
+        _ => who,
+    }
+}
+
+/// `me` is the signed-in user as an alarm is assigned to them (`assignee`).
+pub(super) fn alarm_out(a: &Value, book: &Book, seen: &Option<Arc<Visible>>, me: &str) -> Value {
+    let assigned = text(&a["assignedTo"]);
+    let mine = assigned.as_str().is_some_and(|who| same(who, me));
     json!({
         "id": a["id"].as_str().unwrap_or("").to_lowercase(), "localId": a["localId"], "name": a["name"], "message": a["message"], "source": a["sourceName"],
         "time": a["time"], "updated": a["lastUpdatedTime"],
         "priority": { "id": a["priority"]["id"].as_str().map(str::to_lowercase), "level": a["priority"]["level"], "name": a["priority"]["name"] }, "state": { "level": a["state"]["level"], "name": a["state"]["name"] },
-        "assignedTo": text(&a["assignedTo"]), "cameras": cameras_of(a, book, seen),
+        "assignedTo": assigned, "mine": mine, "definition": definition_of(a), "cameras": cameras_of(a, book, seen),
     })
 }
 
@@ -329,8 +346,9 @@ pub async fn list(State(app): State<App>, Extension(me): Extension<Me>, Query(q)
     let from = cursor(all, None).unwrap_or_else(|| Utc::now() - chrono::Duration::seconds(60));
     let mut priorities = book.priorities.clone();
     priorities.sort();
+    let user = assignee(me.client.milestone_name());
     Ok(Json(json!({
-        "alarms": all.iter().map(|a| alarm_out(a, &book, &seen)).collect::<Vec<_>>(),
+        "alarms": all.iter().map(|a| alarm_out(a, &book, &seen, &user)).collect::<Vec<_>>(),
         "priorities": priorities.iter().map(|(level, id, name)| json!({ "id": id, "level": level, "name": name })).collect::<Vec<_>>(),
         "more": !read["_links"]["next"].is_null(),
         "cursor": from.to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -373,8 +391,9 @@ pub async fn changes(State(app): State<App>, Extension(me): Extension<Me>, Query
         // Later than everything of the first reading: the page takes the later one of an alarm read twice.
         all.extend(listed(&again).iter().cloned());
     }
+    let user = assignee(me.client.milestone_name());
     Ok(Json(json!({
-        "alarms": all.iter().map(|a| alarm_out(a, &book, &seen)).collect::<Vec<_>>(),
+        "alarms": all.iter().map(|a| alarm_out(a, &book, &seen, &user)).collect::<Vec<_>>(),
         "cursor": cursor(&all, Some(given)).map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true)),
         "more": more,
     })))
@@ -419,7 +438,7 @@ pub async fn one(State(app): State<App>, Extension(me): Extension<Me>, Path(id):
     );
     let alarm = alarm.map_err(not_this_one)?;
     let a = if alarm["data"].is_object() { &alarm["data"] } else { &alarm };
-    let mut out = alarm_out(a, &book, &seen);
+    let mut out = alarm_out(a, &book, &seen, &assignee(me.client.milestone_name()));
     let mut entries: Vec<Value> = history.as_ref().map(|h| listed(h).iter().map(|e| history_out(e, &book)).collect()).unwrap_or_default();
     entries.sort_by(|x, y| y["time"].as_str().unwrap_or("").cmp(x["time"].as_str().unwrap_or("")));
     let def = definition_of(a).and_then(|d| book.definitions.get(&d));
@@ -444,6 +463,9 @@ pub struct ActAsked {
     to: Option<String>,
     /// The id of the new priority.
     priority: Option<String>,
+    /// Accept an alarm somebody else has.
+    #[serde(rename = "takeOver", default)]
+    take_over: bool,
 }
 
 /// What may be done to an alarm, and the name of its entry in Activity.
@@ -455,6 +477,10 @@ pub(crate) enum Act {
     Assign,
     Priority,
     Comment,
+    /// In progress and assigned to the signed-in user.
+    Accept,
+    /// New and assigned to nobody.
+    GiveBack,
 }
 
 impl Act {
@@ -466,6 +492,8 @@ impl Act {
             "assign" => Act::Assign,
             "priority" => Act::Priority,
             "comment" => Act::Comment,
+            "accept" => Act::Accept,
+            "giveback" => Act::GiveBack,
             _ => return None,
         })
     }
@@ -478,13 +506,16 @@ impl Act {
             Act::Assign => "Alarm assigned",
             Act::Priority => "Alarm priority changed",
             Act::Comment => "Alarm commented",
+            Act::Accept => "Alarm accepted",
+            Act::GiveBack => "Alarm given back",
         }
     }
 
     /// The state it sets.
     fn level(self) -> Option<u64> {
         match self {
-            Act::Acknowledge => Some(IN_PROGRESS),
+            Act::Acknowledge | Act::Accept => Some(IN_PROGRESS),
+            Act::GiveBack => Some(NEW),
             Act::Hold => Some(ON_HOLD),
             Act::Close => Some(CLOSED),
             _ => None,
@@ -523,6 +554,7 @@ pub(crate) struct Asked {
     pub reason: Option<String>,
     pub to: Option<String>,
     pub priority: Option<String>,
+    pub take_over: bool,
 }
 
 impl Asked {
@@ -565,10 +597,13 @@ pub(crate) fn check(asked: &ActAsked) -> Result<Asked, ApiError> {
     if asked.to.as_ref().is_some_and(|to| to.chars().count() > 600 || to.chars().any(char::is_control)) {
         return Err(bad("This alarm cannot be assigned to this person"));
     }
+    if asked.take_over && act != Act::Accept {
+        return Err(bad("Taking over is said only when an alarm is accepted"));
+    }
     if asked.priority.is_some() != (act == Act::Priority) {
         return Err(bad("A priority is named when the priority of an alarm is changed, and only then"));
     }
-    Ok(Asked { ids, act, comment, reason, to: asked.to.clone(), priority: asked.priority.as_ref().map(|id| id.to_lowercase()) })
+    Ok(Asked { ids, act, comment, reason, to: asked.to.clone(), priority: asked.priority.as_ref().map(|id| id.to_lowercase()), take_over: asked.take_over })
 }
 
 /// The body of the PATCH. Measured on 2026 R2: a body with only the changed key is refused
@@ -587,12 +622,18 @@ fn body(asked: &Asked, book: &Book, user: &str, alarm: &Value) -> Result<Value, 
         "state": state,
         "priority": priority,
         "comment": asked.comment,
-        "assignedTo.displayName": (asked.act == Act::Assign).then(|| asked.assigned(user)),
+        "assignedTo.displayName": match asked.act {
+            Act::Assign => Some(asked.assigned(user)),
+            Act::Accept => Some(assignee(user)),
+            // Measured on 2026 R2: an empty string unassigns.
+            Act::GiveBack => Some(String::new()),
+            _ => None,
+        },
         "reasonForClosing": asked.reason,
     }))
 }
 
-/// `POST /api/alarms/act` `{ids, action, comment?, reason?, to?, priority?}`: does one thing to 1 to 100 alarms,
+/// `POST /api/alarms/act` `{ids, action, comment?, reason?, to?, priority?, takeOver?}`: does one thing to 1 to 100 alarms,
 /// one after the other, each with one entry in Activity, also when Milestone refused. Each alarm
 /// is read first with the user's login (its name for Activity, and whether closing it asks for a
 /// reason or a comment). Answers how many were done and what failed (`errors`); one alarm that
@@ -623,7 +664,11 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, Json(aske
             Ok(()) => done += 1,
             Err(failed) => {
                 let (name, e) = *failed;
-                errors.push(json!({ "id": id, "name": name, "error": e.1["error"] }));
+                let mut error = json!({ "id": id, "name": name, "error": e.1["error"] });
+                if let Some(who) = e.1.get("takenBy") {
+                    error["takenBy"] = who.clone();
+                }
+                errors.push(error);
                 last = Some(e);
             }
         }
@@ -636,8 +681,140 @@ pub async fn act(State(app): State<App>, Extension(me): Extension<Me>, Json(aske
     Ok(Json(json!({ "ok": true, "done": done, "errors": errors })))
 }
 
+/// The most alarms that are being accepted or given back at one moment, in the whole service.
+const IN_WORK_AT_MOST: usize = 1000;
+const IN_WORK_SAID: &str = "Somebody is changing this alarm right now. Look at it again in a moment.";
+/// The alarms being accepted or given back, by management server and id: of two requests for one
+/// alarm the second is refused while the first runs (it reads who has the alarm and then writes).
+static IN_WORK: std::sync::LazyLock<Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// An alarm in work; given back when dropped, however the request ends.
+struct InWork(String);
+
+impl InWork {
+    fn take(server: &str, id: &str) -> Option<InWork> {
+        let key = format!("{}|{id}", server.to_lowercase());
+        let mut all = IN_WORK.lock().unwrap_or_else(|e| e.into_inner());
+        (all.len() < IN_WORK_AT_MOST && all.insert(key.clone())).then(|| InWork(key))
+    }
+}
+
+impl Drop for InWork {
+    fn drop(&mut self) {
+        IN_WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Where an alarm stands, as far as accepting and giving back look.
+struct Stand {
+    level: u64,
+    /// Who has it; empty for nobody.
+    who: String,
+}
+
+fn stand(a: &Value) -> Stand {
+    Stand { level: a["state"]["level"].as_u64().unwrap_or(0), who: text(&a["assignedTo"]).as_str().unwrap_or("").to_string() }
+}
+
+/// Whether the state, and whether who has it, are what accepting (or giving back) is to make them.
+fn taken(now: &Stand, accept: bool, user: &str) -> (bool, bool) {
+    if accept { (now.level == IN_PROGRESS, same(&now.who, user)) } else { (now.level == NEW, now.who.is_empty()) }
+}
+
+/// What is said when not all of it took.
+fn partly(accept: bool, took: (bool, bool), who: &str) -> String {
+    match (accept, took) {
+        (true, (true, false)) if who.is_empty() => "The alarm is In progress, but Milestone did not assign it to you.".into(),
+        (true, (true, false)) => format!("The alarm is In progress, but {} has it.", person(who)),
+        (true, (false, true)) => "The alarm is assigned to you, but Milestone did not set it to In progress.".into(),
+        (false, (true, false)) => format!("The alarm is New again, but {} still has it.", person(who)),
+        (false, (false, true)) => "Nobody has the alarm any more, but Milestone did not set it back to New.".into(),
+        (true, _) => "Milestone took the request, but the alarm is not In progress and not assigned to you.".into(),
+        (false, _) => "Milestone took the request, but the alarm is still not New and not free.".into(),
+    }
+}
+
+/// The alarm as it is after a change.
+async fn read_back(me: &Me, id: &str) -> Result<Value, ApiError> {
+    let read = me.client.call(Method::GET, &format!("alarms/{id}?include=data"), None).await;
+    let read = read.map_err(|e| fail(StatusCode::BAD_GATEWAY, format!("Milestone took the change, but the alarm could not be read back. {}", e.why())))?;
+    Ok(if read["data"].is_object() { read["data"].clone() } else { read })
+}
+
+/// Accepting and giving back. Both change the state and who has the alarm, in one change as every
+/// other; whether Milestone takes both at once is not measured, so the alarm is read back, what did
+/// not take is sent once more on its own (when nobody changed it meanwhile), and it is read again.
+/// `a` is the alarm as it was read just before. False: it was so already and nothing was sent.
+async fn ticket(me: &Me, book: &Book, asked: &Asked, id: &str, a: &Value) -> Result<bool, ApiError> {
+    let accept = asked.act == Act::Accept;
+    let user = assignee(me.client.milestone_name());
+    let before = stand(a);
+    let mine = same(&before.who, &user);
+    if before.level == CLOSED {
+        return Err(conflict("This alarm is closed."));
+    }
+    // As it is to be already, and nothing to say: nothing is sent.
+    if taken(&before, accept, &user) == (true, true) && asked.comment.is_none() {
+        return Ok(false);
+    }
+    if accept && !mine && !before.who.is_empty() && before.level != NEW && !asked.take_over {
+        return Err(ApiError(StatusCode::CONFLICT, json!({ "error": format!("{} already has this alarm.", person(&before.who)), "takenBy": before.who })));
+    }
+    if !accept && !mine && !me.admin {
+        return Err(fail(StatusCode::FORBIDDEN, if before.who.is_empty() {
+            "This alarm is assigned to nobody. Only an administrator can give it back.".to_string()
+        } else {
+            format!("Only {} or an administrator can give this alarm back.", person(&before.who))
+        }));
+    }
+    let path = format!("alarms/{id}");
+    let patch = body(asked, book, me.client.milestone_name(), a).map_err(|said| fail(StatusCode::BAD_GATEWAY, said))?;
+    let lost = super::devadmin::lost("This alarm");
+    me.client.change_once(Method::PATCH, &path, patch.clone()).await.map_err(&lost)?;
+    let now = read_back(me, id).await?;
+    let after = stand(&now);
+    let took = taken(&after, accept, &user);
+    if took == (true, true) {
+        return Ok(true);
+    }
+    // Only one of the two: the other goes once more, unless somebody changed it meanwhile.
+    let untouched = if took.0 { same(&after.who, &before.who) } else { after.level == before.level };
+    if took.0 == took.1 || !untouched {
+        return Err(fail(StatusCode::BAD_GATEWAY, partly(accept, took, &after.who)));
+    }
+    let mut rest = patch;
+    rest["comment"] = Value::Null;
+    rest["priority"] = now["priority"]["id"].clone();
+    if took.0 {
+        rest["state"] = now["state"]["id"].clone();
+    } else {
+        rest["assignedTo.displayName"] = Value::Null;
+    }
+    if let Err(e) = me.client.change_once(Method::PATCH, &path, rest).await {
+        let e = lost(e);
+        return Err(ApiError(e.0, json!({ "error": format!("{} {}", partly(accept, took, &after.who), e.why()) })));
+    }
+    let after = stand(&read_back(me, id).await?);
+    match taken(&after, accept, &user) {
+        (true, true) => Ok(true),
+        took => Err(fail(StatusCode::BAD_GATEWAY, partly(accept, took, &after.who))),
+    }
+}
+
 /// One alarm: read, checked, changed, and written into Activity. On failure: its name (when it was read) and why.
 async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Result<(), Box<(Value, ApiError)>> {
+    // Held from the reading to the reading back: two users never both accept one alarm.
+    let _in_work = match asked.act {
+        Act::Accept | Act::GiveBack => match InWork::take(me.client.base(), id) {
+            Some(held) => Some(held),
+            None => {
+                let e = conflict(IN_WORK_SAID);
+                super::note_refused(app, &me.user, asked.act.audit(), &format!("alarm {id}"), &e);
+                return Err(Box::new((Value::Null, e)));
+            }
+        },
+        _ => None,
+    };
     let read = me.client.call(Method::GET, &format!("alarms/{id}?include=data"), None).await;
     let alarm = match read {
         Ok(alarm) => alarm,
@@ -660,6 +837,12 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
         }
         let name = |id: &str| book.priorities.iter().find(|(_, known, _)| known.eq_ignore_ascii_case(id)).map_or("?", |(.., name)| name);
         detail.push_str(&format!(": {} -> {}", a["priority"]["name"].as_str().unwrap_or_else(|| name(now)), name(id)));
+    }
+    if asked.act == Act::Accept {
+        let has = stand(a).who;
+        if !has.is_empty() && !same(&has, &assignee(me.client.milestone_name())) {
+            detail.push_str(&format!(" from {}", cut(&has, 200)));
+        }
     }
     if let Some(reason) = &asked.reason {
         detail.push_str(&format!(": reason “{}”", cut(reason, 200)));
@@ -693,6 +876,14 @@ async fn one_act(app: &App, me: &Me, book: &Book, asked: &Asked, id: &str) -> Re
             return Err(Box::new((json!(name), e)));
         }
     }
+    if matches!(asked.act, Act::Accept | Act::GiveBack) {
+        let outcome = ticket(me, book, asked, id, a).await;
+        // As with the priority an alarm has already: nothing done, nothing written down.
+        if !matches!(outcome, Ok(false)) {
+            super::note(app, &me.user, asked.act.audit(), &detail, &outcome);
+        }
+        return outcome.map(|_| ()).map_err(|e| Box::new((json!(name), e)));
+    }
     let patch = match body(asked, book, me.client.milestone_name(), a) {
         Ok(patch) => patch,
         Err(said) => {
@@ -714,7 +905,7 @@ mod tests {
     const CAM: &str = "cccccccc-0000-4000-8000-000000000001";
 
     fn asked(ids: &[&str], action: &str, comment: Option<&str>, reason: Option<&str>) -> ActAsked {
-        ActAsked { ids: ids.iter().map(|s| s.to_string()).collect(), action: action.into(), comment: comment.map(String::from), reason: reason.map(String::from), to: None, priority: None }
+        ActAsked { ids: ids.iter().map(|s| s.to_string()).collect(), action: action.into(), comment: comment.map(String::from), reason: reason.map(String::from), to: None, priority: None, take_over: false }
     }
 
     #[test]
@@ -735,6 +926,8 @@ mod tests {
         assert!(check(&asked(&[A], "comment", Some("two\nlines"), None)).is_ok());
         assert_eq!(refused(ActAsked { to: Some("anna".into()), ..asked(&[A], "hold", None, None) }), "A person is named only when an alarm is assigned");
         assert_eq!(refused(ActAsked { to: Some("an\nna".into()), ..asked(&[A], "assign", None, None) }), "This alarm cannot be assigned to this person");
+        assert_eq!(refused(ActAsked { take_over: true, ..asked(&[A], "giveback", None, None) }), "Taking over is said only when an alarm is accepted");
+        assert!(check(&ActAsked { take_over: true, ..asked(&[A], "accept", Some("mine now"), None) }).unwrap().take_over);
         let priority = "A priority is named when the priority of an alarm is changed, and only then";
         assert_eq!(refused(asked(&[A], "priority", None, None)), priority);
         assert_eq!(refused(ActAsked { priority: Some("p".into()), ..asked(&[A], "comment", Some("x"), None) }), priority);
@@ -753,6 +946,9 @@ mod tests {
         assert_eq!(assignee("DOMAIN\\anna"), "anna (DOMAIN\\anna)");
         assert_eq!(of(asked(&[A], "assign", None, None)), with(json!({ "assignedTo.displayName": "anna ([basic]\\anna)" })));
         assert_eq!(of(asked(&[A], "comment", Some("x"), None)), with(json!({ "comment": "x" })));
+        assert_eq!(of(asked(&[A], "accept", None, None)), with(json!({ "state": "s-ip", "assignedTo.displayName": "anna ([basic]\\anna)" })));
+        assert_eq!(of(asked(&[A], "giveback", Some("x"), None)), with(json!({ "assignedTo.displayName": "", "comment": "x" })));
+        assert_eq!((person("anna ([basic]\\anna)"), person("ben (EXAMPLE\\ben)"), person("Night (shift)")), ("anna", "ben", "Night (shift)"));
         // Without the states nothing that sets one is sent; without what the alarm has, nothing at all.
         assert!(body(&check(&asked(&[A], "close", None, None)).unwrap(), &Book::default(), "anna", &alarm).is_err());
         assert!(body(&check(&asked(&[A], "comment", Some("x"), None)).unwrap(), &book, "anna", &json!({})).is_err());
@@ -782,7 +978,10 @@ mod tests {
         assert_eq!(cameras_of(&alarm, &book, &seen), [CAM]);
         // The zero id is no camera.
         assert!(cameras_of(&json!({ "cameraId": ZERO }), &Book::default(), &None).is_empty());
-        assert_eq!(alarm_out(&alarm, &book, &seen)["assignedTo"], "anna");
+        let out = alarm_out(&alarm, &book, &seen, "Anna");
+        assert_eq!((&out["assignedTo"], &out["mine"], &out["definition"]), (&json!("anna"), &json!(true), &json!(DEF)));
+        assert_eq!(alarm_out(&alarm, &book, &seen, "ben")["mine"], json!(false));
+        assert_eq!(alarm_out(&json!({}), &book, &seen, "")["mine"], json!(false), "nobody's alarm is nobody's");
         assert_eq!(text(&json!("bob")), "bob");
         assert_eq!(reasons(&json!({ "data": { "enabled": false, "reasons": ["x"] } })), None);
         assert_eq!(reasons(&json!({ "data": { "enabled": true, "reasons": ["False alarm"] } })), Some(vec!["False alarm".to_string()]));

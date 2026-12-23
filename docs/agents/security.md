@@ -120,7 +120,7 @@ empty one), `status/mobile` (who uses the mobile app is personal), `status/onlin
 in 6.17). `/api/data` and `/api/data/local` answer a non-administrator the same shape with empty groups
 and work schedules, and without the users only a user group names; `/api/status` answers `null` for the worker's fields and `stored`. Open to every
 signed-in user: the own session, `clientlog`, the approval of a lift of a privacy mask (`privacy/approve`), the mark of the first-start tour (`tour/shown`, a flag
-that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards and maps shared with the user (`viewing/dashboards`, `viewing/maps`: the service filters them by the user's roles, the cameras of a map by the user's own rights), the pictures of a map (`viewing/maptiles`, `viewing/mapassets`, 5.9), own exports, live, archive, PTZ,
+that hands out nothing; the first user may be an operator), the views and their folders (Milestone decides), the dashboards, alarm views and maps shared with the user (`viewing/dashboards`, `viewing/alarmviews`, `viewing/maps`: the service filters them by the user's roles (an alarm view grants nothing: its alarms, pictures and actions go with the user's own login, 5.2), the cameras of a map by the user's own rights), the pictures of a map (`viewing/maptiles`, `viewing/mapassets`, 5.9), own exports, live, archive, PTZ,
 alarms, and the pages of Milestone's things, "Rules and events" included (Milestone decides there), and `find`,
 `streams`, `assistant/entries` and `assistant/chat` (both only for who an entry names, 5.10; `settings/assistant` is
 under `settings`).

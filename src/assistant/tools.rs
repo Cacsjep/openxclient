@@ -17,7 +17,7 @@ pub const AREAS: &[(&str, &str)] = &[
     ("alarms", "Alarms, alarm definitions and alarm statistics."),
     ("walls", "XVideo-Walls: walls, their monitors and what they show."),
     ("viewing", "Camera groups, live and recorded viewing, bookmarks, evidence locks, exports and PTZ presets."),
-    ("views", "Views, view groups, dashboards and maps."),
+    ("views", "Views, view groups, dashboards, alarm views and maps."),
     ("page", "What the open page does: show things as rows, open a camera, view, map or page, change how it looks."),
 ];
 

@@ -49,7 +49,7 @@ pub static TOOLS: &[Tool] = &[
         "things_find", "system", "Looked up by name", "/api/find",
         &[
             param("q", Query, Text, false, "Words of the name, at most 100 characters; all must be found"),
-            param("kinds", Query, Texts, false, "Only these kinds: camera, hardware, microphone, speaker, input, output, metadata, group, recorder, view, dashboard, map, user, role, usergroup, page"),
+            param("kinds", Query, Texts, false, "Only these kinds: camera, hardware, microphone, speaker, input, output, metadata, group, recorder, view, dashboard, alarmview, map, user, role, usergroup, page"),
             param("limit", Query, Whole, false, "At most this many, 1 to 50, 20 when left out"),
             DISABLED,
         ],

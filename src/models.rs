@@ -112,6 +112,32 @@ impl Dashboard {
     }
 }
 
+/// An alarm view (`api\alarmviews.rs`): a wall of the open alarms, shared with Milestone roles as a dashboard is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AlarmView {
+    pub id: Uuid,
+    pub name: String,
+    /// Ids of Milestone roles, in small letters.
+    pub roles: Vec<String>,
+    /// "free", "priority" or "newest".
+    pub order: String,
+    /// "calm" or "instant": whether new alarms wait while the operator works on the wall.
+    pub placing: String,
+    pub all_definitions: bool,
+    /// Ids of alarm definitions in small letters; empty when all are on the wall.
+    pub definitions: Vec<String>,
+    /// The largest grid: 2 to 5 tiles a side.
+    pub grid: u64,
+    pub modified: DateTime<Utc>,
+}
+
+impl Default for AlarmView {
+    fn default() -> Self {
+        AlarmView { id: Uuid::new_v4(), name: String::new(), roles: vec![], order: "free".into(), placing: "calm".into(), all_definitions: true, definitions: vec![], grid: 4, modified: Utc::now() }
+    }
+}
+
 /// A map (`api\maps.rs`): a floor plan or a geographic map, OpenXClient's own, seen by the members of the Milestone
 /// roles it names and by every administrator. `items` is kept as `maps::checked` leaves it: `{v: 1, cameras, links, areas}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

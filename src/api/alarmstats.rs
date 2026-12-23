@@ -2,7 +2,7 @@
 //! own login, as rows the page counts by time, camera, priority and state, as a CSV file with a
 //! line per alarm, and as a PDF with the same four counts (by the clock of the service).
 
-use super::alarms::{alarm_out, book, listed, unreadable, Book};
+use super::alarms::{alarm_out, assignee, book, listed, unreadable, Book};
 use super::logcsv::{file, in_pieces, local, thousands};
 use super::*;
 use crate::report::{fit, natural, text_width, Pdf, H, M, W};
@@ -74,7 +74,8 @@ fn left_out(rows: usize, more: bool) -> Option<String> {
 async fn rows(app: &App, me: &Me, r: Range) -> Result<(Vec<Value>, Arc<Book>, bool), ApiError> {
     let (read, book, seen) = tokio::join!(read(&me.client, r), book(app, me), me.sees(app, false));
     let (alarms, more) = read?;
-    Ok((alarms.iter().map(|a| alarm_out(a, &book, &seen)).collect(), book, more))
+    let user = assignee(me.client.milestone_name());
+    Ok((alarms.iter().map(|a| alarm_out(a, &book, &seen, &user)).collect(), book, more))
 }
 
 /// `GET /api/alarms/stats?from=<moment>&to=<moment>`: the alarms of the range the user may see,

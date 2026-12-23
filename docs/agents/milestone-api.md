@@ -1350,6 +1350,13 @@ Config REST `alarms` (needs the Alarm Manager), with the signed-in user's own lo
   (`assignedTo` reads null at once); **the history then has an entry without `modifiedFields`**, so it does not say so, and
   the product does not guess it. [M] Another `priority` id is taken the same way, the list shows it at once and the history has
   `priority.level`. [D] any text is taken as a person. The PATCH is sent once, never retried (`change_once`). No deletion.
+- **The definition of an alarm in the list**: `data.rules[0].id` ([M], 2026 R2, in the list; [U] that the reading of the
+  changes carries `data` too). The service hands it to the page as `definition`, with no read per alarm.
+- **Accept and give back** (`act`, 2.5): one `PATCH` with state and assignee together, the alarm read alone before and
+  after it. [U] whether Milestone takes both of one body; [U] whether a `state` can go back to New (level 1); [U] that the
+  alarm read alone shows state and assignee as they are right after the PATCH; [U] how the Management Client or Smart
+  Client writes `assignedTo` (`mine` compares it with Milestone's form of the user, case ignored). What did not take is sent
+  once more, only when the alarm shows nobody changed that part meanwhile.
 - **Who an alarm may be assigned to** (`api\assignees.rs`). [D] The list "Assigned to" of the Smart Client holds the users of
   the roles that may see the alarm and the item it came from (Milestone's staff in its developer forum: no interface hands out
   the list itself), administrators only where the definition has `assignableToAdmins`. [M] `GET alarms/<id>/authorizedRoles`

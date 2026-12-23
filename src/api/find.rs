@@ -2,7 +2,7 @@
 //! pages of the Configuration, ...), for who has no tree and no smart bar, the assistant above all. Nothing is kept
 //! here and no right is decided here: each kind is read the way its own page reads it, through the same handler or
 //! the same cache, and filtered by what that filters by (`Me::sees`, the login of who asks, the roles of our own
-//! dashboards and maps).
+//! dashboards, alarm views and maps).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use axum::{Extension, Json};
 use futures::future::join_all;
 use serde_json::{json, Value};
 
-use super::{bad, dashboards, devadmin, maps, not_too_often, viewing, ApiError, App, Me, R};
+use super::{alarmviews, bad, dashboards, devadmin, maps, not_too_often, viewing, ApiError, App, Me, R};
 use crate::milestone::Visible;
 use crate::report::natural;
 
@@ -24,7 +24,7 @@ const LIMIT: usize = 20;
 const LIMIT_AT_MOST: usize = 50;
 
 /// The kinds, in the order that decides between two equally good names.
-const KINDS: &[&str] = &["camera", "group", "view", "dashboard", "map", "page", "recorder", "hardware", "microphone", "speaker", "input", "output", "metadata", "user", "role", "usergroup"];
+const KINDS: &[&str] = &["camera", "group", "view", "dashboard", "alarmview", "map", "page", "recorder", "hardware", "microphone", "speaker", "input", "output", "metadata", "user", "role", "usergroup"];
 
 /// The kinds that are devices: the word of the route `/api/devices/{kind}` for each.
 const DEVICES: &[(&str, &str)] = &[("camera", "cameras"), ("microphone", "microphones"), ("speaker", "speakers"), ("metadata", "metadata"), ("input", "inputs"), ("output", "outputs")];
@@ -56,6 +56,7 @@ const PAGES: &[(&str, &str, &str, bool)] = &[
     ("rx:walls", "XVideo-Wall", "Rules and events", true),
     ("viewitems", "Visuals", "", true),
     ("dashboards", "Dashboards", "Visuals", true),
+    ("alarmviews", "Alarm views", "Visuals", true),
     ("maps", "Maps", "Visuals", true),
     ("tiles", "Tile Servers", "Visuals › Maps", true),
     ("maplist", "Maps", "Visuals › Maps", true),
@@ -361,6 +362,10 @@ async fn read(kind: &'static str, app: &App, me: &Me, shared: &Shared) -> Result
             let answer = dashboards::seen(State(app.clone()), Extension(me.clone())).await?.0;
             out.extend(list(&answer, "items").iter().map(|d| Thing::new("dashboard", text(d, "id"), text(d, "name"), "")));
         }
+        "alarmview" => {
+            let answer = alarmviews::seen(State(app.clone()), Extension(me.clone())).await?.0;
+            out.extend(list(&answer, "items").iter().map(|v| Thing::new("alarmview", text(v, "id"), text(v, "name"), "")));
+        }
         "map" => {
             let answer = maps::seen(State(app.clone()), Extension(me.clone())).await?.0;
             out.extend(list(&answer, "items").iter().map(|m| Thing::new("map", text(m, "id"), text(m, "name"), if text(m, "kind") == "geo" { "Geographic map" } else { "Floor plan" })));
@@ -491,7 +496,7 @@ mod tests {
     #[test]
     fn pages_of_our_own_are_for_administrators() {
         let of = |admin: bool| pages(admin).into_iter().map(|t| t.id).collect::<Vec<_>>();
-        for own in ["groups", "activity", "connection", "rx:walls", "dashboards", "mslog:events", "assistants"] {
+        for own in ["groups", "activity", "connection", "rx:walls", "dashboards", "alarmviews", "mslog:events", "assistants"] {
             assert!(of(true).iter().any(|k| k == own), "{own}");
             assert!(!of(false).iter().any(|k| k == own), "{own}");
         }

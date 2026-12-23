@@ -356,23 +356,30 @@ pub(super) async fn role_names(app: &App, me: &Me) -> Result<HashMap<String, Str
     Ok(me.roles(app).await?.into_iter().map(|r| (r.id.to_lowercase(), r.name)).collect())
 }
 
-/// What was asked, checked, over what was there before: a name, roles Milestone has, the
-/// widgets. A role that went from Milestone meanwhile goes from the dashboard; one it never had is refused.
-fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own_host: Option<&str>) -> Result<Dashboard, ApiError> {
-    let name = name_of(Some(asked.name.as_deref().unwrap_or(&before.name)), "A dashboard", NAME_AT_MOST)?;
+/// The roles something of ours (`a` dashboard, `this` dashboard in the sentences) is shared with, as asked or as before.
+/// A role that went from Milestone meanwhile goes from it; one it never had is refused.
+pub(super) fn shared_with(asked: Option<Vec<String>>, before: &[String], names: &HashMap<String, String>, a: &str, this: &str) -> Result<Vec<String>, ApiError> {
     let mut roles: Vec<String> = vec![];
-    for r in asked.roles.unwrap_or_else(|| before.roles.clone()) {
+    for r in asked.unwrap_or_else(|| before.to_vec()) {
         if roles.len() >= ROLES_AT_MOST {
-            return Err(bad(format!("A dashboard names at most {ROLES_AT_MOST} roles.")));
+            return Err(bad(format!("{a} names at most {ROLES_AT_MOST} roles.")));
         }
         let id = Uuid::parse_str(r.trim()).map(|u| u.to_string()).map_err(|_| bad("A role is named by its id."))?;
-        if !names.contains_key(&id) && !before.roles.contains(&id) {
-            return Err(bad("A role of this dashboard is not known to Milestone. Choose it again."));
+        if !names.contains_key(&id) && !before.contains(&id) {
+            return Err(bad(format!("A role of this {this} is not known to Milestone. Choose it again.")));
         }
         if names.contains_key(&id) && !roles.contains(&id) {
             roles.push(id);
         }
     }
+    Ok(roles)
+}
+
+/// What was asked, checked, over what was there before: a name, roles Milestone has, the
+/// widgets.
+fn shaped(asked: Asked, before: &Dashboard, names: &HashMap<String, String>, own_host: Option<&str>) -> Result<Dashboard, ApiError> {
+    let name = name_of(Some(asked.name.as_deref().unwrap_or(&before.name)), "A dashboard", NAME_AT_MOST)?;
+    let roles = shared_with(asked.roles, &before.roles, names, "A dashboard", "dashboard")?;
     let widgets = match asked.widgets {
         None => before.widgets.clone(),
         Some(list) => checked(&json!({ "widgets": list }), own_host).map_err(bad)?["widgets"].as_array().cloned().unwrap_or_default(),
@@ -394,16 +401,17 @@ fn widget_words(w: &Value) -> String {
     }
 }
 
-fn seen_by(d: &Dashboard, names: &HashMap<String, String>) -> String {
-    if d.roles.is_empty() {
+/// Who sees something shared with `roles`, in words for Activity.
+pub(super) fn seen_by(roles: &[String], names: &HashMap<String, String>) -> String {
+    if roles.is_empty() {
         return "administrators only".into();
     }
-    d.roles.iter().map(|r| names.get(r).cloned().unwrap_or_else(|| r.clone())).collect::<Vec<_>>().join(", ")
+    roles.iter().map(|r| names.get(r).cloned().unwrap_or_else(|| r.clone())).collect::<Vec<_>>().join(", ")
 }
 
 /// A dashboard in words, for Activity: "seen by Guards, Night; 3 widgets".
 fn words(d: &Dashboard, names: &HashMap<String, String>) -> String {
-    format!("seen by {}; {}", seen_by(d, names), counted(d.widgets.len(), "widget"))
+    format!("seen by {}; {}", seen_by(&d.roles, names), counted(d.widgets.len(), "widget"))
 }
 
 /// What a change changed, in words.
@@ -414,7 +422,7 @@ fn changes(before: &Dashboard, after: &Dashboard, names: &HashMap<String, String
         parts.push(format!("name: {} -> {}", quoted(&before.name), quoted(&after.name)));
     }
     if before.roles != after.roles {
-        parts.push(format!("seen by: {} -> {}", quoted(&seen_by(before, names)), quoted(&seen_by(after, names))));
+        parts.push(format!("seen by: {} -> {}", quoted(&seen_by(&before.roles, names)), quoted(&seen_by(&after.roles, names))));
     }
     if before.widgets != after.widgets {
         let list = |d: &Dashboard| d.widgets.iter().map(widget_words).collect::<Vec<_>>().join(", ");

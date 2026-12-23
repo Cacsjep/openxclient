@@ -107,6 +107,7 @@ impl Store {
              CREATE TABLE IF NOT EXISTS open_tasks(id TEXT PRIMARY KEY, what TEXT NOT NULL, time TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS walls(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS alarm_views(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS maps(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS tile_servers(id TEXT PRIMARY KEY, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS assistants(id TEXT PRIMARY KEY, json TEXT NOT NULL);
@@ -445,6 +446,27 @@ impl Store {
 
     pub fn try_delete_dashboard(&self, id: Uuid) -> Result<(), String> {
         self.delete("dashboards", "the removal of the dashboard", id)
+    }
+
+    // ---------- alarm views
+
+    pub fn alarm_views(&self) -> Vec<crate::models::AlarmView> {
+        let mut all: Vec<crate::models::AlarmView> = self.read("alarm_views");
+        all.sort_by_key(|v| v.name.to_lowercase());
+        all
+    }
+
+    pub fn alarm_view(&self, id: Uuid) -> Option<crate::models::AlarmView> {
+        self.alarm_views().into_iter().find(|v| v.id == id)
+    }
+
+    pub fn try_save_alarm_view(&self, v: &mut crate::models::AlarmView) -> Result<(), String> {
+        v.modified = Utc::now();
+        self.upsert("alarm_views", "the alarm view", v.id, v)
+    }
+
+    pub fn try_delete_alarm_view(&self, id: Uuid) -> Result<(), String> {
+        self.delete("alarm_views", "the removal of the alarm view", id)
     }
 
     // ---------- maps

@@ -32,6 +32,7 @@ use crate::win;
 use crate::windows_login;
 
 mod alarms;
+mod alarmviews;
 mod alarmstats;
 mod assignees;
 mod archives;
@@ -3690,6 +3691,9 @@ pub fn routes() -> Router<App> {
         .route("/api/viewing/xprotect/views/{id}/move", post(viewing::move_xview))
         .route("/api/viewing/viewgroups", get(viewing::view_groups))
         .route("/api/viewing/viewgroups/{id}", delete(viewing::delete_view_group))
+        .route("/api/viewing/alarmviews", get(alarmviews::seen))
+        .route("/api/viewitems/alarmviews", get(alarmviews::list).post(alarmviews::create))
+        .route("/api/viewitems/alarmviews/{id}", get(alarmviews::one).put(alarmviews::change).delete(alarmviews::remove))
         .route("/api/viewing/dashboards", get(dashboards::seen))
         .route("/api/viewing/dashboards/{id}", get(dashboards::seen_one))
         .route("/api/viewitems/dashboards", get(dashboards::list).post(dashboards::create))
@@ -9458,6 +9462,251 @@ mod tests {
         let (status, changed) = ask(at, "GET", "/api/alarms/changes?since=2026-12-03T22:08:12.000Z", &me, "").await;
         let changed: Value = serde_json::from_str(&changed).unwrap_or(Value::Null);
         assert_eq!((status, changed["cursor"].as_str(), &changed["more"]), (200, Some("2026-12-03T22:08:14.000Z"), &json!(true)), "{changed}");
+    }
+
+    /// A Milestone with one alarm of `ALARM_DEF` that holds its state and who has it, and keeps every body sent.
+    /// `deaf`: per PATCH in turn, what of it is not taken ("state" or "who").
+    #[derive(Default)]
+    struct Ticket {
+        level: u64,
+        who: String,
+        deaf: Vec<&'static str>,
+        sent: Vec<Value>,
+        /// The next reading of the alarm says so and waits to be let go.
+        hold: Option<std::sync::mpsc::Receiver<()>>,
+        held: bool,
+    }
+
+    fn ticket_milestone() -> (String, Arc<Mutex<Ticket>>) {
+        let state = Arc::new(Mutex::new(Ticket { level: 1, ..Default::default() }));
+        let kept = state.clone();
+        let states = [(1, "s-new", "New"), (4, "s-ip", "In progress"), (9, "s-hold", "On hold"), (11, "s-closed", "Closed")];
+        let base = stand_in(move |head, body| {
+            let line = head.lines().next().unwrap_or("").to_string();
+            if line.contains("/connect/token") {
+                return (200, TOKEN.into());
+            }
+            let path = line.split(' ').nth(1).unwrap_or("").trim_start_matches("/api/rest/v1/").to_string();
+            let answer = |v: Value| (200, v.to_string());
+            let alarm = |t: &Ticket| {
+                let (_, id, name) = states.iter().find(|s| s.0 == t.level).copied().unwrap();
+                json!({ "id": ALARM1, "localId": 11, "name": "Door 11", "time": "2026-12-03T22:08:17.06Z", "lastUpdatedTime": "2026-12-03T22:08:11.063Z", "data": { "rules": [{ "id": ALARM_DEF.to_uppercase() }] },
+                    "priority": { "id": "p-high", "level": 1, "name": "High" }, "state": { "id": id, "level": t.level, "name": name }, "assignedTo": (!t.who.is_empty()).then(|| json!({ "displayName": t.who })) })
+            };
+            match path.as_str() {
+                "sites" => answer(json!({ "array": [{ "name": "stand-in", "version": "26.2" }] })),
+                "alarmStates" => answer(json!({ "array": states.iter().map(|(level, id, name)| json!({ "id": id, "level": level, "name": name })).collect::<Vec<_>>() })),
+                "alarmPriorities" => answer(json!({ "array": [{ "id": "p-high", "level": 1, "name": "High" }] })),
+                "alarmDefinitions?size=2000" => answer(json!({ "array": [] })),
+                "alarmCloseReasons" => answer(json!({ "data": { "enabled": false, "reasons": [] } })),
+                p if p.starts_with("alarms?state.level=lt:11&") => answer(json!({ "array": [alarm(&kept.lock().unwrap())], "_links": { "next": null } })),
+                p if p == format!("alarms/{ALARM1}?include=data") => {
+                    let hold = { let mut t = kept.lock().unwrap(); let hold = t.hold.take(); t.held |= hold.is_some(); hold };
+                    if let Some(hold) = hold {
+                        let _ = hold.recv_timeout(Duration::from_secs(10));
+                    }
+                    answer(json!({ "data": alarm(&kept.lock().unwrap()) }))
+                }
+                p if p == format!("alarms/{ALARM1}") && line.starts_with("PATCH ") => {
+                    let sent: Value = serde_json::from_str(body).unwrap();
+                    let mut t = kept.lock().unwrap();
+                    let deaf = t.deaf.get(t.sent.len()).copied().unwrap_or("");
+                    if deaf != "state" {
+                        t.level = states.iter().find(|s| sent["state"] == s.1).map_or(t.level, |s| s.0);
+                    }
+                    if let Some(who) = sent["assignedTo.displayName"].as_str().filter(|_| deaf != "who") {
+                        t.who = who.to_string();
+                    }
+                    t.sent.push(sent);
+                    (202, String::new())
+                }
+                _ => (404, String::new()),
+            }
+        });
+        (base, state)
+    }
+
+    const ANNA: &str = "anna ([basic]\\anna)";
+    const BEN: &str = "ben ([basic]\\ben)";
+
+    /// Sets where the alarm of the ticket stands and forgets what was sent.
+    fn stands(t: &Arc<Mutex<Ticket>>, level: u64, who: &str, deaf: &[&'static str]) {
+        let mut t = t.lock().unwrap();
+        (t.level, t.who, t.deaf) = (level, who.into(), deaf.to_vec());
+        t.sent.clear();
+    }
+
+    fn entries_of(app: &App, action: &str) -> Vec<(String, bool)> {
+        app.store.audit_page(action, 0, 20).0.into_iter().map(|a| (a.detail, a.success)).rev().collect()
+    }
+
+    async fn ticket_act(at: std::net::SocketAddr, user: &str, asked: Value) -> (u16, Value) {
+        let cookie = format!("oxc_session={user}");
+        let mut asked = asked;
+        asked["ids"] = json!([ALARM1]);
+        ask_json(at, "POST", "/api/alarms/act", &[("Cookie", &cookie), ("Content-Type", "application/json")], &asked.to_string()).await
+    }
+
+    #[tokio::test]
+    async fn an_alarm_accepted_is_in_progress_and_assigned_to_who_accepted_it() {
+        let (milestone, t) = ticket_milestone();
+        let (app, at) = served("alarm-accept", Some(&milestone), true).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept", "comment": "Mine" })).await.0, 200);
+        assert_eq!(t.lock().unwrap().sent, [json!({ "state": "s-ip", "priority": "p-high", "comment": "Mine", "assignedTo.displayName": ANNA, "reasonForClosing": null })]);
+        // Accepted again: it is so already, nothing is sent and nothing written down.
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept" })).await.0, 200);
+        assert_eq!(t.lock().unwrap().sent.len(), 1);
+        assert_eq!(entries_of(&app, "Alarm accepted"), [("11 Door 11: comment “Mine”".to_string(), true)]);
+        // Held with a comment, and resumed from On hold.
+        stands(&t, 4, ANNA, &[]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "hold", "comment": "Waiting" })).await.0, 200);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "acknowledge" })).await.0, 200);
+        let sent: Vec<(Value, Value)> = t.lock().unwrap().sent.iter().map(|b| (b["state"].clone(), b["comment"].clone())).collect();
+        assert_eq!(sent, [(json!("s-hold"), json!("Waiting")), (json!("s-ip"), Value::Null)]);
+    }
+
+    #[tokio::test]
+    async fn what_milestone_does_not_take_of_accepting_is_sent_once_more_and_said_as_it_is() {
+        let (milestone, t) = ticket_milestone();
+        let (app, at) = served("alarm-accept-half", Some(&milestone), true).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        // Only the state took: the assignee goes once more, without the comment a second time.
+        stands(&t, 1, "", &["who"]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept", "comment": "Mine" })).await.0, 200);
+        assert_eq!(t.lock().unwrap().sent[1], json!({ "state": "s-ip", "priority": "p-high", "comment": null, "assignedTo.displayName": ANNA, "reasonForClosing": null }));
+        // Only the assignee took: the state goes once more.
+        stands(&t, 1, "", &["state"]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept" })).await.0, 200);
+        assert_eq!(t.lock().unwrap().sent[1], json!({ "state": "s-ip", "priority": "p-high", "comment": null, "assignedTo.displayName": null, "reasonForClosing": null }));
+        // Not taken the second time either: said, and not sent a third time.
+        stands(&t, 1, "", &["who", "who"]);
+        let (status, said) = ticket_act(at, "anna", json!({ "action": "accept" })).await;
+        assert_eq!((status, said["error"].as_str()), (502, Some("The alarm is In progress, but Milestone did not assign it to you.")));
+        assert_eq!(t.lock().unwrap().sent.len(), 2);
+        assert_eq!(entries_of(&app, "Alarm accepted"), [("11 Door 11: comment “Mine”".to_string(), true), ("11 Door 11".to_string(), true), ("11 Door 11 (The alarm is In progress, but Milestone did not assign it to you)".to_string(), false)]);
+    }
+
+    #[tokio::test]
+    async fn an_alarm_somebody_else_has_is_accepted_only_when_taking_it_over_is_said() {
+        let (milestone, t) = ticket_milestone();
+        let (app, at) = served("alarm-take-over", Some(&milestone), true).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        stands(&t, 4, BEN, &[]);
+        let (status, said) = ticket_act(at, "anna", json!({ "action": "accept" })).await;
+        assert_eq!((status, said), (409, json!({ "error": "ben already has this alarm.", "takenBy": BEN })));
+        assert!(t.lock().unwrap().sent.is_empty());
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept", "takeOver": true })).await.0, 200);
+        assert_eq!(t.lock().unwrap().who, ANNA);
+        // A New alarm is free to take, whoever it was once assigned to; a closed one stays closed.
+        stands(&t, 1, BEN, &[]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept" })).await.0, 200);
+        stands(&t, 11, "", &[]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "accept", "takeOver": true })).await, (409, json!({ "error": "This alarm is closed." })));
+        assert!(t.lock().unwrap().sent.is_empty());
+        let from = format!("11 Door 11 from {BEN}");
+        assert_eq!(entries_of(&app, "Alarm accepted"), [(format!("{from} (ben already has this alarm)"), false), (from.clone(), true), (from, true), ("11 Door 11 (This alarm is closed)".to_string(), false)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn of_two_who_accept_one_alarm_at_the_same_moment_one_is_refused() {
+        let (milestone, t) = ticket_milestone();
+        let (app, at) = served("alarm-at-once", Some(&milestone), true).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        sign_in(&app, "ben", "ben", false, &milestone);
+        let (let_go, hold) = std::sync::mpsc::channel();
+        t.lock().unwrap().hold = Some(hold);
+        let first = tokio::spawn(async move { ticket_act(at, "anna", json!({ "action": "accept" })).await });
+        for _ in 0..500 {
+            if t.lock().unwrap().held {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(t.lock().unwrap().held, "the first request reads the alarm");
+        let (status, said) = ticket_act(at, "ben", json!({ "action": "accept" })).await;
+        assert_eq!((status, said["error"].as_str()), (409, Some("Somebody is changing this alarm right now. Look at it again in a moment.")));
+        let_go.send(()).unwrap();
+        assert_eq!(first.await.unwrap().0, 200);
+        // Afterwards the second sees who has it.
+        assert_eq!(ticket_act(at, "ben", json!({ "action": "accept" })).await.1["error"], "anna already has this alarm.");
+        assert_eq!(t.lock().unwrap().sent.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_alarm_is_given_back_by_who_has_it_or_by_an_administrator_only() {
+        let (milestone, t) = ticket_milestone();
+        let (app, at) = served("alarm-give-back", Some(&milestone), true).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        sign_in(&app, "ben", "ben", false, &milestone);
+        stands(&t, 4, ANNA, &[]);
+        assert_eq!(ticket_act(at, "ben", json!({ "action": "giveback" })).await, (403, json!({ "error": "Only anna or an administrator can give this alarm back." })));
+        assert!(t.lock().unwrap().sent.is_empty());
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "giveback", "comment": "Not me" })).await.0, 200);
+        assert_eq!(t.lock().unwrap().sent, [json!({ "state": "s-new", "priority": "p-high", "comment": "Not me", "assignedTo.displayName": "", "reasonForClosing": null })]);
+        // An administrator gives back somebody else's, and without a comment none is made up.
+        stands(&t, 9, BEN, &[]);
+        assert_eq!(ticket_act(at, "tok", json!({ "action": "giveback" })).await.0, 200);
+        assert_eq!(t.lock().unwrap().sent[0]["comment"], Value::Null);
+        // Held by nobody: only an administrator.
+        stands(&t, 9, "", &[]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "giveback" })).await.1["error"], "This alarm is assigned to nobody. Only an administrator can give it back.");
+        // Milestone keeps the state: said, after the one further try.
+        stands(&t, 4, ANNA, &["state", "state"]);
+        assert_eq!(ticket_act(at, "anna", json!({ "action": "giveback" })).await.1["error"], "Nobody has the alarm any more, but Milestone did not set it back to New.");
+        assert_eq!(t.lock().unwrap().sent.len(), 2);
+        let ok: Vec<bool> = entries_of(&app, "Alarm given back").into_iter().map(|e| e.1).collect();
+        assert_eq!(ok, [false, true, true, false, false]);
+    }
+
+    #[tokio::test]
+    async fn the_alarm_list_names_the_definition_of_each_alarm_and_whether_it_is_mine() {
+        let (milestone, t) = ticket_milestone();
+        let (app, at) = served("alarm-mine", Some(&milestone), true).await;
+        sign_in(&app, "anna", "anna", false, &milestone);
+        sign_in(&app, "ben", "ben", false, &milestone);
+        stands(&t, 4, "Anna ([basic]\\Anna)", &[]);
+        for (user, mine) in [("anna", true), ("ben", false)] {
+            let (status, list) = ask_json(at, "GET", "/api/alarms", &[("Cookie", &format!("oxc_session={user}"))], "").await;
+            assert_eq!((status, &list["alarms"][0]["definition"], &list["alarms"][0]["mine"]), (200, &json!(ALARM_DEF), &json!(mine)), "{list}");
+        }
+    }
+
+    #[tokio::test]
+    async fn alarm_views_are_made_by_administrators_seen_by_their_roles_and_audited() {
+        let (base, milestone) = views_milestone();
+        let (app, at) = served("alarm-views", Some(&base), true).await;
+        sign_in(&app, "anna", "anna", false, &base);
+        let admin = [("Cookie", "oxc_session=tok"), ("Content-Type", "application/json")];
+        let anna = [("Cookie", "oxc_session=anna"), ("Content-Type", "application/json")];
+        let all = "/api/viewitems/alarmviews";
+        let one = |id: &Value| format!("/api/viewitems/alarmviews/{}", id.as_str().unwrap());
+        let gates = json!({ "name": "Gates", "roles": [XV_GUARDS.to_uppercase()], "order": "newest", "allDefinitions": false, "definitions": [ALARM_DEF] });
+        // Not for who is no administrator, reading included.
+        assert_eq!(ask(at, "GET", all, &anna, "").await, (403, ADMIN_ONLY.into()));
+        assert_eq!(ask(at, "POST", all, &anna, &gates.to_string()).await, (403, ADMIN_ONLY.into()));
+        let (status, made) = ask_json(at, "POST", all, &admin, &gates.to_string()).await;
+        assert_eq!((status, &made["roles"], &made["order"], &made["placing"], &made["grid"]), (200, &json!([XV_GUARDS]), &json!("newest"), &json!("calm"), &json!(4)), "{made}");
+        assert_eq!(ask(at, "POST", all, &admin, &json!({ "name": "gates" }).to_string()).await, (409, "An alarm view named “gates” exists already.".into()));
+        let (_, night) = ask_json(at, "POST", all, &admin, &json!({ "name": "Night" }).to_string()).await;
+        // A user sees the views of their roles with the settings of the wall, an administrator every one.
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/alarmviews", &anna, "").await;
+        assert_eq!(seen, json!({ "items": [{ "id": made["id"], "name": "Gates", "order": "newest", "placing": "calm", "allDefinitions": false, "definitions": [ALARM_DEF], "grid": 4 }] }));
+        let (_, seen) = ask_json(at, "GET", "/api/viewing/alarmviews", &admin, "").await;
+        assert_eq!(seen["items"].as_array().unwrap().len(), 2);
+        // Changed: by what the page read, never over somebody else's change.
+        let (status, changed) = ask_json(at, "PUT", &one(&made["id"]), &admin, &json!({ "placing": "instant", "grid": 2, "allDefinitions": true, "modified": made["modified"] }).to_string()).await;
+        assert_eq!((status, &changed["definitions"], &changed["order"]), (200, &json!([]), &json!("newest")), "{changed}");
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "Back", "modified": made["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask(at, "PUT", &one(&made["id"]), &admin, &json!({ "name": "NIGHT", "modified": changed["modified"] }).to_string()).await.0, 409);
+        assert_eq!(ask_json(at, "GET", &one(&made["id"]), &admin, "").await.1["alarmView"], changed);
+        assert_eq!(ask(at, "DELETE", &one(&night["id"]), &admin, "").await.0, 200);
+        assert_eq!(ask(at, "DELETE", &one(&night["id"]), &admin, "").await.0, 404);
+        assert!(milestone.lock().unwrap().sent.is_empty(), "nothing of an alarm view is written to Milestone");
+        let audit: Vec<(String, String, bool)> = app.store.audit_page("Alarm view", 0, 20).0.into_iter().map(|a| (a.action, a.detail, a.success)).rev().collect();
+        assert_eq!(audit.iter().map(|(a, _, ok)| (a.as_str(), *ok)).collect::<Vec<_>>(), [("Alarm view created", true), ("Alarm view created", false), ("Alarm view created", true), ("Alarm view changed", true), ("Alarm view changed", false), ("Alarm view changed", false), ("Alarm view deleted", true)], "{audit:?}");
+        assert_eq!(audit[0].1, "Gates: seen by Guards; newest first, new alarms wait while I work, 1 alarm definition, grid up to 4×4");
+        assert_eq!(audit[3].1, "Gates: new alarms: \"new alarms wait while I work\" -> \"new alarms come in at once\"; largest grid: \"4\" -> \"2\"; alarm definitions: \"1 alarm definition\" -> \"all alarm definitions\"");
     }
 
     #[tokio::test]
