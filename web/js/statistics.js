@@ -174,8 +174,9 @@ const lasted = (ms) => {
 };
 
 /**
- * When a camera was offline: a strip of the range with each outage on it, and how many began in each hour of the day
- * (in the time of this browser), so that one that fails at the same hour shows. `one` is the camera as the service answers it.
+ * When a camera was offline: how many outages began in each hour of the day (in the time of this browser), so that one
+ * that fails at the same hour shows; no strip of the range above it (owner, 2026-12-23). `one` is the camera as the
+ * service answers it.
  */
 function outageCard(one) {
   const spans = one.outages || [];
@@ -184,9 +185,6 @@ function outageCard(one) {
   if (!spans.length || !(to > from)) return card('Outages', share, h('p', { class: 'sec st-none' }, 'No outage in this range.'));
   const total = spans.reduce((sum, [a, b]) => sum + (b - a), 0);
   const longest = spans.reduce((m, x) => (x[1] - x[0] > m[1] - m[0] ? x : m));
-  const tip = ([a, b]) => `${when(a)} to ${b >= to ? 'now, still offline' : when(b)} · ${lasted(b - a)}`;
-  const strip = h('div', { class: 'st-strip', role: 'img', 'aria-label': `${plural(spans.length, 'outage')}, ${lasted(total)} offline in all` },
-    spans.map((x) => h('i', { style: `left:${(((x[0] - from) / (to - from)) * 100).toFixed(3)}%;width:${(((x[1] - x[0]) / (to - from)) * 100).toFixed(3)}%`, 'data-tip': tip(x) })));
   const hours = Array(24).fill(0);
   for (const [a] of spans) if (a > from) hours[new Date(a).getHours()] += 1; // one that began before the range has no hour here
   const most = Math.max(1, ...hours);
@@ -194,7 +192,6 @@ function outageCard(one) {
     hours.map((n, hr) => h('div', { class: 'st-hour', 'data-tip': `${String(hr).padStart(2, '0')}:00 to ${String(hr).padStart(2, '0')}:59 · ${plural(n, 'outage')}` },
       h('i', { style: `height:${n ? Math.max(6, (n / most) * 100) : 0}%` }, n ? h('b', {}, String(n)) : null), h('small', {}, hr % 3 === 0 ? String(hr).padStart(2, '0') : ''))));
   return card('Outages', [share, `${plural(spans.length, 'outage')}${one.outagesCut ? ' (the newest)' : ''}`, `${lasted(total)} offline in all`, `longest ${lasted(longest[1] - longest[0])}, from ${when(longest[0])}`].filter(Boolean).join(' · '),
-    h('div', { class: 'st-ends sec' }, h('span', {}, when(from)), h('span', {}, when(to))), strip,
     h('h3', { class: 'cap st-sub' }, 'By the hour of the day they began'), bars);
 }
 
