@@ -79,6 +79,26 @@ Maps are always seen from straight above: the tilted 3D view that OpenFreeMap sh
 The server comes without any promise that it stays reachable. For a system that depends on its maps use a provider that
 gives one, or a server of your own.
 
+## Other public servers, as examples
+
+These are servers many people use. OpenXClient has no agreement with any of them and none is part of it: **each has
+terms of its own, which decide whether you may use it, for what and how much. Read them first**, and write the
+attribution they ask for into the entry. Choose **Own server with raster tiles** and enter the address as it is
+written here, with `{z}`, `{x}` and `{y}`.
+
+| Map | Tile address | Attribution | Terms |
+| --- | --- | --- | --- |
+| Satellite pictures (Esri World Imagery) | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` | `Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community` | [World Imagery](https://goto.arcgisonline.com/maps/World_Imagery): Esri's terms of use say whether an ArcGIS account is needed for your use. |
+| Dark streets (CARTO Dark Matter) | `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png?key={key}` | `© OpenStreetMap contributors, © CARTO` | [CARTO basemaps](https://docs.carto.com/faqs/carto-basemaps): needs a key, free up to a number of requests a month. |
+| Light streets (CARTO Voyager) | `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key={key}` | `© OpenStreetMap contributors, © CARTO` | as above |
+
+- In the address of Esri `{y}` comes before `{x}`.
+- CARTO serves these tiles only with a key: without one every tile is a grey picture that says "API KEY REQUIRED".
+  Ask CARTO for a key, leave `{key}` in the address as it is and type the key into the field **Key**: the service
+  puts it in, and no browser sees it.
+- A server that changes its address or its terms shows as a map without ground, or with a notice in the tiles. The
+  cameras stay on the map; choose another base map.
+
 ## What the service keeps
 
 Nothing. Each tile is fetched when your browser asks for it and passed on; the service stores no tile and fetches no
