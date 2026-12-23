@@ -231,11 +231,11 @@ Rules and alarm definitions in detail:
 - **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
   chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
   and red always have the warning icon and words or the figure beside them.
-- **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the An entry may carry `hint`, a second, quieter line that says what it is (the measures of Statistics).
+- **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the
   title only names the menu for a screen reader), 13 px entries 30 px high, an icon column of 20 px only
   when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does
   the same in grey on the right only where that key does exactly that entry (`keyed` in `tree.js`), lines
-  between groups and before what deletes, disabled entries passed over by the keys, an arrow for a submenu. Over an
+  between groups and before what deletes, disabled entries passed over by the keys, an arrow for a submenu. An entry may carry `hint`, a second, quieter line that says what it is (the measures of Statistics). Over an
   open dialog the menu lies in that dialog, and Escape closes the menu only.
 - **A user's warning** is said on the user's row and under **Security › Warnings** (on top of Security, only while there
   is one); folded groups and roles do not repeat it (owner's decision). An administrator dismisses it (user's page, menus, "Dismiss all…" on the list after a question); it is gone for all of them until the user gets another role. Other problems (servers, cameras) are still
