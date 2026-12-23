@@ -165,6 +165,39 @@ function chart(t, lines, { fmt = num, height = 170, step = false, most = null, l
 const card = (title, sub, ...kids) => h('section', { class: 'st-card' }, h('header', {}, h('h2', { class: 'cap' }, title), sub ? h('span', { class: 'sec' }, sub) : null), ...kids);
 const figure = (label, value, unit, state) => h('div', { class: 'st-fig' }, h('div', { class: 'sec' }, label), h('div', { class: 'st-num' }, h('b', {}, value), unit ? h('small', {}, unit) : null), h('div', { class: 'st-state' }, state));
 
+/** How long something lasted, in the two largest units: "45 s", "12 min", "3 h 5 min", "2 d 4 h". */
+const lasted = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const [d, hr, min] = [Math.floor(s / 86400), Math.floor((s % 86400) / 3600), Math.floor((s % 3600) / 60)];
+  return d ? `${d} d${hr ? ` ${hr} h` : ''}` : hr ? `${hr} h${min ? ` ${min} min` : ''}` : `${min} min`;
+};
+
+/**
+ * When a camera was offline: a strip of the range with each outage on it, and how many began in each hour of the day
+ * (in the time of this browser), so that one that fails at the same hour shows. `one` is the camera as the service answers it.
+ */
+function outageCard(one) {
+  const spans = one.outages || [];
+  const [from, to] = one.range || [0, 0];
+  const share = one.online === null || one.online === undefined ? '' : `online ${num(one.online, 1)} % of the time`;
+  if (!spans.length || !(to > from)) return card('Outages', share, h('p', { class: 'sec st-none' }, 'No outage in this range.'));
+  const total = spans.reduce((sum, [a, b]) => sum + (b - a), 0);
+  const longest = spans.reduce((m, x) => (x[1] - x[0] > m[1] - m[0] ? x : m));
+  const tip = ([a, b]) => `${when(a)} to ${b >= to ? 'now, still offline' : when(b)} · ${lasted(b - a)}`;
+  const strip = h('div', { class: 'st-strip', role: 'img', 'aria-label': `${plural(spans.length, 'outage')}, ${lasted(total)} offline in all` },
+    spans.map((x) => h('i', { style: `left:${(((x[0] - from) / (to - from)) * 100).toFixed(3)}%;width:${(((x[1] - x[0]) / (to - from)) * 100).toFixed(3)}%`, 'data-tip': tip(x) })));
+  const hours = Array(24).fill(0);
+  for (const [a] of spans) if (a > from) hours[new Date(a).getHours()] += 1; // one that began before the range has no hour here
+  const most = Math.max(1, ...hours);
+  const bars = h('div', { class: 'st-hours', role: 'img', 'aria-label': 'Outages by the hour of the day they began' },
+    hours.map((n, hr) => h('div', { class: 'st-hour', 'data-tip': `${String(hr).padStart(2, '0')}:00 to ${String(hr).padStart(2, '0')}:59 · ${plural(n, 'outage')}` },
+      h('i', { style: `height:${n ? Math.max(6, (n / most) * 100) : 0}%` }, n ? h('b', {}, String(n)) : null), h('small', {}, hr % 3 === 0 ? String(hr).padStart(2, '0') : ''))));
+  return card('Outages', [share, `${plural(spans.length, 'outage')}${one.outagesCut ? ' (the newest)' : ''}`, `${lasted(total)} offline in all`, `longest ${lasted(longest[1] - longest[0])}, from ${when(longest[0])}`].filter(Boolean).join(' · '),
+    h('div', { class: 'st-ends sec' }, h('span', {}, when(from)), h('span', {}, when(to))), strip,
+    h('h3', { class: 'cap st-sub' }, 'By the hour of the day they began'), bars);
+}
+
 // ---------- the page
 
 export function statisticsPage(main, { chrome }) {
@@ -257,6 +290,7 @@ export function statisticsPage(main, { chrome }) {
       const coarse = Math.max(0, Math.ceil(300 / (got.step || 300)) - 1); // a single camera is written every 5 minutes
       const add = (c) => { mine.push(c); return c.el; };
       fill(box,
+        outageCard(one),
         card('Frames a second', 'what came and what the camera was asked for', add(chart(t, [{ name: 'Received', values: one.fps }, { name: 'Asked for', values: one.asked }], { fmt: fps, join: coarse }))),
         card('Bit rate per stream', null, one.streams.length ? add(chart(t, one.streams.slice(0, 4).map((x) => ({ name: x.name, values: x.bps })), { fmt: rate, join: coarse })) : h('ak-empty', { heading: 'No stream figures in this range' })));
       mine.forEach((c) => c.draw());

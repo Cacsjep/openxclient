@@ -1703,6 +1703,17 @@
   .st-grid.st-one { grid-template-columns: minmax(0, 1fr); }
   dialog.ak-dialog:has(.st-one) { width: min(960px, calc(100vw - 32px)); max-width: none; }
   .st-card { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--group); }
+  /* The outages of a camera: a strip of the range, and bars of the 24 hours of the day. */
+  .st-ends { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .st-strip { position: relative; height: 22px; border-radius: 6px; background: color-mix(in srgb, var(--st-3) 30%, transparent); overflow: hidden; }
+  .st-strip i { position: absolute; top: 0; bottom: 0; min-width: 2px; background: var(--red); }
+  .st-sub { margin: 14px 0 22px; padding: 0; font-size: 12px; }
+  .st-hours { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; height: 110px; }
+  .st-hour { display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; height: 100%; }
+  .st-hour i { position: relative; display: block; border-radius: 3px 3px 0 0; background: var(--st-2); }
+  .st-hour i b { position: absolute; left: 0; right: 0; top: -15px; font: inherit; font-size: 11px; font-style: normal; text-align: center; color: var(--sec); }
+  .st-hour small { flex: none; height: 16px; border-top: 1px solid color-mix(in srgb, var(--text) 14%, transparent); font-size: 11px; text-align: center; color: var(--sec); }
+  .st-none { margin: 4px 0 0; }
   .st-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; } .st-card > header .cap { margin: 0; padding: 0; font-size: 13px; } .st-card > header .sec { font-size: 12px; }
   .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table), .st-which { grid-column: 1 / -1; }
   .st-which { display: flex; align-items: center; gap: 12px; padding: 4px 2px 0; } .st-which .title { font-weight: 600; } .st-pick { width: 260px; }

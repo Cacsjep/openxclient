@@ -1139,6 +1139,31 @@ fn shares(changes: &[(i64, String)], from: i64, to: i64) -> (f64, f64, u32) {
     (on, known, lost)
 }
 
+/// The outages of a camera's dialog at most; the newest are kept.
+const OUTAGES_AT_MOST: usize = 2000;
+
+/// When within [from, to) an entity was offline: [start, end) of each time, in order, and whether older ones were
+/// left out. Changes that say offline again (after a time nothing was known) go on with the same outage.
+fn outages(changes: &[(i64, String)], from: i64, to: i64) -> (Vec<(i64, i64)>, bool) {
+    let mut out: Vec<(i64, i64)> = vec![];
+    for (at, (t, v)) in changes.iter().enumerate() {
+        let start = (*t).max(from);
+        let end = changes.get(at + 1).map_or(to, |(n, _)| *n).min(to);
+        if v != "off" || end <= start {
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            _ => out.push((start, end)),
+        }
+    }
+    let cut = out.len() > OUTAGES_AT_MOST;
+    if cut {
+        out.drain(..out.len() - OUTAGES_AT_MOST);
+    }
+    (out, cut)
+}
+
 fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Value> {
     // One camera for its dialog: its curves alone, without the table of all.
     if let Some(id) = chosen {
@@ -1155,6 +1180,17 @@ fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Va
             "asked": frame.line(&rows_of(c, frame, &format!("cam:{id}.asked"))?, |r| Some(r.v)),
             "streams": streams,
         });
+        // When it was offline, for the strip and the hours of the day (the page counts the hours, in its own time zone).
+        let end = frame.to.min(chrono::Utc::now().timestamp());
+        let key = format!("cam:{id}");
+        let changes = Statistics::states_of(c, &key, frame.from, frame.to)?.into_iter().find(|(k, _, _)| *k == key).map(|e| e.2).unwrap_or_default();
+        let (on, known, _) = shares(&changes, frame.from, end);
+        let (spans, cut) = outages(&changes, frame.from, end);
+        let mut one = one;
+        one["online"] = json!((known > 0.0).then(|| (on / known * 1000.0).round() / 10.0));
+        one["outages"] = json!(spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>());
+        one["outagesCut"] = json!(cut);
+        one["range"] = json!([frame.from * 1000, end * 1000]);
         return Ok(json!({ "chosen": one }));
     }
     let alive = rows_of(c, frame, "svc.people")?;
@@ -1653,6 +1689,14 @@ mod tests {
         let changes = vec![(0, "on".to_string()), (100, "off".to_string()), (150, "on".to_string()), (200, "gone".to_string())];
         let (on, known, lost) = shares(&changes, 50, 300);
         assert_eq!((on, known, lost), (100.0, 150.0, 1));
+        // The same changes as outages: only the time offline, cut to the range.
+        let s = |v: &str| v.to_string();
+        let seen = vec![(0, s("off")), (100, s("on")), (200, s("off")), (250, s("off")), (300, s("unl")), (400, s("off"))];
+        assert_eq!(outages(&seen, 50, 1000), (vec![(50, 100), (200, 300), (400, 1000)], false));
+        assert_eq!(outages(&seen, 100, 200), (vec![], false));
+        let many: Vec<(i64, String)> = (0..2 * (OUTAGES_AT_MOST as i64 + 5)).map(|i| (i * 10, s(if i % 2 == 0 { "off" } else { "on" }))).collect();
+        let (kept, cut) = outages(&many, 0, i64::MAX);
+        assert!(cut && kept.len() == OUTAGES_AT_MOST && kept.last() == Some(&((2 * (OUTAGES_AT_MOST as i64 + 5) - 2) * 10, (2 * (OUTAGES_AT_MOST as i64 + 5) - 1) * 10)));
     }
 
     #[test]

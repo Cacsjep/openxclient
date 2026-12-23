@@ -10,10 +10,12 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 ### Added
 
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
+- **Outages of a camera**: The statistics of a camera show when it was offline and at which hours of the day it fails.
 
 ### Fixed
 
 - **Camera lists sorted over all pages**: Sorting the cameras of a recording server or of the Overview by a column orders all of them, not only the page shown, and cameras without a value stay at the end.
+- **Mobile users of an http mobile server**: The users of a mobile server that answers over http only are shown.
 - **Maps moved quickly**: A map that is moved and zoomed without a rest no longer stops with “Too many requests”.
 
 ## [1.2.1] - 2026-12-23
