@@ -8,7 +8,7 @@ import { S, onReset, can } from './state.js';
 import { pager, menuAt, shareBar, sortable } from './ui.js';
 import { go } from './nav.js';
 import { deviceLicences } from './licenses.js';
-import { liveTiles, openLive, stateWord, asShown, setStarting } from './live.js';
+import { liveTiles, stateWord, asShown, setStarting } from './live.js';
 import { serversData, reachOf, standInFor } from './servers.js';
 
 export const EVERY = 5000;
@@ -270,7 +270,10 @@ function sourceBanners(s) {
 /** Why a camera is not online, in words; nothing for one that is, and for one switched off (its state says it). */
 const whyOf = (row) => { const why = row.state === 'online' ? '' : asShown(row).reason || ''; return /^disabled$/i.test(why) ? '' : why; };
 
-/** The cameras as a table, for those who want the figures. A press on a row opens the camera large. */
+/** The cameras as a table, for those who want the figures. A press on a row opens the camera's settings. */
+/** Opens a camera's settings, in the tree under its recording server. `row` is its status row. */
+const openCamera = (row) => { if (row?.id && row.recorderId) go(`status/recorder:${row.recorderId}/cam:${row.id}`); };
+
 function deviceTable(withRecorder) {
   const table = h('ak-table', { density: 'compact', empty: 'No camera matches', label: 'Cameras', selectable: true, class: 'devices' });
   table.columns = [
@@ -342,7 +345,8 @@ function deviceTable(withRecorder) {
   };
   /** The order to ask the service for: the column that is chosen, a minus in front downwards. */
   table.sortParam = () => encodeURIComponent(table.getAttribute('sort') || 'name');
-  table.addEventListener('rowclick', (e) => openLive(e.detail));
+  // A press opens the camera's settings, not its picture (owner, 2026-12-23).
+  table.addEventListener('rowclick', (e) => openCamera(e.detail));
   // The column it is sorted by is kept in this browser, as that of the plain tables (`sortable`).
   const store = 'oxc.sort.cameras.recorder';
   if (kept(store)) table.setAttribute('sort', kept(store));
@@ -736,7 +740,7 @@ export function cameraWall(main, rowsOf, none = 'No cameras here', o = {}) {
 
   /** The tiles follow the rows: one that stays keeps its picture and is only told its new state. */
   function showTiles(rows) {
-    liveTiles({ tiles, grid, rows, columns: Math.sqrt(take), into: body });
+    liveTiles({ tiles, grid, rows, columns: Math.sqrt(take), into: body, open: openCamera });
   }
 
   function showRows(r) {

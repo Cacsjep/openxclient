@@ -63,8 +63,8 @@ Limits:
 
 ## Mobile users
 
-For administrators only, while somebody uses the mobile app or the Web Client: one row per user with the
-bandwidth out and in, and the mobile server's name when there are several. Press a row to open the
+For administrators only, while somebody uses the mobile app or the Web Client: one row per user with their name, the
+bit rate that goes out to them and over how many connections, and the mobile server's name when there are several. Press a row to open the
 [mobile server](../servers/#mobile-servers). Nobody: one line that says so.
 
 ## Cameras

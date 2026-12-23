@@ -684,15 +684,17 @@ function mobileStatus(id) {
     if (!r) return fill(el, h('ak-empty', { kind: 'loading', heading: 'Asking the mobile server' }));
     if (r.error) return fill(el, h('ak-banner', { kind: 'bad' }, r.error));
     const st = r.status;
+    // One bit rate, what goes out to the app (`OutBand`): what the mobile server calls in was the same figure for a
+    // transcoded stream and next to nothing for a direct one [M] 2026 R2, so it told nothing more (owner, 2026-12-23).
     const users = [...st.users].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     // A round that came without names (6.10): users are numbered in the mobile server's order.
     const name = (u) => u.name || `User ${st.users.indexOf(u) + 1}`;
-    const streams = users.flatMap((u) => u.connections.map((c) => [name(u), c.camera || '–', c.kind, c.data, c.stream, kbit(c.bytesIn), kbit(c.bytesOut), c.fps === null || c.fps === undefined ? '–' : [`${Math.round(c.fps * 10) / 10}`, c.fps]]));
-    fill(el, r.warning ? h('ak-banner', { kind: 'warn' }, r.warning) : null, cards(section('Mobile server', fact('Version', st.version), fact('Up since', st.upSince ? when(st.upSince) : null), fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Threads', st.threads), fact('Hardware-accelerated streams', st.hwAccelerated), fact('Read', when(r.at)))),
+    const streams = users.flatMap((u) => u.connections.map((c) => [name(u), c.camera || '–', c.kind, c.data, c.stream, kbit(c.bytesOut), c.fps === null || c.fps === undefined ? '–' : [`${Math.round(c.fps * 10) / 10}`, c.fps]]));
+    fill(el, r.warning ? h('ak-banner', { kind: 'warn' }, r.warning) : null, cards(section('Mobile server', fact('CPU', st.cpu === null || st.cpu === undefined ? null : `${Math.round(st.cpu)} %`), fact('Read', when(r.at)))),
       h('div', { class: 'cap' }, 'Users'),
-      users.length ? mobileTable('Users', 'mobile.users', ['Name', 'State', 'Connections', 'In', 'Out'], users.map((u) => [name(u), stateWords(u.state), [String(u.connections.length), u.connections.length], [bitrate(u.bytesIn), u.bytesIn], [bitrate(u.bytesOut), u.bytesOut]])) : h('ak-empty', { heading: 'Nobody uses the mobile app now' }),
+      users.length ? mobileTable('Users', 'mobile.users', ['Name', 'State', 'Connections', 'Bit rate'], users.map((u) => [name(u), stateWords(u.state), [String(u.connections.length), u.connections.length], [bitrate(u.bytesOut), u.bytesOut]])) : h('ak-empty', { heading: 'Nobody uses the mobile app now' }),
       h('div', { class: 'cap' }, 'Connections'),
-      streams.length ? mobileTable('Connections', 'mobile.connections', ['User', 'Camera', 'Kind', 'Data', 'Stream', 'In', 'Out', 'FPS'], streams) : h('ak-empty', { heading: 'No connections' }),
+      streams.length ? mobileTable('Connections', 'mobile.connections', ['User', 'Camera', 'Kind', 'Data', 'Stream', 'Bit rate', 'FPS'], streams) : h('ak-empty', { heading: 'No connections' }),
       st.cut ? h('ak-banner', { kind: 'warn' }, 'The mobile server named more users or connections than are shown.') : null);
   };
   const read = async () => {

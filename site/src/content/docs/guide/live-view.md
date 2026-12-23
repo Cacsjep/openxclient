@@ -9,7 +9,8 @@ The Configuration shows cameras live wherever it shows cameras, so you see what 
 - on the page of a **hardware**: all its cameras,
 - on the page of a **camera**: that camera, large.
 
-Press a tile, or a camera in a list, to open it large; **Esc** closes it. The large picture has two buttons
+On the page of a recording server and of a camera group, a press on a tile or on a camera in the list opens that
+camera's settings. On the page of a hardware, a press on a tile opens it large; **Esc** closes it. The large picture has two buttons
 that open the camera in a tab of the [Viewing mode](../../viewing/views/): **Open as archive tab** for its recordings with the timeline,
 **Open as live tab** for snapshots, PTZ and views. Without the right to play back, both open it live.
 

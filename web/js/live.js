@@ -288,10 +288,11 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   if (tile && open) {
     el.tabIndex = 0;
     el.setAttribute('role', 'button');
-    el.setAttribute('aria-label', `${name}: show large`);
+    el.setAttribute('aria-label', typeof open === 'function' ? `${name}: open` : `${name}: show large`);
     el.classList.add('opens');
     const large = () => {
       if (dead) return;
+      if (typeof open === 'function') { open(row); return; } // the page says where a press goes (a camera's settings)
       pause('held', true);
       openLive({ ...row, id: cameraId, name: label.textContent }, { onClose: () => pause('held', false), poster: hasPic ? canvas : null });
     };
@@ -881,7 +882,7 @@ let shut = null;
  * A grid of live tiles that follows its rows, `tiles` (camera id: its view) being what it shows: a camera that stays
  * keeps its picture and is only told its new state. The grid goes `into` its place when it is not on the page.
  */
-export function liveTiles({ tiles, grid, rows, columns, into }) {
+export function liveTiles({ tiles, grid, rows, columns, into, open = true }) {
   const ids = new Set(rows.map((r) => r.id));
   for (const [key, v] of tiles) if (!ids.has(key)) { v.destroy(); tiles.delete(key); }
   const fresh = [];
@@ -890,7 +891,7 @@ export function liveTiles({ tiles, grid, rows, columns, into }) {
     let v = tiles.get(r.id);
     if (v) v.setState(r);
     else {
-      v = liveView({ cameraId: r.id, name: r.name, size: 'tile', state: r });
+      v = liveView({ cameraId: r.id, name: r.name, size: 'tile', state: r, open: typeof open === 'function' ? () => open(r) : open });
       tiles.set(r.id, v);
       fresh.push(v);
     }

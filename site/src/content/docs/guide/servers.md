@@ -161,10 +161,10 @@ server are never shown and not changed here.
 **Video Push** has the switch and shows the number of channels. Channels are added, changed and removed in
 Management Client.
 
-**Status** (administrators only) is what the mobile server says of itself: its version, since when it runs, its
-CPU load, its threads and hardware-accelerated streams. Below it the users of the mobile app and the Web Client
-now, each with their state, number of connections and the bandwidth in and out, and their connections: live,
-playback or upload, video or audio, the bandwidth and the frame rate. It is read every 15 seconds
+**Status** (administrators only) is what the mobile server says of itself: its
+CPU load. Below it the users of the mobile app and the Web Client
+now, each with their state, number of connections and the bit rate that goes out to them, and their connections:
+the camera, live, playback or upload, video or audio, the bit rate and the frame rate. It is read every 15 seconds
 while the tab shows. The users are shown with their names; one is numbered instead (User 1) for the moment
 when the mobile server gave no name.
 
