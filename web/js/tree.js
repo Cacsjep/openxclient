@@ -40,7 +40,8 @@ const SHORT = { rx: 'Rules' }; // the words under the rail buttons, where the ar
 /** Whether an area has a page of its own: all but the Overview, and System only for administrators (its pages are theirs). */
 const hasPage = (key) => key !== 'overview' && (key !== 'system' || !!S.admin);
 let unfolded = false; // the tree shows beside the Overview: its search button or Ctrl+F was pressed
-const onOverview = () => current === 'overview' || current === 'status';
+// Statistics are opened from the Overview and belong to it: its button stays marked and the tree stays folded.
+const onOverview = () => current === 'overview' || current === 'status' || current === 'statistics';
 
 const userTip = (u) => [u.account, u.kind !== 'Windows' && isDisabled(u.sid) ? 'Deactivated: cannot sign in to Milestone' : null, rolesOf(u.sid).length ? `Roles: ${rolesOf(u.sid).join(', ')}` : 'No roles', ...warningsOf(u.sid).map((w) => `⚠ ${w.text}`)].filter(Boolean).join('\n');
 
