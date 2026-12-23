@@ -6194,9 +6194,9 @@ mod tests {
         let (status, read, _) = ask_cookie(at, "GET", "/api/statistics/service", &admin, "").await;
         assert_eq!((status, &read["empty"]), (200, &json!(true)), "{read}");
         let now = chrono::Utc::now().timestamp();
-        app.statistics.write(now - now % 30 - 60, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: true, val: Val::Gauge(3.0) }], states: None });
+        app.statistics.write(now - now % 30 - 60, Sample { points: vec![Point { key: "svc.people".into(), label: String::new(), fine: true, val: Val::Gauge(3.0) }, Point { key: "svc.live".into(), label: String::new(), fine: true, val: Val::Gauge(2.0) }], states: None });
         let (status, read, _) = ask_cookie(at, "GET", &format!("/api/statistics/service?from={}&to={}", (now - 3600) * 1000, now * 1000), &admin, "").await;
-        assert_eq!((status, &read["figures"]["people"]), (200, &json!(3.0)), "{read}");
+        assert!(status == 200 && read["viewing"]["live"].as_array().is_some_and(|l| l.contains(&json!(2.0))), "{read}");
         assert_eq!(ask(at, "GET", "/api/statistics/nothing", &admin, "").await.0, 400);
         assert_eq!(ask(at, "GET", "/api/statistics/service?from=NaN", &admin, "").await.0, 400, "a half-typed range is no range");
         // A size out of bounds is refused, and said in Activity.

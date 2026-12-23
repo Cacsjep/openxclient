@@ -804,12 +804,6 @@ impl SysStatus {
         Some(Sampled { recorders, cameras })
     }
 
-    /// The room the recordings of each camera take, by its id in small letters: those whose recording server says it now.
-    pub fn used_space(&self) -> HashMap<String, u64> {
-        let inner = self.inner.lock().unwrap();
-        inner.cameras.iter().filter_map(|c| Some((c.id.to_lowercase(), inner.row(c).used_bytes?))).collect()
-    }
-
     /// What `GET /api/status/system` answers.
     pub fn system(&self, seen: Option<&Visible>) -> Value {
         self.inner.lock().unwrap().system(seen)
@@ -1620,8 +1614,6 @@ mod tests {
     #[test]
     fn the_snapshot_adds_up() {
         let status = filled();
-        let used = status.used_space();
-        assert_eq!((used.get(&C1.to_lowercase()), used.get(&C2.to_lowercase()), used.get("nobody")), (Some(&123), Some(&7), None));
         let door = status.device(&C1.to_uppercase()).unwrap();
         assert_eq!((door.state, door.reason.as_str(), door.recording, door.recorder_name.as_str()), (CamState::Online, "", true, "Rec one"));
         // The figures are those of the default live stream, not of the first one.

@@ -1690,49 +1690,39 @@
   /* Statistics (statistics.js): the categorical colours of the charts, in this order everywhere (validated for both themes). */
   :root { --st-1: #338ced; --st-2: #e76624; --st-3: #00a888; --st-4: #9887ef; }
   :root[data-theme='light'] { --st-1: #257de0; --st-2: #f47230; --st-3: #00b894; --st-4: #6a4ce2; }
-  .page.st-page { max-width: none; } .st { display: grid; gap: 12px; container-type: inline-size; } /* the whole width of the page (owner) */
-  .st-now { display: flex; gap: 6px; align-items: baseline; min-width: 0; } .st-now > :first-child { color: var(--text); font-weight: 600; } 
-  /* The names of the recording servers to press: no bar. A search in the head of a card stands at its right. */
-  .st-names button { grid-template-columns: minmax(0, 1fr) max-content; } .st-card > .st-find { width: min(280px, 100%); margin: 0 0 8px auto; }
-  /* The cameras that stand out: name, a bar and the figure. */
-  .st-three { grid-template-columns: repeat(3, minmax(0, 1fr)); } @container (max-width: 1100px) { .st-three { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .st-rank { display: grid; gap: 2px; } .st-rank button { display: grid; grid-template-columns: minmax(0, 5fr) minmax(40px, 4fr) max-content; gap: 10px; align-items: center; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .st-rank button:hover, .st-rank button:focus-visible { background: var(--group-hover); outline: 0; }
-  .st-rank span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; } .st-rank i { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--text) 10%, transparent); } .st-rank b { display: block; height: 100%; border-radius: 3px; background: var(--st-1); } .st-rank small { color: var(--sec); font-size: 12px; }
-  /* All that is kept, small; the time shown is the bright frame on it. */
-  .st-strip { padding: 8px 12px 6px; border-radius: 12px; background: var(--group); }
-  .st-over { height: 60px; border-radius: 6px; outline: 0; cursor: grab; touch-action: none; user-select: none; } .st-over:active { cursor: grabbing; } .st-over:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .st-over svg { display: block; } .st-bar { fill: var(--st-1); opacity: 0.45; } .st-bar.st-bad { fill: var(--red); opacity: 0.85; } .st-frame { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); stroke-width: 1.5; } .st-handle { fill: var(--accent); } .st-grip { stroke: var(--on-fg, #000); stroke-width: 1.5; stroke-linecap: round; opacity: 0.7; } .st-over text { fill: var(--sec); font-size: 11px; }
-  .st-ends { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
-  .st-main { display: grid; gap: 12px; align-content: start; min-width: 0; container-type: inline-size; }
-  .st-sect { display: flex; align-items: center; gap: 10px; padding: 6px 2px 0; } .st-sect > .cap { margin: 0; padding: 0; font-size: 15px; } .st-sect > .grow { flex: 1; }
-  .st-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-  .st-tab { display: grid; gap: 12px; }
-  .st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
-  /* The curves of one camera, in a dialog as wide as they need. */
-  .st-grid.st-one { grid-template-columns: minmax(0, 1fr); }
-  .st-card { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--group); }
-  .st-none { margin: 4px 0 0; }
-  .st-card > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 6px; } .st-card > header .cap { margin: 0; padding: 0; font-size: 13px; } .st-card > header .sec { font-size: 12px; }
-  .st-grid > .st-card:first-child, .st-grid > .st-card:has(.st-table) { grid-column: 1 / -1; }
-  .st-chart { position: relative; } .st-plot { outline: 0; border-radius: 6px; touch-action: pan-y; user-select: none; } .st-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .st-plot svg { display: block; overflow: visible; } .st-plot text { fill: var(--sec); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
-  .st-grid line.st-grid, .st-plot .st-grid { stroke: var(--sep); stroke-width: 1; } .st-cross { stroke: var(--sec); stroke-width: 1; } .st-sel { fill: var(--accent); opacity: 0.2; }
-  .st-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .st-dot { stroke: var(--group); stroke-width: 2; } .st-dot.alone { stroke-width: 0; }
-  .st-line.cbad { stroke: var(--red); } .st-dot.cbad { fill: var(--red); } :is(.st-legend, .st-tip) i.cbad { background: var(--red); } /* what is wrong, as everywhere: the time a camera was offline */
-  .st-line.c1 { stroke: var(--st-1); } .st-line.c2 { stroke: var(--st-2); } .st-line.c3 { stroke: var(--st-3); } .st-line.c4 { stroke: var(--st-4); }
-  .st-dot.c1 { fill: var(--st-1); } .st-dot.c2 { fill: var(--st-2); } .st-dot.c3 { fill: var(--st-3); } .st-dot.c4 { fill: var(--st-4); }
-  .st-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 4px; color: var(--sec); font-size: 12px; }
-  :is(.st-legend, .st-tip) i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
-  :is(.st-legend, .st-tip) i.c1 { background: var(--st-1); } :is(.st-legend, .st-tip) i.c2 { background: var(--st-2); } :is(.st-legend, .st-tip) i.c3 { background: var(--st-3); } :is(.st-legend, .st-tip) i.c4 { background: var(--st-4); }
-  .st-tip { position: absolute; top: 24px; z-index: 3; max-width: 360px; padding: 6px 9px; border: 1px solid var(--sep); border-radius: 8px; background: var(--surface, var(--group-hover)); box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); font-size: 12px; pointer-events: none; }
-  .st-tip[hidden] { display: none; } .st-tip b { font-variant-numeric: tabular-nums; } .st-when { color: var(--sec); } .st-names { margin-top: 4px; color: var(--sec); white-space: normal; }
-  .st-table { width: 100%; border-collapse: collapse; } .st-table :is(th, td) { padding: 6px 8px; border-bottom: 1px solid var(--sep); text-align: left; white-space: nowrap; }
-  .st-table th { color: var(--sec); font-size: 12px; font-weight: 500; } .st-table .num { text-align: right; font-variant-numeric: tabular-nums; } .st-table td.mono { white-space: normal; word-break: break-all; }
-  .st-table tbody tr[tabindex] { cursor: pointer; } .st-table tbody tr[tabindex]:hover { background: var(--group-hover); } .st-table tbody tr.on { background: var(--group-hover); box-shadow: inset 3px 0 0 var(--accent); }
-  .st-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .st-more:empty { display: none; } .st-spark { display: block; } .st-wide { overflow-x: auto; }
+  .page.st-page { max-width: none; } .st { container-type: inline-size; } /* the whole width of the page (owner) */
   .st-set .st-key { width: 120px; flex: none; color: var(--sec); } .st-used { display: grid; gap: 6px; } .st-used .share-bar { max-width: 320px; }
-  @container (max-width: 700px) { .st-grid { grid-template-columns: minmax(0, 1fr); } }
+  /* The one card of the page: zoom, the strip, the header of the time shown, the chips and a row per source. */
+  .st-timeline { min-width: 0; padding: 14px 16px 12px; border-radius: 14px; background: var(--group); }
+  .st-zoom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .st-seg { display: inline-flex; overflow: hidden; border: 1px solid var(--sep); border-radius: 9px; }
+  .st-seg button { padding: 6px 13px; border: 0; border-left: 1px solid var(--sep); background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .st-seg button:first-child { border-left: 0; } .st-seg button:hover { background: var(--group-hover); } .st-seg button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .st-shown { margin-left: auto; text-align: right; } .st-shown small { display: block; color: var(--sec); font-size: 12px; } .st-shown b { color: var(--accent); font-weight: 600; }
+  .st-over { height: 60px; margin-top: 12px; border-radius: 6px; outline: 0; cursor: grab; touch-action: none; user-select: none; } .st-over:active { cursor: grabbing; }
+  .st-over svg { display: block; } .st-bar { fill: var(--c); opacity: 0.3; } .st-bar.in { opacity: 0.75; } .st-frame { fill: color-mix(in srgb, var(--accent) 13%, transparent); stroke: var(--accent); stroke-width: 1.5; } .st-handle { fill: var(--accent); } .st-grip { stroke: var(--on-fg, #000); stroke-width: 1.5; stroke-linecap: round; opacity: 0.7; }
+  .st-said:empty { display: none; } .st-said { margin: 4px 0 0; font-size: 12px; }
+  .st-days { display: flex; align-items: stretch; margin-top: 10px; overflow: hidden; border: 1px solid var(--sep); border-radius: 10px; }
+  .st-days button { padding: 0 12px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; } .st-days button:hover { background: var(--group-hover); }
+  .st-days > div { display: flex; flex: 1; min-width: 0; } .st-days span { flex: 1 1 0; min-width: 0; padding: 6px 0; overflow: hidden; border-left: 1px solid var(--sep); text-align: center; white-space: nowrap; font-size: 13px; font-weight: 600; } .st-days small { display: block; color: var(--sec); font-size: 11px; font-weight: 400; }
+  .st-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+  .st-chip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 3px 4px 3px 11px; border: 1px solid var(--sep); border-radius: 99px; font-size: 12px; white-space: nowrap; }
+  .st-chip i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); } .st-chip small { overflow: hidden; text-overflow: ellipsis; color: var(--sec); }
+  .st-chip button { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--sec); font: inherit; line-height: 1; cursor: pointer; } .st-chip button:hover { background: var(--group-hover); color: var(--text); }
+  .st-add { padding: 5px 13px; border: 1px dashed color-mix(in srgb, var(--text) 30%, transparent); border-radius: 99px; background: none; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; } .st-add:hover { background: var(--group-hover); }
+  :is(.st-seg, .st-days, .st-chips) button:focus-visible, .st-over:focus-visible, .st-draw:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .st-lanes { position: relative; margin-top: 14px; }
+  .st-lane { display: grid; grid-template-columns: 210px minmax(0, 1fr); border-top: 1px solid var(--sep); }
+  .st-side { min-width: 0; padding: 9px 10px 4px 0; overflow-wrap: anywhere; } .st-side b { display: block; font-size: 13px; font-weight: 600; } .st-side small { color: var(--sec); font-size: 12px; } .st-val { margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; } .st-val.st-wrong { color: var(--c); } .st-who { font-size: 12px; }
+  .st-draw { min-width: 0; min-height: 78px; border-radius: 6px; outline: 0; cursor: crosshair; touch-action: pan-y; user-select: none; }
+  .st-why { margin: 0; padding: 28px 8px 0; font-size: 12px; } .st-empty { margin: 0; padding: 26px; border-top: 1px solid var(--sep); text-align: center; }
+  .st-badge { position: absolute; top: -9px; z-index: 2; padding: 1px 6px; transform: translateX(-50%); border-radius: 5px; background: var(--accent); color: var(--on-fg, #000); font-size: 11px; font-weight: 700; white-space: nowrap; pointer-events: none; } .st-badge[hidden] { display: none; }
+  .st-svg { display: block; } .st-timeline text { fill: var(--sec); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
+  .st-grid { stroke: var(--sep); stroke-width: 1; } .st-cross { stroke: var(--accent); stroke-width: 1.5; } .st-sel { fill: var(--accent); opacity: 0.2; }
+  .st-block { fill: var(--c); } .st-line { fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; } .st-asked { stroke-dasharray: 4 4; opacity: 0.6; } .st-area { fill: var(--c); opacity: 0.18; } .st-dot { fill: var(--c); }
+  /* The colour of a source, for its chip, its row and the strip; red is what is wrong, as everywhere. */
+  .st-c1 { --c: var(--st-1); } .st-c2 { --c: var(--st-2); } .st-c3 { --c: var(--st-3); } .st-c4 { --c: var(--st-4); } .st-bad { --c: var(--red); }
+  @container (max-width: 700px) { .st-lane { grid-template-columns: minmax(0, 1fr); } .st-days small { display: none; } }
 
   /* Dashboards: widgets on a grid of 24 × 24 in one of four shapes, as large as their place allows (dashboard.js). */
   .dash-host { position: absolute; inset: 0; } .dash-host > .vw-empty { position: absolute; inset: 1px; } .dash-host > .vw-empty svg { width: 22px; height: 22px; }

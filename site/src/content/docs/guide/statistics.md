@@ -9,54 +9,51 @@ page and its settings are for members of the Administrators role only.
 
 ## The page
 
-The button **Statistics** at the bottom of the Overview opens it. It is one page. On top is a small strip over
-everything that is kept, with the number of cameras offline and, in red at its foot, the times when any camera was
-offline. The bright frame on it is the time the whole page shows.
+The button **Statistics** at the bottom of the Overview opens it. It is one page, and it shows only what you add to
+it. From top to bottom: the zoom steps, a small strip over everything that is kept, the days of the time shown, the
+data that is added, and one row for each of them.
 
 ![The Statistics page](../../../assets/screens/statistics.png)
+
+## Choosing what you see
+
+Press **+ Add data**, choose what to see, and then of which camera, recording server or storage: all of them
+together, or one, found with the search. The chooser shows 200 names at most. Each choice is a row; the **×** on
+its chip removes it. At most 12 rows can be shown, and the page remembers them until you sign out. A new page shows
+camera outages, the bit rate of all cameras and the usage of all storages.
+
+| Data | All together | One of them |
+| --- | --- | --- |
+| **Outages** (cameras) | how many cameras were offline at a time | the times the camera was offline, in red |
+| **Bit rate** (cameras) | the bit rates added up | of the camera |
+| **Frames a second** (cameras) | the average of the cameras | of the camera, with the frame rate asked for as a dashed line |
+| **Connection** (recording servers) | how many were not connected at a time | the times it was not connected |
+| **Recorded**, **Received** (recording servers) | added up | of the recording server |
+| **Usage** (storages) | the fullest storage | how full the storage was |
+| **Milestone answer time** | the median of the management server | |
+| **Milestone requests failed** | requests a minute that failed | |
+| **This service: live streams**, **memory** | what OpenXClient itself did | |
+
+Cameras, hardware and recording servers that are switched off in Milestone are neither offered nor counted. A row
+of one of them is taken off the page.
 
 ## Choosing the time
 
 You choose the time by zooming; at first the page shows everything that is kept, up to now.
 
-- Drag across a chart to zoom into that stretch; double-click a chart to see everything again.
-- Hold Ctrl and turn the wheel over a chart to zoom around the pointer. The wheel alone scrolls the page.
+- Press a step: **1M**, **1W**, **1D** or **4H**; **−** and **+** zoom out and in. The step of the time shown is marked.
+- Drag across a row to zoom into that stretch; double-click a row to see everything again.
+- Hold Ctrl and turn the wheel over a row to zoom around the pointer. The wheel alone scrolls the page.
 - On the strip, drag the field to move it or one of its two handles to change where it begins or ends, press
-  outside it to centre it there, or turn the wheel to zoom. A bar stands where figures were kept; it is red and
-  higher where more cameras were offline than at the best time. With the strip focused, the left and right arrow keys move the time, **+** and **-** zoom and **Home** shows everything.
-- Under the strip the time shown is written, and how much is kept and since when.
+  outside it to centre it there, or turn the wheel to zoom. With the strip focused, the left and right arrow keys
+  move the time, **+** and **-** zoom and **Home** shows everything. The strip draws the first row of the page.
+- The arrows beside the days go one whole time shown back or on.
 
-The shortest time shown is 10 minutes, the longest a year. A time that ends now goes on with the clock and is read
+The shortest time shown is 4 hours, the longest a year. A time that ends now goes on with the clock and is read
 again every 30 seconds. The page remembers how long a time you chose.
 
-## What you see
-
-The page has everything, one part under the other: the recording servers, the cameras, Milestone and, last, this service. **Details ›** beside a heading, a press on a recording server
-or a press on a camera of the table shows one thing alone, and **Overview** above it leads back. The recording
-servers and the cameras each have a search of their own.
-
-- **Milestone**: the answer time of the management server (median, 95 % within, slowest), requests a minute and
-  how many failed, and the longest wait for one of the six request slots.
-- **Recording servers**: how many were connected, on failover or not connected (the tip names them). Of one
-  recording server also what it received and recorded, how fast its status service answered, how full each storage
-  was, and how many of its cameras were online.
-- **Cameras**: how many were offline or not licensed at a time (the tip names them), and a table of every camera:
-  how much of the time it was online, how often it was lost, its average bit rate and frames a second, the frames
-  a second it was asked for, how much room its recordings take now (whatever the time shown; a dash for a
-  disabled camera, and while its recording server does not say), and its bit rate as a small curve. The table sorts
-  by a press on a column head (at first the cameras lost most often come first). It shows 200 cameras at most,
-  chosen in the order it is sorted by: "N more. Narrow the search to see them."
-- **Details of Cameras**: before the chart and the table, the five cameras that stand out in each of these:
-  most outages, least online, furthest below the frame rate asked for, highest bit rate, most space used. A
-  press on one shows that camera.
-- **One camera**: first its **outages**, as a line over the time shown that drops, in red, while the camera was
-  offline; point at a drop to read when it was and how long (a camera that fails every night at the same hour
-  shows there), then its frames a second and the bit rate of each of its streams.
-- **This service**: people signed in, live streams, archive sessions and exports writing, what was sent to
-  browsers, its memory and processor, how fast it answered its pages, and the warnings and errors of its log.
-
-Move the pointer over a chart, or focus it and use the arrow keys, to read the values of a moment; the other charts
-mark the same moment.
+Move the pointer over a row, or focus it and use the arrow keys, to read every row at that moment. Without a
+pointer a row shows its latest value. Where a row counts cameras or recording servers, it names them under the value.
 
 ## Settings
 

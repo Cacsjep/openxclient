@@ -696,7 +696,7 @@ impl Statistics {
         Ok(out)
     }
 
-    /// Answers a reading of one tab of the page.
+    /// Answers a reading of one part for the page.
     pub fn answer(&self, ask: &Ask, now: i64) -> Result<Value, String> {
         let mut db = self.lock();
         if !self.path.exists() {
@@ -706,8 +706,8 @@ impl Statistics {
         let frame = Frame::of(ask.from, ask.to, now);
         let read = match ask.part {
             Part::Milestone => milestone(c, &frame),
-            Part::Recorders => recorders(c, &frame, ask.recorder.as_deref()),
-            Part::Cameras => cameras(c, &frame, ask.camera.as_deref()),
+            Part::Recorders => recorders(c, &frame, now),
+            Part::Cameras => cameras(c, &frame, ask.camera.as_deref(), now),
             Part::Service => service(c, &frame),
         };
         let mut out = read.map_err(|e| format!("The statistics could not be read: {e}"))?;
@@ -865,12 +865,11 @@ pub struct Ask {
     pub part: Part,
     pub from: i64,
     pub to: i64,
-    pub recorder: Option<String>,
     pub camera: Option<String>,
 }
 
 impl Ask {
-    /// `part` of the address; `from` and `to` in ms since 1970; `recorder`, `camera` as they apply.
+    /// `part` of the address; `from` and `to` in ms since 1970; `camera` as it applies.
     pub fn parse(part: &str, q: &HashMap<String, String>, now: i64) -> Result<Ask, String> {
         let part = match part {
             "milestone" => Part::Milestone,
@@ -887,7 +886,7 @@ impl Ask {
             return Err("The range is not one the statistics can show: at most a year, its end after its beginning.".into());
         }
         let id = |key: &str| q.get(key).map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
-        Ok(Ask { part, from, to, recorder: id("recorder"), camera: id("camera") })
+        Ok(Ask { part, from, to, camera: id("camera") })
     }
 }
 
@@ -991,42 +990,17 @@ fn label_of(c: &Connection, key: &str) -> rusqlite::Result<String> {
     Ok(c.query_row("SELECT label FROM series WHERE key = ?1", params![key], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
 }
 
-fn merged(rows: &[Row]) -> Hist {
-    let mut h = Hist::default();
-    rows.iter().filter_map(|r| r.hist.as_ref()).for_each(|x| h.merge(x));
-    h
-}
-
-fn round(v: Option<f64>) -> Value {
-    v.map_or(Value::Null, |v| json!((v * 10.0).round() / 10.0))
-}
-
-/// Answer times of a histogram series: median, 95 % within and the slowest per point.
-fn timing(frame: &Frame, rows: &[Row]) -> Value {
-    json!({
-        "median": frame.line(rows, |r| r.hist.as_ref()?.quantile(0.5)),
-        "p95": frame.line(rows, |r| r.hist.as_ref()?.quantile(0.95)),
-        "max": frame.line(rows, |r| r.hist.as_ref().filter(|h| h.total() > 0).map(|h| f64::from(h.max))),
-    })
-}
-
 fn per_minute(frame: &Frame, rows: &[Row], f: impl Fn(&Hist) -> u64) -> Vec<Option<f64>> {
     frame.line(rows, |r| r.hist.as_ref().map(|h| f(h) as f64 * 60.0 / frame.step as f64))
 }
 
-// ---------- the four tabs
+// ---------- the four parts
 
 fn milestone(c: &Open, frame: &Frame) -> rusqlite::Result<Value> {
     let answer = rows_of(c, frame, "ms.answer")?;
-    let wait = rows_of(c, frame, "ms.wait")?;
-    let held = rows_of(c, frame, "ms.held")?;
-    let all = merged(&answer);
-    let worst = answer.iter().filter_map(|r| r.hist.as_ref().map(|h| (r.t, h.failed))).max_by_key(|(_, f)| *f).filter(|(_, f)| *f > 0);
     Ok(json!({
-        "figures": { "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "requests": all.total(), "failed": all.failed, "worstAt": worst.map(|(t, f)| json!({ "t": t * 1000, "failed": f })), "heldBack": held.iter().map(Row::total).sum::<f64>().round() },
-        "answer": timing(frame, &answer),
-        "requests": { "all": per_minute(frame, &answer, Hist::total), "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
-        "wait": frame.line(&wait, |r| Some(r.hi)),
+        "answer": { "median": frame.line(&answer, |r| r.hist.as_ref()?.quantile(0.5)) },
+        "requests": { "failed": per_minute(frame, &answer, |h| u64::from(h.failed)) },
     }))
 }
 
@@ -1079,77 +1053,97 @@ fn sweep(frame: &Frame, alive: &[Row], entities: &[Entity], names_of: impl Fn(&s
     json!({ "good": shown(&counts[0]), "middle": shown(&counts[1]), "bad": shown(&counts[2]), "middleNames": said(&names[1], &counts[1]), "badNames": said(&names[2], &counts[2]) })
 }
 
-fn recorders(c: &Open, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Value> {
+/// The last state written of every series under `prefix`, whatever the range: what is switched off or gone now.
+fn last_states(c: &Connection, prefix: &str) -> rusqlite::Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    for (id, key, _) in Statistics::with_states(c, prefix)? {
+        let mut q = c.prepare_cached("SELECT v FROM states WHERE series = ?1 ORDER BY t DESC LIMIT 1")?;
+        out.insert(key, q.query_row(params![id], |r| r.get::<_, String>(0))?);
+    }
+    Ok(out)
+}
+
+/// Neither switched off nor gone: what the page offers to choose.
+fn offered(state: Option<&String>) -> bool {
+    state.is_some_and(|s| s != "dis" && s != "gone")
+}
+
+/// Adds a line onto a total, point by point; a point is null while no line has a value there.
+fn add_onto(total: &mut [Option<f64>], line: &[Option<f64>]) {
+    for (sum, v) in total.iter_mut().zip(line) {
+        if let Some(v) = v {
+            *sum = Some(sum.unwrap_or(0.0) + v);
+        }
+    }
+}
+
+/// The start of the newest hourly point of a series: of the file, or the one that runs.
+fn last_hour(c: &Open, id: i64) -> rusqlite::Result<Option<i64>> {
+    let mut q = c.prepare_cached("SELECT MAX(t) FROM points WHERE series = ?1 AND res = 3600")?;
+    let in_file: Option<i64> = q.query_row(params![id], |r| r.get(0))?;
+    Ok(in_file.max(c.acc.get(&(id, 3600)).map(|a| a.t)))
+}
+
+/// Every recording server that is not switched off: how many of them were connected, what each received and
+/// recorded and when it was not connected, the sums of all, and how full their storages were.
+fn recorders(c: &Open, frame: &Frame, now: i64) -> rusqlite::Result<Value> {
     let alive = rows_of(c, frame, "svc.people")?;
-    let states = Statistics::states_of(c, "rs:", frame.from, frame.to)?;
+    let last = last_states(c, "rs:")?;
+    let off = |key: &str| last.get(key).is_some_and(|v| v == "dis");
+    let mut states = Statistics::states_of(c, "rs:", frame.from, frame.to)?;
+    states.retain(|(key, _, _)| !off(key));
     let state = sweep(frame, &alive, &states, |name, v| match v.split_once(':') {
         Some(("fo", by)) if !by.is_empty() => format!("{name}: {by} stands in"),
         _ => name.to_string(),
     });
-    let list: Vec<Value> = states.iter().map(|(key, label, _)| json!({ "id": key.trim_start_matches("rs:"), "name": label })).collect();
-    let id = chosen.map(str::to_string).or_else(|| {
-        let mut l: Vec<&Entity> = states.iter().collect();
-        l.sort_by_key(|(_, label, _)| crate::sysstatus::natural_key(label));
-        l.first().map(|(k, _, _)| k.trim_start_matches("rs:").to_string())
-    });
-    let mut one = Value::Null;
-    if let Some(id) = id {
-        let line = |end: &str, f: fn(&Row) -> Option<f64>| -> rusqlite::Result<Vec<Option<f64>>> { Ok(frame.line(&rows_of(c, frame, &format!("rs:{id}.{end}"))?, f)) };
-        let mut storages = vec![];
-        for (sid, key, label) in Statistics::series(c, &format!("st:{id}:"))? {
+    let line = |key: String| -> rusqlite::Result<Vec<Option<f64>>> { Ok(frame.line(&rows_of(c, frame, &key)?, |r| Some(r.v))) };
+    let end = frame.to.min(now);
+    let (mut recorded, mut received) = (vec![None; frame.count()], vec![None; frame.count()]);
+    let (mut list, mut storages) = (vec![], vec![]);
+    for (_, key, name) in Statistics::with_states(c, "rs:")? {
+        if off(&key) {
+            continue;
+        }
+        let id = key.trim_start_matches("rs:");
+        let (rec, inc) = (line(format!("{key}.rec"))?, line(format!("{key}.in"))?);
+        add_onto(&mut recorded, &rec);
+        add_onto(&mut received, &inc);
+        // One that is gone counted while it was there, and is not offered.
+        if !offered(last.get(&key)) {
+            continue;
+        }
+        let changes = states.iter().find(|(k, _, _)| *k == key).map_or(&[][..], |e| &e.2);
+        let (spans, _) = outages(changes, "down", frame.from, end);
+        list.push(json!({ "id": id, "name": name, "recorded": rec, "received": inc, "outages": spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>() }));
+        // A storage that was removed is no longer written while its siblings are.
+        let mut found = vec![];
+        for (sid, skey, label) in Statistics::series(c, &format!("st:{id}:"))? {
+            if let Some(t) = last_hour(c, sid)? {
+                found.push((t, sid, skey, label));
+            }
+        }
+        let newest = found.iter().map(|f| f.0).max().unwrap_or(0);
+        for (_, sid, skey, label) in found.into_iter().filter(|f| f.0 >= newest - 3600) {
             let rows = frame.merge(Statistics::read_rows(c, sid, frame.res, frame.from, frame.to)?);
-            if !rows.is_empty() {
-                storages.push(json!({ "key": key, "name": label, "pct": frame.line(&rows, |r| Some(r.v)) }));
-            }
+            let of = skey.trim_start_matches("st:").trim_end_matches(".pct");
+            storages.push(json!({ "id": of, "name": label, "recorder": name, "pct": frame.line(&rows, |r| Some(r.v)) }));
         }
-        one = json!({
-            "id": id, "name": label_of(c, &format!("rs:{id}"))?,
-            "incoming": line("in", |r| Some(r.v))?, "recorded": line("rec", |r| Some(r.v))?,
-            "answer": timing(frame, &rows_of(c, frame, &format!("rs:{id}.answer"))?),
-            "online": line("online", |r| Some(r.v))?, "offline": line("offline", |r| Some(r.v))?,
-            "storages": storages,
-        });
     }
-    Ok(json!({ "state": state, "recorders": list, "chosen": one }))
-}
-
-/// How long within [from, to) an entity was in each state, and how often it went from online to offline.
-fn shares(changes: &[(i64, String)], from: i64, to: i64) -> (f64, f64, u32) {
-    let (mut on, mut known, mut lost) = (0.0, 0.0, 0);
-    let mut last: Option<&str> = None;
-    for (at, (t, v)) in changes.iter().enumerate() {
-        let start = (*t).max(from);
-        let end = changes.get(at + 1).map_or(to, |(n, _)| *n).min(to);
-        if end > start {
-            match v.as_str() {
-                "on" => on += (end - start) as f64,
-                "off" | "unl" => {}
-                _ => {
-                    last = Some(v);
-                    continue;
-                }
-            }
-            known += (end - start) as f64;
-        }
-        if *t >= from && last == Some("on") && v == "off" {
-            lost += 1;
-        }
-        last = Some(v);
-    }
-    (on, known, lost)
+    Ok(json!({ "state": state, "recorders": list, "total": { "recorded": recorded, "received": received }, "storages": storages }))
 }
 
 /// The outages of a camera's dialog at most; the newest are kept.
 const OUTAGES_AT_MOST: usize = 2000;
 
-/// When within [from, to) an entity was offline: [start, end) of each time, in order, and whether older ones were
-/// left out. Changes that say offline again (after a time nothing was known) go on with the same outage.
-fn outages(changes: &[(i64, String)], from: i64, to: i64) -> (Vec<(i64, i64)>, bool) {
+/// When within [from, to) an entity was in the state `what` ("off" a camera, "down" a recording server): [start, end)
+/// of each time, in order, and whether older ones were left out. Changes that say it again (after a time nothing was
+/// known) go on with the same outage.
+fn outages(changes: &[(i64, String)], what: &str, from: i64, to: i64) -> (Vec<(i64, i64)>, bool) {
     let mut out: Vec<(i64, i64)> = vec![];
     for (at, (t, v)) in changes.iter().enumerate() {
         let start = (*t).max(from);
         let end = changes.get(at + 1).map_or(to, |(n, _)| *n).min(to);
-        if v != "off" || end <= start {
+        if v != what || end <= start {
             continue;
         }
         match out.last_mut() {
@@ -1164,36 +1158,32 @@ fn outages(changes: &[(i64, String)], from: i64, to: i64) -> (Vec<(i64, i64)>, b
     (out, cut)
 }
 
-fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Value> {
-    // One camera for its dialog: its curves alone, without the table of all.
+fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>, now: i64) -> rusqlite::Result<Value> {
+    let line = |rows: &[Row]| frame.line(rows, |r| Some(r.v));
+    // One camera: its curves alone. One that is switched off or gone is none.
     if let Some(id) = chosen {
-        let mut streams = vec![];
-        for (sid, key, label) in Statistics::series(c, &format!("cam:{id}.s:"))? {
-            let r = frame.merge(Statistics::read_rows(c, sid, frame.res.max(300), frame.from, frame.to)?);
-            if !r.is_empty() {
-                streams.push(json!({ "key": key, "name": label, "bps": frame.line(&r, |x| Some(x.v)) }));
-            }
-        }
-        let one = json!({
-            "id": id, "name": label_of(c, &format!("cam:{id}"))?,
-            "fps": frame.line(&rows_of(c, frame, &format!("cam:{id}.fps"))?, |r| Some(r.v)),
-            "asked": frame.line(&rows_of(c, frame, &format!("cam:{id}.asked"))?, |r| Some(r.v)),
-            "streams": streams,
-        });
-        // When it was offline, for the strip and the hours of the day (the page counts the hours, in its own time zone).
-        let end = frame.to.min(chrono::Utc::now().timestamp());
         let key = format!("cam:{id}");
+        if !offered(last_states(c, &key)?.get(&key)) {
+            return Ok(json!({ "chosen": null }));
+        }
         let changes = Statistics::states_of(c, &key, frame.from, frame.to)?.into_iter().find(|(k, _, _)| *k == key).map(|e| e.2).unwrap_or_default();
-        let (on, known, _) = shares(&changes, frame.from, end);
-        let (spans, cut) = outages(&changes, frame.from, end);
-        let mut one = one;
-        one["online"] = json!((known > 0.0).then(|| (on / known * 1000.0).round() / 10.0));
-        one["outages"] = json!(spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>());
-        one["outagesCut"] = json!(cut);
-        one["range"] = json!([frame.from * 1000, end * 1000]);
-        return Ok(json!({ "chosen": one }));
+        let end = frame.to.min(now);
+        let (spans, cut) = outages(&changes, "off", frame.from, end);
+        return Ok(json!({ "chosen": {
+            "id": id, "name": label_of(c, &key)?,
+            "bps": line(&rows_of(c, frame, &format!("{key}.bps"))?),
+            "fps": line(&rows_of(c, frame, &format!("{key}.fps"))?),
+            "asked": line(&rows_of(c, frame, &format!("{key}.asked"))?),
+            "outages": spans.iter().map(|(a, b)| [a * 1000, b * 1000]).collect::<Vec<_>>(),
+            "outagesCut": cut,
+        } }));
     }
     let alive = rows_of(c, frame, "svc.people")?;
+    let last = last_states(c, "cam:")?;
+    let off = |key: &str| last.get(key).is_some_and(|v| v == "dis");
+    let mut states = Statistics::states_of(c, "cam:", frame.from, frame.to)?;
+    states.retain(|(key, _, _)| !off(key));
+    let offline = sweep(frame, &alive, &states, |name, _| name.to_string());
     // Every series of the cameras by key, read once: then each curve is one reading.
     let ids: HashMap<String, i64> = Statistics::series(c, "cam:")?.into_iter().map(|(id, key, _)| (key, id)).collect();
     let curve = |key: String| -> rusqlite::Result<Vec<Row>> {
@@ -1202,44 +1192,24 @@ fn cameras(c: &Open, frame: &Frame, chosen: Option<&str>) -> rusqlite::Result<Va
             None => Ok(vec![]),
         }
     };
-    let states = Statistics::states_of(c, "cam:", frame.from, frame.to)?;
-    let offline = sweep(frame, &alive, &states, |name, _| name.to_string());
-    let now = chrono::Utc::now().timestamp();
-    let end = frame.to.min(now);
-    let mut rows = vec![];
-    for (key, label, changes) in states.iter().take(5000) {
-        let id = key.trim_start_matches("cam:");
-        let bps = curve(format!("cam:{id}.bps"))?;
-        let fps = curve(format!("cam:{id}.fps"))?;
-        let asked = curve(format!("cam:{id}.asked"))?;
-        let avg = |r: &[Row]| (!r.is_empty()).then(|| r.iter().map(|x| x.v).sum::<f64>() / r.len() as f64);
-        let (on, known, lost) = shares(changes, frame.from, end);
-        // 48 points at most for the small curve of a row.
-        let k = bps.len().div_ceil(48).max(1);
-        let spark: Vec<f64> = bps.chunks(k).map(|ch| (ch.iter().map(|x| x.v).sum::<f64>() / ch.len() as f64).round()).collect();
-        rows.push(json!({ "id": id, "name": label, "online": (known > 0.0).then(|| (on / known * 1000.0).round() / 10.0), "lost": lost, "bps": avg(&bps).map(f64::round), "fps": round(avg(&fps)), "asked": round(avg(&asked)), "spark": spark }));
+    // All together: the bit rates added up, the frames a second on average.
+    let (mut bps, mut fps) = (vec![None; frame.count()], vec![None; frame.count()]);
+    let mut with_fps = vec![0u32; frame.count()];
+    for (key, _, _) in states.iter().take(5000) {
+        add_onto(&mut bps, &line(&curve(format!("{key}.bps"))?));
+        let one = line(&curve(format!("{key}.fps"))?);
+        add_onto(&mut fps, &one);
+        with_fps.iter_mut().zip(&one).for_each(|(n, v)| *n += u32::from(v.is_some()));
     }
-    Ok(json!({ "offline": offline, "cameras": rows, "chosen": null }))
+    let fps: Vec<Option<f64>> = fps.iter().zip(with_fps).map(|(sum, n)| sum.map(|s| (s / f64::from(n.max(1)) * 100.0).round() / 100.0)).collect();
+    let list: Vec<Value> = Statistics::with_states(c, "cam:")?.into_iter().filter(|(_, key, _)| offered(last.get(key))).map(|(_, key, name)| json!({ "id": key.trim_start_matches("cam:"), "name": name })).collect();
+    Ok(json!({ "offline": offline, "cameras": list, "total": { "bps": bps, "fps": fps } }))
 }
 
 fn service(c: &Open, frame: &Frame) -> rusqlite::Result<Value> {
-    let r = |key: &str| rows_of(c, frame, key);
-    let (people, live, archive, exports, sent, memory, cpu, routes, warnings, errors) = (r("svc.people")?, r("svc.live")?, r("svc.archive")?, r("svc.exports")?, r("svc.sent")?, r("svc.memory")?, r("svc.cpu")?, r("svc.route")?, r("svc.warnings")?, r("svc.errors")?);
-    let most = |rows: &[Row]| rows.iter().map(|x| x.hi).fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))));
-    let at_most = |rows: &[Row]| rows.iter().max_by(|a, b| a.hi.partial_cmp(&b.hi).unwrap_or(std::cmp::Ordering::Equal)).map(|x| x.t * 1000);
-    let sum = |rows: &[Row]| rows.iter().map(Row::total).sum::<f64>().round();
-    let all = merged(&routes);
-    Ok(json!({
-        "figures": {
-            "people": most(&people), "peopleAt": at_most(&people), "live": most(&live), "liveAt": at_most(&live),
-            "median": round(all.quantile(0.5)), "p95": round(all.quantile(0.95)), "warnings": sum(&warnings), "errors": sum(&errors),
-        },
-        "viewing": { "live": frame.line(&live, |x| Some(x.hi)), "archive": frame.line(&archive, |x| Some(x.hi)), "exports": frame.line(&exports, |x| Some(x.hi)) },
-        "sent": frame.line(&sent, |x| Some(x.v)),
-        "memory": frame.line(&memory, |x| Some(x.v)),
-        "cpu": frame.line(&cpu, |x| Some(x.v)),
-        "routes": timing(frame, &routes),
-    }))
+    let live = rows_of(c, frame, "svc.live")?;
+    let memory = rows_of(c, frame, "svc.memory")?;
+    Ok(json!({ "viewing": { "live": frame.line(&live, |x| Some(x.hi)) }, "memory": frame.line(&memory, |x| Some(x.v)) }))
 }
 
 // ---------- taking a sample
@@ -1685,18 +1655,47 @@ mod tests {
     }
 
     #[test]
-    fn online_time_and_outages_are_reckoned_from_the_changes() {
-        let changes = vec![(0, "on".to_string()), (100, "off".to_string()), (150, "on".to_string()), (200, "gone".to_string())];
-        let (on, known, lost) = shares(&changes, 50, 300);
-        assert_eq!((on, known, lost), (100.0, 150.0, 1));
-        // The same changes as outages: only the time offline, cut to the range.
+    fn outages_are_reckoned_from_the_changes() {
+        // Only the time offline, cut to the range.
         let s = |v: &str| v.to_string();
         let seen = vec![(0, s("off")), (100, s("on")), (200, s("off")), (250, s("off")), (300, s("unl")), (400, s("off"))];
-        assert_eq!(outages(&seen, 50, 1000), (vec![(50, 100), (200, 300), (400, 1000)], false));
-        assert_eq!(outages(&seen, 100, 200), (vec![], false));
+        assert_eq!(outages(&seen, "off", 50, 1000), (vec![(50, 100), (200, 300), (400, 1000)], false));
+        assert_eq!(outages(&seen, "off", 100, 200), (vec![], false));
         let many: Vec<(i64, String)> = (0..2 * (OUTAGES_AT_MOST as i64 + 5)).map(|i| (i * 10, s(if i % 2 == 0 { "off" } else { "on" }))).collect();
-        let (kept, cut) = outages(&many, 0, i64::MAX);
+        let (kept, cut) = outages(&many, "off", 0, i64::MAX);
         assert!(cut && kept.len() == OUTAGES_AT_MOST && kept.last() == Some(&((2 * (OUTAGES_AT_MOST as i64 + 5) - 2) * 10, (2 * (OUTAGES_AT_MOST as i64 + 5) - 1) * 10)));
+    }
+
+    #[test]
+    fn a_disabled_camera_is_neither_offered_nor_counted() {
+        let s = temp("disabled-camera");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let states = |b: &str| Some(vec![("cam:a".to_string(), "Gate".to_string(), "on".to_string()), ("cam:b".to_string(), "Yard".to_string(), b.to_string())]);
+        let points = vec![point("svc.people", true, 1.0), point("cam:a.bps", false, 100.0), point("cam:b.bps", false, 50.0), point("cam:a.fps", false, 10.0), point("cam:b.fps", false, 30.0)];
+        // b was offline, then it was switched off.
+        s.write(t0, Sample { points, states: states("off") });
+        s.write(t0 + 30, Sample { points: vec![point("svc.people", true, 1.0)], states: states("dis") });
+        let ask = |camera: Option<&str>| s.answer(&Ask { part: Part::Cameras, from: t0, to: t0 + 3600, camera: camera.map(str::to_string) }, t0 + 3600).unwrap();
+        let all = ask(None);
+        assert_eq!(all["cameras"], json!([{ "id": "a", "name": "Gate" }]));
+        assert_eq!((&all["total"]["bps"][0], &all["total"]["fps"][0], &all["offline"]["bad"][0]), (&json!(100.0), &json!(10.0), &json!(0)), "{all}");
+        assert_eq!(ask(Some("b"))["chosen"], Value::Null);
+        assert_eq!(ask(Some("a"))["chosen"]["bps"][0], json!(100.0));
+    }
+
+    #[test]
+    fn a_disabled_recording_server_is_left_out_and_a_removed_storage_too() {
+        let s = temp("recorders");
+        let t0: i64 = 1_800_000_000; // a whole hour
+        let states = |a: &str| Some(vec![("rs:a".to_string(), "One".to_string(), a.to_string()), ("rs:b".to_string(), "Two".to_string(), "dis".to_string())]);
+        s.write(t0 - 7200, Sample { points: vec![point("st:a:old.pct", true, 90.0), point("st:a:new.pct", true, 10.0)], states: states("ok") });
+        s.write(t0, Sample { points: vec![point("svc.people", true, 1.0), point("st:a:new.pct", true, 20.0), point("st:b:x.pct", true, 99.0), point("rs:a.rec", true, 7.0), point("rs:b.rec", true, 1000.0)], states: states("down") });
+        let got = s.answer(&Ask { part: Part::Recorders, from: t0, to: t0 + 3600, camera: None }, t0 + 3600).unwrap();
+        assert_eq!(got["recorders"].as_array().unwrap().len(), 1, "{got}");
+        assert_eq!((&got["recorders"][0]["id"], &got["total"]["recorded"][0], &got["state"]["bad"][0]), (&json!("a"), &json!(7.0), &json!(1)));
+        assert_eq!(got["recorders"][0]["outages"], json!([[t0 * 1000, (t0 + 3600) * 1000]]));
+        let storages: Vec<&Value> = got["storages"].as_array().unwrap().iter().map(|x| &x["id"]).collect();
+        assert_eq!(storages, [&json!("a:new")]);
     }
 
     #[test]
@@ -1734,7 +1733,7 @@ mod tests {
         for (i, v) in [4.0, 2.0].into_iter().enumerate() {
             s.write(t0 + i as i64 * EVERY, Sample { points: vec![point("svc.errors", true, v), point("svc.people", true, 3.0)], states: None });
         }
-        let ask = Ask { part: Part::Service, from: t0, to: t0 + 86400, recorder: None, camera: None };
+        let ask = Ask { part: Part::Service, from: t0, to: t0 + 86400, camera: None };
         let (rows, all) = s.csv_rows(&ask, t0 + 86400, 100).unwrap();
         assert_eq!(all, 2, "one five-minute point of each series");
         let row = |name: &str| rows.iter().find(|r| r[1] == name).unwrap().clone();
@@ -1748,8 +1747,9 @@ mod tests {
         let q = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
         assert!(Ask::parse("nothing", &q(&[]), now).is_err());
         assert!(Ask::parse("service", &q(&[("from", "2000"), ("to", "1000")]), now).is_err());
-        let a = Ask::parse("cameras", &q(&[("camera", "AB-12"), ("recorder", "x y")]), now).unwrap();
-        assert_eq!((a.camera.as_deref(), a.recorder.as_deref(), a.to - a.from), (Some("ab-12"), None, 86400));
+        let a = Ask::parse("cameras", &q(&[("camera", "AB-12")]), now).unwrap();
+        assert_eq!((a.camera.as_deref(), a.to - a.from), (Some("ab-12"), 86400));
+        assert_eq!(Ask::parse("cameras", &q(&[("camera", "x y")]), now).unwrap().camera, None);
         let f = Frame::of(now - 86400, now, now);
         assert_eq!((f.res, f.step), (300, 300));
         assert!(f.count() <= POINTS as usize + 1);

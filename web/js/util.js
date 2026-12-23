@@ -168,6 +168,7 @@ const D2 = '2-digit';
 const FORMS = {
   date: { year: 'numeric', month: D2, day: D2 }, // 21.10.2026
   day: { month: D2, day: D2 }, // 21.10.
+  weekshort: { weekday: 'short', day: 'numeric' }, // Wed 21
   time: { hour: D2, minute: D2, second: D2 }, // 06:00:05
   minute: { hour: D2, minute: D2 }, // 06:00
   full: { year: 'numeric', month: D2, day: D2, hour: D2, minute: D2, second: D2 }, // 21.10.2026, 06:00:05
