@@ -401,7 +401,7 @@ function menuPanel(items, title, end, back = null) {
   const icons = list.some((x) => x.icon);
   const panel = h('div', { class: `ak-list menu${icons ? ' ak-icons' : ''}`, role: 'menu', 'aria-label': title || null }, list.map((item, i) => item.sep ? h('div', { class: 'menu-sep', role: 'separator' }) : h('div', { class: `ak-opt${item.danger ? ' danger' : ''}${item.items ? ' has-sub' : ''}`, role: 'menuitem', tabindex: '-1', 'aria-disabled': item.disabled ? 'true' : null, 'aria-haspopup': item.items ? 'menu' : null, 'aria-keyshortcuts': item.key || null, dataset: { at: i }, prop: { innerHTML: `${icons ? (item.icon ? ic(item.icon, item.tone) : '<i></i>') : ''}<span></span>${item.key ? '<kbd class="menu-key"></kbd>' : ''}${item.items ? ic('chevron', 'sub') : ''}` } })));
   const all = [...panel.querySelectorAll(':scope > .ak-opt')];
-  all.forEach((o) => { const item = list[Number(o.dataset.at)]; o.querySelector('span').textContent = item.label; if (item.key) o.querySelector('.menu-key').textContent = item.key; });
+  all.forEach((o) => { const item = list[Number(o.dataset.at)]; o.querySelector('span').textContent = item.label; if (item.hint) { o.classList.add('has-hint'); o.querySelector('span').append(h('small', {}, item.hint)); } if (item.key) o.querySelector('.menu-key').textContent = item.key; });
   // The keys pass over what cannot be chosen.
   const opts = all.filter((o) => o.getAttribute('aria-disabled') !== 'true');
   const mine = (e) => e.target.closest?.('[role="menu"]') === panel;

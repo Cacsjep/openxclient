@@ -1303,6 +1303,9 @@
   .ak-list.menu { padding: 4px; border-radius: 10px; min-width: 200px; font-size: 13px; letter-spacing: 0; user-select: none; }
   .menu > .ak-opt { position: relative; min-height: 30px; height: 30px; padding: 0 8px 0 6px; gap: 8px; border-radius: 6px; cursor: default; white-space: nowrap; }
   .menu:not(.ak-icons) > .ak-opt { padding-left: 10px; }
+  /* An entry with a hint (`hint` of the item): a second, quieter line that says what it is. */
+  .menu > .ak-opt.has-hint { height: auto; min-height: 44px; padding-top: 5px; padding-bottom: 5px; white-space: normal; } .menu > .ak-opt.has-hint > span { display: grid; gap: 1px; max-width: 320px; } .menu > .ak-opt.has-hint small { color: var(--sec); font-size: 11.5px; line-height: 1.3; }
+  .menu > .ak-opt.has-hint.on::before { top: 12px; bottom: 12px; }
   .menu.ak-icons > .ak-opt > i, .menu > .ak-opt > svg:first-child { flex: none; display: block; box-sizing: border-box; width: 20px; height: 16px; padding: 0 2px; }
   .menu > .ak-opt > svg { color: var(--sec); } .menu > .ak-opt > svg.high { color: var(--red); } .menu > .ak-opt > svg.medium { color: var(--orange); }
   .menu > .ak-opt.on::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--accent); }

@@ -231,7 +231,7 @@ Rules and alarm definitions in detail:
 - **One look each** (owner's decision) for a state with its icon and word (`said`), a chip that names a thing (`tag`, no button; a
   chip to press is `choiceChips`) and a fill bar (`shareBar`, 6 px). How full a storage is stays grey while nothing is wrong; orange
   and red always have the warning icon and words or the figure beside them.
-- **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the
+- **Menus** (`menuAt`, owner's choice "Fluent"): **no title line** (the user knows what was pressed; the An entry may carry `hint`, a second, quieter line that says what it is (the measures of Statistics).
   title only names the menu for a screen reader), 13 px entries 30 px high, an icon column of 20 px only
   when an entry has an icon, the marked entry with an accent bar (red for a danger entry), the key that does
   the same in grey on the right only where that key does exactly that entry (`keyed` in `tree.js`), lines
