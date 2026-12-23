@@ -1,8 +1,11 @@
 // Boxes over the pictures of the Archive: what the cameras recognised at the time of the picture (src/metasearch.rs, `boxes`;
 // AGENTS.md 4.5.5), while the Client Setting "Bounding boxes in the Archive" is on. People, vehicles and faces are green with
 // their name, everything else is thin and white; while a metadata search is shown only what fits it is green. They are drawn on a canvas of their own over the picture: never in a snapshot
-// or an export, and never over a privacy mask.
-import { h, toast } from './util.js';
+// or an export, and never over a privacy mask. While a search is shown and "Bounding boxes in search results" is on (at first), what
+// fits it is boxed even with the other setting off, and nothing else is; a find gone to has its own box at once. The pointer resting
+// on a box shows what is in it, first from the picture shown, then from the picture as large as it was recorded
+// (`archive/search/picture?full=1`; none of a camera with a privacy mask).
+import { h, fill, toast } from './util.js';
 import { client, onClient } from './client.js';
 import { get } from './api.js';
 import { heldReason } from './reasons.js';
@@ -18,6 +21,12 @@ const HOLDS = 2000; // a camera sends a quiet scene every two seconds or so: wha
 const FRAMES = 6000; // kept of one camera
 const AGAIN = 60000; // a camera that has no metadata is asked for again after this
 const FAILED_AGAIN = 15000; // one whose recording server failed after this, or when the time jumps
+const RESTS = 300; // the pointer on a box this long shows what is in it
+const ZOOM_MOST = 360; // the longer side of that, at most, in CSS pixels
+const ZOOM_UP = 4; // a small part of the picture is enlarged this much at most
+const AROUND = 0.15; // and shown with this much of its size round it
+const ZOOMS = 12; // large pictures kept
+const LANDED = 400; // a find whose best picture is this close to the one shown has its own box there
 
 /** The last entry of a list ordered by time (`[time, …]`) that is not after `time`, or null. */
 export function lastBefore(list, time) {
@@ -38,21 +47,103 @@ export function metadataBoxes({ cells, clock, search }) {
   let pressed = false; // the first answer after it was switched on says when there is nothing
   let last = { time: 0, at: 0, moved: 0 };
   let epoch = 0; // answers for cells that are gone are dropped
-  const layers = new Map(); // the `.live` of a cell → { canvas, key }
+  const layers = new Map(); // the `.live` of a cell → { canvas, drawn, cell, rects, off }
+  const zooms = new Map(); // address → a loaded <img> of the picture as large as it was recorded, ZOOMS at most
+  let zoom = null; // the card of what is in the box under the pointer: { key, at, el, timer }
+
+  /** Whether boxes are drawn: all of them, or those of a search shown. */
+  const wanted = () => client.boxes || (client.searchBoxes && search.on);
 
   // A Client Setting, changed in its dialog or by the smart bar.
-  const stop = onClient((key) => {
-    if (key !== 'boxes') return;
-    pressed = client.boxes;
+  const stopClient = onClient((key) => {
+    if (key !== 'boxes' && key !== 'searchBoxes') return;
+    if (key === 'boxes') pressed = client.boxes;
     without.clear();
     failed.clear();
-    if (!client.boxes) clear();
+    if (!wanted()) clear();
   });
 
   function clear() {
-    for (const { canvas } of layers.values()) canvas.remove();
+    for (const layer of layers.values()) { layer.canvas.remove(); layer.off(); }
     layers.clear();
     had = new Map();
+    unzoom();
+  }
+
+  // ---------- what is in a box, as large as it was recorded
+
+  /** The pointer on a cell: the smallest box under it shows what is in it once the pointer rests there. */
+  function hover(layer, e) {
+    if (e.buttons || e.pointerType === 'touch') { unzoom(); return; }
+    const own = layer.canvas.getBoundingClientRect();
+    const [px, py] = [e.clientX - own.left, e.clientY - own.top];
+    const under = layer.rects.filter((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h).sort((p, q) => p.w * p.h - q.w * q.h)[0];
+    if (!under) { unzoom(); return; }
+    const { id, player } = layer.cell;
+    // The same object while it plays on: the card stays with the picture of the moment it was shown.
+    const key = `${id} ${under.who?.device}/${under.who?.id}`;
+    if (zoom?.key === key) { zoom.at = [e.clientX, e.clientY]; place(); return; }
+    unzoom();
+    const mine = { key, at: [e.clientX, e.clientY], el: null };
+    mine.timer = setTimeout(() => show(mine, id, player.shownAt, under, layer.pic), RESTS);
+    zoom = mine;
+  }
+  function unzoom() {
+    if (!zoom) return;
+    clearTimeout(zoom.timer);
+    zoom.el?.remove();
+    zoom = null;
+  }
+  /**
+   * The card at once, cut from the picture shown (its privacy mask is painted into it); then from the picture as large as it
+   * was recorded, when that comes (none of a camera with a privacy mask, or where nothing was recorded: the first stays).
+   */
+  function show(mine, camera, time, { box, label }, pic) {
+    const card = h('div', { class: 'tl-card mb-zoom', role: 'tooltip' });
+    mine.el = h('div', { class: 'tl-card-at mb-zoom-at' }, card);
+    const drawn = (from, iw, ih, more) => {
+      const [l, t, r, b] = box;
+      const [mx, my] = [(r - l) * AROUND, (b - t) * AROUND];
+      const [x0, y0, x1, y1] = [Math.max(0, l - mx) * iw, Math.max(0, t - my) * ih, Math.min(1, r + mx) * iw, Math.min(1, b + my) * ih];
+      const [sw, sh] = [x1 - x0, y1 - y0];
+      if (!(sw >= 1 && sh >= 1)) return false;
+      const k = Math.min(ZOOM_MOST / sw, ZOOM_MOST / sh, ZOOM_UP);
+      const [w, ht] = [Math.round(sw * k), Math.round(sh * k)];
+      const dpr = window.devicePixelRatio || 1;
+      const canvas = h('canvas', { width: String(Math.round(w * dpr)), height: String(Math.round(ht * dpr)), style: `width:${w}px;height:${ht}px` });
+      const g = canvas.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(from, x0, y0, sw, sh, 0, 0, w * dpr, ht * dpr);
+      fill(card, canvas, h('div', { class: 'sec' }, [label, `${Math.round(sw)} × ${Math.round(sh)} px`, more].filter(Boolean).join(' · ')));
+      place();
+      return true;
+    };
+    if (!pic || !drawn(pic, pic.width, pic.height, 'full size follows')) { mine.el = null; return; }
+    // Over a cell in full screen too, where the body is not seen.
+    (document.fullscreenElement || document.body).append(mine.el);
+    place();
+    const big = (img) => { if (zoom === mine) drawn(img, img.naturalWidth, img.naturalHeight, ''); };
+    const reason = heldReason();
+    const url = `/api/archive/search/picture?camera=${encodeURIComponent(camera)}&time=${Math.round(time)}&full=1${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`;
+    const had = zooms.get(url);
+    if (had) { big(had); return; }
+    const img = new Image();
+    img.onload = () => {
+      zooms.set(url, img);
+      if (zooms.size > ZOOMS) zooms.delete(zooms.keys().next().value);
+      big(img);
+    };
+    img.onerror = () => { if (zoom === mine) card.querySelector('.sec').textContent = [label, 'as shown'].filter(Boolean).join(' · '); };
+    img.src = url;
+  }
+  /** Beside the pointer, inside the window. */
+  function place() {
+    if (!zoom?.el) return;
+    const [x, y] = zoom.at;
+    const { offsetWidth: w, offsetHeight: ht } = zoom.el;
+    const left = x + 16 + w > innerWidth ? Math.max(4, x - 16 - w) : x + 16;
+    const top = y + 16 + ht > innerHeight ? Math.max(4, y - 16 - ht) : y + 16;
+    Object.assign(zoom.el.style, { left: `${left}px`, top: `${top}px` });
   }
 
   /** Asks for what is needed next: from the time shown on, in the direction it plays. */
@@ -86,7 +177,7 @@ export function metadataBoxes({ cells, clock, search }) {
     const reason = heldReason();
     try {
       const said = await get(`archive/boxes?cameras=${short.join(',')}&from=${from}&to=${to}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`);
-      if (mine !== epoch || !client.boxes) return;
+      if (mine !== epoch || !wanted()) return;
       short.forEach((id, i) => take(id, said.cameras[i], from, to));
       if (pressed && cells().every((c) => without.has(c.id))) toast('None of these cameras has metadata that you can see here.', { kind: 'warn' });
       pressed = false;
@@ -129,7 +220,7 @@ export function metadataBoxes({ cells, clock, search }) {
   }
 
   function draw() {
-    if (!client.boxes) return;
+    if (!wanted()) { if (layers.size || had.size) clear(); return; }
     const { time, speed } = clock();
     ask(time, speed);
     const seen = new Set();
@@ -143,16 +234,30 @@ export function metadataBoxes({ cells, clock, search }) {
         const frame = lastBefore(s.frames, c.player.shownAt + 60);
         if (frame && c.player.shownAt - frame[0] <= HOLDS) boxes.push(...frame[1]);
       }
+      // Gone to a find: its own box at once, before the boxes of that time come, and where they lack it.
+      if (search.on && c.player.shownAt) {
+        for (const f of search.landed(c.id, c.player.shownAt, LANDED)) {
+          if (!boxes.some(([who]) => `${who.device}/${who.id}` === f.id)) boxes.push([f, ...f.box]);
+        }
+      }
       let layer = layers.get(c.el);
       if (!layer) {
         if (!boxes.length) continue;
-        layer = { canvas: h('canvas', { class: 'live-boxes', 'aria-hidden': 'true' }), drawn: false };
+        layer = { canvas: h('canvas', { class: 'live-boxes', 'aria-hidden': 'true' }), drawn: false, rects: [] };
+        // The canvas lets the pointer through to the cell: the cell says where it is.
+        const el = c.el;
+        const [move, leave] = [(e) => hover(layer, e), () => unzoom()];
+        el.addEventListener('pointermove', move);
+        el.addEventListener('pointerleave', leave);
+        el.addEventListener('pointerdown', leave);
+        layer.off = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerleave', leave); el.removeEventListener('pointerdown', leave); };
         pic.after(layer.canvas);
         layers.set(c.el, layer);
       }
+      Object.assign(layer, { cell: c, pic });
       paint(layer, pic, boxes, c);
     }
-    for (const [el, layer] of layers) if (!seen.has(el)) { layer.canvas.remove(); layers.delete(el); }
+    for (const [el, layer] of layers) if (!seen.has(el)) { layer.canvas.remove(); layer.off(); layers.delete(el); unzoom(); }
   }
 
   function paint(layer, pic, boxes, cell) {
@@ -166,6 +271,7 @@ export function metadataBoxes({ cells, clock, search }) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, ht);
     layer.drawn = boxes.length > 0;
+    layer.rects = [];
     if (!boxes.length) return;
     // Where the picture lies: its canvas may be zoomed and moved, and the picture is fitted into it or fills it.
     const own = canvas.getBoundingClientRect();
@@ -179,16 +285,20 @@ export function metadataBoxes({ cells, clock, search }) {
     const words = []; // where names stand already
     // What is named of it, or null. A position alone says nothing of what it is.
     const named = ([who]) => (search.on ? search.shows(cell.id, who, shownAt) : who.kind && who.kind !== 'place' ? who : null);
+    // Boxed only for a search: what does not fit it is not drawn at all.
+    const fitting = !client.boxes;
     for (const [who, b] of boxes.map((b) => [named(b), b]).sort((p, q) => Number(!!p[0]) - Number(!!q[0]))) {
       const green = !!who;
-      const [, l, t, right, bottom] = b;
+      if (fitting && !green) continue;
+      const [object, l, t, right, bottom] = b;
       const [bx, by, bw, bh] = [x + l * pw, y + t * ph, (right - l) * pw, (bottom - t) * ph];
       g.strokeStyle = green ? '#5ee08f' : 'rgba(255, 255, 255, .75)';
       g.lineWidth = green ? 2 : 1;
       g.strokeRect(bx, by, bw, bh);
+      const text = green ? `${KINDS.find(([id]) => id === who.kind)?.[2] || ''}${who.sure === null ? '' : ` ${Math.round(who.sure * 100)} %`}` : '';
+      layer.rects.push({ x: bx, y: by, w: bw, h: bh, box: [l, t, right, bottom], who: object, label: text });
       // No room for words in a small picture; and no name beside a mask for what is whole behind it.
       if (!green || pw < 240 || covered(privacy.mask, privacy.lifted, l, t, right, bottom)) continue;
-      const text = `${KINDS.find(([id]) => id === who.kind)?.[2] || ''}${who.sure === null ? '' : ` ${Math.round(who.sure * 100)} %`}`;
       const wide = g.measureText(text).width + 10;
       const tx = Math.max(x, Math.min(bx - 1, x + pw - wide));
       // Above the box, else below or inside it: a face and its person are named beside each other, not one over the other.
@@ -202,6 +312,12 @@ export function metadataBoxes({ cells, clock, search }) {
       g.fillText(text, tx + 5, ty + 9.5);
     }
     cutMask(g, privacy.mask, privacy.lifted, x, y, pw, ph);
+  }
+
+  function stop() {
+    stopClient();
+    clear();
+    zooms.clear();
   }
 
   return {

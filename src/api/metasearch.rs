@@ -195,10 +195,12 @@ pub async fn boxes(State(app): State<App>, Extension(me): Extension<Me>, Query(q
     Ok(Json(json!({ "cameras": out })))
 }
 
-/// `GET /api/archive/search/picture?camera=id&time=ms`: the small picture of a find, 404 where there is none to show.
+/// `GET /api/archive/search/picture?camera=id&time=ms[&full=1]`: the small picture of a find, or with `full` the picture as large
+/// as it was recorded (the part in a box, metaboxes.js); 404 where there is none to show.
 pub async fn picture(State(app): State<App>, Extension(me): Extension<Me>, Query(q): Query<HashMap<String, String>>) -> Result<Response, ApiError> {
     let id = camera_id(q.get("camera").map_or("", String::as_str))?;
     let time = q.get("time").and_then(|t| t.parse::<i64>().ok()).filter(|t| *t > 0).ok_or_else(|| bad("The time is missing"))?;
+    let full = q.get("full").is_some_and(|v| v == "1");
     not_too_often(&me.user, "metadata search picture", PICTURES_A_MINUTE)?;
     if !may(&me.sees(&app, false).await, &id, |s| &s.playback) {
         return Err(fail(StatusCode::FORBIDDEN, NO_PLAYBACK));
@@ -207,7 +209,7 @@ pub async fn picture(State(app): State<App>, Extension(me): Extension<Me>, Query
         return Err(fail(StatusCode::FORBIDDEN, super::reasons::ARCHIVE_FIRST));
     }
     let _seat = crate::metadata::Seat::take(&format!("picture {}", me.user)).ok_or_else(|| fail(StatusCode::TOO_MANY_REQUESTS, "Too many requests of this kind. Wait a moment"))?;
-    let found = crate::metasearch::still(&app.live, &super::presets::token_of(&me), &id, time).await;
+    let found = crate::metasearch::still(&app.live, &super::presets::token_of(&me), &id, time, full).await;
     let data = found.map_err(|text| fail(StatusCode::BAD_GATEWAY, crate::log::without_os_error(&text)))?.ok_or_else(|| not_found("A picture of this moment"))?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], data).into_response())
 }

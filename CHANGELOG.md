@@ -18,6 +18,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Smart bar finds more**: The smart bar also finds rules, alarm definitions, the other things of Rules and events, and maps.
 - **Globe**: A geographic map can be shown as a globe in the Viewing mode.
 - **Outages of a camera**: The statistics of a camera show when it was offline.
+- **Boxes in search results**: What fits a metadata search is boxed on the pictures, and the pointer on a box shows it at full resolution; see the docs for the limits.
 
 ### Changed
 

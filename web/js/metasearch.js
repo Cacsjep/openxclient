@@ -339,6 +339,11 @@ export function metadataSearch({ cameras, goTo, changed }) {
     button, stop, here,
     get on() { return on; },
     get any() { return seen.length > 0; },
+    /** The finds that fit of a camera whose best picture is within `near` ms of `time`, with their box (metaboxes.js). */
+    landed(camera, time, near) {
+      const id = low(camera);
+      return seen.filter((f) => f.camera === id && f.box && Math.abs(f.at - time) <= near);
+    },
     /** What an object in a picture (metaboxes.js) is for the search: its find, or the object where nothing was found of it, when that fits. */
     shows(camera, who, time) {
       if (!objects) {

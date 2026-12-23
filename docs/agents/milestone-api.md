@@ -781,6 +781,8 @@ devices of an own simulated hardware, each read back):
 - [M] `connect` with `<connectparam>id=<camera-id>&amp;connectiontoken=<TOKEN#…></connectparam>`,
   `<alwaysstdjpeg>`, optional `<transcode>`. Then `live` (compression rate, send initial image,
   adaptive-streaming hint). `connectupdate` carries a renewed token.
+- [U] `<transcode>` with `<keepaspectratio>yes` and `<allowupsizing>no` and a size larger than recorded (7680 × 4320, the picture of
+  a box of `metaboxes.js`) is taken to give the JPEG as large as the recorded picture: measure before relying on the size.
 - **Adaptive streaming**: the hint is `widthhint` × `heighthint`, and the recording server sends the camera's smallest live stream
   that covers it [M] (2026 R2, an AXIS camera with 640 × 480 at 15 fps and 1920 × 1080 at 60 fps: a grid cell got the first, the
   enlarged cell the second); without a hint (`full`) its **default** live stream, which may be the smaller one. A Live cell asks for its

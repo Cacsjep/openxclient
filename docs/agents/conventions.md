@@ -594,7 +594,11 @@ see: Visuals and System are for administrators only, and Security shows others t
   work (`unseen`): Milestone has no list of what a camera sends, and reading all recordings for it takes far too long. Within a filter one of the values is enough, all filters have to fit; a filter counts for the kinds that
   can have it and while its row is shown, and a find whose camera did not say it does not fit. "No helmet" is a value of its own. While a search is shown the jump buttons go from find to find
   and select its camera. Leaving the Archive ends it; the filters stay until somebody else signs in.
-- **Boxes in the Archive** (`metaboxes.js`): the Client Setting "Bounding boxes in the Archive" (`client.boxes`, off at first) and its command of the smart bar, no button in the Archive (owner, 2026-12-20); with or without a search. People, vehicles
+- **Boxes in the Archive** (`metaboxes.js`): the Client Setting "Bounding boxes in the Archive" (`client.boxes`, off at first) and its command of the smart bar, no button in the Archive (owner, 2026-12-20); with or without a search. While a search is shown and "Bounding boxes in search results" (`client.searchBoxes`, on at first, with its
+  command of the smart bar) is on, what fits the search is boxed with the other setting off, and nothing else. A find gone to has its own box (`box`, of its best picture) at once
+  while the picture shown is within 0.4 s of it, before the boxes of that time come and where they lack it (`landed`). The pointer resting 0.3 s on a box shows the part
+  in it (15 % round it, 360 px or 4× at most), at once cut from the picture shown (its privacy mask is painted into it), then from the picture as large as it
+  was recorded when that comes (`full=1`; none of a camera with a privacy mask: the first stays), with its size in pixels. People, vehicles
   and faces are green with their name and sureness, anything else thin and white; while a search is shown only what it shows is green (`shows`: the whole find decides and names it, as a plate is read once; where nothing was found of an object, the object itself). Drawn on a
   canvas of their own: they follow the zoom, are in no snapshot or export, and never over a privacy mask. What a camera said last holds for 2 s. A camera whose
   recording server fails is asked for by itself, so that the others keep their boxes.
@@ -617,7 +621,7 @@ offered in the Viewing mode only (owner's decision), every switch at once: Theme
 the browser offers it; the smart bar key; under "Viewing" Hide offline cameras in the Live tree (off, 4.5.5), Camera name (always, on hover or keyboard
 focus; a cell without a picture always shows it, centred under the icon, via `data-name` and
 `::before`), Picture (keep aspect ratio, fill the pane), Recording and motion dots (off), Adaptive
-streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Bounding boxes in the Archive (off, 4.5.5), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player, but Adaptive streaming and Picture may ask for another stream once the cells rest (`sizeOf`), and
+streaming (on: `sizeOf` in `view.js`, 6.12), Stream statistics (off), Bounding boxes in the Archive (off, 4.5.5), Bounding boxes in search results (on, 4.5.5), Sound for a new alarm (off; heard once when it is switched on). What concerns the cells is classes on the grid (`dress`), never rebuild a player, but Adaptive streaming and Picture may ask for another stream once the cells rest (`sizeOf`), and
 **Configuration tiles do not follow them**; the pictures of the alarm dialog follow dots, picture and name. Zoom limits and the PTZ press to centre reckon with a filled
 picture (`fills()`). The smart bar key (`keys`, **Ctrl+K** by default): the button listens for the next
 key; Escape or leaving keeps the old one. Refused with a toast: no Ctrl, Alt or Windows key and not F1

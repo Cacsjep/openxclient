@@ -85,6 +85,12 @@ what they are finds nothing. For a camera with a [privacy mask](../live/#privacy
 [smart bar](../../start/smart-bar/), draws boxes on the pictures round what the cameras recognised, with or without a search: green with a name for people, vehicles and faces, thin and white for everything else. While a search
 is shown, only what fits it is green. Boxes are not in snapshots or exports, and not drawn over a privacy mask.
 
+**Bounding boxes in search results**, on unless you switch it off in the Client Settings, boxes what fits the search shown
+with the other setting off: only that, nothing else. A find you go to is boxed at once. Rest the pointer on a box to see what
+is in it, enlarged: first from the picture shown, then, when it has come, cut from the picture as large as the camera recorded
+it, with its size in pixels; it is the picture of the moment the card opened. For a camera with a privacy mask the card stays
+with the picture shown.
+
 You can run two searches at once, each for 10 minutes at most. Of one camera 5000 finds are shown; when there are more, the page
 says so: search a shorter time. A search is written to Activity as "Metadata searched"
 with the cameras and the time.

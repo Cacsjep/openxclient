@@ -711,9 +711,15 @@ async fn serve(hub: Arc<Searches>, socket: WebSocket, who: String, token: UserTo
 
 // ---------- the small picture of a find
 
-/// A recorded picture of a camera at a time as JPEG, at most this large. None where there is none, where the role may not
-/// play it, and of a camera with a privacy mask: nobody paints it on this one.
-pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64) -> Result<Option<Bytes>, String> {
+/// How large the picture of a find is: small for its card, or `full`, as large as the camera recorded it (8K at most), for the
+/// part of the picture in a box (metaboxes.js). The recording server makes no picture larger than it has (`allowupsizing`).
+fn size_of(full: bool) -> Picture {
+    if full { Picture::Jpeg { width: 7680, height: 4320 } } else { Picture::Jpeg { width: 480, height: 270 } }
+}
+
+/// A recorded picture of a camera at a time as JPEG (`size_of`). None where there is none, where the role may not play it,
+/// and of a camera with a privacy mask: nobody paints it on this one.
+pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64, full: bool) -> Result<Option<Bytes>, String> {
     if live.stored_mask(camera).await?.is_some() {
         return Ok(None);
     }
@@ -724,7 +730,7 @@ pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64) -> R
         live.forget(camera);
         crate::recorders::unreachable(&r.name, &r.uri, e.timed_out, &e.why)
     })?;
-    let mut client = Client::export(io, camera, Picture::Jpeg { width: 480, height: 270 });
+    let mut client = Client::export(io, camera, size_of(full));
     let answer = async {
         if let Err(reason) = client.connect(&own.token).await? {
             if live::token_trouble(&reason) {
@@ -750,6 +756,12 @@ pub async fn still(live: &Live, token: &UserToken, camera: &str, time: i64) -> R
 mod tests {
     use super::*;
     use crate::live::tests::{bench, own, METADATA};
+
+    #[test]
+    fn the_picture_of_a_box_is_asked_for_as_large_as_it_was_recorded() {
+        assert_eq!(size_of(false), Picture::Jpeg { width: 480, height: 270 });
+        assert_eq!(size_of(true), Picture::Jpeg { width: 7680, height: 4320 });
+    }
 
     /// A packet as an AXIS camera sends it, with made-up values.
     fn packet(objects: &str) -> String {
@@ -1029,11 +1041,13 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_masked_camera_has_no_small_picture() {
+    async fn a_masked_camera_has_no_small_picture_and_no_large_one() {
         let b = bench(crate::live::Limits::default()).await;
         let token = own(&b.live.recorders);
         b.fake.set(|s| s.stored = Some(crate::live::tests::STORED.into()));
-        assert_eq!(still(&b.live, &token, crate::live::tests::CAMERA, 11_000).await, Ok(None));
+        for full in [false, true] {
+            assert_eq!(still(&b.live, &token, crate::live::tests::CAMERA, 11_000, full).await, Ok(None));
+        }
         assert_eq!(b.fake.get(|s| s.logins), 0, "the recording server is not even asked");
     }
 
