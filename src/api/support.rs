@@ -1211,7 +1211,7 @@ pub(crate) async fn gather(app: &AppState, who: &str, options: Options) -> Parts
     let overview = app.reports.overview();
     let mut reports = vec![vec!["id".to_string(), "created".into(), "kind".into(), "pdfBytes".into(), "xlsxBytes".into(), "csvBytes".into()]];
     for r in overview["reports"].as_array().into_iter().flatten() {
-        reports.push(vec![r["id"].as_str().unwrap_or("").to_string(), r["created"].as_str().unwrap_or("").to_string(), if r["cameraPermissions"] == true { "camera permissions".into() } else { "roles and users".into() }, r["pdf"].to_string(), r["xlsx"].to_string(), r["csv"].to_string()]);
+        reports.push(vec![r["id"].as_str().unwrap_or("").to_string(), r["created"].as_str().unwrap_or("").to_string(), match r["kind"].as_str() { Some("cameras") => "camera permissions".into(), Some("inventory") => "device inventory".into(), Some("recordings") => "recordings".into(), _ => "roles and users".into() }, r["pdf"].to_string(), r["xlsx"].to_string(), r["csv"].to_string()]);
     }
     for w in app.store.walls() {
         cleaner.name("wall", &w.name);

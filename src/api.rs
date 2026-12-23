@@ -2887,11 +2887,13 @@ async fn put_report_settings(State(app): State<App>, Extension(Who(who)): Extens
 /// Starts a report and answers at once; the page asks how far it is. For administrators only, and
 /// written with the login of the service, as the daily report is. "?kind=cameras" writes the
 /// camera permissions instead of the roles and users, with "&disabled=1" also for the cameras
-/// that are switched off.
+/// that are switched off; "?kind=inventory" the device inventory, "?kind=recordings" the recordings.
 async fn run_report(State(app): State<App>, Extension(Who(who)): Extension<Who>, Query(q): Query<HashMap<String, String>>) -> R {
     let what = match q.get("kind").map(String::as_str) {
         None | Some("users") => crate::report::What::Users,
         Some("cameras") => crate::report::What::Cameras { disabled: q.get("disabled").is_some_and(|v| v == "1") },
+        Some("inventory") => crate::report::What::Inventory,
+        Some("recordings") => crate::report::What::Recordings,
         Some(_) => return Err(bad("This kind of report is not known.")),
     };
     app.conn.need()?;
@@ -4076,7 +4078,7 @@ mod tests {
             store: store.clone(),
             conn: conn.clone(),
             worker: Arc::new(Worker::default()),
-            reports: Arc::new(crate::report::Reports::new(std::env::temp_dir().join(format!("oxc-test-reports-{name}")), store.clone(), conn.clone())),
+            reports: Arc::new(crate::report::Reports::new(std::env::temp_dir().join(format!("oxc-test-reports-{name}")), store.clone(), conn.clone(), recorders.clone())),
             archive: crate::archive::Archive::new(live.clone()),
             exports: crate::export::Exports::new(live.clone(), std::env::temp_dir().join(format!("oxc-test-exports-{name}"))),
             sounds: crate::sound::Sounds::new(live.clone()),

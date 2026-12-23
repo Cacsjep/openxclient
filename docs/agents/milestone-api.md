@@ -422,6 +422,12 @@ Administrators; the camera list is filtered to what the caller may read.
   After about a second the record names the new hardware. It and all its devices are **switched off**
   and named "<driver> (<address>)"; the wizard enables and names them.
 - [M] Drivers: `recordingServers/<id>/hardwareDrivers`.
+- **Device inventory** (`report\devices.rs`): the hardware of `hardware?disabled&includeChildren=…` (6.2), `inputEvents` and
+  `outputs` (their `relations.parent` is the hardware), the drivers of each recording server, and one
+  `hardware/<id>/hardwareDriverSettings` a hardware, whose values `macAddress` and `firmwareVersion` the device page shows.
+  [U] whether that list carries `model`, `hardwareDriverPath` and `passwordLastModified` of each hardware as the single read
+  does; [U] whether the list of drivers carries `driverVersion`; [U] the key of the serial number (`serialNumber` is read,
+  whatever its letter case) and which drivers fill serial, firmware and MAC address; [U] the part read without `?definitions`.
 - [M] Settings: `hardware/<id>/hardwareDriverSettings?definitions`; password keys appear among them.
 - [M] Changing the address to another device changes the MAC and the cameras become "unlicensed";
   changing the user name breaks the connection within 10 to 20 s.
@@ -746,6 +752,8 @@ devices of an own simulated hardware, each read back):
   `ImageSizeInBytes` × `FPS` on all eleven recorded streams of the test system); the service keeps bytes and divides by 8.
   [M] 2026 R2, 2026-12-22: `UsedSpaceInBytes` of a device is what its recordings take in the recording storage: 183 cameras
   added up to 18.4 GB, `GetRecordingStorageStatus` said 18.34 GB. [U] whether it counts archives too (that system had none).
+  The recordings report takes `RecordingStream` of a stream of `GetVideoDeviceStatistics` as "this stream is recorded";
+  [U] whether it reads true while the camera is not recording (motion only, offline), and what FPS and BPS say then.
 - [M] 2026 R2, 2026-12-18 (one read with the service's recorder token): `GetCurrentDeviceStatus` with the ids of inputs and
   outputs answers `InputDeviceStatusArray` / `OutputDeviceStatusArray`, each `<InputDeviceStatus>` / `<OutputDeviceStatus>` with
   `Time`, `DeviceId`, `IsChange`, `Enabled`, `Started`, `Error`, `ErrorNotLicensed`, `ErrorNoConnection` and **`State`**. Seen:
@@ -935,6 +943,9 @@ sub-formats"; built after them). [M] 2026 R2, 2026-12-19: live and recorded soun
   system has none). [M] read through the product with a user's token. [M] 2026 R2, 2026-12-23: the sampler of the statistics
   read the recording spans of a test system with the service's own recorder token (the page showed "shortest 39 minutes" over
   all cameras, no WARN line).
+- **The newest recording** (recordings report): the latest end of the sequences `SequencesGetAround` answers for a centre a
+  minute ahead with 3 before and 0 after. [U] all of it: whether a recording that is going on is among them, and whether its
+  end is its newest picture.
 - Timeline and sequences need Playback **and** Read sequences (`READ_SEQUENCES`) of the camera for the
   signed-in user ([U] whether Milestone itself asks for it on `TimeLineInformationGet`). Limits per user
   and minute in 2.5.

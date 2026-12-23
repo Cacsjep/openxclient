@@ -2,7 +2,8 @@
 //! disabled in Milestone. As a PDF and as an Excel file, written once a day at a set time (or at
 //! once from the page, where it can also be cancelled), kept for at most a year.
 //! And, from the page only, the camera permissions: which role can do what on which camera, as
-//! a PDF and as a CSV file.
+//! a PDF and as a CSV file; the device inventory and the recordings (`report/devices.rs`), as a
+//! PDF and as an Excel file.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -15,8 +16,11 @@ use rust_xlsxwriter::{Format, Workbook, XlsxError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::recorders::Recorders;
 use crate::store::Store;
 use crate::sync::Conn;
+
+mod devices;
 
 pub const MAX_KEEP_DAYS: u32 = 365;
 const PREFIX: &str = "roles-and-users-";
@@ -26,8 +30,10 @@ const OLD_PREFIX: &str = "camera-permissions-";
 /// A file with the plain prefix above is from before the name said so.
 const ENABLED_PREFIX: &str = "camera-permissions-enabled-";
 const ALL_PREFIX: &str = "camera-permissions-all-";
+const INVENTORY_PREFIX: &str = "device-inventory-";
+const RECORDINGS_PREFIX: &str = "recordings-";
 /// What a kept report is about, by the prefix of its file, in the order they are tried.
-const PREFIXES: [(&str, &str); 4] = [(PREFIX, "users"), (ENABLED_PREFIX, "enabled"), (ALL_PREFIX, "all"), (OLD_PREFIX, "cameras")];
+const PREFIXES: [(&str, &str); 6] = [(PREFIX, "users"), (ENABLED_PREFIX, "enabled"), (ALL_PREFIX, "all"), (OLD_PREFIX, "cameras"), (INVENTORY_PREFIX, "inventory"), (RECORDINGS_PREFIX, "recordings")];
 const CANCELLED: &str = "The report was cancelled";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -60,6 +66,10 @@ pub enum What {
     Users,
     /// What every role can do on every camera; `disabled`: the cameras that are switched off too.
     Cameras { disabled: bool },
+    /// One row for every hardware.
+    Inventory,
+    /// One row for every enabled camera: how far its recordings reach and what is recorded.
+    Recordings,
 }
 
 #[derive(Clone, Default)]
@@ -86,6 +96,8 @@ pub struct Reports {
     dir: PathBuf,
     store: Arc<Store>,
     conn: Arc<Conn>,
+    /// The recording servers, for the recordings report.
+    recorders: Arc<Recorders>,
     progress: Mutex<Progress>,
     daily: Mutex<Daily>,
     /// Why the folder of the reports cannot be written to, as it was last tried, and when.
@@ -185,8 +197,9 @@ struct Data {
     users: Vec<User>,
 }
 
-/// The id and the kind of a report file, and whether it is about camera permissions.
-/// (id, kind of file, what it is about: "users", or for camera permissions "enabled", "all" or "cameras").
+/// The parts of the name of a report file.
+/// (id, kind of file, what it is about: "users", "inventory", "recordings", or for camera permissions "enabled", "all"
+/// or "cameras").
 fn parse(file_name: &str) -> Option<(&str, &str, &'static str)> {
     let (rest, about) = PREFIXES.iter().find_map(|(prefix, about)| file_name.strip_prefix(prefix).map(|rest| (rest, *about)))?;
     let (id, kind) = rest.rsplit_once('.')?;
@@ -194,9 +207,9 @@ fn parse(file_name: &str) -> Option<(&str, &str, &'static str)> {
 }
 
 impl Reports {
-    pub fn new(dir: PathBuf, store: Arc<Store>, conn: Arc<Conn>) -> Reports {
+    pub fn new(dir: PathBuf, store: Arc<Store>, conn: Arc<Conn>, recorders: Arc<Recorders>) -> Reports {
         let _ = std::fs::create_dir_all(&dir);
-        Reports { dir, store, conn, progress: Mutex::new(Progress::default()), daily: Mutex::new(Daily::default()), folder: Mutex::new(None) }
+        Reports { dir, store, conn, recorders, progress: Mutex::new(Progress::default()), daily: Mutex::new(Daily::default()), folder: Mutex::new(None) }
     }
 
     /// Tries the folder of the reports, at the start and once an hour: a folder the service
@@ -309,7 +322,7 @@ impl Reports {
     pub fn overview(&self) -> Value {
         let settings = self.settings();
         let p = self.progress().clone();
-        // (id, about camera permissions) -> the sizes of the PDF, the Excel file and the CSV file
+        // (id, what it is about) -> the sizes of the PDF, the Excel file and the CSV file
         let mut ids = BTreeMap::<(String, &'static str), (u64, u64, u64)>::new();
         for entry in std::fs::read_dir(self.dir()).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -328,7 +341,8 @@ impl Reports {
             .map(|((id, old), (pdf, xlsx, csv))| {
                 let created = NaiveDateTime::parse_from_str(id, "%Y-%m-%d_%H%M%S").ok().map(|t| t.format("%Y-%m-%dT%H:%M:%S").to_string());
                 // `disabledCameras`: whether the disabled cameras are in it; null for a report that does not say.
-                json!({ "id": id, "created": created, "pdf": pdf, "xlsx": xlsx, "csv": csv, "cameraPermissions": *old != "users", "disabledCameras": match *old { "all" => Some(true), "enabled" => Some(false), _ => None } })
+                let kind = match *old { "users" | "inventory" | "recordings" => *old, _ => "cameras" };
+                json!({ "id": id, "created": created, "pdf": pdf, "xlsx": xlsx, "csv": csv, "kind": kind, "disabledCameras": match *old { "all" => Some(true), "enabled" => Some(false), _ => None } })
             })
             .collect();
         let now = Local::now().naive_local();
@@ -422,11 +436,21 @@ impl Reports {
             What::Users => ("Roles and users", "PDF, Excel"),
             What::Cameras { disabled: true } => ("Camera permissions with disabled cameras", "PDF, CSV"),
             What::Cameras { disabled: false } => ("Camera permissions without disabled cameras", "PDF, CSV"),
+            What::Inventory => ("Device inventory", "PDF, Excel"),
+            What::Recordings => ("Recordings", "PDF, Excel"),
         };
-        let timer = crate::log::timer("report", format!("{} {}", if what == What::Users { "roles and users" } else { "camera permissions" }, crate::log::kv("by", if who.is_empty() { "the daily run" } else { who })), 60_000);
+        let part = match what {
+            What::Users => "roles and users",
+            What::Cameras { .. } => "camera permissions",
+            What::Inventory => "device inventory",
+            What::Recordings => "recordings",
+        };
+        let timer = crate::log::timer("report", format!("{part} {}", crate::log::kv("by", if who.is_empty() { "the daily run" } else { who })), 60_000);
         let result = match what {
             What::Users => self.write().await,
             What::Cameras { disabled } => self.write_cameras(disabled).await,
+            What::Inventory => self.write_table(INVENTORY_PREFIX, self.inventory().await).await,
+            What::Recordings => self.write_table(RECORDINGS_PREFIX, self.recordings().await).await,
         };
         let cancelled = result.as_ref().is_err_and(|e| e == CANCELLED);
         // The daily run tries again every few minutes while it fails: the first failure of a day
@@ -502,6 +526,23 @@ impl Reports {
         self.both([format!("{prefix}{id}.pdf"), format!("{prefix}{id}.csv")], move |pdf, csv| {
             std::fs::write(pdf, camera_pdf(&data)).map_err(|e| format!("Cannot write {}: {e}", pdf.display()))?;
             std::fs::write(csv, camera_csv(&data)).map_err(|e| format!("Cannot write {}: {e}", csv.display()))
+        })
+        .await?;
+        Ok(id)
+    }
+
+    /// A report that is one table (`devices`), as `write` does the roles and users.
+    async fn write_table(&self, prefix: &str, table: Result<devices::Table, String>) -> Result<String, String> {
+        let mut table = table?;
+        self.go_on()?;
+        // As for the camera permissions: never the second of a report that is there already.
+        while self.file(&table.created.format("%Y-%m-%d_%H%M%S").to_string(), "pdf").is_some() {
+            table.created += chrono::Duration::seconds(1);
+        }
+        let id = table.created.format("%Y-%m-%d_%H%M%S").to_string();
+        self.both([format!("{prefix}{id}.pdf"), format!("{prefix}{id}.xlsx")], move |pdf, xlsx| {
+            std::fs::write(pdf, devices::table_pdf(&table)).map_err(|e| format!("Cannot write {}: {e}", pdf.display()))?;
+            devices::table_excel(&table, xlsx).map_err(|e| format!("Cannot write the Excel file: {e}"))
         })
         .await?;
         Ok(id)
@@ -1353,7 +1394,9 @@ mod tests {
     fn reports(name: &str) -> (Reports, Arc<Store>) {
         let store = crate::recorders::tests::temp_store(name);
         let dir = std::env::temp_dir().join(format!("oxc-report-{name}-{}", std::process::id()));
-        (Reports::new(dir, store.clone(), Arc::new(Conn::new(store.clone()))), store)
+        let conn = Arc::new(Conn::new(store.clone()));
+        let recorders = Arc::new(Recorders::new(conn.clone(), store.clone()));
+        (Reports::new(dir, store.clone(), conn, recorders), store)
     }
 
     #[test]
@@ -1453,6 +1496,8 @@ mod tests {
         assert_eq!(parse("camera-permissions-other-2026-12-10_101500.pdf"), None);
         assert_eq!(parse("roles-and-users-2026-12-09_060000.pdf"), Some(("2026-12-09_060000", "pdf", "users")));
         assert_eq!(parse("camera-permissions-2026-12-07_060000.xlsx"), Some(("2026-12-07_060000", "xlsx", "cameras")));
+        assert_eq!(parse("device-inventory-2026-12-10_101500.xlsx"), Some(("2026-12-10_101500", "xlsx", "inventory")));
+        assert_eq!(parse("recordings-2026-12-10_101500.pdf"), Some(("2026-12-10_101500", "pdf", "recordings")));
         assert_eq!(parse("roles-and-users-2026-12-09_060000.tmp"), None);
         assert_eq!(parse("notes.pdf"), None);
     }

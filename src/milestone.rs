@@ -1850,6 +1850,20 @@ impl Milestone {
         Ok(list(&self.get(&format!("hardware?disabled&includeChildren=cameras{OF},microphones{OF},speakers{OF},metadata{OF}")).await?).to_vec())
     }
 
+    /// What the driver of one hardware says of it (the values of `hardwareDriverSettings`: MAC address, firmware, serial
+    /// number), one request, without anything named like a password. Null when the part is empty.
+    pub async fn hardware_general(&self, id: &str) -> Res<Value> {
+        let read = self.look_up(&format!("hardware/{id}/hardwareDriverSettings")).await?;
+        let mut general = list(&read).first().map(|part| part["hardwareDriverSettings"].clone()).unwrap_or(Value::Null);
+        without_secrets(&mut general);
+        Ok(general)
+    }
+
+    /// The hardware drivers of one recording server, one request.
+    pub async fn recorder_drivers(&self, recorder_id: &str) -> Res<Vec<Value>> {
+        Ok(list(&self.get(&format!("recordingServers/{recorder_id}/hardwareDrivers")).await?).to_vec())
+    }
+
     /// One item ("cameras", "hardware") as Milestone gives it, without anything named like a password.
     pub async fn item(&self, resource: &str, id: &str) -> Res<Value> {
         let got = self.get(&format!("{resource}/{id}")).await?;

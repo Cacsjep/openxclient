@@ -277,7 +277,7 @@ Rules and alarm definitions in detail:
 - **User groups** and **work schedules** are cards (`lc-card`): an icon or the shift's dial, name and one line, then
   what holds now (faces of members or of who is on shift, states with icon and word, the next change), then chips
   of what it is tied to; a press opens it, the menu and the Delete key are those of the tree, the search icon stands
-  in the page actions. **Reports** are three control cards (Daily report, Folder, Camera permissions; a folder that
+  in the page actions. **Reports** are control cards (Daily report, Folder, Camera permissions, Device inventory, Recordings; a folder that
   cannot be written says so on its card, no banner) and the reports under the day they were written ("Today",
   "Yesterday", weekday and date), each row with its time and downloads; Delete on a row asks first.
 - The layout editor has the steppers Columns and Rows and the board; no row of ready layouts (owner's

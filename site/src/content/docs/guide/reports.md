@@ -1,11 +1,11 @@
 ---
 title: Reports
-description: The reports of OpenXClient. Every role with its users as PDF and Excel, every day by itself, and which role may do what on which camera.
+description: The reports of OpenXClient. Every role with its users, which role may do what on which camera, the device inventory and how far the recordings reach.
 ---
 
-**System > OpenXClient > Reports** writes two reports. The page and the reports are for members of the
-Administrators role only. It has three cards, **Daily report**, **Folder** and **Camera permissions**, and below
-them the reports written.
+**System > OpenXClient > Reports** writes four reports. The page and the reports are for members of the
+Administrators role only. It has the cards **Daily report**, **Folder**, **Camera permissions**, **Device
+inventory** and **Recordings**, and below them the reports written.
 
 ![The Reports page](../../../assets/screens/reports.png)
 
@@ -48,6 +48,59 @@ effective permissions, as the [role editor](../roles/#devices) shows them. Tick 
 you want them, then **Write now**. The report is written in the background, with a bar; **Cancel** stops it.
 
 On a large system this takes a while: one question to Milestone per role.
+
+## Device inventory
+
+One row for every hardware, under its recording server, as a **PDF** and an **Excel** file. Press **Write now**.
+Disabled hardware is in it, with **Enabled** "No".
+
+| Column | Where it comes from |
+| --- | --- |
+| Hardware, enabled, model | Milestone |
+| Address | The host and port of the address Milestone stores, nothing else |
+| Driver | Name and version of the driver on the recording server |
+| Firmware, MAC address, serial number | The driver settings of the hardware in Milestone. Not every driver fills them. |
+| Cameras, microphones, speakers, metadata, inputs, outputs | How many are enabled / how many there are |
+| Password changed in Milestone | The date only. No password and no user name is in any report. |
+
+An example:
+
+| Hardware | Address | Firmware | Cameras | Password changed |
+| --- | --- | --- | --- | --- |
+| Gate | 192.0.2.10 | 1.2 | 1 / 1 | 2026-03-04 |
+| Yard | 192.0.2.11:8080 | | 3 / 4 | |
+
+An empty cell means Milestone does not give this value for the device. The report does not judge a firmware.
+After the rows come the number of hardware per model and firmware, and per driver (in Excel on the sheet
+**Summary**). The PDF cuts long texts with "…"; the Excel file has them whole. One report holds at most 5000
+hardware and says how many it left out. Milestone is asked once for each hardware, two at a time.
+
+## Recordings
+
+One row for every enabled camera, under its recording server, as a **PDF** and an **Excel** file. Disabled
+cameras, and cameras of disabled hardware or recording servers, are not in it.
+
+| Column | Where it comes from, and how old it is |
+| --- | --- |
+| Camera, hardware, storage | Milestone, when the report is written. The storage the camera is set to record to. |
+| First and last recording, span in days | The recording server, when the report is written |
+| Used space in GB | The recording server, when the report is written |
+| Recorded stream, codec, resolution, frames a second, bit rate | What the recording server reports at that moment for the stream it records. **Not** what is set in Milestone. |
+
+An example:
+
+| Camera | First recording | Last recording | Days | GB | Codec now | FPS now |
+| --- | --- | --- | --- | --- | --- | --- |
+| Door | 2026-12-01 08:00 | 2026-12-23 10:00 | 22.1 | 41.5 | H264 | 12.5 |
+| Roof | | | | 0 | | |
+
+- An empty cell means the value was not given. A camera without recordings has no first and last recording.
+  Where something could not be read, a note at the end of the report says so once.
+- The first recording is looked for 400 days back. For recordings that reach further, the date shown can be
+  later than the true one.
+- A recording server is asked about four cameras at a time, for at most 10 minutes in all. One report holds at
+  most 5000 cameras. Both are said in the report when they apply.
+- Statistics does not have to be on for this report.
 
 ## The list
 

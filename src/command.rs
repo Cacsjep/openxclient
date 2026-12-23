@@ -274,15 +274,26 @@ impl Recorders {
     }
 
     /// The begin of the oldest recording of a camera (ms), or None when it has none, with the token of the service:
-    /// for the statistics, which have no user. Nothing is logged: the caller says once a round what failed. Each call
+    /// for the statistics and the recordings report, which have no user. Nothing is logged: the caller says once a round what failed. Each call
     /// gets `within`; a token that is refused is renewed once.
     pub async fn oldest_recording(&self, r: &Recorder, camera: &str, now_ms: i64, within: std::time::Duration) -> Result<Option<i64>, String> {
-        let inner = around_xml(camera, now_ms - LONG_AGO_MS, 3, 3);
+        Ok(self.sequences_as_service(r, around_xml(camera, now_ms - LONG_AGO_MS, 3, 3), within).await?.first().map(|s| s.0))
+    }
+
+    /// The end of the newest recording of a camera (ms), or None when it has none, as `oldest_recording`: the sequences
+    /// that begin before a minute from now, the latest end of them. [U] that a recording still going on ends at its
+    /// newest picture.
+    pub async fn newest_recording(&self, r: &Recorder, camera: &str, now_ms: i64, within: std::time::Duration) -> Result<Option<i64>, String> {
+        Ok(self.sequences_as_service(r, around_xml(camera, now_ms + 60_000, 3, 0), within).await?.iter().map(|s| s.1).max())
+    }
+
+    /// `SequencesGetAround` with the token of the service, which is renewed once when it is refused.
+    async fn sequences_as_service(&self, r: &Recorder, inner: String, within: std::time::Duration) -> Result<Vec<(i64, i64)>, String> {
         let mut token = self.token.get().await.map_err(|e| e.message)?;
         let mut renewed = false;
         loop {
             let called = match self.post_to(r, PATH, NS, "SequencesGetAround", envelope("SequencesGetAround", &token, &inner), within).await.0 {
-                Ok((status, body)) => answered(&r.name, "SequencesGetAround", status, &body).map(|()| read_sequences(&body).first().map(|s| s.0)),
+                Ok((status, body)) => answered(&r.name, "SequencesGetAround", status, &body).map(|()| read_sequences(&body)),
                 Err(said) => Err(Failed::Other(said)),
             };
             match called {
@@ -386,6 +397,16 @@ mod tests {
         assert_eq!(b.recorders.oldest_recording(&place.recorder, CAMERA, now, std::time::Duration::from_secs(10)).await, Ok(None));
         let asked = b.fake.get(|s| s.commands.clone());
         assert!(asked.len() == 1 && asked[0].starts_with(&format!("SequencesGetAround {} -3 +3 by TOKEN#", iso(now - LONG_AGO_MS))), "{asked:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_newest_recording_is_asked_up_to_now_with_nothing_after() {
+        let b = crate::live::tests::bench(crate::live::Limits::default()).await;
+        let place = b.live.place(crate::live::tests::CAMERA).await.ok().unwrap();
+        let now = 1_796_911_343_000;
+        assert_eq!(b.recorders.newest_recording(&place.recorder, CAMERA, now, std::time::Duration::from_secs(10)).await, Ok(None));
+        let asked = b.fake.get(|s| s.commands.clone());
+        assert!(asked.len() == 1 && asked[0].starts_with(&format!("SequencesGetAround {} -3 +0 by TOKEN#", iso(now + 60_000))), "{asked:?}");
     }
 
     #[test]

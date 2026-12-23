@@ -357,8 +357,8 @@ async fn run(args: Vec<String>, stop: impl std::future::Future<Output = ()> + Se
 
     let conn = Arc::new(Conn::new(store.clone()));
     let worker = Arc::new(Worker::default());
-    let reports = Arc::new(report::Reports::new(data.join("reports"), store.clone(), conn.clone()));
     let recorders = Arc::new(recorders::Recorders::new(conn.clone(), store.clone()));
+    let reports = Arc::new(report::Reports::new(data.join("reports"), store.clone(), conn.clone(), recorders.clone()));
     let live = live::Live::new(conn.clone(), recorders.clone(), store.clone());
     let state = Arc::new(AppState {
         store: store.clone(),

@@ -503,10 +503,14 @@ export function reportsPage(main, { chrome }) {
   // The camera permissions are written when asked for, never daily.
   const withDisabled = h('ak-switch', {}, 'Include disabled cameras');
   const runCameras = h('button', { class: 'pill small', type: 'button' }, 'Write now');
+  const runInventory = h('button', { class: 'pill small', type: 'button' }, 'Write now');
+  const runRecordings = h('button', { class: 'pill small', type: 'button' }, 'Write now');
   let timer = null;
   let built = false;
   let listed = ''; // the reports the list was built of
-  const nameOf = (x) => (x.cameraPermissions ? `Camera permissions${x.disabledCameras === true ? ' with disabled cameras' : x.disabledCameras === false ? ' without disabled cameras' : ''}` : 'Roles and users');
+  const KINDS = { users: ['Roles and users', 'shield'], cameras: ['Camera permissions', 'camera'], inventory: ['Device inventory', 'cctv'], recordings: ['Recordings', 'database'] };
+  const kindOf = (x) => KINDS[x.kind] || KINDS.users;
+  const nameOf = (x) => `${kindOf(x)[0]}${x.disabledCameras === true ? ' with disabled cameras' : x.disabledCameras === false ? ' without disabled cameras' : ''}`;
   const file = (x, kind, label) => (x[kind] ? h('a', { class: 'pill small rp-file', href: `api/reports/${x.id}/${kind}`, download: true, 'data-tip': size(x[kind]), 'aria-label': `${label}, ${size(x[kind])}` }, icon('download'), label) : null);
 
   const paint = (r) => {
@@ -524,7 +528,7 @@ export function reportsPage(main, { chrome }) {
     fill(folderState, r.folderError ? said('error', r.folderError, 'bad') : null);
     folderState.hidden = !r.folderError;
     runNow.disabled = r.running;
-    runCameras.disabled = r.running;
+    for (const b of [runCameras, runInventory, runRecordings]) b.disabled = r.running;
     cancel.hidden = !r.canCancel;
     for (const el of [on, time, keep]) el.toggleAttribute('disabled', !own);
     fill(state, r.cancelling ? said('hourglass', 'Cancelling', 'warn')
@@ -543,7 +547,7 @@ export function reportsPage(main, { chrome }) {
     // Every reading of a running report comes here: the rows are built again only when they changed, so none goes under a press.
     const rows = JSON.stringify([r.reports, isoDay(today)]);
     if (rows !== listed) fill(list, days.length ? days.map((d) => h('section', { class: 'rp-day' }, h('div', { class: 'cap' }, d.head), h('div', { class: 'rp-rows' }, d.rows.map(([x, at]) => h('div', { class: 'rp-row', tabindex: '0', dataset: { id: x.id, name: nameOf(x) } },
-      icon(x.cameraPermissions ? 'camera' : 'shield'),
+      icon(kindOf(x)[1]),
       h('span', { class: 'title' }, nameOf(x)),
       h('span', { class: 'sec rp-time' }, at ? whenText(at, 'minute') : x.id),
       h('span', { class: 'rp-files' }, file(x, 'pdf', 'PDF'), file(x, 'xlsx', 'Excel'), file(x, 'csv', 'CSV'))))))) : empty('No reports yet'));
@@ -572,7 +576,10 @@ export function reportsPage(main, { chrome }) {
     save();
   });
   runNow.addEventListener('click', async () => { if (runNow.classList.contains('busy')) return; runNow.classList.add('busy'); await run(async () => paint(await post('reports/run')), 'Writing the report…'); runNow.classList.remove('busy'); });
-  runCameras.addEventListener('click', async () => { if (runCameras.classList.contains('busy')) return; runCameras.classList.add('busy'); await run(async () => paint(await post(`reports/run?kind=cameras${withDisabled.checked ? '&disabled=1' : ''}`)), 'Writing the camera permissions…'); runCameras.classList.remove('busy'); });
+  const write = (button, query, words) => button.addEventListener('click', async () => { if (button.classList.contains('busy')) return; button.classList.add('busy'); await run(async () => paint(await post(`reports/run?${query()}`)), words); button.classList.remove('busy'); });
+  write(runCameras, () => `kind=cameras${withDisabled.checked ? '&disabled=1' : ''}`, 'Writing the camera permissions…');
+  write(runInventory, () => 'kind=inventory', 'Writing the device inventory…');
+  write(runRecordings, () => 'kind=recordings', 'Writing the recordings report…');
   cancel.addEventListener('click', () => run(async () => paint(await post('reports/cancel')), 'The report is cancelled'));
   const remove = async (row) => {
     const name = `${row.dataset.name} · ${row.querySelector('.rp-time')?.textContent || ''}`;
@@ -587,7 +594,9 @@ export function reportsPage(main, { chrome }) {
       control('history', 'Daily report', h('span', { class: 'sub' }, 'Roles and users'), on,
         h('div', { class: 'rp-line' }, h('span', { class: 'sec' }, 'At'), time, h('span', { class: 'sec' }, 'Keep for'), keep), state),
       control('folder', 'Folder', folderText, choose, folderState),
-      own ? control('camera', 'Camera permissions', null, runCameras, h('div', { class: 'rp-line' }, withDisabled)) : null),
+      own ? control('camera', 'Camera permissions', null, runCameras, h('div', { class: 'rp-line' }, withDisabled)) : null,
+      own ? control('cctv', 'Device inventory', h('span', { class: 'sub' }, 'All hardware'), runInventory) : null,
+      own ? control('database', 'Recordings', h('span', { class: 'sub' }, 'Enabled cameras'), runRecordings) : null),
     list));
   run(load);
   return { update: () => true, stop: () => { running = false; clearTimeout(timer); } };
