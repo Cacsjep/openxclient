@@ -37,15 +37,15 @@ read them. When the alarms cannot be read, it says so.
 
 ## A tile
 
-- At the top, over the picture: the priority in words, in its colour, the name of the alarm and the time since the
-  alarm.
-- The picture: a still of the moment of the alarm, marked **At** with the time. The tile you select, and every alarm
+- At the top, over the picture: the priority in words, in its colour, the name of the alarm and, at the right, the time of
+  the alarm and how long ago that was (**22:07:45 · 8 min**).
+- The picture: a still of the moment of the alarm. The tile you select, and every alarm
   you have accepted, plays live instead, marked **LIVE**. Where there is no still, the tile says why: you may not play
   back the camera, a reason is asked before recordings are opened, or nothing was recorded or may be shown.
 - **Camera 1 of 3**: the alarm has more cameras; the first one is shown. Press it for the next camera of the alarm,
   still or live, in the same tile.
 - At the bottom left who has it: **New**, **Mine**, the person's name or **On hold**. Somebody else's alarm is dimmed.
-- At the bottom right the actions as round buttons. Rest the pointer on one to read its name. The yellow one is the
+- At the bottom right the actions as round buttons. Rest the pointer on one to read its name. The one with the yellow drawing is the
   usual next step. On a 5×5 wall the buttons show on the selected tile only.
 
 | Button | What it does |

@@ -102,13 +102,12 @@ function whoWords(a) {
 function ageWords(ms) {
   if (!Number.isFinite(ms)) return '';
   const s = Math.max(0, Math.floor(ms / 1000));
-  const two = (n) => String(n).padStart(2, '0');
   if (s >= 86400) return `${Math.floor(s / 86400)} d`;
-  if (s >= 3600) return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
-  return `${Math.floor(s / 60)}:${two(s % 60)}`;
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`;
+  return s >= 60 ? `${Math.floor(s / 60)} min` : `${s} s`;
 }
 
-const atWords = (t) => { const d = new Date(t); const today = d.toDateString() === new Date().toDateString(); const text = when(d, today ? 'time' : 'stamp'); return text ? `At ${text}` : ''; };
+const atWords = (t) => { const d = new Date(t); const today = d.toDateString() === new Date().toDateString(); const text = when(d, today ? 'time' : 'stamp'); return text; };
 
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
@@ -195,7 +194,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     set(t.prio, a.priority?.name || '');
     set(t.name, a.name || 'Alarm');
     t.name.title = [a.name, a.source].filter(Boolean).join(' · ');
-    set(t.age, closed ? '' : age);
+    set(t.age, closed ? '' : [atWords(a.time), age].filter(Boolean).join(' · '));
     set(t.who, who);
     const at = (turned.get(alarmId) || 0) % (cams.length || 1);
     set(t.more, cams.length > 1 ? `Camera ${at + 1} of ${cams.length}` : '');
@@ -324,7 +323,7 @@ export function alarmWall(id, { alarms, cameras, onPanel = () => {}, onName = ()
     for (const [alarmId, t] of tiles) {
       const on = playing.has(alarmId);
       const a = last.get(alarmId);
-      set(t.tag, on ? 'LIVE' : t.closed ? '' : atWords(a.time));
+      set(t.tag, on ? 'LIVE' : '');
       t.tag.classList.toggle('now', on);
       t.tag.hidden = !t.tag.textContent;
       if (!on) paintStill(t, a);
