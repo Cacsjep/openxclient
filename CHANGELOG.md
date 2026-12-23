@@ -17,6 +17,7 @@ short line in plain words, `- **<Short name>**: <what the user can do now>.`; li
 - **Camera lists sorted over all pages**: Sorting the cameras of a recording server or of the Overview by a column orders all of them, not only the page shown, and cameras without a value stay at the end.
 - **Mobile users of an http mobile server**: The users of a mobile server that answers over http only are shown.
 - **Camera list beside a recording server**: The list shows the columns that fit and no longer scrolls sideways.
+- **Names of mobile users**: The users of a mobile server are shown with their names and the cameras they watch.
 - **Maps moved quickly**: A map that is moved and zoomed without a rest no longer stops with “Too many requests”.
 
 ## [1.2.1] - 2026-12-23

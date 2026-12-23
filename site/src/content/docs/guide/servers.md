@@ -165,8 +165,8 @@ Management Client.
 CPU load, its threads and hardware-accelerated streams. Below it the users of the mobile app and the Web Client
 now, each with their state, number of connections and the bandwidth in and out, and their connections: live,
 playback or upload, video or audio, the bandwidth and the frame rate. It is read every 15 seconds
-while the tab shows. The users are numbered (User 1, User 2): the mobile server names them only to its own
-login, which OpenXClient does not use.
+while the tab shows. The users are shown with their names; one is numbered instead (User 1) for the moment
+when the mobile server gave no name.
 
 To ask, OpenXClient signs in to the mobile server with its service account, at the address Milestone names for it (https, or http where the mobile server is set up
 so), as a Web Client does;

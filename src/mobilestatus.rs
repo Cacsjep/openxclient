@@ -566,6 +566,8 @@ fn login_of(app: &AppState) -> Option<Login> {
     Some(Login { key: format!("{}|{}|{}", s.server_url.trim().to_lowercase(), s.username.to_lowercase(), s.accept_invalid_certificates), user: s.username.clone(), windows: s.is_windows(), accept_untrusted: s.accept_invalid_certificates, password })
 }
 
+const ALL_USERS: &str = "00000000-0000-0000-0000-000000000000";
+
 /// One mobile server: its session, signed in when there is none, and its status. A session that fails is
 /// given up and one more sign-in is tried at once (the mobile server may have ended it).
 async fn read_one(http: &reqwest::Client, server: &Server, session: Option<Session>, login: &Login) -> (Option<Session>, Result<String, String>, bool) {
@@ -586,7 +588,8 @@ async fn read_one(http: &reqwest::Client, server: &Server, session: Option<Sessi
                 }
             }
         };
-        match s.send(http, "GetServerStatus", &[]).await {
+        // Asked for all users (`UserId` the zero GUID) the mobile server leaves names and ids in (6.10, [M] 2026 R2).
+        match s.send(http, "GetServerStatus", &[("UserId", ALL_USERS)]).await {
             Ok(a) if a.ok => return (Some(s), Ok(a.text), fresh),
             Ok(a) if fresh => return (None, Err(a.why("to tell its status")), fresh),
             Err(e) if fresh => return (None, Err(e), fresh),
@@ -942,7 +945,9 @@ mod tests {
                 }
                 "GetServerStatus" => {
                     let c = challenge(&mut s, 1);
-                    reply("OK", &c, "<ServerStatus><ThreadsCount>9</ThreadsCount><MobileUsers><User Name=\"[BASIC]\\svc\" State=\"LoggedInXProtect\"/><User Name=\"anna\" State=\"LoggedInXProtect\"/></MobileUsers></ServerStatus>")
+                    // As the mobile server: names only when all users were asked for.
+                    let names = param("UserId") == ALL_USERS;
+                    reply("OK", &c, &"<ServerStatus><ThreadsCount>9</ThreadsCount><MobileUsers><User Name=\"[BASIC]\\svc\" State=\"LoggedInXProtect\"/><User Name=\"anna\" State=\"LoggedInXProtect\"/></MobileUsers></ServerStatus>".replace("anna", if names { "anna" } else { "" }))
                 }
                 _ => reply("OK", "", ""),
             };
