@@ -6,7 +6,7 @@
 import { ic, h, fill, svg, keep, kept, matches, toast, plural, bitrate, bytes, pool } from './util.js';
 import { get, post, put, del } from './api.js';
 import { S, CAM_TONE } from './state.js';
-import { liveView, streamFor, sameStep, sharpest } from './live.js';
+import { liveView, mirrorView, streamFor, sameStep, sharpest } from './live.js';
 import { client, onClient } from './client.js';
 import { archiveSession, timeline, momentTimeline, pastGap, clockText, dayText } from './archive.js';
 import { bookmarkDialog, bookmarkList } from './bookmarks.js';
@@ -27,6 +27,7 @@ import { alarmCenter, PRIORITY } from './alarms.js';
 import { alarmStats } from './alarmstats.js';
 import { tabStrip } from './tabs.js';
 import { dashboardShown } from './dashboard.js';
+import { alarmWall } from './alarmwall.js';
 import { mapShown, trailOf, GRID_AT_MOST } from './mapview.js';
 import { go as goConfig } from './nav.js';
 import { liftable } from './privacy.js';
@@ -217,6 +218,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
   let xerror = '';
   let dashes = null; // the dashboards this user sees ([{ id, name }]); null: not read yet
   let board = null; // the dashboard of a tab of its own
+  let walls = null; // the alarm views this user sees ([{ id, name }]); null: not read yet
+  let wallBoard = null; // the alarm view of a tab of its own
   let plans = null; // the maps this user sees ([{ id, name, kind }]); null: not read yet
   let mapHost = null; // the map of a tab of its own
   let xreads = 0; // readings of the views after a change made here: one begun by itself before gives way to them
@@ -647,6 +650,12 @@ export function mountViewing({ tools, target = '', configure = null }) {
         out.push(r);
       }
     }
+    // The alarm views shared with this user (all of them for an administrator): a press opens one in a tab.
+    const sirens = (walls || []).filter((v) => !term || hit(v.name));
+    if (sirens.length) {
+      out.push(h('div', { class: 'cap vw-cap' }, 'Alarm views'));
+      for (const v of sirens) out.push(row({ key: `av:${v.id}`, depth: 0, icon: ic('siren'), text: v.name, menu: (x, y) => menuAt(x, y, [{ label: 'Open in new tab', run: () => openKey(`av:${v.id}`, true) }, S.admin && { label: 'Change the alarm view…', icon: 'edit', run: () => goConfig(`alarmview:${v.id}`) }].filter(Boolean), v.name) }));
+    }
     // The maps shared with this user: a press opens one in a tab, a drag puts it into a cell of a view.
     const atlas = (plans || []).filter((m) => !term || hit(m.name));
     if (atlas.length) {
@@ -769,6 +778,16 @@ export function mountViewing({ tools, target = '', configure = null }) {
   /** A dashboard in a tab of its own. Its cell reads it, and says when it is gone or not shared: no list needs to be read first. */
   const dashShown = (id) => ({ key: `d:${id}`, kind: 'dashboard', title: dashes?.find((d) => d.id === id)?.name || 'Dashboard', dash: id, layout: '1', cells: [], more: 0, unseen: null, view: null });
 
+  /** An alarm view in a tab of its own. The wall reads the view itself, and says when it is gone or not shared. */
+  const alarmViewShown = (id) => ({ key: `av:${id}`, kind: 'alarmview', title: walls?.find((v) => v.id === id)?.name || 'Alarm view', alarmview: id, layout: '1', cells: [], more: 0, unseen: null, view: null });
+  /** The open alarm view is deleted, or no longer shared: said, and its tab is closed. */
+  function alarmViewGone(id) {
+    toast('This alarm view is gone, or no longer shared with you.', { kind: 'warn' });
+    walls = walls?.filter((v) => v.id !== id) ?? null;
+    tabs.drop((w) => w === `alarmview/${id}`);
+    paintTree();
+  }
+
   /** A map in a tab of its own, from a row of the tree or a link; `pos` is where a link begins it, `trail` the maps passed to reach it. */
   const mapTabShown = (id, pos = null, trail = []) => ({ key: `m:${id}`, kind: 'map', title: plans?.find((m) => m.id === id)?.name || 'Map', map: id, pos, trail, layout: '1', cells: [], more: 0, unseen: null, view: null });
   /** A link on a map: the target replaces the map in this tab, with the way back. */
@@ -791,6 +810,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
         other: v.cells.map((c) => c.other || (c.dashboardGone ? 'This dashboard is gone.' : null)), gis: v.cells.map((c) => !!c.map), spot: v.cells.map((c) => !!c.hotspot), hot: hotOf.get(key) || {}, dash: v.cells.map((c) => c.dashboard || null), dashChanged: v.cells.map(() => false), plan: v.cells.map((c) => c.ownMap || null), planChanged: v.cells.map(() => false), from: v.cells.map((_, i) => i), view: v, group: g, canEdit: mine || !!S.admin };
     }
     if (key.startsWith('d:')) return dashShown(key.slice(2));
+    if (key.startsWith('av:')) return alarmViewShown(key.slice(3));
     if (key.startsWith('m:')) return mapTabShown(key.slice(2));
     return null;
   }
@@ -810,6 +830,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (s.kind === 'xview') return `xview/${s.key.slice(3)}`;
     if (s.kind === 'alarmstats') return 'alarmstats';
     if (s.kind === 'dashboard') return `dashboard/${s.dash}`;
+    if (s.kind === 'alarmview') return `alarmview/${s.alarmview}`;
     if (s.kind === 'map') return s.pos && mode !== 'archive' ? `map/${s.map}/${s.pos.x},${s.pos.y},${s.pos.zoom}` : `map/${s.map}`;
     if (s.kind === 'temp') return { temp: { title: s.title, layout: s.layout, grid: s.grid || null, rects: s.rects || null, cells: s.cells } };
     return null;
@@ -830,13 +851,14 @@ export function mountViewing({ tools, target = '', configure = null }) {
     const [kind, id, wants] = String(what || '').split('/');
     if (kind === 'alarmstats') return statsShown();
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return dashShown(id.toLowerCase());
+    if (kind === 'alarmview' && /^[0-9a-f-]{36}$/i.test(id || '')) return alarmViewShown(id.toLowerCase());
     if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) return mapTabShown(id.toLowerCase(), startOf(wants));
     if (kind === 'cam') { const ids = (id || '').split(',').filter((x) => cams.has(x)).slice(0, MOST); return ids.length ? camsShown(ids, `c:${ids[0]}@all`) : null; }
     if (kind === 'group' && id) return shownOfKey(id === 'all' ? 'all' : `g:${id}`);
     if (kind === 'xview' && id) return xgroups === null ? undefined : shownOfKey(`xv:${id}`);
     return null;
   }
-  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash, map: I.map };
+  const KIND_ICON = { group: I.folder, xview: I.grid, temp: I.grid, cams: I.grid, wall: I.wall, alarmstats: ic('chart'), dashboard: I.dash, alarmview: ic('siren'), map: I.map };
   function lookOf(t) {
     const s = t.shown;
     if (!s) return { title: t.title || 'Camera', icon: typeof t.what === 'string' && /^cam\/[^,]+$/.test(t.what) ? I.camera : KIND_ICON[t.kind] || I.grid };
@@ -1159,6 +1181,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     resized.disconnect();
     board?.destroy();
     board = null;
+    wallBoard?.destroy();
+    wallBoard = null;
     mapHost?.destroy();
     mapHost = null;
     for (const c of cells) { clearTimeout(c.resize); c.dash?.destroy(); c.map?.destroy(); c.own?.destroy(); c.zoom?.destroy(); c.ptz?.destroy(); c.live?.destroy(); c.mirror?.destroy(); }
@@ -1304,34 +1328,8 @@ export function mountViewing({ tools, target = '', configure = null }) {
     putPlay(c, playerOf(c.cam, why));
   }
 
-  /** A further cell of a camera the view shows already: the same pictures, decoded once and drawn again. */
-  function mirrorOf(c, first) {
-    const canvas = h('canvas', { class: 'live-pic', width: '16', height: '9' });
-    const said = h('div', { class: 'arc-note', dataset: { name: c.cam.name } });
-    const el = h('div', { class: 'live', dataset: { shows: 'none' } }, canvas, said, h('span', { class: 'live-name' }, c.cam.name));
-    const ctx = canvas.getContext('2d');
-    let frame = 0;
-    let n = 0;
-    const tick = () => {
-      frame = requestAnimationFrame(tick);
-      if (++n % 2) return; // every other frame is as often as a camera sends
-      const src = first.player ? first.player.el : first.live?.el;
-      const from = src?.querySelector('canvas');
-      const pic = !!from && src.dataset.shows === 'pic' && from.width > 16;
-      if (pic) {
-        if (canvas.width !== from.width || canvas.height !== from.height) { canvas.width = from.width; canvas.height = from.height; }
-        try { ctx.drawImage(from, 0, 0); } catch { /* a picture that is being changed is skipped */ }
-      }
-      if (pic !== (el.dataset.shows === 'pic') || n % 60 === 0) {
-        el.dataset.shows = pic ? 'pic' : 'none';
-        const text = pic || !src ? '' : src.dataset.shows === 'card' ? src.querySelector('.live-card strong')?.textContent || '' : src.dataset.shows === 'wait' ? 'Connecting…' : src.querySelector('.arc-note')?.textContent || '';
-        if (said.textContent !== text) said.textContent = text;
-        said.hidden = pic;
-      }
-    };
-    tick();
-    return { el, destroy() { cancelAnimationFrame(frame); canvas.width = canvas.height = 2; } };
-  }
+  /** A further cell of a camera the view shows already: the same pictures, drawn again. */
+  const mirrorOf = (c, first) => mirrorView(c.cam.name, () => (first.player ? first.player.el : first.live?.el));
 
   const approved = new Map(); // camera → until when another user's approval of a lift holds
   /** The button that lifts the liftable areas of a camera's privacy mask, there where it has some. Who may not lift them
@@ -1457,7 +1455,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
       paintBar();
       return;
     }
-    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard' || shown.kind === 'map') {
+    if (shown.kind === 'alarmstats' || shown.kind === 'dashboard' || shown.kind === 'alarmview' || shown.kind === 'map') {
       for (const m of maps) m.destroy();
       for (const v of spare.values()) v.live.destroy();
       for (const p of plays.values()) p.destroy();
@@ -1465,6 +1463,11 @@ export function mountViewing({ tools, target = '', configure = null }) {
       mode = 'live';
       modeSeg.value = mode;
       if (shown.kind === 'dashboard') { board = dashboardShown(shown.dash); fill(grid, board.el); }
+      else if (shown.kind === 'alarmview') {
+        const mine = shown;
+        wallBoard = alarmWall(mine.alarmview, { alarms, cameras: () => cams, onPanel: () => sideTo('alarms', { keys: true }), onGone: () => alarmViewGone(mine.alarmview), onName: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
+        fill(grid, wallBoard.el);
+      }
       else if (shown.kind === 'map') {
         const mine = shown;
         mapHost = mapShown(mine.map, { pos: mine.pos, trail: mine.trail, open: openMap, openCameras: (ids) => { const own = ids.filter((id) => cams.has(id)); if (own.length) show(camsShown(own, 'picked'), true); }, named: (name) => { if (name !== mine.title) { mine.title = name; tabs.paint(); tabs.save(); } } });
@@ -1682,7 +1685,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   }
 
   // A view the user may not change is shown as it is: nothing is dropped into it (it can be saved as another view).
-  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && shown.kind !== 'map' && !(shown.kind === 'xview' && !shown.canEdit);
+  const takesDrops = () => !!shown && shown.kind !== 'wall' && shown.kind !== 'alarmstats' && shown.kind !== 'dashboard' && shown.kind !== 'alarmview' && shown.kind !== 'map' && !(shown.kind === 'xview' && !shown.canEdit);
   function dropInto(i, ids) {
     const known = ids.filter((id) => cams.has(id));
     if (!known.length) return;
@@ -1728,7 +1731,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
   function apply(next) {
     applied = true;
     shown = next;
-    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard' && next.kind !== 'map') beforeWall = next;
+    if (next && next.kind !== 'wall' && next.kind !== 'alarmstats' && next.kind !== 'dashboard' && next.kind !== 'alarmview' && next.kind !== 'map') beforeWall = next;
     for (const c of cells) c.zoom?.reset(); // something else is shown: nothing of it begins zoomed
     sel = -1;
     render();
@@ -2249,6 +2252,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     picked = [];
     if (kind === 'alarmstats') return show(statsShown());
     if (kind === 'dashboard' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(dashShown(id.toLowerCase()));
+    if (kind === 'alarmview' && /^[0-9a-f-]{36}$/i.test(id || '')) return show(alarmViewShown(id.toLowerCase()));
     if (kind === 'map' && /^[0-9a-f-]{36}$/i.test(id || '')) {
       // `map/<id>/<x>,<y>,<zoom>`: the place a link opens it at (whether it lies on the map is checked when the map is read).
       return show(mapTabShown(id.toLowerCase(), startOf(wants)));
@@ -2336,6 +2340,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     readX();
     readDashes().catch(() => { /* no rows of dashboards: their tabs and cells read each one by itself */ });
     readPlans().catch(() => { /* no rows of maps: their tabs read each one by itself */ });
+    readWalls().catch(() => { /* no rows of alarm views: an open one reads itself */ });
     listsNext = performance.now() + LISTS_PAUSE;
     listsTimer = setInterval(readLists, LISTS_EVERY);
   })();
@@ -2360,6 +2365,17 @@ export function mountViewing({ tools, target = '', configure = null }) {
     if (renamed) { tabs.paint(); tabs.save(); }
     paintTree();
   });
+  // The alarm views this user sees: their rows, and the names of their tabs.
+  const readWalls = () => get('viewing/alarmviews').then((r) => {
+    if (dead) return;
+    const next = (r.items || []).map((v) => ({ id: String(v.id).toLowerCase(), name: v.name }));
+    if (same(next, walls)) return;
+    walls = next;
+    let renamed = false;
+    for (const t of tabs.all()) if (t.shown?.kind === 'alarmview') { const v = walls.find((x) => x.id === t.shown.alarmview); if (v && v.name !== t.shown.title) { t.shown.title = v.name; renamed = true; } }
+    if (renamed) { tabs.paint(); tabs.save(); }
+    paintTree();
+  });
   // The maps this user sees: their rows, and the names of their tabs.
   const readPlans = () => get('viewing/maps').then((r) => {
     if (dead) return;
@@ -2378,7 +2394,7 @@ export function mountViewing({ tools, target = '', configure = null }) {
     listsNext = Infinity;
     const begun = xreads;
     const x = views && get('viewing/xprotect').then((r) => { if (dead || begun !== xreads || same(r.groups, xgroups)) return; takeX(r); paintTree(); });
-    listsRun = Promise.allSettled([x, readDashes(), readPlans()]).then((reads) => {
+    listsRun = Promise.allSettled([x, readDashes(), readWalls(), readPlans()]).then((reads) => {
       const now = performance.now();
       listsNext = now + Math.max(LISTS_PAUSE, (now - at) * LISTS_REST);
       listsRun = null;

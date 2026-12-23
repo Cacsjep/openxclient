@@ -865,6 +865,36 @@ export function liveView({ cameraId, name = '', size = 'tile', state = null, ope
   return view;
 }
 
+/** A further place of a camera that is shown already: the same pictures, decoded once and drawn again. `source()` is the
+ *  element of the first (a live view, or a cell of the Archive). Answers { el, destroy }. */
+export function mirrorView(name, source) {
+  const canvas = h('canvas', { class: 'live-pic', width: '16', height: '9' });
+  const said = h('div', { class: 'arc-note', dataset: { name } });
+  const el = h('div', { class: 'live', dataset: { shows: 'none' } }, canvas, said, h('span', { class: 'live-name' }, name));
+  const ctx = canvas.getContext('2d');
+  let frame = 0;
+  let n = 0;
+  const tick = () => {
+    frame = requestAnimationFrame(tick);
+    if (++n % 2) return; // every other frame is as often as a camera sends
+    const src = source();
+    const from = src?.querySelector('canvas');
+    const pic = !!from && src.dataset.shows === 'pic' && from.width > 16;
+    if (pic) {
+      if (canvas.width !== from.width || canvas.height !== from.height) { canvas.width = from.width; canvas.height = from.height; }
+      try { ctx.drawImage(from, 0, 0); } catch { /* a picture that is being changed is skipped */ }
+    }
+    if (pic !== (el.dataset.shows === 'pic') || n % 60 === 0) {
+      el.dataset.shows = pic ? 'pic' : 'none';
+      const text = pic || !src ? '' : src.dataset.shows === 'card' ? src.querySelector('.live-card strong')?.textContent || '' : src.dataset.shows === 'wait' ? 'Connecting…' : src.querySelector('.arc-note')?.textContent || '';
+      if (said.textContent !== text) said.textContent = text;
+      said.hidden = pic;
+    }
+  };
+  tick();
+  return { el, destroy() { cancelAnimationFrame(frame); canvas.width = canvas.height = 2; } };
+}
+
 // ---------- the camera large
 
 const STATE = { online: ['done', 'Online', 'on'], offline: ['error', 'Offline', 'bad'], unlicensed: ['warn', 'Not licensed', 'warn'], disabled: ['minuscircle', 'Disabled', 'off'] };

@@ -137,6 +137,9 @@ export const del = (path, data) => ask('DELETE', path, data);
 export const putFile = (path, file) => ask('PUT', path, file);
 export const postFile = (path, file) => ask('POST', path, file);
 
+/** A file of the service as a Blob (a still picture): a refusal is an error with its status, as everywhere. */
+export const getFile = (path) => ask('GET', path, undefined, (res) => res.blob());
+
 /** Fetches a file and hands it to the browser to save: a refusal is an error as everywhere, not a page of the browser. Answers what the service says it left out, or ''. */
 export async function download(path) {
   const file = await ask('GET', path, undefined, async (res) => ({ data: await res.blob(), name: /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || '', leftOut: res.headers.get('X-Left-Out') || '' }));

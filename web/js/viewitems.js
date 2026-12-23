@@ -11,6 +11,7 @@ import { dashboardEditor } from './dashboard.js';
 import { pageEdits } from './rules.js';
 import { mapsNode, mapItemActions } from './maps.js';
 import { newTileServer } from './tileservers.js';
+import { alarmViewsNode, alarmViewItemActions } from './alarmviews.js';
 
 // ---------- the list as last read: read when the tree first shows it and after every change
 
@@ -47,8 +48,30 @@ export const needDashboards = () => { if (S.admin && !list && !busy && !error) l
 export const dashboardList = () => list;
 export const dashboardsError = () => error;
 export const roleName = (id) => names[id] || S.data?.roles?.find((r) => r.id.toLowerCase() === id)?.name || 'Unknown role';
-/** Who sees a dashboard, in words: its roles, or administrators only. */
-const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Administrators only');
+/** Who sees a dashboard (or an alarm view), in words: its roles, or administrators only. */
+export const seenBy = (d) => (d.roles.length ? d.roles.map(roleName).join(', ') : 'Administrators only');
+/** The names of roles as another list of the area read them with it. */
+export const learnRoles = (more) => Object.assign(names, more || {});
+
+/** "Who sees it" on the page of a dashboard or an alarm view: the roles as chips and the picker of them, without the
+ *  Administrators role, who see everything. `set(ids)` gets what was chosen. */
+export function whoSees(name, roles, set) {
+  const el = h('div', { class: 'dash-who' });
+  let now = roles;
+  const draw = () => fill(el, now.length ? tags(...now.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
+    h('button', { class: 'pill', type: 'button', onclick: choose }, 'Choose roles…'));
+  async function choose() {
+    const all = (S.data?.roles || []).filter((r) => !isAdminRole(r));
+    const got = await pickDialog({ title: `Who sees “${name}”`, primary: 'Use', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', picked: new Set(now),
+      items: all.map((r) => ({ id: r.id.toLowerCase(), name: r.name, icon: 'shield', sub: r.description || '' })) });
+    if (!got) return;
+    now = got.map((r) => r.id);
+    set(now);
+    draw();
+  }
+  draw();
+  return el;
+}
 
 // ---------- the tree
 
@@ -58,13 +81,14 @@ const note = (key, title, tip = '') => ({ key, kind: 'note', title, icon: 'info'
 export function viewItemsNode() {
   const kids = list ? (list.length ? list.map((d) => ({ key: `dash:${d.id}`, kind: 'dash', dash: d, title: d.name, icon: 'widgets', tip: `${d.name}\nSeen by ${seenBy(d)}` })) : [note('dashboards/none', 'No dashboards')])
     : [error ? note('dashboards/failed', 'Could not read them. Press F5 to try again.', error) : note('dashboards/wait', 'Reading…')];
-  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }, mapsNode()] };
+  return { key: 'viewitems', kind: 'category', title: 'Visuals', icon: 'eye', kids: [{ key: 'dashboards', kind: 'dashboards', title: 'Dashboards', icon: 'widgets', kids }, alarmViewsNode(), mapsNode()] };
 }
 
 /** What the menu of a row offers. */
 export function viewItemActions(n) {
   if (n.kind === 'dashboards') return [{ label: 'New dashboard…', icon: 'plus', run: newDashboard }];
   if (n.kind === 'mapsroot' || n.kind === 'maplist' || n.kind === 'map' || n.kind === 'tiles') return mapItemActions(n, newTileServer);
+  if (n.kind === 'alarmviews' || n.kind === 'alarmview') return alarmViewItemActions(n);
   if (n.kind !== 'dash') return [];
   return dashActions(n.dash);
 }
@@ -211,20 +235,7 @@ export function dashboardPage(main, { chrome, param: id }) {
     const name = h('ak-field', { label: 'Name', value: now.name, maxlength: '256' });
     nameField = name;
     name.addEventListener('input', () => edits.set('name', String(name.value || '').trim(), !!String(name.value || '').trim()));
-    const who = h('div', { class: 'dash-who' });
-    const drawWho = (roles) => fill(who, roles.length ? tags(...roles.map((r) => tag('shield', roleName(r)))) : said('lock', 'Administrators only', 'off'),
-      h('button', { class: 'pill', type: 'button', onclick: chooseRoles }, 'Choose roles…'));
-    async function chooseRoles() {
-      const roles = (S.data?.roles || []).filter((r) => !isAdminRole(r));
-      const picked = new Set(({ ...item, ...edits.changes }).roles);
-      const got = await pickDialog({ title: `Who sees “${now.name}”`, primary: 'Use', placeholder: 'Search roles…', empty: 'No role matches.', label: 'Roles', picked,
-        items: roles.map((r) => ({ id: r.id.toLowerCase(), name: r.name, icon: 'shield', sub: r.description || '' })) });
-      if (!got) return;
-      const ids = got.map((r) => r.id);
-      edits.set('roles', ids);
-      drawWho(ids);
-    }
-    drawWho(now.roles);
+    const who = whoSees(now.name, now.roles, (ids) => edits.set('roles', ids));
     editor?.stop(); // the one drawn before (a save or a discard draws the page anew)
     editor = dashboardEditor(now.widgets, { changed: (widgets) => edits.set('widgets', widgets) });
     fill(body, h('div', { class: 'dash-head' }, name, h('div', { class: 'dash-col' }, h('label', { class: 'ak-fl' }, 'Who sees it'), who), h('span', { class: 'grow' }), ...editor.tools), editor.el, edits.bar);

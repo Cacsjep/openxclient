@@ -27,6 +27,7 @@ On the left, with **Search cameras and views…** above it (**Ctrl+F**):
   Milestone). Your own group is called **Private**.
 - **Dashboards**: the [dashboards](../dashboards/) shared with you, only when there is one. A press opens one in a
   tab of its own.
+- **Alarm views**: the [alarm views](../alarm-views/) shared with you, only when there is one.
 
 The strip below it names the newest new [alarm](../alarms/); a press on it, or **Alt+A**, slides the alarms over the tree.
 

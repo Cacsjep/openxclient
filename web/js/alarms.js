@@ -9,6 +9,10 @@
 //     .focus()       puts the cursor into the search
 //     .focusList()   puts the focus on the first alarm of the list (or the list)
 //     .shown(on)     the panel is in sight (or not); the page that holds it shows and hides it
+//     .watch(fn)     fn({ open, loaded, readAt, trouble, cut }) at once and after every reading (the alarm view, alarmwall.js):
+//                    the open alarms, when they were last read, why the last reading failed ('' when it did not). Answers the stop
+//     .act(alarm, action, extra), .clear(alarm), .assign(alarm), .priorityMenu(alarm), .playable(alarm), .toArchive(alarm)
+//                    what the panel does to an alarm, for a tile of an alarm view
 //   onCount({ count, newest, top }): the New alarms: how many, the newest of them, and the highest priority among them
 //     ({ level: 'high' | 'medium' | 'low', name }), each null when there is none
 //     .give(what)    { title, alarms }: the panel lists these (a bar of the statistics, alarmstats.js) until they are let go
@@ -26,7 +30,7 @@ import { pickDialog } from './picker.js';
 import { confirmDialog, formDialog, menuAt, isMenuKey, keepFocus, working } from './ui.js';
 
 // Milestone writes a person as "name ([basic]\\name)" or "name (DOMAIN\\name)"; the name alone is enough.
-const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*\)$/, '');
+export const person = (v) => (v || '').replace(/ \((\[[^\]]*\]|[^\\()]+)\\[^()]*\)$/, '');
 
 const EVERY = 5000;
 const ROWS = 1000; // of what the statistics give
@@ -71,6 +75,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
   let begun = 0; // readings of the changes, and the latest of them that was answered
   let answered = 0;
   let asked = 0; // alarms asked for to be opened: the last one is shown, whatever answers first
+  const watchers = new Set();
+  let readAt = 0; // when the open alarms were last read
+  let trouble = ''; // why the last reading of them failed
   const told = new Set(); // the toasts of new alarms that may still stand: they go with the Viewing mode
 
   // ---------- the panel
@@ -231,7 +238,8 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
         r.errors.push(...(one.errors || []));
       } catch (e) {
         // Nothing of this part was done, and nothing after it is sent.
-        if (ids.length === 1) throw e;
+        // Refused because it is otherwise than shown, or done by half: what there is now is read before it is said.
+        if (ids.length === 1) { if (e.status === 409 || e.status === 502) await readChanges(true); throw e; }
         r.errors = Array.from({ length: ids.length - r.done }, () => ({ error: r.errors[0]?.error || e.message }));
         break;
       }
@@ -285,6 +293,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     return done === 'saved';
   }
 
+  /** The cameras of an alarm this user may play back. */
+  const playable = (a) => { const known = cameras(); return (a.cameras || []).filter((c) => known.has(c) && known.get(c).playback !== false); };
+
   // ---------- one alarm
 
   let dialog = null;
@@ -330,15 +341,14 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     const other = inline('Assign to…', (b) => doing(b, async () => { if (await assignAsk([a], typed())) note.value = ''; }));
     const level = inline('Change…', (b) => { const r = b.getBoundingClientRect(); menuAt(r.left, r.bottom, priorityItems([a], (p) => doing(b, () => send([a], 'priority', { priority: p.id, comment: typed() }))), 'Priority'); });
     const typed = () => note.value.trim() || null;
-    const playable = () => { const known = cameras(); return (a.cameras || []).filter((c) => known.has(c) && known.get(c).playback !== false); };
     const toArchive = h('button', { class: 'pill al-go', type: 'button' }, 'Open in the Archive');
     toArchive.addEventListener('click', () => {
-      const ids = playable();
+      const ids = playable(a);
       if (working || !ids.length) return;
       shutDialog(); // its players stop before those of the Archive start
       onArchive(ids, Date.parse(a.time)); // where "At the alarm" begins
     });
-    const pics = alarmPictures(a, Number.isFinite(Date.parse(a.time)) && playable().length ? toArchive : null);
+    const pics = alarmPictures(a, Number.isFinite(Date.parse(a.time)) && playable(a).length ? toArchive : null);
     const d = h('ak-dialog', { label: a.name || 'Alarm', class: `wide al-dialog${pics ? ' with-cams' : ''}` }, pics?.el, facts, h('div', { class: 'cap' }, 'History'), history, note, far, error, ack, hold, end, onward, mine, say);
     let working = false;
     async function doing(b, run) {
@@ -506,6 +516,9 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
 
   // ---------- what changed
 
+  const snapshot = () => ({ open: [...open.values()], loaded: !!cursor, readAt, trouble, cut: cutOpen });
+  const announce = () => { if (!watchers.size) return; const s = snapshot(); for (const fn of [...watchers]) fn(s); };
+
   function count() {
     let n = 0;
     let newest = null;
@@ -562,12 +575,14 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
       cursor = r.cursor;
       priorities = r.priorities || [];
       error = '';
-    } catch (e) { error = e.message; }
+      trouble = '';
+      readAt = Date.now();
+    } catch (e) { error = trouble = e.message; }
   }
 
   async function readChanges(now = false) {
     if (dead || (!now && document.hidden)) return;
-    if (!cursor) { await readAll(); first = false; since = Date.now(); count(); paint(); return; }
+    if (!cursor) { await readAll(); first = false; since = Date.now(); count(); paint(); announce(); return; }
     const turnOf = ++begun;
     try {
       const r = await get(`alarms/changes?since=${encodeURIComponent(cursor)}`);
@@ -599,13 +614,19 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
           if (c && filter === 'closed' && !dead) { closed = c.alarms; cutClosed = !!c.more; }
         }
       }
+      trouble = '';
+      readAt = Date.now();
       tell(fresh);
     } catch (e) {
       // A limit of the service or a Milestone that does not answer: asked again with the next turn.
-      if (e.status !== 429 && e.status !== 503) error = e.message;
+      const passing = e.status === 429 || e.status === 503;
+      if (!passing) error = e.message;
+      // One turn that was passed over is no news; an alarm view says so once what it shows is getting old.
+      if (!passing || Date.now() - readAt > 20000) trouble = e.message;
     }
     count();
     paint();
+    announce();
   }
 
   async function turn() {
@@ -628,9 +649,17 @@ export function alarmCenter({ cameras = () => new Map(), onCount = () => {}, onP
     focus: () => search.querySelector('input')?.focus(),
     focusList() { const r = list.querySelector('.al-row[tabindex="0"]') || list.querySelector('.al-row'); if (r) { r.tabIndex = 0; r.focus(); } else list.focus(); },
     shown(on) { inSight = on; if (on) paint(); },
+    watch(fn) { watchers.add(fn); fn(snapshot()); return () => watchers.delete(fn); },
+    act: (a, action, extra = {}) => send([a], action, extra),
+    clear: (a) => closeAsk([a]),
+    assign: (a) => assignAsk([a]).catch((e) => toast(e.message, { kind: 'bad' })),
+    priorityMenu: (a) => priorityItems([a], (p) => act_([a], 'priority', { priority: p.id })),
+    playable,
+    toArchive: (a) => { const ids = playable(a); if (ids.length) onArchive(ids, Date.parse(a.time)); },
     get inSight() { return inSight; },
     destroy() {
       dead = true;
+      watchers.clear();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
       shutDialog();

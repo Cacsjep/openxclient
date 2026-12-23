@@ -895,8 +895,8 @@
   .vw-play:focus-visible, .vw-dial-n:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; } .vw-arc:focus-visible { border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); }
   .vw-dial-n { position: absolute; left: 50%; bottom: -5px; min-width: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; transform: translateX(-50%); font-variant-numeric: tabular-nums; cursor: pointer; } .vw-dial.other .vw-dial-n { color: var(--accent); }
   /* How the cells look by the settings of this browser (client.js): classes on the grid, so that no player is touched. */
-  :is(.vw-grid, .al-pics).fills .live-pic { object-fit: fill; } /* the alarm dialog's pictures follow the same settings */
-  :is(.vw-grid, .al-pics):not(.dots) :is(.live-rec, .live-motion) { display: none; }
+  :is(.vw-grid, .al-pics, .aw).fills .live-pic { object-fit: fill; } /* the alarm dialog's pictures and an alarm view's follow the same settings */
+  :is(.vw-grid, .al-pics, .aw):not(.dots) :is(.live-rec, .live-motion) { display: none; }
   .vw-cell .live-full .live-name { display: block; transition: opacity var(--t1) var(--ease); }
   /* Without a picture the name stands in the middle, under the icon and above what the cell says, not at the bottom. */
   .vw-cell :is(.live-card, .live-wait, .arc-note) { flex-direction: column; padding: 10px 14px; } .vw-cell .arc-note { gap: 4px; } .vw-cell .live-ch { flex-direction: column; gap: 0; max-width: 100%; } .vw-cell :is(.live-ci, .live-spin) { order: -1; }
@@ -1979,3 +1979,38 @@ polyline.mp-dshape { fill: none; }
 .mp-icb svg.mi { width: 17px; height: 17px; }
 .mp-icb:hover { border-color: var(--sec); } .mp-icb[aria-checked='true'] { border-color: var(--accent); color: var(--accent); } .mp-icb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mp-hic { display: inline-flex; }
+/* an alarm view (alarmwall.js): a wall of tiles of the open alarms; the edge and the word of a tile say the priority */
+.aw { position: absolute; inset: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 8px; outline: 0; container-type: inline-size; }
+.aw-top { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: var(--ctl); padding: 0 calc(2 * var(--ctl) + var(--inset) + 18px) 0 6px; font-size: 13px; }
+.aw-top[hidden], .aw-grid[hidden], .aw-empty[hidden], .aw-tile :is(.aw-tag, .aw-more)[hidden] { display: none; }
+.aw-bars { flex: none; display: flex; flex-direction: column; gap: 6px; } .aw-bars:empty { display: none; }
+.aw-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 6px 12px; border-radius: var(--r); background: var(--strip); font-size: 13px; }
+.aw-bar.wait { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); font-weight: 600; }
+.aw-bar.bad { background: color-mix(in srgb, var(--red) 16%, var(--panel)); color: color-mix(in srgb, var(--red) 80%, var(--text)); }
+.aw-empty { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; }
+.aw-grid { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 8px; padding: 3px; grid-template-columns: repeat(var(--side, 1), minmax(0, 1fr)); grid-template-rows: repeat(var(--side, 1), minmax(130px, 1fr)); }
+@container (max-width: 860px) { .aw-grid:not([data-side='1']) { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(180px, 1fr); } }
+@container (max-width: 520px) { .aw-grid:not([data-side='1']) { grid-template-columns: minmax(0, 1fr); } }
+.aw-slot { min-width: 0; }
+.aw-tile { --edge: var(--sec); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-left: 5px solid var(--edge); border-radius: var(--r); background: var(--strip); outline: 0; }
+.aw-tile.high { --edge: var(--red); } .aw-tile.medium { --edge: var(--orange); }
+.aw-tile:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); } .aw-tile.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.aw-head { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; font-size: 13px; }
+.aw-prio { flex: none; font-weight: 700; color: var(--edge); } .aw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .aw-age { flex: none; color: var(--sec); font-variant-numeric: tabular-nums; }
+.aw-pic { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.aw-media { position: absolute; inset: 0; }
+.aw-tile.other:not(.sel) .aw-media { filter: grayscale(0.8) brightness(0.55); }
+.aw-media > .live { position: absolute; inset: 0; width: auto; height: auto; aspect-ratio: auto; border-radius: 0; } .aw-media .live-name { display: none; } .aw-media .live-marks { top: 30px; }
+.aw-still { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.aw-words { box-sizing: border-box; height: 100%; display: grid; place-content: center; padding: 26px 12px 40px; text-align: center; font-size: 12px; color: var(--sec); background: var(--group); }
+.aw-tag, .aw-more { position: absolute; top: 7px; z-index: 2; padding: 2px 7px; border-radius: 6px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
+.aw-tag { left: 8px; } .aw-more { right: 8px; } .aw-tag.live { background: var(--red); font-weight: 700; }
+.aw-foot { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 18px 8px 7px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.82)); color: #fff; }
+.aw-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; text-shadow: 0 1px 2px #000; }
+.aw-acts { flex: none; display: flex; gap: 6px; }
+.aw-ib { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 50%; background: rgba(0, 0, 0, 0.65); color: #fff; cursor: pointer; }
+.aw-ib svg { width: 16px; height: 16px; } .aw-ib:hover { background: rgba(70, 70, 70, 0.9); } .aw-ib:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.aw-ib.primary, .aw-ib.primary:hover { border-color: var(--accent); background: var(--accent); color: var(--on-fg); }
+.aw-ib:disabled { opacity: 0.45; cursor: default; }
+.aw.small .aw-head { padding: 3px 7px; gap: 5px; font-size: 11px; } .aw.small :is(.aw-tag, .aw-more) { top: 4px; font-size: 10px; padding: 1px 5px; }
+.aw.small .aw-foot { padding: 10px 5px 4px; gap: 4px; } .aw.small .aw-who { font-size: 11px; } .aw.small .aw-tile:not(.sel) .aw-ib { display: none; } .aw.small .aw-ib { width: 24px; height: 24px; } .aw.small .aw-ib svg { width: 14px; height: 14px; } .aw.small .aw-acts { gap: 3px; }

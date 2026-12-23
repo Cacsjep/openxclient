@@ -32,7 +32,7 @@ The keys are at the foot of the bar.
 | --- | --- |
 | Cameras | The camera in the Viewing mode. A camera the Viewing mode does not show (switched off) opens its page in the Configuration. |
 | Camera groups, **All cameras** | The group in the Viewing mode, up to 16 cameras |
-| Views, dashboards, maps | The view, or the [dashboard](../../viewing/dashboards/) or map in a tab of its own, in the Viewing mode (dashboards and maps under the chip **Views**) |
+| Views, dashboards, alarm views, maps | The view, or the [dashboard](../../viewing/dashboards/), [alarm view](../../viewing/alarm-views/) or map in a tab of its own, in the Viewing mode (all of them under the chip **Views**) |
 | Alarms | The open alarms you may see; an alarm opens with its cameras ([Alarms](../../viewing/alarms/#an-alarm)) |
 | Pages | Overview, servers, device groups, rules, alarm definitions, maps, tile servers, roles, users, logs, licences and the other pages of the tree of the Configuration |
 | Rules, time profiles, notification profiles, user-defined, analytics and generic events, alarm definitions, XVideo-Wall entries | Found by name, under a heading of their own; the page of that one in the Configuration (under the chip **Configuration**) |

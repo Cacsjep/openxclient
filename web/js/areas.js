@@ -17,6 +17,7 @@ import { kindsShown, kindOf, itemsOf, errorOf, needKind, unreadableOf, eventsOf,
 import { usersOf } from './rxlists.js';
 import { dashboardList, dashboardsError, loadDashboards, whenDashboardsChange, roleName, newDashboard } from './viewitems.js';
 import { overviewFigures } from './pages.js';
+import { alarmViewList, loadAlarmViews, whenAlarmViewsChange, newAlarmView, alarmViewWords } from './alarmviews.js';
 import { mapList, mapsError, loadMaps, whenMapsChange, newFloorPlan, newGeoMap, roleName as mapRoleName, kindWord } from './maps.js';
 import { tileServers, tileServersError, loadTileServers, whenTileServersChange } from './tileservers.js';
 
@@ -206,7 +207,7 @@ export function visualsArea(main, { chrome }) {
   let cells = null; // what the views name, once read
   let viewsError = '';
   return areaPage(main, chrome, {
-    title: 'Visuals', icon: 'eye', actions: [h('button', { class: 'pill primary', type: 'button', onclick: newDashboard }, 'New dashboard')],
+    title: 'Visuals', icon: 'eye', actions: [h('button', { class: 'pill', type: 'button', onclick: newAlarmView }, 'New alarm view'), h('button', { class: 'pill primary', type: 'button', onclick: newDashboard }, 'New dashboard')],
     draw: () => {
       const list = dashboardList();
       if (!list) return dashboardsError() ? h('div', { class: 'ov' }, h('ak-banner', { kind: 'bad' }, dashboardsError())) : null;
@@ -223,6 +224,7 @@ export function visualsArea(main, { chrome }) {
           goneCells ? 'warn' : 'idle', goneCells ? `${goneCells === 1 ? 'One cell names' : `${n(goneCells)} cells name`} a dashboard that is gone` : named.length ? 'Every cell names a dashboard that is there' : 'No view names a dashboard')
         : figure('go:dashboards', 'eye', 'In views', '–', '', shareBar([]), viewsError ? 'bad' : 'idle', viewsError || 'Reading the views', viewsError);
       const byId = new Map(named);
+      const walls = alarmViewList();
       return h('div', { class: 'ov' },
         band(figure('go:dashboards', 'widgets', 'Dashboards', n(list.length), 'of 200', shareBar([[list.length, 'fill', 'Dashboards'], [200 - list.length, '', 'Free']]), 'idle',
           list.length ? `${plural(widgets, 'widget')} · largest ${largest.name}, ${largest.widgets.length}` : 'None yet'),
@@ -235,14 +237,19 @@ export function visualsArea(main, { chrome }) {
             h('span', { class: 'lc-head' }, mark('widgets', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, d.name), h('span', { class: 'sub' }, [plural(d.widgets.length, 'widget'), cells ? (inViews ? plural(inViews.views.size, 'view') : 'In no view') : null].filter(Boolean).join(' · ')))),
             d.roles.length ? tags(...d.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off')));
         })) : calm('No dashboards yet.')),
+        walls ? card('Alarm views', ['go:alarmviews', 'All alarm views'], walls.length ? h('div', { class: 'lc-cards ov-cards' }, walls.map((v) => h('button', { class: 'lc-card', type: 'button', dataset: { act: `go:alarmview:${v.id}` } },
+          h('span', { class: 'lc-head' }, mark('siren', 'idle'), h('span', { class: 'grow' }, h('span', { class: 'title' }, v.name), h('span', { class: 'sub' }, alarmViewWords(v)))),
+          v.roles.length ? tags(...v.roles.map((r) => tag('shield', roleName(r)))) : h('span', { class: 'lc-foot' }, said('lock', 'Administrators only', 'off'))))) : calm('No alarm views yet.')) : null,
         cells && cells.size ? card('Cells of views that name a dashboard', null, rows(
           named.map(([id, x]) => line(`go:dash:${list.find((d) => String(d.id).toLowerCase() === id).id}`, mark('widgets', 'idle'), two(list.find((d) => String(d.id).toLowerCase() === id).name, [...x.views].join(' · ')), plural(x.cells, 'cell'), 'ov-plain')),
           gone.length ? line(null, mark('warn', 'warn'), two('A dashboard that is gone', gone.flatMap(([, x]) => [...x.views]).join(' · ')), plural(goneCells, 'cell'), 'ov-plain') : null)) : null);
     },
     start: (paint) => {
       loadDashboards(); // whoever opens the page sees them as they are now
+      loadAlarmViews();
       get('viewing/xprotect').then((r) => { cells = cellsOf(r.groups); paint(); }, (e) => { viewsError = e.message; paint(); });
-      return whenDashboardsChange(paint);
+      const offs = [whenDashboardsChange(paint), whenAlarmViewsChange(paint)];
+      return () => offs.forEach((off) => off());
     },
   });
 }
