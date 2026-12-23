@@ -31,6 +31,11 @@ const LOGIN_AT_MOST: usize = 256;
 /// Characters of a name the device says (make, model, a profile, a codec).
 const NAME_AT_MOST: usize = 80;
 const VIDEO_CLOCK: f64 = 90_000.0;
+/// Upper ends of a description, so that reading it stays little work whatever a device writes.
+const SECTIONS_AT_MOST: usize = 16;
+const PAYLOADS_AT_MOST: usize = 16;
+const ATTRIBUTES_AT_MOST: usize = 128;
+const SECURE_UNTRIED: &str = "The settings Milestone needs for a secure stream were not tried, so check them after adding.";
 
 // ---------- the report
 
@@ -67,6 +72,13 @@ impl Steps {
         if let Some(step) = self.0.iter_mut().find(|s| s.key == key) {
             (step.state, step.text, step.hint) = (state, text.into(), hint.to_string());
         }
+    }
+
+    /// Adds to the hint of a step that was checked; false when it was not.
+    fn also(&mut self, key: &str, hint: &str) -> bool {
+        let Some(step) = self.0.iter_mut().find(|s| s.key == key && s.state != State::Na) else { return false };
+        step.hint = format!("{} {hint}", step.hint).trim().to_string();
+        true
     }
 
     pub fn all(&self) -> &[Step] {
@@ -311,6 +323,19 @@ pub enum Fault {
     /// More than a cap allows.
     TooMuch,
     Unreadable,
+    /// The name of the host leads nowhere.
+    UnknownName,
+    /// Something answers, and no encrypted connection comes of it.
+    NotSecure,
+}
+
+/// What is said of a connection that could not be made, where "nothing answers" would be wrong.
+pub fn not_connected(fault: Fault, host: &str, port: u16) -> Option<String> {
+    match fault {
+        Fault::UnknownName => Some(format!("The name {host} is not known to the OpenXClient computer.")),
+        Fault::NotSecure => Some(format!("Something answers at {host} port {port}, but the secure connection failed.")),
+        _ => None,
+    }
 }
 
 /// An answer as RTSP and HTTP write it.
@@ -388,7 +413,8 @@ pub fn read_message(all: &[u8], to_close: bool, closed: bool) -> Result<Option<(
         Some(n) if n > BODY_AT_MOST => return Err(Fault::TooMuch),
         Some(n) if rest.len() < n => return Ok(None),
         Some(n) => n,
-        None if !to_close => 0,
+        // An interim answer of HTTP (100 Continue) has no body: the real one comes after it.
+        None if !to_close || message.code() == Some(100) => 0,
         None if rest.len() > BODY_AT_MOST => return Err(Fault::TooMuch),
         None if !closed => return Ok(None),
         None => rest.len(),
@@ -409,9 +435,20 @@ pub struct Wire {
 impl Wire {
     /// The certificate of a device is not checked: a camera signs its own.
     pub async fn open(host: &str, port: u16, secure: bool, until: Instant) -> Result<Wire, Fault> {
-        let url = reqwest::Url::parse(&format!("{}://{}", if secure { "https" } else { "http" }, authority(host, port))).map_err(|_| Fault::Unreadable)?;
+        let url = reqwest::Url::parse(&format!("http://{}", authority(host, port))).map_err(|_| Fault::Unreadable)?;
         let by = until.min(Instant::now() + CONNECT_WITHIN);
-        let (io, _) = timeout_at(by, crate::events::stream_to(&url, true)).await.map_err(|_| Fault::Silent)?.map_err(|_| Fault::Closed)?;
+        let why = |fault: Fault, cause: String| {
+            crate::info!("device check connect failed host={host} port={port} {}", crate::log::kv("why", &cause));
+            fault
+        };
+        if let Err(cause) = timeout_at(by, tokio::net::lookup_host((host, port))).await.map_err(|_| Fault::Silent)? {
+            return Err(why(Fault::UnknownName, cause.to_string()));
+        }
+        let (mut io, _) = timeout_at(by, crate::events::stream_to(&url, true)).await.map_err(|_| Fault::Silent)?.map_err(|_| Fault::Closed)?;
+        if secure {
+            let stream = timeout_at(by, crate::events::encrypted(io, url.host_str().unwrap_or(host), true)).await.map_err(|_| Fault::Silent)?;
+            io = Box::new(stream.map_err(|cause| why(Fault::NotSecure, cause))?);
+        }
         Ok(Wire { io, buffer: vec![], received: 0, until })
     }
 
@@ -530,18 +567,36 @@ fn base64_of(text: &str) -> Option<Vec<u8>> {
     GeneralPurpose::new(&base64::alphabet::STANDARD, GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent)).decode(text.trim()).ok()
 }
 
-pub fn parse_sdp(text: &str) -> Sdp {
-    // The media sections: (kind, formats, their attribute lines).
+/// The media sections of a description: (kind, payload numbers, attribute lines), each list capped.
+fn sections(text: &str) -> Vec<(&str, Vec<u8>, Vec<&str>)> {
     let mut sections: Vec<(&str, Vec<u8>, Vec<&str>)> = vec![];
+    // False in a section beyond the cap: its lines belong to no other one.
+    let mut kept = false;
     for line in text.lines().map(str::trim) {
         if let Some(media) = line.strip_prefix("m=") {
-            let mut words = media.split_whitespace();
-            let kind = words.next().unwrap_or("");
-            sections.push((kind, words.skip(2).filter_map(|w| w.parse().ok()).collect(), vec![]));
-        } else if let (Some(attribute), Some(section)) = (line.strip_prefix("a="), sections.last_mut()) {
-            section.2.push(attribute);
+            kept = sections.len() < SECTIONS_AT_MOST;
+            if kept {
+                let mut words = media.split_whitespace();
+                let kind = words.next().unwrap_or("");
+                let mut payloads: Vec<u8> = vec![];
+                for payload in words.skip(2).filter_map(|w| w.parse::<u8>().ok()) {
+                    if payloads.len() < PAYLOADS_AT_MOST && !payloads.contains(&payload) {
+                        payloads.push(payload);
+                    }
+                }
+                sections.push((kind, payloads, vec![]));
+            }
+        } else if let (true, Some(attribute), Some(section)) = (kept, line.strip_prefix("a="), sections.last_mut()) {
+            if section.2.len() < ATTRIBUTES_AT_MOST {
+                section.2.push(attribute);
+            }
         }
     }
+    sections
+}
+
+pub fn parse_sdp(text: &str) -> Sdp {
+    let sections = sections(text);
     let of = |lines: &[&str], key: &str, payload: u8| -> Option<String> {
         lines.iter().filter_map(|l| l.strip_prefix(key)?.split_once(' ')).find(|(p, _)| p.trim().parse::<u8>() == Ok(payload)).map(|(_, rest)| rest.trim().to_string())
     };
@@ -741,6 +796,8 @@ pub struct Report {
     keep_alive: &'static str,
     udp: bool,
     answered_ms: Option<u64>,
+    /// The device asked for the password unprotected, and it was not to be sent so.
+    pub unprotected: bool,
 }
 
 /// "1920 × 1080, 30 fps, H.264", with what is known of it.
@@ -799,6 +856,7 @@ enum Said {
     NeedsLogin,
     Refused,
     Unsupported,
+    Unprotected,
 }
 
 struct Session<'a> {
@@ -806,6 +864,8 @@ struct Session<'a> {
     login: Login<'a>,
     auth: Option<Auth>,
     number: u32,
+    /// Whether a Basic challenge is answered, which sends the password as good as readable.
+    basic: bool,
 }
 
 impl Session<'_> {
@@ -842,6 +902,9 @@ impl Session<'_> {
             if self.login.user.is_empty() {
                 return Ok(Said::NeedsLogin);
             }
+            if next == Challenge::Basic && !self.basic {
+                return Ok(Said::Unprotected);
+            }
             self.auth = Some(Auth::new(next));
             answered = true;
         }
@@ -849,7 +912,11 @@ impl Session<'_> {
 }
 
 /// Puts into the step of the login why there is no answer to go on with.
-fn login_failed(steps: &mut Steps, said: &Said) {
+fn login_failed(report: &mut Report, said: &Said) {
+    if matches!(said, Said::Unprotected) {
+        report.unprotected = true;
+        return report.steps.set("login", State::Warn, "Not checked: the device asks for the password unprotected over RTSP.");
+    }
     let text = match said {
         Said::NeedsLogin => "The device asks for a login and none was typed.",
         Said::Refused => "The device refuses this user name and password.",
@@ -857,7 +924,7 @@ fn login_failed(steps: &mut Steps, said: &Said) {
     };
     // [M] 2026-12-23, an AXIS camera: a path that does not exist is answered like a wrong login (401), also with the right one.
     let hint = if matches!(said, Said::Refused) { "Some devices answer a path that does not exist in the same way." } else { "" };
-    steps.hinted("login", State::Bad, text, hint);
+    report.steps.hinted("login", State::Bad, text, hint);
 }
 
 fn no_answer(fault: Fault) -> &'static str {
@@ -866,23 +933,47 @@ fn no_answer(fault: Fault) -> &'static str {
         Fault::Closed => "The device ended the connection.",
         Fault::TooMuch => "The device sends more than a check reads.",
         Fault::Unreadable => "The answer of the device is not readable.",
+        Fault::UnknownName => "The name of the device is not known.",
+        Fault::NotSecure => "The secure connection failed.",
     }
 }
 
 /// The whole check of one stream, never past `until`. `play`: also receive the video for a few seconds.
 pub async fn check(target: &Target, login: Login<'_>, play: bool, until: Instant) -> Report {
+    checked(target, login, play, true, until).await
+}
+
+/// `check` without receiving video, for a login that must not travel readable: a Basic challenge is not answered.
+pub async fn check_protected(target: &Target, login: Login<'_>, until: Instant) -> Report {
+    checked(target, login, false, false, until).await
+}
+
+async fn checked(target: &Target, login: Login<'_>, play: bool, basic: bool, until: Instant) -> Report {
     let steps = Steps::new(&["reached", "login", "path", "video", "media", "order", "audio"]);
-    let mut report = Report { steps, video: Video::default(), audio: None, keep_alive: "Default", udp: false, answered_ms: None };
-    run(&mut report, target, login, play, until).await;
+    let mut report = Report { steps, video: Video::default(), audio: None, keep_alive: "Default", udp: false, answered_ms: None, unprotected: false };
+    run(&mut report, target, login, play, basic, until).await;
+    if target.secure {
+        secure_untried(&mut report.steps);
+    }
     report
 }
 
-async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool, until: Instant) {
+/// Said at the step the settings of a secure stream hang on: the video that arrived, else its description.
+fn secure_untried(steps: &mut Steps) {
+    if !steps.also("media", SECURE_UNTRIED) {
+        steps.also("video", SECURE_UNTRIED);
+    }
+}
+
+async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool, basic: bool, until: Instant) {
     let (host, port) = (&target.host, target.port);
     let nothing = format!("Nothing answers RTSP at {host} port {port} from the OpenXClient computer.");
     let hint = if target.secure { "A secure address can also be added without a check." } else { "" };
-    let Ok(wire) = Wire::open(host, port, target.secure, until).await else { return report.steps.hinted("reached", State::Bad, nothing, hint) };
-    let mut session = Session { wire, login, auth: None, number: 0 };
+    let wire = match Wire::open(host, port, target.secure, until).await {
+        Ok(wire) => wire,
+        Err(fault) => return report.steps.hinted("reached", State::Bad, not_connected(fault, host, port).unwrap_or(nothing), hint),
+    };
+    let mut session = Session { wire, login, auth: None, number: 0, basic };
     let url = target.url();
 
     let asked = Instant::now();
@@ -901,16 +992,26 @@ async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool,
             report.keep_alive = if listed { "GET_PARAMETER" } else { "OPTIONS" };
         }
         Said::Answer(..) => {}
-        refused => return login_failed(&mut report.steps, &refused),
+        refused => return login_failed(report, &refused),
     }
 
     let (message, code) = match session.ask("DESCRIBE", &url, "Accept: application/sdp\r\n").await {
         Ok(Said::Answer(message, code)) => (message, code),
-        Ok(refused) => return login_failed(&mut report.steps, &refused),
+        Ok(refused) => return login_failed(report, &refused),
         Err(fault) => return report.steps.set("path", State::Bad, no_answer(fault)),
     };
-    let taken = if session.auth.is_some() { "The device takes this user name and password." } else { "The device asks for no login." };
-    report.steps.set("login", State::Ok, taken);
+    // What the login came to is told by the answer: a refusal says so, and any other code says nothing of it.
+    match code {
+        200 => {
+            let taken = if session.auth.is_some() { "The device takes this user name and password." } else { "The device asks for no login." };
+            report.steps.set("login", State::Ok, taken);
+        }
+        403 => {
+            let text = if session.auth.is_some() { "The device does not allow this user to see the stream." } else { "The device refuses to show the stream without a login." };
+            return report.steps.set("login", State::Bad, text);
+        }
+        _ => {}
+    }
     match code {
         200 => report.steps.set("path", State::Ok, "The path exists."),
         404 => return report.steps.set("path", State::Bad, "The device has no stream at this path."),
@@ -938,7 +1039,7 @@ async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool,
     let track = control_url(&base, media.control.as_deref());
     let (setup, code) = match session.ask("SETUP", &track, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n").await {
         Ok(Said::Answer(message, code)) => (message, code),
-        Ok(refused) => return login_failed(&mut report.steps, &refused),
+        Ok(refused) => return login_failed(report, &refused),
         Err(fault) => return report.steps.set("media", State::Bad, no_answer(fault)),
     };
     if code == 461 {
@@ -952,12 +1053,13 @@ async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool,
     match session.ask("PLAY", &base, &format!("{header}Range: npt=0.000-\r\n")).await {
         Ok(Said::Answer(_, 200)) => {}
         Ok(Said::Answer(_, code)) => return report.steps.set("media", State::Bad, format!("The device answered {code} and does not play the video.")),
-        Ok(refused) => return login_failed(&mut report.steps, &refused),
+        Ok(refused) => return login_failed(report, &refused),
         Err(fault) => return report.steps.set("media", State::Bad, no_answer(fault)),
     }
 
     let mut frames = Frames::new(codec, media.payload);
-    let end = until.min(Instant::now() + PLAY_FOR);
+    let began = Instant::now();
+    let end = until.min(began + PLAY_FOR);
     let start = session.wire.received;
     loop {
         while let Some((of, packet)) = session.wire.packet() {
@@ -980,6 +1082,8 @@ async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool,
             break;
         }
     }
+    // Less than the whole time: the cap on bytes, the device or the end of the check stopped the reading.
+    let whole = began.elapsed() >= PLAY_FOR;
     // Said and not waited for: the connection ends with the check.
     let _ = session.send("TEARDOWN", &base, &header).await;
 
@@ -995,13 +1099,16 @@ async fn run(report: &mut Report, target: &Target, login: Login<'_>, play: bool,
     let mut words = vec![];
     words.extend(frames.fps().map(|f| format!("{f} fps")));
     words.extend(frames.bitrate().map(|b| format!("{:.1} Mbit/s", b as f64 / 1_000_000.0)));
-    words.extend(frames.key_every().map(|s| format!("a key frame every {s:.1} s")));
+    // Every picture of JPEG is whole by itself: there is nothing to tell of its key frames.
+    words.extend(frames.key_every().filter(|_| codec != "jpeg").map(|s| format!("a key frame every {s:.1} s")));
     let words = if words.is_empty() { String::new() } else { format!(": {}", words.join(", ")) };
     // Only of these is a key frame told here.
     if frames.any_key() || codec == "mpeg4" {
         report.steps.set("media", State::Ok, format!("Video arrives over TCP{words}."));
-    } else {
+    } else if whole {
         report.steps.hinted("media", State::Warn, "No key frame arrived in 3 seconds.", "A long key frame interval slows the start of live video.");
+    } else {
+        report.steps.hinted("media", State::Ok, format!("Video arrives over TCP{words}."), "Key frames were not judged: the video was read for less than 3 seconds.");
     }
     if frames.backwards {
         report.steps.hinted("order", State::Warn, "Frames arrive out of order, a sign of B-frames.", "Milestone does not show streams with B-frames. Switch them off in the camera.");
@@ -1057,6 +1164,24 @@ pub mod fake {
             }
         });
         port
+    }
+
+    /// Whether the request carries the digest answer of RFC 2617 for this login, worked out here by itself.
+    pub fn digest_ok(request: &str, user: &str, password: &str, realm: &str, nonce: &str) -> bool {
+        let md5 = |text: String| crate::win::md5(text.as_bytes()).map(|b| b.iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap_or_default();
+        let mut words = request.split(' ');
+        let (method, uri) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+        let Some(line) = request.lines().find_map(|l| l.strip_prefix("Authorization: Digest ")) else { return false };
+        let all = super::parameters(line);
+        let of = |key: &str| all.iter().find(|(k, _)| k == key).map_or("", |(_, v)| v.as_str());
+        let first = md5(format!("{user}:{realm}:{password}"));
+        let second = md5(format!("{method}:{uri}"));
+        let expected = match of("qop") {
+            "auth" if !of("nc").is_empty() && !of("cnonce").is_empty() => md5(format!("{first}:{nonce}:{}:{}:auth:{second}", of("nc"), of("cnonce"))),
+            "" => md5(format!("{first}:{nonce}:{second}")),
+            _ => return false,
+        };
+        of("username") == user && of("realm") == realm && of("nonce") == nonce && of("uri") == uri && of("response") == expected
     }
 
     pub fn rtsp(code: u16, headers: &str, body: &str) -> Vec<u8> {
@@ -1169,7 +1294,7 @@ mod tests {
     #[tokio::test]
     async fn a_whole_check_of_a_stream_behind_a_digest_login_ends_ok() {
         let port = device(|request| {
-            let digest = request.contains("Authorization: Digest username=\"root\"");
+            let digest = super::fake::digest_ok(request, "root", "pw", "cam", "abc");
             let method = request.split(' ').next().unwrap_or("");
             match method {
                 "OPTIONS" => (rtsp(200, "Public: OPTIONS, DESCRIBE, SETUP, PLAY, GET_PARAMETER\r\n", ""), false),
@@ -1245,6 +1370,135 @@ mod tests {
         assert_eq!(state(&report, "reached"), State::Bad);
         assert!(report.steps.worst().1.unwrap().contains("but not with RTSP"));
         assert!(started.elapsed() < ANSWER_WITHIN, "the cap ends it, not the time");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_does_not_pass_the_digest_of_a_stream() {
+        let port = device(|request| {
+            let said = if request.starts_with("OPTIONS") {
+                rtsp(200, "", "")
+            } else if super::fake::digest_ok(request, "root", "pw", "cam", "abc") {
+                rtsp(200, "", &sdp(640, 480))
+            } else {
+                rtsp(401, "WWW-Authenticate: Digest realm=\"cam\", nonce=\"abc\", qop=\"auth\"\r\n", "")
+            };
+            (said, false)
+        });
+        let target = Target::parse(&format!("rtsp://127.0.0.1:{port}/live")).unwrap();
+        for (password, expected) in [("pw", State::Ok), ("wrong", State::Bad)] {
+            let report = check(&target, Login { user: "root", password }, false, until()).await;
+            assert_eq!(state(&report, "login"), expected, "{password}: {:?}", report.steps.all());
+        }
+    }
+
+    #[test]
+    fn a_description_is_read_up_to_its_caps() {
+        let numbers: String = (0..20_000).map(|n| format!(" {}", n % 256)).collect();
+        let attributes = "a=x\n".repeat(20_000);
+        let text = format!("m=video 0 RTP/AVP{numbers}\n{attributes}{}", "m=audio 0 RTP/AVP 0\na=y\n".repeat(1000));
+        let read = sections(&text);
+        assert_eq!(read.len(), SECTIONS_AT_MOST);
+        assert_eq!((read[0].1.len(), read[0].2.len()), (PAYLOADS_AT_MOST, ATTRIBUTES_AT_MOST));
+        // A number that is written again is kept once, and a section beyond the cap gives its lines to no other.
+        assert_eq!(sections("m=video 0 RTP/AVP 96 96 96\n")[0].1, [96]);
+        assert_eq!(read[SECTIONS_AT_MOST - 1].2, ["y"]);
+        assert!(parse_sdp(&text).video.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_refusal_without_a_challenge_is_not_taken_for_no_login() {
+        let port = device(|request| (if request.starts_with("OPTIONS") { rtsp(200, "", "") } else { rtsp(403, "", "") }, false));
+        let target = Target::parse(&format!("rtsp://127.0.0.1:{port}/live")).unwrap();
+        for user in ["", "root"] {
+            let report = check(&target, Login { user, password: "" }, true, until()).await;
+            assert_eq!((state(&report, "login"), state(&report, "path")), (State::Bad, State::Na), "{:?}", report.steps.all());
+            assert_eq!(report.steps.worst().1, Some("The device refuses to show the stream without a login."));
+        }
+        // Another code says nothing of the login.
+        let port = device(|request| (if request.starts_with("OPTIONS") { rtsp(200, "", "") } else { rtsp(500, "", "") }, false));
+        let target = Target::parse(&format!("rtsp://127.0.0.1:{port}/live")).unwrap();
+        let report = check(&target, Login { user: "", password: "" }, true, until()).await;
+        assert_eq!((state(&report, "login"), state(&report, "path")), (State::Na, State::Bad));
+    }
+
+    /// A device that describes one video track of `payload` and, once it plays, sends `after` and ends or stays.
+    fn playing(payload: u8, rtpmap: &'static str, after: Vec<u8>, ends: bool) -> u16 {
+        device(move |request| match request.split(' ').next().unwrap_or("") {
+            "DESCRIBE" => (rtsp(200, "", &format!("m=video 0 RTP/AVP {payload}\r\n{rtpmap}")), false),
+            "SETUP" => (rtsp(200, "Session: 1\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n", ""), false),
+            "PLAY" => ([rtsp(200, "", ""), after.clone()].concat(), ends),
+            _ => (rtsp(200, "", ""), false),
+        })
+    }
+
+    async fn media_of(port: u16) -> Step {
+        let target = Target::parse(&format!("rtsp://127.0.0.1:{port}/live")).unwrap();
+        let report = check(&target, Login { user: "", password: "" }, true, until()).await;
+        report.steps.all().iter().find(|s| s.key == "media").unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn nothing_is_said_of_the_key_frames_of_jpeg() {
+        let after = (0..5u32).flat_map(|n| packet(26, n * 9000, &[1, 2, 3])).collect();
+        let media = media_of(playing(26, "", after, true)).await;
+        assert!(media.state == State::Ok && media.text.contains("10 fps") && !media.text.contains("key frame"), "{media:?}");
+    }
+
+    #[tokio::test]
+    async fn key_frames_are_not_judged_when_the_reading_ended_before_its_time() {
+        // More than the cap on bytes, none of it a key frame, and the connection stays.
+        let after = (0..100u32).flat_map(|n| packet(96, n * 3600, &[0x41; 60_000])).collect();
+        let media = media_of(playing(96, "a=rtpmap:96 H264/90000\r\n", after, false)).await;
+        assert!(media.state == State::Ok && !media.text.contains("key frame"), "{media:?}");
+        assert!(media.hint.contains("not judged"), "{media:?}");
+    }
+
+    #[tokio::test]
+    async fn a_secure_connection_that_fails_is_not_said_as_silence() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                use std::io::Write;
+                let _ = stream.write_all(b"this is not TLS\r\n\r\n");
+            }
+        });
+        let target = Target::parse(&format!("rtsps://127.0.0.1:{port}/live")).unwrap();
+        let report = check(&target, Login { user: "", password: "" }, true, until()).await;
+        assert_eq!(report.steps.worst().1, Some(format!("Something answers at 127.0.0.1 port {port}, but the secure connection failed.").as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_protected_check_never_sends_the_password_for_a_basic_challenge() {
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = sent.clone();
+        let port = device(move |request| {
+            seen.fetch_or(request.contains("Authorization: Basic"), std::sync::atomic::Ordering::SeqCst);
+            let said = if request.starts_with("OPTIONS") { rtsp(200, "", "") } else { rtsp(401, "WWW-Authenticate: Basic realm=\"cam\"\r\n", "") };
+            (said, false)
+        });
+        let target = Target::parse(&format!("rtsp://127.0.0.1:{port}/live")).unwrap();
+        let report = check_protected(&target, Login { user: "root", password: "pw" }, until()).await;
+        assert!(report.unprotected && state(&report, "login") == State::Warn, "{:?}", report.steps.all());
+        assert!(!sent.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_secure_stream_says_that_its_settings_were_not_tried() {
+        let mut steps = Steps::new(&["video", "media"]);
+        steps.set("video", State::Ok, "H.264 video.");
+        secure_untried(&mut steps);
+        assert_eq!((steps.all()[0].hint.as_str(), steps.all()[1].hint.as_str()), (SECURE_UNTRIED, ""));
+        steps.hinted("media", State::Warn, "The device does not send over TCP.", "Choose RTP (UDP).");
+        secure_untried(&mut steps);
+        assert_eq!(steps.all()[1].hint, format!("Choose RTP (UDP). {SECURE_UNTRIED}"));
+    }
+
+    #[test]
+    fn an_interim_answer_has_no_body() {
+        let text = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        let (message, used) = read_message(text.as_bytes(), true, false).unwrap().unwrap();
+        assert_eq!((message.code(), message.body.len(), used), (Some(100), 0, 25));
     }
 
     #[test]

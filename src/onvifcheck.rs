@@ -37,6 +37,10 @@ const SERVICES: [(&str, &str); 10] = [
 /// Upper ends of what is counted of a device.
 const PROFILES_AT_MOST: usize = 32;
 const COUNTED_AT_MOST: usize = 500;
+const SERVICES_AT_MOST: usize = 64;
+/// A device whose clock is further off than this, about ten years, has no time a login could be made with.
+const CLOCK_OFF_AT_MOST_DAYS: u64 = 3653;
+const SOAP: &str = "http://www.w3.org/2003/05/soap-envelope";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -113,10 +117,16 @@ fn attribute<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     node.attributes().find(|a| a.name() == name).map(|a| a.value())
 }
 
-/// Whether an answer is a SOAP fault, and whether that fault says the login was not taken.
+/// Whether an answer is a SOAP fault, and whether that fault says the login was not taken. Only a `Fault` of the
+/// `Body` of the envelope is one.
 fn fault_of(xml: &str) -> Option<bool> {
     let doc = parse(xml)?;
-    let fault = first(doc.root_element(), "Fault")?;
+    let envelope = doc.root_element();
+    if !envelope.has_tag_name((SOAP, "Envelope")) {
+        return None;
+    }
+    let body = envelope.children().find(|n| n.has_tag_name((SOAP, "Body")))?;
+    let fault = body.children().find(|n| n.has_tag_name((SOAP, "Fault")))?;
     let words: String = fault.descendants().filter(|n| n.is_text()).filter_map(|n| n.text()).collect::<String>().to_ascii_lowercase();
     Some(["notauthorized", "not authorized", "failedauthentication", "unauthorized"].iter().any(|w| words.contains(w)))
 }
@@ -151,7 +161,8 @@ struct Service {
 }
 
 fn version_of(node: Node) -> Option<(u32, u32)> {
-    Some((text(node, "Major")?.parse().ok()?, text(node, "Minor")?.parse().ok()?))
+    let number = |name: &str| -> Option<u32> { child(node, name)?.text()?.trim().parse().ok() };
+    Some((number("Major")?, number("Minor")?))
 }
 
 /// "21.12", "2.60", "22.06".
@@ -162,11 +173,13 @@ fn version_words(version: Option<(u32, u32)>) -> String {
 fn services_of(xml: &str) -> Vec<Service> {
     let Some(doc) = parse(xml) else { return vec![] };
     let mut out: Vec<Service> = vec![];
-    for service in elements(doc.root_element(), "Service") {
-        let Some(namespace) = text(service, "Namespace") else { continue };
+    // Only the children of each are read: services inside services cost no more than services beside each other.
+    for service in elements(doc.root_element(), "Service").take(SERVICES_AT_MOST) {
+        let said = |name: &str| child(service, name).and_then(|n| n.text()).map(str::trim).unwrap_or("");
+        let namespace = said("Namespace");
         let Some((_, name)) = SERVICES.iter().find(|(n, _)| *n == namespace) else { continue };
         if out.iter().all(|s| s.name != *name) {
-            out.push(Service { name, version: version_words(child(service, "Version").and_then(version_of)), address: text(service, "XAddr").unwrap_or_default() });
+            out.push(Service { name, version: version_words(child(service, "Version").and_then(version_of)), address: said("XAddr").to_string() });
         }
     }
     out
@@ -355,11 +368,15 @@ fn operation(namespace: &str, name: &str, inside: &str) -> String {
     format!("<o:{name} xmlns:o=\"{namespace}\" xmlns:tt=\"http://www.onvif.org/ver10/schema\">{inside}</o:{name}>")
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 enum Fail {
-    /// Nothing came: no connection or no answer in time.
+    /// No connection or no answer in time.
     Silent,
-    /// The login was not taken, or one is needed.
+    /// The connection ended without an answer.
+    Closed,
+    /// The name is unknown or the secure connection failed.
+    Unconnected(Fault),
+    /// The login was not taken, or one is needed: with the challenges of a 401, without for a fault.
     Login(Option<Vec<String>>),
     /// Something else than an answer of SOAP, with its HTTP status.
     Other(u16),
@@ -367,10 +384,28 @@ enum Fail {
     Fault,
 }
 
+/// Why a question has no answer, to follow "Not checked: ".
+fn why(fail: &Fail) -> &'static str {
+    match fail {
+        Fail::Silent => "the device did not answer in time.",
+        Fail::Login(_) => "the device did not take the login for this question.",
+        _ => "the device did not answer this question.",
+    }
+}
+
+fn not_checked(fail: &Fail) -> String {
+    format!("Not checked: {}", why(fail))
+}
+
 enum How {
     Nothing,
     Digest(Auth),
     Token,
+}
+
+/// The digest challenge among the lines of a 401.
+fn digest_of(lines: &[String]) -> Option<Challenge> {
+    challenge(&lines.iter().map(String::as_str).collect::<Vec<_>>()).filter(|c| matches!(c, Challenge::Digest { .. }))
 }
 
 struct Device<'a> {
@@ -380,9 +415,25 @@ struct Device<'a> {
     /// The device's clock less ours: the token is made with its time, so a wrong clock does not fail the check.
     ahead: TimeDelta,
     until: Instant,
+    /// The time was asked and something that may be ONVIF answered.
+    answered: bool,
+    /// Some answer was a SOAP envelope.
+    soap: bool,
+    /// Its details came without the login, or did not come (with why): what the login is worth is told at the end.
+    open: Option<Option<Fail>>,
+    /// From here on a call that is refused is asked again with a login.
+    later: bool,
+    /// A call that needed the login succeeded with it.
+    proven: bool,
+    /// The login was refused at a later call: it is not sent again.
+    refused: bool,
 }
 
-impl Device<'_> {
+impl<'a> Device<'a> {
+    fn new(target: &'a Target, login: Login<'a>, until: Instant) -> Device<'a> {
+        Device { target, login, how: How::Nothing, ahead: TimeDelta::zero(), until, answered: false, soap: false, open: None, later: false, proven: false, refused: false }
+    }
+
     async fn post(&self, port: u16, path: &str, envelope: &str, authorization: Option<&str>) -> Result<rtspcheck::Message, Fault> {
         let mut wire = Wire::open(&self.target.host, port, self.target.secure, self.until).await?;
         let mut head = format!(
@@ -402,46 +453,67 @@ impl Device<'_> {
         Ok(message)
     }
 
-    /// One call of one service, with whatever login is in use. A redirect is not followed: it is no answer.
-    async fn call(&mut self, (port, path): (u16, &str), body: &str) -> Result<String, Fail> {
-        let mut again = true;
-        loop {
-            let header = match self.how {
-                How::Token => {
-                    let created = (Utc::now() + self.ahead).to_rfc3339_opts(SecondsFormat::Secs, true);
-                    token_header(self.login, uuid::Uuid::new_v4().as_bytes(), &created)
-                }
-                _ => String::new(),
-            };
-            let login = self.login;
-            let authorization = match &mut self.how {
-                How::Digest(auth) => auth.answer(login, "POST", path),
-                _ => None,
-            };
-            let message = self.post(port, path, &envelope(&header, body), authorization.as_deref()).await.map_err(|fault| match fault {
-                Fault::Silent | Fault::Closed => Fail::Silent,
-                _ => Fail::Other(0),
-            })?;
-            let code = message.code().filter(|_| message.first.starts_with("HTTP/")).ok_or(Fail::Other(0))?;
-            let text = String::from_utf8_lossy(&message.body).into_owned();
-            if code == 401 {
-                let lines: Vec<String> = message.all("WWW-Authenticate").map(str::to_string).collect();
-                // A nonce that was only old is answered once with the new one.
-                let next = challenge(&lines.iter().map(String::as_str).collect::<Vec<_>>());
-                if again && matches!(self.how, How::Digest(_)) && matches!(next, Some(Challenge::Digest { stale: true, .. })) {
-                    if let Some(next) = next {
-                        (again, self.how) = (false, How::Digest(Auth::new(next)));
-                        continue;
-                    }
-                }
-                return Err(Fail::Login(Some(lines)));
+    /// One request with whatever login is in use. A redirect is not followed: it is no answer.
+    async fn once(&mut self, (port, path): (u16, &str), body: &str) -> Result<String, Fail> {
+        let header = match self.how {
+            How::Token => {
+                let created = Utc::now().checked_add_signed(self.ahead).unwrap_or_else(Utc::now).to_rfc3339_opts(SecondsFormat::Secs, true);
+                token_header(self.login, uuid::Uuid::new_v4().as_bytes(), &created)
             }
-            return match fault_of(&text) {
-                Some(true) => Err(Fail::Login(None)),
-                Some(false) => Err(Fail::Fault),
-                None if code == 200 && parse(&text).is_some_and(|d| d.root_element().tag_name().name() == "Envelope") => Ok(text),
-                None => Err(Fail::Other(code)),
+            _ => String::new(),
+        };
+        let login = self.login;
+        let authorization = match &mut self.how {
+            How::Digest(auth) => auth.answer(login, "POST", path),
+            _ => None,
+        };
+        let message = self.post(port, path, &envelope(&header, body), authorization.as_deref()).await.map_err(|fault| match fault {
+            Fault::Silent => Fail::Silent,
+            Fault::Closed => Fail::Closed,
+            Fault::UnknownName | Fault::NotSecure => Fail::Unconnected(fault),
+            Fault::TooMuch | Fault::Unreadable => Fail::Other(0),
+        })?;
+        let code = message.code().filter(|_| message.first.starts_with("HTTP/")).ok_or(Fail::Other(0))?;
+        let text = String::from_utf8_lossy(&message.body).into_owned();
+        let is_soap = parse(&text).is_some_and(|d| d.root_element().tag_name().name() == "Envelope");
+        self.soap |= is_soap;
+        if code == 401 {
+            return Err(Fail::Login(Some(message.all("WWW-Authenticate").map(str::to_string).collect())));
+        }
+        match fault_of(&text) {
+            Some(true) => Err(Fail::Login(None)),
+            Some(false) => Err(Fail::Fault),
+            None if code == 200 && is_soap => Ok(text),
+            None => Err(Fail::Other(code)),
+        }
+    }
+
+    /// One call of one service. A nonce that was only old is answered once with the new one. After the login step a
+    /// refused call is asked again: with HTTP digest when the device challenges so, else with the user token.
+    async fn call(&mut self, at: (u16, &str), body: &str) -> Result<String, Fail> {
+        let (mut again, mut needed) = (true, false);
+        loop {
+            let said = self.once(at, body).await;
+            let Err(Fail::Login(lines)) = &said else {
+                self.proven |= needed && said.is_ok();
+                return said;
             };
+            let next = lines.as_deref().and_then(digest_of);
+            let stale = matches!(next, Some(Challenge::Digest { stale: true, .. }));
+            let (nothing, digest) = (matches!(self.how, How::Nothing), matches!(self.how, How::Digest(_)));
+            let may = self.later && !self.login.user.is_empty();
+            match next {
+                Some(next) if digest && stale && again => (again, self.how) = (false, How::Digest(Auth::new(next))),
+                Some(next) if !digest && may => (needed, self.how) = (true, How::Digest(Auth::new(next))),
+                None if nothing && may => (needed, self.how) = (true, How::Token),
+                _ => {
+                    if self.later && !self.proven {
+                        // No more tries: a device may lock the account.
+                        (self.refused, self.later, self.how) = (true, false, How::Nothing);
+                    }
+                    return said;
+                }
+            }
         }
     }
 
@@ -450,32 +522,52 @@ impl Device<'_> {
     }
 }
 
-/// Which forms of the login the device took. None: it took none.
-async fn sign_in(device: &mut Device<'_>, first_refusal: Option<Vec<String>>) -> Option<(String, String)> {
+enum SignIn {
+    /// The forms of the login the device took, and its details.
+    Taken(String, String),
+    Refused,
+    /// The login could not be tried to its end.
+    Broke(Fail),
+}
+
+async fn sign_in(device: &mut Device<'_>, first_refusal: Option<Vec<String>>) -> SignIn {
     let about = operation(DEVICE, "GetDeviceInformation", "");
     let at = (device.target.port, DEVICE_PATH);
-    let lines = first_refusal.unwrap_or_default();
-    let digest = challenge(&lines.iter().map(String::as_str).collect::<Vec<_>>()).filter(|c| matches!(c, Challenge::Digest { .. }));
     let mut forms = vec![];
     let mut answer = None;
+    let mut failed = vec![];
     let mut with_digest = false;
-    if let Some(challenge) = digest {
+    if let Some(challenge) = first_refusal.as_deref().and_then(digest_of) {
         device.how = How::Digest(Auth::new(challenge));
-        if let Ok(said) = device.call(at, &about).await {
-            forms.push("HTTP digest");
-            (answer, with_digest) = (Some(said), true);
+        match device.call(at, &about).await {
+            Ok(said) => {
+                forms.push("HTTP digest");
+                (answer, with_digest) = (Some(said), true);
+            }
+            Err(fail) => failed.push(fail),
         }
     }
     let kept = std::mem::replace(&mut device.how, How::Token);
-    if let Ok(said) = device.call(at, &about).await {
-        forms.push("user token (WS-Security)");
-        answer = answer.or(Some(said));
+    match device.call(at, &about).await {
+        Ok(said) => {
+            forms.push("user token (WS-Security)");
+            answer = answer.or(Some(said));
+        }
+        Err(fail) => failed.push(fail),
     }
     // The digest is used when the device took it, else the token.
     if with_digest {
         device.how = kept;
     }
-    answer.map(|said| (forms.join(" and "), said))
+    if let Some(said) = answer {
+        return SignIn::Taken(forms.join(" and "), said);
+    }
+    // Only a refusal says the login is wrong, and not when the other form got no answer at all.
+    let refused = failed.iter().any(|f| matches!(f, Fail::Login(_)));
+    match failed.into_iter().find(|f| !matches!(f, Fail::Login(_))) {
+        Some(other) if !refused || matches!(other, Fail::Silent | Fail::Closed) => SignIn::Broke(other),
+        _ => SignIn::Refused,
+    }
 }
 
 /// "3 s", "5 min", "2 days": how far a clock is off.
@@ -490,7 +582,7 @@ fn apart(seconds: i64) -> String {
 
 fn clock_step(steps: &mut Steps, ahead: i64) {
     let way = if ahead < 0 { "behind" } else { "ahead of" };
-    if ahead.abs() <= 5 {
+    if ahead.unsigned_abs() <= 5 {
         steps.set("clock", State::Ok, "The clock of the device agrees with the clock of this computer.");
     } else {
         steps.hinted("clock", State::Warn, format!("The clock of the device is {} {way} the clock of this computer.", apart(ahead)), "A difference can make the login fail on devices that take only the user token.");
@@ -512,6 +604,14 @@ struct Found {
     outputs: usize,
     ptz_present: bool,
     ptz: Ptz,
+    /// What the summary names as not checked.
+    unchecked: Vec<&'static str>,
+}
+
+/// A step whose question got no answer: said at the step and named in the summary.
+fn unchecked(steps: &mut Steps, found: &mut Found, key: &str, name: &'static str, fail: &Fail) {
+    steps.set(key, State::Warn, not_checked(fail));
+    found.unchecked.push(name);
 }
 
 fn count_words(n: usize, one: &str, many: &str) -> String {
@@ -523,6 +623,7 @@ fn report(target: &Target, steps: &Steps, found: &Found) -> Value {
     let (state, bad) = steps.worst();
     let text = match bad {
         Some(bad) => bad.to_string(),
+        None if !found.unchecked.is_empty() => format!("Not everything was checked on this ONVIF device: {}", found.unchecked.join(", ")),
         None => {
             let mut with = vec!["video"];
             with.extend(found.ptz_present.then_some("PTZ"));
@@ -569,62 +670,102 @@ fn report(target: &Target, steps: &Steps, found: &Found) -> Value {
 pub async fn check(target: &Target, login: Login<'_>, until: Instant) -> Value {
     let mut steps = Steps::new(&["reached", "clock", "login", "video", "ptz", "events", "audio", "io"]);
     let mut found = Found::default();
-    run(&mut steps, &mut found, target, login, until).await;
+    let mut device = Device::new(target, login, until);
+    run(&mut steps, &mut found, &mut device).await;
+    settle(&mut steps, &mut found, &device);
     report(target, &steps, &found)
 }
 
-async fn run(steps: &mut Steps, found: &mut Found, target: &Target, login: Login<'_>, until: Instant) {
+/// What only all the calls together say: whether it was ONVIF that answered, and what the login is worth.
+fn settle(steps: &mut Steps, found: &mut Found, device: &Device<'_>) {
+    let (host, port) = (&device.target.host, device.target.port);
+    if device.answered {
+        let certificate = if device.target.secure { "The certificate of the device was not checked." } else { "" };
+        if device.soap {
+            steps.hinted("reached", State::Ok, format!("The device answers ONVIF at {host} port {port}."), certificate);
+        } else {
+            steps.hinted("reached", State::Warn, format!("Something answers at {host} port {port}, but it is not known to be ONVIF."), certificate);
+        }
+    }
+    let Some(details) = &device.open else { return };
+    let typed = !device.login.user.is_empty();
+    if device.proven {
+        steps.set("login", State::Ok, "The device takes this user name and password.");
+    } else if device.refused {
+        let text = if typed { "The device refuses this user name and password." } else { "The device asks for a login and none was typed." };
+        steps.set("login", State::Bad, text);
+    } else if let Some(fail) = details {
+        unchecked(steps, found, "login", "login", fail);
+    } else if typed {
+        steps.set("login", State::Ok, "The device asked for no login, so this user name and password were not tried.");
+    } else {
+        steps.set("login", State::Ok, "The device asked for no login.");
+    }
+}
+
+async fn run(steps: &mut Steps, found: &mut Found, device: &mut Device<'_>) {
+    let (target, login) = (device.target, device.login);
     let (host, port) = (&target.host, target.port);
-    let mut device = Device { target, login, how: How::Nothing, ahead: TimeDelta::zero(), until };
     let at = (port, DEVICE_PATH);
 
     // 1. The time, which a device gives without a login.
     let time = device.ask(at, DEVICE, "GetSystemDateAndTime", "").await;
+    let nothing = || format!("Nothing answers ONVIF at {host} port {port} from the OpenXClient computer.");
+    let hint = if target.secure { "A secure address can also be added without a check." } else { "" };
     match &time {
-        Err(Fail::Silent) => {
-            let hint = if target.secure { "A secure address can also be added without a check." } else { "" };
-            return steps.hinted("reached", State::Bad, format!("Nothing answers ONVIF at {host} port {port} from the OpenXClient computer."), hint);
-        }
+        Err(Fail::Silent | Fail::Closed) => return steps.hinted("reached", State::Bad, nothing(), hint),
+        Err(Fail::Unconnected(fault)) => return steps.hinted("reached", State::Bad, rtspcheck::not_connected(*fault, host, port).unwrap_or_else(nothing), hint),
         Err(Fail::Other(_)) => return steps.set("reached", State::Bad, format!("Something answers at {host} port {port}, but no ONVIF device service.")),
         _ => {}
     }
-    let certificate = if target.secure { "The certificate of the device was not checked." } else { "" };
-    steps.hinted("reached", State::Ok, format!("The device answers ONVIF at {host} port {port}."), certificate);
-    match time.ok().and_then(|xml| date_of(&xml)) {
-        Some(theirs) => {
-            device.ahead = theirs - Utc::now();
-            clock_step(steps, device.ahead.num_seconds());
+    device.answered = true;
+    match time.map(|xml| date_of(&xml)) {
+        Ok(Some(theirs)) => {
+            let ahead = theirs - Utc::now();
+            if ahead.num_days().unsigned_abs() > CLOCK_OFF_AT_MOST_DAYS {
+                steps.hinted("clock", State::Warn, "The clock of the device is far off, so its time was not used.", "Set the clock of the device.");
+            } else {
+                device.ahead = ahead;
+                clock_step(steps, ahead.num_seconds());
+            }
         }
-        None => steps.set("clock", State::Na, "The device does not say its time."),
+        Ok(None) => steps.set("clock", State::Na, "The device does not say its time."),
+        Err(fail) => steps.set("clock", State::Na, not_checked(&fail)),
     }
 
     // 2. The login, on the details of the device.
     match device.ask(at, DEVICE, "GetDeviceInformation", "").await {
         Ok(xml) => {
             found.info = info_of(&xml).unwrap_or_default();
-            steps.set("login", State::Ok, "The device gives its details without a login, so the login was not tried on them.");
-            // A later call that asks for one gets the token.
-            if !login.user.is_empty() {
-                device.how = How::Token;
-            }
+            device.open = Some(None);
         }
         Err(Fail::Login(_)) if login.user.is_empty() => return steps.set("login", State::Bad, "The device asks for a login and none was typed."),
-        Err(Fail::Login(lines)) => match sign_in(&mut device, lines).await {
-            Some((forms, xml)) => {
+        Err(Fail::Login(lines)) => match sign_in(device, lines).await {
+            SignIn::Taken(forms, xml) => {
                 found.info = info_of(&xml).unwrap_or_default();
+                device.proven = true;
                 steps.set("login", State::Ok, format!("The device takes this login: {forms}."));
             }
-            None => return steps.set("login", State::Bad, "The device refuses this user name and password."),
+            SignIn::Refused => return steps.set("login", State::Bad, "The device refuses this user name and password."),
+            SignIn::Broke(fail) => {
+                crate::info!("device check login not finished host={host} port={port} {}", crate::log::kv("why", &format!("{fail:?}")));
+                found.unchecked.extend(["login", "video", "PTZ", "events"]);
+                return steps.set("login", State::Warn, "Not checked: the device stopped answering during the login.");
+            }
         },
-        Err(_) => steps.set("login", State::Warn, "The device did not give its details."),
+        Err(fail) => device.open = Some(Some(fail)),
     }
+    device.later = true;
 
     // 3. and 4. The services and the declared profiles.
     let mut pull_points = None;
+    // Why the services are not known: what is not named then is not thereby missing.
+    let mut unknown = None;
     found.services = device.ask(at, DEVICE, "GetServices", "<o:IncludeCapability>false</o:IncludeCapability>").await.map(|xml| services_of(&xml)).unwrap_or_default();
     if found.services.is_empty() {
-        if let Ok(xml) = device.ask(at, DEVICE, "GetCapabilities", "<o:Category>All</o:Category>").await {
-            (found.services, pull_points) = capabilities_of(&xml);
+        match device.ask(at, DEVICE, "GetCapabilities", "<o:Category>All</o:Category>").await {
+            Ok(xml) => (found.services, pull_points) = capabilities_of(&xml),
+            Err(fail) => unknown = Some(fail),
         }
     }
     found.version = found.services.iter().find(|s| s.name == "device").map(|s| s.version.clone()).unwrap_or_default();
@@ -635,59 +776,91 @@ async fn run(steps: &mut Steps, found: &mut Found, target: &Target, login: Login
     let services = found.services.clone();
     let of = |name: &str| services.iter().find(|s| s.name == name).and_then(|s| service_at(&s.address, target));
 
-    video(&mut device, steps, found, of("media2"), of("media")).await;
-    ptz(&mut device, steps, found, of("ptz")).await;
-    events(&mut device, steps, found, of("events"), pull_points).await;
+    // 5. to 7.
+    video(device, steps, found, of("media2"), of("media"), unknown.as_ref()).await;
+    ptz(device, steps, found, of("ptz"), unknown.as_ref()).await;
+    events(device, steps, found, of("events"), pull_points, unknown.as_ref()).await;
 
-    // 7. Sound, from what the profiles hold.
+    // 8. Inputs and outputs.
+    let mut failed = unknown;
+    let mut outputs = None;
+    if let Some((port, path)) = of("deviceio") {
+        match device.ask((port, &path), DEVICE_IO, "GetDigitalInputs", "").await {
+            Ok(xml) => found.inputs = count_of(&xml, "DigitalInputs"),
+            Err(fail) => failed = Some(fail),
+        }
+        outputs = device.ask((port, &path), DEVICE_IO, "GetRelayOutputs", "").await.ok().map(|xml| count_of(&xml, "RelayOutputs"));
+    }
+    match outputs {
+        Some(n) => found.outputs = n,
+        None => match device.ask(at, DEVICE, "GetRelayOutputs", "").await {
+            Ok(xml) => found.outputs = count_of(&xml, "RelayOutputs"),
+            Err(fail) => failed = Some(fail),
+        },
+    }
+    match failed {
+        Some(fail @ Fail::Silent) => unchecked(steps, found, "io", "inputs and outputs", &fail),
+        // Inputs and outputs do not decide whether the device is ready: said at the step only.
+        Some(fail) => steps.set("io", State::Na, not_checked(&fail)),
+        None if found.inputs + found.outputs == 0 => steps.set("io", State::Na, "The device names no inputs or outputs."),
+        None => steps.set("io", State::Ok, format!("{}, {}.", count_words(found.inputs, "input", "inputs"), count_words(found.outputs, "output", "outputs"))),
+    }
+}
+
+/// The stream the device names. Over a secure address the password must not travel readable, and RTSP has no TLS here.
+async fn stream_checked(stream: &rtspcheck::Target, login: Login<'_>, secure: bool, until: Instant) -> rtspcheck::Report {
+    if secure {
+        rtspcheck::check_protected(stream, login, until).await
+    } else {
+        rtspcheck::check(stream, login, false, until).await
+    }
+}
+
+/// 5. The video profiles, and whether the first one's stream answers. And 7, sound, which the profiles hold.
+async fn video(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, media2: Option<(u16, String)>, media: Option<(u16, String)>, unknown: Option<&Fail>) {
+    let hint = if media2.is_none() { "Without the Media 2 service Milestone gets no H.265 through ONVIF." } else { "" };
+    let mut profiles = vec![];
+    let mut used = None;
+    let mut failed = unknown.cloned();
+    if let Some(service) = &media2 {
+        match device.ask((service.0, &service.1), MEDIA2, "GetProfiles", "<o:Type>All</o:Type>").await {
+            Ok(xml) => {
+                profiles = profiles_of(&xml);
+                used = Some((service.clone(), true));
+            }
+            Err(fail) => failed = Some(fail),
+        }
+    }
+    if let (true, Some(service)) = (profiles.is_empty(), &media) {
+        match device.ask((service.0, &service.1), MEDIA, "GetProfiles", "").await {
+            Ok(xml) => {
+                profiles = profiles_of(&xml);
+                used = Some((service.clone(), false));
+            }
+            Err(fail) => failed = Some(fail),
+        }
+    }
+    let Some((service, second)) = used else {
+        return match failed {
+            Some(fail) => {
+                steps.set("audio", State::Na, not_checked(&fail));
+                unchecked(steps, found, "video", "video", &fail);
+            }
+            None => {
+                steps.set("audio", State::Na, "The device offers no audio.");
+                steps.set("video", State::Bad, "The device names no media service.");
+            }
+        };
+    };
+    found.microphone = profiles.iter().any(|p| p.microphone);
+    found.speaker = profiles.iter().any(|p| p.speaker);
+    found.metadata = profiles.iter().any(|p| p.metadata);
     match (found.microphone, found.speaker) {
         (true, true) => steps.set("audio", State::Ok, "The device has a microphone and a speaker."),
         (true, false) => steps.set("audio", State::Ok, "The device has a microphone."),
         (false, true) => steps.set("audio", State::Ok, "The device has a speaker."),
         (false, false) => steps.set("audio", State::Na, "The device offers no audio."),
     }
-
-    // 8. Inputs and outputs.
-    let mut outputs = None;
-    if let Some((port, path)) = of("deviceio") {
-        found.inputs = device.ask((port, &path), DEVICE_IO, "GetDigitalInputs", "").await.map_or(0, |xml| count_of(&xml, "DigitalInputs"));
-        outputs = device.ask((port, &path), DEVICE_IO, "GetRelayOutputs", "").await.ok().map(|xml| count_of(&xml, "RelayOutputs"));
-    }
-    found.outputs = match outputs {
-        Some(n) => n,
-        None => device.ask(at, DEVICE, "GetRelayOutputs", "").await.map_or(0, |xml| count_of(&xml, "RelayOutputs")),
-    };
-    if found.inputs + found.outputs == 0 {
-        steps.set("io", State::Na, "The device names no inputs or outputs.");
-    } else {
-        steps.set("io", State::Ok, format!("{}, {}.", count_words(found.inputs, "input", "inputs"), count_words(found.outputs, "output", "outputs")));
-    }
-}
-
-/// 5. The video profiles, and whether the first one's stream answers.
-async fn video(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, media2: Option<(u16, String)>, media: Option<(u16, String)>) {
-    let hint = if media2.is_none() { "Without the Media 2 service Milestone gets no H.265 through ONVIF." } else { "" };
-    let mut profiles = vec![];
-    let mut used = None;
-    if let Some(service) = &media2 {
-        if let Ok(xml) = device.ask((service.0, &service.1), MEDIA2, "GetProfiles", "<o:Type>All</o:Type>").await {
-            profiles = profiles_of(&xml);
-            used = Some((service.clone(), true));
-        }
-    }
-    if let (true, Some(service)) = (profiles.is_empty(), &media) {
-        if let Ok(xml) = device.ask((service.0, &service.1), MEDIA, "GetProfiles", "").await {
-            profiles = profiles_of(&xml);
-            used = Some((service.clone(), false));
-        }
-    }
-    let Some((service, second)) = used else {
-        let text = if media2.is_none() && media.is_none() { "The device names no media service." } else { "The device did not give its video profiles." };
-        return steps.set("video", State::Bad, text);
-    };
-    found.microphone = profiles.iter().any(|p| p.microphone);
-    found.speaker = profiles.iter().any(|p| p.speaker);
-    found.metadata = profiles.iter().any(|p| p.metadata);
     profiles.retain(|p| p.video);
     found.cameras = profiles.iter().map(|p| p.source.as_str()).collect::<std::collections::HashSet<_>>().len();
     found.streams = profiles;
@@ -700,23 +873,47 @@ async fn video(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, me
     } else {
         format!("<o:StreamSetup><tt:Stream>RTP-Unicast</tt:Stream><tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport></o:StreamSetup>{token}")
     };
-    let uri = device.ask((service.0, &service.1), if second { MEDIA2 } else { MEDIA }, "GetStreamUri", &inside).await.ok().and_then(|xml| stream_uri_of(&xml));
+    let uri = match device.ask((service.0, &service.1), if second { MEDIA2 } else { MEDIA }, "GetStreamUri", &inside).await {
+        Ok(xml) => stream_uri_of(&xml),
+        Err(fail) => {
+            found.unchecked.push("video");
+            return steps.hinted("video", State::Warn, format!("{streams}. The first was not checked: {}", why(&fail)), hint);
+        }
+    };
     let Some(stream) = uri.and_then(|uri| stream_at(&uri, &device.target.host)) else {
         return steps.hinted("video", State::Warn, format!("{streams}, but the device gave no RTSP address for the first."), hint);
     };
-    let answered = rtspcheck::check(&stream, device.login, false, device.until).await;
+    let answered = stream_checked(&stream, device.login, device.target.secure, device.until).await;
+    if answered.unprotected {
+        found.unchecked.push("video");
+        return steps.hinted("video", State::Warn, format!("{streams}. The first was not checked: the device asks for the password unprotected over RTSP."), hint);
+    }
     match answered.steps.worst() {
+        // The time of the whole check ran out: that says nothing of the stream.
+        (_, Some(_)) if Instant::now() >= device.until => {
+            found.unchecked.push("video");
+            steps.hinted("video", State::Warn, format!("{streams}. The first was not checked: {}", why(&Fail::Silent)), hint);
+        }
         (_, Some(bad)) => steps.hinted("video", State::Bad, format!("The first video stream does not answer: {bad}"), hint),
         _ => steps.hinted("video", State::Ok, format!("{streams}, the first answers: {}.", rtspcheck::picture_words(&answered.video)), hint),
     }
 }
 
 /// 6. PTZ: Milestone moves a camera by its continuous movement.
-async fn ptz(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, service: Option<(u16, String)>) {
-    let Some((port, path)) = service else { return steps.set("ptz", State::Na, "The device has no PTZ.") };
-    let Ok(xml) = device.ask((port, &path), PTZ, "GetNodes", "").await else {
-        found.ptz_present = true;
-        return steps.set("ptz", State::Warn, "The device has a PTZ service, but did not describe it.");
+async fn ptz(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, service: Option<(u16, String)>, unknown: Option<&Fail>) {
+    let Some((port, path)) = service else {
+        return match unknown {
+            Some(fail) => unchecked(steps, found, "ptz", "PTZ", fail),
+            None => steps.set("ptz", State::Na, "The device has no PTZ."),
+        };
+    };
+    let xml = match device.ask((port, &path), PTZ, "GetNodes", "").await {
+        Ok(xml) => xml,
+        Err(fail) => {
+            found.ptz_present = true;
+            found.unchecked.push("PTZ");
+            return steps.hinted("ptz", State::Warn, not_checked(&fail), "The device names a PTZ service.");
+        }
     };
     found.ptz = nodes_of(&xml);
     found.ptz_present = found.ptz.nodes > 0;
@@ -736,23 +933,27 @@ async fn ptz(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, serv
 }
 
 /// 7. Events: Milestone reads them by pull point.
-async fn events(device: &mut Device<'_>, steps: &mut Steps, found: &Found, service: Option<(u16, String)>, mut pull: Option<bool>) {
+async fn events(device: &mut Device<'_>, steps: &mut Steps, found: &mut Found, service: Option<(u16, String)>, mut pull: Option<bool>, unknown: Option<&Fail>) {
     const HINT: &str = "Milestone reads events by pull point.";
     let profile_s = found.scopes.letters.contains(&"S");
     let Some((port, path)) = service else {
-        return if profile_s {
-            steps.hinted("events", State::Warn, "Profile S asks for events by pull point, and the device names no event service.", HINT)
-        } else {
-            steps.set("events", State::Na, "The device has no events.")
+        return match unknown {
+            Some(fail) => unchecked(steps, found, "events", "events", fail),
+            None if profile_s => steps.hinted("events", State::Warn, "Profile S asks for events by pull point, and the device names no event service.", HINT),
+            None => steps.set("events", State::Na, "The device has no events."),
         };
     };
-    if let Ok(xml) = device.ask((port, &path), EVENTS, "GetServiceCapabilities", "").await {
-        pull = pull_points_of(&xml).or(pull);
+    let mut failed = None;
+    match device.ask((port, &path), EVENTS, "GetServiceCapabilities", "").await {
+        Ok(xml) => pull = pull_points_of(&xml).or(pull),
+        Err(fail) => failed = Some(fail),
     }
     let topics = device.ask((port, &path), EVENTS, "GetEventProperties", "").await.map_or(0, |xml| topics_of(&xml));
     if pull == Some(true) {
         let kinds = if topics > 0 { format!(", {}", count_words(topics, "kind of event", "kinds of event")) } else { String::new() };
         steps.hinted("events", State::Ok, format!("Events by pull point{kinds}."), HINT);
+    } else if let (None, Some(fail)) = (pull, &failed) {
+        unchecked(steps, found, "events", "events", fail);
     } else if profile_s {
         steps.hinted("events", State::Warn, "Profile S asks for events by pull point, which the device does not say it offers.", HINT);
     } else {
@@ -763,7 +964,7 @@ async fn events(device: &mut Device<'_>, steps: &mut Steps, found: &Found, servi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rtspcheck::fake::{device, rtsp};
+    use crate::rtspcheck::fake::{device, digest_ok, rtsp};
     use crate::rtspcheck::WHOLE_WITHIN;
 
     fn answer(body: &str) -> String {
@@ -845,6 +1046,192 @@ mod tests {
         }
     }
 
+    /// An answer of HTTP that ends the connection.
+    fn http(code: u16, headers: &str, body: &str) -> (Vec<u8>, bool) {
+        (format!("HTTP/1.1 {code} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes(), true)
+    }
+
+    fn fault(words: &str) -> String {
+        answer(&format!("<env:Fault><env:Code><env:Value>env:Sender</env:Value></env:Code><env:Reason><env:Text>{words}</env:Text></env:Reason></env:Fault>"))
+    }
+
+    const CHALLENGE: &str = "WWW-Authenticate: Digest realm=\"cam\", nonce=\"n\", qop=\"auth\"\r\n";
+
+    /// Whether the request carries the user token of this login, its digest worked out here by itself.
+    fn token_ok(request: &str, user: &str, password: &str) -> bool {
+        let Some((_, xml)) = request.split_once("\r\n\r\n") else { return false };
+        let Some(doc) = parse(xml) else { return false };
+        let said = |name: &'static str| text(doc.root_element(), name).unwrap_or_default();
+        let Ok(nonce) = STANDARD.decode(said("Nonce")) else { return false };
+        let all = [nonce.as_slice(), said("Created").as_bytes(), password.as_bytes()].concat();
+        said("Username") == user && said("Password") == STANDARD.encode(ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &all).as_ref())
+    }
+
+    /// The services Media 2, PTZ and events, at paths of their own.
+    fn all_services() -> String {
+        let all: String = [(MEDIA2, "media"), (PTZ, "ptz"), (EVENTS, "events")].iter().map(|(n, p)| service(n, &format!("http://198.51.100.9/{p}"))).collect();
+        answer(&format!("<a:GetServicesResponse>{all}</a:GetServicesResponse>"))
+    }
+
+    async fn checked_at(port: u16, user: &str, password: &str, within: std::time::Duration) -> Value {
+        let target = Target::parse("127.0.0.1", Some(i64::from(port))).unwrap();
+        check(&target, Login { user, password }, Instant::now() + within).await
+    }
+
+    fn step<'a>(said: &'a Value, key: &str) -> (&'a str, &'a str) {
+        let step = said["steps"].as_array().unwrap().iter().find(|s| s["key"] == key).unwrap();
+        (step["state"].as_str().unwrap(), step["text"].as_str().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_clock_far_off_is_said_and_not_used_and_the_token_is_verified() {
+        let port = device(|request| {
+            if request.contains("GetSystemDateAndTime") {
+                let date = "<a:R><b:UTCDateTime><b:Time><b:Hour>23</b:Hour><b:Minute>59</b:Minute><b:Second>59</b:Second></b:Time><b:Date><b:Year>262000</b:Year><b:Month>12</b:Month><b:Day>31</b:Day></b:Date></b:UTCDateTime></a:R>";
+                http(200, "", &answer(date))
+            } else if token_ok(request, "root", "pw") {
+                // A continue that was not asked for comes before the answer.
+                let (said, close) = http(200, "", &answer("<a:GetDeviceInformationResponse/>"));
+                ([b"HTTP/1.1 100 Continue\r\n\r\n".as_slice(), &said].concat(), close)
+            } else {
+                http(400, "", &fault("Sender not authorized"))
+            }
+        });
+        let said = checked_at(port, "root", "pw", WHOLE_WITHIN).await;
+        assert!(step(&said, "clock").0 == "warn" && step(&said, "clock").1.contains("far off"), "{said}");
+        assert_eq!(step(&said, "login"), ("ok", "The device takes this login: user token (WS-Security)."), "{said}");
+        let said = checked_at(port, "root", "wrong", WHOLE_WITHIN).await;
+        assert_eq!(said["summary"]["text"], "The device refuses this user name and password.", "{said}");
+    }
+
+    #[test]
+    fn only_so_many_services_are_read_and_only_their_own_children() {
+        let others = service("urn:own", "http://198.51.100.9/own").repeat(SERVICES_AT_MOST);
+        assert!(services_of(&answer(&format!("<a:R>{others}{}</a:R>", service(DEVICE, "http://198.51.100.9/d")))).is_empty());
+        let deeper = format!("<a:R><a:Service><a:x><a:Namespace>{DEVICE}</a:Namespace></a:x></a:Service></a:R>");
+        assert!(services_of(&answer(&deeper)).is_empty());
+    }
+
+    #[test]
+    fn only_a_fault_of_the_body_of_the_envelope_is_a_fault() {
+        assert_eq!(fault_of(&fault("no")), Some(false));
+        assert_eq!(fault_of(&fault("Sender not authorized")), Some(true));
+        assert_eq!(fault_of(&answer("<a:R><a:Fault>not authorized</a:Fault></a:R>")), None);
+        assert_eq!(fault_of(&answer("<a:Fault>not authorized</a:Fault>")), None);
+        assert_eq!(fault_of("<Envelope><Body><Fault>not authorized</Fault></Body></Envelope>"), None);
+    }
+
+    #[tokio::test]
+    async fn what_was_not_answered_in_time_is_not_checked_and_not_said_to_be_missing() {
+        let port = device(|request| {
+            if request.contains("GetServices") {
+                http(200, "", &all_services())
+            } else if request.contains("GetProfiles") {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                http(200, "", &answer(PROFILES))
+            } else {
+                http(200, "", &answer(""))
+            }
+        });
+        let said = checked_at(port, "", "", std::time::Duration::from_secs(2)).await;
+        for key in ["video", "ptz", "events", "io"] {
+            assert_eq!(step(&said, key), ("warn", "Not checked: the device did not answer in time."), "{key}: {said}");
+        }
+        assert_eq!(said["summary"]["state"], "warn", "{said}");
+        assert_eq!(said["summary"]["text"], "Not everything was checked on this ONVIF device: video, PTZ, events, inputs and outputs");
+    }
+
+    #[tokio::test]
+    async fn services_that_could_not_be_read_are_not_said_to_be_missing() {
+        let port = device(|request| {
+            if request.contains("GetServices") || request.contains("GetCapabilities") {
+                http(400, "", &fault("no"))
+            } else {
+                http(200, "", &answer(""))
+            }
+        });
+        let said = checked_at(port, "", "", WHOLE_WITHIN).await;
+        for key in ["video", "ptz", "events"] {
+            assert_eq!(step(&said, key), ("warn", "Not checked: the device did not answer this question."), "{key}: {said}");
+        }
+        assert!(said["summary"]["text"].as_str().unwrap().starts_with("Not everything was checked"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_login_that_broke_off_is_not_said_to_be_refused() {
+        let port = device(|request| {
+            if request.contains("GetSystemDateAndTime") {
+                http(200, "", &answer(""))
+            } else if request.contains("UsernameToken") {
+                http(500, "", "")
+            } else {
+                http(401, "", "")
+            }
+        });
+        let said = checked_at(port, "root", "pw", WHOLE_WITHIN).await;
+        assert_eq!(step(&said, "login"), ("warn", "Not checked: the device stopped answering during the login."), "{said}");
+        assert!(!said.to_string().contains("refuses"), "{said}");
+    }
+
+    #[tokio::test]
+    async fn details_without_a_login_and_a_digest_for_the_profiles_try_the_password_there() {
+        let tries = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = tries.clone();
+        let port = device(move |request| {
+            if request.contains("Authorization: Digest") {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            if request.contains("GetServices") {
+                http(200, "", &all_services())
+            } else if request.contains("GetProfiles") && !digest_ok(request, "root", "pw", "cam", "n") {
+                http(401, CHALLENGE, "")
+            } else if request.contains("GetProfiles") {
+                http(200, "", &answer(PROFILES))
+            } else {
+                http(200, "", &answer(""))
+            }
+        });
+        let said = checked_at(port, "root", "pw", WHOLE_WITHIN).await;
+        assert_eq!(step(&said, "login"), ("ok", "The device takes this user name and password."), "{said}");
+        assert_eq!(said["found"]["cameras"], 1, "{said}");
+        tries.store(0, std::sync::atomic::Ordering::SeqCst);
+        let said = checked_at(port, "root", "wrong", WHOLE_WITHIN).await;
+        assert_eq!(step(&said, "login"), ("bad", "The device refuses this user name and password."), "{said}");
+        assert_eq!(said["summary"]["text"], "The device refuses this user name and password.");
+        assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 1, "a wrong password is not sent again");
+        let said = checked_at(port, "", "", WHOLE_WITHIN).await;
+        assert_eq!(step(&said, "login"), ("bad", "The device asks for a login and none was typed."), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_device_that_never_asks_for_a_login_is_said_so() {
+        let port = device(|_| http(200, "", &answer("")));
+        let said = checked_at(port, "root", "pw", WHOLE_WITHIN).await;
+        assert_eq!(step(&said, "login"), ("ok", "The device asked for no login, so this user name and password were not tried."), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_web_server_that_only_refuses_is_not_said_to_answer_onvif() {
+        let port = device(|_| http(401, "", ""));
+        for user in ["", "root"] {
+            let said = checked_at(port, user, "", WHOLE_WITHIN).await;
+            assert_eq!(step(&said, "reached"), ("warn", format!("Something answers at 127.0.0.1 port {port}, but it is not known to be ONVIF.").as_str()), "{said}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_stream_of_a_secure_device_is_not_given_the_password_readable() {
+        let port = device(|request| {
+            let said = if request.starts_with("OPTIONS") { rtsp(200, "", "") } else { rtsp(401, "WWW-Authenticate: Basic realm=\"cam\"\r\n", "") };
+            (said, false)
+        });
+        let stream = stream_at(&format!("rtsp://198.51.100.9:{port}/s"), "127.0.0.1").unwrap();
+        let login = Login { user: "root", password: "pw" };
+        let until = Instant::now() + WHOLE_WITHIN;
+        assert!(stream_checked(&stream, login, true, until).await.unprotected);
+        assert!(!stream_checked(&stream, login, false, until).await.unprotected);
+    }
+
     #[tokio::test]
     async fn a_whole_check_of_a_small_device_with_a_digest_login_ends_ready() {
         let stream_port = device(|request| {
@@ -859,7 +1246,7 @@ mod tests {
             let has = |what: &str| request.contains(what);
             let (code, body) = if has("GetSystemDateAndTime") {
                 (200, answer("<a:GetSystemDateAndTimeResponse/>"))
-            } else if !has("Authorization: Digest") {
+            } else if !digest_ok(request, "root", "pw", "cam", "n") {
                 (401, String::new())
             } else if has("GetDeviceInformation") {
                 (200, answer("<a:GetDeviceInformationResponse><a:Manufacturer>Acme</a:Manufacturer><a:Model>Seven</a:Model><a:FirmwareVersion>1.0</a:FirmwareVersion></a:GetDeviceInformationResponse>"))

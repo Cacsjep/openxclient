@@ -6450,6 +6450,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ten_device_checks_a_minute_are_the_most_for_a_user_both_routes_together() {
+        const REC: &str = "5f1c7a0e-93b4-4f0e-8a51-6f0a2b9d4c33";
+        // It has no recording server: a check ends before anything goes to a device.
+        let milestone = crate::recorders::tests::stand_in(|head, _| {
+            if head.contains("/API/IDP/connect/token") {
+                (200, json!({ "access_token": "t", "expires_in": 3600 }).to_string())
+            } else {
+                (404, String::new())
+            }
+        });
+        let (app, at) = served("check-limit", None, true).await;
+        sign_in(&app, "often", "check-often", true, &milestone);
+        let headers = [("Cookie", "oxc_session=often"), ("Content-Type", "application/json")];
+        for n in 0..11 {
+            let (path, body) = if n % 2 == 0 { ("rtsp", json!({ "url": "rtsp://192.0.2.7/a" })) } else { ("onvif", json!({ "address": "192.0.2.7" })) };
+            let (status, said) = ask(at, "POST", &format!("/api/recorders/{REC}/check/{path}"), &headers, &body.to_string()).await;
+            assert_eq!(status == 429, n == 10, "{n}: {status} {said}");
+        }
+    }
+
+    #[tokio::test]
     async fn no_password_token_cookie_licence_code_or_key_reaches_the_log_or_activity() {
         let (milestone, tasks) = echoing_milestone();
         let json = ("Content-Type", "application/json");

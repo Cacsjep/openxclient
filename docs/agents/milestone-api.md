@@ -465,7 +465,9 @@ Administrators; the camera list is filtered to what the caller may read.
 - [D] Of the ONVIF driver: it conforms to Profiles S, T, G and M, uses Media 2 when the device offers it (H.265 needs
   it), reads events by pull point, ignores the host of a stream address, and PTZ is switched on by hand after adding.
   No tolerance for the device's clock is documented.
-- [U] The checks of 5.11 were tried against stand-ins only: no camera, no recording server with a sub-administrator.
+- [M] 2026 R2 (26.2), 2026-12-23: both checks of 5.11 were tried through the page on one real camera (an AXIS dome,
+  H.264, no PTZ, no audio). [U] A PTZ device, audio, H.265, `rtsps` and https, a device that takes only the user token,
+  a device that gives its details without a login and asks for digest later, a sub-administrator.
 
 ### 6.8 Cameras
 

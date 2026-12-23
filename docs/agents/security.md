@@ -395,5 +395,27 @@ administrator types the address. What makes it acceptable, and must stay:
 - A login goes to the device as it asks: HTTP or RTSP digest (MD5 by Windows, `win::md5`), Basic over RTSP when that
   is all it offers (readable on the way without TLS), a WS-Security token (SHA-1) for ONVIF. A wrong password is
   tried twice on ONVIF (digest and token), which counts at a device that locks accounts.
+- **With an `https://` ONVIF address a Basic challenge of the stream is not answered** (`check_protected`): the stream
+  check is plain RTSP, so the password would travel readable. The stream step says it was not checked for that reason.
+  Digest is answered as ever.
+- For an `rtsps` source the report says at its step that the settings Milestone needs for a secure stream are untried
+  (`set` names the plain streaming mode).
+- RTSP, the login step follows the answer to the description: 403 is the device refusing, another code than 200 says
+  nothing of the login.
+- ONVIF, the login: when the device gives its details without one, none is sent until a later call is refused; then
+  HTTP digest or the user token, as the refusal asks, and after a refusal of that no more. A 401 with a digest challenge
+  on a later call switches to HTTP digest. The login step says the device takes the login only when a call that needed
+  it succeeded with it, that it asked for none when none needed it, and that it refuses it only for a 401 or a fault
+  that says the sender is not authorized. A login that broke off otherwise is said as such, with a log line
+  (`device check login not finished`).
+- What was asked and not answered (time ran out, the connection ended, another fault) is "Not checked", never "the
+  device has none", and the summary names it instead of saying the device is ready. Inputs and outputs refused with a
+  fault are said at their step only.
+- A SOAP fault is a `Body/Fault` of a SOAP 1.2 envelope. "The device answers ONVIF" needs a SOAP envelope from it; a
+  web server that only answers 401 is "not known to be ONVIF". A device clock more than ten years off is not used for
+  the token.
+- What is read is bounded: 64 services, 32 profiles; of a stream's description 16 sections, 16 payload numbers and 128
+  attribute lines each. A name that is unknown and a secure connection that fails are said as such, their cause in a log
+  line (`device check connect failed`).
 
 End of the guide.

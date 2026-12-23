@@ -128,14 +128,19 @@ pub(crate) async fn stream_to(url: &reqwest::Url, accept_untrusted: bool) -> Res
     if !tls {
         return Ok((Box::new(tcp), None));
     }
+    let stream = encrypted(tcp, &host, accept_untrusted).await?;
+    let certificate = stream.get_ref().tls_server_end_point().ok().flatten();
+    Ok((Box::new(stream), certificate))
+}
+
+/// TLS on a connection that is there. `accept_untrusted`: neither the certificate nor its name is checked.
+pub(crate) async fn encrypted<S: Io>(stream: S, host: &str, accept_untrusted: bool) -> Result<tokio_native_tls::TlsStream<S>, String> {
     let connector = tokio_native_tls::native_tls::TlsConnector::builder()
         .danger_accept_invalid_certs(accept_untrusted)
         .danger_accept_invalid_hostnames(accept_untrusted)
         .build()
         .map_err(|e| format!("could not set up the encryption: {e}"))?;
-    let stream = tokio_native_tls::TlsConnector::from(connector).connect(&host, tcp).await.map_err(|e| e.to_string())?;
-    let certificate = stream.get_ref().tls_server_end_point().ok().flatten();
-    Ok((Box::new(stream), certificate))
+    tokio_native_tls::TlsConnector::from(connector).connect(host, stream).await.map_err(|e| e.to_string())
 }
 
 /// An open events socket.
